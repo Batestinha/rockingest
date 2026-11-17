@@ -35,8 +35,8 @@ def preparation_sql(alias='u'):
 
 def scheduling_rows(db, versions):
     """Queue preferences come from current requirements, not past failures."""
-    jobs=db.execute('''SELECT w.*,a.candidate FROM climb_work w JOIN sources s ON s.id=w.source_id
-        LEFT JOIN climb_assemblies a ON a.id=w.assembly_id WHERE w.version_id=ANY(%s::uuid[])
+    jobs=db.execute('''SELECT w.id,w.version_id,w.climb_id,w.subject_id,w.state,w.blocker,w.neighbourhood
+        FROM climb_work w JOIN sources s ON s.id=w.source_id WHERE w.version_id=ANY(%s::uuid[])
         AND s.climb_workflow=%s AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
         AND w.state NOT IN ('imported','withdrawn','superseded') LIMIT 10001''',(versions,POLICY)).fetchall()
     if len(jobs)>10000:raise ValueError('climb_scheduling_bound')
@@ -411,6 +411,52 @@ def maintain(db):
             key = f"complete-climb:{row['id']}:{row['generation']}"
             enqueue(db, 'complete_climb', key, [str(row['id']), row['generation']], queue='climbs')
             db.execute('UPDATE climb_work SET queued_generation=%s,retry_at=NULL WHERE id=%s', (row['generation'], row['id']))
+    prioritize_pending(db)
+
+
+def prioritize_pending(db):
+    """Keep a small, fair completion batch ahead of the retained FIFO backlog.
+
+    Dependency events already coalesce, but enqueue order cannot reflect a
+    later verified photo or source correction. Use DBOS's native priority on
+    unclaimed tickets only. Three known climbs and one undiscovered climb
+    share each batch; do not refill it until its queued members have started.
+    Inputs, generations, delays, running work and proof gates stay unchanged.
+    """
+    from .climb_execution import QUEUE
+    scope = '''FROM dbos.workflow_status q JOIN climb_work w
+        ON split_part(q.workflow_uuid,':',2)=w.id::text
+        JOIN versions v ON v.id=w.version_id JOIN sources s ON s.id=w.source_id
+        WHERE q.queue_name=%s AND q.name='complete_climb' AND q.status='ENQUEUED'
+        AND q.workflow_uuid LIKE 'complete-climb:%%' AND v.current AND s.retired_at IS NULL
+        AND s.climb_workflow=%s
+        AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))'''
+    # Normalize retained default-priority tickets once. A repeated idle tick
+    # writes nothing, and an admitted batch keeps its priority until consumed.
+    db.execute('''UPDATE dbos.workflow_status q SET priority=100 WHERE q.workflow_uuid IN (
+        SELECT q.workflow_uuid '''+scope+''') AND q.status='ENQUEUED'
+        AND (q.priority IS NULL OR q.priority NOT IN (1,100))''', (QUEUE, POLICY))
+    if db.execute('SELECT 1 '+scope+' AND q.priority=1 LIMIT 1', (QUEUE, POLICY)).fetchone():
+        return
+    selected=db.execute('''WITH candidates AS (
+        SELECT q.workflow_uuid,q.created_at,w.id,w.assembly_id,
+            row_number() OVER (PARTITION BY w.assembly_id IS NULL ORDER BY
+                CASE WHEN w.state IN ('imported','ready','queued') THEN 0 ELSE 1 END,
+                jsonb_array_length(w.blocker),w.last_progress_at,q.created_at,w.id) position
+        '''+scope+'''
+        AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
+        AND w.state NOT IN ('running','superseded')
+        AND (w.retry_at IS NULL OR w.retry_at<=now()))
+        SELECT q.workflow_uuid FROM candidates c JOIN dbos.workflow_status q USING(workflow_uuid)
+        WHERE q.status='ENQUEUED' AND q.queue_name=%s AND q.priority=100
+        ORDER BY CASE WHEN c.assembly_id IS NULL THEN c.position>1 ELSE c.position>3 END,
+            c.position,c.created_at,c.id LIMIT 4 FOR UPDATE OF q SKIP LOCKED''',
+        (QUEUE, POLICY, QUEUE)).fetchall()
+    if selected:
+        ids=[r['workflow_uuid'] for r in selected]
+        db.execute("UPDATE dbos.workflow_status SET priority=1 WHERE workflow_uuid=ANY(%s) AND status='ENQUEUED' AND priority=100", (ids,))
+        audit(db,None,'rocksuite.climb_completion_batch',None,
+            {'workflowIds':ids,'knownSlots':3,'discoverySlots':1,'acceptedCoverage':False})
 
 
 def source_requirements(db, job, subjects, rows, settled, pending, obligations, inventory=None):

@@ -23,7 +23,8 @@ def preparation(db, first, kinds):
 
     Capture and source categorisation retain their existing prerequisite order.
     Read only small routing hints for a bounded ready queue, never photo bytes,
-    proofs or geometry. A large queue retains its existing fair order.
+    proofs or geometry. Rank a bounded window even when more work is waiting;
+    queue size must not disable the preference for finishing a climb.
     """
     if not first or not first['kind'].startswith('climb_'):
         return first
@@ -42,7 +43,7 @@ def preparation(db, first, kinds):
           AND photo_root.input->>'assetId'=u.input->>'assetId' AND photo_root.receipt IS NOT NULL
         WHERE u.version_id=%s AND u.kind=ANY(%s) AND u.receipt IS NULL
         AND u.workflow_id IS NULL AND (u.retry_at IS NULL OR u.retry_at<=now())
-        AND '''+preparation_sql()+''' ORDER BY coalesce(photo_root.ordinal,u.ordinal),u.ordinal LIMIT 257''',
+        AND '''+preparation_sql()+''' ORDER BY coalesce(photo_root.ordinal,u.ordinal),u.ordinal LIMIT 256''',
         (first['version_id'], [kind for kind in kinds if kind.startswith('climb_')])).fetchall()
     from .climb_work import eligible_units
     rows=eligible_units(db,rows)
@@ -55,7 +56,7 @@ def preparation(db, first, kinds):
     if structure:
         selected = structure[0]
     else:
-        if len(rows)<=256:annotate(db, rows)
+        annotate(db, rows)
         selected = choose(rows) or rows[0]
     # Callers executing cleanup need the exact original input, not the hints.
     full = db.execute('SELECT * FROM units WHERE id=%s', (selected['id'],)).fetchone()
