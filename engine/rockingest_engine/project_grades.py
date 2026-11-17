@@ -17,6 +17,11 @@ _TENTATIVE = re.compile(rf'[«"\'“‘]\s*{_MARKER}\s*[(~]?\s*\d', re.I)
 _TOKEN = re.compile(r'(?<![\w])[Pp]roj\.(?!\s*[(~]?\s*\d)')
 
 
+def is_project_marker(value):
+    """A bare printed grade marker, without an inferred ascent status."""
+    return isinstance(value, str) and bool(_BARE.fullmatch(value))
+
+
 def prints_project(explanation, cited):
     """Whether the reading recorded a bare project marker for this grade cell."""
     explanation, cited = explanation or '', cited or ''

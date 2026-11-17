@@ -51,6 +51,37 @@ function envelope(candidate:Candidate,input:AssemblyInput,version:string,sha:str
     sources:[{sourceDocumentId:version,sha256:sha}],releaseContextIds:[],retireLegacyContext:candidate.retireLegacyContext};
 }
 describe('producer-owned climb assembly',()=>{
+  it('keeps sector observations on the sector instead of giving every climb the same conditions',()=>{
+    const f=fixture();f.input.rows.push(f.row('sector','drying_time','Two or three days after winter rain.'));
+    for(const candidate of assemble(f.input)){
+      expect(candidate.errors).toEqual([]);
+      expect(candidate.records.find(r=>r.fields.kind==='SECTOR')!.fields.characteristics[0]!.key).toBe('DRYING_TIME');
+      expect(candidate.records[0]!.fields.characteristics.some(c=>c.key==='DRYING_TIME')).toBe(false);
+    }
+  });
+  it('resolves a start/finish reference only to an accepted same-rock problem',()=>{
+    const f=fixture(),neighbour=assembleClimb({...f.input,climbSubjectId:f.ids.neighbour}).records[0]!;
+    f.input.rows.push(f.row('climb','finish_rule',{text:'Finish as the neighbouring problem.',relatedSourceSubjectId:f.ids.neighbour}));
+    const observation=()=>{
+      const candidate=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+      expect(candidate.errors).toEqual([]);
+      return candidate.records[0]!.fields.characteristics.find(c=>c.key==='FINISH_RULE')!.value;
+    };
+    expect(JSON.stringify(observation())).not.toContain('relatedClimbId');
+    const accepted={...newSourceRecord(neighbour.id,{key:'synthetic-neighbour',revision:1,withdrawn:false,
+      fields:neighbour.fields,claimIds:neighbour.evidenceIds}),independent:false};
+    f.input.snapshot.records=[accepted];
+    expect(observation()).toMatchObject({observations:[{relatedClimbId:neighbour.id}]});
+    const connected=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    expect(()=>validateGraph({payload:envelope(connected,f.input,f.version,f.sha),snapshot:f.input.snapshot as never})).not.toThrow();
+    accepted.record.stage='ARCHIVED';
+    expect(JSON.stringify(observation())).not.toContain('relatedClimbId');
+    accepted.record.stage='DEVELOPMENT_ADVANCED';accepted.record.parentId=randomUUID();
+    accepted.record.climb!.rockId=accepted.record.parentId;
+    expect(JSON.stringify(observation())).not.toContain('relatedClimbId');
+    f.input.rows.at(-1)!.fact.value={text:'Ambiguous self reference.',relatedSourceSubjectId:f.ids.climb};
+    expect(JSON.stringify(observation())).not.toContain('relatedClimbId');
+  });
   it('assembles one requested climb while an unrelated variant is malformed',()=>{
     const f=fixture();
     f.input.rows.push(f.row('neighbour','source_variant_of',{}));

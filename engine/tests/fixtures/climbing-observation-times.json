@@ -1,0 +1,20 @@
+[
+  {"text":"2024-02-29T12:34:56Z","valid":true},
+  {"text":"2026-11-17T12:34:56.123456789Z","valid":true},
+  {"text":"2026-11-17T12:34Z","valid":true},
+  {"text":"2026-11-17T12:34:56+01:30","valid":true},
+  {"text":"2026-11-17T12:34-0130","valid":true},
+  {"text":"0000-02-29T00:00Z","valid":true},
+  {"text":"2025-02-29T12:34:56Z","valid":false},
+  {"text":"2026-02-30T12:34:56Z","valid":false},
+  {"text":"2026-13-01T12:34Z","valid":false},
+  {"text":"2026-11-00T12:34Z","valid":false},
+  {"text":"2026-11-17T24:00Z","valid":false},
+  {"text":"2026-11-17T12:60Z","valid":false},
+  {"text":"2026-11-17T12:34:60Z","valid":false},
+  {"text":"2026-11-17T12:34:56","valid":false},
+  {"text":"2026-11-17 12:34:56Z","valid":false},
+  {"text":"2026-11-17t12:34:56z","valid":false},
+  {"text":"2026-11-17T12:34:56+01","valid":false},
+  {"text":"٢٠٢٦-11-17T12:34Z","valid":false}
+]

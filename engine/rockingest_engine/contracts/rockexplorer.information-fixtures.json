@@ -1,0 +1,468 @@
+[
+  {
+    "name": "qualified drying range",
+    "kind": "SECTOR",
+    "field": "characteristic",
+    "value": {
+      "key": "DRYING_TIME",
+      "schemaVersion": 1,
+      "evidence": "Guide",
+      "valueSchemaVersion": 1,
+      "value": {
+        "observations": [
+          {
+            "text": "2 or 3 days.",
+            "minimumHours": 48,
+            "maximumHours": 72
+          }
+        ]
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "reversed drying range",
+    "kind": "SECTOR",
+    "field": "characteristic",
+    "value": {
+      "key": "DRYING_TIME",
+      "schemaVersion": 1,
+      "evidence": "Guide",
+      "valueSchemaVersion": 1,
+      "value": {
+        "observations": [
+          {
+            "text": "2 or 3 days.",
+            "minimumHours": 72,
+            "maximumHours": 48
+          }
+        ]
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "collective drying is not climb rating",
+    "kind": "PROBLEM",
+    "field": "characteristic",
+    "value": {
+      "key": "DRYING_TIME",
+      "schemaVersion": 1,
+      "evidence": "Guide",
+      "valueSchemaVersion": 1,
+      "value": {
+        "observations": [
+          {
+            "text": "2 or 3 days.",
+            "minimumHours": 48,
+            "maximumHours": 72
+          }
+        ]
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "text-only estimate",
+    "kind": "BOULDER",
+    "field": "characteristic",
+    "value": {
+      "key": "DRYING_TIME",
+      "schemaVersion": 1,
+      "evidence": "Guide",
+      "valueSchemaVersion": 1,
+      "value": {
+        "observations": [
+          {
+            "text": "Slow to dry in winter."
+          }
+        ]
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "source finish reference",
+    "kind": "PROBLEM",
+    "field": "characteristic",
+    "value": {
+      "schemaVersion": 1,
+      "evidence": "Guide",
+      "key": "FINISH_RULE",
+      "valueSchemaVersion": 1,
+      "value": {
+        "observations": [
+          {
+            "text": "Finish as problem 4.",
+            "relatedSourceSubjectId": "problem-4"
+          }
+        ]
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "canonical id is not a source reference",
+    "kind": "PROBLEM",
+    "field": "characteristic",
+    "value": {
+      "schemaVersion": 1,
+      "evidence": "Guide",
+      "key": "FINISH_RULE",
+      "valueSchemaVersion": 1,
+      "value": {
+        "observations": [
+          {
+            "text": "Finish as problem 4.",
+            "relatedClimbId": "problem-4"
+          }
+        ]
+      }
+    },
+    "valid": false
+  },
+  {
+    "name": "annual closure",
+    "kind": "SECTOR",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "accessRules": [
+        {
+          "id": "seasonal-closure",
+          "kind": "CLOSURE",
+          "text": "Closed for nesting.",
+          "recurrence": {
+            "start": "01-01",
+            "end": "07-14"
+          }
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "annual closure crossing new year",
+    "kind": "SECTOR",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "accessRules": [
+        {
+          "id": "seasonal-closure",
+          "kind": "CLOSURE",
+          "text": "Closed for nesting.",
+          "recurrence": {
+            "start": "11-01",
+            "end": "03-01"
+          }
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "impossible recurring date",
+    "kind": "SECTOR",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "accessRules": [
+        {
+          "id": "seasonal-closure",
+          "kind": "CLOSURE",
+          "text": "Closed for nesting.",
+          "recurrence": {
+            "start": "02-30",
+            "end": "07-14"
+          }
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "duplicate entry identity",
+    "kind": "SECTOR",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "accessRules": [
+        {
+          "id": "seasonal-closure",
+          "kind": "CLOSURE",
+          "text": "Closed for nesting.",
+          "recurrence": {
+            "start": "01-01",
+            "end": "07-14"
+          }
+        },
+        {
+          "id": "seasonal-closure",
+          "kind": "CLOSURE",
+          "text": "Closed for nesting.",
+          "recurrence": {
+            "start": "01-01",
+            "end": "07-14"
+          }
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "capacity is distinct from closure",
+    "kind": "SECTOR",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "accessRules": [
+        {
+          "id": "seasonal-closure",
+          "kind": "CLOSURE",
+          "text": "Closed for nesting.",
+          "recurrence": {
+            "start": "01-01",
+            "end": "07-14"
+          },
+          "capacity": {
+            "maximum": 4,
+            "unit": "CLIMBERS_PER_SECTOR"
+          }
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "seasonal sector capacity",
+    "kind": "SECTOR",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "accessRules": [
+        {
+          "id": "seasonal-closure",
+          "kind": "CAPACITY_LIMIT",
+          "text": "Closed for nesting.",
+          "recurrence": {
+            "start": "01-01",
+            "end": "07-14"
+          },
+          "capacity": {
+            "maximum": 4,
+            "unit": "CLIMBERS_PER_SECTOR"
+          }
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "reversed validity",
+    "kind": "SECTOR",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "accessRules": [
+        {
+          "id": "seasonal-closure",
+          "kind": "CLOSURE",
+          "text": "Closed for nesting.",
+          "recurrence": {
+            "start": "01-01",
+            "end": "07-14"
+          },
+          "validFrom": "2026-07-15",
+          "validUntil": "2026-01-01"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "approximate rebolting history",
+    "kind": "ROUTE",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "history": [
+        {
+          "id": "rebolting",
+          "kind": "REBOLTED",
+          "text": "Titanium 2021–25, LF LS.",
+          "dateText": "2021–25",
+          "material": "Titanium",
+          "people": [
+            "LF",
+            "LS"
+          ]
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "boulder problem first ascent",
+    "kind": "PROBLEM",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "history": [
+        {
+          "id": "fa",
+          "kind": "FIRST_ASCENT",
+          "text": "FA: climber.",
+          "people": [
+            "climber"
+          ]
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "history has climb ownership",
+    "kind": "AREA",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "history": [
+        {
+          "id": "fa",
+          "kind": "FIRST_ASCENT",
+          "text": "FA: climber."
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "dated condition without installation inference",
+    "kind": "PITCH",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "equipment": [
+        {
+          "id": "bolts",
+          "component": "BOLTS",
+          "text": "Good.",
+          "condition": "GOOD"
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "equipment narrative without inferred component",
+    "kind": "ROUTE",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "equipment": [
+        {
+          "id": "equipment",
+          "text": "Equipment was in good condition in 2021.",
+          "sourceDate": "2021"
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "boulder descent",
+    "kind": "BOULDER",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "descents": [
+        {
+          "id": "descent",
+          "kind": "DOWNCLIMB",
+          "text": "Destrepe pela placa do lado direito."
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "descent narrative without inferred mode",
+    "kind": "BOULDER",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "descents": [
+        {
+          "id": "descent",
+          "text": "Descent on the right."
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "descent is not parking information",
+    "kind": "PARKING",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "descents": [
+        {
+          "id": "descent",
+          "kind": "DOWNCLIMB",
+          "text": "Destrepe pela placa do lado direito."
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "impossible dated event",
+    "kind": "ROUTE",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "history": [
+        {
+          "id": "event",
+          "kind": "OPENED",
+          "text": "Opened.",
+          "from": "2025-02-29"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "landing rating remains unchanged",
+    "kind": "PROBLEM",
+    "field": "characteristic",
+    "value": {
+      "schemaVersion": 1,
+      "evidence": "Guide",
+      "key": "LANDING",
+      "valueSchemaVersion": 1,
+      "value": {
+        "stars": 2
+      }
+    },
+    "valid": true
+  },
+  {
+    "name": "no landing narrative extension",
+    "kind": "PROBLEM",
+    "field": "characteristic",
+    "value": {
+      "schemaVersion": 1,
+      "evidence": "Guide",
+      "key": "LANDING",
+      "valueSchemaVersion": 1,
+      "value": {
+        "stars": 2,
+        "terrain": "rocks"
+      }
+    },
+    "valid": false
+  }
+]
