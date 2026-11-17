@@ -1,8 +1,11 @@
 import copy
+import io
 import unittest
 from unittest.mock import patch
 
-from rockingest_engine import topo_cleanup_recovery as recovery
+from PIL import Image
+
+from rockingest_engine import blobs, climb_topos, topo_cleanup_recovery as recovery, topo_repair
 from rockingest_engine.topo_repair import LINE_TRACING_RECIPE
 
 
@@ -13,6 +16,11 @@ def region(x=.48, y=.7, w=.02, h=.02):
 
 
 class CleanupRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        image = io.BytesIO(); Image.new('RGB', (600, 400), 'gray').save(image, 'PNG')
+        self.original = patch.object(blobs, 'read', return_value=image.getvalue())
+        self.original.start(); self.addCleanup(self.original.stop)
+
     def test_native_mask_includes_the_bounded_antialiased_label_edge(self):
         # Native polygons trace the visible glyph. Leaving its faint outside
         # edge makes LaMa reconstruct the same printed label inside the hole.
@@ -128,6 +136,43 @@ class CleanupRecoveryTests(unittest.TestCase):
         keys = recovery.verification_keys('root')
         self.assertIn(recovery.repair_key('root', recovery.MAX_ROUNDS + recovery.ESCALATION_ROUNDS), keys)
         self.assertIn(recovery.escalation_key('root', recovery.MAX_ROUNDS), keys)
+
+
+class NativeCanvasTests(unittest.TestCase):
+    def test_admitted_small_photo_mask_is_painted_on_the_same_canvas_without_second_upscale(self):
+        image = io.BytesIO(); Image.new('RGB', (94, 84), 'gray').save(image, 'PNG')
+        regions = [region(x=x, y=y) for x in (.1, .3, .5, .7, .9) for y in (.15, .4, .65)]
+        with self.assertRaisesRegex(ValueError, 'topo_repair_mask_bound'):
+            recovery.mask((84, 94), regions)
+        data = {'imageBlob': 'original', 'lines': [], 'repairRegions': regions, 'repairRound': 1}
+        before = copy.deepcopy(data)
+        with patch.object(blobs, 'read', return_value=image.getvalue()) as read, \
+             patch.object(blobs, 'put', return_value='new-output'), \
+             patch.object(topo_repair, '_session', return_value=None), \
+             patch.object(topo_repair, 'paint_out', side_effect=lambda session, rgb, mask, checkpoint: rgb.copy()) as paint, \
+             patch.object(topo_repair, 'clear_leftovers', side_effect=lambda session, rgb, fixed, *args: fixed), \
+             patch.object(topo_repair, 'display_photo', side_effect=AssertionError('Already enlarged once')):
+            shape = (336, 376)
+            admitted = recovery.mask(shape, regions)
+            result = climb_topos.clean(data, 'unused-model', lambda: None)
+            self.assertEqual(recovery.paint_shape(data), shape)
+        self.assertEqual(shape, (336, 376))
+        self.assertEqual(paint.call_args.args[1].shape[:2], shape)
+        self.assertTrue((paint.call_args.args[2] == admitted).all())
+        self.assertEqual((result['height'], result['width']), shape)
+        self.assertTrue(result['attempted'])
+        self.assertEqual(result['repairCanvasRecipe'], recovery.CANVAS_RECIPE)
+        self.assertFalse(climb_topos.display_ready(result), 'A successful paint is not native acceptance')
+        self.assertEqual(data, before)
+        self.assertTrue(all(call.args == ('original',) for call in read.call_args_list))
+
+    def test_canvas_keeps_the_painter_pixel_bound_before_allocating(self):
+        self.assertEqual(recovery.paint_size(2186, 839), (4372, 1678))
+        with self.assertRaisesRegex(ValueError, 'topo_cleanup_pixel_bound'):
+            recovery.paint_size(5000, 900)
+        with self.assertRaisesRegex(ValueError, 'topo_repair_mask_bound'):
+            recovery.mask((336, 376), [region(x=x, y=y, w=.1, h=.1)
+                for x in (.1, .3, .5, .7) for y in (.1, .3, .5, .7)])
 
 
 if __name__ == '__main__': unittest.main()

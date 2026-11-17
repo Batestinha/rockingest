@@ -136,15 +136,19 @@ def _traced(db, version_id, number):
             for row in rows if (row['value'].get('geometry') or {}).get('points')]
 
 
+def display_size(width, height):
+    factor = min(4, math.ceil(DISPLAY_SHORT_SIDE / min(width, height)))
+    return width * factor, height * factor
+
+
 def display_photo(data):
     """Enlarge a small guide photo so its drawn lines look like those on a person's photo."""
     with Image.open(io.BytesIO(data)) as image:
         width, height = image.size
-        factor = math.ceil(DISPLAY_SHORT_SIDE / min(width, height))
-        if factor < 2:
+        size = display_size(width, height)
+        if size == image.size:
             return data
-        factor = min(factor, 4)
-        larger = image.convert('RGB').resize((width * factor, height * factor), Image.LANCZOS)
+        larger = image.convert('RGB').resize(size, Image.LANCZOS)
     output = io.BytesIO()
     larger.filter(ImageFilter.UnsharpMask(radius=2, percent=60, threshold=2)).save(output, 'JPEG', quality=90, optimize=True)
     return output.getvalue()

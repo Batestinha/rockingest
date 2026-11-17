@@ -89,17 +89,28 @@ def approved_rows(db, version_id, subjects=None):
         # A batch approval can cover thousands of facts: decode its authorization
         # once, then fetch only the winning observation revisions. Sorting full
         # payloads or decoding the same batch input per fact stalls delivery.
-        cursor.execute('''WITH reviewed AS MATERIALIZED (
-         SELECT r.*,f.subject_key,f.page_id FROM facts f JOIN LATERAL (
-          SELECT r.id revision_id,r.created_at,r.observation_id,r.revision,d.created_at decision_created_at,
-            d.id decision_id,d.actor_id,d.evidence_sha256,d.request_id
-          FROM decisions d JOIN source_fact_revisions r ON r.fact_id=d.fact_id AND r.sha256=d.fact_sha256
-          WHERE d.fact_id=f.id AND d.decision='approved' AND NOT '''+lapsed('d')+'''
-            AND (%s::text[] IS NULL OR r.payload->>'sourceSubjectId'=ANY(%s::text[])) OFFSET 0
-         ) r ON true WHERE f.version_id=%s AND NOT f.superseded
+        # Materialize the two source-scoped histories separately. A lateral
+        # join per fact compares every revision with every approval when the
+        # fact has a long history; joining both keys across the bounded sets
+        # lets PostgreSQL hash them instead of repeating that cross product.
+        cursor.execute('''WITH scoped_facts AS MATERIALIZED (
+         SELECT f.id,f.subject_key,f.page_id FROM facts f WHERE f.version_id=%s AND NOT f.superseded
          AND (%s::text[] IS NULL OR EXISTS(SELECT 1 FROM source_entity_bindings b
              WHERE b.entity_key=f.subject_key AND b.source_subject_id::text=ANY(%s::text[])))
          AND '''+active_sql()+'''
+        ), revisions AS MATERIALIZED (
+         SELECT r.id revision_id,r.fact_id,r.sha256,r.created_at,r.observation_id,r.revision,
+                f.subject_key,f.page_id
+         FROM scoped_facts f JOIN source_fact_revisions r ON r.fact_id=f.id
+         WHERE (%s::text[] IS NULL OR r.payload->>'sourceSubjectId'=ANY(%s::text[]))
+        ), approvals AS MATERIALIZED (
+         SELECT d.fact_id,d.fact_sha256,d.created_at decision_created_at,d.id decision_id,
+                d.actor_id,d.evidence_sha256,d.request_id
+         FROM scoped_facts f JOIN decisions d ON d.fact_id=f.id
+         WHERE d.decision='approved' AND NOT '''+lapsed('d')+'''
+        ), reviewed AS MATERIALIZED (
+         SELECT r.*,d.decision_created_at,d.decision_id,d.actor_id,d.evidence_sha256,d.request_id
+         FROM revisions r JOIN approvals d ON d.fact_id=r.fact_id AND d.fact_sha256=r.sha256
         ), requests AS MATERIALIZED (
          SELECT q.id,q.authorization_id,q.payload_sha256,q.input ? 'system' automatic
          FROM (SELECT DISTINCT request_id FROM reviewed) r JOIN decision_requests q ON q.id=r.request_id
@@ -112,7 +123,7 @@ def approved_rows(db, version_id, subjects=None):
          ORDER BY r.observation_id,r.revision DESC,r.decision_created_at DESC LIMIT 100001
         )
         SELECT jsonb_set(jsonb_set(r.payload,'{citation,sourceText}','""'::jsonb),'{citation,locator}','{}'::jsonb) payload,a.*
-        FROM accepted a JOIN source_fact_revisions r ON r.id=a.revision_id''', (subjects,subjects,version_id,subjects,subjects))
+        FROM accepted a JOIN source_fact_revisions r ON r.id=a.revision_id''', (version_id,subjects,subjects,subjects,subjects))
         while batch:=cursor.fetchmany(128):
             # Includes approval metadata retained in Python, not just the Raw
             # Facts sent to the compiler, whose own 64 MiB input gate still applies.

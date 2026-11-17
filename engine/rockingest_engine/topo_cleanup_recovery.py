@@ -17,6 +17,7 @@ from .fact_revisions import wire_digest
 
 RECIPE = 'topo-cleanup-recovery-v1'
 MASK_RECIPE = 'topo-native-ink-margin-v1'
+CANVAS_RECIPE = 'topo-native-ink-display-canvas-v1'
 MAX_ROUNDS = 2
 ESCALATION_POLICY = 'topo-escalation-v1'
 ESCALATION_TASK = 'topo_escalation'
@@ -116,12 +117,35 @@ def mask(shape, regions, *, max_regions=REGIONS_SCHEMA['maxItems']):
         cv2.fillPoly(output, [points], 1)
     # A traced glyph still has a faint antialiased fringe. Leaving that fringe
     # visible makes inpainting reconstruct the label inside its native mask.
-    # Cover four to eight source pixels on each side, never a whole corridor.
+    # Cover four to eight canvas pixels on each side, never a whole corridor.
     edge = max(9, min(17, round(max(h, w) * .008) | 1))
     output = cv2.dilate(output, np.ones((edge, edge), 'uint8'))
     if output.mean() > MAX_MASK_SHARE:
         raise ValueError('topo_repair_mask_bound')
     return output
+
+
+def paint_size(width, height):
+    """The native polygons and painter use one bounded display-size canvas.
+
+    Every repair resamples the immutable original, never the last inpainted
+    result. The pixel margin and area bounds must describe the same pixels in
+    admission and painting; small originals otherwise fail after admission.
+    """
+    from .source_topos import display_size
+    size = display_size(width, height)
+    if width * height > 12_000_000 or size[0] * size[1] > 12_000_000:
+        raise ValueError('topo_cleanup_pixel_bound')
+    return size
+
+
+def paint_shape(data):
+    import io
+    from PIL import Image
+    from . import blobs
+    with Image.open(io.BytesIO(blobs.read(data['imageBlob']))) as image:
+        width, height = paint_size(*image.size)
+    return height, width
 
 
 def recover_mask(db, version_id, root):
@@ -156,7 +180,7 @@ def recover_mask(db, version_id, root):
     # Bounds still apply with the corrected margin. Never turn a rejected
     # native mask into permission to paint a larger part of the photograph.
     try:
-        mask((data['result']['height'], data['result']['width']), data['repairRegions'],
+        mask(paint_shape(data), data['repairRegions'],
              max_regions=data.get('repairRegionLimit', REGIONS_SCHEMA['maxItems']))
     except (ValueError, jsonschema.ValidationError):
         return
@@ -183,13 +207,13 @@ def queue(db, unit, result):
         return 'escalation_exhausted' if escalated(data) else 'budget_exhausted'
     accumulated = [*data.get('repairRegions', []), *(regions if result['linesRegistered'] else [])]
     # Enforce geometric bounds before admitting expensive image work. The
-    # normalized polygons also bind correctly when display_photo upscales.
+    # normalized polygons are rasterized on the exact canvas used by clean().
     try:
         limit = localization_limit(result)
         jsonschema.validate(regions, {**REGIONS_SCHEMA, 'maxItems': limit})
         limit = (data.get('repairRegionLimit', REGIONS_SCHEMA['maxItems']) if data.get('repairRegions') else 0) + limit
         if accumulated:
-            mask((data['result']['height'], data['result']['width']), accumulated, max_regions=limit)
+            mask(paint_shape(data), accumulated, max_regions=limit)
     except (ValueError, jsonschema.ValidationError):
         return 'mask_rejected'
     root = data.get('cleanupRootKey', unit['input_key'])
