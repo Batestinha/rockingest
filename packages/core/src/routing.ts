@@ -19,7 +19,12 @@ export const ExactConfigurationSchema=z.object({provider:AgentProviderSchema,mod
   if(value.provider==='compatible'&&!value.endpoint)ctx.addIssue({code:'custom',message:'A compatible model requires its endpoint.'});
 });
 export type ExactConfiguration=z.infer<typeof ExactConfigurationSchema>;
+export const AdaptiveTaskPolicySchema=z.object({enabled:z.boolean(),explorationEvery:z.number().int().min(5).max(100).default(10),
+  maxDailyExplorations:z.number().int().min(0).max(100).default(12),minIndependentCases:z.number().int().min(8).max(1000).default(8),
+  minSources:z.number().int().min(3).max(100).default(3),halfLifeDays:z.number().int().min(7).max(180).default(30),
+  discoverModels:z.boolean().default(true)}).strict();
 export const TaskPolicySchema=z.object({primary:ExactConfigurationSchema.nullable(),fallbacks:z.array(ExactConfigurationSchema).max(11),
+  adaptive:AdaptiveTaskPolicySchema.optional(),
   primaryCount:z.number().int().min(1).max(12).optional()}).strict()
   .superRefine((value,ctx)=>{
     if(!value.primary&&value.fallbacks.length)ctx.addIssue({code:'custom',message:'Choose a primary configuration before adding fallbacks.'});
@@ -46,6 +51,7 @@ export const RoutingCandidateSchema=z.object({connectionId:z.string().uuid(),pro
   accessChecked:z.boolean(),available:z.boolean(),preferred:z.boolean(),basis:z.enum(['primary','fallback']),position:z.number().int(),
   assessed:z.number().int(),passed:z.number().int(),failed:z.number().int(),reason:z.string(),configurationKey:z.string()});
 export const RoutingPreviewSchema=z.object({task:TaskNameSchema,asOf:z.string(),candidateCount:z.number().int().optional(),excludedCount:z.number().int().optional(),
+  learning:z.object({revision:z.number().int().nonnegative(),policy:AdaptiveTaskPolicySchema}).optional(),
   candidates:z.array(RoutingCandidateSchema),excluded:z.array(z.object({connectionId:z.string(),model:z.string(),reason:z.string(),position:z.number().int().optional()})),next:RoutingCandidateSchema.nullable()});
 export type RoutingPreview=z.infer<typeof RoutingPreviewSchema>;
 export const TaskRoutingInputSchema=z.object({expectedRevision:z.number().int().positive(),routing:TaskRoutingSchema}).strict();

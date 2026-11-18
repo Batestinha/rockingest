@@ -510,6 +510,14 @@ def ensure(db, version, structure, sector, candidate=None):
 
 
 def commit(db, unit, result):
+    if unit['kind'] == VERIFY and unit['input'].get('readUnitId') and type(result.get('verified')) is bool:
+        from .model_learning import assess
+        author = db.execute("SELECT receipt#>>'{provider,attemptId}' id FROM units WHERE id=%s",
+                            (unit['input']['readUnitId'],)).fetchone()
+        if author:
+            assess(db, author['id'], result['verified'] and not result.get('findings'),
+                   'inventory-review:'+str(unit['id']), reviewer_id=result.get('provider',{}).get('attemptId'))
+
     from . import climb_requirements as requirements
     data = unit['input']
     if data.get('stage') == ROCKS:

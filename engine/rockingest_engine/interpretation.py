@@ -1820,6 +1820,8 @@ def commit(db,unit,version,result):
     result['published']=publish(db,row,previous,packet,current,deps,unit['id'],blocked)
     result['progress']=gain
     complete=not data.get('repairPlan') and not open_issues and bool(deps) and all(current.get(t)=='accepted' for t in deps)
+    from .model_history import record_checks
+    record_checks(db,unit['id'],row['id'],result.get('provider',{}).get('attemptId'))
     from .climb_work import enabled as climb_work_enabled
     if (climb_work_enabled(db,row['version_id']) and context_active(data.get('climbContext'))
             and not data.get('repairPlan') and not context_pending(previous,packet,data,current,open_issues)):

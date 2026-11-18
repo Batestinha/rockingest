@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 APP = 'rockingest-engine'
-SCHEMA_VERSION = 57
+SCHEMA_VERSION = 58
 NAMESPACE = UUID('f208c794-6bf2-4cc9-a380-ae41a89c28dd')
 
 
@@ -155,11 +155,14 @@ def connect(statement_timeout_ms=30000):
 def migrate():
     with connect() as db:
         db.execute("SELECT pg_advisory_xact_lock(hashtext('rockingest-engine-schema'))")
+        installed = 0
         if db.execute("SELECT to_regclass('engine_schema') AS name").fetchone()['name']:
             installed = db.execute('SELECT max(version) AS version FROM engine_schema').fetchone()['version']
             if installed is not None and installed >= SCHEMA_VERSION:
                 return
-        db.execute(Path(__file__).with_name('schema.sql').read_text())
+        if not installed or installed < 57:
+            db.execute(Path(__file__).with_name('schema.sql').read_text())
+        db.execute(Path(__file__).with_name('migration_058.sql').read_text())
 
 
 def enqueue(db, name: str, key: str, args: list, *, queue='control', delay=0):

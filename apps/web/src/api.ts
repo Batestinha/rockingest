@@ -2,7 +2,7 @@ import { SIGNED_OUT_EVENT, loginUrl, observedFetch, resetLoginAttempt } from "./
 import { z } from "zod";
 import { MAX_SOURCE_UPLOAD_BYTES, SourceUploadStatusSchema, type SourceUploadStatus } from "@topomare/rockingest-core";
 import { hashSourceUpload } from "./uploadManifest.js";
-import {SourceOverviewV2Schema,FactWorkspaceSchema,FactEvidenceDetailSchema,FactDecisionInputSchema,SourceDefaultsSchema,ProcessingHistorySchema,ProcessingChangesSchema,ProcessingActivitySchema,
+import {SourceClimbLedgerSchema,SourceOverviewV2Schema,FactWorkspaceSchema,FactEvidenceDetailSchema,FactDecisionInputSchema,SourceDefaultsSchema,ProcessingHistorySchema,ProcessingChangesSchema,ProcessingActivitySchema,
   ModelSettingsSchema,TaskRoutingInputSchema,SourceDefaultsInputSchema,RoutingPreviewSchema,ModelResultsSchema,
   NativeSettingsSchema,AgentConnectionInputSchema,SourceCategorySchema,SourceCategoryListSchema,
   SourceCategoryAssignmentSchema,type SourceCategoryInput} from '@topomare/rockingest-core';
@@ -679,6 +679,7 @@ export const ingestApi = {
   processingActivity:(sourceId?:string,signal?:AbortSignal)=>requestJson(`${WORKSPACE}/processing-activity?${queryString({sourceId})}`,ProcessingActivitySchema,signal?{signal}:{}),
   processingHistory:(sourceId:string,documentId:string,offset=0,category='all')=>requestJson(`${WORKSPACE}/sources/${sourceId}/processing-history?${queryString({documentId,offset,category})}`,ProcessingHistorySchema),
   processingChanges:(sourceId:string,entryId:string)=>requestJson(`${WORKSPACE}/sources/${sourceId}/processing-history/${entryId}`,ProcessingChangesSchema),
+  sourceClimbLedger:(id:string,documentId:string,sector:string|undefined,offset:number,signal:AbortSignal)=>requestJson(`${WORKSPACE}/sources/${id}/climb-ledger?${queryString({documentId,sector,offset})}`,SourceClimbLedgerSchema,{signal}),
   sourceFacts:(id:string,documentId?:string,language?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId,language,guidebook:1,scope:'summary-v2'})}`,FactWorkspaceSchema),
   sourceFactEvidence:(id:string,subjectKeys:string[],documentId?:string,language?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId,language,guidebook:1,subjects:subjectKeys.join(',')})}`,FactEvidenceDetailSchema),
   sourceAutoPublish:(id:string,enabled:boolean)=>mutationJson('PUT',`${WORKSPACE}/sources/${id}/auto-publish`,z.object({enabled:z.boolean()}).strict(),{enabled}),

@@ -249,7 +249,7 @@ const activityItems=(activity:Settings['activity'])=>[
 
 const roles=Object.keys(TASK_TYPES) as TaskRole[];
 const taskLabels:Record<TaskRole,string>={topo_extraction:'Topo extraction',topo_verification:'Topo verification',topo_escalation:'Topo escalation',runtime_review:'Source review',candidate_review:'Candidate review',fact_correction:'Fact correction',parser_repair:'Parser repair',targeted_repair:'Targeted repair'};
-const taskNotes={topo_escalation:'Used only after topo verification spends a photo’s repair rounds. Without a model here, those photos keep waiting.'};
+const taskNotes={topo_escalation:'Used after topo verification spends a photo’s repair rounds. Adaptive selection can learn which commissioned models resolve these difficult cases.'};
 const tabs=['tasks','accounts','models','system'];
 const initialTab=()=>{const key=new URLSearchParams(location.search).get('settingsTab')??'tasks';return tabs.includes(key)?key:'tasks';};
 const equal=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
@@ -259,15 +259,27 @@ function TaskCard({role,value,connections,previews,dirty,busy,onChange,onExplain
   const preview=previews.find(item=>item.task===role),next=preview?.next;
   const choices=availableModels(connections);
   const primaryCount=value.primaryCount??1;
+  const learning=value.adaptive??{enabled:false,explorationEvery:10,maxDailyExplorations:12,minIndependentCases:8,minSources:3,halfLifeDays:30,discoverModels:true};
   const add=(key:string)=>{const choice=choices.find(item=>item.key===key)!;
     const config:ExactConfiguration={provider:choice.provider,accessType:choice.accessType,endpoint:choice.endpoint,model:choice.model,reasoningSettings:{},accountPreferences:[]};
-    onChange(value.primary?{...value,fallbacks:[...value.fallbacks,config]}:{primary:config,fallbacks:[]});};
+    onChange(value.primary?{...value,fallbacks:[...value.fallbacks,config]}:{...value,primary:config,fallbacks:[]});};
   const move=(position:number,direction:number)=>{const list=[value.primary!,...value.fallbacks],next=position+direction;
     [list[position],list[next]]=[list[next]!,list[position]!];onChange({...value,primary:list[0]!,fallbacks:list.slice(1)});};
   const remove=(index:number)=>{const list=[value.primary!,...value.fallbacks].filter((_,i)=>i!==index);
     onChange({...value,primary:list[0]??null,fallbacks:list.slice(1),primaryCount:Math.max(1,primaryCount-(index<primaryCount?1:0))});};
-  return <Card className="task-policy-card" title={<Space wrap><Text strong>{t(taskLabels[role])}</Text>{!value.primary?<Tag>{t('Unconfigured')}</Tag>:null}</Space>}>
+  return <Card className="task-policy-card" title={<Space wrap><Text strong>{t(taskLabels[role])}</Text>{!value.primary&&!learning.enabled?<Tag>{t('Unconfigured')}</Tag>:null}</Space>}>
     {role==='topo_escalation'?<Paragraph type="secondary">{t(taskNotes.topo_escalation)}</Paragraph>:null}
+    <Space direction="vertical" className="full-width">
+      <Space><Switch checked={learning.enabled} disabled={busy} aria-label={t('Learn model preferences for {0}',taskLabels[role])}
+        onChange={enabled=>onChange({...value,adaptive:{...learning,enabled}})}/><Text>{t('Learn model preferences for this task')}</Text></Space>
+      {learning.enabled?<><Paragraph type="secondary">{t('Compare commissioned models on ordinary tasks. Independent reviews and human decisions from multiple sources qualify a challenger for a live trial.')}</Paragraph>
+        <Space wrap><Text>{t('Explore one in')}</Text><InputNumber min={5} max={100} value={learning.explorationEvery} disabled={busy}
+          aria-label={t('Exploration interval for {0}',taskLabels[role])} onChange={n=>n!==null&&onChange({...value,adaptive:{...learning,explorationEvery:n}})}/>
+          <Text>{t('tasks, at most per day')}</Text><InputNumber min={0} max={100} value={learning.maxDailyExplorations} disabled={busy}
+          aria-label={t('Daily exploration limit for {0}',taskLabels[role])} onChange={n=>n!==null&&onChange({...value,adaptive:{...learning,maxDailyExplorations:n}})}/></Space>
+        <Checkbox checked={learning.discoverModels} disabled={busy} onChange={event=>onChange({...value,adaptive:{...learning,discoverModels:event.target.checked}})}>{t('Discover and check new models on connected accounts')}</Checkbox>
+        {preview?.learning?<Text type="secondary">{t('Learned order revision {0}',preview.learning.revision)}</Text>:null}</>:null}
+    </Space>
     <div className="task-recommendation"><Text strong>{t('Next eligible configuration')}</Text>
       {next?<><div>{configurationLabel(next)}</div><div>{connections.find(connection=>connection.id===next.connectionId)?connectionLabel(connections.find(connection=>connection.id===next.connectionId)!):null}</div><Tag>{t(next.basis==='primary'?'Primary':'Fallback')} {next.position||''}</Tag></>:
         <Paragraph>{t(preview?'Waiting for an eligible configuration':'Loading selection…')}</Paragraph>}
@@ -282,7 +294,7 @@ function TaskCard({role,value,connections,previews,dirty,busy,onChange,onExplain
         {index===primaryCount?<Button size="small" disabled={busy} onClick={()=>onChange({...value,primaryCount:primaryCount+1})}>{t('Use as equal primary')}</Button>:null}
         {index>0&&index===primaryCount-1?<Button size="small" disabled={busy} onClick={()=>onChange({...value,primaryCount:primaryCount-1})}>{t('Use as fallback')}</Button>:null}
         <Button size="small" disabled={busy} onClick={()=>remove(index)}>{t('Remove configuration')}</Button></Space>
-    </div>):<Paragraph type="secondary">{t('Choose a model to enable this task.')}</Paragraph>}
+    </div>):<Paragraph type="secondary">{t(learning.enabled?'Eligible commissioned models supply this task’s learned order.':'Choose a model to enable this task.')}</Paragraph>}
     {value.fallbacks.length<11?<Select className="full-width" disabled={busy} showSearch value={null} optionFilterProp="label" aria-label={t('{0} add configuration',taskLabels[role])}
       placeholder={t(value.primary?'Add fallback configuration':'Choose primary configuration')} onOpenChange={open=>{if(open)onRefresh();}}
       options={choices.map(choice=>({value:choice.key,label:`${choice.model} · ${providerLabel(choice.provider)} · ${t(choice.accessType==='subscription'?'Subscription sign-in':'API')}${choice.endpoint&&choice.endpoint!==PROVIDERS[choice.provider].endpoint?' · '+choice.endpoint:''}`}))} onChange={add}/>:null}
@@ -292,7 +304,7 @@ function TaskCard({role,value,connections,previews,dirty,busy,onChange,onExplain
 function SelectionDetails({preview,connections,onClose}:{preview:RoutingPreview|undefined;connections:Connection[];onClose:()=>void}){
   return <Drawer open={Boolean(preview)} title={t('Explain selection')} onClose={onClose} width={650}>
     {preview?<><Paragraph>{t(taskLabels[preview.task]??preview.task)}</Paragraph><Paragraph type="secondary">{t('As of {0}',new Date(preview.asOf).toLocaleString())}</Paragraph>
-      <Paragraph>{t('Subscriptions are always tried before API accounts. Equal primaries rotate per work item before ordered fallbacks. Each tries its preferred accounts, the global preference, then other suitable accounts. Access failures or independently assessed poor results can skip an entry. No other model or reasoning setting is chosen.')}</Paragraph>
+      <Paragraph>{t(preview.learning?'This order is learned from independent evidence for this task. Bounded experiments test under-used commissioned configurations. Subscriptions have priority. Each selection records its reason and policy revision.':'Subscriptions are always tried before API accounts. Equal primaries rotate per work item before ordered fallbacks. Each tries its preferred accounts, the global preference, then other suitable accounts. Access failures or independently assessed poor results can skip an entry. No other model or reasoning setting is chosen.')}</Paragraph>
       <Paragraph type="secondary">{t('Showing {0} of {1} candidate configurations.',Math.min(40,preview.candidates.length),preview.candidateCount??preview.candidates.length)}</Paragraph>
       <List dataSource={preview.candidates.slice(0,40)} renderItem={item=><List.Item><div className="full-width"><Text strong>{configurationLabel(item)}</Text>
         <div>{connections.find(connection=>connection.id===item.connectionId)?.name}</div><Space><Tag color={item.accessChecked?'green':'gold'}>{t(item.accessChecked?'Access checked':'Access check required')}</Tag><Tag>{t(item.available?'Available':'Temporarily unavailable')}</Tag></Space>

@@ -1,0 +1,10 @@
+[Unit]
+Description=Observe both RockSuite readers for Rockingest source edition %i
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=2min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

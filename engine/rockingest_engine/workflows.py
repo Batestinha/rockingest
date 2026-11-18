@@ -1208,6 +1208,8 @@ WAIT_RETRY_MAX_SECONDS = 30
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)
 def maintain_once():
     with connect(MAINTENANCE_STATEMENT_TIMEOUT_MS) as db:
+        from .model_learning import maintain as learn_models
+        _maintenance_step(db, 'learn_task_models', learn_models)
         from .accounts import backfill_identities, reconcile_connections, route_pending_tasks
         route_pending_tasks(db)
         reconcile_connections(db)

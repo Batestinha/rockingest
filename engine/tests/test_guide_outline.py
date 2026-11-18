@@ -153,6 +153,16 @@ class GuideOutlineTests(ClimbDeliveryTests):
             for subject,node in structure['nodes'].items():
                 map_id=stable_id(outline.POLICY,f['version'],node['nodeId'],'1')
                 db.execute('INSERT INTO guide_outline_map_assets(map_id,asset_id) VALUES(%s,%s)',(map_id,asset))
+            # An outline pointer alone does not prove that original map pages
+            # were assigned. Bind each source map set, then compare the two readers.
+            self.assertEqual(work.media(db,version,subjects,structure),([],subjects))
+            for subject,node in structure['nodes'].items():
+                map_id=stable_id(outline.POLICY,f['version'],node['nodeId'],'1')
+                meta={'mapId':map_id,'page':1,'crop':None,'citation':'page 1','full':{'imageSha256':sha},'cropped':None}
+                payload={'sourceId':f['source'],'sourceSubjectId':subject,'maps':[meta]}
+                db.execute("""INSERT INTO source_maps(id,version_id,subject_key,revision,content_sha256,payload,images)
+                    VALUES(%s,%s,%s,1,%s,%s,%s)""",(uid(),f['version'],subject,fact_revisions.wire_digest(payload),
+                    Jsonb(payload),Jsonb([{'full':sha,'cropped':None}])))
             # Completion sorts subjects; the seal receives dependency/ancestry
             # order. Both must bind the same exact, already staged source maps.
             assembled,pending=work.media(db,version,subjects,structure)

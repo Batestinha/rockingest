@@ -176,6 +176,19 @@ def facts(source_id: UUID, documentId: UUID | None = None, language: str | None 
     return Response(body, media_type='application/json')
 
 
+@app.get('/sources/{source_id}/climb-ledger')
+def climb_ledger(source_id: UUID, documentId: UUID | None = None, sector: UUID | None = None, offset: int = 0, limit: int = 25):
+    from .source_supervision import guide_ledger
+    with connect() as db:
+        db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        try:
+            return guide_ledger(db, source_id, documentId, sector, offset, limit)
+        except LookupError as error:
+            raise HTTPException(404, str(error)) from error
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+
+
 @app.get('/sources/{source_id}/review-document')
 def review_document(source_id: UUID, documentId: UUID | None = None, language: str | None = None):
     with connect() as db:
@@ -421,14 +434,20 @@ def routing_preview():
         from .connection_health import states
         cooldown = {item['key'] for item in db.execute('SELECT key FROM cooldowns WHERE until_at>now()').fetchall()}
         cooldown.update(item['key'] for item in states(db))
+        from .model_learning import preview as learning_preview
+        learned=learning_preview(db,config)
     previews = []
     for task, policy in config['routing']['tasks'].items():
         candidates, excluded = [], []
         from climbing_ingest_worker.task_routing import primary_count,access_checked
-        for index, choice in enumerate([policy['primary'], *policy.get('fallbacks', [])]):
+        learning=learned.get(task)
+        choices=learning['ordering'] if learning else [policy['primary'], *policy.get('fallbacks', [])]
+        for index, choice in enumerate(choices):
             position=max(0,index-primary_count(policy)+1)
             if not choice:
                 continue
+            from .model_policy import key as model_key
+            statistics=learning['statistics'].get(model_key(choice),{}) if learning else {}
             for connection in config['connections']:
                 if connection['provider'] != choice['provider'] or connection['access_type'] != choice['accessType']:
                     continue
@@ -437,10 +456,12 @@ def routing_preview():
                     'accessType': choice['accessType'], 'endpoint': choice.get('endpoint'), 'reasoningSettings': choice.get('reasoningSettings', {}),
                     'accessChecked': access_checked(connection,choice['model'],choice.get('reasoningSettings',{}),True), 'available': available,
                     'preferred': connection['id'] in choice.get('accountPreferences', []) or connection['id'] == config['routing'].get('preferredAccountId'),
-                    'basis': 'primary' if position == 0 else 'fallback', 'position': position, 'assessed': 0, 'passed': 0, 'failed': 0,
-                    'reason': 'configured_route' if available else 'provider_account_unavailable', 'configurationKey': digest(choice)})
+                    'basis': 'primary' if position == 0 else 'fallback', 'position': position,
+                    'assessed': statistics.get('cases',0), 'passed': statistics.get('passed',0), 'failed': statistics.get('failed',0),
+                    'reason': ('learned_task_order' if learning else 'configured_route') if available else 'provider_account_unavailable', 'configurationKey': model_key(choice)})
         candidates.sort(key=lambda item: item['accessType'] != 'subscription')
         previews.append({'task': task, 'asOf': views.iso(datetime.now(timezone.utc)), 'candidates': candidates, 'excluded': excluded,
+                         **({'learning':{k:learning[k] for k in ('revision','policy')}} if learning else {}),
                          'candidateCount': len(candidates), 'excludedCount': 0, 'next': next((item for item in candidates if item['available'] and item['accessChecked']), None)})
     return {'previews': previews}
 

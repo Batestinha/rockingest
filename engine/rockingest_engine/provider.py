@@ -115,6 +115,10 @@ def parsed_response(attempt_id, text, usage, connection, choice, revision, *, re
     except Exception as error:
         with connect() as db:
             db.execute("UPDATE agent_attempts SET state='failed',error_code='provider_output_invalid_json' WHERE id=%s", (attempt_id,))
+            from .model_learning import record_execution
+            from .model_trials import integrity_failure
+            record_execution(db, attempt_id)
+            integrity_failure(db, attempt_id, 'provider_output_invalid_json')
         failure = RuntimeError('provider_output_invalid_json')
         failure.raw_output = text
         failure.attempt_id = str(attempt_id)
@@ -123,6 +127,8 @@ def parsed_response(attempt_id, text, usage, connection, choice, revision, *, re
     blob = blobs.put(canonical(output))
     with connect() as db:
         db.execute("UPDATE agent_attempts SET state='succeeded',output_blob=%s,error_code=NULL WHERE id=%s", (blob, attempt_id))
+        from .model_learning import record_execution
+        record_execution(db, attempt_id)
     return {'output': output, 'provider': {
         'attemptId': str(attempt_id), 'connectionId': str(connection['id']),
         'provider': connection['provider'], 'model': choice['model'],
@@ -347,10 +353,13 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
         active=db.execute('SELECT receipt FROM units WHERE id=%s FOR UPDATE',(job_id,)).fetchone()
         if restored is None and active and active['receipt'] is not None:
             raise RuntimeError('work_item_superseded')
+        from .model_learning import trace
+        learning = trace(db, job_id, attempt, task, settings['configuration'])
         db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,settings_revision,
                       reasoning_settings,prompt_sha256,state,selection,credential_generation) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'running',%s,%s) ON CONFLICT DO NOTHING''',
                    (attempt_id, job_id, attempt, task, connection['id'], connection['provider'], choice['model'], revision,
                     Jsonb(choice.get('reasoningSettings', {})), prompt_sha, Jsonb({'connection': connection, 'choice': choice,
+                        **({'learning': learning} if learning else {}),
                         **({'executionScope':execution_scope} if execution_scope is not None else {}),
                         **({'execution':limits} if task=='parser_repair' and not quality_first else {})}),
                     connection_health.generation(connection)))
@@ -440,6 +449,8 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
             if partial:
                 error.raw_output=blobs.read(partial['raw_output_blob']).decode();error.attempt_id=str(attempt_id)
             db.execute("UPDATE agent_attempts SET state=CASE WHEN state='partial' THEN state ELSE 'failed' END,error_code=%s,finished_at=now() WHERE id=%s", (code, attempt_id))
+            from .model_learning import record_execution
+            record_execution(db, attempt_id)
             auth_failure=connection_health.failed(db,connection,code)
             if code != 'agent_credential_busy' and (delay or 'rate_limit' in code):
                 delay = max(60, delay)

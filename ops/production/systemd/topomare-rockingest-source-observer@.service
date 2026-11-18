@@ -1,0 +1,11 @@
+[Unit]
+Description=Measure RockDev and RockDB projections for Rockingest source edition %i
+After=topomare-rockingest.service
+Requires=topomare-rockingest.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/topomare/rockingest/direct-current/ops/engine/observe-source.py --version %i
+TimeoutStartSec=6min
+Nice=10
+IOSchedulingClass=idle

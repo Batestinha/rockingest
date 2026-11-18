@@ -314,3 +314,25 @@ export const ApprovedFactsEnvelopeSchema=z.object({schemaVersion:z.literal(1),co
     factSha256:z.string().regex(/^[a-f0-9]{64}$/u),citation:FactCitationSchema,
     approval:FactApprovalSchema}).strict()).min(1).max(500)}).strict();
 export type ApprovedFactsEnvelope=z.infer<typeof ApprovedFactsEnvelopeSchema>;
+
+const ReaderRevisionSchema = z.object({
+  available: z.boolean(), revision: z.number().int().nullable(), through: z.string(),
+});
+export const SourceClimbLedgerSchema = z.object({
+  versionId: z.string().uuid(), sourceSha256: z.string().nullable(), sectorId: z.string().uuid().nullable(),
+  sectors: z.array(z.object({id:z.string().uuid(),name:z.string().nullable(),entries:z.number().int(),inventorySha256:z.string()})),
+  offset: z.number().int(), limit: z.number().int(), unresolvedReadings: z.number().int(), unmatchedEntries: z.number().int(),
+  entries: z.array(z.object({
+    id:z.string(),kind:z.string(),name:z.string().nullable(),label:z.string().nullable(),
+    verificationId:z.string().uuid(),verifiedNativeBinding:z.string().uuid().nullable(),canonicalId:z.string().nullable(),ownerRevision:z.number().int().nullable(),
+    evidence:z.array(z.object({pageNumber:z.number().int(),pageId:z.string().uuid().nullable(),sha256:z.string().nullable(),quote:z.string()})),
+    readings:z.array(z.object({subjectId:z.string().uuid(),disposition:z.string(),facts:z.string(),reason:z.string()})),
+    recovery:z.object({state:z.string(),rootId:z.string().uuid().optional(),anchorId:z.string().optional(),workId:z.string().uuid().optional()}).nullable(),
+    workState:z.string().nullable(),blockers:z.array(z.string()),requirements:z.array(z.string()),complete:z.boolean().nullable(),
+    receipt:z.object({id:z.string().uuid().nullable(),revision:z.number().int(),digest:z.string()}).nullable(),
+    applications:z.record(ReaderRevisionSchema),
+    visuals:z.array(z.object({key:z.string(),kind:z.enum(['image','map']),originals:z.array(z.string()),
+      basisSha256:z.string().nullable(),evidenceSha256:z.string().nullable(),status:z.enum(['pending','passed','discrepancy'])})),
+  })),
+});
+export type SourceClimbLedger = z.infer<typeof SourceClimbLedgerSchema>;

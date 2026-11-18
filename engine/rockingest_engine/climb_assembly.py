@@ -551,10 +551,14 @@ def assemble_once(version_id, generation):
 
 
 def reconcile_inventory(db,version,owner):
-    db.execute('''INSERT INTO climb_reconciliation(source_id,inventory,checked_at) VALUES(%s,%s,now())
-        ON CONFLICT(source_id) DO UPDATE SET inventory=excluded.inventory,checked_at=excluded.checked_at
+    imported = {item['id'] for item in owner['imports']}
+    revisions = {r['id']: r['revision'] for state in owner.get('records', ()) for r in (state['record'],)
+                 if r['id'] in imported and 'revision' in r and r.get('visibility') == 'PUBLIC'}
+    db.execute('''INSERT INTO climb_reconciliation(source_id,inventory,source_record_revisions,checked_at) VALUES(%s,%s,%s,now())
+        ON CONFLICT(source_id) DO UPDATE SET inventory=excluded.inventory,source_record_revisions=excluded.source_record_revisions,checked_at=excluded.checked_at
         WHERE climb_reconciliation.inventory IS DISTINCT FROM excluded.inventory
-        OR climb_reconciliation.checked_at<now()-interval '10 minutes' ''',(version['source_id'],Jsonb(owner['imports'])))
+        OR climb_reconciliation.source_record_revisions IS DISTINCT FROM excluded.source_record_revisions
+        OR climb_reconciliation.checked_at<now()-interval '10 minutes' ''',(version['source_id'],Jsonb(owner['imports']),Jsonb(revisions)))
 
 
 @DBOS.workflow(name='assemble_climbs', max_recovery_attempts=None)

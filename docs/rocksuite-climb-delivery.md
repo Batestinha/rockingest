@@ -888,3 +888,42 @@ scanner projections use `BOULDER`; old signed facts, observations and model
 artifacts retain their bytes and are decoded at historical read boundaries.
 New climbing records are always public. Protected source evidence, unpublished
 working media and personal logbook data have their own access rules.
+
+## Supervise an imported guidebook
+
+Engine schema 58 exposes a sector ledger in the source workspace. Each entry
+retains the inventory verifier, the quoted page, the independent reading, the
+current assembly requirements and the owner delivery receipt. A citation found
+in both reciprocal translations can lead to an existing review. Only a current
+independent identity check can bind the printed entry to a climb.
+
+After the coordinated release, preview the campaign for a sealed, current
+edition with the native engine command. Repeat the command with
+`--apply PREVIEW_SHA256` to enable that edition. The evidence hierarchy and
+ordinary provider allowances continue to govern native work.
+
+```sh
+python -m rockingest_engine.source_campaign --version EDITION_UUID --purpose supervision --state enabled
+python -m rockingest_engine.source_campaign --version EDITION_UUID --purpose learning --state enabled
+```
+
+Install the checked-in `topomare-rockingest-source-observer@.service` and
+`.timer` on the release host. Enable the timer instance for the edition UUID.
+Each pass reads one page of RockExplorer IDs and revisions through the assembly
+API and measures both application caches at their deployed web image digests.
+A pending page resumes after interruption.
+
+Use `python -m rockingest_engine.source_observations --version EDITION_UUID
+--expected RECORD_ID` to inspect the visuals for a record. Inspect each original
+map, photo and processed topo in both authenticated live applications. Keep the
+two PNGs in a private release-evidence directory under their SHA-256 filenames.
+Submit the paired observations with the native engine command
+`--review /private/evidence/report.json`. A change in the owner revision, image,
+bindings, or either deployed web digest requires fresh visual evidence.
+
+Close a sector after every printed entry has a verified disposition, every
+required climb has an owner receipt and both readers show its revision.
+Include the associated containers, access and original maps in the visual
+review. Report unresolved readings, missing prerequisites and display
+discrepancies with their source-entry IDs. Inventory count, successful provider
+calls and delivery attempts measure different stages.

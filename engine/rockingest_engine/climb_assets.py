@@ -291,7 +291,7 @@ def photos(db,version_id, *, subjects=None):
         return receipt
     map_pending = set()
     for value in values:
-        if value['kind']=='SOURCE_MAP':
+        if value.get('kind')=='SOURCE_MAP':
             if value.get('unavailable') or not append(value, 'SOURCE_MAP', value['assetId']):
                 map_pending.add(value['subjectId'])
             continue

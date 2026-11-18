@@ -8,7 +8,7 @@ from psycopg.types.json import Jsonb
 from .agent_readiness import unavailable_reason
 from .native_reasoning import registry,profile,settings_error,legacy_settings,legacy_fields,output_limit
 
-TASK_ROLES={'topo_extraction':'extraction','topo_verification':'verification','runtime_review':'verification',
+TASK_ROLES={'topo_extraction':'extraction','topo_verification':'verification','topo_escalation':'verification','runtime_review':'verification',
     'candidate_review':'verification','fact_correction':'verification','parser_repair':'recovery','targeted_repair':'recovery'}
 
 def configurations(policy):

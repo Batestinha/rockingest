@@ -75,10 +75,12 @@ def options(configuration, request, limited):
     policy = routing['tasks'].get(request['task'])
     if not policy:
         return []
-    choices = ordered_choices(policy, request['work_id'])
+    choices = request.get('_adaptive_choices')
+    if choices is None:
+        choices = ordered_choices(policy, request['work_id'])
     if not choices:
         return []
-    if request['quality_first']:
+    if '_adaptive_choices' in request or request['quality_first']:
         start = 0
     elif primary_count(policy) > 1:
         # Equal primaries are shared out by work item, not rotated by attempt;
@@ -139,7 +141,7 @@ def lock_key(work_id):
 
 
 def reconcile(db):
-    rows = db.execute("""SELECT r.*,u.id AS unit_id,u.receipt,u.attempt AS unit_attempt,
+    rows = db.execute("""SELECT r.*,u.id AS unit_id,u.version_id,u.receipt,u.attempt AS unit_attempt,
         s.retired_at,v.current,t.state AS account_state
         FROM provider_admissions r LEFT JOIN units u ON u.id=r.work_id
         LEFT JOIN versions v ON v.id=u.version_id LEFT JOIN sources s ON s.id=v.source_id
@@ -227,7 +229,7 @@ def reserve(db, task, work_id, attempt, settings, *, needs_vision=False,
                 state='waiting',finished_at=NULL WHERE provider_admissions.state<>'running'""",
                 (work_id, attempt, unit['attempt'] if unit else None, task, needs_vision, quality_first,
                  route_offset, Jsonb(health_probe) if health_probe else None, Jsonb(pinned) if pinned else None))
-            rows = db.execute("""SELECT r.*,u.id AS unit_id,
+            rows = db.execute("""SELECT r.*,u.id AS unit_id,u.version_id,
                 (u.id IS NULL OR (w.status='PENDING' AND EXISTS(
                     SELECT 1 FROM execution_spans s WHERE s.unit_id=u.id AND s.attempt=u.attempt
                     AND s.outcome='running' AND s.heartbeat_at>clock_timestamp()-interval '15 seconds'))) AS live
@@ -245,6 +247,8 @@ def reserve(db, task, work_id, attempt, settings, *, needs_vision=False,
                 latest and latest['paused'] and r['unit_id'])]
             limited = limits(db)
             configuration = settings['configuration']
+            from . import model_learning
+            model_learning.decorate(db, configuration, waiting)
             current = next(r for r in rows if str(r['work_id']) == str(work_id))
             chosen = plan(waiting, configuration, limited, [r['exclusive_key'] for r in active if r['exclusive_key']],
                           max(0, CAPACITY-len(active))).get(str(work_id))
@@ -259,6 +263,7 @@ def reserve(db, task, work_id, attempt, settings, *, needs_vision=False,
                     else:
                         admitted = db.execute('SELECT pg_try_advisory_lock(hashtextextended(%s,0)) AS acquired', (key,)).fetchone()['acquired']
                         if admitted:
+                            model_learning.admitted(db, current, choice)
                             db.execute("""UPDATE provider_admissions SET state='running',connection_id=%s,
                                 exclusive_key=%s,choice=%s,settings_revision=%s,admitted_at=clock_timestamp(),wait_code=NULL
                                 WHERE work_id=%s""", (account['id'], exclusive_key(account), Jsonb(choice), settings['revision'], work_id))

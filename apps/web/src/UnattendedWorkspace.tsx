@@ -21,6 +21,7 @@ import {queuePages,queueSection,reviewedPages,recheckingPages,type QueueSection,
 import {SourceRemoval} from './SourceRemoval.js';
 import {WorkingNow} from './WorkingNow.js';
 import {ClimbImports} from './ClimbImports.js';
+import {SourceClimbLedgerPanel} from './SourceClimbLedger.js';
 import {CategoryBadges,CategoryFilter,CategoryManager,CategoryPicker,SourceCategoryEditor,categoryFilterKey,savedCategoryFilter} from './SourceCategories.js';
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,reviewSubjectWindow,secondaryFacts} from './reviewCounts.js';
 import {addEvidence,emptyEvidence,evidenceChunks,pollDelay,withEvidence,type EvidenceCache} from './factEvidence.js';
@@ -550,7 +551,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
           {supportingTotal>supportMounted?<div className="review-more-rows"><Button type="text" onClick={()=>setSupport({key:windowKey,open:true,count:supportMounted+ROW_BATCH})}>
             {t('Show more subjects ({0} left on this page)',supportingTotal-supportMounted)}</Button></div>:null}</>:null}
       </section>:null}
-      {data?.climbs?<Collapse ghost items={[{key:'imports',label:t('RockSuite climb imports'),children:<ClimbImports climbs={data.climbs}/>}]} />:null}
+      {data?.climbs?<Collapse ghost items={[{key:'imports',label:t('RockSuite climb imports'),children:<Space direction="vertical"><ClimbImports climbs={data.climbs}/>{data.documentId && !archiveWorkspace && <SourceClimbLedgerPanel key={data.documentId} sourceId={sourceId} versionId={data.documentId}/>}</Space>}]} />:null}
       {data?.feedback?.length?<Collapse className="feedback-history" items={[{key:'feedback',label:t('Rejection feedback'),children:data.feedback.map(item=><article key={item.id}>
         <Tag>{t(item.state==='queued'?'Queued':item.state==='repairing'?'Repairing':item.state==='verifying'?'Verifying correction':item.state==='ready_for_review'?'Ready for review':'Needs clarification')}</Tag>
         <Paragraph>{item.prompt||t('No additional instructions')}</Paragraph>{item.summary?<Paragraph>{item.summary}</Paragraph>:null}</article>)}]}/>:null}

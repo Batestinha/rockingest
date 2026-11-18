@@ -139,6 +139,8 @@ def commit(db, actor, source_id, request_id, authorization):
             VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
                    (stable_id(request_id, str(fact['id'])), request_id, fact['id'], actor, decision['decision'],
                     fact['fact_sha256'], fact['evidence_sha256'], Jsonb(value), decision.get('note', '')))
+        from .model_learning import human_decision
+        human_decision(db,fact,decision['decision'],stable_id(request_id,str(fact['id'])),source_id)
         prompt = body.get('feedback', {}).get('prompt', '') or decision.get('note', '')
         if decision['decision'] == 'corrected':
             prompt = f"Requested correction of {fact['subject_name']} {fact['field']} to {value}. {prompt}"

@@ -75,7 +75,8 @@ def stages():
     from .topo_mask_recovery import sweep as recover_masks
     from .topo_clean_reuse import sweep as reuse_clean_pixels
     from .climb_inventory_coverage import maintain as inventory_coverage
-    return [('completion',maintain),('inventory_coverage',inventory_coverage),('preparation',preparation),('native_admission',schedule),('deliveries',resume_deliveries),
+    from .inventory_recovery import maintain as recover_entries
+    return [('completion',maintain),('inventory_coverage',inventory_coverage),('inventory_entries',recover_entries),('preparation',preparation),('native_admission',schedule),('deliveries',resume_deliveries),
             ('topo_escalations',sweep),('topo_pixels',recover_pixels),('topo_masks',recover_masks),('topo_clean_reuse',reuse_clean_pixels)]
 
 
