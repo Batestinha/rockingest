@@ -261,6 +261,9 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, ima
                     execution_scope=execution_scope)
         finally:
             lock.execute('SELECT pg_advisory_unlock(hashtextextended(%s,0))',(key,))
+            # Return the call's freed image and output buffers to the host.
+            from .memory_trim import trim
+            trim()
 
 
 def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None, health_probe=None, admission_session=None, admission=None, execution_scope=None):
