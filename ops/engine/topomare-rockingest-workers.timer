@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the Rockingest inference workers
+
+[Timer]
+OnBootSec=10min
+OnUnitInactiveSec=2min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

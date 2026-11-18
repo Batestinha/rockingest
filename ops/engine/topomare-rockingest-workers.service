@@ -1,0 +1,12 @@
+[Unit]
+Description=Rockingest: restart an exited inference worker through the storage-gated stack reload
+After=docker.service topomare-rockingest.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/topomare/rockingest/workers-watchdog.sh
+# The reload waits for the workers' health checks (compose --wait-timeout 120).
+TimeoutStartSec=400
+Nice=10
+StandardOutput=journal
+StandardError=journal
