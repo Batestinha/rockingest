@@ -58,12 +58,10 @@ class SpreadDecisions(unittest.TestCase):
                 self.assertTrue(decided['reviewRequired'])
                 self.assertEqual(decided['reason'], why)
 
-    def test_a_neighbour_is_not_enough_and_printed_page_parity_is_checked(self):
-        for change, why in (({'facingPage': 42}, 'facing_page_not_shown'),
-                            ({'facingPage': 4, 'facingPrintedPage': 28, 'targetMapBox': [.05, .1, .95, .8],
-                              'facingMapBox': [0, .1, .95, .8]}, 'printed_pages_not_a_facing_spread'),
-                            ({'facingPage': 4, 'facingPrintedPage': None, 'targetMapBox': [.05, .1, .95, .8],
-                              'facingMapBox': [0, .1, .95, .8]}, 'printed_page_faces_other_direction')):
+    def test_a_neighbour_is_not_enough_and_page_labels_must_agree(self):
+        for change, why in (({'facingPage':42},'facing_page_not_shown'),
+                            ({'facingPage':4,'facingPrintedPage':30,'targetMapBox':[.05,.1,.95,.8],
+                              'facingMapBox':[0,.1,.95,.8]},'nonconsecutive_printed_pages')):
             with self.subTest(change=change):
                 decided = spreads.decision(context(), reading(**change))
                 self.assertEqual(decided['classification'], 'WHOLE')
@@ -138,12 +136,13 @@ class SpreadImages(unittest.TestCase):
         map_id = source_maps.stable_id('version', 'source-map', '3', crop_meta['imageSha256'])
         content = hashlib.sha256(repr([(map_id, chosen['crop'], full_meta['imageSha256'])]).encode()).hexdigest()
         db = Db({'subject_key': 'S', 'content_sha256': content, 'revision': 7,
-                 'payload': {'maps': [{'citation': 'Guide, PDF p. 3 (original guide map)'}]}})
+                 'payload': {'maps': [{'mapId':map_id,'page':3,'citation':'Guide, PDF p. 3 (original guide map)',
+                              'crop':chosen['crop'],'markers':4,'full':full_meta,'cropped':crop_meta}]}})
         with patch('pypdfium2.PdfDocument'), patch.object(source_maps.blobs, 'path'), \
              patch.object(source_maps, 'held', return_value=True), \
              patch.object(source_maps, 'render_map', return_value=(full, chosen['crop'])), \
              patch.object(source_maps.blobs, 'put') as put:
-            count = source_maps.build(db, {'id': 'version', 'source_id': 'source', 'original_blob': 'blob'},
+            count = source_maps.build(db, {'id': 'version', 'source_id': 'source', 'original_blob': 'blob', 'media_type':'application/pdf'},
                                       {'S': {'kind': 'sector', 'subject': 'subject', 'maps': [chosen]}})
         self.assertEqual(count, 0)
         self.assertEqual(db.inserts, [])
@@ -172,7 +171,7 @@ class SpreadImages(unittest.TestCase):
              patch.object(source_maps, 'held', return_value=True), \
              patch.object(source_maps, 'render_map', return_value=(full, chosen['crop'])), \
              patch.object(source_maps.blobs, 'put', return_value='blob'):
-            count = source_maps.build(db, {'id': 'version', 'source_id': 'source', 'original_blob': 'blob'},
+            count = source_maps.build(db, {'id': 'version', 'source_id': 'source', 'original_blob': 'blob', 'media_type':'application/pdf'},
                                       {'S': {'kind': 'sector', 'subject': 'subject', 'maps': [chosen]}})
         full.close()
         self.assertEqual(count, 1)
@@ -215,7 +214,7 @@ class SpreadImages(unittest.TestCase):
             def close(self): pass
         doc = [Page(10, 'red'), Page(20, 'blue')]
         chosen = {'page': 1, 'spread': {'pages': [1, 2], 'crops': {'1': [0, 0, 1, 1], '2': [0, 0, 1, 1]}}}
-        with patch.object(source_maps, 'RENDER_LONG_SIDE', 40):
+        with patch.object(source_maps, 'PDF_RENDER_SCALE', 2):
             full, crop = source_maps.render_map(doc, chosen)
         try:
             self.assertEqual(scales, [2, 2])

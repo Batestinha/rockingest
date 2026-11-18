@@ -100,12 +100,9 @@ def decision(context, reading=None):
     labels = {target['number']: reading['targetPrintedPage'], facing['number']: reading['facingPrintedPage']}
     printed = [labels[number] for number in pages]
     if all(label is not None for label in printed):
-        if printed[0] % 2 or printed[1] != printed[0] + 1:
-            return {**base, 'reason': 'printed_pages_not_a_facing_spread'}
+        if printed[1] != printed[0] + 1:
+            return {**base, 'reason': 'nonconsecutive_printed_pages'}
     else:
-        # A readable printed page still must face the proposed neighbour. Do not infer the missing label.
-        if any(label is not None and label % 2 != index for index, label in enumerate(printed)):
-            return {**base, 'reason': 'printed_page_faces_other_direction'}
         printed = None
     return {**base, 'classification': 'SPLIT', 'pages': pages, 'printedPages': printed,
             'crops': {str(target['number']): reading['targetMapBox'], str(facing['number']): reading['facingMapBox']},

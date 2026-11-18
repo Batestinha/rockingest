@@ -352,6 +352,8 @@ def media(db, version, subjects, structure=None, *, plan=False, evidence=()):
     if structure:
         from .guide_outline import map_media
         maps, waiting = map_media(db, version, structure, subjects, plan=plan)
+        assigned = set(structure['nodes']).intersection(subjects)
+        result = [m for m in result if not (m['media']['kind']=='SOURCE_MAP' and m['subjectId'] in assigned)]
         result = [*result, *maps]; pending = sorted(set(pending) | set(waiting))
     return result, pending
 

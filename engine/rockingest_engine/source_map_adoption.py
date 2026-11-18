@@ -478,6 +478,10 @@ def _deliver_locked(plan, expected_sha256, owner_proof, send=None):
         _require(row['state'] == 'pending', 'delivery_state_changed')
     with connect() as db:
         checked(db)
+        queued = db.execute("SELECT details FROM audit WHERE resource_id=%s AND action=%s AND details->>'mapSetId'=%s LIMIT 1",
+                            (adoption_id,ACTION+'.assembly_requested',str(row['id']))).fetchone()
+        if queued:
+            return {'replayed':True,'mapSetId':str(row['id']),'delivery':None,'state':'CLIMB_ASSEMBLY_PENDING'}
         from .climb_assembly import request
         request(db,row['version_id'],subjects=[row['payload']['sourceSubjectId']])
         audit(db,None,ACTION+'.assembly_requested',adoption_id,{'mapSetId':str(row['id']),'ownerProofSha256':digest(owner_proof)})

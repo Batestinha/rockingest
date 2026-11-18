@@ -75,6 +75,8 @@ def prepare(db, version, candidate, rows):
     for record in approaches:
         facts = [r['payload'] for r in rows if str(r['revision_id']) in record['evidenceIds']]
         routing = next((r for r in candidate.get('approachRouting', []) if r['approachId'] == record['id']), None)
+        if candidate['access']['distances'][record['id']]['basis'] == 'ESTIMATED_GEOMETRY':
+            routing = {**(routing or {}), 'unassessedContinuation': True}
         key = wire_digest([record['id'], record['evidenceIds'], facts, routing, 'approach-classification-v2'])
         data = {'approachId': record['id'], 'evidenceIds': record['evidenceIds'], 'facts': facts,
                 'routing': routing, 'dependencySha256': key}

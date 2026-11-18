@@ -120,8 +120,12 @@ def assemble(images, continuous=False):
     boxes = [frame_box(image) for image in images]
     clean = [image.crop(box) for image, box in zip(images, boxes, strict=True)]
     try:
-        shift, evidence = translation(*clean) if continuous and len(clean) == 2 else (0, {'status': 'facing_originals'})
-        positions = [0, shift] if len(clean) == 2 else [0]*len(clean)
+        positions, joins = [0], []
+        for left, right in zip(clean, clean[1:]):
+            shift, proof = translation(left, right) if continuous else (0, {'status': 'facing_originals'})
+            positions.append(positions[-1] + shift)
+            joins.append(proof)
+        evidence = joins[0] if len(joins) == 1 else {'status': 'multiple_joins'}
         origin = min(positions)
         height = max(y+image.height for y, image in zip(positions, clean, strict=True))-origin
         full = Image.new('RGB', (sum(image.width for image in clean), height), 'white')
@@ -129,7 +133,7 @@ def assemble(images, continuous=False):
         for image, y in zip(clean, positions, strict=True):
             full.paste(image, (x, y-origin)); x += image.width
         return full, {'recipe': 'guide-map-layout-v1', 'frameBoxes': [list(box) for box in boxes],
-                      'verticalOffsets': positions, **evidence}
+                      'verticalOffsets': positions, 'joins': joins, **evidence}
     finally:
         for image in clean:
             image.close()

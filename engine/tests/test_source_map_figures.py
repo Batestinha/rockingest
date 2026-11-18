@@ -245,15 +245,25 @@ class InventoryPresentationTests(unittest.TestCase):
             result.append(item)
         return result
 
-    def test_same_owner_facing_pages_keep_the_book_layout_without_inventing_continuity(self):
+    def test_same_owner_facing_drawings_remain_two_original_maps(self):
         original = self.facing_maps()
         result = figures.presentation(original)
-        self.assertEqual(len(result), 1)
-        self.assertEqual(result[0]['spread']['pages'], [8, 9])
-        self.assertEqual(result[0]['spread']['classification'], 'FACING_PAGES')
-        self.assertTrue(result[0]['spread']['fullPagePresentation'])
-        self.assertEqual(source_maps.citation('Guide', result[0]), 'Guide, pp. 160–161 (original guide map)')
+        self.assertEqual([f['spread']['pages'] for f in result], [[8], [9]])
+        self.assertTrue(all(f['spread']['fullPagePresentation'] for f in result))
+        self.assertEqual(source_maps.citation('Guide', result[0]), 'Guide, p. 160 (original guide map)')
         self.assertNotIn('fullPagePresentation', original[0]['spread'])
+
+    def test_three_page_drawing_requires_both_adjacent_join_observations(self):
+        left, right = self.facing_maps()
+        for part, start in [(left,8),(right,9)]:
+            part['spread'].update(classification='SPLIT',pages=[start,start+1],printedPages=[152+start,153+start],
+                crops={str(n):[0,0,1,1] for n in (start,start+1)},continuity='Same contours across gutter',reason='matching_drawing_across_gutter')
+        joined = figures.presentation([right,left])
+        self.assertEqual([f['spread']['pages'] for f in joined], [[8,9,10]])
+        self.assertEqual([j['pages'] for j in joined[0]['spread']['joins']], [[8,9],[9,10]])
+        right['spread']['crops']['9'] = [0,0,.2,.1]
+        left['spread']['crops']['9'] = [.6,.5,.4,.5]
+        self.assertEqual(len(figures.presentation([left,right])),2)
 
     def test_unrelated_owners_unreadable_labels_and_nonfacing_pages_stay_separate(self):
         for change in ('owner', 'unreadable', 'parity', 'gap'):

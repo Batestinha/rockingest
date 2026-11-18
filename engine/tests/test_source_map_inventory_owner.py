@@ -25,6 +25,8 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
             # plan has no climbing markers and must not disappear from coverage.
             db.execute('DELETE FROM source_map_calibrations WHERE version_id=%s AND page_id<>%s',
                        (self.version, self.pages[2]))
+            db.execute("UPDATE facts SET superseded=true WHERE version_id=%s AND field='map_position' AND page_id<>%s",
+                       (self.version,self.pages[2]))
             wanted = figures.inputs(db, self.version)[0]
             context = wanted['input']
             owner = next(o['ref'] for o in context['owners'] if self.key in o['entityKeys'])
@@ -82,15 +84,15 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
             self.assertEqual(figures.due(db, version), [])
             publication = figures.publication(db, self.version)
             self.assertTrue(publication['complete'])
-            joined = publication['places'][self.key][0]
-            self.assertEqual(joined['spread']['pages'], [1, 2])
-            self.assertEqual(joined['spread']['printedPages'], [26, 27])
+            drawings = publication['places'][self.key]
+            self.assertEqual([f['spread']['pages'] for f in drawings], [[1],[2]])
+            self.assertEqual([f['spread']['printedPages'] for f in drawings], [[26],[27]])
             plan = source_maps.plan(db, version)
             source_maps.build(db, version, plan)
             row = db.execute('SELECT payload FROM source_maps WHERE version_id=%s AND subject_key=%s '
                              'ORDER BY revision DESC LIMIT 1', (self.version, self.key)).fetchone()
-            self.assertEqual(row['payload']['maps'][0]['citation'],
-                             'Fixture guide, pp. 26–27 (original guide map)')
+            self.assertEqual([m['citation'] for m in row['payload']['maps']],
+                ['Fixture guide, p. 26 (original guide map)','Fixture guide, p. 27 (original guide map)'])
             self.assertEqual(source_maps.build(db, version, plan), 0)
 
     def inventory(self, db, number, owner, split):
@@ -120,25 +122,19 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
             self.inventory(db, 2, self.key, True)
             self.assertNotEqual(source_maps.input_digest(db, self.version), before)
             partial = source_maps.plan(db, version)
-            self.assertEqual(partial[self.key]['maps'][0]['spread']['pages'], [2, 3])
-            self.assertEqual(partial[self.key]['maps'][1]['retained']['map'],
-                             next(m for m in self.base['payload']['maps'] if m['page'] == 5))
-            self.assertEqual(partial[self.other_key]['maps'], [])
-            self.assertEqual(source_maps.build(db, version, partial), 2)
-            first = db.execute('SELECT payload,images FROM source_maps WHERE version_id=%s AND subject_key=%s AND revision=2',
-                               (self.version, self.key)).fetchone()
-            self.assertEqual([m['page'] for m in first['payload']['maps']], [2, 5])
-            self.assertEqual(source_maps.map_pages(self.version, first['payload']['maps'][0]), {2, 3})
-            old_index = next(i for i, m in enumerate(self.base['payload']['maps']) if m['page'] == 5)
-            self.assertEqual(first['images'][1], self.base['images'][old_index])
+            self.assertTrue(partial[self.key]['preserve'])
+            self.assertTrue(partial[self.other_key]['preserve'])
             self.assertEqual(source_maps.build(db, version, partial), 0)
+            prior = db.execute('SELECT payload,images FROM source_maps WHERE id=%s', (self.base['id'],)).fetchone()
+            self.assertEqual(prior['payload'], self.base['payload'])
+            self.assertEqual(prior['images'], self.base['images'])
             self.inventory(db, 5, self.other_key, False)
             self.assertEqual(figures.due(db, version), [])
             planned = source_maps.plan(db, version)
             self.assertEqual(planned[self.key]['maps'][0]['spread']['pages'], [2, 3])
             self.assertEqual([m['page'] for m in planned[self.other_key]['maps']], [5])
             self.assertEqual(source_maps.build(db, version, planned), 2)
-            rows = db.execute('SELECT subject_key,payload FROM source_maps WHERE version_id=%s AND revision=3',
+            rows = db.execute('SELECT subject_key,payload FROM source_maps WHERE version_id=%s AND revision=2',
                               (self.version,)).fetchall()
             payload = next(r['payload'] for r in rows if r['subject_key'] == self.key)
             self.assertEqual(payload['maps'][0]['citation'], 'Fixture guide, pp. 26–27 (original guide map)')
@@ -150,7 +146,7 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
     def test_partial_plan_is_acknowledged_without_repeated_rewrites_and_new_evidence_resumes_it(self):
         with connect() as db, only_source(self.source):
             self.inventory(db, 2, self.key, True)
-            self.assertEqual(source_maps.maintain(db), 2)
+            self.assertEqual(source_maps.maintain(db), 0)
             before = db.execute('SELECT count(*) AS n FROM source_maps WHERE version_id=%s', (self.version,)).fetchone()['n']
             with patch.object(source_maps, 'build') as build:
                 self.assertIsNone(source_maps.maintain(db))
@@ -250,7 +246,8 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
             with connect() as db:
                 self.assertIsNone(source_maps.maintain(db))
                 db.execute('UPDATE sources SET auto_publish=NULL WHERE id=%s', (self.source,))
-            self.assertEqual(source_maps.deliver_pending(send), 2)
+            self.assertEqual(source_maps.deliver_pending(send), 0)
+            send.assert_not_called()
 
     def test_a_hold_changed_after_selection_is_rechecked_before_transport(self):
         with connect() as db:

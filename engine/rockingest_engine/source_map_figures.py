@@ -19,7 +19,8 @@ STAGE = 'source_map_inventory'
 LEGACY_RECIPE = 'source-map-inventory-v2'
 PREVIOUS_RECIPE = 'source-map-inventory-v3'
 PARKING_RECIPE = 'source-map-inventory-v4'
-RECIPE = 'source-map-inventory-v5'
+REGION_RECIPE = 'source-map-inventory-v5'
+RECIPE = 'source-map-inventory-v6'
 TASK = 'topo_extraction'
 MAX_FIGURES = 12
 
@@ -107,12 +108,18 @@ connections to identify the owner. Explicitly inspect a map discovered on a neig
 the target of a recovery question. Keep uncertainty explicit; do not raise confidence to satisfy validation.
 
 """ + PREVIOUS_PROMPT
-PROMPT = """Regions may own original overview maps locating several areas, just as areas own maps of sectors.
+REGION_PROMPT = """Regions may own original overview maps locating several areas, just as areas own maps of sectors.
 For sourceKind=web, supplied pages are independent original web images, not facing book leaves.
 Never join separate web images as a book spread or infer physical page labels from their capture indices.
 Preserve each applicable complete original map, including approach and parking maps.
 
 """ + PARKING_PROMPT
+PROMPT = REGION_PROMPT.replace("the next odd printed right pages.", "the next printed page.").replace(
+    "A continuous drawing is represented once as SPLIT with BOTH fragments.",
+    "For a continuous drawing over multiple consecutive leaves, report each adjacent SPLIT pair with its own "
+    "matching cartographic features and gutter evidence, including an odd-to-even page turn. "
+    "Both readings must identify the same figure on a shared middle leaf. Separate drawings each retain an identity.")
+REGION_READER = digest({'prompt': REGION_PROMPT, 'schema': SCHEMA})
 LEGACY_READER = digest({'prompt': LEGACY_PROMPT, 'schema': LEGACY_SCHEMA})
 PREVIOUS_READER = digest({'prompt': PREVIOUS_PROMPT, 'schema': SCHEMA})
 PARKING_READER = digest({'prompt': PARKING_PROMPT, 'schema': SCHEMA})
@@ -128,6 +135,8 @@ def reader(context):
         return PREVIOUS_PROMPT, SCHEMA
     if identity == PARKING_READER:
         return PARKING_PROMPT, SCHEMA
+    if identity == REGION_READER:
+        return REGION_PROMPT, SCHEMA
     if identity == READER:
         return PROMPT, SCHEMA
     raise RuntimeError('source_map_inventory_recipe_changed')
@@ -372,8 +381,8 @@ def compatible_readings(wanted, existing):
     return {key: row for key, row in existing.items()
             if (row.get('receipt') or {}).get('state') != 'superseded'
             and row['input'].get('stage') == STAGE
-            and row['input'].get('recipe') in (LEGACY_RECIPE, PREVIOUS_RECIPE, PARKING_RECIPE, RECIPE)
-            and row['input'].get('readerSha256', READER) in (LEGACY_READER, PREVIOUS_READER, PARKING_READER, READER)
+            and row['input'].get('recipe') in (LEGACY_RECIPE, PREVIOUS_RECIPE, PARKING_RECIPE, REGION_RECIPE, RECIPE)
+            and row['input'].get('readerSha256', READER) in (LEGACY_READER, PREVIOUS_READER, PARKING_READER, REGION_READER, READER)
             and row['input']['pages']
             and all(pages.get(p['number']) == p for p in row['input']['pages'])}
 
@@ -741,39 +750,56 @@ def classified(db, version_id):
 
 
 def presentation(figures):
-    """Preserve complete originals; approximate model boxes must not cut map ink.
-
-    Facing originals with one map apiece and the same owner are presented as the
-    book spread even if the reader calls them separate drawings. This is page
-    layout, not a claim of geographical continuity or an image registration.
-    """
-    page_counts = {}
+    """Only a verified adjoining pair may extend the same drawing across a page."""
+    parts = []
     for figure in figures:
-        for page in figure['spread']['pages']:
-            page_counts[page] = page_counts.get(page, 0) + 1
-    result = []
-    for figure in sorted(figures, key=lambda figure: figure['page']):
         spread = figure['spread']
-        complete_originals = all(page_counts[page] == 1 for page in spread['pages'])
-        current = {**figure, 'spread': {**spread, 'fullPagePresentation': complete_originals}}
-        prior = result[-1] if result else None
-        left = prior['spread'] if prior else {}
-        left_labels, right_labels = left.get('printedPages'), spread.get('printedPages')
-        if (prior and complete_originals and left.get('fullPagePresentation') and
-                len(left['pages']) == len(spread['pages']) == 1 and
-                spread['pages'][0] == left['pages'][0] + 1 and
-                set(prior['ownerRefs']) == set(figure['ownerRefs']) and left_labels and right_labels and
-                left_labels[0] % 2 == 0 and right_labels[0] == left_labels[0] + 1):
-            result[-1] = {**prior, 'ownershipEvidence': prior['ownershipEvidence'] + '\n' + figure['ownershipEvidence'],
-                'spread': {**left, 'classification': 'FACING_PAGES',
-                    'confidence': min(left['confidence'], spread['confidence']),
-                    'pages': left['pages'] + spread['pages'], 'printedPages': left_labels + right_labels,
-                    'crops': {**left['crops'], **spread['crops']},
-                    'reason': 'same_owner_facing_original_pages',
-                    'evidence': left['evidence'] + '\n' + spread['evidence'],
-                    'continuity': 'Original facing pages presented together; drawing continuity is not inferred.'}}
+        if spread['classification'] == 'FACING_PAGES':
+            for i, page in enumerate(spread['pages']):
+                parts.append({**figure, 'page': page, 'spread': {**spread, 'pages': [page], 'classification': 'WHOLE',
+                    'printedPages': [spread['printedPages'][i]] if spread.get('printedPages') else None,
+                    'crops': {str(page): spread['crops'][str(page)]}}})
         else:
-            result.append(current)
+            parts.append(figure)
+    result = []
+    def reading_order(figure):
+        spread = figure['spread']
+        page = spread['pages'][0]
+        x, y, *_ = spread['crops'].get(str(page), [0, 0])
+        return (page, -len(spread['pages']), y, x)
+    for part in sorted(parts, key=reading_order):
+        spread = part['spread']
+        if any(same_figure(part, old) for old in result):
+            continue
+        joins = []
+        if spread['classification'] == 'SPLIT':
+            joins = [{'pages': spread['pages'], 'evidence': spread['continuity'], 'reason': spread['reason']}]
+        matching = [old for old in result if joins and old['spread'].get('joins')
+                    and old['spread']['pages'][-1] == spread['pages'][0]
+                    and set(old['ownerRefs']) == set(part['ownerRefs']) and same_figure(old, part, owners=False)]
+        if len(matching) == 1:
+            old = matching[0]
+            a = old['spread']
+            # A middle leaf must identify the very same drawing on both readings.
+            # Use the full union of its extents when consecutive readings vary slightly.
+            page = str(spread['pages'][0])
+            boxes = [a['crops'][page], spread['crops'][page]]
+            x, y = min(b[0] for b in boxes), min(b[1] for b in boxes)
+            middle = [x, y, max(b[0]+b[2] for b in boxes)-x, max(b[1]+b[3] for b in boxes)-y]
+            labels = a.get('printedPages') and spread.get('printedPages')
+            if labels and a['printedPages'][-1] != labels[0]:
+                raise ValueError('conflicting_printed_page_labels')
+            old['spread'] = {**a, 'pages': a['pages']+spread['pages'][1:],
+                'printedPages': a['printedPages']+labels[1:] if labels else None,
+                'crops': {**a['crops'], **spread['crops'], page: middle}, 'joins': a['joins']+joins}
+        else:
+            result.append({**part, 'spread': {**spread, 'joins': joins}})
+    counts = {}
+    for figure in result:
+        for page in figure['spread']['pages']:
+            counts[page] = counts.get(page, 0) + 1
+    for figure in result:
+        figure['spread']['fullPagePresentation'] = all(counts[p] == 1 for p in figure['spread']['pages'])
     return result
 
 
@@ -787,6 +813,6 @@ def same_figure(a, b, *, owners=True):
         x, y, w, h = a['spread']['crops'][str(page)]
         bx, by, bw, bh = b['spread']['crops'][str(page)]
         intersection = max(0, min(x + w, bx + bw) - max(x, bx)) * max(0, min(y + h, by + bh) - max(y, by))
-        if intersection / min(w * h, bw * bh) < .8:
+        if intersection / max(w * h, bw * bh) < .8:
             return False
     return True

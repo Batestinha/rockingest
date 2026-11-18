@@ -1,3 +1,4 @@
+import {sourceAccessContributions,type PlannedParkings} from '../src/source-access.js';
 import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
 import {assemble,assembleClimb,validate,validateGraph,type AssemblyInput,type Candidate} from '../src/assemble.js';
@@ -296,4 +297,27 @@ describe('producer-owned climb assembly',()=>{
     expect(unsettled.errors).toEqual(['unfinished_subject:'+f.ids.rock]);
     expect(assembleClimb({...input,pendingMediaSubjects:[reading]}).errors).toEqual(['unfinished_media:'+reading]);
   });
+});
+
+it('keeps a named guide parking across sectors and estimates only between two established endpoints',()=>{
+  const f=fixture(),parking={name:'Church car park',where:'By the gate',sourceSubjectId:randomUUID(),point:[-9.004,38] as [number,number]};
+  const claim={schemaVersion:1,name:'Gate walk',parking,directions:'Follow the wall to the crag.',minutes:12,metres:null,steepnessStars:null,safetyStars:null,
+    line:null,lineOrigin:null};
+  const ids=new Map<string,string>();
+  const identity=(key:string)=>{const id=ids.get(key)??randomUUID();ids.set(key,id);return id;};
+  const parkings:PlannedParkings=new Map();
+  const base={sourceId:f.input.sourceId,parentId:f.ids.area,visibility:'PUBLIC' as const,identity,parkings};
+  const footprint={type:'Polygon' as const,coordinates:[[[-9.001,37.999],[-8.999,37.999],[-8.999,38.001],[-9.001,38.001],[-9.001,37.999]]] as [number,number][][]};
+  const rows=(sectorId:string,withBoundary:boolean,name:string)=>sourceAccessContributions({...base,key:sectorId,subjectId:sectorId,sectorId,
+    rows:[f.row('sector','approach_route',{...claim,parking:{...parking,name}})],sectorFootprint:withBoundary?footprint:null});
+  const first=rows(f.ids.sector,false,parking.name);
+  expect(first.find(r=>r.contribution.fields.kind==='APPROACH')!.contribution.fields).toMatchObject({description:claim.directions,segmentIds:[]});
+  expect(first.some(r=>r.contribution.fields.kind==='PATH_SEGMENT')).toBe(false);
+  const second=rows(f.ids.neighbour,true,'Church parking');
+  const segment=second.find(r=>r.contribution.fields.kind==='PATH_SEGMENT')!;
+  expect(segment.contribution.fields.pathSections).toMatchObject([{mode:'FREE',path:{segmentId:segment.id,revision:1,classification:'ESTIMATED_CONNECTOR'}}]);
+  expect(segment.contribution.fields.line!.coordinates[0]).toEqual(parking.point);
+  expect(segment.contribution.fields.line!.coordinates[1]![0]).toBeCloseTo(-9.001,5);
+  expect([...parkings.values()][0]!.contribution.fields.sectorIds.sort()).toEqual([f.ids.sector,f.ids.neighbour].sort());
+  expect(parkings.size).toBe(1);
 });

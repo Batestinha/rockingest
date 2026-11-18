@@ -687,49 +687,42 @@ def parent_overrides(structure, chain_parents):
 
 
 def map_media(db, version, structure, subjects, *, plan=False):
-    """Original guide map pages of outline places, staged as SOURCE_MAP media."""
-    from .climb_assets import asset_id, remember
-    media, pending = [], set()
-    pages = {p['number']: p for p in db.execute('''SELECT id,number,image_blob,width,height FROM pages
-        WHERE version_id=%s AND image_blob IS NOT NULL''', (version['id'],)).fetchall()}
-    # Assembly uses sorted subjects; the seal uses dependency order. The same
-    # staged maps must produce identical proof bytes in either traversal.
-    for subject in sorted(subjects):
-        node = structure['nodes'].get(subject)
-        if not node or node['guideMaps']['status'] != 'PRESENT':
+    """Resolve directly assigned, verified figures through the outline's exact identity bindings."""
+    from .climb_assets import map_attachments
+    owners = {subject:subject for subject in subjects if subject in structure['nodes']}
+    owners.update({old:place for old,place in structure.get('legacy',{}).items() if place in owners})
+    if not owners:
+        return [], []
+    values = map_attachments(db, version['id'], sorted(owners), plan)
+    output, waiting = [], set()
+    grouped = {}
+    for value in values:
+        owner = owners[value['subjectId']]
+        grouped.setdefault(owner, {})[value['id']] = value
+    for subject in sorted(set(owners.values())):
+        statement = structure['nodes'][subject]['guideMaps']
+        if statement['status']=='ABSENT':
+            if grouped.get(subject): waiting.add(subject)
             continue
-        for order, number in enumerate(node['guideMaps']['pageNumbers']):
-            page = pages.get(number)
-            if not page:
-                pending.add(subject); continue
-            map_id = stable_id(POLICY, str(version['id']), node['nodeId'], str(number))
-            prepared = db.execute('''SELECT a.* FROM guide_outline_map_assets m JOIN climb_media_assets a ON a.asset_id=m.asset_id
-                WHERE m.map_id=%s''', (map_id,)).fetchone()
-            if not prepared and plan:
-                data = blobs.read(page['image_blob'])
-                with Image.open(io.BytesIO(data)) as original:
-                    if original.width * original.height > 80_000_000:
-                        raise ValueError('guide_map_pixel_bound')
-                    image = original.convert('RGB'); output = io.BytesIO()
-                    image.save(output, 'JPEG', quality=92); width, height = image.size; image.close()
-                jpeg = output.getvalue()
-                import hashlib
-                sha = hashlib.sha256(jpeg).hexdigest()
-                identifier = remember(db, version['id'], {'imageSha256': sha, 'width': width, 'height': height}, blobs.put(jpeg))
-                db.execute('INSERT INTO guide_outline_map_assets(map_id,asset_id) VALUES(%s,%s) ON CONFLICT DO NOTHING',
-                           (map_id, identifier))
-                prepared = db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s', (identifier,)).fetchone()
-            if not prepared or not prepared['receipt']:
-                pending.add(subject); continue
-            receipt = prepared['receipt']
-            media.append({'subjectId': subject, 'drawing': None, 'media': {
-                'id': stable_id('rocksuite-guide-map', map_id, 'PAGE'), 'kind': 'SOURCE_MAP',
-                'assetId': str(prepared['asset_id']), 'revision': 1, 'problemIds': [], 'provider': 'CATALOG',
-                'sha256': receipt['sha256'], 'byteSize': receipt['byteSize'], 'mimeType': receipt['mimeType'],
-                'status': 'READY', 'attribution': f'Original guide map, page {number}',
-                'source': {'sourceId': str(version['source_id']), 'sourceDocumentId': str(version['id']), 'mapId': map_id,
-                           'page': number, 'role': 'PAGE', 'crop': None, 'order': order}}})
-    return media, sorted(pending)
+        ready, pages = [], set()
+        for value in grouped.get(subject, {}).values():
+            if value.get('unavailable'):
+                waiting.add(subject);break
+            source = value['source']
+            saved = db.execute('SELECT receipt FROM climb_media_assets WHERE asset_id=%s',(value['assetId'],)).fetchone()
+            receipt = saved and saved['receipt']
+            if not receipt:
+                waiting.add(subject);break
+            if source['role']=='PAGE': pages.add(source['page'])
+            ready.append({'subjectId':subject,'drawing':None,'media':{
+                'kind':'SOURCE_MAP','id':value['id'],'assetId':value['assetId'],'revision':1,'provider':'CATALOG',
+                'status':'READY','problemIds':[],'attribution':value['attribution'],'source':source,
+                **{k:receipt[k] for k in ('sha256','byteSize','mimeType')}}})
+        if statement['status']=='PRESENT' and not set(statement['pageNumbers'])<=pages:
+            waiting.add(subject)
+        if subject not in waiting:
+            output.extend(ready)
+    return output,sorted(waiting)
 
 
 def container_maps(structure, record, version):
@@ -743,9 +736,11 @@ def container_maps(structure, record, version):
     node = structure['nodes'][subject]
     maps = node['guideMaps']
     if maps['status'] == 'PRESENT':
-        ids = sorted({m['source']['mapId'] for m in record['fields']['media'] if m['kind'] == 'SOURCE_MAP'})
-        expected = sorted(stable_id(POLICY, str(version['id']), node['nodeId'], str(n)) for n in maps['pageNumbers'])
-        return {'status': 'PRESENT', 'mapIds': ids} if ids == expected else 'container_outline_maps_pending:' + record['id']
+        media = [m['source'] for m in record['fields']['media'] if m['kind']=='SOURCE_MAP'
+                 and m['source']['sourceDocumentId']==str(version['id'])]
+        ids = sorted({s['mapId'] for s in media})
+        pages = {s['page'] for s in media if s['role']=='PAGE'}
+        return {'status':'PRESENT','mapIds':ids} if ids and set(maps['pageNumbers'])<=pages else 'container_outline_maps_pending:'+record['id']
     if maps['status'] == 'ABSENT':
         return {'status': 'ABSENT', 'assessment': {'reason': maps['reason'][:2000], 'sourceDocumentId': str(version['id']),
             'sourceSha256': version['sha256'], 'assessmentId': structure['verificationId'],

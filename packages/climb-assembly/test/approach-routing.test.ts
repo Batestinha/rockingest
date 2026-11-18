@@ -3,7 +3,7 @@ import {describe,it,expect} from 'vitest';
 import {canonicalValue} from '@batestinha/rockexplorer/climbing/record-state';
 import {type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetworkShard,approachLength,joinApproachCoordinates} from '@batestinha/rockexplorer/climbing/approach-network';
 import {type ApproachEvidence} from '@batestinha/rockexplorer/climbing/approach-evidence';
-import {routeApproach} from '../src/approach-routing.js';
+import {estimateParking,routeApproach} from '../src/approach-routing.js';
 import {emptySourceFields} from '../src/source-record.js';
 
 const hash=(v:unknown)=>createHash('sha256').update(canonicalValue(v)).digest('hex');
@@ -68,4 +68,20 @@ describe('Rockingest approach routing',()=>{
     await expect(routeApproach({...f,proof:{...f.proof,proofSha256:'f'.repeat(64)}})).rejects.toThrow();
     await expect(routeApproach({...f,request:{...f.request,point:p(1)}})).rejects.toThrow('approach_routing_endpoints');
   });
+});
+
+it('keeps an estimated parking explicitly bound to an accessible road in the proof',async()=>{
+  const f=fixture();
+  const graph=network();f.proof.network=graph;
+  const edge=graph.shards[0]!.edges[0]!;
+  edge.tags={highway:'residential'};
+  const run=()=>{
+    graph.manifest.shards[0]!.sha256=hash(graph.shards[0]);
+    graph.binding.manifestSha256=hash(graph.manifest);
+    sign(f);
+    return estimateParking({sourceId:f.sourceId,request:f.request,proof:f.proof});
+  };
+  expect((await run()).point).toBeTruthy();
+  edge.tags.motor_vehicle='private';
+  expect((await run()).point).toBe(null);
 });

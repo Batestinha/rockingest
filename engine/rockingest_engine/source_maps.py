@@ -2,31 +2,24 @@
 
 Sector, area and region maps retain their source ownership, full original pages,
 figure crops and verified spread layout. Web images remain independent originals.
-The 256-map resource bound is explicit: overflow stays pending, never truncated.
+Each asset is staged individually. Publication retains the previous complete set until the replacement is ready.
 These internal sets are staged as immutable assets and travel with a climb's
 connected context. The former parent-only publication endpoint remains retired.
 """
-import base64
 import hashlib
 import io
-import os
 
-import httpx
 from psycopg.types.json import Jsonb
 
 from . import blobs
 from .db import audit, connect, stable_id
 
 CONTRACT = 'rockingest.source-map.v1'
-PUBLICATION_RECIPE = 'source-map-publication-v4'
-MAPS_PER_PLACE = 256
+PUBLICATION_RECIPE = 'source-map-publication-v5'
 SECTOR_MINIMUM_MARKERS = 2
 MARGIN = 0.08  # of the page, around the place's markers
-RENDER_LONG_SIDE = 2400  # pixels of the full-page render
+PDF_RENDER_SCALE = 3  # one scale for the entire document, 216 dpi in PDF page units
 JPEG_QUALITY = 88
-BATCH = 2
-# RockDB's intake (sidecar-94, migration 051) and the owner's CATALOG media provider are live (2026-11-10).
-DELIVERY_ENABLED = True
 KINDS = {'sector': 'SECTOR', 'area': 'AREA', 'region': 'REGION'}
 
 
@@ -84,7 +77,6 @@ def select(markers, places):
             candidates = [item for item in candidates if item[0][0]]  # its sectors' locator map before its own boulders
         candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
         if candidates:
-            if len(candidates) > MAPS_PER_PLACE: raise ValueError('source_map_publication_bound')
             chosen[place] = [item[2] for item in candidates]
     return chosen
 
@@ -97,7 +89,7 @@ def map_pages(version_id, meta):
     An unknown identity is preserved, never guessed from an image's aspect ratio.
     """
     number = meta['page']
-    candidates = [[number], [number, number + 1]]
+    candidates = [meta.get('pages'), [number], [number, number + 1]]
     sha = (meta['cropped'] or meta['full'])['imageSha256']
     for pages in candidates:
         if (isinstance(pages, list) and pages and all(type(page) is int and page > 0 for page in pages)
@@ -112,49 +104,19 @@ def reconcile(version_id, inventory, current, adopted=()):
     chosen = inventory['places']
     if inventory['complete']:
         return {key: {'maps': maps} for key, maps in chosen.items()}
+    # Once a complete edition exists the reader must never see a hybrid of two
+    # sets. A newly resolved place can still appear during first ingestion.
     complete = set(inventory['completePages'])
-    preserve = set(adopted)
-    retained, groups, blocked = {}, [], set()
-    for key, row in current.items():
-        if key in preserve:
-            continue
-        entries = []
-        for meta, image in zip(row['payload']['maps'], row['images'], strict=True):
+    held_pages = set()
+    for row in current.values():
+        for meta in row['payload']['maps']:
             pages = map_pages(version_id, meta)
-            if pages is None:
-                preserve.add(key)
-                break
-            entries.append((pages, {'page': meta['page'], 'retained': {'map': meta, 'images': image}}))
-        if key in preserve:
-            continue
-        retained[key] = entries
-        groups.extend(pages for pages, _ in entries)
-        for pages, _ in entries:
-            if not pages <= complete:
-                blocked.update(pages)
-    groups.extend(set(figure['spread']['pages']) for maps in chosen.values() for figure in maps)
-    # Never replace one half of a retained spread while its other half is held.
-    while True:
-        connected = blocked | {page for pages in groups if pages & blocked for page in pages}
-        if connected == blocked:
-            break
-        blocked = connected
-    complete -= blocked
-    result = {}
-    for key in set(chosen) | set(current):
-        if key in preserve:
-            result[key] = {'maps': [], 'preserve': True}
-            continue
-        maps = [figure for figure in chosen.get(key, []) if set(figure['spread']['pages']) <= complete]
-        old = [figure for pages, figure in retained.get(key, []) if not pages <= complete]
-        if not maps and key in current and len(old) == len(current[key]['payload']['maps']):
-            result[key] = {'maps': [], 'preserve': True}
-            continue
-        # The wire contract allows three figures. Do not evict an unresolved
-        # original merely to make room during a partial replacement.
-        result[key] = ({'maps': [], 'preserve': True} if old and len(maps) + len(old) > MAPS_PER_PLACE
-                       else {'maps': maps + old})
-    return result
+            if pages and not pages <= complete:
+                held_pages.update(pages)
+    return {key: ({'maps': [], 'preserve': True} if key in current or key in adopted else
+                  {'maps': [m for m in chosen.get(key, []) if set(m['spread']['pages']) <= complete
+                            and not held_pages.intersection(m['spread']['pages'])]})
+            for key in set(chosen) | set(current)}
 
 
 def plan(db, version):
@@ -175,11 +137,14 @@ def plan(db, version):
     chosen = reconcile(version['id'], inventory, current, adopted)
     subjects = {row['entity_key']: str(row['source_subject_id']) for row in db.execute(
         'SELECT entity_key,source_subject_id FROM source_entity_bindings WHERE entity_key=ANY(%s)', (list(places),)).fetchall()}
-    if any(len(place['maps']) > MAPS_PER_PLACE for place in chosen.values()):
-        raise ValueError('source_map_count_bound')  # Never silently discard original maps.
+    def order(figure):
+        page = figure['page']
+        spread = figure.get('spread', {})
+        box = spread.get('crops', {}).get(str(page)) or [0, 0]
+        return page, box[1], box[0]
     result = {key: {**place, 'kind': places.get(key),
                    'subject': subjects.get(key) or (current[key]['payload']['sourceSubjectId'] if key in current else None),
-                   'maps': sorted(place['maps'], key=lambda m: (m['page'], repr(m.get('spread', {}).get('crops'))))}
+                   'maps': sorted(place['maps'], key=order)}
               for key, place in chosen.items()}
     # Exact reviewed adoptions have their own successor proof. Ordinary upkeep
     # must not replace or withdraw those sets when its inventory recipe changes.
@@ -201,12 +166,12 @@ def _render(document, number):
         with Image.open(io.BytesIO(blobs.read(document[number]['image_blob']))) as original:
             if original.width*original.height>80_000_000:raise ValueError('source_map_pixel_bound')
             image=original.convert('RGB')
-        image.thumbnail((RENDER_LONG_SIDE,RENDER_LONG_SIDE))
         return image
     page = document[number - 1]
     try:
         width, height = page.get_size()
-        bitmap = page.render(scale=RENDER_LONG_SIDE / max(width, height))
+        if width*height*PDF_RENDER_SCALE**2 > 80_000_000: raise ValueError('source_map_pixel_bound')
+        bitmap = page.render(scale=PDF_RENDER_SCALE)
         try:
             return bitmap.to_pil().convert('RGB')
         finally:
@@ -267,7 +232,9 @@ def render_map(document, chosen, cache=None):
             sizes[number] = page.get_size()
         finally:
             page.close()
-    scale = RENDER_LONG_SIDE / max(max(size) for size in sizes.values())
+    scale = PDF_RENDER_SCALE
+    if sum(size[0] for size in sizes.values())*max(size[1] for size in sizes.values())*scale**2 > 80_000_000:
+        raise ValueError('source_map_spread_pixel_bound')
     rendered = []
     try:
         for number in pages:
@@ -310,7 +277,7 @@ def citation(title, chosen):
     return f'{title}, {pdf}{label} (original guide map)'[:2000]
 
 
-def build(db, version, planned):
+def build(db, version, planned, *, only=None):
     """Render and store each held place's set; returns how many sets got a new revision."""
     import pypdfium2
     source = db.execute('SELECT display_name,kind FROM sources WHERE id=%s', (version['source_id'],)).fetchone()
@@ -321,7 +288,8 @@ def build(db, version, planned):
         row['number']:row for row in db.execute('SELECT number,image_blob,url FROM pages WHERE version_id=%s AND image_blob IS NOT NULL',(version['id'],)).fetchall()}
     made, render_cache = 0, {}
     try:
-        for key in sorted(set(planned) | set(current)):
+        keys=set(planned) | set(current) if only is None else set(only)
+        for key in sorted(keys):
             place = planned.get(key) or {'kind': None, 'subject': current[key]['payload']['sourceSubjectId'], 'maps': []}
             if place.get('preserve'):
                 continue
@@ -348,16 +316,29 @@ def build(db, version, planned):
                 source_citation = (title+', '+str(document[chosen['page']]['url'] or 'captured source image')+' (original guide map)')[:2000] if isinstance(document,dict) else citation(title, chosen)
                 maps.append({'mapId': map_id, 'page': chosen['page'], 'citation': source_citation,
                              'crop': crop, 'markers': chosen['markers'], 'full': meta_full, 'cropped': meta_crop})
-                image_data.append({'full': data_full, 'cropped': data_crop})
+                originals = []
+                numbers = chosen.get('spread', {}).get('pages', [chosen['page']])
+                labels = chosen.get('spread', {}).get('printedPages') or []
+                if len(numbers) > 1:
+                    for index, number in enumerate(numbers):
+                        with _render(document, number) as original:
+                            image, data = _jpeg(original)
+                        originals.append({'page': number, 'image': image, 'blob': blobs.put(data),
+                                          **({'printedPage': labels[index]} if labels else {})})
+                    maps[-1].update(pages=numbers, joins=chosen['spread']['joins'],
+                                    originals=[{k:v for k,v in o.items() if k!='blob'} for o in originals])
+                elif labels:
+                    maps[-1]['printedPage'] = labels[0]
+                image_data.append({'full': data_full, 'cropped': data_crop, 'originals': [o['blob'] for o in originals]})
             content = hashlib.sha256(repr([(m['mapId'], m['crop'], m['full']['imageSha256']) for m in maps]).encode()).hexdigest()
             previous = current.get(key)
-            if previous and previous['content_sha256'] == content and (
-                    [m['citation'] for m in previous['payload']['maps']] == [m['citation'] for m in maps]):
+            if previous and previous['content_sha256'] == content and previous['payload']['maps'] == maps:
                 continue
             if not previous and not maps:
                 continue
             images = [item['images'] if 'images' in item else {
-                'full': blobs.put(item['full']), 'cropped': blobs.put(item['cropped']) if item['cropped'] else None}
+                'full': blobs.put(item['full']), 'cropped': blobs.put(item['cropped']) if item['cropped'] else None,
+                **({'originals':item['originals']} if item.get('originals') else {})}
                 for item in image_data]
             revision = (previous['revision'] + 1) if previous else 1
             kind = KINDS.get(place['kind']) or (previous['payload']['subjectKind'] if previous else 'SECTOR')
@@ -441,63 +422,10 @@ def maintain(db):
     return None
 
 
-class SourceMapRejected(RuntimeError):
-    def __init__(self, status):
-        self.status = status
-        super().__init__(f'rockdb_{status}')
-
-
 def send_set(row, send=None, *, before_send=None):
     raise RuntimeError("raw_fact_delivery_retired")
 
 
 def deliver_pending(send=None):
-    """Send ordinary waiting sets, with no transaction held over the network.
-
-    Adoption lineage stays held even when ordinary maintenance creates a later
-    revision. source_map_adoption.preview_delivery reviews that exact successor
-    before its scoped sender can deliver it with a fresh external owner proof.
-    """
-    origin, token_file = os.environ.get('ROCKDB_APPROVED_DELIVERY_ORIGIN'), os.environ.get('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')
-    if send is None and not (DELIVERY_ENABLED and origin and token_file):
-        return 0
-    with connect() as db:
-        rows = db.execute("""SELECT s.* FROM source_maps s JOIN versions v ON v.id=s.version_id
-            JOIN sources source ON source.id=v.source_id
-            WHERE s.state='pending' AND (s.retry_at IS NULL OR s.retry_at<=now())
-            AND v.current AND source.retired_at IS NULL AND coalesce(source.auto_publish,source.kind='file')
-            AND NOT EXISTS(SELECT 1 FROM source_maps n WHERE n.version_id=s.version_id AND n.subject_key=s.subject_key AND n.revision>s.revision)
-            AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=s.version_id AND a.action='source.map_spread_adopted'
-                AND a.details#>>'{binding,subjectKey}'=s.subject_key)
-            ORDER BY s.created_at LIMIT %s""", (BATCH,)).fetchall()
-    sent = 0
-    for row in rows:
-        try:
-            send_set(row, send, before_send=lambda: check_delivery_policy(row))
-        except SourceMapRejected as error:
-            with connect() as db:
-                db.execute("UPDATE source_maps SET state='failed',error_code=%s,attempts=attempts+1 WHERE id=%s",
-                           (f'rockdb_{error.status}', row['id']))
-            continue
-        except Exception as error:
-            with connect() as db:
-                db.execute("""UPDATE source_maps SET attempts=attempts+1,error_code=%s,
-                    retry_at=now()+least(interval '6 hours',interval '5 minutes'*power(2,attempts)) WHERE id=%s""", (type(error).__name__[:100], row['id']))
-            continue
-        with connect() as db:
-            db.execute("""UPDATE source_maps SET state=CASE WHEN id=%s THEN 'delivered' ELSE 'superseded' END,
-                delivered_at=CASE WHEN id=%s THEN now() ELSE delivered_at END,error_code=NULL
-                WHERE version_id=%s AND subject_key=%s AND state='pending' AND revision<=%s""",
-                       (row['id'], row['id'], row['version_id'], row['subject_key'], row['revision']))
-        sent += 1
-    return sent
-
-
-def check_delivery_policy(row):
-    """Recheck current approval and source holds after image loading, before HTTP."""
-    with connect() as db:
-        allowed = db.execute("""SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
-            WHERE v.id=%s AND v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file')""",
-            (row['version_id'],)).fetchone()
-        if not allowed or not held(db, row['version_id'], row['subject_key']):
-            raise RuntimeError('source_map_publication_held')
+    """Compatibility entry point. Original maps are published by sealed climb assembly."""
+    return 0

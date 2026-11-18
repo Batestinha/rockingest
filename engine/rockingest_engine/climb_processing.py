@@ -11,6 +11,7 @@ WORK = {
     'climb_requirements_pending': 'source_review', 'unfinished_media': 'topo_render',
     'container_neighbour_evidence_pending': 'container_maps',
     'container_map_assessment_pending': 'container_maps',
+    'container_outline_maps_pending': 'container_maps',
     'container_outline_maps_unresolved': 'container_maps',
     'container_map_staging_pending': 'container_maps',
     'approach_routing_pending': 'access', 'approach_classification_pending': 'access',

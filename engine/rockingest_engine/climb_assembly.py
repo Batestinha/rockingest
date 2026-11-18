@@ -21,8 +21,30 @@ from .fact_revisions import wire_digest
 from .delivery import checked_json, token, owner_deliveries_paused, source_copy, retry_delay
 
 CONTRACT = 'rocksuite.source-contribution.v2'
-RECIPE = 'rocksuite-climb-assembly-v4'
+RECIPE = 'rocksuite-climb-assembly-v4-guide-access-maps'
 BUNDLE = Path(__file__).with_name('assembly') / 'assembler.mjs'
+
+
+def send_contribution(client, origin, headers, payload, payload_sha256):
+    import base64
+    import hashlib
+    import json
+    width = 256 * 1024
+    data = json.dumps(payload, ensure_ascii=False, separators=(',', ':'), sort_keys=True, allow_nan=False).encode()
+    maps = sum(m['kind']=='SOURCE_MAP' for r in payload['records'] for m in r['fields']['media'])
+    if len(data)<=width and maps<=24:
+        return client.post(origin+'/v1/climbing/climb-deliveries', headers=headers, json=payload)
+    binding = {'idempotencyKey':str(payload['idempotencyKey']),'payloadSha256':payload_sha256,
+               'wireSha256':hashlib.sha256(data).hexdigest(),'pageCount':(len(data)+width-1)//width}
+    for index, start in enumerate(range(0,len(data),width)):
+        part = data[start:start+width]
+        sha = hashlib.sha256(part).hexdigest()
+        receipt = checked_json(client.post(origin+'/v1/climbing/climb-delivery-pages',headers=headers,
+            json={**binding,'contract':'rocksuite.delivery-page.v1','index':index,'sha256':sha,
+                  'data':base64.b64encode(part).decode()}))
+        if receipt!={'index':index,'sha256':sha}: raise ValueError('climb_delivery_page_receipt')
+    return client.post(origin+'/v1/climbing/climb-delivery-commit',headers=headers,
+                       json={**binding,'contract':'rocksuite.delivery-commit.v1'})
 
 
 class EvidenceChanged(ValueError):
@@ -252,6 +274,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     if not candidate['errors']:
         from .climb_preparation import prepare
         prepare(db,version,candidate,raw_rows)
+        from .climb_approach_routing import pin_physical_revisions
+        pin_physical_revisions(candidate, owner)
         expose_processing(candidate)
     identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
     if candidate['missing'] and not candidate['errors']:
@@ -330,7 +354,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         'previousRevisionId': head['revision_id'] if head else None, 'operation': 'UPSERT',
         'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 4, 'dependencySha256': candidate['dependencySha256'],
                      'completedAt': datetime.now(timezone.utc).isoformat(),
-                     'assessmentIds': sorted(set(assessment_ids(records)) | {r['assessmentId'] for r in candidate.get('approachRouting', [])})},
+                     'assessmentIds': sorted(set(assessment_ids(records)) | {r['assessmentId'] for r in [*candidate.get('approachRouting', []),*candidate.get('traceReceipts', [])]})},
         'records': records, 'approvals': sorted(approvals.values(), key=lambda r: r['requestId']),
         'sources': [{'sourceDocumentId': str(r['id']), 'sha256': r['sha256']} for r in source_rows],
         'releaseContextIds': sorted(set(head['context_ids'] if head else []) - {r['id'] for r in records}),
@@ -646,6 +670,8 @@ def accepted(db,row,receipt):
     compiler('receipt',receipt)
     if any(receipt[k]!=row['payload'][k] for k in ('idempotencyKey','climbId','revisionId','revision','operation')) or receipt['payloadSha256']!=row['payload_sha256']:
         raise RuntimeError('climb_receipt_mismatch')
+    from .climb_assets import acknowledge_maps
+    acknowledge_maps(db,row['payload'])
     db.execute("UPDATE climb_outbox SET state='delivered',receipt=%s,error_code=NULL,delivered_at=now() WHERE id=%s AND state<>'delivered'",(Jsonb(receipt),row['id']))
     db.execute('''UPDATE climb_work SET state=%s,last_progress_at=now(),updated_at=now()
         WHERE source_id=%s AND climb_id=%s AND state<>%s''',
@@ -753,8 +779,8 @@ def deliver_once(delivery_id, attempt):
                     db.execute('INSERT INTO source_copy_receipts(version_id,receipt) VALUES(%s,%s) ON CONFLICT DO NOTHING', (missing['id'], Jsonb(receipt)))
             raise RuntimeError('source_copy_pending')
         with httpx.Client(timeout=120, follow_redirects=False) as client:
-            response=client.post(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN']+'/v1/climbing/climb-deliveries',
-                headers={'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')},json=row['payload'])
+            response=send_contribution(client,os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'],
+                {'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')},row['payload'],row['payload_sha256'])
             if response.status_code==409 and len(response.content)<65536 and response.json().get('error') in ('climb_revision_conflict','SOURCE_REVISION_CONFLICT','DELIVERY_CONFLICT','climb_context_withdrawal_required'):
                 raise RuntimeError('climb_owner_changed')
             receipt=checked_json(response)

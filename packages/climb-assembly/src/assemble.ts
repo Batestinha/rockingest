@@ -1,3 +1,4 @@
+import {hasEstimatedSection} from '@batestinha/rockexplorer/climbing/access-presentation';
 import {completePhysicalHierarchy} from '@batestinha/rockexplorer/climbing/automatic-hierarchy';
 import {z} from 'zod';
 import {RawFactSchema} from './raw-facts.js';
@@ -8,6 +9,8 @@ import {RecordFieldsSchema,ClimbingRecordSchema,assertClimbingGraph,type RecordF
 import {sourceContextReference,isClimbSourceContribution,protectedClimbContext,missingClimbElements,hasClimbLocation,validateCurrentClimbDelivery,RockSuiteClimbDeliverySchema,RockSuiteClimbReceiptSchema} from '@batestinha/rockexplorer/climbing/climb-delivery';
 import {canonicalValue,newHumanRecord,replaceRecordReferences,newSourceRecord,contribute,RecordStateSchema,type RecordState} from '@batestinha/rockexplorer/climbing/record-state';
 import {sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type CurrentSourceFact} from './source-record.js';
+import {estimatedEntry,guideSection} from '@batestinha/rockexplorer/climbing/guide-access';
+import {emptySourceFields} from './source-record.js';
 import {sourceAccessContributions} from './source-access.js';
 
 import {SourcePitchSequenceSchema,VariantOfClaimSchema,VARIANT_OF_FIELD} from '@batestinha/rockexplorer/climbing/source-claims';
@@ -56,14 +59,15 @@ function accessPreparation(records:Candidate['records'],sectorId:string){
   const byId=new Map(records.map(r=>[r.id,r.fields])),sector=byId.get(sectorId)!;
   const parkings=records.filter(r=>r.fields.kind==='PARKING'&&r.fields.spatial.point).map(r=>r.id).sort();
   const approaches=records.filter(r=>r.fields.kind==='APPROACH').sort((a,b)=>a.id.localeCompare(b.id));
-  const distances:Record<string,{metres:number|null;basis:'GEOMETRY'|'SOURCE_STATED'|'UNKNOWN'}>={};
+  const distances:Record<string,{metres:number|null;basis:'GEOMETRY'|'ESTIMATED_GEOMETRY'|'SOURCE_STATED'|'UNKNOWN'}>={};
   const routing:Record<string,[number,number]>={};
   let connected=false,reaches=false;
   for(const {id,fields:r} of approaches){
     const parts=r.segmentIds.map(s=>byId.get(s)?.line?.coordinates);
     const line=parts.length&&parts.every(Boolean)?joinApproachCoordinates(parts as [number,number][][]):null;
     const metres=line?approachLength(line):r.sourceAccess?.metres??null;
-    distances[id]={metres,basis:line?'GEOMETRY':metres?'SOURCE_STATED':'UNKNOWN'};
+    const estimated=r.segmentIds.some(id=>hasEstimatedSection(byId.get(id)?.pathSections));
+    distances[id]={metres,basis:line?(estimated?'ESTIMATED_GEOMETRY':'GEOMETRY'):metres?'SOURCE_STATED':'UNKNOWN'};
     const parking=r.parkingId?byId.get(r.parkingId)?.spatial.point:null;
     const starts=Boolean(parking&&line&&JSON.stringify(line[0])===JSON.stringify(parking.coordinates));
     connected||=starts;
@@ -75,6 +79,29 @@ function accessPreparation(records:Candidate['records'],sectorId:string){
   const missing=[...(!parkings.length?['parking' as const]:[]),...(!approaches.length?['approach' as const]:[]),
     ...(!connected?['parking_connection' as const]:[]),...(!reaches?['sector_border' as const]:[])];
   return {sectorId,distances,routing,complete:!missing.length,parkingIds:parkings,approachIds:approaches.map(r=>r.id),missing};
+}
+
+export function finishGuideAccess(raw:unknown){
+  const {records,sectorId}=z.object({records:z.array(z.object({id:z.string(),fields:RecordFieldsSchema}).passthrough()),
+    sectorId:z.string()}).parse(raw);
+  const byId=new Map(records.map(r=>[r.id,r])),outline=byId.get(sectorId)?.fields.spatial.footprint;
+  const added:Candidate['records']=[],updated:{id:string;segmentIds:string[]}[]=[];
+  for(const a of records){
+    const r=a.fields,basis=r.sourceAccess?.guideEvidence;
+    if(r.kind!=='APPROACH'||r.sectorId!==sectorId||!basis||!r.parkingId)continue;
+    const parking=byId.get(r.parkingId)?.fields.spatial.point?.coordinates;
+    if(!parking)continue;
+    const first=r.segmentIds.length?byId.get(r.segmentIds[0]!)?.fields.line?.coordinates[0]:undefined;
+    const coords=first?(approachMetres(parking,first)>.01?[parking,first]:undefined):
+      !r.segmentIds.length&&r.description.trim()&&outline?estimatedEntry(parking,outline):undefined;
+    if(!coords)continue;
+    const id=identity('estimated-access:'+a.id+(first?':parking':':entry'));
+    const fields={...emptySourceFields('PATH_SEGMENT',r.name),generated:true,sources:r.sources,stage:r.stage,line:{type:'LineString' as const,coordinates:coords},
+      pathSections:[guideSection(coords,id,basis,true)]};
+    added.push({id,fields,aliases:[],evidenceIds:[basis.evidenceId],replaces:[]});r.segmentIds=[id,...r.segmentIds];updated.push({id:a.id,segmentIds:r.segmentIds});
+  }
+  const all=[...records,...added].map(r=>({id:r.id,fields:r.fields,aliases:[],evidenceIds:[],replaces:[]}));
+  return {added,updated,access:accessPreparation(all,sectorId)};
 }
 
 /** All source interpretation happens here, before the outbox exists. No receiver
@@ -216,6 +243,9 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       // The outline states its places' guide maps; an earlier reading's map assignment is not repeated.
       fields.media=[...new Map(input.photos.filter(p=>identitySubjects.includes(p.subjectId)||evidence.includes(p.subjectId)&&p.media.kind!=='SOURCE_MAP')
         .map(p=>[p.media.id,p.media])).values()];
+      if(identitySubjects.some(id=>input.pendingMediaSubjects.includes(id))&&!fields.media.some(m=>m.kind==='SOURCE_MAP')){
+        fields.media.push(...accepted.get(id)?.record.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source?.sourceId===input.sourceId)??[]);
+      }
       if(['SECTOR','AREA','REGION','BOULDER','CLIFF'].includes(recordKind))fields.grouping={membership:'EXPLICIT',nameComponents:[]};
       if(['BOULDER','CLIFF'].includes(recordKind)){
         const hint=sourceLocationHint([subject,...chain.slice(chain.indexOf(subject)+1)].map(id=>({kind:kinds.get(id)??'',rows:groups.get(id)??[]})));
@@ -260,6 +290,8 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       const access=sourceAccessContributions({key:'climbing_ingest:'+input.sourceId+':'+sector,sourceId:input.sourceId,subjectId:sector,
         sectorId:canonical(sector),parentId:area?canonical(area):null,visibility:'PUBLIC',rows:groups.get(sector)!,
         sectorFootprint:records.find(r=>r.id===canonical(sector))?.fields.spatial.footprint??null,
+        priorParking:id=>{const state=accepted.get(id);const point=state?.corrections.spatial?.point;
+          const retained=state?.record;return point?{point:point.coordinates,estimated:false,corrected:true}:retained?.spatial.point?{point:retained.spatial.point.coordinates,estimated:Boolean(retained.parkingEstimate)}:undefined;},
         identity:key=>aliases.get(key)??identity(key),parkings:new Map(),known:key=>aliases.get(key)});
       for(const a of access){
         const fields=a.contribution.fields,prior=accepted.get(a.id)?.record;

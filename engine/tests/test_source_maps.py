@@ -63,11 +63,11 @@ class PageGroupPublicationTests(unittest.TestCase):
         meta, image = self.stored([2, 3, 4])
         self.assertIsNone(source_maps.map_pages('version', meta))
 
-    def test_verified_pages_with_no_map_remove_stale_assignments_only_on_those_pages(self):
+    def test_incomplete_inventory_preserves_the_complete_accepted_set(self):
         current = {'area': self.row([2], [5])}
-        result = source_maps.reconcile('version', {'complete': False, 'completePages': [2], 'places': {}}, current)
-        self.assertEqual([m['retained']['map']['page'] for m in result['area']['maps']], [5])
-        self.assertEqual(result['area']['maps'][0]['retained']['images'], current['area']['images'][1])
+        partial = source_maps.reconcile('version', {'complete':False,'completePages':[2],'places':{}}, current)
+        self.assertTrue(partial['area']['preserve'])
+        self.assertEqual(source_maps.reconcile('version', {'complete':True,'places':{}}, current), {})
 
     def test_an_unknown_retained_identity_holds_that_place_without_blocking_other_places(self):
         current = {'unknown': self.row([2], known=False)}
@@ -78,7 +78,7 @@ class PageGroupPublicationTests(unittest.TestCase):
         self.assertEqual(result['ready']['maps'], [figure])
 
     def test_a_partial_replacement_does_not_evict_unread_maps_at_the_contract_limit(self):
-        current = {'sector': self.row(*[[100+i] for i in range(source_maps.MAPS_PER_PLACE)])}
+        current = {'sector': self.row(*[[100+i] for i in range(300)])}
         result = source_maps.reconcile('version', {'complete': False, 'completePages': [2, 3],
             'places': {'sector': [{'page': 2, 'spread': {'pages': [2, 3]}}]}}, current)
         self.assertTrue(result['sector']['preserve'])

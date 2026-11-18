@@ -138,21 +138,80 @@ def attachments(db, version_id, plan=False, *, subjects=None):
             key=stable_id('rocksuite-media-recovery',fact['revisionId'])
             result[(fact['sourceSubjectId'],key)]={'subjectId':fact['sourceSubjectId'],'assetId':key,'kind':'PHOTO','attribution':'',
                 'drawing':None,'unavailable':True,'revisionId':fact['revisionId'],'errorCode':type(error).__name__+':'+str(error)[:160]}
+    for value in map_attachments(db,version_id,subjects,plan):
+        result[(value['subjectId'],value['id'])]=value
+    return list(result.values())
+
+
+def map_attachments(db,version_id,subjects,plan=False):
+    result = {}
     maps=db.execute('''SELECT DISTINCT ON(subject_key) * FROM source_maps WHERE version_id=%s
         AND (%s::text[] IS NULL OR payload->>'sourceSubjectId'=ANY(%s::text[]))
         ORDER BY subject_key,revision DESC''',(version_id,subjects,subjects)).fetchall()
     for row in maps:
         for order,(meta,images) in enumerate(zip(row['payload']['maps'],row['images'],strict=True)):
-            for role,key in [('PAGE','full'),('FIGURE','cropped')]:
-                if not meta[key]:continue
-                identifier=asset_id(meta[key]['imageSha256'])
-                if plan:remember(db,version_id,meta[key],images[key])
-                media_id=stable_id('rocksuite-guide-map',meta['mapId'],role)
-                result[(row['payload']['sourceSubjectId'],media_id)]={'subjectId':row['payload']['sourceSubjectId'],'assetId':identifier,'id':media_id,
-                    'kind':'SOURCE_MAP','attribution':meta['citation'],'drawing':None,'source':{'sourceId':row['payload']['sourceId'],
-                    'sourceDocumentId':str(version_id),'mapId':meta['mapId'],'page':meta['page'],'role':role,
-                    'crop':meta['crop'] if role=='FIGURE' else None,'order':order}}
+            originals = meta.get('originals', [])
+            if not originals:
+                from .source_maps import map_pages
+                footprint = map_pages(version_id, meta)
+                if footprint and len(footprint)>1:
+                    # Legacy composite bytes are not an original page. Require reassembly from verified leaves.
+                    hold = stable_id('guide-original-pages', meta['mapId'])
+                    subject = row['payload']['sourceSubjectId']
+                    result[(subject,hold)] = {'subjectId':subject,'id':hold,'assetId':hold,'kind':'SOURCE_MAP','unavailable':True}
+                    continue
+            if originals:
+                refs = [('PAGE', page['page'], page['image'], blob,
+                         {'printedPage': page['printedPage']} if page.get('printedPage') else {})
+                        for page, blob in zip(originals, images['originals'], strict=True)]
+                key = 'cropped' if meta['cropped'] else 'full'
+                refs.append(('FIGURE', meta['page'], meta[key], images[key], {'joinedPages': meta['pages'], 'joins': meta['joins']}))
+            else:
+                refs = [(role, meta['page'], meta[key], images[key],
+                         {'printedPage': meta['printedPage']} if meta.get('printedPage') else {})
+                        for role, key in [('PAGE','full'),('FIGURE','cropped')] if meta[key]]
+            for role, page, image, blob, extra in refs:
+                identifier = asset_id(image['imageSha256'])
+                if plan: remember(db, version_id, image, blob)
+                media_id = stable_id('rocksuite-guide-map', meta['mapId'], role, str(page)) if role=='PAGE' and page!=meta['page'] else stable_id('rocksuite-guide-map',meta['mapId'],role)
+                result[(row['payload']['sourceSubjectId'],media_id)] = {'subjectId':row['payload']['sourceSubjectId'],
+                    'assetId':identifier,'id':media_id,'kind':'SOURCE_MAP','attribution':meta['citation'],'drawing':None,
+                    'source':{'sourceId':row['payload']['sourceId'],'sourceDocumentId':str(version_id),'mapId':meta['mapId'],
+                              'page':page,'role':role,'crop':meta['crop'] if role=='FIGURE' else None,'order':order,**extra}}
     return list(result.values())
+
+
+def acknowledge_maps(db,payload):
+    """Only owner acceptance of every direct original and figure can acknowledge its source set."""
+    if payload.get('operation')!='UPSERT':
+        return
+    for record in payload['records']:
+        fields=record['fields']
+        if 'referenceRevision' in record or fields['kind'] not in ('REGION','AREA','SECTOR') or not fields.get('container'):
+            continue
+        subjects=[s['subjectId'] for s in fields['sources'] if s['sourceId']==payload['sourceId']]
+        if not subjects: continue
+        media=[m for m in fields['media'] if m['kind']=='SOURCE_MAP' and m['source']['sourceId']==payload['sourceId']]
+        for edition in payload['sources']:
+            version=edition['sourceDocumentId']
+            issued={(m['source']['mapId'],m['source']['page'],m['source']['role'],m['sha256']) for m in media
+                    if m['source']['sourceDocumentId']==version}
+            rows=db.execute("""SELECT DISTINCT ON(subject_key) id,payload,state FROM source_maps WHERE version_id=%s
+                AND payload->>'sourceSubjectId'=ANY(%s) ORDER BY subject_key,revision DESC""",(version,subjects))
+            for row in rows:
+                if row['state']!='pending': continue
+                expected=set()
+                for m in row['payload']['maps']:
+                    originals=m.get('originals')
+                    if originals:
+                        expected.update((m['mapId'],o['page'],'PAGE',o['image']['imageSha256']) for o in originals)
+                        expected.add((m['mapId'],m['page'],'FIGURE',(m['cropped'] or m['full'])['imageSha256']))
+                    else:
+                        expected.add((m['mapId'],m['page'],'PAGE',m['full']['imageSha256']))
+                        if m['cropped']:expected.add((m['mapId'],m['page'],'FIGURE',m['cropped']['imageSha256']))
+                if issued==expected and (issued or fields['container']['guideMaps']['status']=='ABSENT'):
+                    db.execute("""UPDATE source_maps SET state='delivered',delivered_at=now(),error_code=NULL,retry_at=NULL
+                        WHERE id=%s AND state='pending'""",(row['id'],))
 
 
 def plan(db,version_id, *, subjects=None, job=None):
@@ -222,15 +281,20 @@ def photos(db,version_id, *, subjects=None):
         receipt=asset['receipt']
         for drawing in drawings or [None]:
             result.append({'subjectId':value['subjectId'],'drawing':drawing,'media':{
-                'id':asset_id,'kind':kind,'assetId':asset_id,'revision':1,'problemIds':[],
+                'id':value['id'] if kind=='SOURCE_MAP' else asset_id,'kind':kind,'assetId':asset_id,'revision':1,'problemIds':[],
                 'provider':'CATALOG','sha256':receipt['sha256'],'byteSize':receipt['byteSize'],'mimeType':receipt['mimeType'],
                 'status':'READY','attribution':value['attribution'],
-                'imageView':{'id':value['assetId'],'role':'CLEANED' if preparation else 'ORIGINAL',
-                    'originalSha256':original or receipt['sha256'],'processing':processing},
+                **({} if kind=='SOURCE_MAP' else {'imageView':{'id':value['assetId'],'role':'CLEANED' if preparation else 'ORIGINAL',
+                    'originalSha256':original or receipt['sha256'],'processing':processing}}),
                 **({'preparation':preparation} if preparation else {}),
                 **({'source':value['source']} if 'source' in value else {})}})
         return receipt
+    map_pending = set()
     for value in values:
+        if value['kind']=='SOURCE_MAP':
+            if value.get('unavailable') or not append(value, 'SOURCE_MAP', value['assetId']):
+                map_pending.add(value['subjectId'])
+            continue
         if value.get('unavailable'):
             pending.add(value['subjectId']);continue
         kind=value['kind']
@@ -257,4 +321,5 @@ def photos(db,version_id, *, subjects=None):
         else:
             # A source sketch remains an original. It never claims native rendering proof.
             pending.add(value['subjectId'])
+    result = [r for r in result if r['media']['kind']!='SOURCE_MAP' or r['subjectId'] not in map_pending]
     return result,sorted(pending)

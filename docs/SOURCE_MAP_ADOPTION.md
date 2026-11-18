@@ -130,3 +130,7 @@ implementation or operation.
 Retain approved plans, evidence receipts and deployment artifacts. Remove only
 exact task staging and test resources when their review or recovery purpose has
 ended; never remove immutable evidence by inferred ownership.
+
+## Moving an accepted legacy spread into the shared map contract
+
+Use `python -m rockingest_engine.guide_access_rollout --version VERSION --reviewed-maps SOURCE_SUBJECT --owner-proof PROOF.json` with the existing fresh, scoped owner proof. The preview lists the retained set, owner, edition and verified replacement drawings. Every protected page must be covered by the complete current inventory. Apply the exact reviewed result by repeating the command with `--apply PREVIEW_SHA256`. The new set goes through normal climb assembly, catalog asset verification and owner acceptance. Prior sets and their adoption receipts remain available for audit.

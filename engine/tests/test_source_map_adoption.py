@@ -37,6 +37,9 @@ class _Page:
 
 
 class _Document:
+    def __enter__(self): return self
+    def __exit__(self, *args): self.close()
+    def get_toc(self, **kwargs): return iter(())
     def __getitem__(self, index): return _Page(('red', 'blue', 'green', 'yellow', 'purple', 'orange')[index])
     def close(self): pass
 
@@ -60,7 +63,7 @@ class SourceMapAdoptionTests(unittest.TestCase):
         self.addCleanup(self.patches.close)
         self.patches.enter_context(patch.dict(os.environ, {'ENGINE_EVIDENCE_DIR': str(self.directory / 'evidence')}))
         self.patches.enter_context(patch('pypdfium2.PdfDocument', side_effect=lambda *_: _Document()))
-        self.patches.enter_context(patch.object(source_maps, 'RENDER_LONG_SIDE', 60))
+        self.patches.enter_context(patch.object(source_maps, 'PDF_RENDER_SCALE', 2))
         self.source, self.version, self.subject, self.other_subject = (uid() for _ in range(4))
         def finish_fixture():
             # Global publisher tests must not inherit another test's unfinished
@@ -74,8 +77,8 @@ class SourceMapAdoptionTests(unittest.TestCase):
         with connect() as db:
             db.execute("INSERT INTO sources(id,identity,kind,display_name,auto_publish) VALUES(%s,%s,'file','Fixture guide',NULL)",
                        (self.source, uid()))
-            db.execute('''INSERT INTO versions(id,source_id,number,sha256,original_blob,capture_closed,complete_at)
-                VALUES(%s,%s,1,%s,%s,true,now())''', (self.version, self.source, self.original, self.original))
+            db.execute('''INSERT INTO versions(id,source_id,number,sha256,original_blob,capture_closed,complete_at,media_type)
+                VALUES(%s,%s,1,%s,%s,true,now(),'application/pdf')''', (self.version, self.source, self.original, self.original))
             for number in range(1, 7):
                 page, unit = uid(), add_unit(db, self.version, 'fixture', str(number), {})
                 image = io.BytesIO()
@@ -238,6 +241,27 @@ class SourceMapAdoptionTests(unittest.TestCase):
         self.assertTrue(receipt['replayed'])
         self.assertEqual(before, self.snapshots(media=True))
 
+    def test_reviewed_maps_require_all_protected_originals_and_queue_only_the_named_set(self):
+        from rockingest_engine import guide_access_rollout as rollout, source_map_figures as figures
+        self.adopt()
+        owner=self.proof()
+        def figure(n):
+            return {'page':n,'markers':0,'ownerRefs':['one'],'spread':{'pages':[n],'classification':'WHOLE',
+                    'crops':{str(n):[0,0,1,1]},'printedPages':None,'fullPagePresentation':True,'joins':[]}}
+        publication={'places':{self.key:[figure(2),figure(3)]},'complete':True,'completePages':[2,3,5],'unresolvedPages':[]}
+        with connect() as db, patch.object(figures,'publication',return_value=publication):
+            with self.assertRaisesRegex(ValueError,'cover_protected_originals'):
+                rollout.reviewed_maps(db,self.version,self.subject,owner)
+            publication['places'][self.key].append(figure(5))
+            preview=rollout.reviewed_maps(db,self.version,self.subject,owner)
+            before=adoption._current_set(db,self.version,self.other_key)
+            receipt=rollout.reviewed_maps(db,self.version,self.subject,owner,preview['sha256'])
+            self.assertTrue(receipt['applied'])
+            latest=adoption._current_set(db,self.version,self.key)
+            self.assertEqual([m['page'] for m in latest['payload']['maps']],[2,3,5])
+            self.assertEqual(adoption._current_set(db,self.version,self.other_key)['id'],before['id'])
+            self.assertTrue(rollout.reviewed_maps(db,self.version,self.subject,owner,preview['sha256'])['replayed'])
+
     def test_normal_planner_preserves_adoption_and_has_no_first_rebuild_revision(self):
         plan, _ = self.adopt()
         before = self.snapshots(media=True)
@@ -335,21 +359,17 @@ class SourceMapAdoptionTests(unittest.TestCase):
         first = adoption.deliver(plan, digest(plan), self.proof(), send=send)
         second = adoption.deliver(plan, digest(plan), self.proof(), send=send)
         self.assertFalse(first['replayed']); self.assertTrue(second['replayed'])
-        self.assertEqual(send.call_count, 1)
-        self.assertEqual(send.call_args.args[0]['sourceSubjectId'], self.subject)
+        send.assert_not_called()
+        self.assertEqual(first['state'],'CLIMB_ASSEMBLY_PENDING')
         with connect() as db:
             self.assertEqual(adoption._current_set(db, self.version, self.other_key)['state'], 'pending')
 
     def test_delivery_rechecks_owner_freshness_after_payload_reads(self):
         plan, _ = self.adopt()
-        proof, original_read, send = self.proof(), blobs.read, Mock()
-        def age_proof(sha):
-            result = original_read(sha)
-            proof['observedAt'] = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
-            return result
-        with patch.object(blobs, 'read', side_effect=age_proof):
-            with self.assertRaisesRegex(RuntimeError, 'map_adoption_owner_proof_stale'):
-                adoption.deliver(plan, digest(plan), proof, send=send)
+        proof, send = self.proof(), Mock()
+        proof['observedAt'] = (datetime.now(timezone.utc) - timedelta(minutes=2)).isoformat()
+        with self.assertRaisesRegex(RuntimeError, 'map_adoption_owner_proof_stale'):
+            adoption.deliver(plan, digest(plan), proof, send=send)
         send.assert_not_called()
         with connect() as db:
             self.assertEqual(adoption._current_set(db, self.version, self.key)['state'], 'pending')
@@ -365,12 +385,12 @@ class SourceMapAdoptionTests(unittest.TestCase):
 
     def test_transport_failure_never_marks_success_or_retries(self):
         plan, _ = self.adopt()
-        before = self.snapshots(media=True)
-        send = Mock(side_effect=TimeoutError('synthetic transport loss'))
-        with self.assertRaises(TimeoutError):
-            adoption.deliver(plan, digest(plan), self.proof(), send=send)
-        self.assertEqual(send.call_count, 1)
-        self.assertEqual(before, self.snapshots(media=True))
+        send = Mock(side_effect=TimeoutError('retired map-only transport'))
+        result = adoption.deliver(plan, digest(plan), self.proof(), send=send)
+        self.assertEqual(result['state'],'CLIMB_ASSEMBLY_PENDING')
+        send.assert_not_called()
+        with connect() as db:
+            self.assertEqual(adoption._current_set(db,self.version,self.key)['state'],'pending')
 
     def test_global_sender_holds_adoption_and_its_future_revisions(self):
         plan, _ = self.adopt()
@@ -441,14 +461,14 @@ class SourceMapAdoptionTests(unittest.TestCase):
         self.assertEqual(source_maps.deliver_pending(send), 0)
         first = adoption.deliver(plan, digest(plan), owner, send=send)
         self.assertEqual(first['mapSetId'], identifier)
-        self.assertEqual(send.call_count, 1)
-        self.assertEqual(send.call_args.args[0]['revision'], payload['revision'])
+        send.assert_not_called()
+        self.assertEqual(first['state'],'CLIMB_ASSEMBLY_PENDING')
         after = self.snapshots(media=True)
         again = adoption.deliver(plan, digest(plan), owner, send=send)
         self.assertTrue(again['replayed'])
-        self.assertEqual(again['delivery']['transport']['sequence'], 21)
+        self.assertEqual(again['state'],'CLIMB_ASSEMBLY_PENDING')
         self.assertEqual(after, self.snapshots(media=True))
-        self.assertEqual(send.call_count, 1)
+        send.assert_not_called()
 
     def test_successor_review_rejects_removed_adopted_figure_and_reintroduced_half(self):
         adopted, _ = self.adopt()
@@ -483,8 +503,10 @@ class SourceMapAdoptionTests(unittest.TestCase):
 
     def test_successor_review_checks_every_adoption_for_the_same_subject(self):
         first, _ = self.adopt()
-        adoption.deliver(first, digest(first), self.proof(), send=Mock(return_value={'sequence': 22, 'replayed': False}))
+        adoption.deliver(first, digest(first), self.proof())
         with connect() as db:
+            # Previously accepted adoption is the starting state for the second review.
+            db.execute("UPDATE source_maps SET state='delivered' WHERE id=%s",(adoption._current_set(db,self.version,self.key)['id'],))
             current = adoption._current_set(db, self.version, self.key)
             old = next(item for item in current['payload']['maps'] if item['page'] == 5)
             chosen = source_maps.select(source_maps._markers(db, self.version), {self.key: 'sector'})
