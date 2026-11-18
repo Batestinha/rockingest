@@ -9,6 +9,8 @@ from psycopg.types.json import Jsonb
 from .db import digest, audit
 from . import model_policy as p, model_history, model_trials
 
+LAST_RESORT = 'xai'
+
 
 def enabled(configuration, task):
     return p.policy(configuration.get('routing', {}).get('tasks', {}).get(task, {}))['enabled']
@@ -192,7 +194,10 @@ def decorate(db, configuration, requests):
         offset = 0 if request['quality_first'] else request['route_offset'] or request['attempt']
         if order:
             offset %= len(order); order = order[offset:] + order[:offset]
-        order.sort(key=lambda k: by_key[k]['accessType'] != 'subscription')
+        # Subscriptions first; within each access tier Grok stays the last resort (owner
+        # decision 2026-10-24). Neither a learned order nor attempt rotation may make it
+        # primary: on 2026-11-18 it led topo verification and timed out at 240 s per call.
+        order.sort(key=lambda k: (by_key[k]['accessType'] != 'subscription', by_key[k]['provider'] == LAST_RESORT))
         prior = db.execute('SELECT * FROM model_routing_decisions WHERE work_id=%s AND attempt=%s AND task=%s',
                            (request['work_id'], request['attempt'], task)).fetchone()
         challenger = None

@@ -686,8 +686,52 @@ def parent_overrides(structure, chain_parents):
     return result
 
 
+def outline_page(db, version, node, subject, number, order, page, *, plan=False):
+    """One printed page the verified outline assigns to a place, staged as its own PAGE original.
+
+    Returns the media entry, or None while the page image or its staging receipt is missing."""
+    from .climb_assets import remember
+    if not page:
+        return None
+    map_id = stable_id(POLICY, str(version['id']), node['nodeId'], str(number))
+    prepared = db.execute('''SELECT a.* FROM guide_outline_map_assets m JOIN climb_media_assets a ON a.asset_id=m.asset_id
+        WHERE m.map_id=%s''', (map_id,)).fetchone()
+    if not prepared and plan:
+        data = blobs.read(page['image_blob'])
+        with Image.open(io.BytesIO(data)) as original:
+            if original.width * original.height > 80_000_000:
+                raise ValueError('guide_map_pixel_bound')
+            image = original.convert('RGB'); encoded = io.BytesIO()
+            image.save(encoded, 'JPEG', quality=92); width, height = image.size; image.close()
+        jpeg = encoded.getvalue()
+        import hashlib
+        sha = hashlib.sha256(jpeg).hexdigest()
+        identifier = remember(db, version['id'], {'imageSha256': sha, 'width': width, 'height': height}, blobs.put(jpeg))
+        db.execute('INSERT INTO guide_outline_map_assets(map_id,asset_id) VALUES(%s,%s) ON CONFLICT DO NOTHING',
+                   (map_id, identifier))
+        prepared = db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s', (identifier,)).fetchone()
+    if not prepared or not prepared['receipt']:
+        return None
+    receipt = prepared['receipt']
+    return {'subjectId': subject, 'drawing': None, 'media': {
+        'id': stable_id('rocksuite-guide-map', map_id, 'PAGE'), 'kind': 'SOURCE_MAP',
+        'assetId': str(prepared['asset_id']), 'revision': 1, 'problemIds': [], 'provider': 'CATALOG',
+        'sha256': receipt['sha256'], 'byteSize': receipt['byteSize'], 'mimeType': receipt['mimeType'],
+        'status': 'READY', 'attribution': f'Original guide map, page {number}',
+        'source': {'sourceId': str(version['source_id']), 'sourceDocumentId': str(version['id']), 'mapId': map_id,
+                   'page': number, 'role': 'PAGE', 'crop': None, 'order': order}}}
+
+
 def map_media(db, version, structure, subjects, *, plan=False):
-    """Resolve directly assigned, verified figures through the outline's exact identity bindings."""
+    """A place's original guide maps: its directly assigned figure sets, plus every page the
+    verified outline states for it that no direct assignment covers.
+
+    The outline is the place's map statement. Direct source-map assignments are richer
+    (figure crops, verified spreads), but Cabo da Roca has none for its outline places;
+    without the outline's own pages a PRESENT statement waited forever (2026-11-18,
+    45 of 51 v2 climbs held by the region's maps). A legacy composite that still needs
+    reassembly from verified leaves is not published, and it no longer holds the place.
+    """
     from .climb_assets import map_attachments
     owners = {subject:subject for subject in subjects if subject in structure['nodes']}
     owners.update({old:place for old,place in structure.get('legacy',{}).items() if place in owners})
@@ -699,15 +743,17 @@ def map_media(db, version, structure, subjects, *, plan=False):
     for value in values:
         owner = owners[value['subjectId']]
         grouped.setdefault(owner, {})[value['id']] = value
+    page_rows = None
     for subject in sorted(set(owners.values())):
-        statement = structure['nodes'][subject]['guideMaps']
+        node = structure['nodes'][subject]
+        statement = node['guideMaps']
         if statement['status']=='ABSENT':
             if grouped.get(subject): waiting.add(subject)
             continue
         ready, pages = [], set()
         for value in grouped.get(subject, {}).values():
             if value.get('unavailable'):
-                waiting.add(subject);break
+                continue
             source = value['source']
             saved = db.execute('SELECT receipt FROM climb_media_assets WHERE asset_id=%s',(value['assetId'],)).fetchone()
             receipt = saved and saved['receipt']
@@ -718,6 +764,18 @@ def map_media(db, version, structure, subjects, *, plan=False):
                 'kind':'SOURCE_MAP','id':value['id'],'assetId':value['assetId'],'revision':1,'provider':'CATALOG',
                 'status':'READY','problemIds':[],'attribution':value['attribution'],'source':source,
                 **{k:receipt[k] for k in ('sha256','byteSize','mimeType')}}})
+        if statement['status']=='PRESENT' and subject not in waiting:
+            missing = [n for n in statement['pageNumbers'] if n not in pages]
+            if missing and page_rows is None:
+                page_rows = {p['number']: p for p in db.execute('''SELECT id,number,image_blob FROM pages
+                    WHERE version_id=%s AND image_blob IS NOT NULL''', (version['id'],)).fetchall()}
+            orders = [m['media']['source']['order'] for m in ready]
+            for offset, number in enumerate(missing):
+                staged = outline_page(db, version, node, subject, number, max(orders, default=-1)+1+offset,
+                                      page_rows.get(number), plan=plan)
+                if staged is None:
+                    waiting.add(subject);break
+                ready.append(staged); pages.add(number)
         if statement['status']=='PRESENT' and not set(statement['pageNumbers'])<=pages:
             waiting.add(subject)
         if subject not in waiting:

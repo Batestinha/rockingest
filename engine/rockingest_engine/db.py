@@ -223,7 +223,11 @@ def dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
     """Dispatch existing prepared units; no capture, interpretation or refresh."""
     if climbs_only and db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:return
     capture_kinds = ['capture', 'file', 'download', 'page', 'asset', 'render_web', 'discover_web']
-    for queue, kinds in [('capture', [*capture_kinds, 'seal_source', 'locate', 'image_regions', 'render_document', 'climb_approach_route']),
+    # Approach routing calls RockDB's approach-evidence endpoint. Only the resident
+    # engine holds that origin and token; the heavy capture worker has neither, so
+    # routing dispatched there fails every attempt (KeyError on the origin).
+    for queue, kinds in [('capture', [*capture_kinds, 'seal_source', 'locate', 'image_regions', 'render_document']),
+                         ('delivery', ['climb_approach_route']),
                          ('extract', ['climb_outline_read', 'climb_outline_verify', 'climb_inventory_read', 'climb_inventory_verify', 'climb_assess', 'climb_verify_absence', 'climb_photo_check', 'climb_access_assess', 'climb_access_verify', 'climb_topo_verify', 'categorize_source', 'extract', 'correct', 'verify', 'transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline'])]:
         if climbs_only:kinds=[k for k in kinds if k.startswith('climb_')]
         if v2 and queue=='extract': kinds=[k for k in kinds if k not in ('extract','correct','verify')]

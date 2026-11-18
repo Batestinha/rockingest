@@ -569,6 +569,53 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                 WHERE u.id=%s''',(unit,)).fetchone()
             self.assertEqual(row['queue_name'],'inference')
 
+    def test_superseded_snapshots_are_retired_but_referenced_ones_stay(self):
+        # 2026-11-18: unreferenced snapshot history reached 62,349 rows (1.7 GB).
+        import uuid
+        from rockingest_engine import climb_work as work
+        from rockingest_engine.climb_assembly import retire_superseded
+        f=self.fixture()
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+            ids=[str(uuid.uuid4()) for _ in range(3)]
+            for n,identifier in enumerate(ids):
+                db.execute('''INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state,created_at)
+                    VALUES(%s,%s,'climb-a',%s,%s,'{}','pending',now()-make_interval(mins=>%s))''',
+                    (identifier,f['version'],f['subject'],'d%d'%n,10-n))
+            other=str(uuid.uuid4())
+            db.execute('''INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state)
+                VALUES(%s,%s,'climb-b',%s,'x','{}','pending')''',(other,f['version'],f['subject']))
+            db.execute('UPDATE climb_work SET assembly_id=%s WHERE id=%s',(ids[0],job['id']))
+            self.assertEqual(retire_superseded(db,f['version'],'climb-a',ids[2]),1)
+            left={r['id'] for r in db.execute('SELECT id::text FROM climb_assemblies WHERE version_id=%s',(f['version'],))}
+            self.assertEqual(left,{ids[0],ids[2],other})
+            db.rollback()
+
+    def test_approach_routing_runs_on_the_resident_engine_queue(self):
+        # Cabo da Roca 2026-11-18: routing on the capture queue ran in the heavy capture
+        # worker, which has no RockDB approach-evidence origin; all 27 routings failed.
+        from rockingest_engine import climb_work as work,climb_requirements as requirements
+        from rockingest_engine.db import add_unit,dispatch_units
+        f=self.fixture()
+        with connect() as db:
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+            unit=add_unit(db,f['version'],'climb_approach_route','resident-routing',
+                          {'operation':'parking','sourceId':str(f['source']),'point':[-9.49,38.79],'parkingId':'p','evidenceIds':[]})
+            requirement=requirements.require(db,f['version'],'parking:p','approach-routing',{'subjectId':f['subject']})
+            db.execute('UPDATE climb_requirements SET work_ids=%s WHERE id=%s',([unit],requirement['id']))
+            requirements.attach(db,job['id'],job['generation'],[requirement])
+            db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
+            with patch('rockingest_engine.interpretation.prepare',side_effect=AssertionError('Source-wide work must not run')):
+                dispatch_units(db,f['version'],v2=True,ordering=False,climbs_only=True)
+            row=db.execute('''SELECT w.queue_name FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+                WHERE u.id=%s''',(unit,)).fetchone()
+            self.assertEqual(row['queue_name'],'delivery')
+
     def test_a_committed_climb_call_starts_the_sources_next_one_at_once(self):
         # Cabo da Roca 2026-11-15: the next call waited 15-60 s for a maintenance pass.
         from rockingest_engine import climb_execution as execution,climb_work as work,climb_requirements as requirements

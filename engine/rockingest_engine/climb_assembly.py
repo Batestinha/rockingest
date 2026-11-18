@@ -242,6 +242,19 @@ def delivery_key(db,identifier):
     return identifier
 
 
+def retire_superseded(db, version_id, climb_id, keep):
+    """Drop a climb's earlier snapshots that nothing can read any more.
+
+    Every reader takes the climb's newest snapshot or one an outbox or work row names.
+    Each changed dependency digest wrote a new full candidate, so unreferenced history
+    grew without bound (2026-11-18: 62,349 rows, 1.7 GB, 15,590 for Cabo alone), which
+    squeezed the engine database's page cache."""
+    return db.execute('''DELETE FROM climb_assemblies a WHERE a.version_id=%s AND a.climb_id=%s AND a.id<>%s
+        AND NOT EXISTS(SELECT 1 FROM climb_outbox o WHERE o.assembly_id=a.id)
+        AND NOT EXISTS(SELECT 1 FROM climb_work w WHERE w.assembly_id=a.id)''',
+        (version_id, climb_id, keep)).rowcount
+
+
 def persist_candidate(db, version, candidate, raw_rows, owner):
     from .climb_preparation import assessment_ids
     from .climb_processing import expose_processing, pending_element, reflect_failed_work
@@ -314,6 +327,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET candidate=excluded.candidate,state=excluded.state
         WHERE climb_assemblies.candidate IS DISTINCT FROM excluded.candidate OR climb_assemblies.state IS DISTINCT FROM excluded.state''',
         (identifier, version['id'], candidate['id'], candidate['subjectId'], candidate['dependencySha256'], Jsonb(candidate), state))
+    retire_superseded(db, version['id'], candidate['id'], identifier)
     if candidate['errors'] or db.execute('SELECT 1 FROM climb_outbox WHERE assembly_id=%s AND state<>\'superseded\'', (identifier,)).fetchone():
         return
     # One unresolved revision of this climb at a time; unrelated climbs remain eligible.
@@ -523,6 +537,7 @@ def assemble(version_id, generation):
                     VALUES(%s,%s,%s,%s,%s,%s,'failed') ON CONFLICT(id) DO UPDATE SET candidate=excluded.candidate,state='failed'
                     WHERE climb_assemblies.candidate IS DISTINCT FROM excluded.candidate OR climb_assemblies.state<>'failed' ''',
                     (identifier,version['id'],candidate['id'],candidate['subjectId'],candidate['dependencySha256'],Jsonb(candidate)))
+                retire_superseded(db,version['id'],candidate['id'],identifier)
     with connect() as db:
         enqueue(db, 'advance_source', f'climb-assembly-advance:{version_id}:{generation}', [version_id, None])
         audit(db, None, 'rocksuite.assembled', version['source_id'], {'versionId': version_id, 'climbs': len(candidates),
