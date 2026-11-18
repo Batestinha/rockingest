@@ -9,7 +9,20 @@ from .db import connect, uid
 
 HEARTBEAT_SECONDS = 5
 STALE_SECONDS = 15
+# A work item that leaves its worker this much larger is named in the log. On
+# 2026-11-18 the inference worker's Python process alone reached 1.0-1.2 GB on
+# some items with no provider client running, and nothing said which.
+MEMORY_GROWTH_MIB = 200
 current_unit = ContextVar('processing_unit', default=None)
+
+
+def resident_mib():
+    """This process's resident set, from the kernel; None where unavailable."""
+    try:
+        with open('/proc/self/statm') as statm:
+            return int(statm.read().split()[1]) * os.sysconf('SC_PAGE_SIZE') // 1048576
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def stage_for(unit):
@@ -34,6 +47,7 @@ def stage_for(unit):
 @contextmanager
 def execution(unit, stage=None):
     identifier, stop = uid(), threading.Event()
+    before = resident_mib()
     with connect() as db:
         db.execute('''INSERT INTO execution_spans(id,unit_id,version_id,attempt,stage,revision,executor_id)
             VALUES(%s,%s,%s,%s,%s,%s,%s)''',
@@ -63,6 +77,10 @@ def execution(unit, stage=None):
         stop.set()
         thread.join(timeout=1)
         current_unit.reset(token)
+        after = resident_mib()
+        if before is not None and after is not None and after - before >= MEMORY_GROWTH_MIB:
+            logging.getLogger(__name__).warning('Worker memory grew %d -> %d MiB during %s %s unit %s (%s)',
+                before, after, unit['kind'], stage or stage_for(unit), unit['id'], outcome)
         try:
             with connect() as db:
                 db.execute('''UPDATE execution_spans SET finished_at=clock_timestamp(),heartbeat_at=clock_timestamp(),outcome=%s
