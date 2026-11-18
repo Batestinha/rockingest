@@ -153,9 +153,17 @@ class GuideOutlineTests(ClimbDeliveryTests):
             for subject,node in structure['nodes'].items():
                 map_id=stable_id(outline.POLICY,f['version'],node['nodeId'],'1')
                 db.execute('INSERT INTO guide_outline_map_assets(map_id,asset_id) VALUES(%s,%s)',(map_id,asset))
-            # An outline pointer alone does not prove that original map pages
-            # were assigned. Bind each source map set, then compare the two readers.
-            self.assertEqual(work.media(db,version,subjects,structure),([],subjects))
+            # Without a direct source-map assignment, the verified outline's own
+            # staged PAGE originals stand for a PRESENT place (#364: Cabo da Roca has
+            # no source_maps rows for its outline places, and they waited forever),
+            # identically in completion and seal order.
+            first,pending=work.media(db,version,subjects,structure)
+            again,again_pending=work.media(db,version,list(reversed(subjects)),structure)
+            self.assertEqual((pending,again_pending),([],[]))
+            self.assertEqual({m['subjectId'] for m in first},set(subjects))
+            self.assertTrue(all(m['media']['source']['role']=='PAGE' for m in first))
+            self.assertEqual(fact_revisions.wire_digest(first),fact_revisions.wire_digest(again))
+            # Bind each source map set, then compare the two readers.
             for subject,node in structure['nodes'].items():
                 map_id=stable_id(outline.POLICY,f['version'],node['nodeId'],'1')
                 meta={'mapId':map_id,'page':1,'crop':None,'citation':'page 1','full':{'imageSha256':sha},'cropped':None}
