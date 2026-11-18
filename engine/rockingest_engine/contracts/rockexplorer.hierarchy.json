@@ -30,18 +30,20 @@
     ],
     "PROBLEM": [
       "BOULDER",
-      "SECTOR",
-      "AREA"
+      "CLIFF",
+      "SECTOR"
     ],
     "CLIFF": [
       "SECTOR"
     ],
     "ROUTE": [
+      "BOULDER",
       "CLIFF",
       "SECTOR"
     ],
     "PITCH": [
       "ROUTE",
+      "BOULDER",
       "CLIFF",
       "SECTOR"
     ],
@@ -88,9 +90,11 @@
     }
   },
   "newImportRules": {
-    "version": 3,
+    "version": 4,
     "completeAncestry": true,
-    "positionedRocks": true,
-    "containerGeometry": "CHILDREN"
+    "positionedRocks": false,
+    "unknownRockAllowed": true,
+    "verifiedSubsetsVisible": true,
+    "containerGeometry": "SOURCE_OR_EXPLICIT_UNKNOWN"
   }
 }

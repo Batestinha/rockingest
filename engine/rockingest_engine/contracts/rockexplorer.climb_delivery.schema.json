@@ -3,11 +3,17 @@
   "properties": {
     "schemaVersion": {
       "type": "number",
-      "const": 1
+      "enum": [
+        1,
+        2
+      ]
     },
     "contract": {
       "type": "string",
-      "const": "rocksuite.climb-delivery.v1"
+      "enum": [
+        "rocksuite.climb-delivery.v1",
+        "rocksuite.source-contribution.v2"
+      ]
     },
     "idempotencyKey": {
       "type": "string",
@@ -79,7 +85,8 @@
           "type": "number",
           "enum": [
             2,
-            3
+            3,
+            4
           ]
         },
         "completedAt": {
@@ -683,8 +690,7 @@
                               "minLength": 1,
                               "maxLength": 512
                             },
-                            "minItems": 1,
-                            "maxItems": 4096
+                            "minItems": 1
                           }
                         },
                         "required": [
@@ -851,6 +857,7 @@
                         "type": "string",
                         "enum": [
                           "GEOMETRY",
+                          "ESTIMATED_GEOMETRY",
                           "SOURCE_STATED",
                           "UNKNOWN"
                         ]
@@ -1332,7 +1339,7 @@
                           "type": "object",
                           "properties": {
                             "stars": {
-                              "type": "integer",
+                              "type": "number",
                               "minimum": 0,
                               "maximum": 10
                             },
@@ -3094,15 +3101,18 @@
                             },
                             "photoId": {
                               "type": "string",
-                              "format": "uuid"
+                              "minLength": 1,
+                              "maxLength": 512
                             },
                             "documentId": {
                               "type": "string",
-                              "format": "uuid"
+                              "minLength": 1,
+                              "maxLength": 512
                             },
                             "revisionId": {
                               "type": "string",
-                              "format": "uuid"
+                              "minLength": 1,
+                              "maxLength": 512
                             },
                             "sha256": {
                               "type": "string",
@@ -3205,6 +3215,184 @@
                           "additionalProperties": false
                         }
                       ]
+                    },
+                    "publication": {
+                      "type": "object",
+                      "properties": {
+                        "contract": {
+                          "type": "string",
+                          "const": "rocksuite.topo-publication.v2"
+                        },
+                        "renderer": {
+                          "type": "string",
+                          "const": "rocksuite.topo-renderer.v2"
+                        },
+                        "viewId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "revisionId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "imageSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "photoSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "originalSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "preparationEvidenceId": {
+                          "anyOf": [
+                            {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 512
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "verificationEvidenceId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "expectedClimbIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512
+                          },
+                          "minItems": 1,
+                          "maxItems": 256
+                        },
+                        "routes": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "climbId": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 512
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "PROBLEM",
+                                  "ROUTE",
+                                  "PITCH"
+                                ]
+                              },
+                              "number": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0
+                              },
+                              "color": {
+                                "type": "string",
+                                "pattern": "^#[a-f0-9]{6}$"
+                              },
+                              "start": {
+                                "type": "array",
+                                "minItems": 2,
+                                "maxItems": 2,
+                                "items": [
+                                  {
+                                    "type": "number",
+                                    "minimum": 0
+                                  },
+                                  {
+                                    "type": "number",
+                                    "minimum": 0
+                                  }
+                                ]
+                              },
+                              "inkPixels": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0
+                              },
+                              "labelDrawn": {
+                                "type": "boolean",
+                                "const": true
+                              }
+                            },
+                            "required": [
+                              "climbId",
+                              "kind",
+                              "number",
+                              "color",
+                              "start",
+                              "inkPixels",
+                              "labelDrawn"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "minItems": 1,
+                          "maxItems": 256
+                        }
+                      },
+                      "required": [
+                        "contract",
+                        "renderer",
+                        "viewId",
+                        "revisionId",
+                        "imageSha256",
+                        "photoSha256",
+                        "originalSha256",
+                        "preparationEvidenceId",
+                        "verificationEvidenceId",
+                        "expectedClimbIds",
+                        "routes"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "imageView": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512,
+                          "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "ORIGINAL",
+                            "CLEANED",
+                            "PROCESSED"
+                          ]
+                        },
+                        "originalSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "processing": {
+                          "type": "string",
+                          "enum": [
+                            "PENDING",
+                            "FAILED",
+                            "READY"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "role",
+                        "originalSha256",
+                        "processing"
+                      ],
+                      "additionalProperties": false
                     },
                     "preparation": {
                       "type": "object",
@@ -3355,8 +3543,60 @@
                         },
                         "order": {
                           "type": "integer",
-                          "minimum": 0,
-                          "maximum": 4095
+                          "minimum": -9007199254740991,
+                          "maximum": 9007199254740991
+                        },
+                        "printedPage": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0
+                        },
+                        "joins": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "pages": {
+                                "type": "array",
+                                "minItems": 2,
+                                "maxItems": 2,
+                                "items": [
+                                  {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0
+                                  },
+                                  {
+                                    "type": "integer",
+                                    "exclusiveMinimum": 0
+                                  }
+                                ]
+                              },
+                              "evidence": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 2000
+                              },
+                              "reason": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 200
+                              }
+                            },
+                            "required": [
+                              "pages",
+                              "evidence",
+                              "reason"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "minItems": 1
+                        },
+                        "joinedPages": {
+                          "type": "array",
+                          "items": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0
+                          },
+                          "minItems": 2
                         }
                       },
                       "required": [
@@ -3379,8 +3619,7 @@
                     "problemIds"
                   ],
                   "additionalProperties": false
-                },
-                "maxItems": 4096
+                }
               },
               "establishment": {
                 "type": "array",
@@ -3591,6 +3830,207 @@
                   }
                 ]
               },
+              "ratings": {
+                "type": "object",
+                "properties": {
+                  "policy": {
+                    "type": "string",
+                    "const": "rocksuite.ratings.v2"
+                  },
+                  "grade": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "CONSENSUS",
+                          "PROVISIONAL",
+                          "SOURCE",
+                          "CREATION",
+                          "UNSCALED",
+                          "NONE"
+                        ]
+                      },
+                      "voters": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "everEstablished": {
+                        "type": "boolean"
+                      },
+                      "value": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "system": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 100
+                              },
+                              "value": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 100
+                              }
+                            },
+                            "required": [
+                              "system",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "lower": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "upper": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "baseline": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "system": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 100
+                              },
+                              "value": {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 100
+                              }
+                            },
+                            "required": [
+                              "system",
+                              "value"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "editableInRockDev": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "voters",
+                      "everEstablished",
+                      "value",
+                      "lower",
+                      "upper",
+                      "baseline",
+                      "editableInRockDev"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "quality": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "CONSENSUS",
+                          "PROVISIONAL",
+                          "SOURCE",
+                          "CREATION",
+                          "UNSCALED",
+                          "NONE"
+                        ]
+                      },
+                      "voters": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "everEstablished": {
+                        "type": "boolean"
+                      },
+                      "value": {
+                        "anyOf": [
+                          {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 3
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "baseline": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "stars": {
+                                "type": "number",
+                                "minimum": 0
+                              },
+                              "outOf": {
+                                "type": "number",
+                                "exclusiveMinimum": 0
+                              }
+                            },
+                            "required": [
+                              "stars"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "voters",
+                      "everEstablished",
+                      "value",
+                      "baseline"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "policy",
+                  "grade",
+                  "quality"
+                ],
+                "additionalProperties": false
+              },
+              "sourceResolution": {
+                "type": "object",
+                "properties": {
+                  "unresolved": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "unresolved"
+                ],
+                "additionalProperties": false
+              },
               "climb": {
                 "type": "object",
                 "properties": {
@@ -3639,7 +4079,10 @@
                   },
                   "ownership": {
                     "type": "string",
-                    "const": "ROCK"
+                    "enum": [
+                      "ROCK",
+                      "SECTOR"
+                    ]
                   },
                   "rockId": {
                     "anyOf": [
@@ -3743,6 +4186,56 @@
                       "additionalProperties": false
                     },
                     "maxItems": 7
+                  },
+                  "processing": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512,
+                          "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                        },
+                        "element": {
+                          "type": "string",
+                          "enum": [
+                            "name",
+                            "photograph",
+                            "line",
+                            "location",
+                            "sector",
+                            "area",
+                            "region",
+                            "source_review",
+                            "container_maps",
+                            "access",
+                            "topo_render"
+                          ]
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "PENDING",
+                            "FAILED"
+                          ]
+                        },
+                        "reason": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2000
+                        }
+                      },
+                      "required": [
+                        "key",
+                        "element",
+                        "status",
+                        "reason"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 512
                   },
                   "drawings": {
                     "type": "array",
@@ -4818,7 +5311,8 @@
                               "enum": [
                                 "PHYSICAL_PATH",
                                 "OFF_PATH",
-                                "UNVERIFIED"
+                                "UNVERIFIED",
+                                "ESTIMATED_CONNECTOR"
                               ]
                             },
                             "sources": {
@@ -4844,6 +5338,7 @@
                                       "GPX",
                                       "OSM",
                                       "IMAGERY",
+                                      "GUIDEBOOK",
                                       "UNKNOWN"
                                     ]
                                   },
@@ -4942,6 +5437,7 @@
                                             "GPX",
                                             "OSM",
                                             "IMAGERY",
+                                            "GUIDEBOOK",
                                             "UNKNOWN"
                                           ]
                                         },
@@ -5232,6 +5728,61 @@
                                   "type": "number",
                                   "minimum": 0,
                                   "maximum": 1
+                                },
+                                "anchors": {
+                                  "type": "array",
+                                  "minItems": 2,
+                                  "maxItems": 2,
+                                  "items": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "start": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        },
+                                        "end": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        },
+                                        "fraction": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1
+                                        }
+                                      },
+                                      "required": [
+                                        "start",
+                                        "end",
+                                        "fraction"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "start": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        },
+                                        "end": {
+                                          "type": "string",
+                                          "format": "uuid"
+                                        },
+                                        "fraction": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "maximum": 1
+                                        }
+                                      },
+                                      "required": [
+                                        "start",
+                                        "end",
+                                        "fraction"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
                                 }
                               },
                               "required": [
@@ -5417,7 +5968,8 @@
                                     "enum": [
                                       "PHYSICAL_PATH",
                                       "OFF_PATH",
-                                      "UNVERIFIED"
+                                      "UNVERIFIED",
+                                      "ESTIMATED_CONNECTOR"
                                     ]
                                   },
                                   "sources": {
@@ -5443,6 +5995,7 @@
                                             "GPX",
                                             "OSM",
                                             "IMAGERY",
+                                            "GUIDEBOOK",
                                             "UNKNOWN"
                                           ]
                                         },
@@ -5541,6 +6094,7 @@
                                                   "GPX",
                                                   "OSM",
                                                   "IMAGERY",
+                                                  "GUIDEBOOK",
                                                   "UNKNOWN"
                                                 ]
                                               },
@@ -5831,6 +6385,61 @@
                                         "type": "number",
                                         "minimum": 0,
                                         "maximum": 1
+                                      },
+                                      "anchors": {
+                                        "type": "array",
+                                        "minItems": 2,
+                                        "maxItems": 2,
+                                        "items": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "start": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                              },
+                                              "end": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                              },
+                                              "fraction": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                              }
+                                            },
+                                            "required": [
+                                              "start",
+                                              "end",
+                                              "fraction"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "start": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                              },
+                                              "end": {
+                                                "type": "string",
+                                                "format": "uuid"
+                                              },
+                                              "fraction": {
+                                                "type": "number",
+                                                "minimum": 0,
+                                                "maximum": 1
+                                              }
+                                            },
+                                            "required": [
+                                              "start",
+                                              "end",
+                                              "fraction"
+                                            ],
+                                            "additionalProperties": false
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -6356,6 +6965,52 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "guideEvidence": {
+                    "type": "object",
+                    "properties": {
+                      "sourceId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "edition": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "recordedAt": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "evidenceId": {
+                        "type": "string",
+                        "format": "uuid"
+                      }
+                    },
+                    "required": [
+                      "sourceId",
+                      "edition",
+                      "recordedAt",
+                      "evidenceId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "originalLine": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 2,
+                      "items": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "number"
+                        }
+                      ]
+                    },
+                    "minItems": 2,
+                    "maxItems": 65536
                   }
                 },
                 "required": [
@@ -6415,6 +7070,81 @@
                   "additionalProperties": false
                 },
                 "maxItems": 32
+              },
+              "traceComparisons": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "proofSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "graphSha256": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "first": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "last": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "GUIDEBOOK",
+                        "ALIGNED"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "proofSha256",
+                    "graphSha256",
+                    "first",
+                    "last",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 4096
+              },
+              "parkingEstimate": {
+                "type": "object",
+                "properties": {
+                  "basis": {
+                    "type": "string",
+                    "enum": [
+                      "GUIDE_TRACE_START",
+                      "NEARBY_ROAD"
+                    ]
+                  },
+                  "evidenceIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 512,
+                      "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                    },
+                    "minItems": 1,
+                    "maxItems": 256
+                  }
+                },
+                "required": [
+                  "basis",
+                  "evidenceIds"
+                ],
+                "additionalProperties": false
               },
               "parkingRoad": {
                 "type": "object",
@@ -6782,6 +7512,79 @@
               "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
             },
             "maxItems": 4096
+          },
+          "publicationDate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}(?:-\\d{2}(?:-\\d{2})?)?$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assertedFields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "kind",
+                "name",
+                "description",
+                "parentId",
+                "visibility",
+                "stage",
+                "generated",
+                "spatial",
+                "searchArea",
+                "discoveryOrigins",
+                "parentOmission",
+                "container",
+                "approachClassification",
+                "grouping",
+                "sources",
+                "characteristics",
+                "information",
+                "media",
+                "establishment",
+                "grade",
+                "ratings",
+                "sourceResolution",
+                "climb",
+                "rock",
+                "roped",
+                "route",
+                "pitch",
+                "cliff",
+                "gradeConversion",
+                "facility",
+                "printedLabel",
+                "variantOfId",
+                "sectorIds",
+                "sectorId",
+                "parkingId",
+                "segmentIds",
+                "line",
+                "pathSections",
+                "access",
+                "sourceAccess",
+                "sourceGradeFindings",
+                "traceComparisons",
+                "parkingEstimate",
+                "parkingRoad",
+                "approachTerminal",
+                "approachPreference",
+                "presentation"
+              ]
+            },
+            "maxItems": 100
+          },
+          "referenceRevision": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
           },
           "replaces": {
             "type": "array",

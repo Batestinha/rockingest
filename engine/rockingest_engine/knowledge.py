@@ -330,13 +330,15 @@ def validate(graph, bundle):
         # sector/area parents. A newly interpreted source must use the physical
         # rock relationship required by climb delivery. Unknown context may
         # remain absent; a known container cannot stand in for the missing rock.
-        physical_parent={'problem':'boulder','route':'cliff','pitch':'route',
-                         'boulder':'sector','cliff':'sector'}.get(entity['kind'])
+        # Either kind of rock may hold either kind of climb (RockSuite v2): a
+        # route can be on a boulder and a problem on a cliff.
+        physical_parents={'problem':('boulder','cliff'),'route':('boulder','cliff'),'pitch':('route',),
+                          'boulder':('sector',),'cliff':('sector',)}.get(entity['kind'])
         if parent and (not valid_container_parent(entity['kind'],parent['kind'])
                        or (entity['kind'] in ('area','sector','boulder','place') and parent['kind'] in ('problem','route','pitch'))
-                       or physical_parent is not None and parent['kind']!=physical_parent):
+                       or physical_parents is not None and parent['kind'] not in physical_parents):
             issues.append(finding(key,'parentId','invalid_containment','Regions are top-level; areas belong only to regions; sectors belong only to areas. Boulders and cliffs belong to sectors; '
-                'a problem belongs to its boulder, a route to its cliff and a pitch to its route. A wall holding routes is a cliff, not an area, place or boulder. '
+                'a problem or route belongs to the boulder or cliff it is on, and a pitch to its route. A wall holding routes is a cliff, not an area, place or boulder. '
                 'Preserve missing source context without inventing a parent.',entity['evidence']))
         if entity['existingKey'] is not None and entity['existingKey'] not in existing:
             issues.append(finding(key,'existingKey','unknown_existing_identity','Reuse only supplied existing source identities.',entity['evidence']))

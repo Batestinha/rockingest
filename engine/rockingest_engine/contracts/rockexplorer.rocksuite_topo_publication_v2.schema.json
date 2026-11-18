@@ -1,0 +1,142 @@
+{
+  "type": "object",
+  "properties": {
+    "contract": {
+      "type": "string",
+      "const": "rocksuite.topo-publication.v2"
+    },
+    "renderer": {
+      "type": "string",
+      "const": "rocksuite.topo-renderer.v2"
+    },
+    "viewId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "revisionId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "imageSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "photoSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "originalSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "preparationEvidenceId": {
+      "anyOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "verificationEvidenceId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "expectedClimbIds": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "minItems": 1,
+      "maxItems": 256
+    },
+    "routes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "climbId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "PROBLEM",
+              "ROUTE",
+              "PITCH"
+            ]
+          },
+          "number": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "color": {
+            "type": "string",
+            "pattern": "^#[a-f0-9]{6}$"
+          },
+          "start": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "number",
+                "minimum": 0
+              }
+            ]
+          },
+          "inkPixels": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "labelDrawn": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "climbId",
+          "kind",
+          "number",
+          "color",
+          "start",
+          "inkPixels",
+          "labelDrawn"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1,
+      "maxItems": 256
+    }
+  },
+  "required": [
+    "contract",
+    "renderer",
+    "viewId",
+    "revisionId",
+    "imageSha256",
+    "photoSha256",
+    "originalSha256",
+    "preparationEvidenceId",
+    "verificationEvidenceId",
+    "expectedClimbIds",
+    "routes"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/rocksuite_topo_publication_v2.schema.json"
+}

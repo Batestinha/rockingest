@@ -94,7 +94,10 @@ class RopedClaims(unittest.TestCase):
         # delivery separately requires its physical cliff before importing.
         self.assertTrue(climbing_core.valid_container_parent('pitch', 'sector'))
         self.assertTrue(climbing_core.valid_container_parent('pitch', 'cliff'))
-        self.assertFalse(climbing_core.valid_container_parent('pitch', 'boulder'))
+        # RockSuite v2: either kind of rock may hold either kind of climb.
+        # Problems are checked by the native validator's physical-parent rule.
+        self.assertTrue(climbing_core.valid_container_parent('route', 'boulder'))
+        self.assertTrue(climbing_core.valid_container_parent('pitch', 'boulder'))
         self.assertFalse(climbing_core.valid_container_parent('cliff', 'boulder'))
         value = {'schemaVersion': 1, 'key': 'HIGHBALL', 'valueSchemaVersion': 1, 'value': {'heightMetres': 9}, 'evidence': 'printed'}
         with self.assertRaises(ValueError):
