@@ -16,7 +16,8 @@ def main():
     worker = '--worker' in sys.argv or inference
     queues = os.environ.get('ENGINE_QUEUES', 'inference' if inference else 'capture' if worker else 'control').split(',')
     if not worker:
-        queues=list(dict.fromkeys([*queues,climb_execution.CONTROL,climb_execution.QUEUE,climb_execution.MEDIA,climb_execution.DELIVERY]))
+        queues=list(dict.fromkeys([*queues,climb_execution.CONTROL,climb_execution.QUEUE,climb_execution.MEDIA,climb_execution.DELIVERY,
+                                   climb_execution.ROUTING]))
     # Recovered workflows must not race schema DDL on the same tables.
     migrate()
     if inference:
@@ -36,6 +37,7 @@ def main():
     DBOS.register_queue(climb_execution.QUEUE,worker_concurrency=1,global_concurrency=1)
     DBOS.register_queue(climb_execution.MEDIA,worker_concurrency=1,global_concurrency=1)
     DBOS.register_queue(climb_execution.DELIVERY,worker_concurrency=1,global_concurrency=1)
+    DBOS.register_queue(climb_execution.ROUTING,worker_concurrency=1,global_concurrency=1)
     if worker:
         stop = threading.Event()
         signal.signal(signal.SIGTERM, lambda *_: stop.set())

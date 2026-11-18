@@ -11,6 +11,11 @@ MEDIA='climb-media'
 # A sealed climb's delivery is one short owner request: it must not wait behind
 # dozens of completions in the climb queue (Cabo, 2026-11-15: behind 66).
 DELIVERY='climb-delivery'
+# Approach routing asks the owner's approach-evidence route through RockDB; only
+# the resident engine holds that origin and token. It has its own queue so it
+# neither runs in the capture worker (KeyError on every launch, 2026-11-18) nor
+# waits behind legacy whole-source assembly passes on the shared delivery queue.
+ROUTING='climb-routing'
 NAME='maintain_climbs'
 
 
@@ -25,9 +30,36 @@ def start(db):
             RETURNING workflow_uuid''',(queue,list(sources),list(names))).fetchall()
         if moved:audit(db,None,'rocksuite.climb_queue_migrated',None,
             {'queue':queue,'workflowIds':[r['workflow_uuid'] for r in moved],'inputsChanged':False})
+    migrate_routing(db)
     if not db.execute('''SELECT 1 FROM dbos.workflow_status WHERE name=%s
         AND status IN ('ENQUEUED','PENDING','DELAYED') LIMIT 1''',(NAME,)).fetchone():
         enqueue(db,NAME,NAME+':'+str(time.time_ns()),[],queue=CONTROL)
+
+
+def migrate_routing(db, cancel=None):
+    """Put approach routing that other queues still hold onto the routing queue.
+
+    Unclaimed unit workflows move with their IDs, inputs and delays unchanged. A
+    unit workflow a capture worker claimed can only fail there and, while it stays
+    PENDING, holds that worker's queue (2026-11-18: `unit:2daf9b40…:5` from 17:57,
+    15 captures behind it). It is cancelled; `recover_jobs` turns the cancelled
+    workflow into the ordinary retry, which dispatches the unit here."""
+    rows=db.execute('''SELECT w.workflow_uuid,w.status,w.queue_name,w.executor_id FROM dbos.workflow_status w
+        JOIN units u ON u.workflow_id=w.workflow_uuid
+        WHERE u.kind='climb_approach_route' AND u.receipt IS NULL AND w.name='unit'
+        AND w.queue_name IN ('capture','delivery') AND w.status IN ('ENQUEUED','DELAYED','PENDING')''').fetchall()
+    unclaimed=[r['workflow_uuid'] for r in rows if r['status'] in ('ENQUEUED','DELAYED')]
+    if unclaimed:
+        db.execute('''UPDATE dbos.workflow_status SET queue_name=%s WHERE workflow_uuid=ANY(%s)
+            AND status IN ('ENQUEUED','DELAYED')''',(ROUTING,unclaimed))
+    # Only the capture worker cannot route. A routing unit the resident engine
+    # already claimed from the shared delivery queue finishes where it is.
+    stranded=[r['workflow_uuid'] for r in rows if r['status']=='PENDING' and r['queue_name']=='capture']
+    for workflow_id in stranded:(cancel or DBOS.cancel_workflow)(workflow_id)
+    if unclaimed or stranded:
+        audit(db,None,'rocksuite.climb_routing_migrated',None,
+              {'queue':ROUTING,'moved':unclaimed,'cancelled':stranded,'inputsChanged':False})
+    return unclaimed,stranded
 
 
 def preparation(db):

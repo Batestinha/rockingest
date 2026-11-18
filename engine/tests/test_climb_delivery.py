@@ -904,3 +904,32 @@ class ClimbDeliveryTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class CompilerFailureTests(unittest.TestCase):
+    """No database: the assembler's refusal keeps its stable code and its reason."""
+
+    def test_the_code_stays_stable_and_the_reason_is_kept(self):
+        error = assembly.CompilerFailure('climb_assembly_failed', 'Error: One identified RockSuite Climb is required')
+        self.assertIsInstance(error, ValueError)
+        self.assertEqual(str(error), 'climb_assembly_failed')
+        self.assertIn('One identified RockSuite Climb', error.detail)
+
+    def test_long_output_keeps_the_message_and_the_end_within_the_bound(self):
+        stderr = ('Error: first line names the rule\n' + 'x' * 10000 + '\nlast frame').encode()
+        detail = assembly.failure_detail(stderr, 1)
+        self.assertLessEqual(len(detail), assembly.DETAIL_BYTES + 3)
+        self.assertTrue(detail.startswith('Error: first line names the rule'))
+        self.assertTrue(detail.endswith('last frame'))
+
+    def test_silent_failures_still_say_what_happened(self):
+        self.assertEqual(assembly.failure_detail(b'', 137), 'exit 137')
+        self.assertEqual(assembly.failure_detail(None, 0), 'assembler output exceeded its bound')
+
+    def test_a_real_assembler_refusal_carries_its_reason(self):
+        if not assembly.BUNDLE.exists():
+            self.skipTest('assembler bundle not built')
+        with self.assertRaises(assembly.CompilerFailure) as caught:
+            assembly.compiler('validate', {'schemaVersion': 2})
+        self.assertEqual(str(caught.exception), 'invalid_rocksuite_climb')
+        self.assertTrue(caught.exception.detail)

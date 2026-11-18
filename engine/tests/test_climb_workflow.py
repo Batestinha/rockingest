@@ -614,7 +614,39 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                 dispatch_units(db,f['version'],v2=True,ordering=False,climbs_only=True)
             row=db.execute('''SELECT w.queue_name FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
                 WHERE u.id=%s''',(unit,)).fetchone()
-            self.assertEqual(row['queue_name'],'delivery')
+            self.assertEqual(row['queue_name'],'climb-routing')
+
+    def test_routing_left_on_other_queues_moves_or_is_cancelled(self):
+        # 2026-11-18: a routing unit claimed by the capture worker stayed PENDING from 17:57
+        # and held the capture queue; unclaimed ones must not wait behind delivery assembly.
+        from rockingest_engine import climb_execution as execution
+        from rockingest_engine.db import add_unit,enqueue
+        f=self.fixture()
+        with connect() as db:
+            ids={}
+            for name,queue in (('waiting','capture'),('claimed','capture'),('shared','delivery'),('engine','delivery')):
+                unit=add_unit(db,f['version'],'climb_approach_route','migrate-'+name,
+                              {'operation':'parking','sourceId':str(f['source']),'point':[-9.49,38.79],'parkingId':name,'evidenceIds':[]})
+                workflow='unit:'+unit+':0'
+                enqueue(db,'unit',workflow,[unit,0],queue=queue)
+                db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(workflow,unit))
+                ids[name]=workflow
+            db.execute("UPDATE dbos.workflow_status SET status='PENDING',executor_id='capture-worker' WHERE workflow_uuid=%s",(ids['claimed'],))
+            db.execute("UPDATE dbos.workflow_status SET status='PENDING',executor_id='engine-control' WHERE workflow_uuid=%s",(ids['engine'],))
+            cancelled=[]
+            moved,stranded=execution.migrate_routing(db,cancel=cancelled.append)
+            self.assertEqual(sorted(moved),sorted([ids['waiting'],ids['shared']]))
+            self.assertEqual(stranded,[ids['claimed']])
+            self.assertEqual(cancelled,[ids['claimed']])
+            queues={r['workflow_uuid']:r['queue_name'] for r in db.execute(
+                'SELECT workflow_uuid,queue_name FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s)',(list(ids.values()),))}
+            self.assertEqual(queues[ids['waiting']],'climb-routing')
+            self.assertEqual(queues[ids['shared']],'climb-routing')
+            # A claimed run keeps its queue; only its cancellation sends it back through retry.
+            self.assertEqual(queues[ids['claimed']],'capture')
+            self.assertEqual(queues[ids['engine']],'delivery')
+            self.assertEqual(execution.migrate_routing(db,cancel=cancelled.append)[0],[])
+            db.rollback()
 
     def test_a_committed_climb_call_starts_the_sources_next_one_at_once(self):
         # Cabo da Roca 2026-11-15: the next call waited 15-60 s for a maintenance pass.

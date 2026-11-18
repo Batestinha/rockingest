@@ -225,9 +225,11 @@ def dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
     capture_kinds = ['capture', 'file', 'download', 'page', 'asset', 'render_web', 'discover_web']
     # Approach routing calls RockDB's approach-evidence endpoint. Only the resident
     # engine holds that origin and token; the heavy capture worker has neither, so
-    # routing dispatched there fails every attempt (KeyError on the origin).
+    # routing dispatched there fails every attempt (KeyError on the origin). Its own
+    # queue keeps it out of the single-slot delivery queue's assembly backlog.
+    from .climb_execution import ROUTING
     for queue, kinds in [('capture', [*capture_kinds, 'seal_source', 'locate', 'image_regions', 'render_document']),
-                         ('delivery', ['climb_approach_route']),
+                         (ROUTING, ['climb_approach_route']),
                          ('extract', ['climb_outline_read', 'climb_outline_verify', 'climb_inventory_read', 'climb_inventory_verify', 'climb_assess', 'climb_verify_absence', 'climb_photo_check', 'climb_access_assess', 'climb_access_verify', 'climb_topo_verify', 'categorize_source', 'extract', 'correct', 'verify', 'transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline'])]:
         if climbs_only:kinds=[k for k in kinds if k.startswith('climb_')]
         if v2 and queue=='extract': kinds=[k for k in kinds if k not in ('extract','correct','verify')]

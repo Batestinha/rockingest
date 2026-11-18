@@ -832,7 +832,8 @@ def complete_once(work_id, generation):
                 attempts=attempts+1,retry_at=now()+least(3600,30*power(2,least(attempts,7)))*interval '1 second'
                 WHERE id=%s''',
                 (Jsonb([code]), generation, work_id))
-            audit(db,None,'rocksuite.climb_work.failed',work_id,{'generation':generation,'reason':code})
+            audit(db,None,'rocksuite.climb_work.failed',work_id,{'generation':generation,'reason':code,
+                  **({'detail':error.detail} if getattr(error,'detail',None) else {})})
         raise
 
 

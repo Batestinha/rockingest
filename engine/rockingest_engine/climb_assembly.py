@@ -54,13 +54,36 @@ class EvidenceChanged(ValueError):
         self.check=check
 
 
+class CompilerFailure(ValueError):
+    """The Node assembler refused the input or crashed.
+
+    str() stays the stable code that callers compare. `detail` keeps the
+    assembler's own explanation: without it 193 Cabo da Roca climbs showed only
+    `climb_assembly_failed` and nobody could tell why (2026-11-18)."""
+    def __init__(self, code, detail):
+        super().__init__(code)
+        self.detail = detail
+
+
+DETAIL_BYTES = 2048
+
+
+def failure_detail(stderr, returncode):
+    text = (stderr or b'').decode('utf-8', 'replace').strip()
+    if len(text) > DETAIL_BYTES:
+        # Node prints the thrown message first and the stack after it.
+        text = text[:DETAIL_BYTES // 2] + '\n…\n' + text[-DETAIL_BYTES // 2:]
+    return text or ('exit %s' % returncode if returncode else 'assembler output exceeded its bound')
+
+
 def compiler(operation, value):
     encoded = json.dumps({'operation': operation, 'input': value}, default=str,ensure_ascii=False,separators=(',',':')).encode()
     if len(encoded) > 64 * 1024 * 1024:
         raise ValueError('climb_assembly_input_bound')
     result = subprocess.run(['node','--max-old-space-size=512',str(BUNDLE)], input=encoded, capture_output=True, timeout=90, check=False)
     if result.returncode or len(result.stdout) > 64 * 1024 * 1024:
-        raise ValueError('invalid_rocksuite_climb' if operation == 'validate' else 'climb_assembly_failed')
+        raise CompilerFailure('invalid_rocksuite_climb' if operation == 'validate' else 'climb_assembly_failed',
+                              failure_detail(result.stderr, result.returncode))
     return json.loads(result.stdout)
 
 
@@ -377,6 +400,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         queue(db, version, payload, owner)
     except ValueError as error:
         candidate['errors'].append(str(error))
+        if getattr(error, 'detail', None):
+            candidate['assemblyFailure'] = {'code': str(error), 'detail': error.detail}
         state = 'pending' if str(error) in ('climb_processing_changed','climb_evidence_changed') else 'failed'
         db.execute('UPDATE climb_assemblies SET state=%s,candidate=%s WHERE id=%s',(state,Jsonb(candidate),identifier))
 
@@ -532,6 +557,8 @@ def assemble(version_id, generation):
                 with db.transaction():persist_candidate(db,version,candidate,rows,owner)
             except (ValueError,KeyError) as error:
                 candidate['errors'].append('assembly_failed:'+str(error)[:160])
+                if getattr(error,'detail',None):
+                    candidate['assemblyFailure']={'code':str(error),'detail':error.detail}
                 identifier=stable_id(version['id'],candidate['id'],candidate['dependencySha256'],RECIPE)
                 db.execute('''INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state)
                     VALUES(%s,%s,%s,%s,%s,%s,'failed') ON CONFLICT(id) DO UPDATE SET candidate=excluded.candidate,state='failed'
@@ -613,7 +640,7 @@ def proof(db, body, *, recent=True):
     owner=snapshot(str(row['source_id']))
     try:compiler('validateGraph',{'payload':row['payload'],'snapshot':owner})
     except ValueError as error:
-        raise ValueError('climb_owner_changed') from error
+        raise CompilerFailure('climb_owner_changed', getattr(error, 'detail', None) or str(error)) from error
     candidate = db.execute('SELECT * FROM climb_assemblies WHERE id=%s', (row['assembly_id'],)).fetchone()
     if not candidate or candidate['state'] != 'ready':
         raise ValueError('climb_processing_pending')
@@ -812,7 +839,8 @@ def deliver_once(delivery_id, attempt):
             with connect() as db:
                 db.execute("UPDATE climb_outbox SET state='superseded',error_code=%s WHERE id=%s", (code, delivery_id))
                 audit(db,None,'rocksuite.climb_delivery.superseded',delivery_id,
-                      {'reason':code,**({'check':error.check} if isinstance(error,EvidenceChanged) else {})})
+                      {'reason':code,**({'check':error.check} if isinstance(error,EvidenceChanged) else {}),
+                       **({'detail':error.detail} if getattr(error,'detail',None) else {})})
             wake(row,climb_id=row['climb_id'])
             return
         with connect() as db:
