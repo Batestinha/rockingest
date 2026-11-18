@@ -217,6 +217,10 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     const at=(type:string)=>chain.find(id=>kinds.get(id)===type)??null;
     const sector=at('SECTOR'),area=at('AREA'),region=at('REGION');
     const rock=chain.find(id=>['BOULDER','CLIFF'].includes(kinds.get(id)??''))??null,route=kind==='PITCH'?at('ROUTE'):null;
+    // Every delivered climb is on an established boulder or cliff (user, 2026-11-18:
+    // no "rock unknown" placeholder). Without one the climb waits for the native
+    // rock recovery the producer schedules for this blocker.
+    if(!rock)errors.push('physical_rock_unresolved');
 
     const evidenceSubjects=[...new Set(dependencies.flatMap(id=>(groups.get(id)??[]).map(r=>r.fact.sourceSubjectId)))];
     // An outline-assigned reading's identity question is settled by the verified outline; only its

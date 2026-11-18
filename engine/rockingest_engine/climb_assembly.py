@@ -21,7 +21,8 @@ from .fact_revisions import wire_digest
 from .delivery import checked_json, token, owner_deliveries_paused, source_copy, retry_delay
 
 CONTRACT = 'rocksuite.source-contribution.v2'
-RECIPE = 'rocksuite-climb-assembly-v4-guide-access-maps'
+# v5: only climbs whose Rockingest work is all done are delivered (user, 2026-11-18).
+RECIPE = 'rocksuite-climb-assembly-v5-complete-only'
 BUNDLE = Path(__file__).with_name('assembly') / 'assembler.mjs'
 
 
@@ -280,7 +281,7 @@ def retire_superseded(db, version_id, climb_id, keep):
 
 def persist_candidate(db, version, candidate, raw_rows, owner):
     from .climb_preparation import assessment_ids
-    from .climb_processing import expose_processing, pending_element, reflect_failed_work
+    from .climb_processing import expose_processing, pending_element, reflect_failed_work, only_work
     publication=db.execute('''SELECT coalesce(v.publication_date,CASE WHEN v.number=1 THEN s.publication_date END) publication_date
         FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=%s''',(version['id'],)).fetchone()
     for record in candidate.get('records',[]):
@@ -307,14 +308,16 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         from .climb_recovery import recheck_rock
         recheck_rock(db,version['id'],candidate)
     expose_processing(candidate)
-    if not candidate['errors']:
+    # Owed work does not stop preparation: maps, access and absence checks run
+    # beside a pending review. Only an empty error list lets the climb out.
+    if only_work(candidate):
         from .climb_preparation import prepare
         prepare(db,version,candidate,raw_rows)
         from .climb_approach_routing import pin_physical_revisions
         pin_physical_revisions(candidate, owner)
         expose_processing(candidate)
     identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
-    if candidate['missing'] and not candidate['errors']:
+    if candidate['missing'] and only_work(candidate):
         from .climb_assessment import omissions
         assessed = omissions(db, version, candidate, identifier)
         if assessed is None:
@@ -336,10 +339,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
             # back the work just planned to satisfy it, then retries forever.
             candidate['errors'].append('climb_requirements_pending')
     expose_processing(candidate)
-    if candidate.get('records'):
-        climb=candidate['records'][0]['fields']
-        if climb['climb']['drawings']:
-            pending_element(candidate, 'topo_render', 'Native rendering and annotation verification pending')
+    # The canonical topo render and its annotation check happen after delivery, in
+    # the owner and RockDev's drawing export: they are not Rockingest work.
     reflect_failed_work(db, candidate)
     # Preparation and processing status participate in the immutable assembly identity.
     # The same facts becoming complete must produce a new envelope.
@@ -351,6 +352,13 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         WHERE climb_assemblies.candidate IS DISTINCT FROM excluded.candidate OR climb_assemblies.state IS DISTINCT FROM excluded.state''',
         (identifier, version['id'], candidate['id'], candidate['subjectId'], candidate['dependencySha256'], Jsonb(candidate), state))
     retire_superseded(db, version['id'], candidate['id'], identifier)
+    if not candidate['errors'] and db.execute('''SELECT 1 FROM climb_outbox WHERE assembly_id=%s
+            AND state='superseded' AND error_code='climb_rules_refused' ''', (identifier,)).fetchone():
+        # Same inputs, same envelope: the owner refused it already. Hold it as a
+        # failure until a dependency changes instead of resending it each pass.
+        candidate['errors'].append('assembly_failed:owner_rules_refused')
+        db.execute('UPDATE climb_assemblies SET state=%s,candidate=%s WHERE id=%s',('failed',Jsonb(candidate),identifier))
+        return
     if candidate['errors'] or db.execute('SELECT 1 FROM climb_outbox WHERE assembly_id=%s AND state<>\'superseded\'', (identifier,)).fetchone():
         return
     # One unresolved revision of this climb at a time; unrelated climbs remain eligible.
@@ -389,7 +397,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         'sourceId': str(version['source_id']), 'sourceDocumentId': str(version['id']), 'sourceSha256': version['sha256'],
         'climbId': candidate['id'], 'revision': revision, 'revisionId': stable_id(delivery_id, 'revision'),
         'previousRevisionId': head['revision_id'] if head else None, 'operation': 'UPSERT',
-        'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 4, 'dependencySha256': candidate['dependencySha256'],
+        'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 5, 'dependencySha256': candidate['dependencySha256'],
                      'completedAt': datetime.now(timezone.utc).isoformat(),
                      'assessmentIds': sorted(set(assessment_ids(records)) | {r['assessmentId'] for r in [*candidate.get('approachRouting', []),*candidate.get('traceReceipts', [])]})},
         'records': records, 'approvals': sorted(approvals.values(), key=lambda r: r['requestId']),
@@ -827,15 +835,21 @@ def deliver_once(delivery_id, attempt):
         with httpx.Client(timeout=120, follow_redirects=False) as client:
             response=send_contribution(client,os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'],
                 {'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')},row['payload'],row['payload_sha256'])
-            if response.status_code==409 and len(response.content)<65536 and response.json().get('error') in ('climb_revision_conflict','SOURCE_REVISION_CONFLICT','DELIVERY_CONFLICT','climb_context_withdrawal_required'):
+            refusal=response.json() if response.status_code in (409,422) and len(response.content)<65536 else {}
+            if response.status_code==409 and refusal.get('error') in ('climb_revision_conflict','SOURCE_REVISION_CONFLICT','DELIVERY_CONFLICT','climb_context_withdrawal_required'):
                 raise RuntimeError('climb_owner_changed')
+            # The owner's rules (shared package 2.1.0) or its approach ledger refused the
+            # assembled climb. Retrying the same envelope cannot succeed.
+            if response.status_code==422 and refusal.get('error')=='climb_rules_refused' or \
+                    response.status_code==409 and refusal.get('error')=='approach_valhalla_verification_required':
+                raise CompilerFailure('climb_rules_refused', json.dumps(refusal,sort_keys=True)[:DETAIL_BYTES])
             receipt=checked_json(response)
         with connect() as db:subjects=accepted(db,row,receipt)
         wake(row,subjects=subjects)
         return
     except Exception as error:
         code = str(error) if isinstance(error, (ValueError, RuntimeError)) else 'climb_service_unavailable'
-        if code in ('climb_evidence_changed','climb_owner_changed','invalid_rocksuite_climb'):
+        if code in ('climb_evidence_changed','climb_owner_changed','invalid_rocksuite_climb','climb_rules_refused'):
             with connect() as db:
                 db.execute("UPDATE climb_outbox SET state='superseded',error_code=%s WHERE id=%s", (code, delivery_id))
                 audit(db,None,'rocksuite.climb_delivery.superseded',delivery_id,

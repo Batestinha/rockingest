@@ -1,11 +1,24 @@
-"""Visibility of verified subsets is independent of unfinished processing.
+"""Unfinished or failed Rockingest work keeps a climb from delivery.
 
-Only enumerated work blockers can become visible processing state. Identity,
-authorization, graph conflicts and changed evidence remain delivery blockers.
+Rules 4 delivered a climb while its own source review, topo cleanup, maps or
+access were still pending, and listed that work in `climb.processing`: 242 of the
+first 291 v2 deliveries went out that way. The user decided on 2026-11-18 that a
+climb is delivered only when all of its Rockingest work is done. Genuine source
+gaps confirmed by an independent check stay allowed, as verified omissions; there
+is no placeholder for an unknown rock. Rules 5 (shared package 2.1.0) refuses any
+`processing` entry at the owner as well.
+
+Pending work therefore stays an explicit blocker on the candidate and its
+climb_work row. It is still *work*, not a defect: preparation and omission
+assessment keep running beside it, so finishing a review does not start a
+second, sequential wait for maps or access.
 """
 from .db import stable_id
 
 
+# Work a climb may still be waiting for, by blocker prefix. These never stop
+# preparation; any other error (identity, authorization, graph conflict, changed
+# evidence) does.
 WORK = {
     'unfinished_subject': 'source_review', 'required_processing_pending': 'source_review',
     'climb_requirements_pending': 'source_review', 'unfinished_media': 'topo_render',
@@ -15,40 +28,41 @@ WORK = {
     'container_outline_maps_unresolved': 'container_maps',
     'container_map_staging_pending': 'container_maps',
     'approach_routing_pending': 'access', 'approach_classification_pending': 'access',
+    'pending_work': 'pending', 'required_work_failed': 'failed',
 }
 
 
+def is_work(error):
+    return error.split(':', 1)[0] in WORK
+
+
+def only_work(candidate):
+    """True when nothing but owed work stands between the candidate and delivery."""
+    return all(is_work(error) for error in candidate['errors'])
+
+
 def expose_processing(candidate):
-    if not candidate.get('records'):
-        return
-    details = candidate['records'][0]['fields']['climb']
-    processing = {p['key']: p for p in details.get('processing', [])}
-    blocked = []
-    for error in candidate['errors']:
-        element = WORK.get(error.split(':', 1)[0])
-        if element is None:
-            blocked.append(error)
-            continue
-        key = stable_id('climb-processing-v2', candidate['id'], error)
-        processing[key] = dict(key=key, element=element, status='PENDING', reason=error)
-    details['processing'] = sorted(processing.values(), key=lambda p: p['key'])
-    candidate['errors'] = blocked
+    """No processing state is ever delivered; pending work stays in `errors`."""
+    if candidate.get('records'):
+        candidate['records'][0]['fields']['climb'].pop('processing', None)
 
 
 def pending_element(candidate, element, reason):
-    details = candidate['records'][0]['fields']['climb']
-    key = stable_id('climb-processing-v2', candidate['id'], element, reason)
-    values = {p['key']: p for p in details.get('processing', [])}
-    values[key] = dict(key=key, element=element, status='PENDING', reason=reason)
-    details['processing'] = sorted(values.values(), key=lambda p: p['key'])
+    """Record work the climb still owes as a blocker, with its reason for display."""
+    candidate['errors'] = sorted({*candidate['errors'], 'pending_work:' + element})
+    owed = candidate.setdefault('pendingWork', [])
+    entry = {'key': stable_id('climb-pending-work-v1', candidate['id'], element, reason), 'element': element, 'reason': reason}
+    if entry not in owed:
+        owed.append(entry)
 
 
 def declared_pending(candidate, element):
-    return any(p['element'] == element for p in candidate['records'][0]['fields']['climb'].get('processing', []))
+    """Rules 4 let a declared pending element pass the seal. Nothing is declared now."""
+    return False
 
 
 def reflect_failed_work(db, candidate):
-    """Display actual failed requirements without converting them to absence."""
+    """A failed requirement blocks the climb and stays visible as a failure, never as absence."""
     if not candidate.get('_workId') or not candidate.get('records'):
         return
     failures = db.execute('''SELECT r.id,r.kind FROM climb_dependencies d
@@ -59,18 +73,6 @@ def reflect_failed_work(db, candidate):
         ORDER BY r.id LIMIT 513''', (candidate['_workId'], candidate['_generation'])).fetchall()
     if len(failures) > 512:
         raise ValueError('climb_processing_bound')
-    details = candidate['records'][0]['fields']['climb']
-    processing = {p['key']: p for p in details.get('processing', [])}
-    for failure in failures:
-        kind = failure['kind']
-        element = ('topo_render' if any(word in kind for word in ('topo', 'photo', 'image')) else
-                   'access' if any(word in kind for word in ('approach', 'access')) else
-                   'container_maps' if any(word in kind for word in ('container', 'map')) else 'source_review')
-        key = stable_id('climb-processing-failed-v2', str(failure['id']))
-        processing[key] = dict(key=key, element=element, status='FAILED',
-            reason='Required processing failed; verified information remains available')
-        if element == 'topo_render':
-            for media in candidate['records'][0]['fields']['media']:
-                if media.get('imageView'):
-                    media['imageView']['processing'] = 'FAILED'
-    details['processing'] = sorted(processing.values(), key=lambda p: p['key'])
+    if failures:
+        candidate['errors'] = sorted({*candidate['errors'], *('required_work_failed:' + f['kind'] for f in failures)})
+        candidate['failedWork'] = [{'requirementId': str(f['id']), 'kind': f['kind']} for f in failures]
