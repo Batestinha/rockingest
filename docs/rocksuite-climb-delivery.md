@@ -83,7 +83,7 @@ Rockingest must enforce these invariants before sealing or queueing a delivery:
   contract exclusively. No Raw Fact payload, compatibility path or error fallback
   may bypass assembly and validation.
 
-Under preparation rules 3, every new import includes its positioned physical
+Under preparation rules 3 (superseded by rules 5, below), every new import includes its positioned physical
 rock and the complete sector, area and region ancestry. Historical omissions
 remain readable, but unknown parents or rock positions keep a new delivery
 pending recovery. Source hints that cannot yet form valid context remain Raw
@@ -92,6 +92,24 @@ Rockingest also owns the coherent withdrawal or replacement of source context
 when it revises its delivered climbs; it must not create unsupported containers
 and expect Rockexplorer to tidy them later. Independent records and human work
 remain protected.
+
+## Delivery rules 5: complete climbs only (2026-11-18)
+
+The user decided on 2026-11-18 that a climb leaves Rockingest only when all of its Rockingest work is done. These rules replace rules 3 and rules 4 for every new delivery, at the producer and at the owner (shared package 2.1.0, `assembly.rulesVersion=5`).
+
+- **No pending or failed work in a delivery.** Unfinished source review, topo cleanup and line registration, original-map assessment and staging, approach checks and absence assessments keep the climb pending, and failed work keeps it failed. `climb.processing` is never delivered, and the owner refuses it.
+  - Rules 4 published "verified subsets" with that work listed, and 242 of the first 291 v2 deliveries went out that way.
+  - Pending work does not stop preparation: maps, access and absence checks still run beside a pending review.
+- **Genuine gaps are allowed.** A name, photograph, line or position the guide itself does not supply may be missing. Each such gap needs an omission confirmed by an independent check (`climb_assessment.omissions`), and the climb still needs source-supported whereabouts.
+- **The rock is established.** Every delivered climb belongs to a boulder or cliff under its sector, area and region. There is no "rock unknown" placeholder. A climb without one waits for native rock recovery (`physical_rock_unresolved`).
+- **Approach geometry is compared with Valhalla before delivery.**
+  - Each guide stretch is compared with the pinned pedestrian graph.
+  - Each gap between two known endpoints is routed over that graph. Only on a definite no-route answer is a dashed straight line, labelled "unverified", allowed.
+  - Outside the graph's coverage only the text directions are delivered.
+  - A failed or unreachable request is never a result.
+  - The owner checks every comparison against the evidence it issued.
+- **Already delivered climbs that fall short** are withdrawn as `PENDING_COMPLETION` (`python -m rockingest_engine.pending_completion`, preview then `--apply`). They return through an ordinary complete delivery, with people's corrections and votes kept by the owner.
+- The canonical topo render and its annotation check happen after delivery, in the owner and in RockDev's drawing export. They are not Rockingest work.
 
 ## Durable climb completion
 
