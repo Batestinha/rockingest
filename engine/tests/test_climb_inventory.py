@@ -140,19 +140,23 @@ class ClimbInventoryTests(outline_tests.GuideOutlineTests):
             work.discover(db, f['version'])
             jobs = [db.execute('SELECT id FROM climb_work WHERE subject_id=%s', (c['subject'],)).fetchone()['id'] for c in (f, twin)]
         self.complete(jobs[0], owner)
+        with connect() as db:
+            self.receive_pending_partial(db, f['version'], owner)
         self.adopt_single_sector(f, [
             {'subjectId': sector['subject'], 'disposition': 'SAME_PLACE', 'nodeId': 'sector', 'reason': 'sector'},
             {'subjectId': f['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'boulder'},
             {'subjectId': twin['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'boulder'}])
         state = self.complete(jobs[0], owner)
-        self.assertIn('unfinished_subject:' + f['subject'], state['blocker'], 'unsettled before the inventory')
+        self.assertIn('unfinished_subject:' + f['subject'], [p['reason'] for p in state['climb']['processing']])
         with connect() as db:
+            self.receive_pending_partial(db, f['version'], owner)
             self.assertIsNone(db.execute('SELECT 1 FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.READ)).fetchone(),
                               'no inventory before the source opts in')
             self.assertEqual(inventory.change(db, f['source'], 'synthetic-opt-in', apply=True)['to'], inventory.POLICY)
         state = self.complete(jobs[0], owner)
-        self.assertIn('unfinished_subject:' + f['subject'], state['blocker'])
+        self.assertIn('unfinished_subject:' + f['subject'], [p['reason'] for p in state['climb']['processing']])
         with connect() as db:
+            self.receive_pending_partial(db, f['version'], owner)
             read = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.READ)).fetchone()
             data = read['input']['inventoryInput']
             self.assertEqual({r['subjectId'] for r in data['readings']}, {f['subject'], twin['subject']})
@@ -171,6 +175,7 @@ class ClimbInventoryTests(outline_tests.GuideOutlineTests):
         self.assertEqual(self.complete(jobs[1], owner)['blocker'], ['climb_inventory_duplicate'])
         self.complete(jobs[0], owner)
         with connect() as db:
+            self.receive_pending_partial(db, f['version'], owner)
             for unit in db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess'", (f['version'],)).fetchall():
                 answer = {'assessments': [{'element': unit['input']['elements'][0], 'status': 'ABSENT',
                     'reason': 'Isolated synthetic original omits this element', 'pageIds': [f['page']]}]}
@@ -180,7 +185,7 @@ class ClimbInventoryTests(outline_tests.GuideOutlineTests):
                 assessment.commit(db, check, answer)
         state = self.complete(jobs[0], owner)
         with connect() as db:
-            rows = db.execute('SELECT * FROM climb_outbox WHERE version_id=%s', (f['version'],)).fetchall()
+            rows = db.execute('SELECT * FROM climb_outbox WHERE assembly_id=%s', (state['assembly_id'],)).fetchall()
             self.assertEqual(len(rows), 1, state['blocker'])
             candidate = db.execute('SELECT candidate FROM climb_assemblies WHERE id=%s', (rows[0]['assembly_id'],)).fetchone()['candidate']
             self.assertEqual(candidate['inventorySubjects'], [f['subject']])
@@ -312,7 +317,7 @@ class ClimbInventoryRockTests(ClimbInventoryTests):
             verify = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.VERIFY)).fetchone()
             inventory.commit(db, verify, {'verified': True, 'findings': [], 'summary': 'Checked', 'provider': {}})
         state = self.complete(job, owner)
-        self.assertIn('physical_rock_unresolved', state['blocker'])
+        self.assertEqual((state['climb']['ownership'], state['climb']['rockId']), ('SECTOR', None))
         with connect() as db:
             rocks = db.execute("SELECT * FROM units WHERE version_id=%s AND kind=%s AND input->>'stage'='rocks'",
                                (f['version'], inventory.READ)).fetchone()
@@ -381,7 +386,7 @@ class ClimbInventoryRockTests(ClimbInventoryTests):
                        (Jsonb({**row['structure'], 'rocks': {'verificationId': uid(), 'readUnitId': uid(), 'rocks': {},
                                                              'assignments': {'c1': None}}}), f['version'], sector_subject))
         state = self.complete(job, owner)
-        self.assertIn('physical_rock_unresolved', state['blocker'])
+        self.assertEqual((state['climb']['ownership'], state['climb']['rockId']), ('SECTOR', None))
         with connect() as db:
             reading = db.execute('''SELECT * FROM units WHERE version_id=%s AND kind=%s AND input->>'stage'='rocks'
                 AND input#>>'{rocksInput,recipe}'=%s''', (f['version'], inventory.READ, inventory.ROCK_RECIPE)).fetchone()

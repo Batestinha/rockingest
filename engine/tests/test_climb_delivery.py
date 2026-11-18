@@ -293,6 +293,29 @@ class ClimbDeliveryTests(unittest.TestCase):
         candidate['mediaSha256']=fact_revisions.wire_digest([])
         return version,rows,owner,candidate
 
+    def receive_pending_partial(self, db, version_id, owner):
+        """Advance the isolated owner head after it verifies and accepts a partial revision."""
+        row = db.execute("""SELECT * FROM climb_outbox WHERE version_id=%s
+            AND state IN ('pending','waiting')""", (version_id,)).fetchone()
+        if row is None:
+            return None
+        payload = row['payload']
+        details = payload['records'][0]['fields']['climb']
+        self.assertTrue(details.get('processing'))
+        with patch.object(assembly, 'snapshot', return_value=owner):
+            proof = assembly.proof(db, {'schemaVersion': 1, 'contract': 'rocksuite.climb-seal.request.v1',
+                'idempotencyKey': str(row['id']), 'payloadSha256': row['payload_sha256']}, recent=False)
+        self.assertEqual(proof['payloadSha256'], row['payload_sha256'])
+        receipt = {'schemaVersion': 1, 'contract': 'rocksuite.climb-receipt.v1', 'id': uid(),
+            **{k: payload[k] for k in ('idempotencyKey', 'climbId', 'revisionId', 'revision', 'operation')},
+            'payloadSha256': row['payload_sha256'], 'complete': False,
+            'receivedAt': '2026-11-17T00:00:00Z', 'through': str(payload['revision'])}
+        assembly.accepted(db, row, receipt)
+        head = {'climb_id': payload['climbId'], 'revision': payload['revision'], 'revision_id': payload['revisionId'],
+                'operation': payload['operation'], 'context_ids': [r['id'] for r in payload['records'] if r['id'] != payload['climbId']]}
+        owner['heads'] = [h for h in owner['heads'] if h['climb_id'] != head['climb_id']] + [head]
+        return row
+
     def ready(self):
         f=self.fixture();version,rows,owner,candidate=self.candidate(f)
         omissions=[{'element':element,'reason':'Synthetic independently verified absence','sourceDocumentId':f['version'],

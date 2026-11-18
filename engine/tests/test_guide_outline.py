@@ -192,7 +192,8 @@ class GuideOutlineTests(ClimbDeliveryTests):
         with patch.object(assembly, 'snapshot', return_value=owner):
             work.complete(str(job), generation)
         with connect() as db:
-            return db.execute('SELECT * FROM climb_work WHERE id=%s', (job,)).fetchone()
+            return db.execute("""SELECT w.*,a.candidate#>'{records,0,fields,climb}' AS climb
+                FROM climb_work w LEFT JOIN climb_assemblies a ON a.id=w.assembly_id WHERE w.id=%s""", (job,)).fetchone()
 
     def test_verified_outline_replaces_competing_container_readings_and_seals_one_climb(self):
         f = self.fixture()
@@ -375,7 +376,8 @@ class GuideOutlineTests(ClimbDeliveryTests):
             {'subjectId': f['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'boulder'}], sector_maps='UNRESOLVED')
         state = self.complete(job, owner)
         self.assertFalse([b for b in state['blocker'] if b.startswith('container_outline_maps_unresolved:')])
-        self.assertTrue([b for b in state['blocker'] if b.startswith('container_map_assessment_pending:')], state['blocker'])
+        self.assertTrue(any(p['element'] == 'container_maps' and p['status'] == 'PENDING'
+                            and p['reason'].startswith('container_map_assessment_pending:') for p in state['climb']['processing']))
         with connect() as db:
             unit = db.execute('''SELECT input FROM units WHERE version_id=%s AND kind='climb_assess'
                 AND input->'elements'->>0='guidebook_map' ''', (f['version'],)).fetchone()

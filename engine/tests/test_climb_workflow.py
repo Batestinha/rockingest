@@ -336,24 +336,24 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertEqual(chosen(),ordinary)
             db.rollback()
 
-    def test_pending_manifest_commits_planned_requirements_without_queuing_a_delivery(self):
+    def test_pending_manifest_commits_planned_requirements_alongside_partial_delivery(self):
         from rockingest_engine import climb_work as work,climb_assembly as assembly,climb_requirements as requirements
         f=self.fixture();version,rows,owner,candidate=self.candidate(f)
-        candidate['missing']=[]
         with connect() as db:
             work.discover(db,f['version'])
             job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
             candidate.update(_workId=str(job['id']),_generation=1)
             requirement=requirements.require(db,f['version'],'synthetic-pending','native',{'target':'entity:rock'})
             requirements.attach(db,job['id'],1,[requirement])
-            with patch('rockingest_engine.climb_preparation.prepare'):
-                assembly.persist_candidate(db,version,candidate,rows,owner)
+            assembly.persist_candidate(db,version,candidate,rows,owner)
         with connect() as db:
             saved=db.execute('SELECT * FROM climb_assemblies WHERE version_id=%s',(f['version'],)).fetchone()
-            self.assertEqual(saved['state'],'pending')
-            self.assertEqual(saved['candidate']['errors'],['climb_requirements_pending'])
+            self.assertEqual(saved['state'],'ready')
+            self.assertEqual(saved['candidate']['errors'],[])
+            processing=saved['candidate']['records'][0]['fields']['climb']['processing']
+            self.assertIn('climb_requirements_pending',[p['reason'] for p in processing])
             self.assertIsNotNone(db.execute('SELECT 1 FROM climb_requirements WHERE id=%s',(requirement['id'],)).fetchone())
-            self.assertIsNone(db.execute('SELECT 1 FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone())
+            self.assertIsNotNone(self.receive_pending_partial(db,f['version'],owner))
 
     def test_scheduling_counts_current_blocking_requirements_beyond_the_error_summary(self):
         from rockingest_engine import climb_work as work,climb_requirements as requirements,climb_work_order as order
@@ -685,15 +685,19 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
         with patch.object(assembly,'snapshot',return_value=owner):
             work.complete(str(job['id']),1)
-        with connect() as db:
-            self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],0)
-        # Container maps are assessed before the remaining climb omissions.
-        # Complete both native stages; a positioned rock and full ancestry no
-        # longer create the old three missing-parent/location questions.
-        for expected in ({'guidebook_map'},{'photograph','line'}):
+        # The owner accepts the verified subset while each remaining native
+        # assessment continues. Every revision extends that same public head.
+        completed_elements=set()
+        partial_revisions=[]
+        for _ in range(2):
             with connect() as db:
                 units=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess' AND receipt IS NULL",(f['version'],)).fetchall()
-                self.assertEqual({u['input']['elements'][0] for u in units},expected)
+                if not units:
+                    break
+                partial=self.receive_pending_partial(db,f['version'],owner)
+                self.assertIsNotNone(partial)
+                partial_revisions.append(partial['revision'])
+                completed_elements.update(u['input']['elements'][0] for u in units)
                 for unit in units:
                     proposal={'assessments':[{'element':unit['input']['elements'][0],'status':'ABSENT',
                         'reason':'Isolated synthetic original omits this element','pageIds':[f['page']]}]}
@@ -705,13 +709,17 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                 db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
             with patch.object(assembly,'snapshot',return_value=owner):
                 work.complete(str(job['id']),generation)
+        self.assertEqual(completed_elements,{'guidebook_map','photograph','line'})
+        self.assertEqual(partial_revisions,list(range(1,len(partial_revisions)+1)))
         with patch.object(assembly,'snapshot',return_value=owner):
             # Recovered durable invocation cannot create another delivery.
             work.complete(str(job['id']),generation)
         with connect() as db:
-            outbox=db.execute('SELECT * FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchall()
+            outbox=db.execute("SELECT * FROM climb_outbox WHERE version_id=%s AND state='pending'",(f['version'],)).fetchall()
             self.assertEqual(len(outbox),1)
             row=outbox[0]
+            self.assertEqual(row['revision'],partial_revisions[-1]+1)
+            self.assertFalse(row['payload']['records'][0]['fields']['climb']['processing'])
             self.assertEqual(db.execute('SELECT state FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['state'],'queued')
             self.assertEqual(db.execute('SELECT state FROM climb_work WHERE subject_id=%s',(neighbour['subject'],)).fetchone()['state'],'pending')
             before=db.execute('SELECT count(*) n FROM units').fetchone()['n']
@@ -737,7 +745,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertEqual(replacement['revision'],row['revision'])
             receipt={'schemaVersion':1,'contract':'rocksuite.climb-receipt.v1','id':uid(),
                 **{key:replacement['payload'][key] for key in ('idempotencyKey','climbId','revisionId','revision','operation')},
-                'payloadSha256':replacement['payload_sha256'],'complete':False,
+                'payloadSha256':replacement['payload_sha256'],'complete':True,
                 'receivedAt':'2026-11-17T00:00:00Z','through':'1'}
             assembly.accepted(db,replacement,receipt)
             work.changed(db,f['version'],climb_id=row['climb_id'])
