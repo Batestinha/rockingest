@@ -199,7 +199,7 @@ export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId
     text:z.string(),imageUrl:z.string().nullable(),sourceUrl:z.string().nullable()}).strict()),
   versions:z.array(z.object({documentId:z.string().uuid(),capturedAt:z.string().datetime({offset:true}),current:z.boolean(),
     approvedFacts:z.number().int()}).strict()),
-  climbs:z.object({imported:z.number().int().nonnegative().nullable(),complete:z.number().int().nonnegative().nullable(),
+  climbs:z.object({inventoryEntries:z.number().int().nonnegative().optional(),imported:z.number().int().nonnegative().nullable(),complete:z.number().int().nonnegative().nullable(),
     incomplete:z.number().int().nonnegative().nullable(),pendingAssembly:z.number().int().nonnegative(),failedAssembly:z.number().int().nonnegative(),
     pendingDelivery:z.number().int().nonnegative(),failedDelivery:z.number().int().nonnegative(),reconciledAt:z.string().nullable(),
     issues:z.array(z.object({climbId:z.string(),name:z.string(),state:z.enum(['pending','failed']),reasons:z.array(z.string())}).strict()).max(25)}).strict().optional(),

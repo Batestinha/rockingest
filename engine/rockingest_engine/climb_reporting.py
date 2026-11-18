@@ -44,7 +44,9 @@ def summary(db, source_id, version_id):
             ORDER BY CASE WHEN s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects) THEN 0 ELSE 1 END,
                 w.last_progress_at DESC,w.id LIMIT 25''',(version_id,)).fetchall()
     imported={r['id']:r['complete'] for r in owner['inventory']} if owner else None
-    return {'imported':len(imported) if imported is not None else None,
+    entries=db.execute('''SELECT coalesce(sum(jsonb_array_length(inventory->'climbs')),0) n
+        FROM climb_inventories WHERE version_id=%s''',(version_id,)).fetchone()['n']
+    return {'inventoryEntries':int(entries),'imported':len(imported) if imported is not None else None,
         'complete':sum(imported.values()) if imported is not None else None,
         'incomplete':sum(not value for value in imported.values()) if imported is not None else None,
         'pendingAssembly':states.get('pending',0),'failedAssembly':states.get('failed',0),

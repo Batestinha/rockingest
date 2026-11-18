@@ -388,7 +388,7 @@ class ClimbDeliveryTests(unittest.TestCase):
 
     def test_only_valid_climbs_enter_outbox_and_internal_fact_receipts_are_not_imports(self):
         f,version,owner,row=self.ready()
-        self.assertEqual(row['payload']['contract'],'rocksuite.climb-delivery.v1')
+        self.assertEqual(row['payload']['contract'],'rocksuite.source-contribution.v2')
         self.assertNotIn('facts',row['payload'])
         self.assertEqual(len(row['payload']['records']),5)
         self.assertEqual({o['element'] for o in row['payload']['records'][0]['fields']['climb']['omissions']},{'photograph','line'})
@@ -406,8 +406,8 @@ class ClimbDeliveryTests(unittest.TestCase):
         for row in rows:row['payload']['operation']='retract'
         self.assertEqual(set(assembly.retracted_climbs(rows)),{f['subject']})
 
-    def test_unnamed_located_problem_queues_but_name_only_never_does(self):
-        for named,located,expected in [(False,True,True),(True,False,False)]:
+    def test_unnamed_and_unlocated_climbs_queue_with_their_actual_information(self):
+        for named,located,expected in [(False,True,True),(True,False,True)]:
             with self.subTest(named=named,located=located):
                 f=self.fixture(named=named,located=located);version,rows,owner,candidate=self.candidate(f)
                 omissions=[{'element':element,'reason':'Synthetic verified absence','sourceDocumentId':f['version'],
@@ -421,11 +421,12 @@ class ClimbDeliveryTests(unittest.TestCase):
                     self.assertEqual(status['pendingAssembly'],0 if expected else 1)
                     if row:
                         climb=row['payload']['records'][0]['fields']
-                        self.assertEqual(climb['name'],'')
-                        self.assertIsNotNone(climb['spatial']['point'])
-                        self.assertIn('name',[o['element'] for o in climb['climb']['omissions']])
+                        self.assertEqual(bool(climb['name']),named)
+                        self.assertEqual(climb['spatial']['point'] is not None,located)
+                        self.assertEqual('name' in [o['element'] for o in climb['climb']['omissions']],not named)
+                        self.assertTrue(all(climb['climb'][level] for level in ('sectorId','areaId','regionId')))
 
-    def test_unfinished_required_review_prevents_queueing_without_blocking_another_subject(self):
+    def test_unfinished_required_review_exposes_only_approved_evidence_with_pending_work(self):
         f=self.fixture();version,rows,owner,candidate=self.candidate(f)
         other=self.fixture(f)
         with connect() as db:
@@ -433,8 +434,11 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertFalse(assembly.processing_gate(db,f['version'],[f['subject']]))
             self.assertTrue(assembly.processing_gate(db,other['version'],[other['subject']]))
             assembly.persist_candidate(db,version,candidate,rows,owner)
-            self.assertIsNone(db.execute('SELECT 1 FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone())
-            self.assertEqual(db.execute('SELECT state FROM climb_assemblies WHERE version_id=%s',(f['version'],)).fetchone()['state'],'pending')
+            envelope=db.execute('SELECT payload FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()
+            self.assertIsNotNone(envelope)
+            work=envelope['payload']['records'][0]['fields']['climb']['processing']
+            self.assertTrue(any(p['element']=='source_review' and p['status']=='PENDING' for p in work))
+            self.assertNotIn('facts',envelope['payload'])
 
     def test_rock_recovery_waits_for_the_climbs_existing_review_without_reopening_ancestors(self):
         f=self.fixture();version,rows,owner,candidate=self.candidate(f)
@@ -594,7 +598,7 @@ class ClimbDeliveryTests(unittest.TestCase):
         line={'sourceSubjectId':'climb','field':'topo_line','value':{'imageSha256':'page',
             'geometry':{'type':'polyline','points':[{'x':.3,'y':.4},{'x':.7,'y':.8}]}}}
         self.assertEqual(assets.associated_photo(line,[photo],{'climb':'rock'},{'rock':'boulder'}),photo)
-        self.assertIsNone(assets.associated_photo(line,[photo],{'climb':'rock'},{'rock':'sector'}))
+        self.assertEqual(assets.associated_photo(line,[photo],{'climb':'rock'},{'rock':'sector'}),photo)
 
     def test_absence_requires_closed_capture_and_every_independent_verification(self):
         f=self.fixture();version,rows,owner,candidate=self.candidate(f);identifier=uid()

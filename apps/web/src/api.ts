@@ -685,7 +685,7 @@ export const ingestApi = {
 
   factDecisions:(id:string,input:z.infer<typeof FactDecisionInputSchema>)=>mutationJson('POST',`${WORKSPACE}/sources/${id}/fact-decisions`,
     z.object({decisionIds:z.array(UuidSchema),deliveryIds:z.array(UuidSchema),feedbackId:UuidSchema.nullable().optional()}).strict(),input),
-  sourceLabel:(id:string,displayName:string,edition:string|null)=>mutationJson('PATCH',`${WORKSPACE}/sources/${id}/label`,z.object({id:UuidSchema}).strict(),{requestId:crypto.randomUUID(),displayName,edition}),
+  sourceLabel:(id:string,displayName:string,edition:string|null,publicationDate?:string)=>mutationJson('PATCH',`${WORKSPACE}/sources/${id}/label`,z.object({id:UuidSchema}).strict(),{requestId:crypto.randomUUID(),displayName,edition,...(publicationDate?{publicationDate}:{})}),
   sourceDefaults:()=>requestJson(`${WORKSPACE}/source-defaults`,SourceDefaultsSchema),
   modelSettings:()=>requestJson(`${WORKSPACE}/model-settings`,ModelSettingsSchema),
   saveTaskRouting:(input:z.infer<typeof TaskRoutingInputSchema>)=>mutationJson('PUT',`${WORKSPACE}/task-routing`,z.object({revision:z.number(),checksQueued:z.boolean()}),input),

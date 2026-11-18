@@ -1172,3 +1172,33 @@ CREATE TABLE IF NOT EXISTS retired_reviewers (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO engine_schema(version) VALUES(56) ON CONFLICT DO NOTHING;
+-- Bibliographic evidence, never the capture or import timestamp. Partial dates
+-- preserve their actual precision in the shared contribution contract.
+ALTER TABLE versions ADD COLUMN IF NOT EXISTS publication_date text
+  CHECK(publication_date ~ '^\d{4}(-\d{2}(-\d{2})?)?$');
+ALTER TABLE sources ADD COLUMN IF NOT EXISTS publication_date text
+  CHECK(publication_date ~ '^\d{4}(-\d{2}(-\d{2})?)?$');
+
+-- Preserve historical v1 envelope bytes while admitting v2 source contributions.
+DO $rocksuite$
+BEGIN
+ IF EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='climb_outbox'::regclass AND conname='climb_outbox_payload_check') THEN
+  ALTER TABLE climb_outbox DROP CONSTRAINT climb_outbox_payload_check;
+ END IF;
+ IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='climb_outbox'::regclass AND conname='climb_outbox_contract') THEN
+  ALTER TABLE climb_outbox ADD CONSTRAINT climb_outbox_contract CHECK(coalesce(
+   ((payload->>'contract'='rocksuite.climb-delivery.v1' AND payload->>'schemaVersion'='1') OR
+    (payload->>'contract'='rocksuite.source-contribution.v2' AND payload->>'schemaVersion'='2'))
+   AND NOT payload?'facts',false));
+ END IF;
+END $rocksuite$;
+CREATE OR REPLACE FUNCTION require_current_climb_contract() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+ IF NEW.payload->>'contract' IS DISTINCT FROM 'rocksuite.source-contribution.v2' THEN
+  RAISE EXCEPTION USING ERRCODE='23514',MESSAGE='A new envelope requires a v2 source contribution';
+ END IF;
+ RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS climb_outbox_current_contract ON climb_outbox;
+CREATE TRIGGER climb_outbox_current_contract BEFORE INSERT ON climb_outbox FOR EACH ROW EXECUTE FUNCTION require_current_climb_contract();
+INSERT INTO engine_schema(version) VALUES(57) ON CONFLICT DO NOTHING;

@@ -8,9 +8,7 @@ and RockDB. There is no RockSuite repository. Use the official distinction:
 Language** is the shared model; **RockSuite Records** express information in that
 model; one **RockSuite Climb** with its context is the import unit. Follow
 `docs/rocksuite-climb-delivery.md`: Rockingest owns Raw Fact interpretation,
-assembly and producer enforcement. It must never deliver Raw Facts or rely on
-Rockexplorer to complete or correct a climb. Unnamed genuinely incomplete climbs
-are allowed with explicit omissions and source-supported whereabouts. Pending or failed ingestion is not genuine
+assembly and producer enforcement. It must never deliver Raw Facts. Use the pinned RockSuite v2 owner rules for source assembly and hierarchy completion; do not add producer-specific grouping or presentation policy. Verified subsets, including unnamed or unlocated climbs, may be visible with explicit source omissions and pending or failed processing. The shared rules assign missing sector, area and region levels without inventing coordinates. Publication dates, rather than delivery time, govern source-field precedence. Pending or failed ingestion is not genuine
 absence. The document describes the
 versioned code and its coordinated runtime cutover. Do not report a deployment
 from source changes or tests alone.
@@ -21,7 +19,7 @@ from source changes or tests alone.
   parser improvement, RockSuite Climb assembly and validation, sealed deliveries
   and receipts. Queue only valid RockSuite Climbs with connected context; no
   parent-only or Raw Fact delivery is permitted under the replacement contract.
-- Rockexplorer owns authoritative RockSuite Records and shared model validation.
+- Rockexplorer owns authoritative RockSuite Records, resolution, voting, identity and shared presentation. Engine schema 57 and the pinned 2.0.0 artifact implement the v2 producer boundary.
   Rockingest enforces the pinned shared rules before delivery, retaining source
   evidence and uncertainty and preserving human corrections. Never add a second
   authoritative catalogue, direct Catalog SQL, dual writes or publication fallback.

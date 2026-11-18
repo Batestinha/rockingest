@@ -801,8 +801,8 @@ def complete(work_id, generation):
         owner_references(db,job,rows,owner)
         assembly.persist_candidate(db, version, candidate, rows, owner)
         identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], assembly.RECIPE)
-        outbox = db.execute("SELECT state FROM climb_outbox WHERE assembly_id=%s AND state<>'superseded' ORDER BY revision DESC LIMIT 1", (identifier,)).fetchone()
-        state = ('imported' if outbox['state']=='delivered' else 'queued') if outbox else (
+        outbox = db.execute("SELECT state,receipt FROM climb_outbox WHERE assembly_id=%s AND state<>'superseded' ORDER BY revision DESC LIMIT 1", (identifier,)).fetchone()
+        state = ('imported' if outbox['state']=='delivered' and (outbox.get('receipt') or {}).get('complete') else 'pending' if outbox['state']=='delivered' else 'queued') if outbox else (
             'failed' if any(e.startswith('assembly_failed:') for e in candidate['errors']) else 'blocked' if candidate['errors'] else 'ready')
         changed_input = job['input_sha256']!=candidate['dependencySha256']
         neighbourhood={k:candidate['records'][0]['fields']['climb'].get(k)

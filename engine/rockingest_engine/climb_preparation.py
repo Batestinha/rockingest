@@ -16,14 +16,15 @@ def prepare(db, version, candidate, rows):
     from .climb_assessment import omissions
     from .climb_approach_routing import prepare as route_approaches
     route_approaches(db, version, candidate)
-    if candidate['errors']:
-        return
     records = candidate['records']
     from .climb_work import outline_structure
     outline = outline_structure(db, version)
     for record in records:
         fields = record['fields']
         if fields['kind'] not in ('SECTOR', 'AREA', 'REGION'):
+            continue
+        if fields['generated'] or 'referenceRevision' in record:
+            # Automatic grouping is not a source observation or a map absence claim.
             continue
         subjects = sorted(s['subjectId'] for s in fields['sources'] if s['sourceId'] == str(version['source_id']))
         evidence = sorted(record['evidenceIds'])
@@ -102,8 +103,9 @@ def prepare(db, version, candidate, rows):
         record['fields']['characteristics'] = [c for c in record['fields']['characteristics'] if c['key'] != 'APPROACH_STEEPNESS']
         if stars:
             record['fields']['characteristics'].append({'key': 'APPROACH_STEEPNESS', 'valueSchemaVersion': 1, 'value': {'stars': stars}})
-    if approaches and all('approachClassification' in r['fields'] for r in approaches):
-        rank_approaches(approaches)
+    classified = [r for r in approaches if 'approachClassification' in r['fields']]
+    if classified:
+        rank_approaches(classified)
 
 
 def rank_approaches(approaches):

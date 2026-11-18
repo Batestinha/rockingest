@@ -33,9 +33,8 @@ def associated_photo(fact, photos, parents=None, kinds=None):
     subjects={fact['sourceSubjectId']};current=fact['sourceSubjectId'];seen=set()
     while parents and current in parents and current not in seen:
         seen.add(current);current=parents[current]
-        if (kinds or {}).get(current) in ('boulder','cliff','low_cliff'):
-            subjects.add(current);break
-        if (kinds or {}).get(current) in ('sector','area','region'):break
+        if (kinds or {}).get(current) in ('boulder','cliff','low_cliff','sector','area','region'):
+            subjects.add(current)
     candidates=[p for p in photos if p['sourceSubjectId'] in subjects
                 and p['value'].get('imageSha256')==value.get('imageSha256')]
     if fact['field']!='topo_line':return None
@@ -216,6 +215,21 @@ def photos(db,version_id, *, subjects=None):
     values=attachments(db,version_id,subjects=subjects)
     from .climb_topos import prepared
     topoes=prepared(db,version_id,values)
+    def append(value, kind, asset_id, *, preparation=None, drawings=None, original=None, processing='PENDING'):
+        asset=db.execute('SELECT receipt FROM climb_media_assets WHERE asset_id=%s',(asset_id,)).fetchone()
+        if not asset or not asset['receipt']:
+            pending.add(value['subjectId']);return None
+        receipt=asset['receipt']
+        for drawing in drawings or [None]:
+            result.append({'subjectId':value['subjectId'],'drawing':drawing,'media':{
+                'id':asset_id,'kind':kind,'assetId':asset_id,'revision':1,'problemIds':[],
+                'provider':'CATALOG','sha256':receipt['sha256'],'byteSize':receipt['byteSize'],'mimeType':receipt['mimeType'],
+                'status':'READY','attribution':value['attribution'],
+                'imageView':{'id':value['assetId'],'role':'CLEANED' if preparation else 'ORIGINAL',
+                    'originalSha256':original or receipt['sha256'],'processing':processing},
+                **({'preparation':preparation} if preparation else {}),
+                **({'source':value['source']} if 'source' in value else {})}})
+        return receipt
     for value in values:
         if value.get('unavailable'):
             pending.add(value['subjectId']);continue
@@ -223,26 +237,24 @@ def photos(db,version_id, *, subjects=None):
         if kind=='PHOTO' and not value.get('photographEstablished'):
             check=db.execute("SELECT receipt FROM units WHERE version_id=%s AND kind='climb_photo_check' AND input_key=%s",(version_id,value['assetId'])).fetchone()
             if not check or not check['receipt'] or check['receipt']['photograph'] is None:
-                pending.add(value['subjectId']);continue
+                # The image is verified evidence even while its interpretation is pending.
+                pending.add(value['subjectId'])
+                append(value,'TOPO',value['assetId']);continue
             if not check['receipt']['photograph']:kind='TOPO'
-        preparation=None
+        original=append(value,kind,value['assetId'])
+        if not original:continue
         if kind=='PHOTO':
             topo=topoes.get(value['assetId'])
             if not topo:
                 pending.add(value['subjectId']);continue
             preparation=topo['preparation']
-            value={**value,'assetId':topo['assetId'],'drawings':[
+            drawings=[
                 {'photoId':topo['assetId'],'photoSha256':preparation['outputSha256'],'points':line['points'],
                  **({'label':line['label']} if line.get('label') else {})}
-                for line in topo['lines'] if line['subjectId']==value['subjectId']]}
-        asset=db.execute('SELECT receipt FROM climb_media_assets WHERE asset_id=%s',(value['assetId'],)).fetchone()
-        if not asset or not asset['receipt']:
-            pending.add(value['subjectId']);continue
-        receipt=asset['receipt']
-        for drawing in value.get('drawings') or [value.get('drawing')]:
-            result.append({'subjectId':value['subjectId'],'drawing':drawing,'media':{
-            'id':value.get('id',value['assetId']),'kind':kind,'assetId':value['assetId'],'revision':1,'problemIds':[],
-            'provider':'CATALOG','sha256':receipt['sha256'],'byteSize':receipt['byteSize'],'mimeType':receipt['mimeType'],
-            'status':'READY','attribution':value['attribution'],**({'preparation':preparation} if preparation else {}),
-            **({'source':value['source']} if 'source' in value else {})}})
+                for line in topo['lines'] if line['subjectId']==value['subjectId']]
+            append(value,kind,topo['assetId'],preparation=preparation,drawings=drawings,
+                   original=original['sha256'])
+        else:
+            # A source sketch remains an original. It never claims native rendering proof.
+            pending.add(value['subjectId'])
     return result,sorted(pending)

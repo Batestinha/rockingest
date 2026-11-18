@@ -23,7 +23,8 @@ function remaining(reasons:string[]){
 
 export function ClimbImports({climbs}:{climbs:Imports}){
   return <Space direction="vertical" aria-label={t('RockSuite climb imports')}>
-    <Text>{climbs.imported===null?t('Waiting for owner reconciliation'):t('{0} imported climbs · {1} complete · {2} with missing information',climbs.imported,climbs.complete??0,climbs.incomplete??0)}</Text>
+    <Text>{climbs.imported===null?t('Waiting for owner reconciliation'):t('{0} visible climbs · {1} complete · {2} incomplete',climbs.imported,climbs.complete??0,climbs.incomplete??0)}</Text>
+    {climbs.inventoryEntries!==undefined?<Text>{t('{0} entries in verified source inventories',climbs.inventoryEntries)}</Text>:null}
     <Text>{t('{0} awaiting assembly · {1} awaiting delivery',climbs.pendingAssembly,climbs.pendingDelivery)}</Text>
     {climbs.failedAssembly+climbs.failedDelivery>0?<Text type="warning">{t('{0} climbs need processing recovery',climbs.failedAssembly+climbs.failedDelivery)}</Text>:null}
     <Text type="secondary">{t('One imported climb counts once. Its parents, media, retries and later revisions do not add imports.')}</Text>

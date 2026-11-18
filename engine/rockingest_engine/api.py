@@ -254,11 +254,25 @@ async def label(source_id: UUID, request: Request):
     name = str(body['displayName']).strip()
     if not name or len(name) > 500:
         intake.fail('invalid_source_name', 400)
+    publication=body.get('publicationDate')
+    if publication is not None:
+        import re
+        from datetime import date
+        if not isinstance(publication,str) or not re.fullmatch(r'\d{4}(?:-\d{2}(?:-\d{2})?)?',publication):
+            intake.fail('invalid_publication_date',400)
+        try:date.fromisoformat(publication+'-01-01' if len(publication)==4 else publication+'-01' if len(publication)==7 else publication)
+        except ValueError:intake.fail('invalid_publication_date',400)
     with connect() as db:
-        if not db.execute('UPDATE sources SET display_name=%s,edition=%s WHERE id=%s RETURNING id',
-                          (name, body.get('edition'), source_id)).fetchone():
+        if not db.execute('UPDATE sources SET display_name=%s,edition=%s,publication_date=CASE WHEN %s AND NOT EXISTS(SELECT 1 FROM versions v WHERE v.source_id=sources.id AND v.number>1) THEN %s ELSE publication_date END WHERE id=%s RETURNING id',
+                          (name, body.get('edition'), 'publicationDate' in body, publication, source_id)).fetchone():
             intake.fail('source_not_found', 404)
-        audit(db, request.headers['x-engine-actor'], 'source.label', source_id, {'displayName': name})
+        if 'publicationDate' in body:
+            db.execute('UPDATE versions SET publication_date=%s WHERE source_id=%s AND current AND publication_date IS DISTINCT FROM %s',
+                       (publication,source_id,publication))
+        audit(db, request.headers['x-engine-actor'], 'source.label', source_id, {'displayName': name, **({'publicationDate':publication} if 'publicationDate' in body else {})})
+        from .climb_assembly import request as request_assembly
+        for version in db.execute('SELECT id FROM versions WHERE source_id=%s AND current',(source_id,)).fetchall():
+            request_assembly(db,version['id'])
     return {'id': str(source_id)}
 
 

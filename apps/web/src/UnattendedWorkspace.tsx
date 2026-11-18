@@ -39,7 +39,7 @@ const errorText=(error:unknown)=>error instanceof Error?error.message:t('The req
 const date=(value:string|null)=>value?new Date(value).toLocaleString(getPreferences().language === 'pt' ? 'pt-PT' : 'en-GB'):'';
 type Overview=z.infer<typeof SourceOverviewV2Schema>;
 type Defaults=z.infer<typeof SourceDefaultsSchema>;
-type Intake={id:string;file?:File;url?:string;name:string;edition:string;scope:Defaults['scope'];days:number;progress:number;categoryIds:string[];
+type Intake={id:string;file?:File;url?:string;name:string;edition:string;publicationDate:string;scope:Defaults['scope'];days:number;progress:number;categoryIds:string[];
   sourceId?:string;done?:boolean;error?:string|undefined};
 
 function SourceIntake({open,onClose,onAdded}:{open:boolean;onClose:()=>void;onAdded:()=>void}){
@@ -49,7 +49,7 @@ function SourceIntake({open,onClose,onAdded}:{open:boolean;onClose:()=>void;onAd
   const [categories,setCategories]=useState<SourceCategory[]>([]),[categoryError,setCategoryError]=useState<string>();
   useEffect(()=>{if(open)void ingestApi.sourceDefaults().then(setDefaults).catch(()=>undefined);},[open]);
   useEffect(()=>{if(open&&!archiveWorkspace)void ingestApi.sourceCategories().then(result=>{setCategories(result.items);setCategoryError(undefined);}).catch(reason=>setCategoryError(errorText(reason)));},[open]);
-  const make=(name:string):Intake=>({id:crypto.randomUUID(),name,edition:'',scope:defaults.scope,days:defaults.checkIntervalMinutes/1440,progress:0,categoryIds:[]});
+  const make=(name:string):Intake=>({id:crypto.randomUUID(),name,edition:'',publicationDate:'',scope:defaults.scope,days:defaults.checkIntervalMinutes/1440,progress:0,categoryIds:[]});
   const update=(id:string,change:Partial<Intake>)=>setItems(current=>current.map(item=>item.id===id?{...item,...change}:item));
   const stageUrls=()=>{
     const added=urls.split(/\r?\n/u).map(url=>url.trim()).filter(Boolean).map(url=>({...make(url),url}));
@@ -66,7 +66,7 @@ function SourceIntake({open,onClose,onAdded}:{open:boolean;onClose:()=>void;onAd
           checkIntervalMinutes:Math.round(item.days*1440),scope:item.scope})).webSource.id;
         if(!sourceId)continue;
         update(item.id,{sourceId});
-        await ingestApi.sourceLabel(sourceId,item.name,item.edition||null);
+        await ingestApi.sourceLabel(sourceId,item.name,item.edition||null,item.publicationDate.trim()||undefined);
         if(item.categoryIds.length){const previous=await ingestApi.sourceCategoryAssignments(sourceId);
           await ingestApi.assignSourceCategories(sourceId,item.categoryIds,previous.categoryIds);}
         update(item.id,{done:true,progress:100,error:undefined});
@@ -90,6 +90,7 @@ function SourceIntake({open,onClose,onAdded}:{open:boolean;onClose:()=>void;onAd
       <Collapse ghost items={[{key:'details',label:t("Name, edition and source options"),children:<Space direction="vertical" className="full-width">
         <Input aria-label={t("Source name")} value={item.name} disabled={busy||Boolean(item.done)} onChange={event=>update(item.id,{name:event.target.value})}/>
         <Input aria-label={t("Edition (optional)")} placeholder={t("Edition (optional)")} value={item.edition} disabled={busy||Boolean(item.done)} onChange={event=>update(item.id,{edition:event.target.value})}/>
+        {!archiveWorkspace?<Input aria-label={t("Publication date")} placeholder={t("Publication date (YYYY, YYYY-MM or YYYY-MM-DD)")} maxLength={10} value={item.publicationDate} disabled={busy||Boolean(item.done)} onChange={event=>update(item.id,{publicationDate:event.target.value})}/>:null}
         <CategoryPicker categories={categories} value={item.categoryIds} onChange={categoryIds=>update(item.id,{categoryIds})} disabled={busy||Boolean(item.done)}/>
         <Text type="secondary">{t('Leave blank to categorise automatically from source content.')}</Text>
         {item.url?<Space wrap><Select aria-label={t("Capture scope")} value={item.scope} disabled={busy||Boolean(item.done)} onChange={scope=>update(item.id,{scope})}

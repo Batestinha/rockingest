@@ -20,8 +20,8 @@ from .db import connect, enqueue, stable_id, audit
 from .fact_revisions import wire_digest
 from .delivery import checked_json, token, owner_deliveries_paused, source_copy, retry_delay
 
-CONTRACT = 'rocksuite.climb-delivery.v1'
-RECIPE = 'rocksuite-climb-assembly-v3'
+CONTRACT = 'rocksuite.source-contribution.v2'
+RECIPE = 'rocksuite-climb-assembly-v4'
 BUNDLE = Path(__file__).with_name('assembly') / 'assembler.mjs'
 
 
@@ -222,6 +222,12 @@ def delivery_key(db,identifier):
 
 def persist_candidate(db, version, candidate, raw_rows, owner):
     from .climb_preparation import assessment_ids
+    from .climb_processing import expose_processing, pending_element, reflect_failed_work
+    publication=db.execute('''SELECT coalesce(v.publication_date,CASE WHEN v.number=1 THEN s.publication_date END) publication_date
+        FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=%s''',(version['id'],)).fetchone()
+    for record in candidate.get('records',[]):
+        if 'referenceRevision' not in record:
+            record['publicationDate']=publication['publication_date'] if publication else None
     # A branch already blocked by assembly cannot enter the outbox. Avoid
     # repeating its full native dependency read for every pending neighbour.
     if not candidate['errors'] and not processing_gate(db, version['id'], settlement_subjects(candidate)):
@@ -242,15 +248,18 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         # subject settles, a still-missing rock receives normal native recovery.
         from .climb_recovery import recheck_rock
         recheck_rock(db,version['id'],candidate)
+    expose_processing(candidate)
     if not candidate['errors']:
         from .climb_preparation import prepare
         prepare(db,version,candidate,raw_rows)
+        expose_processing(candidate)
     identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
     if candidate['missing'] and not candidate['errors']:
         from .climb_assessment import omissions
         assessed = omissions(db, version, candidate, identifier)
         if assessed is None:
-            candidate['errors'].append('omission_assessment_pending')
+            for element in candidate['missing']:
+                pending_element(candidate, element, 'Source absence has not yet been established')
         else:
             candidate['records'][0]['fields']['climb']['omissions'] = assessed
             for record in candidate['records'][1:]:
@@ -266,6 +275,16 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
             # Pending native work is an ordinary blocker. Raising here rolls
             # back the work just planned to satisfy it, then retries forever.
             candidate['errors'].append('climb_requirements_pending')
+    expose_processing(candidate)
+    if candidate.get('records'):
+        climb=candidate['records'][0]['fields']
+        if climb['climb']['drawings']:
+            pending_element(candidate, 'topo_render', 'Native rendering and annotation verification pending')
+    reflect_failed_work(db, candidate)
+    # Preparation and processing status participate in the immutable assembly identity.
+    # The same facts becoming complete must produce a new envelope.
+    candidate['dependencySha256']=wire_digest([candidate['dependencySha256'], candidate['records']])
+    identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
     state = 'failed' if any(e.startswith('assembly_failed:') for e in candidate['errors']) else 'pending' if candidate['errors'] else 'ready'
     db.execute('''INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state)
         VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(id) DO UPDATE SET candidate=excluded.candidate,state=excluded.state
@@ -288,6 +307,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         raise ValueError('climb_source_version_unavailable')
     records = []
     for record in candidate['records']:
+        if 'referenceRevision' in record:
+            records.append({**record,'revision':record['referenceRevision']});continue
         hashed = wire_digest(record)
         prior = db.execute('SELECT * FROM climb_record_revisions WHERE source_id=%s AND record_id=%s', (version['source_id'], record['id'])).fetchone()
         accepted = next((s for s in owner['records'] if s['record']['id'] == record['id']), None)
@@ -303,11 +324,11 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     head = next((h for h in owner['heads'] if h['climb_id'] == candidate['id']), None)
     revision = int(head['revision']) + 1 if head else 1
     delivery_id=delivery_key(db,stable_id(identifier,'delivery',str(revision),wire_digest(records),wire_digest(payload_basis(owner,candidate['id']))))
-    payload = {'schemaVersion': 1, 'contract': CONTRACT, 'idempotencyKey': delivery_id,
+    payload = {'schemaVersion': 2, 'contract': CONTRACT, 'idempotencyKey': delivery_id,
         'sourceId': str(version['source_id']), 'sourceDocumentId': str(version['id']), 'sourceSha256': version['sha256'],
         'climbId': candidate['id'], 'revision': revision, 'revisionId': stable_id(delivery_id, 'revision'),
         'previousRevisionId': head['revision_id'] if head else None, 'operation': 'UPSERT',
-        'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 3, 'dependencySha256': candidate['dependencySha256'],
+        'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 4, 'dependencySha256': candidate['dependencySha256'],
                      'completedAt': datetime.now(timezone.utc).isoformat(),
                      'assessmentIds': sorted(set(assessment_ids(records)) | {r['assessmentId'] for r in candidate.get('approachRouting', [])})},
         'records': records, 'approvals': sorted(approvals.values(), key=lambda r: r['requestId']),
@@ -330,7 +351,8 @@ def queue(db, version, payload, owner=None):
         raise ValueError('climb_assembly_binding')
     if payload['operation']=='UPSERT':
         candidate=assembly['candidate'];dependencies=candidate['dependencies']
-        if not processing_gate(db,version['id'],settlement_subjects(candidate)) or not inventory_current(db,version['id'],candidate):
+        from .climb_processing import declared_pending
+        if (not processing_gate(db,version['id'],settlement_subjects(candidate)) and not declared_pending(candidate,'source_review')) or not inventory_current(db,version['id'],candidate):
             raise ValueError('climb_processing_changed')
         if sorted(str(r['revision_id']) for r in bound_rows(db,version['id'],candidate)
                   if r['payload']['sourceSubjectId'] in dependencies)!=candidate['evidenceRevisionIds']:
@@ -352,7 +374,7 @@ def withdraw_climb(db,version,owner,head,authorization,review=None):
     if db.execute("SELECT 1 FROM climb_outbox WHERE id=%s AND state<>'superseded'",(identifier,)).fetchone():return
     approvals=[] if review is None else [{'requestId':str(review['request_id']),'authorizationId':str(review['authorization_id']),
         'payloadSha256':review['payload_sha256'],'actorId':str(review['actor_id']),'kind':'SYSTEM' if review['automatic'] else 'HUMAN'}]
-    payload.update(idempotencyKey=identifier,revision=revision,revisionId=stable_id(identifier,'revision'),previousRevisionId=head['revision_id'],
+    payload.update(schemaVersion=2,contract=CONTRACT,idempotencyKey=identifier,revision=revision,revisionId=stable_id(identifier,'revision'),previousRevisionId=head['revision_id'],
         operation='WITHDRAW',approvals=approvals,releaseContextIds=sorted(head['context_ids']),withdrawal=authorization,
         sourceDocumentId=str(version['id']),sourceSha256=version['sha256'])
     if not any(s['sourceDocumentId']==str(version['id']) for s in payload['sources']):
@@ -569,7 +591,8 @@ def proof(db, body, *, recent=True):
         return seal(row,candidate)
     if source_rebuild_held(db,row['source_id']):raise ValueError('climb_source_rebuild_held')
     if db.execute('SELECT 1 FROM climb_withdrawal_requests WHERE source_id=%s',(row['source_id'],)).fetchone():raise EvidenceChanged('source_withdrawal')
-    if not processing_gate(db, row['version_id'], settlement_subjects(candidate['candidate'])):
+    from .climb_processing import declared_pending
+    if not processing_gate(db, row['version_id'], settlement_subjects(candidate['candidate'])) and not declared_pending(candidate['candidate'],'source_review'):
         raise ValueError('climb_processing_pending')
     if not inventory_current(db, row['version_id'], candidate['candidate']):
         raise EvidenceChanged('inventory')
@@ -585,9 +608,9 @@ def proof(db, body, *, recent=True):
     version_row=db.execute('SELECT * FROM versions WHERE id=%s',(row['version_id'],)).fetchone()
     media,pending=climb_media(db,version_row,[d for d in deps if d not in outlined or d in evidence],
                               outline_structure(db,version_row),evidence=evidence)
-    if set(pending)&set(deps) or wire_digest([m for m in media if m['subjectId'] in deps])!=candidate['candidate']['mediaSha256']:
+    if (set(pending)&set(deps) and not declared_pending(candidate['candidate'],'topo_render')) or wire_digest([m for m in media if m['subjectId'] in deps])!=candidate['candidate']['mediaSha256']:
         raise EvidenceChanged('media')
-    if candidate['candidate']['missing']:
+    if row['payload']['records'][0]['fields']['climb']['omissions']:
         from .climb_assessment import omissions
         version=db.execute('SELECT * FROM versions WHERE id=%s AND current',(row['version_id'],)).fetchone()
         assessed=omissions(db,version,candidate['candidate'],str(row['assembly_id']),plan=False) if version else None
@@ -626,8 +649,8 @@ def accepted(db,row,receipt):
     db.execute("UPDATE climb_outbox SET state='delivered',receipt=%s,error_code=NULL,delivered_at=now() WHERE id=%s AND state<>'delivered'",(Jsonb(receipt),row['id']))
     db.execute('''UPDATE climb_work SET state=%s,last_progress_at=now(),updated_at=now()
         WHERE source_id=%s AND climb_id=%s AND state<>%s''',
-        ('imported' if receipt['operation']=='UPSERT' else 'withdrawn',row['source_id'],row['climb_id'],
-         'imported' if receipt['operation']=='UPSERT' else 'withdrawn'))
+        ('imported' if receipt['operation']=='UPSERT' and receipt['complete'] else 'pending' if receipt['operation']=='UPSERT' else 'withdrawn',row['source_id'],row['climb_id'],
+         'imported' if receipt['operation']=='UPSERT' and receipt['complete'] else 'pending' if receipt['operation']=='UPSERT' else 'withdrawn'))
     candidate=db.execute('SELECT subject_id FROM climb_assemblies WHERE id=%s',(row['assembly_id'],)).fetchone()
     return [str(candidate['subject_id'])] if candidate else None
 
