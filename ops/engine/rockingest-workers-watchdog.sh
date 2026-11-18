@@ -45,10 +45,31 @@ report() { # state reason
   printf '{"schemaVersion":"rockingest.workers-watchdog.v1","observedAt":"%s","state":"%s","reason":"%s","crashed":"%s","stopped":"%s"}\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" "$(echo $crashed)" "$(echo $stopped)" > "$STATUS.tmp" && mv "$STATUS.tmp" "$STATUS"
 }
+# Running workers can still make no calls (2026-11-16: a dispatcher query timed out for 4.5 h with every worker
+# up). Calls are "stalled" when none started in 20 minutes while inference work is queued and nothing is paused.
+calls() {
+  docker exec rockingest-database-1 sh -c 'psql -XAtq -U "$POSTGRES_USER" -d rockingest_engine_v1 -c "SET statement_timeout=5000" -c "
+    SELECT CASE WHEN (SELECT paused FROM settings WHERE id=1) THEN '"'"'paused'"'"'
+      WHEN NOT EXISTS(SELECT 1 FROM dbos.workflow_status WHERE queue_name='"'"'inference'"'"' AND status IN ('"'"'ENQUEUED'"'"','"'"'PENDING'"'"')) THEN '"'"'idle'"'"'
+      WHEN (SELECT coalesce(max(created_at),'"'"'epoch'"'"') FROM agent_attempts) < now()-interval '"'"'20 minutes'"'"' THEN '"'"'stalled'"'"'
+      ELSE '"'"'flowing'"'"' END"' 2>/dev/null || echo unknown
+}
 if [ -z "$crashed" ]; then
   # Log once when the workers come back, not on every healthy pass.
   [ -e "$STATE/down" ] && ! $check && { rm -f "$STATE/down"; echo "inference workers running again"; }
-  if [ -n "$stopped" ]; then report stopped "stopped on purpose:$stopped"; else report running "all inference workers running"; fi
+  if [ -n "$stopped" ]; then report stopped "stopped on purpose:$stopped"; exit 0; fi
+  flow=$(calls | tail -1)
+  if [ "$flow" = stalled ]; then
+    report stalled "workers running, but no model call started in 20 minutes while inference work is queued"
+    last=$(stat -c %Y "$STATE/stall-alerted" 2>/dev/null || echo 0)
+    if [ $((now - last)) -ge 3600 ] && ! $check; then
+      mkdir -p "$STATE"; touch "$STATE/stall-alerted"
+      echo "ALERT no model call started in 20 minutes while inference work is queued"
+    fi
+  else
+    [ -e "$STATE/stall-alerted" ] && ! $check && { rm -f "$STATE/stall-alerted"; echo "model calls flowing again"; }
+    report running "all inference workers running; calls $flow"
+  fi
   exit 0
 fi
 # The stack is meant to be down (stopped deliberately, emergency mode stopped the apps): leave it alone.
