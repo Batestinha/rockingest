@@ -923,6 +923,10 @@ bindings, or either deployed web digest requires fresh visual evidence.
 
 Close a sector after every printed entry has a verified disposition, every
 required climb has an owner receipt and both readers show its revision.
+The read-only `source_observations --version EDITION_UUID --sector-status
+SECTOR_UUID` command checks the v2 receipt, current owner head, both web builds
+and every visual on the climb and its public context. Retain its evidence digest
+with the paired browser reports when the sector closes.
 Include the associated containers, access and original maps in the visual
 review. Report unresolved readings, missing prerequisites and display
 discrepancies with their source-entry IDs. Inventory count, successful provider

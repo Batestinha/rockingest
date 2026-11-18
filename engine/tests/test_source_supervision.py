@@ -288,6 +288,34 @@ class SupervisionDatabase(unittest.TestCase):
         self.assertIsNone(current['complete'])
         self.assertFalse(self.db.execute('SELECT 1 FROM climb_work WHERE version_id=%s',(self.version,)).fetchone())
 
+    def test_sector_closure_requires_the_seal_head_and_both_readers_for_its_context(self):
+        from rockingest_engine import climb_assembly,source_sector_status
+        receipt={'id':uid(),'digest':digest(self.work),'revision':3,'revisionId':uid(),'contract':'rocksuite.source-contribution.v2'}
+        entry={'id':'printed-1','canonicalId':self.record,'requirements':[],'blockers':[],'workState':'imported',
+               'complete':True,'receipt':receipt}
+        ledger={'sectors':[{'id':self.sector,'entries':1}],'entries':[entry],'unresolvedReadings':0}
+        records=[{'record':{'id':k,'visibility':'PUBLIC','stage':'DEVELOPMENT_ADVANCED'}} for k in (self.record,self.sector)]
+        head={'climb_id':self.record,'operation':'UPSERT','context_ids':[self.sector],'revision':'3','revision_id':receipt['revisionId']}
+        owner={'heads':[head],'aliases':[],'records':records}
+        manifest=[{'id':v['record']['id'],'revision':2,'visuals':[]} for v in records]
+        with patch.object(source_sector_status,'guide_ledger',return_value=ledger),patch.object(climb_assembly,'snapshot',return_value=owner),patch.object(climb_assembly,'compiler',return_value=manifest):
+            observed.projection(self.db,self.version,self.projection(2))
+            check=lambda:source_sector_status.report(self.db,self.version,self.sector)
+            self.assertEqual(check()['exceptions']['readerRevisionMismatch'],[self.sector])
+            self.db.execute('INSERT INTO source_scope_records VALUES(%s,%s,2)',(self.version,self.sector))
+            context=self.projection(2)
+            context['ids']=[self.sector]
+            for app in context['applications'].values():app['records'][0]['id']=self.sector
+            observed.projection(self.db,self.version,context)
+            self.assertEqual(check()['disposition'],'closed')
+            self.assertEqual(check()['evidenceSha256'],check()['evidenceSha256'])
+            manifest[1]['visuals']=[{'key':'map:page','kind':'map','originals':[digest('page')],'bindings':{},'publication':None}]
+            self.assertIn('visualReviewRequired',check()['exceptions'])
+            head['revision_id']=uid()
+            self.assertIn('ownerHeadChanged',check()['exceptions'])
+            receipt['contract']='rocksuite.climb-delivery.v1'
+            self.assertIn('awaitingV2Receipt',check()['exceptions'])
+
     def test_ledger_unknown_and_empty_source(self):
         self.assertEqual(supervision.guide_ledger(self.db,self.source,self.version)['entries'],[])
         with self.assertRaisesRegex(LookupError,'sector_inventory_not_found'):

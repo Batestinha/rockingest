@@ -68,7 +68,8 @@ def guide_ledger(db, source, version=None, sector=None, offset=0, limit=25):
          FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
          WHERE d.work_id=w.id AND d.generation={current_generation_sql()} AND d.blocking
          AND r.state NOT IN ('verified','absent')) r) requirements,
-        (SELECT jsonb_build_object('id',o.receipt->>'id','revision',o.revision,'digest',o.payload_sha256)
+        (SELECT jsonb_build_object('id',o.receipt->>'id','revision',o.revision,'digest',o.payload_sha256,
+          'contract',o.payload->>'contract','revisionId',o.receipt->>'revisionId')
          FROM climb_outbox o WHERE o.version_id=w.version_id AND o.climb_id=w.climb_id AND o.state='delivered'
          ORDER BY o.revision DESC LIMIT 1) receipt
         FROM climb_work w WHERE w.version_id=%s AND w.subject_id=ANY(%s::uuid[])""", (vid, subjects)).fetchall() if subjects else []

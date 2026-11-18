@@ -229,6 +229,7 @@ def main():
     action.add_argument('--projection',type=Path)
     action.add_argument('--review',type=Path)
     action.add_argument('--expected',nargs='+',metavar='RECORD_ID')
+    action.add_argument('--sector-status',type=UUID,metavar='SECTOR_UUID')
     parser.add_argument('--resume',action='store_true')
     for app in APPS: parser.add_argument('--'+app+'-build')
     parser.add_argument('--after')
@@ -239,6 +240,9 @@ def main():
         if args.inventory:
             builds={app:getattr(args,app+'_build') for app in APPS}
             result=visual_page(db,args.version,args.after,args.limit,args.resume,builds if any(builds.values()) else None)
+        elif args.sector_status:
+            from .source_sector_status import report
+            result=report(db,args.version,args.sector_status)
         elif args.expected:
             if len(args.expected)>100 or not all(re.fullmatch(r'[^\s\x00-\x1f\x7f]{1,512}',i) for i in args.expected):
                 raise ValueError('invalid_page_bound')
