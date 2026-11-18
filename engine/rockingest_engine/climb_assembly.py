@@ -654,7 +654,11 @@ def proof(db, body, *, recent=True):
         raise ValueError('climb_processing_pending')
     if row['payload']['operation']=='WITHDRAW':
         withdrawal=row['payload']['withdrawal']
-        if withdrawal['kind']=='SOURCE_RETIRED':
+        if withdrawal['kind']=='PENDING_COMPLETION':
+            # Rules 5: the accepted head must still fall short of a complete climb.
+            from .pending_completion import verify as verify_pending
+            verify_pending(db,str(row['source_id']),owner,row['payload'])
+        elif withdrawal['kind']=='SOURCE_RETIRED':
             w=db.execute('SELECT w.* FROM climb_withdrawal_requests w JOIN sources s ON s.id=w.source_id WHERE w.source_id=%s AND s.retired_at IS NOT NULL',(row['source_id'],)).fetchone()
             if not w or withdrawal!={'kind':'SOURCE_RETIRED','requestId':str(w['id']),'actorId':str(w['actor_id']),'reason':w['reason']}:
                 raise ValueError('climb_withdrawal_authorization_changed')
@@ -727,6 +731,12 @@ def accepted(db,row,receipt):
     from .climb_assets import acknowledge_maps
     acknowledge_maps(db,row['payload'])
     db.execute("UPDATE climb_outbox SET state='delivered',receipt=%s,error_code=NULL,delivered_at=now() WHERE id=%s AND state<>'delivered'",(Jsonb(receipt),row['id']))
+    if receipt['operation']=='WITHDRAW' and (row['payload'].get('withdrawal') or {}).get('kind')=='PENDING_COMPLETION':
+        # Withheld, not finished: the climb keeps working toward a complete delivery.
+        db.execute('''UPDATE climb_work SET state='pending',generation=generation+1,last_progress_at=now(),updated_at=now()
+            WHERE source_id=%s AND climb_id=%s''',(row['source_id'],row['climb_id']))
+        candidate=db.execute('SELECT subject_id FROM climb_assemblies WHERE id=%s',(row['assembly_id'],)).fetchone()
+        return [str(candidate['subject_id'])] if candidate else None
     db.execute('''UPDATE climb_work SET state=%s,last_progress_at=now(),updated_at=now()
         WHERE source_id=%s AND climb_id=%s AND state<>%s''',
         ('imported' if receipt['operation']=='UPSERT' and receipt['complete'] else 'pending' if receipt['operation']=='UPSERT' else 'withdrawn',row['source_id'],row['climb_id'],
