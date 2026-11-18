@@ -86,7 +86,8 @@
           "enum": [
             2,
             3,
-            4
+            4,
+            5
           ]
         },
         "completedAt": {
@@ -7076,6 +7077,13 @@
                 "items": {
                   "type": "object",
                   "properties": {
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "TRACE",
+                        "ROUTE"
+                      ]
+                    },
                     "proofSha256": {
                       "type": "string",
                       "pattern": "^[a-f0-9]{64}$"
@@ -7091,6 +7099,10 @@
                         }
                       ]
                     },
+                    "chunkId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
                     "first": {
                       "type": "integer",
                       "minimum": 0
@@ -7099,11 +7111,17 @@
                       "type": "integer",
                       "exclusiveMinimum": 0
                     },
+                    "traceSha256": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
                     "outcome": {
                       "type": "string",
                       "enum": [
                         "GUIDEBOOK",
-                        "ALIGNED"
+                        "ALIGNED",
+                        "ROUTED",
+                        "NO_ROUTE"
                       ]
                     }
                   },
@@ -7673,7 +7691,8 @@
           "type": "string",
           "enum": [
             "SOURCE_RETIRED",
-            "CLIMB_RETRACTED"
+            "CLIMB_RETRACTED",
+            "PENDING_COMPLETION"
           ]
         },
         "requestId": {

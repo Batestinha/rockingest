@@ -90,11 +90,11 @@
     }
   },
   "newImportRules": {
-    "version": 4,
+    "version": 5,
     "completeAncestry": true,
+    "unknownRockAllowed": false,
+    "verifiedSubsetsVisible": false,
     "positionedRocks": false,
-    "unknownRockAllowed": true,
-    "verifiedSubsetsVisible": true,
     "containerGeometry": "SOURCE_OR_EXPLICIT_UNKNOWN"
   }
 }

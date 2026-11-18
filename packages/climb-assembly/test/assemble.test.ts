@@ -47,7 +47,7 @@ function envelope(candidate:Candidate,input:AssemblyInput,version:string,sha:str
   }
   return {schemaVersion:2,contract:'rocksuite.source-contribution.v2',idempotencyKey:randomUUID(),sourceId:input.sourceId,
     sourceDocumentId:version,sourceSha256:sha,climbId:candidate.id,revision:1,revisionId:randomUUID(),previousRevisionId:null,operation:'UPSERT',
-    assembly:{id:randomUUID(),recipe:'synthetic',rulesVersion:4,dependencySha256:candidate.dependencySha256,completedAt:'2026-11-14T00:00:00Z',assessmentIds:[assessmentId]},
+    assembly:{id:randomUUID(),recipe:'synthetic',rulesVersion:5,dependencySha256:candidate.dependencySha256,completedAt:'2026-11-14T00:00:00Z',assessmentIds:[assessmentId]},
     records:records.map(r=>({...r,revision:1})),approvals:[{requestId:randomUUID(),authorizationId:randomUUID(),actorId:randomUUID(),payloadSha256:sha,kind:'HUMAN'}],
     sources:[{sourceDocumentId:version,sha256:sha}],releaseContextIds:[],retireLegacyContext:candidate.retireLegacyContext};
 }
@@ -162,27 +162,30 @@ describe('producer-owned climb assembly',()=>{
     const p=envelope(c,f.input,f.version,f.sha);expect(()=>validate(p)).not.toThrow();
     expect(()=>validate({...p,facts:f.input.rows})).toThrow();
   });
-  it('makes a name-only climb browsable under unlocated containers',()=>{
+  it('holds a name-only climb until its rock is established (rules 5: no "rock unknown")',()=>{
     const f=fixture();f.input.rows=[f.row('climb','name','Unlocated problem')];
     const c=assemble(f.input)[0]!;
-    expect(c.errors).toEqual([]);
-    expect(c.records[0]!.fields.climb).toMatchObject({ownership:'SECTOR',rockId:null});
+    // Rules 4 delivered it under unlocated containers with ownership SECTOR. It now
+    // waits for the native rock recovery this blocker schedules.
+    expect(c.errors).toEqual(['physical_rock_unresolved']);
     expect(c.records.map(r=>r.fields.kind).sort()).toEqual(['AREA','PROBLEM','REGION','SECTOR']);
-    expect(()=>validate(envelope(c,f.input,f.version,f.sha))).not.toThrow();
+    expect(()=>validate(envelope(c,f.input,f.version,f.sha))).toThrow(/climb_physical_rock_required/);
   });
-  it('keeps unnamed poster problems distinct and reuses the source area when physical rock is unknown',()=>{
+  it('keeps unnamed poster problems distinct and holds them until their rock is established',()=>{
     const f=fixture();f.input.rows=[f.row('area','name','Pedra do Urso'),f.row('region','name','Serra da Estrela')];
     for(const subject of ['climb','neighbour'] as const){
       f.input.rows.push(f.row(subject,'name','??'),f.row(subject,'subject_relation',{relation:'parent',targetSourceSubjectId:f.ids.area}));
     }
     const climbs=assemble(f.input);expect(climbs).toHaveLength(2);expect(climbs[0]!.id).not.toBe(climbs[1]!.id);
     for(const c of climbs){
-      expect(c.errors).toEqual([]);
+      // Distinct identities and the source area are kept; without an established
+      // rock neither climb may be delivered yet (rules 5).
+      expect(c.errors).toEqual(['physical_rock_unresolved']);
       expect(c.records.find(r=>r.fields.kind==='AREA')?.fields.name).toBe('Pedra do Urso');
       expect(c.records[0]!.fields.name).toBe('');
       expect(c.records[0]!.fields.climb!.rockId).toBeNull();
       expect(c.records[0]!.fields.spatial.point).toBeNull();
-      expect(()=>validate(envelope(c,f.input,f.version,f.sha))).not.toThrow();
+      expect(()=>validate(envelope(c,f.input,f.version,f.sha))).toThrow(/climb_physical_rock_required/);
     }
   });
   it('retains a known upper container when the intermediate sector or area is missing',()=>{
