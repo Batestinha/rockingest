@@ -14,6 +14,7 @@ const recoveryLabels: Record<string,string> = {
   native_work_in_progress:'Reading the source row',
   native_coverage_review:'Source row awaits review',
   native_review_requested:'Source review requested',
+  translation_review_needed:'Translated source note awaits review',
   native_binding_verified:'Source identity verified',
   binding_recheck_required:'Source identity needs rechecking',
 };
@@ -57,6 +58,7 @@ export function SourceClimbLedgerPanel({sourceId,versionId}:{sourceId:string;ver
         {entry.evidence.map((citation,i)=><Typography.Text key={i}>{citation.pageId?<a href={`/api/workspace/v1/pages/${citation.pageId}/text`} target="_blank" rel="noreferrer">{t('Page {0}',citation.pageNumber)}</a>:t('Page {0}',citation.pageNumber)} · {citation.quote}</Typography.Text>)}
         <Typography.Text>{entry.canonicalId??t('Awaiting canonical identity')} · {entry.workState??t('Awaiting source reading')}</Typography.Text>
         {entry.recovery&&<Typography.Text type="secondary">{t(recoveryLabels[entry.recovery.state]??'Source row needs review')} {entry.recovery.anchorId??''}</Typography.Text>}
+        {entry.recovery?.citationMatch&&<Typography.Text type="secondary">{t('Name mentioned in the linked translation')}</Typography.Text>}
         {entry.receipt&&<Typography.Text type="secondary">{t('Owner receipt')} {entry.receipt.id}</Typography.Text>}
         <Typography.Text>RockExplorer {entry.ownerRevision??'—'} · RockDev {revision('rockdev',entry)} · RockDB {revision('rockdb',entry)}</Typography.Text>
         {entry.visuals.map(visual=><Typography.Text key={visual.key}>{t(visual.kind==='map'?'Original map':'Photo or topo')} · {t(visual.status==='passed'?'Reviewed in both apps':visual.status==='discrepancy'?'Display discrepancy':'Awaiting visual review')} · {visual.originals[0]?.slice(0,12)}</Typography.Text>)}

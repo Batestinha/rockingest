@@ -1240,6 +1240,8 @@
   "Reading the source row": "A ler a entrada da fonte",
   "Source row awaits review": "Entrada da fonte à espera de revisão",
   "Source review requested": "Revisão da fonte solicitada",
+  "Translated source note awaits review": "Nota da fonte traduzida à espera de revisão",
+  "Name mentioned in the linked translation": "Nome mencionado na tradução associada",
   "Source identity verified": "Identidade na fonte verificada",
   "Source identity needs rechecking": "É necessário voltar a verificar a identidade na fonte",
   "Owner receipt": "Recibo do RockExplorer",

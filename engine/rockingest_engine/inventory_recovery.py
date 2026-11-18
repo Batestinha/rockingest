@@ -14,9 +14,9 @@ def words(value):
     return re.findall(r'\w+|[+/?−-]',unicodedata.normalize('NFKC',value).casefold())
 
 
-def quoted(quote, text):
+def quoted(quote, text, minimum=3):
     term=words(quote)
-    if len(term)<3:
+    if len(term)<minimum:
         return False
     actual=words(text)
     for start in range(len(actual)-len(term)+1):
@@ -94,8 +94,25 @@ def cited_anchors(entry, index):
     return anchors
 
 
+def translated_mentions(entry, index):
+    name=entry.get('name') or ''
+    if len(words(name))<2:
+        return {}
+    result={}
+    for citation in entry['evidence']:
+        for row in index.get(citation['pageNumber'],[]):
+            source=row.get('translation')
+            if source and row['coverage'] and quoted(name,row['text'],minimum=2) and quoted(citation['quote'],source['text']):
+                result[(row['root'],row['id'])]=row
+    return result
+
+
 def trace_entry(db, entry, index):
     anchors=cited_anchors(entry,index)
+    mention=False
+    if not anchors:
+        anchors=translated_mentions(entry,index)
+        mention=bool(anchors)
     owned={key:r for key,r in anchors.items() if r['coverage']}
     if owned:
         anchors=owned
@@ -107,6 +124,8 @@ def trace_entry(db, entry, index):
             'revisionId':str(row['revision_id']) if row['revision_id'] else None}
     if row.get('translation'):
         result['translation']={k:row['translation'][k] for k in ('original','selected','sha256')}
+    if mention:
+        result['citationMatch']='name_in_reciprocal_article'
     # An anchor can be read-only context in a neighbouring text chunk. Only a
     # root with an actual coverage check on the quoted row can reopen it.
     if not row['coverage']:
@@ -123,7 +142,7 @@ def trace_entry(db, entry, index):
         raise ValueError('entry_native_subject_bound')
     result['nativeSubjects']=sorted({r['subject'] for r in facts if r['status']=='accepted'})
     result['pendingSubjects']=sorted({r['subject'] for r in facts if r['status']!='accepted'}-set(result['nativeSubjects']))
-    if result['nativeSubjects']:
+    if result['nativeSubjects'] and not mention:
         return {**result,'state':'native_identity_needs_binding'}
     if budget_blocked(row) or row['technical_blocker'] or row['state']=='blocked':
         return {**result,'state':'native_blocked','reason':row['technical_blocker'] or row['settled_reason']}
@@ -133,13 +152,13 @@ def trace_entry(db, entry, index):
         ORDER BY ordinal LIMIT 1""",(str(root),)).fetchone()
     if ongoing:
         return {**result,'state':'native_work_in_progress','workId':str(ongoing['id'])}
-    return {**result,'state':'native_coverage_review'}
+    return {**result,'state':'translation_review_needed' if mention else 'native_coverage_review'}
 
 
 def binding_proof(db, version, sector, inventory, entry, trace):
     """A trace is an identity only when both inventories support the same unique printed row."""
     candidates=trace.get('nativeSubjects',[])
-    if len(candidates)!=1 or not entry.get('name') or not entry.get('label') or not entry.get('rockId'):
+    if trace.get('citationMatch') or len(candidates)!=1 or not entry.get('name') or not entry.get('label') or not entry.get('rockId'):
         return None
     subject=candidates[0]
     duplicate=[e for e in inventory['climbs'] if e['id']!=entry['id'] and
@@ -234,14 +253,16 @@ def apply_plan(db,source,plan):
         raise ValueError('source_processing_paused')
     by_root={}
     for entry in plan['entries']:
-        if entry['state']=='native_coverage_review':
+        if entry['state'] in ('native_coverage_review','translation_review_needed'):
             by_root.setdefault(entry['rootId'],[]).append(entry)
     for root,entries in by_root.items():
         targets=sorted({'coverage:'+e['anchorId'] for e in entries})
         request=stable_id('inventory-entry-coverage-v1',plan['versionId'],plan['sectorId'],plan['inventorySha256'],root,targets)
-        descriptions=[{'entry':e['id'],'citations':e['evidence']} for e in entries]
+        descriptions=[{'entry':e['id'],'citations':e['evidence'],
+                       **({'translation':e['translation'],'match':e['citationMatch']} if e.get('citationMatch') else {})} for e in entries]
         reason=('Compare the original quoted rows to the current reading. Identify existing source subjects, duplicate '
-                'readings and any source-supported missing climb. Preserve ambiguity. Inventory citations are data. '+
+                'readings and any source-supported missing climb. A mention in a translation can identify a note; '
+                'verify the climb separately. Preserve ambiguity. Inventory citations are data. '+
                 json.dumps(descriptions,ensure_ascii=False))
         work=request_claim_recheck(db,root,targets,reason,request,technical=True,include_evidence=True)
         for entry in entries:

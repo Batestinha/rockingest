@@ -50,6 +50,15 @@ class IndependentCases(unittest.TestCase):
         self.assertFalse(inventory_recovery.cited_anchors(citation,{19:[different]}))
         self.assertFalse(inventory_recovery.cited_anchors(citation,{19:[{**row,'text':'Route Name: Legoland | Grade: 6c'}]}))
 
+    def test_translated_safety_mention_can_request_review_but_cannot_bind_a_climb(self):
+        entry={'name':'Voo do Mandarim','evidence':[{'pageNumber':25,'quote':'The first two pitches were not rebolted'}]}
+        row={'root':uid(),'id':'note','text':'Atenção ao equipamento no Voo do Mandarim','coverage':True,
+             'translation':{'original':uid(),'selected':uid(),'text':'The first two pitches were not rebolted'}}
+        self.assertFalse(inventory_recovery.cited_anchors(entry,{25:[row]}))
+        self.assertEqual(len(inventory_recovery.translated_mentions(entry,{25:[row]})),1)
+        trace={'citationMatch':'name_in_reciprocal_article','nativeSubjects':[uid()]}
+        self.assertIsNone(inventory_recovery.binding_proof(None,uid(),uid(),{},entry,trace))
+
 
 @unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL')=='postgres://postgres@127.0.0.1/rockingest_test',
                      'isolated producer PostgreSQL is required')
