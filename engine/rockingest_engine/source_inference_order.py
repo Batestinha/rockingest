@@ -23,6 +23,9 @@ SHARED_KINDS = ('map_calibration', 'categorize_source', 'facility_read', 'facili
 
 
 def blocked(db, unit):
+    from .facility_reading import KINDS as FACILITY_KINDS, another_in_flight
+    if unit['kind'] in FACILITY_KINDS and another_in_flight(db, unit):
+        return True  # One facility unit in flight at a time, globally (facility_reading.another_in_flight).
     from .interpretation import KINDS, enabled
     if unit['kind'] not in AI_KINDS or unit['kind'] in (*KINDS,*PARSER_KINDS) or not enabled(db):
         return False

@@ -150,6 +150,28 @@ def enabled(db, version_id):
     return bool(row and row['reading_policy'] == POLICY)
 
 
+UNIT_ID = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+
+
+def another_in_flight(db, unit):
+    """Facility readings and checks hold at most ONE inference slot at a time, across all sources (agreed with ingestion
+    speed for train 2): Grok is the only AI lane, and about 115 facility calls must never take both slots.
+
+    A unit that has not been dispatched (no workflow yet) waits while any other facility unit is queued or running. A
+    dispatched unit about to call waits only for an older one, so two that started together never both wait. A unit
+    whose call is already running is never held. In-flight work is read from DBOS's in-flight index; a 'unit' workflow
+    id names its unit second."""
+    if db.execute("SELECT 1 FROM agent_attempts WHERE unit_id=%s AND state='running' LIMIT 1", (unit['id'],)).fetchone():
+        return False
+    dispatching = not unit.get('workflow_id')
+    return bool(db.execute(f'''SELECT 1 FROM dbos.workflow_status w
+        JOIN units u ON u.id=CASE WHEN split_part(w.workflow_uuid,':',2) ~ '{UNIT_ID}' THEN split_part(w.workflow_uuid,':',2)::uuid END
+        WHERE w.queue_name='inference' AND w.name='unit' AND w.status IN ('ENQUEUED','PENDING')
+        AND u.kind=ANY(%s) AND u.id<>%s AND u.receipt IS NULL
+        AND (%s OR u.ordinal<(SELECT ordinal FROM units WHERE id=%s)) LIMIT 1''',
+        (list(KINDS), unit['id'], dispatching, unit['id'])).fetchone())
+
+
 def now():
     return datetime.now(timezone.utc)
 
