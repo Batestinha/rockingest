@@ -982,6 +982,12 @@ def attempt_unit(unit_id, attempt):
             if park_escalation(db, locked, code):
                 schedule_next(db, unit['version_id'])
                 return {'waiting': PARKED}
+            if code == 'approach_routing_recipe_retired':
+                # Retired routing work (v1 trace evidence, the FOLLOW extension) is requested by no
+                # assembly: it settles once, receipt-less and idle, instead of retrying hourly forever
+                # (2 Cabo units at attempt 19-20, 2026-11-19). Nothing re-admits it: no requirement names it.
+                db.execute('UPDATE units SET error_code=%s,workflow_id=NULL,retry_at=NULL WHERE id=%s', (code, unit_id))
+                return {'retired': code}
             key = f'retry:{unit_id}:{attempt + 1}'
             db.execute('''UPDATE units SET attempt=attempt+1,workflow_id=%s,error_code=%s,
                           retry_at=now()+make_interval(secs=>%s) WHERE id=%s''', (key, code, delay, unit_id))
