@@ -95,16 +95,45 @@ def picture_url(url):
 
 
 UNSUPPORTED_DOWNLOAD = 'download_unsupported_type'
+# What a body's first bytes say it is. A file's bytes outrank its label: a real JPEG is a JPEG, whether
+# it is served as application/octet-stream, image/jpg or image/pjpeg.
+MAGIC = ((b'\xff\xd8\xff', 'image/jpeg'), (b'\x89PNG\r\n\x1a\n', 'image/png'),
+         (b'II*\x00', 'image/tiff'), (b'MM\x00*', 'image/tiff'))
+# Labels some servers use for a supported type.
+MEDIA_ALIASES = {'image/jpg': 'image/jpeg', 'image/pjpeg': 'image/jpeg', 'image/x-png': 'image/png'}
+SNIFF_BYTES = 1024
+
+
+def sniffed_media(head):
+    """The supported type a body's first bytes are, or None when they say nothing known."""
+    if head.lstrip()[:5] == b'%PDF-':
+        return 'application/pdf'
+    if head[:4] == b'RIFF' and head[8:12] == b'WEBP':
+        return 'image/webp'
+    return next((media for magic, media in MAGIC if head.startswith(magic)), None)
+
+
+def _head(result):
+    if result.get('data') is not None:
+        return result['data'][:SNIFF_BYTES]
+    if result.get('blob'):
+        with blobs.path(result['blob']).open('rb') as stream:
+            return stream.read(SNIFF_BYTES)
+    return b''
 
 
 def downloaded_media(result):
     """A chosen download's own type: a PDF, or the supported picture it is; None for a type no reader opens.
 
-    A CDN can serve a chosen .jpg as AVIF or SVG. That answer does not change by asking again, so it is
-    settled by the caller, never retried every hour."""
+    Its bytes decide; the Content-Type only when they say nothing known. A CDN can serve a chosen .jpg
+    as AVIF or SVG: that answer does not change by asking again, so it is settled by the caller, never
+    retried every hour."""
+    sniffed = sniffed_media(_head(result))
+    if sniffed:
+        return sniffed
     if result.get('pdf_download'):
         return 'application/pdf'
-    media = result.get('media')
+    media = MEDIA_ALIASES.get(result.get('media'), result.get('media'))
     if media in SUPPORTED and media.startswith('image/'):
         return media
     return None
