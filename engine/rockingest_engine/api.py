@@ -156,6 +156,10 @@ def facts(source_id: UUID, documentId: UUID | None = None, language: str | None 
             version = db.execute('SELECT id FROM versions WHERE source_id=%s AND ' + ('id=%s' if documentId else 'current'),
                                  (source_id, documentId) if documentId else (source_id,)).fetchone()
             fingerprint = version and views.source_fingerprints(db, [version['id']]).get(str(version['id']))
+            if fingerprint:
+                # Turning proposal review on or off changes which review the workspace offers.
+                from .climb_proposals import enabled as proposal_review
+                fingerprint = (fingerprint, proposal_review(db))
             cached = _workspaces.get(key)
             if cached and cached[0] == fingerprint:
                 _workspaces.move_to_end(key)
@@ -196,6 +200,61 @@ def facility_work(limit: int = 200):
     with connect() as db:
         db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         return work_view(db, max(1, min(500, limit)))
+
+
+@app.get('/sources/{source_id}/climb-proposals')
+def climb_proposals_list(source_id: UUID, state: str = 'awaiting_review', sector: str | None = None, offset: int = 0, limit: int = 50):
+    from .climb_proposal_review import listing
+    with connect() as db:
+        db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        return listing(db, str(source_id), state=state, sector=sector, offset=offset, limit=limit)
+
+
+@app.get('/climb-proposals/{proposal_id}')
+def climb_proposal_detail(proposal_id: UUID):
+    from .climb_proposal_review import detail
+    with connect() as db:
+        db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        return detail(db, str(proposal_id))
+
+
+@app.get('/climb-proposals/{proposal_id}/media/{asset_id}')
+def climb_proposal_media(proposal_id: UUID, asset_id: UUID):
+    """A prepared photograph exactly as the proposal would deliver it; only one the proposal cites."""
+    with connect() as db:
+        row = db.execute('''SELECT m.image_blob,m.mime_type FROM climb_proposals p JOIN climb_assemblies a ON a.id=p.assembly_id
+            JOIN climb_media_assets m ON m.asset_id=%s AND m.version_id=p.version_id
+            WHERE p.id=%s AND EXISTS(SELECT 1 FROM jsonb_array_elements(a.candidate->'records') r
+                CROSS JOIN LATERAL jsonb_array_elements(coalesce(r->'fields'->'media','[]'::jsonb)) media
+                WHERE media->>'assetId'=%s::text)''', (asset_id, proposal_id, asset_id)).fetchone()
+        if not row:
+            intake.fail('proposal_media_not_found', 404)
+        return FileResponse(blobs.path(row['image_blob']), media_type=row['mime_type'],
+                            headers={'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff'})
+
+
+@app.post('/sources/{source_id}/climb-proposals/decisions/prepare')
+async def prepare_proposal_decisions(source_id: UUID, request: Request):
+    from .climb_proposal_review import prepare
+    body = await request.json()
+    with connect() as db:
+        return prepare(db, request.headers['x-engine-actor'], str(source_id), body)
+
+
+@app.post('/sources/{source_id}/climb-proposals/decisions/commit')
+async def commit_proposal_decisions(source_id: UUID, request: Request):
+    from .climb_proposal_review import commit
+    body = await request.json()
+    with connect() as db:
+        return commit(db, request.headers['x-engine-actor'], str(source_id), body['requestId'], body.get('authorization'))
+
+
+@app.post('/sources/{source_id}/climb-proposals/{proposal_id}/edits')
+async def edit_proposal(source_id: UUID, proposal_id: UUID, request: Request):
+    from .climb_proposal_review import edit
+    body = await request.json()
+    with connect() as db:
+        return edit(db, request.headers['x-engine-actor'], str(source_id), str(proposal_id), body)
 
 
 @app.get('/sources/{source_id}/review-document')

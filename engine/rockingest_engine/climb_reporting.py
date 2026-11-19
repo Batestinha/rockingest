@@ -52,4 +52,6 @@ def summary(db, source_id, version_id):
         'pendingAssembly':states.get('pending',0),'failedAssembly':states.get('failed',0),
         'pendingDelivery':pending['pending'],'failedDelivery':pending['failed'],
         'reconciledAt':owner['checked_at'].isoformat() if owner else None,
+        'awaitingReview':db.execute('''SELECT count(*) n FROM climb_proposals WHERE version_id=%s
+            AND state='awaiting_review' ''',(version_id,)).fetchone()['n'],
         'issues':[{'climbId':r['climb_id'],'name':r['name'],'state':r['state'],'reasons':r['reasons'] or []} for r in issues]}

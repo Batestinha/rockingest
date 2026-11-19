@@ -90,7 +90,10 @@ def projected_identities(row,graph,packet):
 
 
 def protected_sql(alias='f'):
-    return f'''EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id={alias}.id OR d.id={alias}.inherited_decision_id)
+    # A reviewer's own reading (climb_proposals.REVIEWER_RECIPE) is a person's work:
+    # no reprojection or recipe migration may supersede it, approved or not.
+    return f'''{alias}.recipe='reviewer-edit-v1'
+        OR EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id={alias}.id OR d.id={alias}.inherited_decision_id)
         OR EXISTS(SELECT 1 FROM decision_requests r WHERE r.state='prepared'
             AND r.input->'body'->>'runId'={alias}.version_id::text AND EXISTS(
                 SELECT 1 FROM jsonb_array_elements(r.input->'body'->'decisions') decision

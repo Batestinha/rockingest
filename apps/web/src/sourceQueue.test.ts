@@ -51,6 +51,13 @@ describe('source queue placement',()=>{
     expect(placed(true,0,0,0)).toBe('ready_for_review');
     expect(placed(true,0,0,99)).toBe('reviewed');
   });
+  it('with proposal review on, waits for a person only while a climb proposal does',()=>{
+    const proposals=(awaiting:number,complete=true)=>queueSection({automatedComplete:complete,facts:{ready:7,awaitingVerification:0,reviewed:0},
+      proposals:{awaiting}} as unknown as SourceProgress);
+    expect(proposals(2)).toBe('ready_for_review');
+    expect(proposals(0)).toBe('reviewed');
+    expect(proposals(3,false)).toBe('processing');
+  });
   it('counts reviewed pages only among pages with facts',()=>{
     expect(reviewedPages({facts:{pagesReviewable:20,pagesReviewed:5}} as unknown as SourceProgress)).toEqual({completed:5,total:20,automatic:0,percent:25});
     expect(reviewedPages({facts:{pagesReviewable:11,pagesReviewed:0,pagesAutomatic:15}} as unknown as SourceProgress)).toEqual({completed:0,total:11,automatic:15,percent:0});

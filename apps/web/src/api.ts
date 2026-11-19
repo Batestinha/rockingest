@@ -1,6 +1,8 @@
 import { SIGNED_OUT_EVENT, loginUrl, observedFetch, resetLoginAttempt } from "./browser-auth.js";
 import { z } from "zod";
 import { MAX_SOURCE_UPLOAD_BYTES, SourceUploadStatusSchema, type SourceUploadStatus } from "@topomare/rockingest-core";
+import { ClimbProposalListSchema, ClimbProposalDetailSchema, ClimbProposalDecisionReceiptSchema, ClimbProposalEditReceiptSchema,
+  type ClimbProposalDecisionInput, type ClimbProposalEditInput } from "@topomare/rockingest-core";
 import { hashSourceUpload } from "./uploadManifest.js";
 import {SourceClimbLedgerSchema,SourceOverviewV2Schema,FactWorkspaceSchema,FactEvidenceDetailSchema,FactDecisionInputSchema,SourceDefaultsSchema,ProcessingHistorySchema,ProcessingChangesSchema,ProcessingActivitySchema,
   ModelSettingsSchema,TaskRoutingInputSchema,SourceDefaultsInputSchema,RoutingPreviewSchema,ModelResultsSchema,
@@ -684,6 +686,15 @@ export const ingestApi = {
   sourceFactEvidence:(id:string,subjectKeys:string[],documentId?:string,language?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId,language,guidebook:1,subjects:subjectKeys.join(',')})}`,FactEvidenceDetailSchema),
   sourceAutoPublish:(id:string,enabled:boolean)=>mutationJson('PUT',`${WORKSPACE}/sources/${id}/auto-publish`,z.object({enabled:z.boolean()}).strict(),{enabled}),
 
+  // Human review of climb import proposals (engine climb_proposal_review).
+  climbProposals:(id:string,input:{state?:'awaiting_review'|'approved'|'sent_back';sector?:string|undefined;offset?:number})=>
+    requestJson(`${WORKSPACE}/sources/${id}/climb-proposals?${queryString(input)}`,ClimbProposalListSchema),
+  climbProposal:(proposalId:string)=>requestJson(`${WORKSPACE}/climb-proposals/${proposalId}`,ClimbProposalDetailSchema),
+  climbProposalMediaUrl:(proposalId:string,assetId:string)=>`${WORKSPACE}/climb-proposals/${proposalId}/media/${assetId}`,
+  decideClimbProposals:(id:string,input:ClimbProposalDecisionInput)=>mutationJson('POST',`${WORKSPACE}/sources/${id}/climb-proposals/decisions`,
+    ClimbProposalDecisionReceiptSchema,input),
+  editClimbProposal:(id:string,proposalId:string,input:ClimbProposalEditInput)=>mutationJson('POST',
+    `${WORKSPACE}/sources/${id}/climb-proposals/${proposalId}/edits`,ClimbProposalEditReceiptSchema,input),
   factDecisions:(id:string,input:z.infer<typeof FactDecisionInputSchema>)=>mutationJson('POST',`${WORKSPACE}/sources/${id}/fact-decisions`,
     z.object({decisionIds:z.array(UuidSchema),deliveryIds:z.array(UuidSchema),feedbackId:UuidSchema.nullable().optional()}).strict(),input),
   sourceLabel:(id:string,displayName:string,edition:string|null,publicationDate?:string)=>mutationJson('PATCH',`${WORKSPACE}/sources/${id}/label`,z.object({id:UuidSchema}).strict(),{requestId:crypto.randomUUID(),displayName,edition,...(publicationDate?{publicationDate}:{})}),

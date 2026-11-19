@@ -22,6 +22,7 @@ application has been upgraded.
 | RockSuite Language | The shared vocabulary, entity definitions, attributes, relationships, uncertainty and validity rules used by all four applications. |
 | RockSuite Records | Information assembled into the RockSuite Language, with explicit identities, resolved relationships, available attributes and justified omissions. |
 | RockSuite Climb | One identified climb, named or unnamed, with source-supported whereabouts, expressed as RockSuite Records, with the supporting context required for its delivery. This is the import unit. |
+| Import Proposal | One RockSuite Climb as Rockingest would import it, assembled from approved Raw Facts and the readings still awaiting a person. It is what a person reviews. It is never delivered as such. |
 
 The conversion is `Raw Facts -> Rockingest assembly and validation -> RockSuite
 Climb -> delivery`. A bag of Raw Facts renamed as a climb is not a RockSuite
@@ -116,6 +117,19 @@ The user decided on 2026-11-18 that a climb leaves Rockingest only when all of i
     - The former FOLLOW terminal extension is retired: the owner can never reproduce it. Work queued under a retired recipe fails plainly (`approach_routing_recipe_retired`) and is not requested again.
 - **Already delivered climbs that fall short** are withdrawn as `PENDING_COMPLETION` (`python -m rockingest_engine.pending_completion`, preview then `--apply`). They return through an ordinary complete delivery, with people's corrections and votes kept by the owner.
 - The canonical topo render and its annotation check happen after delivery, in the owner and in RockDev's drawing export. They are not Rockingest work.
+
+## Human review of import proposals (2026-11-19)
+
+The user decided on 2026-11-19 that people review **Import Proposals**, not Raw Facts. The engine setting `proposal_review` turns this on (`python -m rockingest_engine.climb_proposals --enable --reason … --request-id … [--apply]`, read-only without `--apply`). While it is on, fact decisions answer `410 fact_review_retired`, and the source workspace shows Raw Facts read-only, as the evidence behind each proposal.
+
+- **What a person reviews.** One climb with its rock, sector, area and region, its photos and drawn lines, approach, confirmed omissions and, for an update, its field changes against the owner's accepted records. The climb is assembled from approved Raw Facts plus the readings no decision covers yet ("open readings", `climb_proposals.review_rows`). A proposal is offered only while human review is the climb's last remaining blocker (`awaiting_human_review:*`). Maps, media, access and absence checks finish first, so the person sees the climb exactly as it would be imported.
+- **When a person is needed.** The gate users had before is kept.
+  - A source that approves clean facts automatically (`coalesce(auto_publish, kind='file')`) delivers clean climbs unattended. Its climb waits for a person only while it depends on an open reading the automatic checks could not settle, such as competing grades.
+  - A source with automatic approval off also needs a person to approve every new or changed record before delivery. Coverage is per record and by reviewed content (`climb_record_reviews`, `climb_proposals.review_digest`), so shared context approved with one climb also covers it in that climb's neighbours. Revision numbers, contribution replacements and fact lineage are bookkeeping and never reopen a review.
+- **Approving.** One request approves up to 50 proposals, so a sector can be approved at once. It carries the person's decisions on every open reading and the reviewed content of each record (`rockingest.climb-proposal-approval.v1`). Platform signs its exact payload, as for any approval. The climb then assembles again from approved rows only. The outbox and the seal still refuse a climb with an open reading, and, for a source without automatic approval, a climb with any record nobody reviewed. The delivery cites the person's approval as `HUMAN`; the owner verifies it with Platform exactly as before.
+- **Editing.** A person may write their own reading of a fact shown in a proposal (`reviewer-edit-v1`). It is a successor revision of the same observation. Automatic approval never covers it, no reprojection supersedes it, and an automatic re-reading of that observation never replaces it. The climb assembles a new proposal showing the edit, which the person then approves.
+- **Sending back.** A person says what is wrong. Rockingest records feedback on the proposal's open readings (or the climb's own facts) and rereads the source. The proposal stays sent back while the correction runs. If the correction finishes without changing it, the proposal is offered again with that outcome, so nothing waits on a finished correction.
+- A proposal whose content changed before the person decided is refused (`proposal_changed`) and shown again.
 
 ## Durable climb completion
 

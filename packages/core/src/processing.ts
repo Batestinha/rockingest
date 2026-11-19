@@ -177,6 +177,8 @@ export const InterpretationTopoFeatureSchema=z.object({id:z.string().uuid(),key:
   citation:FactCitationSchema}).strict();
 export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId:z.string().uuid().nullable(),
   factVisibility:z.literal('PUBLIC').optional(),autoPublish:z.boolean().optional(),
+  // On: people review climb import proposals, and facts are read-only evidence.
+  proposalReview:z.boolean().optional(),
   // A summary omits highlight locations; the reviewed page loads them as FactEvidenceDetail.
   scope:z.literal('summary').optional(),
   interpretation:z.object({progress:InterpretationProgressSchema,features:z.array(InterpretationTopoFeatureSchema)}).strict().optional(),
@@ -202,6 +204,7 @@ export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId
   climbs:z.object({inventoryEntries:z.number().int().nonnegative().optional(),imported:z.number().int().nonnegative().nullable(),complete:z.number().int().nonnegative().nullable(),
     incomplete:z.number().int().nonnegative().nullable(),pendingAssembly:z.number().int().nonnegative(),failedAssembly:z.number().int().nonnegative(),
     pendingDelivery:z.number().int().nonnegative(),failedDelivery:z.number().int().nonnegative(),reconciledAt:z.string().nullable(),
+    awaitingReview:z.number().int().nonnegative().optional(),
     issues:z.array(z.object({climbId:z.string(),name:z.string(),state:z.enum(['pending','failed']),reasons:z.array(z.string())}).strict()).max(25)}).strict().optional(),
   deliveries:z.array(z.object({id:z.string().uuid(),state:z.string(),errorCode:z.string().nullable(),receipt:z.unknown().nullable()}).strict())}).strict();
 export const FactEvidenceDetailSchema=z.object({subjects:z.array(z.object({key:z.string(),
@@ -251,6 +254,8 @@ export const ProcessingActivitySchema=z.object({schemaVersion:z.literal(1),obser
 export type ProcessingActivity=z.infer<typeof ProcessingActivitySchema>;
 export const SourceProgressSchema=z.object({
   interpretation:InterpretationProgressSchema.optional(),
+  // Present while proposal review is on: climb import proposals awaiting a person.
+  proposals:z.object({awaiting:z.number().int().nonnegative()}).strict().optional(),
   website:ReviewDocumentSchema.optional(),
   details:ProcessingDetailsSchema.optional(),
   workflow:z.object({runId:z.string().uuid(),state:z.enum(['active','suspended','completed','superseded']),

@@ -77,13 +77,26 @@ export function readEngineActivity(pool:Pool,query:ActivityQuery){
         'executor','rockingest-guide-processing','path','/?view=source&source='||s.id) AS j
     FROM topo_repair_progress p JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id
     UNION ALL
-    -- Facts on their way to RockDB: only the ones not delivered yet.
+    -- Facts on their way to RockDB: only the ones not delivered yet. Raw Facts no longer leave
+    -- (climbs are delivered whole), so a 'reviewed' delivery is the record of an approval, not
+    -- work under way: 1,469 of them showed as running here (2026-11-19).
     SELECT 'delivery','guide-processing',jsonb_build_object('id',d.id,'title',s.display_name,
         'state',CASE WHEN d.error_code IS NOT NULL THEN 'retrying' WHEN d.workflow_id IS NOT NULL THEN 'running' ELSE 'queued' END,
         'stage','Delivering reviewed facts to RockDB','attempts',d.attempt,'error_code',d.error_code,
         'executor','rockingest-delivery','path','/?view=source&source='||s.id) AS j
     FROM deliveries d JOIN versions v ON v.id=d.version_id JOIN sources s ON s.id=v.source_id
-    WHERE d.state NOT IN ('delivered','revoked')
+    WHERE d.state NOT IN ('delivered','revoked','reviewed')
+    UNION ALL
+    -- Climbs held until a person reviews their import proposal, one row per source, so a held
+    -- delivery always shows why it waits. Read from climb_work alone: it predates proposals.
+    SELECT 'climb-review','content-review',jsonb_build_object('id','climb-review:'||s.id,'title',s.display_name,
+        'created_at',min(w.updated_at),'updated_at',max(w.updated_at),'state','awaiting_user',
+        'stage',count(*)||CASE WHEN count(*)=1 THEN ' climb awaits review of its import proposal'
+          ELSE ' climbs await review of their import proposals' END,
+        'path','/?view=source&source='||s.id) AS j
+    FROM climb_work w JOIN versions v ON v.id=w.version_id AND v.current JOIN sources s ON s.id=w.source_id
+    WHERE s.retired_at IS NULL AND w.state='blocked' AND w.blocker::text LIKE '%"awaiting_human_review%'
+    GROUP BY s.id,s.display_name
     UNION ALL
     -- Parser self-checks repairing a parser component (the many waiting for their turn are not listed one by one).
     SELECT 'parser','automation',jsonb_build_object('id',j.id,'title','Parser self-check · '||coalesce(j.component,'component'),

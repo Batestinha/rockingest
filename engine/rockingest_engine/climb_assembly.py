@@ -228,9 +228,9 @@ def approved_rows(db, version_id, subjects=None, *, revision_ids=False):
     return sorted(rows,key=lambda r:(r['created_at'],str(r['revision_id'])))
 
 
-def processing_gate(db, version_id, subjects):
+def processing_gate(db, version_id, subjects, *, approval_optional=False):
     from .climb_readiness import settled_subjects
-    return set(subjects)<=settled_subjects(db,version_id,subjects)
+    return set(subjects)<=settled_subjects(db,version_id,subjects,approval_optional=approval_optional)
 
 
 def settlement_subjects(candidate):
@@ -361,7 +361,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
             record['publicationDate']=publication['publication_date'] if publication else None
     # A branch already blocked by assembly cannot enter the outbox. Avoid
     # repeating its full native dependency read for every pending neighbour.
-    if not candidate['errors'] and not processing_gate(db, version['id'], settlement_subjects(candidate)):
+    if not candidate['errors'] and not processing_gate(db, version['id'], settlement_subjects(candidate),
+                                                       approval_optional=bool(candidate.get('proposalMode'))):
         candidate['errors'] = sorted(set([*candidate['errors'], 'required_processing_pending']))
     if any(error in ('climb_location_not_established','rock_position_unresolved') for error in candidate['errors']):
         from .climb_recovery import recheck_whereabouts
@@ -414,6 +415,11 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     # The canonical topo render and its annotation check happen after delivery, in
     # the owner and RockDev's drawing export: they are not Rockingest work.
     reflect_failed_work(db, candidate)
+    if candidate.get('proposalMode'):
+        # Open readings, and records no person approved where the source needs one,
+        # hold the climb for review of its import proposal (climb_proposals).
+        from .climb_proposals import gate
+        gate(db, version, candidate)
     # Preparation and processing status participate in the immutable assembly identity.
     # The same facts becoming complete must produce a new envelope.
     candidate['dependencySha256']=wire_digest([candidate['dependencySha256'], candidate['records']])
@@ -494,6 +500,9 @@ def queue(db, version, payload, owner=None):
         raise ValueError('climb_assembly_binding')
     if payload['operation']=='UPSERT':
         candidate=assembly['candidate'];dependencies=candidate['dependencies']
+        from .climb_proposals import review_held
+        if review_held(db,version['id'],version['source_id'],candidate):
+            raise ValueError('climb_review_pending')
         from .climb_processing import declared_pending
         if (not processing_gate(db,version['id'],settlement_subjects(candidate)) and not declared_pending(candidate,'source_review')) or not inventory_current(db,version['id'],candidate):
             raise ValueError('climb_processing_changed')
@@ -752,6 +761,9 @@ def proof(db, body, *, recent=True):
         raise ValueError('climb_processing_pending')
     if not inventory_current(db, row['version_id'], candidate['candidate']):
         raise EvidenceChanged('inventory')
+    from .climb_proposals import review_held
+    if review_held(db, row['version_id'], row['source_id'], candidate['candidate']):
+        raise EvidenceChanged('human_review')
     from .climb_approach_routing import verify_receipts
     verify_receipts(db, row['version_id'], candidate['candidate'])
     deps=candidate['candidate']['dependencies']
