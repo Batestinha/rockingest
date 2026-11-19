@@ -91,6 +91,18 @@ class AdmissionTests(unittest.TestCase):
                     self.assertEqual(provider.invoke('parser_repair','budget '+kind,{},str(unit['id']),0,updated),result)
                     native.assert_not_called()
 
+    def test_a_slow_provider_gets_the_interpretation_budget_on_every_call(self):
+        # Grok answers slowly: a fixed 240 s cut off every image-heavy topo check it was given (2026-11-19).
+        for limits,expected in ((None,(1200,32768)),({'callSeconds':1500,'outputTokens':20000},(1500,20000))):
+            with self.subTest(limits=limits):
+                settings={**self.settings,**({'interpretation_limits':limits} if limits else {})}
+                unit=self.unit()
+                with patch.object(provider,'subscription',return_value=('{"ok":true}',{})) as native, \
+                     patch.object(provider,'prepare_call_directory',return_value=((), 'fixture')):
+                    provider.invoke('topo_verification','slow provider '+str(limits),{},str(unit['id']),0,settings)
+                    request=native.call_args.args[2]
+                    self.assertEqual((request.timeout_seconds,request.max_output_tokens),expected)
+
     def test_interrupted_legacy_learning_attempt_preserves_its_original_budget(self):
         unit=self.unit('parser_observe')
         with patch.object(provider,'subscription',side_effect=SystemExit), \

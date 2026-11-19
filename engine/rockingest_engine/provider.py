@@ -213,6 +213,8 @@ def prepare_call_directory(directory, connection, prompt, *, image_blob=None, im
 
 # A call that ended with these left its work item without an answer. Its reply
 # (incomplete or unparsable) is replayed for the same request on the same route.
+# Providers that answer correctly but slowly get the configured interpretation budget on every call.
+SLOW_PROVIDERS = frozenset({'xai'})
 UNANSWERED = ('agent_timeout', 'agent_incomplete_output', 'agent_output_too_large', 'agent_provider_cutoff',
               'provider_output_incomplete', 'provider_output_invalid_json')
 
@@ -405,6 +407,14 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
     if restored is not None:
         text, usage, connection, choice, revision, reused_from = restored
         return parsed_response(attempt_id, text, usage, connection, choice, revision, reused_from=reused_from)
+    if (connection['provider'] in SLOW_PROVIDERS and not quality_first and execution_scope is None
+            and task != 'parser_repair'):
+        # Grok answers, slowly. A fixed 240 s cut off every image-heavy topo check it was given (2026-11-19: 53 of 53
+        # timeouts at 240 s, while its interpretation calls on the configured budget finish, p90 9 min). The user keeps
+        # Grok as the working provider ("grok surely works even if slowly"), so it gets that budget, never less.
+        budget = settings.get('interpretation_limits') or {'callSeconds': 1200, 'outputTokens': 32768}
+        limits = {'callSeconds': max(limits['callSeconds'], min(1800, int(budget['callSeconds']))),
+                  'outputTokens': max(limits['outputTokens'], min(65536, int(budget['outputTokens'])))}
     try:
         with disposable_codex_directory(prefix='engine-extraction-') as directory:
             images, prompt = prepare_call_directory(directory, connection, prompt, image_blob=image_blob,
