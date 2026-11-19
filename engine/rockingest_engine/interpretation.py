@@ -240,6 +240,13 @@ retain unknown position/accuracy/extent explicitly. Other meaningful resource li
 For spatial basis=map_link, put the exact captured URL in spatial.coordinateText even when that URL
 contains no geographic coordinates. The URL itself is source evidence; do not replace it with a label.
 Do not fetch linked resources. A linked PDF remains an explicit ingestion choice, not captured PDF content.
+A sourceLink with scope=page is a link the original page carries outside its captured blocks. A sourceLink
+with linkedMap lists the markers of the map that link leads to, as Rockingest read that map: part of this
+source. A marker whose name identifies a subject of this source is that subject's position: field=location,
+spatial basis=source_geometry, geometryText = that marker's exact geometryText, sourceCrs = the map's crs,
+sourceAxisOrder = the map's axisOrder, role subject_position (parking for a parking marker), citing the anchor
+that carries the link. Never give a
+marker to a subject its name does not identify, and never inherit a sector's marker into a rock or a climb.
 Cite anchor IDs. Keep short stable record IDs across repairs. No regenerated prose quotations are needed.
 Evidence anchor IDs belong in evidence. targetId is an optional related entity ID from entities, never
 an evidence anchor ID. Use null for a standalone attribute; climb_reference requires its target entity.
@@ -1013,6 +1020,11 @@ def prompt_view(packet,graph,data):
     return view(packet,graph,data)
 
 
+def shown_map(found):
+    """A linked map as the model reads it: every marker's exact geometry, each line by its ends."""
+    return {key:found[key] for key in ('name','crs','axisOrder','markers','lines','truncated') if key in found}
+
+
 def prompt_packet(packet,include_prior):
     """Send source meaning and stable references, not storage/DOM bookkeeping.
 
@@ -1033,8 +1045,9 @@ locators saves context without summarizing or dropping source evidence.
             anchor.update(width=original['originalWidth'],height=original['originalHeight'])
         anchor['extractionRole']='target' if anchor['id'] in packet['targets'] else 'read_only_context'
         if 'sourceLinks' in anchor:
-            anchor['sourceLinks']=[{**{key:link[key] for key in ('url','resolutionError') if key in link},
-                'text':link['text'][:500], **({'textTruncated':True} if len(link['text'])>500 else {})}
+            anchor['sourceLinks']=[{**{key:link[key] for key in ('url','resolutionError','scope') if key in link},
+                'text':link['text'][:500], **({'textTruncated':True} if len(link['text'])>500 else {}),
+                **({'linkedMap':shown_map(link['linkedMap'])} if link.get('linkedMap') else {})}
                 for link in anchor['sourceLinks']]
     image_numbers={};result['imageAttachments']=[]
     for anchor in attached_images(packet):

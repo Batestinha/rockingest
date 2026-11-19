@@ -111,7 +111,8 @@ class SourceLinkTests(unittest.TestCase):
                               'sourceBlock': block, 'sourceLinks': [{'url': 'https://example.org/sibling'}]}],
                   'sourceLinkPolicy': 'captured-source-links-v1',
                   'sourceLinkEvidence': {block: [{'url': 'https://example.org/sibling'}]}}
-        with patch.object(links, 'block_links', return_value={block: []}) as recover:
+        with patch.object(links, 'block_links', return_value={block: []}) as recover, \
+             patch('rockingest_engine.original_signals.index', return_value=None):
             updated = links.enrich(Mock(), uid(), packet)
         recover.assert_called_once()
         self.assertNotIn('sourceLinks', updated['anchors'][0])
