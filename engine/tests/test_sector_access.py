@@ -48,8 +48,8 @@ CONTEXT = {'sector': {'key': 'sector-key', 'subject': 'sector-subject', 'name': 
                     {'ref': 'L2', 'subject': 'A Sector', 'field': 'description', 'fact': 'fact-2', 'page': 'page-1',
                      'text': 'Na maré alta o acesso à praia fica cortado.'}],
            'parkings': {'P1': {'name': 'Forte Parking', 'point': [-9.1, 38.7], 'where': 'on the map the guide links to', 'basis': 'map_pin'},
-                        'P2': {'name': 'Parque do Forte', 'point': [-9.11, 38.71], 'where': 'on the map the guide links to', 'basis': 'map_pin'}},
-           'trails': []}
+                        'P2': {'name': 'Parque do Forte', 'point': [-9.2, 38.8], 'where': 'junto ao forte', 'basis': 'printed'}},
+           'trails': [], 'drawn': []}
 
 
 class WordsAloneDoNotSettleAParking(unittest.TestCase):
@@ -83,6 +83,36 @@ class WordsAloneDoNotSettleAParking(unittest.TestCase):
         reading = {'approaches': [], 'tide': [],
                    'parkings': [{'parking': None, 'name': 'parque junto ao forte', 'quote': 'Estacionar no parque junto ao forte'}]}
         self.assertEqual(access.wanted_facts(CONTEXT, reading, confirmed=set()), [])
+
+
+class TheGuidesOwnMapAndItsWordsAgree(unittest.TestCase):
+    """map_access states what the guide's own maps draw; the words never restate or silently override it."""
+    def reading(self, parking, quote='Seguir o trilho para norte durante 10 minutos'):
+        return {'approaches': [{'parking': parking, 'quote': quote, 'minutes': None, 'metres': None, 'steepness': None, 'safety': None}],
+                'parkings': [{'parking': parking, 'name': 'Forte Parking', 'quote': 'Estacionar no parque junto ao forte'}] if parking else [],
+                'tide': []}
+
+    def drawn(self, parking='Forte Parking'):
+        return {**CONTEXT, 'drawn': [{'name': 'Acesso Praia', 'parking': parking}], 'trails': ['Acesso Praia']}
+
+    def test_a_parking_the_map_states_is_one_parking(self):
+        facts = access.wanted_facts(CONTEXT, self.reading('P1'), confirmed={'A0', 'K0'})
+        self.assertNotIn('served_by_parking', [f for f, *_ in facts], 'the map pin is stated by map_access')
+        same_point = {**CONTEXT, 'parkings': {**CONTEXT['parkings'], 'P2': {**CONTEXT['parkings']['P2'], 'point': [-9.1, 38.7]}}}
+        self.assertTrue(access.mapped(same_point, same_point['parkings']['P2']), 'the same point is the same parking')
+        self.assertFalse(access.mapped(CONTEXT, CONTEXT['parkings']['P2']), 'another place is another parking: both stand')
+
+    def test_a_walk_the_map_draws_is_the_trail_and_a_contradiction_is_held(self):
+        held = []
+        self.assertEqual(access.wanted_facts(self.drawn(), self.reading('P1'), confirmed={'A0', 'K0'}, held=held), [])
+        self.assertEqual(held, [], 'the walk from the drawn trail\'s parking is that trail')
+        self.assertEqual(access.wanted_facts(self.drawn(), self.reading(None), confirmed=set(), held=held), [],
+                         'words with no start beside a drawn trail are that walk, not a second one')
+        conflict = self.reading('P2', quote='Pelo Acesso Praia, seguir o trilho para norte')
+        own = {**self.drawn(), 'said': [CONTEXT['said'][0], {**CONTEXT['said'][0], 'ref': 'L3', 'fact': 'fact-3',
+                                         'text': 'Pelo Acesso Praia, seguir o trilho para norte durante 10 minutos.'}]}
+        self.assertEqual([f for f, *_ in access.wanted_facts(own, conflict, confirmed={'A0', 'K0'}, held=held)], ['served_by_parking'])
+        self.assertEqual([h['kind'] for h in held], ['contradicts_map'], 'a different parking for the drawn trail is held, never picked')
 
 
 if __name__ == '__main__':

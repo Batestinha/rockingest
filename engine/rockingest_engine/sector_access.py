@@ -168,11 +168,17 @@ def sector_context(db, version, structure, place_key, place):
         point = geometry.get('coordinates') if geometry.get('type') == 'Point' else None
         parkings.append({'name': row['subject_name'], 'point': point, 'where': raw.get('relativeLocation') or raw.get('coordinateText'),
                          'basis': 'printed', 'subject': str(row['source_subject_id'])})
-    trails = sorted({row['name'] for row in db.execute('''SELECT f.value->>'name' AS name FROM facts f WHERE f.version_id=%s
-        AND f.subject_key=%s AND f.recipe=%s AND f.field='approach_route' AND NOT f.superseded AND NOT f.removed''',
-        (version['id'], place_key, map_access.RECIPE)).fetchall() if row['name']})
+    drawn = [{'name': row['name'], 'parking': row['parking']} for row in db.execute('''SELECT DISTINCT f.value->>'name' AS name,
+        f.value->'parking'->>'name' AS parking FROM facts f WHERE f.version_id=%s AND f.subject_key=%s AND f.recipe=%s
+        AND f.field='approach_route' AND NOT f.superseded AND NOT f.removed ORDER BY 1,2''',
+        (version['id'], place_key, map_access.RECIPE)).fetchall() if row['name']]
+    trails = sorted({trail['name'] for trail in drawn})
+    members_blocked = db.execute('''SELECT count(*) n FROM climb_work w WHERE w.version_id=%s AND w.subject_id=ANY(%s::uuid[])
+        AND w.state<>'superseded' AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) code
+            WHERE code LIKE 'sector_access_incomplete%%')''', (version['id'], sorted(members))).fetchone()['n']
     return {'sector': {'key': place_key, 'subject': place['subject'], 'name': place['name']}, 'said': said,
-            'parkings': {f'P{i}': p for i, p in enumerate(parkings, 1)}, 'trails': trails}
+            'parkings': {f'P{i}': p for i, p in enumerate(parkings, 1)}, 'trails': trails, 'drawn': drawn,
+            '_blocked': members_blocked}
 
 
 def due(db, version, eligible_subjects=None):
@@ -186,21 +192,21 @@ def due(db, version, eligible_subjects=None):
     places, structure = map_access.outline_places(db, version)
     if not structure:
         return []
-    wanted = []
+    owed = []
     for key, place in sorted(places.items()):
         if place['kind'] != 'SECTOR' or eligible_subjects is not None and key not in eligible_subjects:
             continue
         context = sector_context(db, version, structure, key, place)
+        blocked = context.pop('_blocked')
         if not context['said']:
             continue  # Nothing written to read; its map access stays map_access's.
         unit_key = sector_key(place['subject'], {k: v for k, v in context.items() if k != 'said'} |
                               {'said': [(line['field'], line['subject'], line['text']) for line in context['said']]})
         if db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (version['id'], unit_key)).fetchone():
             continue
-        wanted.append({'key': unit_key, 'input': {'stage': STAGE, 'context': context}})
-        if len(wanted) >= MOST_PER_PASS:
-            break
-    return wanted
+        owed.append((-blocked, key, {'key': unit_key, 'input': {'stage': STAGE, 'context': context}}))
+    # Sectors whose climbs wait for their access are read first (contract session, 2026-11-19).
+    return [item for _blocked, _key, item in sorted(owed, key=lambda o: o[:2])[:MOST_PER_PASS]]
 
 
 def shown(context):
@@ -311,14 +317,37 @@ def _line_of(context, quote):
     return None
 
 
-def wanted_facts(context, reading, confirmed):
-    """(field, identity, value, line) for what this sector's settled reading states."""
+SAME_PARKING_METRES = 30
+
+
+def _near(a, b):
+    from .access_reading import _metres
+    return bool(a and b) and _metres(a, b) <= SAME_PARKING_METRES
+
+
+def mapped(context, parking):
+    """Whether the guide's own map already states this parking: by name or by its point. Then it is ONE parking."""
+    pins = [p for p in context['parkings'].values() if p.get('basis') == 'map_pin']
+    return parking.get('basis') == 'map_pin' or any(plain(p['name'] or '') == plain(parking.get('name') or '')
+                                                    or _near(p.get('point'), parking.get('point')) for p in pins)
+
+
+def wanted_facts(context, reading, confirmed, held=None):
+    """(field, identity, value, line) for what this sector's settled reading states.
+
+    With the guide's own map (map_access): a parking it already states is one parking, never stated twice;
+    a walk from a parking it draws a trail from is that trail; words that name a drawn trail but start it
+    from another parking contradict the map and are HELD (listed in ``held``), never picked silently."""
     from .access_reading import _parking_value
     from .climbing_core import validate_claim
     sector, wanted = context['sector']['key'], []
+    held = held if held is not None else []
+    drawn = context.get('drawn') or []
     for index, stated in enumerate(reading['parkings']):
         parking = context['parkings'].get(stated['parking'] or '')
         settled = parking and (f'K{index}' in confirmed or not any(c['id'] == f'K{index}' for c in claims(context, reading)))
+        if settled and mapped(context, parking):
+            continue  # The guide's map states this parking already: one parking.
         if settled:
             wanted.append(('served_by_parking', f"{sector}|v2|{parking['name']}",
                            {'schemaVersion': 1, 'parking': _parking_value(parking), 'evidence': stated['quote'][:10000]},
@@ -327,6 +356,15 @@ def wanted_facts(context, reading, confirmed):
         parking = context['parkings'].get(approach['parking'] or '')
         if parking and any(c['id'] == f'A{index}' for c in claims(context, reading)) and f'A{index}' not in confirmed:
             parking = None  # Which parking the words start from was not confirmed: the walk is kept without it.
+        named = [trail for trail in drawn if plain(trail['name']) and plain(trail['name']) in plain(approach['quote'])]
+        if parking and any(plain(trail['parking'] or '') == plain(parking['name'] or '') for trail in drawn):
+            continue  # The map draws this walk from this parking: the trail is the approach.
+        if drawn and not parking and not [t for t in drawn if plain(t['name']) in plain(approach['quote'])]:
+            continue  # Words that do not say where they start, beside a drawn trail, are that walk; not a second one.
+        if named and (not parking or all(plain(trail['parking'] or '') != plain(parking['name'] or '') for trail in named)):
+            held.append({'kind': 'contradicts_map', 'quote': approach['quote'], 'trails': [t['name'] for t in named],
+                         'parking': parking['name'] if parking else None})
+            continue
         value = {'schemaVersion': 1, 'name': None, 'parking': _parking_value(parking) if parking else None,
                  'directions': approach['quote'], 'minutes': approach['minutes'], 'metres': approach['metres'],
                  'steepnessStars': approach['steepness'], 'safetyStars': approach['safety'], 'line': None, 'lineOrigin': None}
@@ -361,8 +399,13 @@ def apply(db, version, eligible_subjects=None):
             continue
         unit, confirmed = settled
         context = unit['input']['context']
-        keep = set()
-        for field, identity, value, line in wanted_facts(context, unit['receipt']['reading'], confirmed):
+        keep, held = set(), []
+        wanted = wanted_facts(context, unit['receipt']['reading'], confirmed, held)
+        if held and not db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='access.sector_held' LIMIT 1''',
+                                   (unit['id'],)).fetchone():
+            from .db import audit
+            audit(db, None, 'access.sector_held', unit['id'], {'sector': key, 'held': held, 'policy': UNIT_VERSION})
+        for field, identity, value, line in wanted:
             cited = db.execute('SELECT citation,evidence_sha256,page_id FROM facts WHERE id=%s', (line['fact'],)).fetchone()
             if not cited:
                 continue

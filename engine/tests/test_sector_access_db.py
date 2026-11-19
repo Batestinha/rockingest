@@ -67,13 +67,17 @@ def test_a_sector_is_read_from_its_own_words_and_hands_over_from_the_whole_guide
                          "another sector's words are refused, never published")
         self.assertEqual(receipt['verification'], 'not_needed', 'the parking is named in its own words')
         self.assertEqual(sector_access.read_sectors(db, version), {key})
+        drawn = {r['id']: r['field'] for r in db.execute('''SELECT id,field FROM facts WHERE version_id=%s AND recipe=%s AND NOT removed''',
+                                                         (f['version'], map_access.RECIPE)).fetchall()}
+        self.assertEqual(set(drawn.values()), {'served_by_parking', 'approach_route'})
         written = sector_access.apply(db, version)
         rows = {r['field']: r for r in db.execute('''SELECT * FROM facts WHERE version_id=%s AND recipe=%s AND NOT removed''',
                                                     (f['version'], sector_access.RECIPE)).fetchall()}
-        self.assertEqual(set(rows), {'served_by_parking', 'approach_route'})
-        self.assertTrue(rows['approach_route']['value']['directions'].startswith('Estacionar no Parking Exemplo'))
-        self.assertEqual(rows['approach_route']['value']['parking']['name'], 'Parking Exemplo')
-        self.assertEqual(rows['served_by_parking']['value']['parking']['point'], map_tests.LOT)
+        # The guide's own map already states this parking and draws this walk from it: one parking, one approach.
+        self.assertEqual(rows, {}, 'nothing the map states is stated twice')
+        still = {r['id'] for r in db.execute('''SELECT id FROM facts WHERE version_id=%s AND recipe=%s AND NOT removed''',
+                                             (f['version'], map_access.RECIPE)).fetchall()}
+        self.assertEqual(still, set(drawn), "the guide's own map access (linked-map-access-v1) is never retired")
         retired = db.execute('SELECT removed,verification_note FROM facts WHERE id=%s', (old,)).fetchone()
         self.assertTrue(retired['removed'], "this sector's whole-guide statement is retired")
         self.assertEqual(retired['verification_note'], sector_access.GONE)
