@@ -466,14 +466,21 @@ def maintain(db):
         AND w.generation>w.queued_generation AND w.state NOT IN ('running','superseded')
         AND NOT {dead}
         AND NOT EXISTS(SELECT 1 FROM active a WHERE a.work_id=w.id::text)
-        AND (w.retry_at IS NULL OR w.retry_at<=now())
-        ORDER BY CASE WHEN w.assembly_id IS {preference} NULL THEN 0 ELSE 1 END,
-            jsonb_array_length(w.blocker),w.last_progress_at,w.id LIMIT %s FOR UPDATE OF w SKIP LOCKED'''
+        AND (w.retry_at IS NULL OR w.retry_at<=now()) {aged}
+        ORDER BY {order} LIMIT %s FOR UPDATE OF w SKIP LOCKED'''
+    ranked = '''CASE WHEN w.assembly_id IS {preference} NULL THEN 0 ELSE 1 END,
+            jsonb_array_length(w.blocker),w.last_progress_at,w.id'''
     # Reserve one admission for a climb whose requirements have never been
     # discovered. Keep the other three for finishing known work. Neither lane
     # can monopolize admission while shared evidence keeps changing.
-    for preference, limit in (('', 1), ('NOT', 3)):
-        rows = db.execute(eligible.format(preference=preference, dead=DEAD_READING), (POLICY, limit)).fetchall()
+    # The lanes rank by blocker count, so a woken climb with a blocker lost every turn to new
+    # climbs with none: 15 Cabo climbs held as climb_inventory_mismatch stayed unticketed for 2 h
+    # behind a 1,800-climb first-time wave (2026-11-19). The longest-untouched eligible climb also
+    # gets one admission per pass.
+    lanes = [(ranked.format(preference=''), '', 1), (ranked.format(preference='NOT'), '', 3),
+             ('w.updated_at,w.id', "AND w.updated_at<now()-interval '%d seconds'" % AGED_ADMISSION_SECONDS, 1)]
+    for order, aged, limit in lanes:
+        rows = db.execute(eligible.format(order=order, aged=aged, dead=DEAD_READING), (POLICY, limit)).fetchall()
         for row in rows:
             key = f"complete-climb:{row['id']}:{row['generation']}"
             enqueue(db, 'complete_climb', key, [str(row['id']), row['generation']], queue='climbs')
@@ -490,6 +497,8 @@ DEAD_READING = """(w.state='waiting' AND w.blocker='["source_definition_pending"
     SELECT 1 FROM source_entity_bindings rb JOIN facts rf ON rf.subject_key=rb.entity_key
     AND NOT rf.superseded AND NOT rf.removed WHERE rb.source_subject_id=w.subject_id
     AND rf.version_id::text=w.version_id::text))"""
+# A woken climb untouched this long is also admitted, one per pass, whatever its blockers.
+AGED_ADMISSION_SECONDS = 1800
 # A retained completion ticket older than this also joins the next batch (AGED_SLOTS per batch).
 AGED_SECONDS = 7200
 AGED_SLOTS = 2
