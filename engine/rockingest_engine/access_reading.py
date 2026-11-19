@@ -417,7 +417,10 @@ def apply(db, version):
     unit = db.execute("""SELECT id,input,receipt FROM units WHERE version_id=%s AND input->>'stage'=%s AND receipt IS NOT NULL ORDER BY completed_at DESC LIMIT 1""", (version['id'], STAGE)).fetchone()
     if not unit:
         return
-    wanted = wanted_facts(unit['input']['context'], unit['receipt']['reading'], _believed_maps(db, version['id']))
+    from . import map_access
+    # Trails a linked map draws are map_access's (by the page that links the map), never stated twice.
+    drawn = [] if map_access.owns(db, version) else _believed_maps(db, version['id'])
+    wanted = wanted_facts(unit['input']['context'], unit['receipt']['reading'], drawn)
     wanted = _onto_sectors(db, wanted)
     keep = set()
     source = str(version['source_id'])
