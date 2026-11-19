@@ -44,7 +44,7 @@ class AttachmentsAreCapturedAndNeverDeliver(unittest.TestCase):
         migrate()
 
     def test_adoption_and_the_delivery_gates(self):
-        from rockingest_engine.db import connect, uid, stable_id
+        from rockingest_engine.db import connect, uid, stable_id, add_unit
         from rockingest_engine import climb_assembly, climb_work
         source, version = uid(), uid()
         with connect() as db, patch('rockingest_engine.intake.schedule_next'), patch('rockingest_engine.intake.enqueue'):
@@ -57,9 +57,11 @@ class AttachmentsAreCapturedAndNeverDeliver(unittest.TestCase):
             db.execute('DELETE FROM discovered_pdfs WHERE source_id=%s', (source,))
             db.execute('INSERT INTO climb_work(id,source_id,version_id,subject_id) VALUES(%s,%s,%s,%s)', (uid(), source, version, uid()))
             document = uid()
-            db.execute("INSERT INTO pages(id,version_id,number,url,text) VALUES(%s,%s,1,%s,'Sector page')", (document, version, SITE + 'sector'))
-            db.execute("""INSERT INTO pages(id,version_id,number,url,text,image_blob,container_page_id)
-                VALUES(%s,%s,2,%s,'',%s,%s)""", (uid(), version, OWN_MEDIA, 'b' * 64, document))
+            captured = add_unit(db, version, 'capture', SITE + 'sector', {'url': SITE + 'sector'})
+            db.execute("INSERT INTO pages(id,version_id,unit_id,number,url,text) VALUES(%s,%s,%s,1,%s,'Sector page')",
+                       (document, version, captured, SITE + 'sector'))
+            db.execute("""INSERT INTO pages(id,version_id,unit_id,number,url,text,image_blob,container_page_id)
+                VALUES(%s,%s,%s,2,%s,'',%s,%s)""", (uid(), version, captured, OWN_MEDIA, 'b' * 64, document))
             for url in (OWN_UPLOAD, SAME_FILE_ON_SITE, SITE_PDF, THIRD_PARTY, PROXY):
                 rows[url] = stable_id(source, url)
                 db.execute('INSERT INTO discovered_pdfs(id,source_id,url,label) VALUES(%s,%s,%s,%s)', (rows[url], source, url, 'Topos'))
@@ -119,9 +121,11 @@ class AttachmentsAreCapturedAndNeverDeliver(unittest.TestCase):
             db.execute('INSERT INTO versions(id,source_id,number,current) VALUES(%s,%s,1,true)', (version, source))
             db.execute('INSERT INTO climb_work(id,source_id,version_id,subject_id) VALUES(%s,%s,%s,%s)', (uid(), source, version, uid()))
             document = uid()
-            db.execute("INSERT INTO pages(id,version_id,number,url,text) VALUES(%s,%s,1,%s,'Sector page')", (document, version, SITE + 'sector'))
-            db.execute("""INSERT INTO pages(id,version_id,number,url,text,image_blob,container_page_id)
-                VALUES(%s,%s,2,%s,'',%s,%s)""", (uid(), version, OWN_MEDIA, 'b' * 64, document))
+            captured = add_unit(db, version, 'capture', SITE + 'sector', {'url': SITE + 'sector'})
+            db.execute("INSERT INTO pages(id,version_id,unit_id,number,url,text) VALUES(%s,%s,%s,1,%s,'Sector page')",
+                       (document, version, captured, SITE + 'sector'))
+            db.execute("""INSERT INTO pages(id,version_id,unit_id,number,url,text,image_blob,container_page_id)
+                VALUES(%s,%s,%s,2,%s,'',%s,%s)""", (uid(), version, captured, OWN_MEDIA, 'b' * 64, document))
             unit = add_unit(db, version, source_map_links.UNIT_KIND, source_map_links.UNIT_VERSION, {'stage': source_map_links.STAGE})
             db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s', (Jsonb({'policy': source_map_links.POLICY,
                 'complete': True, 'pages': [{'pageId': document, 'number': 1, 'url': SITE + 'sector', 'links': [
