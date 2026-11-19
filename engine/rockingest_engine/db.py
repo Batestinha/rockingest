@@ -253,7 +253,24 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
                       (version_id, kinds)).fetchone():
             continue
         fresh_due = queue == 'extract' and fresh_extraction_due(db, version_id)
-        row = db.execute('''SELECT id,attempt,kind,version_id FROM units WHERE version_id=%s AND kind=ANY(%s)
+        # Climb work never carries the routing keys ranked below (its rank is always 5),
+        # and preparation() picks climb work again from its own window. Ranking every
+        # eligible climb input here read ~20k toasted omission inputs (15 KB each) and
+        # took ~15 s of each pass under the version lock on Cabo (2026-11-19). The
+        # rest keep their order; climb work wins on ordinal exactly as before.
+        climb_kinds = [k for k in kinds if k.startswith('climb_')]
+        other_kinds = [k for k in kinds if not k.startswith('climb_')]
+        row = db.execute('''SELECT id,attempt,kind,version_id,ordinal,CASE WHEN kind IN ('categorize_source','locate','image_regions','verify','verify_web_plan','verify_web_outline') THEN 0
+                                WHEN %s AND kind IN ('extract','transcribe')
+                                    AND NOT (input ?| ARRAY['candidateBlob','splitReason','textScope']) THEN 1
+                                WHEN kind='correct' AND (input_key LIKE 'recovery:%%'
+                                    OR (jsonb_typeof(input->'targetIds')='array' AND input->'targetIds'<>'[]'::jsonb)) THEN 2
+                                WHEN kind IN ('plan_web','outline_web') AND input ? 'issues'
+                                    AND coalesce((input->>'round')::int,0)<3 THEN 3
+                                WHEN kind='correct' OR input ? 'overviewPolicy' OR input ? 'textScope'
+                                    OR input ? 'splitReason' THEN 3
+                                WHEN input->>'evidenceScope'='photo' THEN 4 ELSE 5 END AS dispatch_rank FROM units
+                            WHERE version_id=%s AND kind=ANY(%s)
                             AND receipt IS NULL AND workflow_id IS NULL
                             AND (retry_at IS NULL OR retry_at<=now())
                             AND (kind<>'categorize_source' OR input ? 'catalog')
@@ -264,17 +281,14 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
                             AND (kind<>'render_web' OR NOT EXISTS(
                                 SELECT 1 FROM jsonb_array_elements(input->'assets') asset
                                 JOIN units component ON component.id=(asset->>'unitId')::uuid WHERE component.receipt IS NULL))
-                            ORDER BY CASE WHEN kind IN ('categorize_source','locate','image_regions','verify','verify_web_plan','verify_web_outline') THEN 0
-                                WHEN %s AND kind IN ('extract','transcribe')
-                                    AND NOT (input ?| ARRAY['candidateBlob','splitReason','textScope']) THEN 1
-                                WHEN kind='correct' AND (input_key LIKE 'recovery:%%'
-                                    OR (jsonb_typeof(input->'targetIds')='array' AND input->'targetIds'<>'[]'::jsonb)) THEN 2
-                                WHEN kind IN ('plan_web','outline_web') AND input ? 'issues'
-                                    AND coalesce((input->>'round')::int,0)<3 THEN 3
-                                WHEN kind='correct' OR input ? 'overviewPolicy' OR input ? 'textScope'
-                                    OR input ? 'splitReason' THEN 3
-                                WHEN input->>'evidenceScope'='photo' THEN 4 ELSE 5 END,ordinal LIMIT 1''',
-                         (version_id, kinds, fresh_due)).fetchone()
+                            ORDER BY dispatch_rank,ordinal LIMIT 1''',
+                         (fresh_due, version_id, other_kinds)).fetchone() if other_kinds else None
+        if climb_kinds and (row is None or row['dispatch_rank'] == 5):
+            climb = db.execute('''SELECT id,attempt,kind,version_id,ordinal FROM units WHERE version_id=%s AND kind=ANY(%s)
+                AND receipt IS NULL AND workflow_id IS NULL AND (retry_at IS NULL OR retry_at<=now())
+                ORDER BY ordinal LIMIT 1''', (version_id, climb_kinds)).fetchone()
+            if climb and (row is None or climb['ordinal'] < row['ordinal']):
+                row = climb
         if row:
             from .climb_work_order import preparation,record_admission
             row=preparation(db,row,kinds)
