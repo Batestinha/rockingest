@@ -10,6 +10,10 @@ from .inference_admission import AI_KINDS
 from .inference_lanes import PARSER_KINDS
 
 
+# Auxiliary kinds whose results are live without a climb delivery.
+SHARED_KINDS = ('map_calibration', 'categorize_source')
+
+
 def blocked(db, unit):
     from .interpretation import KINDS, enabled
     if unit['kind'] not in AI_KINDS or unit['kind'] in (*KINDS,*PARSER_KINDS) or not enabled(db):
@@ -25,7 +29,13 @@ def blocked(db, unit):
     # source, always has thousands of unfinished units, most never admissible, so
     # strict order froze every other guide's photo, map and omission work from
     # 2026-11-17 until 11-19 (map placements stuck at inference_source_order).
+    # Only for work that can show for it: a migrated source's climbs, or map
+    # placement and categorisation, which feed live pages. A legacy guide's climb
+    # work cannot deliver until the guide is migrated (one at a time, user
+    # 2026-11-18), so it keeps strict order behind older sources.
     kinds=[k for k in AI_KINDS if k not in PARSER_KINDS]
+    shared=unit['kind'] in SHARED_KINDS or bool(db.execute("""SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
+        WHERE v.id=%s AND s.climb_workflow<>'legacy'""",(unit['version_id'],)).fetchone())
     return db.execute("""SELECT EXISTS(
         SELECT 1 FROM units u JOIN versions v ON v.id=u.version_id
         JOIN sources s ON s.id=v.source_id LEFT JOIN sources parent ON parent.id=s.parent_id
@@ -41,6 +51,6 @@ def blocked(db, unit):
             AND r.input->>'rootId'=u.input->>'rootId')
         AND (coalesce(parent.created_at,s.created_at),s.created_at,v.id)
           < (coalesce(family.created_at,own.created_at),own.created_at,own_version.id)
-        AND NOT EXISTS(SELECT 1 FROM units f JOIN dbos.workflow_status fw ON fw.workflow_uuid=f.workflow_id
-            WHERE f.version_id=v.id AND f.receipt IS NULL AND f.kind=ANY(%s) AND fw.status IN ('ENQUEUED','PENDING'))
-        ) AS blocked""",(unit['version_id'],kinds,kinds)).fetchone()['blocked']
+        AND NOT (%s AND EXISTS(SELECT 1 FROM units f JOIN dbos.workflow_status fw ON fw.workflow_uuid=f.workflow_id
+            WHERE f.version_id=v.id AND f.receipt IS NULL AND f.kind=ANY(%s) AND fw.status IN ('ENQUEUED','PENDING')))
+        ) AS blocked""",(unit['version_id'],kinds,shared,kinds)).fetchone()['blocked']
