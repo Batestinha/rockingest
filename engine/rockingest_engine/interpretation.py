@@ -1813,7 +1813,12 @@ def commit(db,unit,version,result):
     deps,current=check_status(db,row,previous,packet)
     gain=k.progress(data.get('previousChecks',before_checks),current,
                     data.get('previousFindingIds',[f['id'] for f in before_findings]),[f['id'] for f in open_issues])
-    stagnant=0 if gain['advanced'] else row['stagnant_rounds']+1
+    # A reply reused from an identical earlier request replays a state this root
+    # already reached: checks it re-accepts were only reset by its own refresh
+    # (Purgatorio 5b27c293: 657 such rounds on one revision, 11-17..11-19).
+    # Such a round is not progress, so the stagnation recovery can take over.
+    replayed=bool((result.get('provider') or {}).get('reusedFromAttemptId'))
+    stagnant=0 if gain['advanced'] and not replayed else row['stagnant_rounds']+1
     db.execute('UPDATE interpretation_units SET stagnant_rounds=%s WHERE id=%s',(stagnant,row['id']))
     row={**row,'stagnant_rounds':stagnant}
     from .interpretation_publish import publish

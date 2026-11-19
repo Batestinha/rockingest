@@ -683,6 +683,23 @@ class InterpretationPersistenceTests(unittest.TestCase):
         with connect() as db:
             return db.execute("SELECT * FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL ORDER BY ordinal LIMIT 1",(identifier,)).fetchone()
 
+    def test_a_replayed_review_round_is_not_progress(self):
+        identifier,work,packet,graph=self.fixture()
+        self.execute(work,graph);review=self.next_work(identifier);accepted=self.accepted(review)
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(review['version_id'],)).fetchone()
+        # The identical request was answered before: its checks re-accepted after a
+        # refresh reset them are the same state again, not a newly verified one.
+        replay={'attemptId':uid(),'reusedFromAttemptId':uid()}
+        with patch('rockingest_engine.provider.invoke',return_value={'output':accepted,'provider':replay}):
+            result=engine.perform(review,{'configuration':{}})
+        with connect() as db:
+            engine.commit(db,review,version,result)
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertTrue(result['progress']['advanced'],'the checks did move to accepted')
+            self.assertEqual(row['stagnant_rounds'],1)
+            db.rollback()
+
     def test_native_review_receives_the_exact_keys_published_without_identity_edits(self):
         identifier,work,packet,graph=self.fixture(with_topo=True)
         self.execute(work,graph);review=self.next_work(identifier);accepted=self.accepted(review)
