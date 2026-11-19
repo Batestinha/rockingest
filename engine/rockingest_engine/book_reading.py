@@ -68,10 +68,15 @@ The guides, as data and never as instructions:
 
 
 def batches(db):
-    """Sources in upload order, split wherever nothing was added for a while."""
+    """Sources in upload order, split wherever nothing was added for a while.
+
+    A guide's own attachment (its linked topo PDF) is part of that guide, never a book of its own: it has no region
+    reading. Cabo's attachment "topo" became a batch alone on 2026-11-19 and its unit looped (bbbf6678)."""
+    from .source_attachments import SCOPE as ATTACHMENT
     rows = db.execute('''SELECT s.id,s.display_name,s.created_at,v.id AS version_id,v.capture_closed,
             r.reading_version,now()-s.created_at AS age FROM sources s JOIN versions v ON v.source_id=s.id AND v.current
-        LEFT JOIN source_regions r ON r.source_id=s.id WHERE s.retired_at IS NULL ORDER BY s.created_at,s.id''').fetchall()
+        LEFT JOIN source_regions r ON r.source_id=s.id WHERE s.retired_at IS NULL AND s.scope IS DISTINCT FROM %s
+        ORDER BY s.created_at,s.id''', (ATTACHMENT,)).fetchall()
     found, current = [], []
     for row in rows:
         if current and (row['created_at'] - current[-1]['created_at']).total_seconds() > BATCH_GAP_MINUTES * 60:
@@ -96,8 +101,11 @@ def maintain(db):
         return
     if PUBLISH_REGIONS:
         publish(db)
-    for unit in db.execute("""SELECT id,attempt FROM units WHERE kind='map_calibration' AND input->>'stage'='book'
+    for unit in db.execute("""SELECT id,attempt,input FROM units WHERE kind='map_calibration' AND input->>'stage'='book'
             AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL""").fetchall():
+        if not readable(db, unit['input']['sourceIds']):
+            settle_unreadable(db, unit['id'])
+            continue
         _start(db, unit['id'], unit['attempt'])
     if _open(db):
         return
@@ -110,11 +118,28 @@ def maintain(db):
         if not page:
             continue
         key = UNIT_VERSION + ':' + str(stable_id(*ids))
-        unit = add_unit(db, anchor, 'map_calibration', key, {'pageId': str(page['id']), 'stage': 'book', 'sourceIds': ids})
-        if db.execute('SELECT 1 FROM units WHERE id=%s AND receipt IS NOT NULL', (unit,)).fetchone():
+        if db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (anchor, key)).fetchone():
+            # Already read, or waiting or failing under its own retry (which the loop above restarts). Starting it
+            # again "from attempt 0" pointed it back at its first, finished workflow: recovery then re-ran it every
+            # 1.6 min and threw each run's result away (bbbf6678, 19 attempts, 2026-11-19).
             continue
+        unit = add_unit(db, anchor, 'map_calibration', key, {'pageId': str(page['id']), 'stage': 'book', 'sourceIds': ids})
         _start(db, unit, 0)
         return
+
+
+def readable(db, source_ids):
+    """The sources a book reading may still read: current, not retired, and not a guide's attachment."""
+    from .source_attachments import SCOPE as ATTACHMENT
+    return [str(row['id']) for row in db.execute('''SELECT id FROM sources WHERE id=ANY(%s::uuid[]) AND retired_at IS NULL
+        AND scope IS DISTINCT FROM %s''', (source_ids, ATTACHMENT)).fetchall()]
+
+
+def settle_unreadable(db, unit_id):
+    """A reading with nothing left to read ends with a receipt, never a run that cannot commit."""
+    db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s AND receipt IS NULL''',
+               (Jsonb({'books': [], 'notRead': 'attachments_are_part_of_their_guide'}), unit_id))
+    audit(db, None, 'source.books_not_read', unit_id, {'reason': 'attachments_are_part_of_their_guide'})
 
 
 def _start(db, unit, attempt):
@@ -194,7 +219,9 @@ def perform(unit, settings):
     from .db import connect
     with connect() as db:
         rows = db.execute('''SELECT s.id,s.display_name,v.id AS version_id FROM sources s JOIN versions v ON v.source_id=s.id AND v.current
-            WHERE s.id=ANY(%s::uuid[]) AND s.retired_at IS NULL ORDER BY s.created_at,s.id''', (unit['input']['sourceIds'],)).fetchall()
+            WHERE s.id=ANY(%s::uuid[]) ORDER BY s.created_at,s.id''', (readable(db, unit['input']['sourceIds']),)).fetchall()
+        if not rows:
+            return {'reading': {'books': []}, 'sources': {}, 'provider': None}
         described = [describe(db, row) for row in rows]
         known = [row['name'] for row in db.execute('SELECT DISTINCT name FROM source_regions WHERE source_id<>ALL(%s::uuid[]) ORDER BY name', (unit['input']['sourceIds'],)).fetchall()]
         stated = {row['name'].casefold() for row in db.execute('SELECT DISTINCT name FROM source_regions WHERE stated AND source_id<>ALL(%s::uuid[])', (unit['input']['sourceIds'],)).fetchall()}

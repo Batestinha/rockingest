@@ -1,6 +1,7 @@
 import datetime
 import inspect
 import unittest
+import unittest.mock
 
 from rockingest_engine import book_reading as books
 
@@ -67,6 +68,77 @@ class Reading(unittest.TestCase):
         source = inspect.getsource(books)
         for printed in ('Sintra', 'Cascais', 'Malveira', 'Portugal'):
             self.assertNotIn(printed, source)
+
+
+class Script:
+    """A database that answers book_reading.maintain's statements from a small table of units and sources."""
+    def __init__(self, units=(), existing=False, attachments=()):
+        self.units, self.existing, self.attachments, self.settled, self.rows = list(units), existing, set(attachments), [], None
+
+    def execute(self, sql, params=()):
+        if 'SELECT paused' in sql:
+            self.rows = [{'paused': False}]
+        elif 'workflow_id IS NULL AND retry_at IS NULL' in sql:
+            self.rows = self.units
+        elif 'FROM sources WHERE id=ANY' in sql:
+            self.rows = [{'id': i} for i in params[0] if i not in self.attachments]
+        elif sql.lstrip().startswith('UPDATE units SET receipt'):
+            self.settled.append(params[1])
+            self.rows = []
+        elif "error_code IS NULL LIMIT 1" in sql:
+            self.rows = []
+        elif 'FROM pages' in sql:
+            self.rows = [{'id': 'page-1'}]
+        elif 'input_key=%s' in sql:
+            self.rows = [{'?column?': 1}] if self.existing else []
+        else:
+            self.rows = []
+        return self
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+    def fetchall(self):
+        return self.rows
+
+
+class OneReadingNeverLoops(unittest.TestCase):
+    """bbbf6678, 2026-11-19: Cabo's attachment "topo" got a book reading of its own; once it waited, maintain
+    restarted it from attempt 0 every pass and recovery re-ran it every 1.6 min, its results thrown away."""
+
+    def maintain(self, db):
+        from unittest.mock import patch
+        with patch.object(books, 'PUBLISH_REGIONS', False), patch.object(books, 'batches', return_value=[[row(0)]]), \
+                patch.object(books, '_start') as start, patch.object(books, 'add_unit', return_value='new-unit') as add, \
+                patch.object(books, 'audit'):
+            books.maintain(db)
+        return start, add
+
+    def test_a_reading_already_waiting_or_failing_is_left_to_its_own_retry(self):
+        start, add = self.maintain(Script(existing=True))
+        start.assert_not_called()
+        add.assert_not_called()
+
+    def test_a_new_upload_is_read(self):
+        start, _ = self.maintain(Script())
+        start.assert_called_once_with(unittest.mock.ANY, 'new-unit', 0)
+
+    def test_a_reading_of_only_a_guide_s_attachments_ends_with_a_receipt_and_never_runs(self):
+        db = Script(units=[{'id': 'u1', 'attempt': 19, 'input': {'sourceIds': ['topo']}}], existing=True, attachments={'topo'})
+        start, _ = self.maintain(db)
+        self.assertEqual(db.settled, ['u1'])
+        start.assert_not_called()
+
+    def test_batches_leave_attachments_out(self):
+        seen = []
+
+        class Recording(Db):
+            def execute(self, sql, params=()):
+                seen.append((sql, params))
+                return self
+        books.batches(Recording([]))
+        self.assertIn('scope IS DISTINCT FROM', seen[0][0])
+        self.assertEqual(seen[0][1], ('attachment',))
 
 
 if __name__ == '__main__':
