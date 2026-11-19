@@ -217,3 +217,35 @@ class ApproachEvidenceTransportTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class SectorParkingTests(unittest.TestCase):
+    """A sector with a placed parking does not also deliver parkings that have no position."""
+    def parking(self, sector, point=None):
+        return {'id': str(uuid4()), 'fields': {'kind': 'PARKING', 'sources': [{'sourceId': 's'}], 'sectorIds': [sector],
+                'spatial': {'point': {'type': 'Point', 'coordinates': point} if point else None}}}
+
+    def test_unplaced_text_parkings_beside_the_map_parking_are_left_out(self):
+        # Praia da Ursa, 2026-11-19: "Parking" and "parque de estacionamento" had no point; the guide map has
+        # "Parking Farol Cabo Roca".
+        placed, text1, text2 = self.parking('ursa', [-9.4967643, 38.781799]), self.parking('ursa'), self.parking('ursa')
+        approach = {'id': 'a', 'fields': {'kind': 'APPROACH', 'parkingId': text1['id'], 'sectorIds': ['ursa'], 'spatial': {}}}
+        other = self.parking('adraga')
+        candidate = {'records': [placed, text1, text2, approach, other], 'errors': []}
+        self.assertEqual(routing.suppress_unplaced_parkings(candidate), {text1['id'], text2['id']})
+        self.assertEqual([r['id'] for r in candidate['records']], [placed['id'], 'a', other['id']])
+        self.assertIsNone(approach['fields']['parkingId'])
+        # A sector whose only parking is unplaced keeps it: the access gate holds it, and recovery can still place it.
+        self.assertIn(other['id'], [r['id'] for r in candidate['records']])
+
+    def test_nothing_changes_without_a_placed_parking(self):
+        candidate = {'records': [self.parking('s'), self.parking('s')], 'errors': []}
+        self.assertEqual(routing.suppress_unplaced_parkings(candidate), set())
+        self.assertEqual(len(candidate['records']), 2)
+
+    def test_a_sector_with_a_placed_parking_needs_no_road_estimate(self):
+        placed, text = self.parking('ursa', [-9.49, 38.78]), self.parking('ursa')
+        sector = {'id': 'ursa', 'fields': {'kind': 'SECTOR', 'spatial': {'point': {'type': 'Point', 'coordinates': [-9.5, 38.78]}}}}
+        candidate = {'records': [placed, text, sector], 'errors': []}
+        with patch.object(routing, '_proof_unit', side_effect=AssertionError('no estimate expected')):
+            self.assertFalse(routing.estimate_parkings(None, {'source_id': 's'}, candidate))
