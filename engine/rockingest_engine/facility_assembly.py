@@ -1121,12 +1121,15 @@ def work_view(db, limit=200):
 
 def resume_deliveries(db):
     """Every pending or waiting facility delivery keeps a scheduled attempt."""
+    rows = db.execute('''SELECT id,attempt FROM facility_outbox WHERE state IN ('pending','waiting')
+        AND created_at<now()-%s*interval '1 minute' ORDER BY created_at LIMIT 64''', (RESUME_AFTER_MINUTES,)).fetchall()
+    if not rows:
+        return  # The usual case: nothing to look up in the workflow table.
     active = {w['workflow_uuid'].split(':')[1] for w in db.execute('''SELECT workflow_uuid FROM dbos.workflow_status
         WHERE name='deliver_facility' AND status IN ('ENQUEUED','PENDING','DELAYED')''').fetchall()}
     window = int(time.time()) // (RESUME_AFTER_MINUTES * 60)
     from .climb_execution import DELIVERY
-    for row in db.execute('''SELECT id,attempt FROM facility_outbox WHERE state IN ('pending','waiting')
-            AND created_at<now()-%s*interval '1 minute' ORDER BY created_at LIMIT 64''', (RESUME_AFTER_MINUTES,)).fetchall():
+    for row in rows:
         if str(row['id']) in active:
             continue
         enqueue(db, 'deliver_facility', f"deliver-facility:{row['id']}:{row['attempt']}:resumed:{window}",
