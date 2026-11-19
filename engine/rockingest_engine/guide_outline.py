@@ -406,6 +406,8 @@ def perform(unit):
     with connect() as db:
         settings = db.execute('SELECT * FROM settings WHERE id=1').fetchone()
     data = unit['input']
+    if data.get('mode') == FOLLOWUP:
+        return perform_followup(unit, settings)
     with connect() as db:
         numbers = [m['pageNumber'] for m in data['outlineInput']['mapInventory']['results']][:MAP_IMAGES]
         images = [r['image_blob'] for r in db.execute('''SELECT image_blob FROM pages WHERE version_id=%s
@@ -484,6 +486,11 @@ def commit(db, unit, result):
     version = db.execute('SELECT * FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s',
                (Jsonb(result), unit['id']))
+    if data.get('mode') == FOLLOWUP:
+        commit_followup(db, unit, version, result)
+        requirement(db, version)
+        request(db, unit['version_id'], unit_id=unit['id'])
+        return
     if unit['kind'] == READ:
         proposal = merge(data['previous'], result) if data.get('previous') else \
             {k: result[k] for k in ('nodes', 'legacy', 'summary')}
@@ -840,11 +847,415 @@ def change(db, source_id, version_id, request_id, *, apply=False):
     return {**proposal, 'applied': True}
 
 
+
+# --- Readings made after the outline was adopted (follow-up rounds) ------------------------------------------------
+# The outline assigns every earlier reading once, when it is adopted. Interpretation keeps reading afterwards: on Cabo
+# da Roca (adopted 2026-11-15 with 239 readings) 74 more container and rock readings appeared, none of them assigned,
+# so their climbs fell into generated containers that no verified access could ever reach (a route-table spelling of
+# an outline cliff; routes under an unread "Unnamed cliff"), and waited for good. A follow-up round assigns exactly
+# those readings, adding a node only for a place the guide names that the outline lacks, and is verified
+# independently like the outline itself. It is planned again whenever that set changes.
+FOLLOWUP = 'legacy-followup'
+FOLLOWUP_ENABLED = 'guide_outline.followup_apply_enabled'
+MAX_FOLLOWUP_READINGS = 400
+
+FOLLOWUP_RULES = '''FOLLOW-UP ROUND. This guide's place outline ("outline") was already read and independently verified: it is
+settled, and you never change, remove or re-assign what it holds. Since then, the readings in guide.legacyPlaces were made;
+none is assigned yet. Return ONLY a patch:
+- changedLegacy: assign EACH reading in guide.legacyPlaces exactly once, by the reader rules below, to an outline node id or a
+  node you add. A reading that is another spelling, language or level of an outline place is SAME_PLACE with that node
+  (for example a route-table spelling of the place's name).
+- changedNodes: ONLY nodes you add, for a place the guide names and uses as a container of climbing or as one physical rock
+  that the outline lacks. Never repeat or change an outline node; new ids must not be outline ids. Cite pages of
+  guide.textPages; for an added REGION, AREA or SECTOR, guideMaps is UNRESOLVED unless a supplied page shows its map.
+- removedNodeIds: always empty.
+'''
+FOLLOWUP_CORRECT = '''Your previous follow-up patch (previousPatch) received findings (findingsToCorrect). Return the COMPLETE corrected
+follow-up patch, not a patch of it.
+'''
+FOLLOWUP_VERIFY = '''FOLLOW-UP ROUND. The outline ("outline") is settled by an earlier independent review: do not report it. Verify ONLY
+the follow-up patch: (1) each assignment in patch.changedLegacy of a reading in guide.legacyPlaces, by the reader rules;
+(2) each node in patch.changedNodes: the guide names it, uses it as a container of climbing or one physical rock, the outline
+lacks it, and its kind, parent and cited evidence are right. Report each problem with target "legacy:<subjectId>" or
+"node:<id>" only.
+'''
+
+
+def unassigned(db, version, row):
+    """The container and rock readings with live facts that the adopted outline neither assigns nor holds."""
+    assigned = sorted({a['subjectId'] for a in row['outline']['legacy']} | set(row['structure']['nodes']))
+    return db.execute('''SELECT DISTINCT e.key,e.kind,e.name,b.source_subject_id FROM entities e
+        JOIN source_entity_bindings b ON b.entity_key=e.key
+        WHERE e.version_id=%s AND e.kind=ANY(%s) AND NOT (b.source_subject_id::text=ANY(%s))
+        AND NOT EXISTS(SELECT 1 FROM guide_outline_nodes n WHERE n.entity_key=e.key)
+        AND EXISTS(SELECT 1 FROM facts f WHERE f.version_id=e.version_id AND f.subject_key=e.key
+                   AND NOT f.superseded AND NOT f.removed)
+        ORDER BY e.kind,e.name,b.source_subject_id LIMIT %s''',
+        (version['id'], list(LEGACY_KINDS), assigned, MAX_FOLLOWUP_READINGS)).fetchall()
+
+
+def followup_input(db, version, row, readings):
+    """The outline, the unassigned readings in adoption's legacyPlaces shape, and the pages they were read on."""
+    pages = db.execute('SELECT id,number,url,title,text FROM pages WHERE version_id=%s ORDER BY number,id',
+                       (version['id'],)).fetchall()
+    numbers = {str(p['id']): p['number'] for p in pages}
+    places, wanted = [], set()
+    for reading in readings:
+        facts = db.execute('''SELECT f.page_id,f.field,f.value FROM facts f WHERE f.version_id=%s AND f.subject_key=%s
+            AND NOT f.superseded AND NOT f.removed LIMIT 400''', (version['id'], reading['key'])).fetchall()
+        seen = sorted({numbers[str(f['page_id'])] for f in facts if str(f['page_id']) in numbers})
+        wanted.update(seen[:20])
+        parents = sorted({f['value'].get('targetSourceSubjectId') for f in facts if f['field'] == 'subject_relation'
+                          and isinstance(f['value'], dict) and f['value'].get('relation') == 'parent'} - {None})
+        places.append({'subjectId': str(reading['source_subject_id']), 'kind': reading['kind'], 'name': reading['name'],
+                       'pages': _ranges(seen)[:400], 'parentSubjectIds': parents[:12], 'facts': len(facts)})
+    texts = []
+    for page in pages:
+        if page['number'] in wanted and (page['text'] or '').strip():
+            text = page['text']
+            body = text if len(text) <= TEXT_PAGE_FULL else text[:TEXT_PAGE_HEAD]
+            texts.append({'pageNumber': page['number'], 'url': page['url'], 'title': page['title'],
+                          'textLength': len(text), 'truncated': len(body) < len(text), 'text': body})
+    outline = [{'id': n['id'], 'kind': n['kind'], 'name': n['name'], 'aliases': n.get('aliases') or [],
+                'parentId': n['parentId']} for n in row['outline']['nodes']]
+    data = {'policy': POLICY, 'mode': FOLLOWUP, 'sourceDocumentId': str(version['id']), 'pageCount': len(pages),
+            'pageNumbers': _ranges([p['number'] for p in pages]), 'textPages': texts, 'imageDocuments': [],
+            'legacyPlaces': places, 'outline': outline,
+            'mapInventory': {'inspectedCandidatePages': 0, 'results': [],
+                             'note': 'Not supplied in a follow-up round; the outline already assessed its maps.'}}
+    size = len(json.dumps(data, ensure_ascii=False))
+    while size > INPUT_CHARACTERS and any(len(t['text']) > 800 for t in texts):
+        for t in texts:
+            if len(t['text']) > 800:
+                t['text'] = t['text'][:max(800, len(t['text']) // 2)]; t['truncated'] = True
+        size = len(json.dumps(data, ensure_ascii=False))
+    if size > INPUT_CHARACTERS:
+        raise ValueError('guide_outline_followup_input_bound')
+    return data
+
+
+def followup(db, version):
+    """Plan one follow-up round for the readings the adopted outline does not assign; one round at a time.
+
+    Planned again only when that set changes; a round whose corrections ran out stays visible (audit) and waits
+    for a changed set. Returns the planned unit id or None."""
+    if not enabled(db, version['id']):
+        return None
+    row = adopted(db, version['id'])
+    if not row:
+        return None
+    if db.execute('''SELECT 1 FROM units WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
+            AND input->>'mode'=%s LIMIT 1''', (version['id'], list(KINDS), FOLLOWUP)).fetchone():
+        return None
+    readings = unassigned(db, version, row)
+    if not readings:
+        return None
+    key = 'followup:' + wire_digest({'policy': POLICY, 'mode': FOLLOWUP, 'outline': row['outline_sha256'],
+                                     'readings': sorted(str(r['source_subject_id']) for r in readings)})
+    if db.execute('SELECT 1 FROM units WHERE version_id=%s AND kind=%s AND input_key LIKE %s LIMIT 1',
+                  (version['id'], READ, key + ':%')).fetchone():
+        return None
+    while True:
+        # Too many readings for one bounded reply: the first half now, the rest in the next round.
+        try:
+            data = followup_input(db, version, row, readings)
+            break
+        except ValueError as error:
+            if str(error) != 'guide_outline_followup_input_bound' or len(readings) < 2:
+                raise
+            readings = readings[:len(readings) // 2]
+    unit = add_unit(db, version['id'], READ, key + ':0', {'policy': POLICY, 'mode': FOLLOWUP, 'round': 0,
+                    'outlineInput': data, 'inputSha256': key, 'base': row['outline_sha256']})
+    audit(db, None, 'guide_outline.followup_planned', version['id'], {'readings': len(readings), 'key': key, 'policy': POLICY})
+    requirement(db, version)  # Its units are the outline requirement's work: admitted like the outline's own.
+    return unit
+
+
+_followup_checked = {}
+FOLLOWUP_EVERY_SECONDS = 600
+
+
+def maintain_followup(db, version):
+    """followup() from the maintenance pass, at most every FOLLOWUP_EVERY_SECONDS per version (its check reads
+    every container reading of the source: ~80 ms on Cabo)."""
+    import time
+    key, now = str(version['id']), time.monotonic()
+    if now - _followup_checked.get(key, -FOLLOWUP_EVERY_SECONDS) < FOLLOWUP_EVERY_SECONDS:
+        return None
+    _followup_checked[key] = now
+    return followup(db, version)
+
+
+def perform_followup(unit, settings):
+    from .provider import invoke
+    data = unit['input']
+    guide = {k: v for k, v in data['outlineInput'].items() if k != 'outline'}
+    if unit['kind'] == READ:
+        body = {'guide': guide, 'outline': data['outlineInput']['outline'],
+                **({'previousPatch': data['previous'], 'findingsToCorrect': data['findings']} if data.get('previous') else {})}
+        prompt = FOLLOWUP_RULES + (FOLLOWUP_CORRECT if data.get('previous') else '') + RULES + '\n' + \
+            json.dumps(body, ensure_ascii=False)
+        expected = patch_schema()
+    else:
+        body = {'guide': guide, 'outline': data['outlineInput']['outline'], 'patch': data['patch'],
+                'deterministicChecks': data.get('structuralErrors', [])}
+        prompt = FOLLOWUP_VERIFY + VERIFY_RULES + RULES + '\n' + json.dumps(body, ensure_ascii=False)
+        expected = verdict_schema()
+    result = invoke('topo_verification', prompt, expected, str(unit['id']), unit['attempt'], settings, quality_first=True)
+    jsonschema.validate(result['output'], expected)
+    return {**result['output'], 'provider': result['provider']}
+
+
+def followup_errors(data, outline, patch):
+    """Deterministic rules a follow-up patch must pass: additive only, every new reading assigned exactly once."""
+    errors = []
+    existing = {n['id']: n for n in outline['nodes']}
+    if patch['removedNodeIds']:
+        errors.append('patch: a follow-up round never removes a node')
+    added = {}
+    for node in patch['changedNodes']:
+        if node['id'] in existing or node['id'] in added:
+            errors.append(f"node:{node['id']}: a follow-up only adds nodes, with new ids")
+        added[node['id']] = node
+    merged = {**existing, **added}
+    known = set(_expand(data['pageNumbers']))
+    for node in added.values():
+        cited = [e['pageNumber'] for e in node['evidence']] + node['guideMaps']['pageNumbers'] + \
+            ([node['whereabouts']['pageNumber']] if node['whereabouts'] else [])
+        if any(n not in known for n in cited):
+            errors.append(f"node:{node['id']}: cites a page that is not in this source")
+        expected = PARENT_KIND[node['kind']]
+        parent = merged.get(node['parentId']) if node['parentId'] else None
+        if expected is None:
+            errors.append(f"node:{node['id']}: a follow-up adds no region")
+        elif not parent or parent['kind'] != expected:
+            errors.append(f"node:{node['id']}: a {node['kind']} must be inside a {expected}")
+        if node['kind'] in ('AREA', 'SECTOR') and not (node['name'] or '').strip():
+            errors.append(f"node:{node['id']}: a container needs its printed name")
+        if node['guideMaps']['status'] == 'PRESENT' and not node['guideMaps']['pageNumbers']:
+            errors.append(f"node:{node['id']}: PRESENT maps need their pages")
+        if node['guideMaps']['status'] != 'PRESENT' and node['guideMaps']['pageNumbers']:
+            errors.append(f"node:{node['id']}: only PRESENT maps list pages")
+        seen, current = set(), node
+        while current and current['parentId'] in added:
+            if current['id'] in seen:
+                errors.append(f"node:{node['id']}: parent cycle")
+                break
+            seen.add(current['id'])
+            current = added.get(current['parentId'])
+    for node in added.values():
+        if node['kind'] == 'AREA' and not any(c['parentId'] == node['id'] for c in merged.values()):
+            errors.append(f"node:{node['id']}: an empty area holds no place")
+    expected_legacy = {p['subjectId'] for p in data['legacyPlaces']}
+    assigned = [a['subjectId'] for a in patch['changedLegacy']]
+    if set(assigned) != expected_legacy or len(assigned) != len(set(assigned)):
+        missing = sorted(expected_legacy - set(assigned))[:20]
+        errors.append('patch: every new reading must be assigned exactly once, and only those'
+                      + (f'; missing {missing}' if missing else ''))
+    kinds = {p['subjectId']: p['kind'] for p in data['legacyPlaces']}
+    for assignment in patch['changedLegacy']:
+        placed = assignment['disposition'] in ('SAME_PLACE', 'INSIDE')
+        if placed != bool(assignment['nodeId']) or assignment['nodeId'] and assignment['nodeId'] not in merged:
+            errors.append(f"legacy:{assignment['subjectId']}: SAME_PLACE and INSIDE need an existing node; other dispositions none")
+        elif assignment['disposition'] == 'INSIDE' and (kinds.get(assignment['subjectId']) not in ROCK_KINDS
+                                                         or merged[assignment['nodeId']]['kind'] != 'SECTOR'):
+            errors.append(f"legacy:{assignment['subjectId']}: INSIDE is only for an earlier rock reading inside a SECTOR")
+    return errors
+
+
+def _followup_patch(result):
+    return {k: result[k] for k in ('changedNodes', 'removedNodeIds', 'changedLegacy', 'summary')}
+
+
+def commit_followup(db, unit, version, result):
+    data = unit['input']
+    row = adopted(db, version['id'])
+    if not row or row['outline_sha256'] != data['base']:
+        audit(db, None, 'guide_outline.followup_superseded', unit['id'], {'round': data['round'], 'policy': POLICY})
+        return
+
+    def again(patch, findings):
+        if data['round'] + 1 < MAX_ROUNDS:
+            add_unit(db, unit['version_id'], READ, data['inputSha256'] + ':' + str(data['round'] + 1),
+                     {**{k: data[k] for k in ('policy', 'mode', 'outlineInput', 'inputSha256', 'base')},
+                      'round': data['round'] + 1, 'previous': patch, 'findings': findings})
+        else:
+            # Visible, never silent; planned again when the set of unassigned readings changes.
+            audit(db, None, 'guide_outline.followup_blocked', version['id'], {'key': data['inputSha256'],
+                  'findings': findings[:50], 'policy': POLICY})
+    if unit['kind'] == READ:
+        patch = _followup_patch(result)
+        errors = followup_errors(data['outlineInput'], row['outline'], patch)
+        audit(db, None, 'guide_outline.followup_proposed', unit['id'], {'round': data['round'],
+              'readings': len(patch['changedLegacy']), 'nodes': len(patch['changedNodes']), 'structuralErrors': errors[:50]})
+        if not errors:
+            add_unit(db, unit['version_id'], VERIFY, str(unit['id']),
+                     {**{k: data[k] for k in ('policy', 'mode', 'round', 'outlineInput', 'inputSha256', 'base')},
+                      'readUnitId': str(unit['id']), 'patch': patch, 'structuralErrors': []})
+        else:
+            again(patch, [{'target': 'outline', 'problem': e, 'correction': 'Satisfy this rule.'} for e in errors])
+        return
+    patch = data['patch']
+    findings = result['findings']
+    if not result['verified'] and not findings:
+        findings = [{'target': 'outline', 'problem': 'The review rejected the patch without stating a finding.',
+                     'correction': 'Review every statement of the patch again and state each problem.', 'resolution': 'CORRECT'}]
+    targets = {'nodes': [n['id'] for n in patch['changedNodes']], 'legacy': [a['subjectId'] for a in patch['changedLegacy']]}
+    # The outline itself is settled: a finding about any other target is advisory, never a reason to redo the patch.
+    advisory = [f for f in findings if f['target'] != 'outline' and not in_scope(f, targets)]
+    findings = [f for f in findings if f not in advisory]
+    unresolved = unresolve({'nodes': [], 'legacy': patch['changedLegacy']}, findings) if findings else None
+    final = {**patch, 'changedLegacy': unresolved['legacy']} if unresolved else patch
+    if unresolved and followup_errors(data['outlineInput'], row['outline'], final):
+        unresolved, final = None, patch
+    verified = not findings or unresolved is not None
+    audit(db, None, 'guide_outline.followup_verified' if verified else 'guide_outline.followup_rejected', unit['id'],
+          {'round': data['round'], 'findings': findings[:100], 'advisory': advisory[:100], 'appliedUnresolved': bool(unresolved),
+           'key': data['inputSha256'], 'base': data['base'], 'readUnitId': data['readUnitId'], 'policy': POLICY})
+    if not verified:
+        again(patch, findings)
+        return
+    db.execute('UPDATE units SET receipt=receipt||%s WHERE id=%s', (Jsonb({'adoptablePatch': final}), unit['id']))
+    if followup_apply_enabled(db, version['source_id']):
+        apply_followup(db, version, final, data['readUnitId'], unit['id'])
+
+
+def followup_apply_enabled(db, source_id):
+    return bool(db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1',
+                           (str(source_id), FOLLOWUP_ENABLED)).fetchone())
+
+
+def pending_followup(db, version):
+    """The latest verified follow-up patch for the current outline that is not applied yet, as (verify unit, patch)."""
+    row = adopted(db, version['id'])
+    if not row:
+        return None
+    unit = db.execute('''SELECT u.id,u.input,u.receipt FROM units u WHERE u.version_id=%s AND u.kind=%s
+        AND u.receipt ? 'adoptablePatch' AND u.input->>'mode'=%s AND u.input->>'base'=%s
+        AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=%s AND a.action='guide_outline.followup_adopted'
+            AND a.details->>'verifyUnitId'=u.id::text)
+        ORDER BY u.completed_at DESC LIMIT 1''', (version['id'], VERIFY, FOLLOWUP, row['outline_sha256'], version['id'])).fetchone()
+    return (unit, unit['receipt']['adoptablePatch']) if unit else None
+
+
+def apply_followup(db, version, patch, read_unit_id, verify_unit_id):
+    """Add the verified follow-up to the adopted outline: new nodes as outline places, each new reading's assignment
+    in the structure, and the climbs whose assembly cites one of those readings woken to assemble again. Additive:
+    nothing the outline already held changes."""
+    from .place_positions import deliver
+    row = db.execute('SELECT * FROM guide_outlines WHERE version_id=%s FOR UPDATE', (version['id'],)).fetchone()
+    structure, outline = row['structure'], row['outline']
+    assigned = {a['subjectId'] for a in outline['legacy']}
+    patch = {**patch, 'changedLegacy': [a for a in patch['changedLegacy'] if a['subjectId'] not in assigned]}
+    nodes = {n['id']: n for n in [*outline['nodes'], *patch['changedNodes']]}
+    known = {r['node_id']: {'key': r['entity_key'], 'subject': str(r['subject_id'])} for r in db.execute(
+        'SELECT node_id,entity_key,subject_id FROM guide_outline_nodes WHERE version_id=%s', (version['id'],)).fetchall()}
+    pages = {p['number']: p for p in db.execute('SELECT id,number,url FROM pages WHERE version_id=%s', (version['id'],)).fetchall()}
+    visibility = db.execute('SELECT fact_visibility FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['fact_visibility']
+
+    def path(node):
+        parts, current = [], node
+        while current:
+            parts.append(current['kind'].lower() + ':' + (_plain(current['name']) or current['id']))
+            current = nodes.get(current['parentId']) if current['parentId'] else None
+        return list(reversed(parts))
+    created = []
+    for node in sorted(patch['changedNodes'], key=lambda n: len(path(n))):
+        key = stable_id(version['id'], POLICY, *path(node))
+        evidence = node['evidence'][0]
+        citation = _citation(version['id'], pages[evidence['pageNumber']], evidence['quote'], 'outline:' + node['id'])
+        parent = known.get(node['parentId']) if node['parentId'] else None
+        db.execute('''INSERT INTO entities(key,version_id,kind,name,source_label,parent_key,identity_path,citation)
+            VALUES(%s,%s,%s,%s,'',%s,%s,%s) ON CONFLICT DO NOTHING''',
+            (key, version['id'], node['kind'].lower(), node['name'] or '', parent['key'] if parent else None,
+             Jsonb(path(node)), Jsonb(citation)))
+        entity = db.execute('SELECT * FROM entities WHERE key=%s', (key,)).fetchone()
+        subject = fact_revisions.bind_subject(db, str(version['source_id']), entity)
+        db.execute('''INSERT INTO guide_outline_nodes(entity_key,version_id,node_id,subject_id) VALUES(%s,%s,%s,%s)
+            ON CONFLICT DO NOTHING''', (key, version['id'], node['id'], subject))
+        known[node['id']] = {'key': key, 'subject': str(subject)}
+        if node['name']:
+            created.append(_fact(db, version, entity, 'name', node['name'], citation, verify_unit_id, visibility, 'name'))
+        if parent:
+            relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1,
+                        'targetSourceSubjectId': parent['subject']}
+            created.append(_fact(db, version, entity, 'subject_relation', relation, citation, verify_unit_id, visibility, 'parent'))
+        if node['whereabouts']:
+            where = node['whereabouts']
+            created.append(_fact(db, version, entity, 'location_description', where['quote'],
+                                 _citation(version['id'], pages[where['pageNumber']], where['quote'],
+                                           'outline:' + node['id'] + ':whereabouts'), verify_unit_id, visibility, 'whereabouts'))
+        structure['nodes'][str(subject)] = {'nodeId': node['id'], 'kind': node['kind'], 'name': node['name'],
+            'parentSubjectId': parent['subject'] if parent else None, 'guideMaps': node['guideMaps']}
+    for assignment in patch['changedLegacy']:
+        if assignment['disposition'] == 'INSIDE':
+            structure['legacyRocks'][assignment['subjectId']] = known[assignment['nodeId']]['subject']
+        else:
+            structure['legacy'][assignment['subjectId']] = known[assignment['nodeId']]['subject'] \
+                if assignment['disposition'] == 'SAME_PLACE' else None
+        if assignment['disposition'] == 'UNRESOLVED':
+            structure['unresolved'] = sorted({*structure.get('unresolved', []), assignment['subjectId']})
+    structure['followups'] = [*structure.get('followups', []), {'verificationId': str(verify_unit_id),
+                              'readings': len(patch['changedLegacy']), 'nodes': len(patch['changedNodes'])}]
+    outline = {**outline, 'nodes': [*outline['nodes'], *patch['changedNodes']],
+               'legacy': [*outline['legacy'], *patch['changedLegacy']]}
+    db.execute('UPDATE guide_outlines SET outline=%s,structure=%s WHERE version_id=%s',
+               (Jsonb(outline), Jsonb(structure), version['id']))
+    facts = [f for f in created if f and not db.execute(
+        'SELECT 1 FROM decisions d WHERE d.fact_id=%s AND d.fact_sha256=%s', (f['id'], f['fact_sha256'])).fetchone()]
+    for start in range(0, len(facts), 400):
+        deliver(db, version, facts[start:start + 400], REASON)
+    # Only the climbs whose assembly cites one of these readings assemble again, under their verified place.
+    readings = sorted({a['subjectId'] for a in patch['changedLegacy']})
+    woken = db.execute('''UPDATE climb_work w SET generation=generation+1,updated_at=now() FROM climb_assemblies a
+        WHERE w.version_id=%s AND a.id=w.assembly_id AND w.state NOT IN ('imported','withdrawn','superseded')
+        AND EXISTS(SELECT 1 FROM jsonb_array_elements(a.candidate->'records') r
+                   CROSS JOIN LATERAL jsonb_array_elements(coalesce(r#>'{fields,sources}','[]')) s
+                   WHERE s->>'subjectId'=ANY(%s)) RETURNING w.id''', (version['id'], readings)).fetchall() if readings else []
+    audit(db, None, 'guide_outline.followup_adopted', version['id'], {'verifyUnitId': str(verify_unit_id),
+          'readUnitId': str(read_unit_id), 'readings': len(readings), 'nodes': len(patch['changedNodes']),
+          'facts': len(created), 'wokenClimbs': len(woken), 'policy': POLICY})
+    return {'readings': len(readings), 'nodes': len(patch['changedNodes']), 'wokenClimbs': len(woken)}
+
+
+def followup_change(db, source_id, request_id, *, apply=False):
+    """Preview the follow-up state of one source; with apply, switch follow-ups on and apply the pending verified one.
+
+    Read-only unless applied. Once on, later verified follow-ups apply as they are verified."""
+    version = db.execute('SELECT v.* FROM versions v WHERE v.source_id=%s AND v.current', (source_id,)).fetchone()
+    row = adopted(db, version['id']) if version else None
+    if not row:
+        raise ValueError('guide_outline_followup_requires_adopted_outline')
+    readings = unassigned(db, version, row)
+    pending = pending_followup(db, version)
+    names = {n['id']: f"{n['kind']} {n['name']}" for n in row['outline']['nodes']}
+    preview = {'requestId': request_id, 'sourceId': str(source_id), 'versionId': str(version['id']),
+               'enabled': followup_apply_enabled(db, source_id),
+               'unassigned': [{'subjectId': str(r['source_subject_id']), 'kind': r['kind'], 'name': r['name']} for r in readings]}
+    if pending:
+        unit, patch = pending
+        added = {n['id']: f"{n['kind']} {n['name']} (added, in {n['parentId']})" for n in patch['changedNodes']}
+        places = {**names, **added}
+        preview['verified'] = {'verifyUnitId': str(unit['id']), 'addedNodes': list(added.values()),
+            'assignments': [{'subjectId': a['subjectId'], 'disposition': a['disposition'], 'place': places.get(a['nodeId']),
+                             'reason': a['reason']} for a in patch['changedLegacy']]}
+    if not apply:
+        return {**preview, 'applied': False}
+    if not preview['enabled']:
+        audit(db, None, FOLLOWUP_ENABLED, source_id, {'requestId': request_id, 'policy': POLICY})
+    applied = apply_followup(db, version, pending[1], pending[0]['input']['readUnitId'], pending[0]['id']) if pending else None
+    return {**preview, 'applied': True, 'result': applied}
+
 if __name__ == '__main__':
     import argparse
     parser = argparse.ArgumentParser(description='Opt a source into the verified guide outline (read-only unless --apply).')
     parser.add_argument('--source', required=True); parser.add_argument('--version', required=True)
     parser.add_argument('--request', required=True); parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--followup', action='store_true',
+                        help='preview the follow-up of readings made after adoption; with --apply, switch follow-ups on')
     args = parser.parse_args()
     with connect() as db:
-        print(json.dumps(change(db, args.source, args.version, args.request, apply=args.apply), default=str))
+        if args.followup:
+            print(json.dumps(followup_change(db, args.source, args.request, apply=args.apply), default=str))
+        else:
+            print(json.dumps(change(db, args.source, args.version, args.request, apply=args.apply), default=str))
