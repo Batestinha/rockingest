@@ -30,34 +30,42 @@ def blocked(db, unit):
         return False
     # An already running unit, a future retry or an obsolete source cannot hold
     # an idle slot. No row locks are acquired across sources, and no
-    # interpretation inputs are rewritten.
-    # An older source that already has a call queued or running has its turn; it
-    # does not also hold every newer source's slot. Cabo da Roca, the oldest
-    # source, always has thousands of unfinished units, most never admissible, so
-    # strict order froze every other guide's photo, map and omission work from
-    # 2026-11-17 until 11-19 (map placements stuck at inference_source_order).
-    # Only for work that can show for it: a migrated source's climbs, or map
-    # placement and categorisation, which feed live pages. A legacy guide's climb
-    # work cannot deliver until the guide is migrated (one at a time, user
-    # 2026-11-18), so it keeps strict order behind older sources.
+    # interpretation inputs are rewritten. Three regimes (2026-11-19):
+    # - A migrated guide's climb work runs while fewer than CAPACITY guides
+    #   ranked before it have work the scheduler would admit or a call in
+    #   flight: Cabo first, then one guide at a time, smallest first, instead
+    #   of every guide sharing and none finishing. Only admissible work counts:
+    #   Cabo da Roca always holds thousands of never-admissible units, and
+    #   counting them froze every other guide from 11-17 to 11-19.
+    # - Map placement and categorisation feed live pages: an earlier source
+    #   that already has a call in flight lets them take the other slot.
+    # - A legacy guide's climb work cannot deliver until the guide is migrated,
+    #   so it keeps strict order behind every earlier source.
+    from .climb_work import preparation_sql
+    from .provider_admission import CAPACITY
     kinds=[k for k in AI_KINDS if k not in PARSER_KINDS]
-    shared=unit['kind'] in SHARED_KINDS or bool(db.execute("""SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
+    migrated=bool(db.execute("""SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
         WHERE v.id=%s AND s.climb_workflow<>'legacy'""",(unit['version_id'],)).fetchone())
-    return db.execute("""SELECT EXISTS(
-        SELECT 1 FROM units u JOIN versions v ON v.id=u.version_id
-        JOIN sources s ON s.id=v.source_id LEFT JOIN sources parent ON parent.id=s.parent_id
-        LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+    earlier="""FROM versions v JOIN sources s ON s.id=v.source_id LEFT JOIN sources parent ON parent.id=s.parent_id
         JOIN versions own_version ON own_version.id=%s JOIN sources own ON own.id=own_version.source_id
         LEFT JOIN sources family ON family.id=own.parent_id
-        WHERE v.current AND s.retired_at IS NULL AND u.receipt IS NULL
+        WHERE v.current AND s.retired_at IS NULL AND v.id<>own_version.id
+        AND """+RANK.format(source='s',family='parent',version='v')+"""
+          < """+RANK.format(source='own',family='family',version='own_version')
+    waiting="""SELECT 1 FROM units u LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+        WHERE u.version_id=v.id AND u.receipt IS NULL
         AND u.kind=ANY(%s) AND (u.retry_at IS NULL OR u.retry_at<=now())
         AND (u.workflow_id IS NULL OR w.status='ENQUEUED')
         AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id AND a.state='running')
         AND NOT EXISTS(SELECT 1 FROM units r JOIN dbos.workflow_status rw ON rw.workflow_uuid=r.workflow_id
             WHERE r.id<>u.id AND r.receipt IS NULL AND rw.status IN ('ENQUEUED','PENDING')
-            AND r.input->>'rootId'=u.input->>'rootId')
-        AND """+RANK.format(source='s',family='parent',version='v')+"""
-          < """+RANK.format(source='own',family='family',version='own_version')+"""
-        AND NOT (%s AND EXISTS(SELECT 1 FROM units f JOIN dbos.workflow_status fw ON fw.workflow_uuid=f.workflow_id
-            WHERE f.version_id=v.id AND f.receipt IS NULL AND f.kind=ANY(%s) AND fw.status IN ('ENQUEUED','PENDING')))
-        ) AS blocked""",(unit['version_id'],kinds,shared,kinds)).fetchone()['blocked']
+            AND r.input->>'rootId'=u.input->>'rootId')"""
+    flight="""SELECT 1 FROM units f JOIN dbos.workflow_status fw ON fw.workflow_uuid=f.workflow_id
+        WHERE f.version_id=v.id AND f.receipt IS NULL AND f.kind=ANY(%s) AND fw.status IN ('ENQUEUED','PENDING')"""
+    if migrated and unit['kind'] not in SHARED_KINDS:
+        busy=db.execute("SELECT count(*) n "+earlier+" AND (EXISTS("+waiting+" AND (u.kind NOT LIKE 'climb\\_%%' OR "
+            +preparation_sql('u')+")) OR EXISTS("+flight+"))",(unit['version_id'],kinds,kinds)).fetchone()['n']
+        return busy>=CAPACITY
+    return db.execute("SELECT EXISTS(SELECT 1 "+earlier+" AND EXISTS("+waiting+")"
+        +(" AND NOT EXISTS("+flight+")" if unit['kind'] in SHARED_KINDS else "")+") AS blocked",
+        (unit['version_id'],kinds,*([kinds] if unit['kind'] in SHARED_KINDS else []))).fetchone()['blocked']

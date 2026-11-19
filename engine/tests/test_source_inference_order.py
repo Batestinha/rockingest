@@ -44,37 +44,35 @@ class SourceInferenceOrderTests(unittest.TestCase):
             original=db.execute('SELECT * FROM units WHERE id=%s',(first,)).fetchone()
             self.queue(db,original,'PENDING');self.assertFalse(blocked(db,later),'An active call lends the unused slot')
             db.execute("UPDATE dbos.workflow_status SET status='ENQUEUED' WHERE workflow_uuid=(SELECT workflow_id FROM units WHERE id=%s)",(first,))
-            self.assertTrue(blocked(db,later),'A legacy guide\'s climb work keeps strict source order')
-            older=self.unit(db,versions[0])
+            self.assertTrue(blocked(db,later),'Work queued by the old release still keeps source order')
             placement=self.unit(db,versions[1],'map_calibration')
             self.assertFalse(blocked(db,placement),'Live map placement shares the slot an older queued call leaves')
-            db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id IN (SELECT source_id FROM versions WHERE id=ANY(%s))",(versions,))
-            self.assertFalse(blocked(db,later),'A queued call holds its own source\'s turn, not a migrated source\'s')
-            db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE workflow_uuid=(SELECT workflow_id FROM units WHERE id=%s)",(first,))
-            self.assertTrue(blocked(db,later),'An older source with nothing in flight still goes first')
-            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE id IN (SELECT source_id FROM versions WHERE id=ANY(%s))",(versions,))
-            db.execute("UPDATE dbos.workflow_status SET status='ENQUEUED' WHERE workflow_uuid=(SELECT workflow_id FROM units WHERE id=%s)",(first,))
-            db.execute("UPDATE units SET receipt='{}' WHERE id=ANY(%s)",([older['id'],placement['id']],))
-            self.assertTrue(blocked(db,later),'Work queued by the old release still keeps source order')
+            db.execute("UPDATE units SET receipt='{}' WHERE id=%s",(placement['id'],))
             db.execute('UPDATE sources SET retired_at=now() WHERE id=(SELECT source_id FROM versions WHERE id=%s)',(versions[0],))
             self.assertFalse(blocked(db,later))
             db.rollback()
 
     def test_migrated_guides_go_first_in_migration_order_and_legacy_last(self):
-        _,first,_,_=self.fixture();_,second,_,_=self.fixture();_,third,_,_=self.fixture()
+        fixtures=[self.fixture()[1] for _ in range(4)]
         with connect() as db:
-            versions=self.isolated_roots(db,(first,second,third));self.queue_ages(db,versions,(3,2,1))
+            versions=self.isolated_roots(db,fixtures);self.queue_ages(db,versions,(4,3,2,1))
             db.execute('UPDATE settings SET interpretation_recipe=%s WHERE id=1',(knowledge.RECIPE,))
             source=lambda v:db.execute('SELECT source_id FROM versions WHERE id=%s',(v,)).fetchone()['source_id']
-            # The youngest source moved first, the middle one later; the oldest stays legacy.
-            for version,minutes in ((versions[2],30),(versions[1],10)):
+            # The oldest source stays legacy; the three younger ones moved youngest first.
+            for version,minutes in ((versions[3],30),(versions[2],20),(versions[1],10)):
                 db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=%s",(source(version),))
                 db.execute("""INSERT INTO audit(action,resource_id,details,created_at)
                     VALUES('rocksuite.climb_workflow_changed',%s,'{}',now()-%s*interval '1 minute')""",(source(version),minutes))
             units=[self.unit(db,version) for version in versions]
-            self.assertFalse(blocked(db,units[2]),'The first migrated guide goes first')
-            self.assertTrue(blocked(db,units[1]),'A later migration waits for the earlier one')
-            self.assertTrue(blocked(db,units[0]),'An older legacy guide waits behind every migrated one')
+            self.assertFalse(blocked(db,units[3]),'The first migrated guide goes first')
+            self.assertFalse(blocked(db,units[2]),'The next guide takes the capacity the first leaves')
+            self.assertTrue(blocked(db,units[1]),'A third guide waits while two earlier guides have work')
+            self.assertTrue(blocked(db,units[0]),'A legacy guide waits behind every migrated one')
+            # Planned work the scheduler would never admit does not hold a guide's turn.
+            db.execute("UPDATE units SET receipt='{}' WHERE version_id=%s AND kind<>'climb_topo_verify'",(versions[3],))
+            self.assertFalse(blocked(db,units[1]),'A guide with only unadmissible work lends its turn')
+            self.queue(db,units[3],'PENDING')
+            self.assertTrue(blocked(db,units[1]),'A call in flight still holds its guide\'s turn')
             db.rollback()
 
     def test_linked_source_inherits_its_older_family_position(self):
