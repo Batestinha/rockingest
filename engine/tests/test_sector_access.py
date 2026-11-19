@@ -115,5 +115,18 @@ class TheGuidesOwnMapAndItsWordsAgree(unittest.TestCase):
         self.assertEqual([h['kind'] for h in held], ['contradicts_map'], 'a different parking for the drawn trail is held, never picked')
 
 
+class ALookedUpLandmarkIsAlwaysVerified(unittest.TestCase):
+    def test_a_geocoded_parking_is_never_settled_by_words(self):
+        context = {**CONTEXT, 'parkings': {'P3': {'name': 'parque junto ao forte', 'point': [-9.3, 38.9], 'basis': 'geocoded_landmark',
+                                                  'where': 'looked up as Forte, Portugal near this sector'}}}
+        reading = {'approaches': [], 'tide': [],
+                   'parkings': [{'parking': 'P3', 'name': 'parque junto ao forte', 'quote': 'Estacionar no parque junto ao forte'}]}
+        self.assertEqual([c['kind'] for c in access.claims(context, reading)], ['parking_match'],
+                         'even with its name in the quote, a looked-up place must be verified')
+        self.assertEqual(access.wanted_facts(context, reading, confirmed=set()), [])
+        (fact,) = access.wanted_facts(context, reading, confirmed={'K0'})
+        self.assertEqual(fact[2]['parking']['point'], [-9.3, 38.9])
+
+
 if __name__ == '__main__':
     unittest.main()

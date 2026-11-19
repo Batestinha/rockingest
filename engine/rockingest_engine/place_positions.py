@@ -489,6 +489,9 @@ def perform(unit, settings):
     if unit['input'].get('stage') == 'sector_access_verify':
         from .sector_access import perform_verify
         return perform_verify(unit, settings)
+    if unit['input'].get('stage') == 'sector_access_geocode':
+        from .sector_access import perform_geocode
+        return perform_geocode(unit)
     if unit['input'].get('stage') == 'problem_homes':
         from .problem_homes import perform as read_homes
         return read_homes(unit, settings)
@@ -545,6 +548,9 @@ def commit(db, unit, result):
     if unit['input'].get('stage') == 'sector_access_verify':
         from .sector_access import commit_verify
         return commit_verify(db, unit, result)
+    if unit['input'].get('stage') == 'sector_access_geocode':
+        from .sector_access import commit_geocode
+        return commit_geocode(db, unit, result)
     if unit['input'].get('stage') == 'problem_homes':
         from .problem_homes import commit as commit_homes
         return commit_homes(db, unit, result)
@@ -1336,7 +1342,7 @@ def _human_digest(db, version_id):
 # the two inference slots for minutes (ingestion speed, train 2).
 # Reading a version's map links (source_map_links) parses its captured originals: no model either. Gated as AI
 # work, 32 of 34 such units waited undispatched behind the source order after train 1 (2026-11-19).
-NO_MODEL_STAGES = {'map_qr': 'capture', 'facility_geocode': 'capture', 'map_links': 'capture'}
+NO_MODEL_STAGES = {'map_qr': 'capture', 'facility_geocode': 'capture', 'map_links': 'capture', 'sector_access_geocode': 'capture'}
 
 
 def calls_a_model(unit):

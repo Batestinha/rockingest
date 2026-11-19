@@ -177,6 +177,9 @@ def sector_context(db, version, structure, place_key, place):
         AND f.field='approach_route' AND NOT f.superseded AND NOT f.removed ORDER BY 1,2''',
         (version['id'], place_key, map_access.RECIPE)).fetchall() if row['name']]
     trails = sorted({trail['name'] for trail in drawn})
+    for landmark in landmarks(db, version, place_key):
+        parkings.append({'name': landmark['name'], 'point': landmark['point'], 'basis': 'geocoded_landmark',
+                         'where': 'looked up as ' + (landmark.get('found') or landmark['name']) + ' near this sector'})
     members_blocked = db.execute('''SELECT count(*) n FROM climb_work w WHERE w.version_id=%s AND w.subject_id=ANY(%s::uuid[])
         AND w.state<>'superseded' AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) code
             WHERE code LIKE 'sector_access_incomplete%%')''', (version['id'], sorted(members))).fetchone()['n']
@@ -234,15 +237,18 @@ def _names(parking):
 
 
 def claims(context, reading):
-    """Links from the guide's words to a listed parking that words alone do not settle: each is verified."""
+    """Links from the guide's words to a listed parking that words alone do not settle: each is verified.
+    A parking found by looking a landmark up is never settled by words: it is always verified."""
     found = []
     for index, approach in enumerate(reading['approaches']):
         parking = context['parkings'].get(approach['parking'] or '')
-        if parking and not any(name and name in plain(approach['quote']) for name in _names(parking)):
+        if parking and (parking.get('basis') == 'geocoded_landmark'
+                        or not any(name and name in plain(approach['quote']) for name in _names(parking))):
             found.append({'id': f'A{index}', 'kind': 'approach_parking', 'quote': approach['quote'], 'parking': approach['parking']})
     for index, stated in enumerate(reading['parkings']):
         parking = context['parkings'].get(stated['parking'] or '')
-        if parking and not any(name and name in plain(stated['quote']) for name in _names(parking)):
+        if parking and (parking.get('basis') == 'geocoded_landmark'
+                        or not any(name and name in plain(stated['quote']) for name in _names(parking))):
             found.append({'id': f'K{index}', 'kind': 'parking_match', 'quote': stated['quote'], 'name': stated['name'],
                           'parking': stated['parking']})
     return found
@@ -261,6 +267,7 @@ def commit(db, unit, result):
     if owed:
         add_unit(db, unit['version_id'], 'map_calibration', unit['input_key'] + ':verify',
                  {'stage': VERIFY_STAGE, 'context': context, 'claims': owed})
+    plan_landmarks(db, unit, context, kept)
     audit(db, None, 'access.sector_read', unit['id'], {'sector': context['sector']['key'], 'refused': len(refused),
           'approaches': len(kept['approaches']), 'parkings': len(kept['parkings']), 'claims': len(owed), 'policy': UNIT_VERSION})
     return receipt
@@ -445,3 +452,77 @@ def apply(db, version, eligible_subjects=None):
         ORDER BY f.id LIMIT 200""", (version['id'], RECIPE)).fetchall()
     deliver(db, version, pending, REASON)
     return written
+
+
+GEOCODE_STAGE = 'sector_access_geocode'
+LANDMARK_METRES = 3000  # A worded parking is looked up only this close to where the guide itself places the sector.
+
+
+def anchor(db, version, context):
+    """A point the guide itself gives for this sector: a parking pin of its own map, else its position."""
+    for parking in context['parkings'].values():
+        if parking.get('basis') == 'map_pin' and parking.get('point'):
+            return parking['point']
+    row = db.execute('''SELECT f.value->'normalized'->'geometry'->'coordinates' AS point FROM facts f
+        WHERE f.version_id=%s AND f.subject_key=%s AND f.field='spatial_observation' AND NOT f.superseded AND NOT f.removed
+        AND f.value->'normalized'->'geometry'->>'type'='Point' ORDER BY f.id LIMIT 1''', (version['id'], context['sector']['key'])).fetchone()
+    return row['point'] if row else None
+
+
+def plan_landmarks(db, unit, context, reading):
+    """The parkings a sector's words name but no map or print places are looked up near it, once per reading.
+
+    Only when the guide places the sector itself (a pin or its position): never a free search."""
+    from .db import add_unit
+    from .place_positions import dispatch_calibration
+    worded = sorted({stated['name'] for stated in reading['parkings'] if not stated['parking'] and stated.get('name')})
+    if not worded:
+        return None
+    version = db.execute('SELECT * FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()
+    point = anchor(db, version, context)
+    if not point:
+        return None
+    key = unit['input_key'] + ':landmarks'
+    if db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (unit['version_id'], key)).fetchone():
+        return None
+    return dispatch_calibration(db, add_unit(db, unit['version_id'], 'map_calibration', key, {
+        'stage': GEOCODE_STAGE, 'sector': context['sector']['key'], 'around': point, 'queries': worded[:8]}))
+
+
+def perform_geocode(unit):
+    """Look each worded parking up near the sector (no provider call; a lookup outage retries the unit)."""
+    from .facility_reading import classify
+    from .sketch_inference import LookupUnavailable, _box, search
+    lon, lat = unit['input']['around']
+    found = []
+    for name in unit['input']['queries']:
+        try:
+            results = search(name, around=_box(lon, lat, LANDMARK_METRES))
+        except (OSError, ValueError) as error:
+            raise LookupUnavailable(str(error)) from error
+        status, point, uncertainty, rank = classify(results)
+        display = next((r.get('display_name') for r in results or [] if r.get('display_name')), None)
+        found.append({'name': name, 'status': status, 'point': point, 'uncertaintyMetres': uncertainty,
+                      'placeRank': rank, 'found': (display or '')[:240]})
+    return {'landmarks': found}
+
+
+def commit_geocode(db, unit, result):
+    from psycopg.types.json import Jsonb
+    from .db import audit
+    db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s', (Jsonb(result), unit['id']))
+    audit(db, None, 'access.sector_landmarks', unit['id'], {'sector': unit['input']['sector'], 'policy': UNIT_VERSION,
+          'found': sum(item['status'] == 'found' for item in result['landmarks']), 'queries': len(result['landmarks'])})
+    return result
+
+
+def landmarks(db, version, place_key):
+    """Landmarks looked up for this sector that were found: candidates its next reading may link, under verification."""
+    rows = db.execute('''SELECT receipt FROM units WHERE version_id=%s AND kind='map_calibration' AND input->>'stage'=%s
+        AND input->>'sector'=%s AND receipt IS NOT NULL ORDER BY completed_at DESC LIMIT 3''', (version['id'], GEOCODE_STAGE, place_key)).fetchall()
+    found = {}
+    for row in rows:
+        for item in row['receipt'].get('landmarks') or []:
+            if item['status'] == 'found' and item.get('point'):
+                found.setdefault(plain(item['name']), item)
+    return [found[key] for key in sorted(found)]
