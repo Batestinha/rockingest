@@ -497,6 +497,11 @@ AGED_SLOTS = 2
 # state Rockingest does not observe, so it retries with backoff like an assembler failure:
 # as a plain blocker, 128 Cabo climbs whose own work was done waited from 11-18 17:49 on.
 OWNER_REFUSALS = frozenset(('climb_assembly_failed',))
+# Blockers a change to a climb's sector or source can clear without the climb's own work:
+# a woken climb held only by these is re-judged before one that waits on its own unfinished
+# work and would come back blocked (2026-11-19: 127 Cabo climbs waited on sector access
+# 80 min after their sector's access facts landed, behind 1,890 tickets). Order only.
+CONTEXT_BLOCKERS = ('sector_access_incomplete%', 'original_links_pending%')
 # Blockers that only name owed, requirement-backed work (LIKE patterns).
 WORK_BLOCKERS = ('pending_work:%', 'unfinished_media:%', 'unfinished_subject:%', 'approach_classification_pending:%',
                  'approach_routing_pending:%', 'container_map_assessment_pending:%', 'inputs_changed_during_completion',
@@ -584,6 +589,8 @@ def prioritize_pending(db):
                 CASE WHEN q.workflow_uuid=ANY(%s::text[]) THEN 0 ELSE 1 END,
                 CASE WHEN w.state IN ('imported','ready','queued') OR (w.state='failed' AND (w.assembly_id IS NULL OR EXISTS(
                     SELECT 1 FROM climb_assemblies a WHERE a.id=w.assembly_id AND a.state='ready'))) THEN 0 ELSE 1 END,
+                CASE WHEN jsonb_array_length(w.blocker)>0 AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) e(code)
+                    WHERE NOT (e.code LIKE ANY(%s))) THEN 0 ELSE 1 END,
                 jsonb_array_length(w.blocker),w.last_progress_at,q.created_at,w.id) position
         '''+scope+'''
         AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
@@ -593,7 +600,7 @@ def prioritize_pending(db):
         WHERE q.status='ENQUEUED' AND q.queue_name=%s AND q.priority=100
         ORDER BY CASE WHEN c.assembly_id IS NULL THEN c.position>1 ELSE c.position>3 END,
             c.position,c.created_at,c.id LIMIT 4 FOR UPDATE OF q SKIP LOCKED''',
-        (fresh_ids, QUEUE, POLICY, QUEUE)).fetchall()
+        (fresh_ids, list(CONTEXT_BLOCKERS), QUEUE, POLICY, QUEUE)).fetchall()
     # Aging: the ranked batch refills as soon as it starts, so it took every slot
     # and retained tickets waited up to 59 h (2026-11-19) for changes nobody
     # re-read. The oldest tickets past AGED_SECONDS also join every batch.
