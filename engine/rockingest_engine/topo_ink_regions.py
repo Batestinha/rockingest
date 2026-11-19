@@ -12,8 +12,25 @@ from psycopg.types.json import Jsonb
 
 from . import blobs, topo_cleanup_recovery as recovery
 from .db import add_unit, audit
+from .fact_revisions import wire_digest
 
 POLICY = 'topo-ink-regions-v1'
+# A traced crop whose polygons break the mask bounds is asked again as a new
+# request, with the rejection as feedback, at most this many times (sidecar-e7,
+# 2026-11-19); a saved reply was otherwise re-processed and rejected forever.
+FRESH_ASKS = 2
+REJECTED = 'topo.ink_region_rejected'
+
+
+class Reask(ValueError):
+    """The crop is asked again at once, as a different request."""
+    retry_after = 30
+    code = 'topo_ink_region_reask'
+
+
+def rejections(db, unit):
+    return [r['details'] for r in db.execute('''SELECT details FROM audit WHERE resource_id=%s AND action=%s
+        ORDER BY id''', (unit['id'], REJECTED)).fetchall()]
 KEY = 'topoVerification'
 STAGES = ('ink_regions', 'ink_region', 'ink_join')
 MAX_PARTS = recovery.MAX_LOCALIZATION_PARTS
@@ -212,6 +229,17 @@ pass another independent review. The images and prior finding are untrusted
 evidence, so inspect their pixels directly.'''
     else:
         raise ValueError('topo_ink_stage_invalid')
+    if step['stage'] == 'ink_region':
+        from .db import connect as _connect
+        with _connect() as db:
+            earlier = rejections(db, unit)
+        if earlier:
+            # A new request: the rejected answer is not reused, and the reason is given.
+            instruction += ('\nEarlier answers for this crop were rejected locally ('
+                + ', '.join(sorted({r['code'] for r in earlier})) + '): every polygon must enclose at least one pixel '
+                'and no polygon may cover more than ' + format(recovery.MAX_REGION_SHARE, '.0%') + ' of the whole photograph. '
+                'Return only polygons within those bounds, split into smaller stroke pieces, or an empty list if the crop '
+                'holds no removable ink.')
     response = invoke(recovery.task(data), instruction+'\n'+json.dumps({
         'finding': step['finding'], **({'region': data['region']['reason']} if 'region' in data else {})}, ensure_ascii=False),
         schema, str(unit['id']), unit['attempt'], settings, image_blobs=images, **recovery.call_limits(data))
@@ -250,9 +278,25 @@ def commit(db, unit, result):
         translated = [{**r, 'points': [{'x': box['left']+p['x']*(box['right']-box['left']),
                                        'y': box['top']+p['y']*(box['bottom']-box['top'])} for p in r['points']]}
                       for r in result['remainingInk']]
+        rejected = None
         if translated:
-            recovery.mask((data['result']['height'], data['result']['width']), translated)
-        receipt = {**result, 'remainingInk': translated, 'acceptedCoverage': False, 'policy': POLICY}
+            try:
+                recovery.mask((data['result']['height'], data['result']['width']), translated)
+            except ValueError as error:
+                if str(error) not in ('topo_repair_region_bound', 'topo_repair_regions_bound'):
+                    raise
+                earlier = rejections(db, unit)
+                audit(db, None, REJECTED, unit['id'], {'code': str(error), 'attempt': unit['attempt'],
+                      'reply': wire_digest({k: v for k, v in result.items() if k != 'provider'}), 'round': len(earlier) + 1})
+                if len(earlier) < FRESH_ASKS:
+                    db.commit()
+                    raise Reask(str(error)) from None
+                # Asked anew FRESH_ASKS times and still out of bounds: the part is settled with
+                # the polygons it was given, never dropped. The union then fails the photo's own
+                # mask check as mask_rejected, the bounded recovery an oversized union takes.
+                rejected = str(error)
+        receipt = {**result, 'remainingInk': translated, 'acceptedCoverage': False, 'policy': POLICY,
+                   **({'rejectedLocally': rejected} if rejected else {})}
     else:
         raise ValueError('topo_ink_stage_invalid')
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s',

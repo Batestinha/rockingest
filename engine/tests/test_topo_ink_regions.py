@@ -206,6 +206,33 @@ class InkRegionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'topo_ink_review_binding'):
                 regions.commit(db,forged,self.ink())
 
+    def test_an_out_of_bounds_crop_is_asked_anew_twice_then_settled_with_its_polygons(self):
+        _,unit,_=self.fixture(staged=True)
+        degenerate={'reason':'Synthetic stroke','remainingInk':[{'reason':'Synthetic dot','points':[
+            {'x':.5,'y':.5},{'x':.5,'y':.5},{'x':.5,'y':.5}]}],'provider':{'attemptId':uid()}}
+        with connect() as db:
+            plan=self.plan(db,unit);boxes=self.boxes();boxes['regions']=boxes['regions'][1:]
+            climb_topos.commit(db,plan,boxes)
+            identifier=db.execute('SELECT receipt FROM units WHERE id=%s',(plan['id'],)).fetchone()['receipt']['parts'][0]
+            part=db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
+            for round_number in (1,2):
+                with self.assertRaises(regions.Reask):
+                    climb_topos.commit(db,part,copy.deepcopy(degenerate))
+                self.assertIsNone(db.execute('SELECT receipt FROM units WHERE id=%s',(part['id'],)).fetchone()['receipt'])
+                self.assertEqual(len(regions.rejections(db,part)),round_number)
+            # The next request differs: the saved reply is not reused, and the reason is given.
+            with patch('rockingest_engine.provider.invoke',return_value={'output':{k:v for k,v in degenerate.items() if k!='provider'},
+                       'provider':{'attemptId':uid()}}) as asked:
+                regions.perform(part,{'configuration':{}})
+            self.assertIn('rejected locally',asked.call_args.args[1])
+            climb_topos.commit(db,part,copy.deepcopy(degenerate))
+            receipt=db.execute('SELECT receipt FROM units WHERE id=%s',(part['id'],)).fetchone()['receipt']
+            self.assertEqual(receipt['rejectedLocally'],'topo_repair_region_bound')
+            self.assertEqual(len(receipt['remainingInk']),1,'its polygons are kept, never dropped')
+            joined=db.execute("SELECT * FROM units WHERE version_id=%s AND input_key=%s",
+                              (unit['version_id'],regions.keys(unit['input_key'])[1])).fetchone()
+            self.assertIsNotNone(joined,'the photo moves on to its union and its own mask check')
+
     def joined_parts(self, db, unit, boxes, count=1):
         plan = self.plan(db, unit)
         climb_topos.commit(db, plan, {'reason': 'Synthetic independent ink regions', 'regions': boxes, 'provider': {}})
