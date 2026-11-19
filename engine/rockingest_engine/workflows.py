@@ -978,6 +978,10 @@ def attempt_unit(unit_id, attempt):
             if code in COMPLEXITY_ERRORS and 'pageId' in locked['input'] and split_text_work(db, locked, code):
                 schedule_next(db, unit['version_id'])
                 return {'subdivided': True}
+            from .topo_cleanup_recovery import park_escalation, PARKED
+            if park_escalation(db, locked, code):
+                schedule_next(db, unit['version_id'])
+                return {'waiting': PARKED}
             key = f'retry:{unit_id}:{attempt + 1}'
             db.execute('''UPDATE units SET attempt=attempt+1,workflow_id=%s,error_code=%s,
                           retry_at=now()+make_interval(secs=>%s) WHERE id=%s''', (key, code, delay, unit_id))

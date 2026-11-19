@@ -30,7 +30,8 @@ def execution_wait(code):
     from .connection_health import AUTH_ERRORS
     from climbing_ingest_worker.agent_runtime import WAITING_CODES
     return code in (*AUTH_ERRORS, *WAITING_CODES, 'provider_rate_limited',
-        'provider_account_unavailable', 'administrative_pause', 'parser_improvement_disabled') or code.startswith(('inference_', 'host_'))
+        'provider_account_unavailable', 'administrative_pause', 'parser_improvement_disabled',
+        'topo_escalation_route_unavailable') or code.startswith(('inference_', 'host_'))
 
 
 def should_replan(unit, code):
