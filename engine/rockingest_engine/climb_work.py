@@ -902,7 +902,7 @@ def _complete(work_id, generation):
         from .source_labels import labels
         label = next((s for s in labels(db) if s['sourceId']==str(version['source_id'])), None)
     phase('media')
-    owner = assembly.snapshot(str(version['source_id']))
+    owner = assembly.cached_snapshot(str(version['source_id']))
     phase('owner_snapshot')
     raw = [{'sequence':i+1,'receivedAt':r['created_at'].isoformat(), 'fact':{**r['payload'],
         'approval':{'kind':'system_derivation' if r['automatic'] else 'fact_decision'}}} for i,r in enumerate(rows)]
