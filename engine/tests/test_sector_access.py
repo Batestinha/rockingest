@@ -190,5 +190,150 @@ class TheWholeGuideReadingIsRetiredWhereverTheOutlinePutIt(unittest.TestCase):
         self.assertEqual(access.adopted_subjects(structure, 'S'), {'S', 'R', 'a50b1fae', 'old-rock-sector', 'bloco-superior'})
 
 
+ADRAGA_PARKING = ('Seguir de carro até à Praia da Adraga (perto de Almoçageme) e estacionar no parque de estacionamento grande '
+                  'junto ao restaurante da praia.')
+ADRAGA_TIDE_WALK = 'Na maré baixa, atravessar pelo areal da Praia da Adraga até à Praia do Cavalo.'
+ABANO_WAY = ('Drive and park at Forte do Guincho and follow the obvious trail heading north. Alternatively, you can park at '
+             'Biscaia and access the cliffs from that side.')
+
+
+def shared(ref, text, read_for, fact):
+    return {'ref': ref, 'subject': read_for.split(' of ')[-1], 'field': 'access', 'fact': fact, 'page': 'page-' + fact,
+            'text': text, 'shared': read_for}
+
+
+def walk(quote, parking):
+    return {'parking': parking, 'quote': quote, 'minutes': None, 'metres': None, 'steepness': None, 'safety': None}
+
+
+class ASubSectorIsReadFromItsSiblingsPage(unittest.TestCase):
+    """Cabo, 2026-11-19: Praia Adraga's boulders are listed in Praia do Cavalo's route table and Boulder do Abano's in
+    Cinzentos's (sector Guincho). Their own readings said nothing about reaching them, so they were never read and
+    their climbs waited for good. Words read for the sibling apply only once verified for THIS sector."""
+    def adraga(self):
+        return {'sector': {'key': 'adraga', 'subject': 'adraga-subject', 'name': 'Praia Adraga'},
+                'said': [shared('L1', ADRAGA_PARKING, 'page of Praia do Cavalo', 'cavalo-parking'),
+                         shared('L2', ADRAGA_TIDE_WALK, 'page of Praia do Cavalo', 'cavalo-access')],
+                'parkings': {'P1': {'name': 'Parking Praia Cavalo', 'point': [-9.4846197, 38.8015367], 'basis': 'map_pin',
+                                    'where': 'on the map the guide links to', 'sharedFrom': 'area Praia da Adraga'}},
+                'trails': [], 'drawn': []}
+
+    def abano(self):
+        return {'sector': {'key': 'abano', 'subject': 'abano-subject', 'name': 'Boulder do Abano'},
+                'said': [shared('L1', ABANO_WAY, 'page of Guincho', 'cinzentos-access')],
+                'parkings': {'P1': {'name': 'Forte do Guincho', 'point': [-9.4725, 38.7303], 'basis': 'geocoded_landmark',
+                                    'where': 'looked up as Forte do Guincho near this sector'}},
+                'trails': [], 'drawn': []}
+
+    def test_the_reader_is_told_whose_words_and_whose_map_pin_they_are(self):
+        shown = access.shown(self.adraga())
+        self.assertIn('read for the page of Praia do Cavalo', shown['lines']['L1'])
+        self.assertEqual(shown['parkings']['P1']['of'], 'area Praia da Adraga')
+        self.assertNotIn('read for', access.shown(CONTEXT)['lines']['L1'], "a sector's own words read as before")
+
+    def test_adraga_gets_the_beach_restaurant_lot_at_the_map_pin_but_not_cavalo_s_walk(self):
+        reading = {'parkings': [{'parking': 'P1', 'name': 'parque de estacionamento grande junto ao restaurante da praia',
+                                 'quote': 'estacionar no parque de estacionamento grande junto ao restaurante da praia'}],
+                   'approaches': [walk('atravessar pelo areal da Praia da Adraga até à Praia do Cavalo', 'P1')], 'tide': []}
+        context = self.adraga()
+        owed = {c['id']: c for c in access.claims(context, reading)}
+        self.assertEqual(sorted(owed), ['A0', 'K0', 'SA0', 'SK0'])
+        self.assertEqual(owed['SK0']['readFor'], 'page of Praia do Cavalo')
+        self.assertEqual(access.wanted_facts(context, reading, confirmed={'K0', 'A0'}), [],
+                         "words read for Praia do Cavalo are never this sector's until verified for it")
+        facts = access.wanted_facts(context, reading, confirmed={'K0', 'SK0', 'A0'})
+        self.assertEqual([field for field, *_ in facts], ['served_by_parking'], "Cavalo's tide walk was rejected for Adraga")
+        self.assertEqual(facts[0][2]['parking']['point'], [-9.4846197, 38.8015367], "the area's map pin, written for Adraga")
+        self.assertEqual(facts[0][3]['fact'], 'cavalo-parking', 'cited from the sibling page that states it')
+        self.assertFalse(access.mapped(context, context['parkings']['P1']), "another place's pin is not this sector's own map")
+
+    def test_abano_gets_forte_do_guincho_and_the_trail_from_it(self):
+        reading = {'parkings': [{'parking': 'P1', 'name': 'Forte do Guincho', 'quote': 'Drive and park at Forte do Guincho'}],
+                   'approaches': [walk('park at Forte do Guincho and follow the obvious trail heading north', 'P1')], 'tide': []}
+        context = self.abano()
+        self.assertEqual(sorted(c['id'] for c in access.claims(context, reading)), ['A0', 'K0', 'SA0', 'SK0'],
+                         'a looked-up landmark and words read for another sector: all verified')
+        facts = access.wanted_facts(context, reading, confirmed={'K0', 'SK0', 'A0', 'SA0'})
+        self.assertEqual([field for field, *_ in facts], ['served_by_parking', 'approach_route'])
+        self.assertEqual(facts[1][2]['parking']['name'], 'Forte do Guincho')
+        self.assertIn('follow the obvious trail heading north', facts[1][2]['directions'])
+        without = access.wanted_facts(context, reading, confirmed={'K0', 'SK0', 'A0'})
+        self.assertEqual([field for field, *_ in without], ['served_by_parking'], 'an unconfirmed shared walk is not stated')
+
+
+class Rows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchall(self):
+        return self.rows
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+
+class Script:
+    """A fake database answering shared_lines' two reads in order."""
+    def __init__(self, *answers):
+        self.answers = list(answers)
+
+    def execute(self, sql, params=None):
+        return Rows(self.answers.pop(0))
+
+
+class OnlyASiblingsOwnPageIsShared(unittest.TestCase):
+    STRUCTURE = {'nodes': {'area': {'kind': 'AREA', 'name': 'Praia da Adraga', 'parentSubjectId': None},
+                           'adraga': {'kind': 'SECTOR', 'name': 'Praia Adraga', 'parentSubjectId': 'area'},
+                           'cavalo': {'kind': 'SECTOR', 'name': 'Praia do Cavalo', 'parentSubjectId': 'area'},
+                           'aroeira': {'kind': 'SECTOR', 'name': 'Praia da Aroeira', 'parentSubjectId': 'south'},
+                           'south': {'kind': 'AREA', 'name': 'Sul', 'parentSubjectId': None}},
+                 'legacy': {'cavalo-reading': 'cavalo', 'aroeira-reading': 'aroeira', 'area-reading': 'area'},
+                 'legacyRocks': {}}
+
+    def lines(self, read):
+        from unittest.mock import patch
+        def lines(db, version, subjects, budget, shared=None):
+            return [{'subject': s, 'shared': shared} for s in sorted(subjects) if s in ('cavalo', 'area')]
+        with patch.object(access, '_lines', side_effect=lines), \
+                patch('rockingest_engine.climb_omission_evidence.sector_members', side_effect=lambda db, v, st, node: {node}):
+            return access.shared_lines(Script([{'page_id': 'p1'}, {'page_id': 'p2'}], read), {'id': 'v'}, self.STRUCTURE,
+                                       {'subject': 'adraga'}, {'adraga'}, {'size': 0, 'seen': set()})
+
+    def test_the_page_of_one_sibling_counts_and_a_guide_wide_list_does_not(self):
+        said, used = self.lines([{'page_id': 'p1', 'source_subject_id': 'cavalo-reading'},
+                                 {'page_id': 'p1', 'source_subject_id': 'adraga'},
+                                 {'page_id': 'p2', 'source_subject_id': 'cavalo-reading'},
+                                 {'page_id': 'p2', 'source_subject_id': 'aroeira-reading'}])
+        self.assertEqual(used, {'cavalo': 'page of Praia do Cavalo', 'area': 'area Praia da Adraga'})
+        self.assertEqual([line['shared'] for line in said], ['page of Praia do Cavalo', 'area Praia da Adraga'])
+
+    def test_a_page_of_a_sector_elsewhere_is_never_shared(self):
+        said, used = self.lines([{'page_id': 'p1', 'source_subject_id': 'aroeira-reading'}])
+        self.assertEqual(used, {'area': 'area Praia da Adraga'}, 'only the area: Aroeira is not a sibling')
+
+    def test_a_page_listing_two_siblings_is_not_one_sibling_s_page(self):
+        structure = {**self.STRUCTURE, 'nodes': {**self.STRUCTURE['nodes'],
+                     'alvidrar': {'kind': 'SECTOR', 'name': 'Pirâmide de Alvidrar', 'parentSubjectId': 'area'}},
+                     'legacy': {**self.STRUCTURE['legacy'], 'alvidrar-reading': 'alvidrar'}}
+        self.STRUCTURE, old = structure, self.STRUCTURE
+        try:
+            said, used = self.lines([{'page_id': 'p1', 'source_subject_id': 'cavalo-reading'},
+                                     {'page_id': 'p1', 'source_subject_id': 'alvidrar-reading'}])
+        finally:
+            self.STRUCTURE = old
+        self.assertNotIn('cavalo', used)
+
+
+class NothingWrittenIsSaidOnceNeverSkippedSilently(unittest.TestCase):
+    def test_a_sector_with_no_words_anywhere_is_audited_once_per_evidence_state(self):
+        from unittest.mock import patch
+        context = {'sector': {'key': 'k', 'subject': 's', 'name': 'Quiet'}, 'said': [], 'parkings': {}, 'trails': [], 'drawn': []}
+        audits = []
+        with patch('rockingest_engine.db.audit', side_effect=lambda db, actor, action, resource, details: audits.append(details)):
+            self.assertTrue(access.not_stated(Script([]), {'id': 'v'}, 'k', {'subject': 's', 'name': 'Quiet'}, context, 3))
+            self.assertFalse(access.not_stated(Script([{'?column?': 1}]), {'id': 'v'}, 'k', {'subject': 's', 'name': 'Quiet'}, context, 3))
+        self.assertEqual([(a['sector'], a['blockedClimbs']) for a in audits], [('k', 3)])
+
+
 if __name__ == '__main__':
     unittest.main()
