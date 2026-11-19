@@ -1,3 +1,4 @@
+import json
 """The parent reads its attachments' pages as its own evidence (contract decision A, 2026-11-19)."""
 import unittest
 from unittest.mock import patch
@@ -315,6 +316,27 @@ class DocumentsThatCannotBeReadOrHoldNothing(TheParentReadsItsAttachments):
             self.assertTrue(attachments.capture_recovered(db, {**download, 'error_code': 'capture_response_deadline'}, source),
                             'a capture that had been failing and is now read wakes the climbs held beside it')
             self.assertEqual(generation(), before + 1)
+            db.rollback()
+
+    def test_a_hold_whose_reason_is_gone_is_judged_again_once(self):
+        """Never stall: 16 Cabo climbs stayed held as unreadable:worker_recovery after the failing work ended."""
+        from rockingest_engine.db import connect
+        with connect() as db, patch('rockingest_engine.intake.schedule_next'), patch('rockingest_engine.intake.enqueue'):
+            parent, version, own_page, row, child, download = self.adopted(db)
+            hold = lambda code: db.execute("""UPDATE climb_work SET blocker=%s::jsonb,completed_generation=generation
+                WHERE version_id=%s""", (json.dumps(['original_linked_document_unreadable:' + code]), version))  # noqa: E731
+            # Still unreadable for that reason: nothing to do.
+            db.execute("UPDATE units SET error_code='capture_response_deadline',attempt=4 WHERE id=%s", (download['id'],))
+            hold('capture_response_deadline')
+            self.assertEqual(attachments.reconcile_unreadable(db, version), 0)
+            # The reason is gone (the capture stopped failing, or the hold came from other work): judged again, once.
+            db.execute("UPDATE units SET error_code=NULL,attempt=0 WHERE id=%s", (download['id'],))
+            climbs = db.execute('SELECT count(*) n FROM climb_work WHERE version_id=%s', (version,)).fetchone()['n']
+            self.assertGreater(climbs, 0)
+            self.assertEqual(attachments.reconcile_unreadable(db, version), climbs)
+            self.assertEqual(attachments.reconcile_unreadable(db, version), 0, 'already waiting to be judged')
+            hold('worker_recovery')
+            self.assertEqual(attachments.reconcile_unreadable(db, version), climbs)
             db.rollback()
 
     def test_an_attachment_with_nothing_to_read_is_read_once(self):
