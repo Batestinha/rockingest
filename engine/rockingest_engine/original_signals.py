@@ -165,6 +165,66 @@ def annotate(db, version, pages):
     return result
 
 
+GEOMETRY_CRS = 'WGS 84'  # KML coordinates are WGS 84 longitude, latitude by definition.
+
+
+def marker_geometry(point):
+    """A linked map marker's exact geometry text, which a location claim copies literally."""
+    return json.dumps({'type': 'Point', 'coordinates': [point[0], point[1]]}, separators=(',', ':'))
+
+
+def source_link(link):
+    """A page's original link in the shape of a captured sourceLink, with what its map holds."""
+    item = {'text': link['text'], 'url': link['href'], 'sourceHref': link['href'], 'scope': 'page'}
+    found = link.get('map')
+    if link['kind'] == 'my_map' and found:
+        item['linkedMap'] = {'name': found['name'], 'crs': GEOMETRY_CRS, 'axisOrder': 'longitude_latitude',
+            'markers': [{'name': m['name'], 'kind': m['kind'], 'geometryText': marker_geometry(m['point'])}
+                        for m in found['markers']],
+            'lines': found['lines'],  # Each by its name, ends and point count (compact_map).
+            **({'truncated': True} if found.get('truncated') else {})}
+    return item
+
+
+def with_page_links(db, version_id, packet):
+    """Interpretation input with each document's page-level map links on one of its anchors.
+
+    Block capture keeps only the links inside a captured block. A page's map buttons sit
+    outside every block, so native recovery could never cite the map the page links to.
+    Each document's links go once, on its first target text anchor (else its first text
+    anchor), and never repeat a link a block already carries. Idempotent."""
+    found = index(db, {'id': version_id})
+    if not found or not found['documents'] or not packet.get('anchors'):
+        return packet
+    targets, chosen = set(packet.get('targets') or []), {}
+    for position, anchor in enumerate(packet['anchors']):
+        if anchor.get('kind') != 'text':
+            continue
+        document = (found['byPage'].get(str(anchor.get('pageId')))
+                    or (found['byUrl'].get(url_key(anchor['sourceUrl'])) if anchor.get('sourceUrl') else None))
+        if document is None:
+            continue
+        current = chosen.get(document['id'])
+        if current is None or anchor['id'] in targets and packet['anchors'][current]['id'] not in targets:
+            chosen[document['id']] = position
+    if not chosen:
+        return packet
+    carried = {link.get('url') for anchor in packet['anchors'] for link in anchor.get('sourceLinks') or []}
+    anchors = list(packet['anchors'])
+    for document, position in sorted(chosen.items()):
+        added = [source_link(link) for link in found['documents'][document]['links'] if link['href'] not in carried]
+        if added:
+            anchors[position] = {**anchors[position], 'sourceLinks': [*(anchors[position].get('sourceLinks') or []), *added]}
+    return {**packet, 'anchors': anchors}
+
+
+def marker_shapes(anchors, refs):
+    """(geometryText, crs) of every linked map marker on the cited anchors."""
+    return {(marker['geometryText'], link['linkedMap']['crs']) for ref in refs
+            for link in (anchors.get(ref) or {}).get('sourceLinks') or [] if link.get('linkedMap')
+            for marker in link['linkedMap']['markers']}
+
+
 def position_signals(evidence):
     """Original links in an evidence slice that give a position for something in it.
 

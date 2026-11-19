@@ -407,6 +407,13 @@ def validate(graph, bundle):
                             'even when it supplies no geographic coordinates.',claim['evidence']))
                     elif url in captured:
                         missing=[field for field in missing if field!='coordinateText']
+                if claim['spatial']['basis']=='source_geometry':
+                    # A marker of a map the cited original links to is its own literal geometry.
+                    from .original_signals import marker_shapes
+                    shape=(''.join((claim['spatial'].get('geometryText') or '').split()),
+                           claim['spatial'].get('sourceCrs'))
+                    if shape in {(''.join(g.split()),c) for g,c in marker_shapes(anchors,claim['evidence'])}:
+                        missing=[field for field in missing if field not in ('geometryText','sourceCrs')]
                 if missing:
                     issues.append(finding(key,'value','unsupported_location_metadata',
                         'Copy these source values literally from cited evidence, or use null: '+', '.join(missing),claim['evidence']))
