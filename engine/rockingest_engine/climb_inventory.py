@@ -45,6 +45,9 @@ NOTE = 'Automatic: the independently verified sector climb inventory'
 REASON = 'the independently verified sector climb inventory'
 # Printed values the verified inventory states for a climb, by the reading's Raw Fact field.
 CORRECTABLE = (('grade', 'grade'), ('name', 'name'), ('label', 'source_label'))
+# Why a matched reading the inventory cannot correct still waits (see mismatches).
+HELD = {'rock_conflict': 'climb_inventory_rock_conflict', 'identity_doubt': 'climb_inventory_identity_doubt',
+        'unprinted_value': 'climb_inventory_unprinted_value'}
 BLOCKERS = {'DUPLICATE': 'climb_inventory_duplicate', 'NOT_A_CLIMB': 'climb_inventory_not_a_climb',
             'OUTSIDE_SECTOR': 'climb_inventory_outside_sector'}
 
@@ -600,32 +603,54 @@ def _same(a, b):
     return ' '.join(str(a).split()) == ' '.join(str(b).split()) if a is not None and b is not None else a is b
 
 
-def corrections(db, row):
-    """Printed values the verified inventory states where a matched reading differs.
+def _identity(value):
+    return ''.join(ch for ch in str(value).casefold() if ch.isalnum())
 
-    Only a reading on the same rock qualifies, and only for its grade, name and
-    printed label: the guide's printed value is published as the climb's value. A
-    value the guide does not print is never removed; such a reading stays held."""
+
+def mismatches(db, row):
+    """Matched readings that differ from the verified inventory: what to correct, what stays held.
+
+    Returns (corrections, held). A correction publishes the guide's printed grade,
+    name or label for a reading on the same rock. A rock the guide does not state
+    is not a conflicting rock (sidecar-e7, 2026-11-19): the reading's rock stands.
+    Held, with its reason: two different stated rocks (rock_conflict), a printed
+    name or label that differs from the reading's own (identity_doubt: possibly
+    another climb, never corrected as a typo), or a value the reading has that the
+    guide does not print (unprinted_value; a printed value is never removed)."""
     data = db.execute('SELECT input FROM units WHERE id=%s', (row['read_unit_id'],)).fetchone()['input']['inventoryInput']
     readings = {r['subjectId']: r for r in data['readings']}
     climbs = {c['id']: c for c in row['inventory']['climbs']}
-    result = {}
+    result, held = {}, {}
     for entry in row['inventory']['readings']:
         climb, reading = climbs.get(entry['climbId']), readings.get(entry['subjectId'])
         if entry['disposition'] != 'SAME_CLIMB' or entry['facts'] != 'MISMATCH' or not climb or not reading:
             continue
-        if (climb['rockId'] or None) != (reading.get('rockId') or None):
+        stated, read = climb.get('rockId') or None, reading.get('rockId') or None
+        if stated is not None and read is not None and stated != read:
+            held[entry['subjectId']] = {'reason': 'rock_conflict', 'inventoryRockId': stated, 'readingRockId': read}
+            continue
+        if any(climb.get(key) is not None and reading.get(key) is not None
+               and _identity(climb[key]) != _identity(reading[key]) for key in ('name', 'label')):
+            held[entry['subjectId']] = {'reason': 'identity_doubt',
+                'inventory': {k: climb.get(k) for k in ('name', 'label')}, 'reading': {k: reading.get(k) for k in ('name', 'label')}}
             continue
         fields = {}
         for key, field in CORRECTABLE:
-            verified, read = climb.get(key), reading.get(key)
-            if verified is None and read is not None:
+            verified, value = climb.get(key), reading.get(key)
+            if verified is None and value is not None:
                 fields = None; break
-            if verified is not None and not _same(verified, read):
+            if verified is not None and not _same(verified, value):
                 fields[field] = verified
         if fields:
             result[entry['subjectId']] = {'fields': fields, 'evidence': climb['evidence'][0]}
-    return result
+        else:
+            held[entry['subjectId']] = {'reason': 'unprinted_value' if fields is None else 'mismatch'}
+    return result, held
+
+
+def corrections(db, row):
+    """Printed values the verified inventory states where a matched reading differs."""
+    return mismatches(db, row)[0]
 
 
 def _fact(db, version, entity, field, value, citation, unit_id, visibility, origin='correction'):
@@ -650,9 +675,17 @@ def apply_corrections(db, version, row):
     from .place_positions import deliver
     if not row:
         return []
-    planned = corrections(db, row)
+    planned, held = mismatches(db, row)
     structure = row['structure']
     done = [s for s in planned if structure['readings'].get(s, {}).get('facts') != 'MATCH']
+    marked = {s: h for s, h in held.items() if s in structure['readings'] and structure['readings'][s].get('held') != h}
+    if marked:
+        # Name why each held reading waits, so its blocker says what must be resolved.
+        for subject, reason in marked.items():
+            structure['readings'][subject] = {**structure['readings'][subject], 'held': reason}
+        if not done:
+            db.execute('UPDATE climb_inventories SET structure=%s WHERE version_id=%s AND sector_subject_id=%s',
+                       (Jsonb(structure), version['id'], row['sector_subject_id']))
     if not done:
         return []
     visibility = db.execute('SELECT fact_visibility FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['fact_visibility']
@@ -695,7 +728,9 @@ def decision(structure, subject):
     if not entry or entry['disposition'] == 'UNRESOLVED':
         return None
     if entry['disposition'] == 'SAME_CLIMB':
-        return ('settled', structure['verificationId']) if entry['facts'] == 'MATCH' else 'climb_inventory_mismatch'
+        if entry['facts'] == 'MATCH':
+            return ('settled', structure['verificationId'])
+        return HELD.get((entry.get('held') or {}).get('reason'), 'climb_inventory_mismatch')
     return BLOCKERS[entry['disposition']]
 
 

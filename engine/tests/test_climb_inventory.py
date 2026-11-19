@@ -239,7 +239,9 @@ class ClimbInventoryCorrectionTests(ClimbInventoryTests):
             row = inventory.adopted(db, f['version'], read['input']['sectorSubjectId'])
             self.assertEqual(row['structure']['readings'][f['subject']]['corrected'], ['grade'])
             self.assertEqual(inventory.decision(row['structure'], f['subject']), ('settled', str(verify['id'])))
-            self.assertEqual(inventory.decision(row['structure'], other['subject']), 'climb_inventory_mismatch')
+            self.assertEqual(inventory.decision(row['structure'], other['subject']), 'climb_inventory_rock_conflict')
+            self.assertEqual(row['structure']['readings'][other['subject']]['held'],
+                             {'reason': 'rock_conflict', 'inventoryRockId': f['rock'], 'readingRockId': other['rock']})
             grade = db.execute("""SELECT f.value,q.input->>'system' sys FROM facts f JOIN decisions d ON d.fact_id=f.id
                 JOIN decision_requests q ON q.id=d.request_id WHERE f.subject_key=%s AND f.field='grade' AND f.recipe=%s""",
                 (f['subject'], inventory.POLICY)).fetchone()
@@ -252,6 +254,41 @@ class ClimbInventoryCorrectionTests(ClimbInventoryTests):
 def _rock(id, name=None, where='the block left of the path'):
     return {'id': id, 'kind': 'BOULDER', 'name': name, 'evidence': [{'pageNumber': 1, 'quote': 'Synthetic named climb'}],
             'whereabouts': {'pageNumber': 1, 'quote': where} if where else None}
+
+
+class ClimbInventoryMismatchRulesTests(unittest.TestCase):
+    def classify(self, climb, reading):
+        row = {'read_unit_id': 'u', 'inventory': {'climbs': [{'id': 'c1', 'evidence': [{'pageNumber': 1, 'quote': 'q'}], **climb}],
+               'readings': [{'subjectId': 's1', 'disposition': 'SAME_CLIMB', 'climbId': 'c1', 'facts': 'MISMATCH'}]}}
+        class Db:
+            def execute(self, *args):
+                class Row:
+                    def fetchone(self):
+                        return {'input': {'inventoryInput': {'readings': [{'subjectId': 's1', **reading}]}}}
+                return Row()
+        return inventory.mismatches(Db(), row)
+
+    def test_a_rock_the_guide_does_not_state_is_not_a_conflict(self):
+        corrections, held = self.classify({'rockId': None, 'name': 'Buracos', 'label': '9', 'grade': '6a+'},
+                                          {'rockId': 'r1', 'name': None, 'label': '9', 'grade': None})
+        self.assertEqual(corrections['s1']['fields'], {'name': 'Buracos', 'grade': '6a+'})
+        self.assertEqual(held, {})
+        corrections, held = self.classify({'rockId': 'r2', 'name': 'Buracos', 'label': '9', 'grade': '6a+'},
+                                          {'rockId': None, 'name': 'Buracos', 'label': '9', 'grade': None})
+        self.assertEqual(corrections['s1']['fields'], {'grade': '6a+'})
+
+    def test_two_stated_rocks_or_another_printed_name_stay_held_with_their_reason(self):
+        _, held = self.classify({'rockId': 'r2', 'name': 'A', 'label': '1', 'grade': None},
+                                {'rockId': 'r1', 'name': 'A', 'label': '1', 'grade': None})
+        self.assertEqual(held['s1']['reason'], 'rock_conflict')
+        corrections, held = self.classify({'rockId': None, 'name': 'Um, dois tres e forca!', 'label': '14', 'grade': '6a'},
+                                          {'rockId': 'r1', 'name': '1,2,3 e forca', 'label': '13', 'grade': None})
+        self.assertEqual((corrections, held['s1']['reason']), ({}, 'identity_doubt'), 'another name is never corrected as a typo')
+        corrections, held = self.classify({'rockId': None, 'name': 'A', 'label': '1', 'grade': None},
+                                          {'rockId': None, 'name': 'a!', 'label': '1', 'grade': 'V'})
+        self.assertEqual((corrections, held['s1']['reason']), ({}, 'unprinted_value'))
+        self.assertEqual(inventory.decision({'readings': {'s1': {'disposition': 'SAME_CLIMB', 'facts': 'MISMATCH',
+            'held': held['s1']}}, 'verificationId': 'v'}, 's1'), 'climb_inventory_unprinted_value')
 
 
 class ClimbInventoryRockRulesTests(unittest.TestCase):
@@ -574,7 +611,8 @@ def load_tests(loader, tests, pattern):
     """Only this module's own tests; the inherited outline and delivery suites run in their modules."""
     suite = unittest.TestSuite()
     for case in (ClimbInventoryRulesTests, ClimbInventoryRepeatTests, ClimbInventoryTests, ClimbInventoryCorrectionTests, RequirementWorkIdTests,
-                 ClimbInventoryRockRulesTests, ClimbInventoryRockTests, SharedPhotoRulesTests, SharedPhotoOmissionTests):
+                 ClimbInventoryRockRulesTests, ClimbInventoryRockTests, SharedPhotoRulesTests, SharedPhotoOmissionTests,
+                 ClimbInventoryMismatchRulesTests):
         for name in sorted(vars(case)):
             if name.startswith('test_'):
                 suite.addTest(case(name))
