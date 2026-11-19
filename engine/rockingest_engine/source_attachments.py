@@ -149,3 +149,16 @@ def _adopt_one(db, source, row, taken):
         audit(db, None, 'source.attachment_adopted', decided['child_id'],
               {'parentId': str(source['id']), 'url': row['url'], 'policy': POLICY})
     return 1
+
+
+def wake_parent(db, source_id):
+    """An attachment that settled, read or unreadable: the parent's climbs waiting for it are judged again."""
+    if not is_attachment(db, source_id):
+        return False
+    parent = db.execute('''SELECT v.id FROM sources s JOIN versions v ON v.source_id=s.parent_id AND v.current
+        WHERE s.id=%s''', (str(source_id),)).fetchone()
+    if not parent:
+        return False
+    from .original_signals import links_read
+    links_read(db, parent['id'])
+    return True
