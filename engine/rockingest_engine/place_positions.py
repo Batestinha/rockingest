@@ -474,6 +474,9 @@ def perform(unit, settings):
     if unit['input'].get('stage') == 'linked_map':
         from .linked_maps import perform as read_linked_map
         return read_linked_map(unit, settings)
+    if unit['input'].get('stage') == 'map_links':
+        from .source_map_links import perform as read_map_links
+        return read_map_links(unit, settings)
     if unit['input'].get('stage') == 'access_reading':
         from .access_reading import perform as read_access
         return read_access(unit, settings)
@@ -518,6 +521,9 @@ def commit(db, unit, result):
     if unit['input'].get('stage') == 'linked_map':
         from .linked_maps import commit as commit_linked_map
         return commit_linked_map(db, unit, result)
+    if unit['input'].get('stage') == 'map_links':
+        from .source_map_links import commit as commit_map_links
+        return commit_map_links(db, unit, result)
     if unit['input'].get('stage') == 'access_reading':
         from .access_reading import commit as commit_access
         return commit_access(db, unit, result)
@@ -1442,16 +1448,19 @@ def _schedule_settled_version(db, version, paused):
     # Original map ownership is independent of positioning every climb. A
     # connected climb needs its guide maps before the whole source can finish.
     _schedule_map_inventory(db,version,paused)
-    wanted = None if paused else linked_maps.due(db, version['id'])
-    if wanted:
-        unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
-        dispatch_calibration(db, unit)
+    from . import map_access
+    for wanted in [] if paused else [linked_maps.due(db, version['id']), map_access.due(db, version['id'])]:
+        if wanted:
+            unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
+            dispatch_calibration(db, unit)
     dispatch_ready_calibrations(db, version['id'], paused)
     # Include any calibration just scheduled by this pass before selecting facts.
     eligible = settled_subjects(db, version['id'])
     if not eligible:
         return
     linked = linked_maps.apply(db, version, eligible_subjects=eligible)
+    # The parking pins and trails the guide's own maps draw, for its settled sectors.
+    map_access.apply(db, version, eligible_subjects=eligible)
     stored = derive(db, version, preferred=linked, eligible_subjects=eligible) + linked
     replaced = retract_replaced(db, version, stored, eligible_subjects=eligible)
     facts = pending_system_facts(db, version['id'], eligible_subjects=eligible)
@@ -1514,10 +1523,11 @@ def _schedule_version(db, version, paused):
     dispatch_ready_calibrations(db, version['id'], paused)
     from . import linked_maps, source_integrity
     source_integrity.repair(db, version)
-    wanted = None if paused else linked_maps.due(db, version['id'])
-    if wanted:
-        unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
-        dispatch_calibration(db, unit)
+    from . import map_access
+    for wanted in [] if paused else [linked_maps.due(db, version['id']), map_access.due(db, version['id'])]:
+        if wanted:
+            unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
+            dispatch_calibration(db, unit)
     # Bare decimal pairs the source's own paired forms let us read, before access is read from the parking points.
     from . import coordinate_axes
     coordinate_axes.apply(db, version)
@@ -1527,6 +1537,8 @@ def _schedule_version(db, version, paused):
         unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
         dispatch_calibration(db, unit)
     access_reading.apply(db, version)
+    # What the guide's linked maps draw; the access reading leaves drawn trails to it.
+    map_access.apply(db, version)
     # A problem filed under a sector or area is read again from its page, one question: which boulder is it on?
     from . import problem_homes
     for wanted in [] if paused else problem_homes.due(db, version['id']):
