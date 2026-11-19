@@ -328,6 +328,31 @@ class ClimbDeliveryTests(unittest.TestCase):
         self.assertIsNotNone(row)
         return f,version,owner,row
 
+    def test_accepted_revisions_lift_a_hidden_record_above_the_owners_withdrawal(self):
+        f,version,owner,row=self.ready()
+        payload=row['payload']
+        receipt={'schemaVersion':1,'contract':'rocksuite.climb-receipt.v1','id':uid(),
+            **{k:payload[k] for k in ('idempotencyKey','climbId','revisionId','revision','operation')},
+            'payloadSha256':row['payload_sha256'],'complete':True,'receivedAt':'2026-11-19T00:00:00Z','through':str(payload['revision'])}
+        with connect() as db:
+            assembly.accepted(db,row,receipt)
+            owner['heads']=[{'climb_id':payload['climbId'],'revision':payload['revision'],'revision_id':payload['revisionId'],
+                'operation':'UPSERT','context_ids':[r['id'] for r in payload['records'] if r['id']!=payload['climbId']]}]
+            sent={r['id']:r['revision'] for r in payload['records'] if 'referenceRevision' not in r}
+            stored={r['record_id']:r['accepted_revision'] for r in db.execute(
+                'SELECT record_id,accepted_revision FROM climb_record_revisions WHERE source_id=%s',(f['source'],)).fetchall()}
+            self.assertEqual({k:stored[k] for k in sent},sent)
+        # The isolated owner never shows these records, as after it withdraws them.
+        candidate=self.candidate(f)[3]
+        omissions=[{'element':element,'reason':'Synthetic independently verified absence','sourceDocumentId':f['version'],
+            'sourceSha256':f['sha'],'assessmentId':uid(),'evidenceSha256':f['sha']} for element in candidate['missing']]
+        with connect() as db,patch.object(assessment,'omissions',return_value=omissions):
+            assembly.persist_candidate(db,version,candidate,assembly.approved_rows(db,f['version']),owner)
+            again=db.execute("SELECT * FROM climb_outbox WHERE version_id=%s AND state='pending'",(f['version'],)).fetchone()
+        self.assertIsNotNone(again)
+        self.assertEqual({r['id']:r['revision'] for r in again['payload']['records'] if 'referenceRevision' not in r},
+                         {k:v+2 for k,v in sent.items()})
+
     def test_reviewed_input_keeps_source_subject_and_current_approval_scope(self):
         f=self.fixture();neighbor=self.fixture(f);unrelated=self.fixture()
         with connect() as db:
@@ -907,6 +932,41 @@ class ClimbDeliveryTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class RecordRevisionTests(unittest.TestCase):
+    """Contribution revisions against the owner's rules: never below the owner's, never equal with other contents."""
+    KEY='rocksuite:source:record'
+
+    def owner(self,revision,withdrawn):
+        return {'contributions':[{'key':self.KEY,'revision':revision,'withdrawn':withdrawn},
+                                 {'key':'climbing_ingest:source:legacy','revision':268064,'withdrawn':True}]}
+
+    def test_a_hidden_withdrawn_record_returns_above_the_owners_withdrawal(self):
+        # Cabo, 2026-11-19: accepted at 2, withdrawn by the owner at 3, then left out of the snapshot.
+        prior={'revision':2,'content_sha256':'same','accepted_revision':2}
+        self.assertEqual(assembly.record_revision(prior,None,self.KEY,'same'),4)
+        self.assertEqual(assembly.record_revision(prior,None,self.KEY,'changed'),4)
+        # Sent once at 4, the next assembly keeps 4 instead of climbing again.
+        self.assertEqual(assembly.record_revision({**prior,'revision':4},None,self.KEY,'same'),4)
+        self.assertEqual(assembly.record_revision({**prior,'revision':4},None,self.KEY,'changed'),5)
+
+    def test_a_visible_withdrawn_record_is_raised_once(self):
+        prior={'revision':2,'content_sha256':'same','accepted_revision':2}
+        self.assertEqual(assembly.record_revision(prior,self.owner(3,True),self.KEY,'same'),4)
+        self.assertEqual(assembly.record_revision({**prior,'revision':4},self.owner(3,True),self.KEY,'same'),4)
+        self.assertEqual(assembly.record_revision({**prior,'revision':4},self.owner(3,True),self.KEY,'changed'),5)
+
+    def test_live_and_new_records_keep_their_revisions(self):
+        prior={'revision':5,'content_sha256':'same','accepted_revision':5}
+        self.assertEqual(assembly.record_revision(prior,self.owner(5,False),self.KEY,'same'),5)
+        self.assertEqual(assembly.record_revision(prior,self.owner(5,False),self.KEY,'changed'),6)
+        # The owner is ahead (another assembly of a shared record was accepted): never send below it.
+        self.assertEqual(assembly.record_revision(prior,self.owner(7,False),self.KEY,'changed'),8)
+        self.assertEqual(assembly.record_revision(None,None,self.KEY,'new'),1)
+        self.assertEqual(assembly.record_revision(None,self.owner(3,True),self.KEY,'new'),4)
+        # Assembled but never accepted: nothing on the owner side to rise above.
+        self.assertEqual(assembly.record_revision({'revision':3,'content_sha256':'same','accepted_revision':None},None,self.KEY,'same'),3)
 
 
 class CompilerFailureTests(unittest.TestCase):

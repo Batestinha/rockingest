@@ -804,6 +804,16 @@ must be reported and resolved without silently replacing human work.
 Further source evidence for an already identified climb updates that climb;
 it does not create another climb merely because a different source supplied it.
 
+Every record in a delivery carries this source's contribution revision. The
+owner refuses a revision below its own, and an equal revision with different
+contents. Withdrawing a contribution (a climb withheld until complete, or
+context released with it) raises that revision by one. Once no live
+contribution names this source, the owner leaves the record out of the
+assembly snapshot. Rockingest therefore records the last revision the owner
+accepted for each record (`climb_record_revisions.accepted_revision`), and
+re-sends a record hidden from the snapshot at least two above it. A visible
+withdrawn contribution is raised once, not again on every assembly.
+
 Assembly applies the owner's permanent identity merges before resolving ancestry.
 A historical parent link between two identities merged into one record becomes
 internal to that record; it must not become a self-parent conflict. Keep its

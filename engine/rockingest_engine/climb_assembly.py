@@ -387,12 +387,9 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
             records.append({**record,'revision':record['referenceRevision']});continue
         hashed = wire_digest(record)
         prior = db.execute('SELECT * FROM climb_record_revisions WHERE source_id=%s AND record_id=%s', (version['source_id'], record['id'])).fetchone()
-        accepted = next((s for s in owner['records'] if s['record']['id'] == record['id']), None)
-        accepted_revision = max([c['revision'] for c in (accepted or {}).get('contributions', []) if c['key']=='rocksuite:'+str(version['source_id'])+':'+record['id']], default=0)
-        revision = max(prior['revision'] if prior else 0, accepted_revision)
-        withdrawn=any(c['withdrawn'] for c in (accepted or {}).get('contributions',[]) if c['key']=='rocksuite:'+str(version['source_id'])+':'+record['id'])
-        if not prior or prior['content_sha256'] != hashed or withdrawn:
-            revision += 1
+        revision = record_revision(prior, next((s for s in owner['records'] if s['record']['id'] == record['id']), None),
+                                   'rocksuite:'+str(version['source_id'])+':'+record['id'], hashed)
+        if not prior or prior['revision'] != revision or prior['content_sha256'] != hashed:
             db.execute('''INSERT INTO climb_record_revisions(source_id,record_id,revision,content_sha256) VALUES(%s,%s,%s,%s)
                 ON CONFLICT(source_id,record_id) DO UPDATE SET revision=excluded.revision,content_sha256=excluded.content_sha256''',
                 (version['source_id'], record['id'], revision, hashed))
@@ -732,6 +729,26 @@ def seal(row,candidate):
     return {**unsigned, 'evidenceSha256': wire_digest(unsigned)}
 
 
+def record_revision(prior, accepted, key, hashed):
+    """The contribution revision to send for one record.
+
+    The owner refuses a revision below its own, and an equal revision with other contents. Withdrawing a
+    contribution raises its revision by one, and once no live contribution names this source the owner leaves
+    the record out of the assembly snapshot. A hidden record therefore goes out at least two above the last
+    revision the owner accepted. Cabo, 2026-11-19: four withdrawn approaches were re-sent at revision 2
+    against the owner's 3 and refused 130 times as "A supporting record changed after assembly".
+    A visible withdrawn contribution is raised once, not again on every assembly."""
+    mine = [c for c in (accepted or {}).get('contributions', []) if c['key'] == key]
+    owner = max([c['revision'] for c in mine], default=0)
+    base = max(prior['revision'] if prior else 0, owner)
+    floor = prior['accepted_revision'] + 2 if accepted is None and prior and prior.get('accepted_revision') else 0
+    if not prior or prior['content_sha256'] != hashed:
+        return max(base + 1, floor)
+    if any(c['withdrawn'] for c in mine) and base <= owner:
+        return owner + 1
+    return max(base, floor)
+
+
 def accepted(db,row,receipt):
     """Record the owner's acceptance; the caller asks for assembly once this has committed."""
     compiler('receipt',receipt)
@@ -740,6 +757,12 @@ def accepted(db,row,receipt):
     from .climb_assets import acknowledge_maps
     acknowledge_maps(db,row['payload'])
     db.execute("UPDATE climb_outbox SET state='delivered',receipt=%s,error_code=NULL,delivered_at=now() WHERE id=%s AND state<>'delivered'",(Jsonb(receipt),row['id']))
+    # The owner now holds these revisions. A withdrawal accepts only the climb's own record.
+    for record in row['payload']['records']:
+        if 'referenceRevision' in record or receipt['operation']=='WITHDRAW' and record['id']!=row['payload']['climbId']:
+            continue
+        db.execute('''UPDATE climb_record_revisions SET accepted_revision=greatest(coalesce(accepted_revision,0),%s)
+            WHERE source_id=%s AND record_id=%s''',(record['revision'],row['source_id'],record['id']))
     if receipt['operation']=='WITHDRAW' and (row['payload'].get('withdrawal') or {}).get('kind')=='PENDING_COMPLETION':
         # Withheld, not finished: the climb keeps working toward a complete delivery.
         db.execute('''UPDATE climb_work SET state='pending',generation=generation+1,last_progress_at=now(),updated_at=now()
