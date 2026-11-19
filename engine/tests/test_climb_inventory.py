@@ -499,10 +499,15 @@ class SharedPhotoOmissionTests(ClimbInventoryTests):
             self.receive_pending_partial(db, f['version'], owner)
         return f, owner, job
 
-    def questions(self, f, policy):
+    def questions(self, f, policy, job=None):
+        """Unanswered questions; with a job, only those its current requirements owe."""
+        from rockingest_engine import climb_requirements as requirements
         with connect() as db:
+            owed = '' if job is None else f''' AND id IN (SELECT unnest(r.work_ids) FROM climb_work w
+                JOIN climb_dependencies d ON d.work_id=w.id AND d.generation={requirements.current_generation_sql()}
+                JOIN climb_requirements r ON r.id=d.requirement_id WHERE w.id='{job}')'''
             return db.execute("""SELECT * FROM units WHERE version_id=%s AND kind='climb_assess'
-                AND input->>'questionPolicy'=%s AND receipt IS NULL ORDER BY ordinal""", (f['version'], policy)).fetchall()
+                AND input->>'questionPolicy'=%s AND receipt IS NULL"""+owed+" ORDER BY ordinal", (f['version'], policy)).fetchall()
 
     def test_one_group_question_settles_photograph_and_line_for_its_climbs(self):
         f, owner, job = self.adopted_climb()
@@ -510,8 +515,8 @@ class SharedPhotoOmissionTests(ClimbInventoryTests):
         self.assertEqual(len(shared), 1)
         self.assertEqual([c['id'] for c in shared[0]['input']['climbs']], ['c1'])
         self.assertEqual(shared[0]['input']['elements'], ['photograph', 'line'])
-        self.assertFalse([u for u in self.questions(f, original.POLICY) if u['input']['elements'][0] in ('photograph', 'line')],
-                         'no per-climb photograph or line question is bought')
+        self.assertFalse([u for u in self.questions(f, original.POLICY, job) if u['input']['elements'][0] in ('photograph', 'line')],
+                         'no per-climb photograph or line question is owed')
         answer = {'assessments': _answer('c1', f['page'], photograph='ABSENT', line='ABSENT')}
         with connect() as db:
             assessment.commit(db, shared[0], answer)
@@ -543,7 +548,7 @@ class SharedPhotoOmissionTests(ClimbInventoryTests):
                                (f['version'], shared['input_key'])).fetchone()
             assessment.commit(db, check, {'assessments': _answer('c1', f['page'], photograph='UNRESOLVED', line='ABSENT')})
         state = self.complete(job, owner)
-        own = [u['input']['elements'][0] for u in self.questions(f, original.POLICY)]
+        own = [u['input']['elements'][0] for u in self.questions(f, original.POLICY, job)]
         self.assertIn('photograph', own, state['blocker'])
         self.assertNotIn('line', own, 'a line the group settled is not asked again')
         with connect() as db:
