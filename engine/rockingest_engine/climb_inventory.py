@@ -904,10 +904,19 @@ def decision(structure, subject):
 def correct_adopted(db, version_id, *, apply=False):
     """Apply verified printed values to every adopted inventory of a version; read-only unless apply."""
     version = db.execute('SELECT * FROM versions WHERE id=%s', (version_id,)).fetchone()
-    result = {}
+    result, held = {}, set()
     for row in db.execute('SELECT * FROM climb_inventories WHERE version_id=%s ORDER BY sector_subject_id', (version_id,)).fetchall():
         planned = corrections(db, row)
         result[str(row['sector_subject_id'])] = apply_corrections(db, version, row) if apply else sorted(planned)
+        fresh = db.execute('SELECT structure FROM climb_inventories WHERE version_id=%s AND sector_subject_id=%s',
+                           (version_id, row['sector_subject_id'])).fetchone()['structure'] if apply else row['structure']
+        held |= {s for s, e in (fresh.get('readings') or {}).items() if e.get('held') and e.get('facts') != 'MATCH'}
+    if apply and held:
+        # A held reading is judged again only when its climb completes (reassess);
+        # an idle held climb never would. Ask each once (2026-11-19: 6 idle on Cabo).
+        from .climb_assembly import request
+        request(db, version_id, subjects=sorted(held))
+    result['heldRequested'] = sorted(held)
     return result
 
 
