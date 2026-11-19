@@ -178,6 +178,23 @@ class ApproachRoutingTests(unittest.TestCase):
         self.assertEqual(recheck['input'], {**data, 'retainedProof': {'unitId': str(earlier_id), 'proofBlob': 'c'*64}})
         self.assertEqual(candidate['errors'], ['approach_routing_pending:'+self.guide['id']])
 
+    def test_a_later_recheck_names_the_request_the_retained_proof_was_issued_for(self):
+        """v4 re-reading a proof that v3 itself re-read keeps the ORIGINAL request id (the proof is bound to it)."""
+        from rockingest_engine.db import stable_id
+        routing.prepare(self.db, self.version, copy.deepcopy(self.candidate))
+        data = {k: v for k, v in self.units('trace')[0]['input'].items() if k != 'retainedProof'}
+        self.db.execute('DELETE FROM units')
+        original = str(uuid4())
+        v3_key = wire_digest(['rocksuite-guide-trace-v3', data])
+        v3_id = stable_id(self.version['id'], 'climb_approach_route', v3_key)
+        self.db.execute('INSERT INTO units(id,version_id,kind,input_key,input,receipt) VALUES(%s,%s,%s,%s,%s,%s)',
+            (v3_id, self.version['id'], 'climb_approach_route', v3_key,
+             Jsonb({**data, 'retainedProof': {'unitId': original, 'proofBlob': 'c'*64}}),
+             Jsonb({'recipe': 'rocksuite-guide-trace-v3', 'dependencySha256': v3_key, 'proofBlob': 'c'*64})))
+        routing.prepare(self.db, self.version, copy.deepcopy(self.candidate))
+        recheck = next(u for u in self.units('trace') if u['input_key'] == wire_digest([routing.TRACE_RECIPE, data]))
+        self.assertEqual(recheck['input']['retainedProof'], {'unitId': original, 'proofBlob': 'c'*64})
+
     def test_retired_work_fails_without_calling_the_owner(self):
         with patch.object(routing, 'fetch_proof') as fetch:
             for data in ({'sourceId': str(uuid4()), 'point': [0, 0], 'approach': {}},
