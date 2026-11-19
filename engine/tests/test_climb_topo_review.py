@@ -191,6 +191,42 @@ class TopoReviewStepsTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT receipt FROM units WHERE id=%s', (unit['id'],)).fetchone()['receipt'], receipt,
                              'The spent verdict stays immutable')
 
+    def connections(self, items):
+        """Replace the configured accounts; escalation_route() restores the whole configuration."""
+        with connect() as db:
+            db.execute("UPDATE settings SET configuration=jsonb_set(configuration,'{connections}',%s) WHERE id=1", (Jsonb(items),))
+
+    def test_an_escalated_review_no_account_can_take_waits_without_polling_until_one_returns(self):
+        _, unit, _ = self.fixture(staged=True)
+        self.escalation_route(FABLE)
+        unit = self.spent(unit)
+        key = recovery.escalation_key(unit['input_key'], recovery.MAX_ROUNDS)
+        self.connections([])
+        state = lambda db, i: db.execute("""SELECT error_code,workflow_id,retry_at>now()+interval '29 days' parked
+            FROM units WHERE id=%s""", (i,)).fetchone()
+        with connect() as db:
+            climb_topos.commit(db, unit, self.verdict())
+            review = db.execute('SELECT * FROM units WHERE version_id=%s AND input_key=%s', (unit['version_id'], key)).fetchone()
+            self.assertFalse(recovery.escalation_available(db))
+            self.assertFalse(recovery.park_escalation(db, unit, 'provider_account_unavailable'), 'only escalated reviews park')
+            self.assertFalse(recovery.park_escalation(db, review, 'provider_rate_limited'), 'a rate limit is ordinary waiting')
+            self.assertTrue(recovery.park_escalation(db, review, 'provider_account_unavailable'))
+            self.assertEqual(dict(state(db, review['id'])), {'error_code': recovery.PARKED, 'workflow_id': None, 'parked': True})
+            recovery._swept[0] = float('-inf'); recovery.sweep(db)
+            self.assertTrue(state(db, review['id'])['parked'], 'no account yet: it stays parked')
+        self.connections([{'id': str(uid()), 'enabled': True, 'credential_file': '/run/test-credential', 'provider': 'anthropic',
+                           'access_type': 'subscription', 'endpoint': None}])
+        with connect() as db:
+            self.assertTrue(recovery.escalation_available(db))
+            self.assertFalse(recovery.park_escalation(db, review, 'provider_account_unavailable'),
+                             'with an enabled account the route is only busy')
+            recovery._swept[0] = float('-inf')
+            with patch('rockingest_engine.climb_execution.hand_off') as handed:
+                recovery.sweep(db)
+            woken = state(db, review['id'])
+            self.assertEqual((woken['error_code'], woken['parked']), (recovery.PARKED, None))
+            handed.assert_any_call(str(unit['version_id']))
+
     def test_the_chosen_model_reviews_the_same_cleanup_and_gets_bounded_rounds_of_its_own(self):
         f, unit, values = self.fixture(staged=True)
         self.escalation_route(FABLE)

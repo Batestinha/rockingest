@@ -274,6 +274,43 @@ def escalation_route(db):
     return bool(policy and policy.get('primary'))
 
 
+# An escalated review whose route has no enabled account waits without polling
+# (sidecar-e7, 2026-11-19): it asked again every ~80 s, 102 times for one Cabo
+# photo with Claude disabled. The escalation sweep wakes it once an account of
+# the route's kind is enabled again; the code says why it waits.
+PARKED = 'topo_escalation_route_unavailable'
+PARK_SECONDS = 30 * 86400
+
+
+def escalation_available(db):
+    """A chosen escalation route with at least one enabled account of its kind."""
+    from .provider import configured_accounts
+    row = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
+    if not row:
+        return False
+    policy = (row['configuration'].get('routing') or {}).get('tasks', {}).get(ESCALATION_TASK) or {}
+    return any(choice and configured_accounts(row['configuration'], choice)
+               for choice in [policy.get('primary'), *policy.get('fallbacks', [])])
+
+
+def park_escalation(db, unit, code):
+    """Park an escalated review that no account can take; True when parked."""
+    from .recovery import NO_ROUTE
+    if (unit['kind'] != 'climb_topo_verify' or not escalated(unit['input'])
+            or code not in ('provider_account_unavailable', NO_ROUTE) or escalation_available(db)):
+        return False
+    db.execute('''UPDATE units SET attempt=attempt+1,workflow_id=NULL,error_code=%s,
+        retry_at=now()+make_interval(secs=>%s) WHERE id=%s''', (PARKED, PARK_SECONDS, unit['id']))
+    if unit.get('error_code') != PARKED:
+        audit(db, None, 'topo.escalation_parked', unit['id'], {'reason': code, 'task': ESCALATION_TASK})
+    return True
+
+
+def wake_parked(db):
+    return db.execute("""UPDATE units SET retry_at=NULL WHERE kind='climb_topo_verify' AND error_code=%s
+        AND receipt IS NULL AND workflow_id IS NULL AND input ? 'escalation' RETURNING id,version_id""", (PARKED,)).fetchall()
+
+
 def root_of(unit):
     data = unit['input']
     return (data.get('topoVerification') or {}).get('rootKey') or data.get('cleanupRootKey', unit['input_key'])
@@ -316,6 +353,13 @@ def sweep(db, *, clock=time.monotonic):
     if clock() - _swept[0] < SWEEP_SECONDS or not escalation_route(db):
         return 0
     _swept[0] = clock()
+    if escalation_available(db):
+        woken = wake_parked(db)
+        if woken:
+            audit(db, None, 'topo.escalation_woken', None, {'units': len(woken)})
+            from .climb_execution import hand_off
+            for version_id in sorted({str(r['version_id']) for r in woken}):
+                hand_off(version_id)
     from .climb_topo_review import keys
     # Before escalation existed, a spent review step was recorded as an unresolved localization.
     rows = db.execute("""SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id AND v.current
