@@ -478,9 +478,12 @@ def maintain(db):
 # A reading with no current fact at all, waiting for a definition it can never get
 # (618 of Cabo's 789 such climbs, 2026-11-19), is not re-completed until a fact of
 # it is current again; its generation keeps counting, so it is then due at once.
+# Facts are found by subject alone (a handful each): compared through its index, the
+# version also ANDed a bitmap of every fact of the version, ~1 s per check on Cabo.
 DEAD_READING = """(w.state='waiting' AND w.blocker='["source_definition_pending"]'::jsonb AND NOT EXISTS(
     SELECT 1 FROM source_entity_bindings rb JOIN facts rf ON rf.subject_key=rb.entity_key
-    AND NOT rf.superseded AND NOT rf.removed WHERE rb.source_subject_id=w.subject_id AND rf.version_id=w.version_id))"""
+    AND NOT rf.superseded AND NOT rf.removed WHERE rb.source_subject_id=w.subject_id
+    AND rf.version_id::text=w.version_id::text))"""
 # A retained completion ticket older than this also joins the next batch (AGED_SLOTS per batch).
 AGED_SECONDS = 7200
 AGED_SLOTS = 2
@@ -504,8 +507,12 @@ def prioritize_pending(db):
     Inputs, generations, delays, running work and proof gates stay unchanged.
     """
     from .climb_execution import QUEUE
+    # Each ticket finds its climb by primary key. Joined on the text of w.id, every
+    # ticket re-scanned its source's whole climb_work (the queue's statistics say one
+    # ticket; ~1,100 waited): the ranked batch then took over 90 s on Cabo (2026-11-19).
     scope = '''FROM dbos.workflow_status q JOIN climb_work w
-        ON split_part(q.workflow_uuid,':',2)=w.id::text
+        ON w.id=CASE WHEN q.workflow_uuid ~ '^complete-climb:[0-9a-f-]{36}:'
+            THEN split_part(q.workflow_uuid,':',2)::uuid END
         JOIN versions v ON v.id=w.version_id JOIN sources s ON s.id=w.source_id
         WHERE q.queue_name=%s AND q.name='complete_climb' AND q.status='ENQUEUED'
         AND q.workflow_uuid LIKE 'complete-climb:%%' AND v.current AND s.retired_at IS NULL
