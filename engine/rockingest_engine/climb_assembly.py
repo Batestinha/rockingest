@@ -100,6 +100,9 @@ def source_rebuild_held(db, source_id):
 
 
 def request(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb_id=None):
+    from .source_attachments import version_is_attachment
+    if version_is_attachment(db, version_id):
+        return  # An attachment never assembles climbs of its own (source_attachments).
     from .climb_work import enabled, changed
     if enabled(db, version_id):
         changed(db, version_id, unit_id=unit_id, subjects=subjects,asset_id=asset_id,climb_id=climb_id)
@@ -127,6 +130,10 @@ def maintain(db):
         AND v.sha256 IS NOT NULL AND (s.retired_at IS NULL OR EXISTS(SELECT 1 FROM climb_withdrawal_requests w WHERE w.source_id=s.id)) ORDER BY q.version_id LIMIT 4 FOR UPDATE OF q SKIP LOCKED''').fetchall()
     for row in rows:
         from .climb_work import enabled, discover
+        from .source_attachments import version_is_attachment
+        if version_is_attachment(db, row['version_id']):
+            db.execute('UPDATE climb_assembly_requests SET queued_generation=generation,completed_generation=generation WHERE version_id=%s', (row['version_id'],))
+            continue
         if enabled(db, row['version_id']) and not db.execute('''SELECT 1 FROM versions v
             JOIN climb_withdrawal_requests w ON w.source_id=v.source_id WHERE v.id=%s''',(row['version_id'],)).fetchone():
             discover(db, row['version_id'])
@@ -419,6 +426,9 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
 
 
 def queue(db, version, payload, owner=None):
+    from .source_attachments import is_attachment
+    if is_attachment(db, version['source_id']):
+        raise ValueError('attachment_never_delivers')
     # The outbox never accepts Raw Facts, even when invoked by recovery code.
     payload=compiler('validateGraph',{'payload':payload,'snapshot':owner if owner is not None else snapshot(str(version['source_id']))})
     assembly=db.execute('SELECT * FROM climb_assemblies WHERE id=%s',(payload['assembly']['id'],)).fetchone()
