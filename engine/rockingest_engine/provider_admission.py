@@ -29,10 +29,38 @@ def route_key(account, choice):
                               'reasoningSettings': choice.get('reasoningSettings') or {}})
 
 
+# One "model unavailable" can be the provider's transient answer: the only Grok route rested
+# 6 h after a single one following 17 successes, and all AI work stopped (2026-11-19). That code
+# rests a route briefly at first, doubling while rejections continue; the full rest needs
+# REJECTIONS_BEFORE_REST in a row. A rejected setting (reasoning effort) is not transient.
+FIRST_REJECTION_SECONDS = 600
+REJECTIONS_BEFORE_REST = 4
+TRANSIENT_REJECTIONS = frozenset(('agent_model_unavailable',))
+
+
+def rejection_seconds(db, account, choice, code):
+    """How long a rejected route rests: short and doubling for a possibly transient rejection."""
+    if code not in TRANSIENT_REJECTIONS:
+        return MODEL_REJECTION_SECONDS
+    recent = db.execute('''SELECT state, error_code FROM agent_attempts
+        WHERE selection->'connection'->>'id'=%s AND selection->'choice'->>'model'=%s
+        AND created_at>now()-interval '1 day' AND reused_from_id IS NULL AND state IN ('succeeded','failed')
+        ORDER BY created_at DESC LIMIT %s''', (str(account['id']), choice['model'], REJECTIONS_BEFORE_REST)).fetchall()
+    consecutive = 0
+    for row in recent:
+        if row['state'] == 'succeeded':
+            break
+        if row['error_code'] in TRANSIENT_REJECTIONS:
+            consecutive += 1
+    if consecutive >= REJECTIONS_BEFORE_REST:
+        return MODEL_REJECTION_SECONDS
+    return min(3600, FIRST_REJECTION_SECONDS * 2 ** max(0, consecutive - 1))
+
+
 def reject_route(db, account, choice, code):
     db.execute('''INSERT INTO cooldowns(key,until_at,reason) VALUES(%s,now()+make_interval(secs=>%s),%s)
         ON CONFLICT(key) DO UPDATE SET until_at=greatest(cooldowns.until_at,excluded.until_at),reason=excluded.reason''',
-               (route_key(account, choice), MODEL_REJECTION_SECONDS, code))
+               (route_key(account, choice), rejection_seconds(db, account, choice, code), code))
 
 
 def limits(db):

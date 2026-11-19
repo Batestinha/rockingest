@@ -423,3 +423,32 @@ class AdmissionTests(unittest.TestCase):
         with ExitStack() as stack:
             db=self.session(stack)
             with admission.reserve(db,'topo_verification',uid(),0,self.settings):pass
+
+
+class RejectionRestTests(unittest.TestCase):
+    """A single transient "model unavailable" must not rest the only route for 6 h (2026-11-19)."""
+
+    def rest(self, history, code='agent_model_unavailable'):
+        class Db:
+            def execute(self, sql, params):
+                class Rows:
+                    def fetchall(self):
+                        return [{'state': s, 'error_code': e} for s, e in history]
+                return Rows()
+        return admission.rejection_seconds(Db(), {'id': 'a'}, {'model': 'grok'}, code)
+
+    def test_a_first_transient_rejection_rests_briefly_and_doubles_while_it_repeats(self):
+        unavailable = ('failed', 'agent_model_unavailable')
+        self.assertEqual(self.rest([]), admission.FIRST_REJECTION_SECONDS)
+        self.assertEqual(self.rest([unavailable]), admission.FIRST_REJECTION_SECONDS)
+        self.assertEqual(self.rest([unavailable, unavailable]), 2 * admission.FIRST_REJECTION_SECONDS)
+        self.assertEqual(self.rest([unavailable] * 3), min(3600, 4 * admission.FIRST_REJECTION_SECONDS))
+        self.assertEqual(self.rest([unavailable] * admission.REJECTIONS_BEFORE_REST), admission.MODEL_REJECTION_SECONDS)
+
+    def test_a_success_resets_the_count(self):
+        unavailable = ('failed', 'agent_model_unavailable')
+        self.assertEqual(self.rest([unavailable, ('succeeded', None), unavailable, unavailable]),
+                         admission.FIRST_REJECTION_SECONDS)
+
+    def test_a_rejected_setting_still_rests_fully(self):
+        self.assertEqual(self.rest([], 'agent_reasoning_effort_invalid'), admission.MODEL_REJECTION_SECONDS)
