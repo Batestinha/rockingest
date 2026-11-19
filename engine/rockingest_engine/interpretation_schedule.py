@@ -71,7 +71,7 @@ def first_in_queue(candidates):
 
 
 def choose(candidates, costs, last_served=None, *, finish_reviews=False,
-           groups=None,occupied_families=(),history=None):
+           groups=None,occupied_families=(),history=None,read_awaited=False):
     if not candidates: return None
     # Finish a retained paid response after a technical commit failure before
     # another full root rotation. Only its first replay qualifies; another
@@ -89,6 +89,12 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
             # independent review of a correction that just finished. At most
             # one slot receives this allowance; the other stays available.
             candidates=closing
+    if read_awaited:
+        # The source's own topo that held climbs wait on (climb_work.awaited_readings). It has no climb
+        # hint, so the climb preference below always found a cheaper repair and never read it (Cabo,
+        # 2026-11-19: 0 of 97 attachment roots in 4 h). Like the finishing review, at most one slot.
+        awaited=[c for c in candidates if c.get('awaited_reading')]
+        if awaited:return min(awaited,key=lambda c:(c['ordinal'],str(c['id'])))
     focused=ready_climb(candidates,history)
     if focused:return focused
     last_served=last_served or {}
@@ -200,8 +206,13 @@ def schedule(db):
             AND c.roots ? (u.input->>'rootId'))
         AND (u.retry_at IS NULL OR u.retry_at<=now()) ORDER BY u.ordinal
         FOR UPDATE OF u SKIP LOCKED''',(list(KINDS),)).fetchall()
-    from .climb_work import eligible_units
-    candidates=eligible_units(db,candidates)
+    from .climb_work import awaited_readings, eligible_units
+    readings=awaited_readings(db,sorted({str(c['version_id']) for c in candidates}))
+    candidates=eligible_units(db,candidates,readings=readings)
+    for candidate in candidates:
+        candidate['awaited_reading']=(str(candidate['version_id']),candidate['input'].get('rootId')) in readings
+    # One awaited reading at a time: a running one holds the allowance.
+    reading_occupied=any((str(r['version_id']),r['root']) in readings for r in running)
     for candidate in candidates:
         candidate['queue_position']=(float(candidate['family_added_seconds']),float(candidate['source_added_seconds']),str(candidate['version_id']))
     from .climb_work_order import annotate as climb_dependencies
@@ -245,9 +256,11 @@ def schedule(db):
         eligible=[c for c in candidates if c['input']['rootId'] not in occupied
                   and str(c['version_id']) not in deferred_versions]
         selected=choose(eligible,costs,last_served,finish_reviews=not review_occupied,
-                        groups=groups,occupied_families=occupied_families,history=history)
+                        groups=groups,occupied_families=occupied_families,history=history,
+                        read_awaited=not reading_occupied)
         if not selected:break
         closing_review=selected.get('review_after_correction',False) or selected.get('review_after_partial',False)
+        awaited=selected.get('awaited_reading',False)
         # Preparation and human review lock the source before its records.
         # Stand aside while another transaction owns it; never wait here with
         # the selected queue rows locked, and never dispatch stale context.
@@ -276,6 +289,7 @@ def schedule(db):
         record_admission(db,selected)
         occupied.update(selected['input'].get('imageVariantRoots',[selected['input']['rootId']]))
         review_occupied=review_occupied or closing_review
+        reading_occupied=reading_occupied or awaited
         reserved+=1
         # A just-reserved slot counts toward fairness before it starts a span.
         source=str(selected['version_id']);root=selected['input']['rootId'];lane=selected['input'].get('lane','recovery')
