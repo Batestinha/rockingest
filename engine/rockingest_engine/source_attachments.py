@@ -329,6 +329,7 @@ def extend(db, parent_version):
                    (parent,))
         db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (parent,))
     announce_read(db, parent, attachments)
+    announce_accounted(db, parent, attachments)
     return added
 
 
@@ -348,6 +349,25 @@ def announce_read(db, parent, attachments):
         links_read(db, parent)
         if read['n']:
             reopen_absences(db, parent, attachment['source_id'])
+
+
+def announce_accounted(db, parent, attachments):
+    """When identity work ties a read attachment's loose lines (original_signals.loose_lines), the climbs
+    held as original_linked_document_unbound are judged again: once per change of the count."""
+    from .original_signals import loose_lines, links_read
+    loose = loose_lines(db, parent)
+    for attachment in attachments:
+        version = str(attachment['version_id'])
+        if not extended(db, parent, version):
+            continue
+        count = int(loose.get(version, 0))
+        last = db.execute('''SELECT (details->>'loose')::int n FROM audit WHERE resource_id=%s
+            AND action='interpretation.attachment_accounted' AND details->>'attachmentVersion'=%s
+            ORDER BY id DESC LIMIT 1''', (parent, version)).fetchone()
+        if (last['n'] if last else 0) == count:
+            continue
+        audit(db, None, 'interpretation.attachment_accounted', parent, {'attachmentVersion': version, 'loose': count, 'policy': EXTENSION})
+        links_read(db, parent)
 
 
 def extended(db, parent, attachment_version):

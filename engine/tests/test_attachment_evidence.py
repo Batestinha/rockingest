@@ -107,13 +107,40 @@ class TheParentReadsItsAttachments(unittest.TestCase):
             after = db.execute('SELECT generation FROM climb_work WHERE version_id=%s', (version,)).fetchone()['generation']
             self.assertEqual(after, before + 1)
             self.assertEqual(signals.absence_blockers(db, dict(row), 'photograph', evidence), [])
-            # Read is not enough: the photo and line questions SEE its pages, after their own, once each.
+            # Read is not enough: a small own topo's PICTURES are shown to the photo and line questions,
+            # after their own pages, once each; text pages and other elements keep their evidence.
             from rockingest_engine import climb_omission_evidence as original
             own = db.execute('SELECT id,number,sha256,image_blob,text,title,url FROM pages WHERE id=%s', (own_page,)).fetchall()
+            self.assertEqual(original.attached_documents(db, dict(row), 'line', own), own, 'a text page is not a picture')
+            db.execute('UPDATE pages SET image_blob=%s WHERE id=%s', ('9' * 64, first_page))
             shown = original.attached_documents(db, dict(row), 'line', own)
             self.assertEqual([str(p['id']) for p in shown], [str(own_page), str(first_page)])
             self.assertEqual(original.attached_documents(db, dict(row), 'location', own), own, 'location keeps its evidence')
             self.assertEqual(original.attached_documents(db, dict(row), 'photograph', shown), shown, 'once each')
+            # A document too large to show whole is never cut short: nothing is shown, and its reading accounts for it.
+            with patch.object(signals, 'SHOWN_PICTURES', 0):
+                self.assertEqual(original.attached_documents(db, dict(row), 'line', own), own)
+            # A line its reading found but tied to no place or climb holds the absence until identity work ties it.
+            from rockingest_engine.db import uid, add_unit
+            from psycopg.types.json import Jsonb
+            work = add_unit(db, version, 'understand', 'synthetic-' + str(first_page), {})
+            revision = uid()
+            db.execute('''INSERT INTO interpretation_revisions(id,interpretation_id,work_id,graph_blob,validation)
+                VALUES(%s,%s,%s,%s,'[]')''', (revision, units[1]['id'], work, 'a' * 64))
+            db.execute('UPDATE interpretation_units SET revision_id=%s WHERE id=%s', (revision, units[1]['id']))
+            db.execute('''INSERT INTO topo_features(id,interpretation_id,revision_id,feature_key,image_sha256,kind,label,geometry,relationships,citation)
+                VALUES(%s,%s,%s,'line-1',%s,'route_line','1',%s,%s,'{}')''', (uid(), units[1]['id'], revision, '9' * 64,
+                Jsonb({'type': 'LineString', 'coordinates': [[0.1, 0.2], [0.3, 0.4]]}), Jsonb({'featureKeys': [], 'subjectKeys': []})))
+            fresh = db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone()
+            self.assertEqual(signals.absence_blockers(db, dict(fresh), 'photograph', evidence), ['original_linked_document_unbound:1'])
+            before = db.execute('SELECT generation FROM climb_work WHERE version_id=%s', (version,)).fetchone()['generation']
+            attachments.extend(db, fresh)
+            attachments.extend(db, fresh)
+            self.assertEqual(db.execute('SELECT generation FROM climb_work WHERE version_id=%s', (version,)).fetchone()['generation'],
+                             before + 1, 'a change in loose lines wakes the held climbs once')
+            db.execute('UPDATE topo_features SET superseded=true WHERE revision_id=%s', (revision,))
+            fresh = db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone()
+            self.assertEqual(signals.absence_blockers(db, dict(fresh), 'photograph', evidence), [])
             # A new attachment version retires the old units' facts and is read afresh.
             second, _ = self.attachment_version(db, child, 2, 'Sector topo, second edition.')
             self.assertEqual(attachments.extend(db, row), 1)

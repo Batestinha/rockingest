@@ -353,19 +353,24 @@ def linked_documents(db, version):
             state, reason = _document_state(row)
             found.setdefault(str(row['page_id']), []).append({'url': row['url'], 'state': state,
                 **({'reason': reason} if reason else {}), **({'version': row['current_version']} if state == 'read' else {})})
+    if any(d['state'] == 'read' for documents in found.values() for d in documents):
+        loose = loose_lines(db, key)
+        for documents in found.values():
+            for document in documents:
+                if document['state'] == 'read' and loose.get(str(document.get('version'))):
+                    document['loose'] = loose[str(document['version'])]
     if isinstance(version, dict):
         version[DOCUMENTS] = (now + DOCUMENT_STATE_SECONDS, found)
     return found
 
 
-MOST_ATTACHED_PAGES = 64
+SHOWN_PICTURES = 8  # A question shows a linked document's pictures whole up to this many (cost, ingestion speed).
+ACCOUNTED_KINDS = ('route_line', 'rock_photo', 'topo_reference')
 
 
-def attachment_pages(db, version, page_ids, *, images_only=False):
-    """Pages of the source's own READ documents that these pages link, once each, in link order.
-
-    Reading a linked topo is not enough: the photo and line questions must SEE it, or the assessor and its
-    verifier judge an absence without it (review 2026-11-19). Bounded; deterministic for one state."""
+def attachment_pages(db, version, page_ids):
+    """The pictures of the source's own READ documents these pages link, once each, in link order; or none
+    when together they exceed SHOWN_PICTURES (never a partial set: see absence_blockers)."""
     documents = linked_documents(db, version)
     versions = []
     for page in page_ids:
@@ -374,10 +379,27 @@ def attachment_pages(db, version, page_ids, *, images_only=False):
                 versions.append(document['version'])
     if not versions:
         return []
-    return db.execute('''SELECT id,number,sha256,image_blob,text,title,url FROM pages
-        WHERE version_id=ANY(%s::uuid[])''' + (' AND image_blob IS NOT NULL' if images_only else '') + '''
+    pictures = db.execute('''SELECT id,number,sha256,image_blob,text,title,url FROM pages
+        WHERE version_id=ANY(%s::uuid[]) AND image_blob IS NOT NULL
         ORDER BY array_position(%s::uuid[],version_id),number,id LIMIT %s''',
-        (versions, versions, MOST_ATTACHED_PAGES)).fetchall()
+        (versions, versions, SHOWN_PICTURES + 1)).fetchall()
+    return pictures if len(pictures) <= SHOWN_PICTURES else []
+
+
+LOOSE_SQL = '''SELECT split_part(i.source_key,':',2) attachment,count(*) loose
+    FROM interpretation_units i JOIN topo_features f ON f.interpretation_id=i.id AND f.revision_id=i.revision_id
+    WHERE i.version_id=%(version)s AND i.source_key LIKE %(prefix)s AND NOT f.superseded AND f.kind=ANY(%(kinds)s)
+    AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(coalesce(f.relationships->'subjectKeys','[]'::jsonb)) k(key)
+        JOIN source_entity_bindings b ON b.entity_key=k.key)
+    GROUP BY 1'''
+
+
+def loose_lines(db, parent_version_id):
+    """attachment version -> how many lines, photos or topo references the parent's reading of it found
+    but did not tie to any identified place or climb. Each could be a climb's line its absence would miss."""
+    from .source_attachments import UNIT_PREFIX
+    return {row['attachment']: row['loose'] for row in db.execute(LOOSE_SQL, {
+        'version': str(parent_version_id), 'prefix': UNIT_PREFIX + '%', 'kinds': list(ACCOUNTED_KINDS)}).fetchall()}
 
 
 def slice_documents(db, version, evidence, state):
@@ -440,15 +462,20 @@ def absence_blockers(db, version, element, evidence):
     - ``original_linked_document:N`` (photograph, line): the slice's pages link N documents of the
       source itself (its topos) that the parent has not read yet.
     - ``original_linked_document_unreadable:<code>``: one we could not read (our side). Held and fetched
-      again with backoff; never an absence. Only a document the website says is gone does not wait:
+      again with backoff; never an absence.
+    - ``original_linked_document_unbound:N``: read, but its verified reading found N lines, photos or topo
+      references it did not tie to an identified place or climb. Held until identity work ties them. Only a document the website says is gone does not wait:
       the accepted absence names it (unreadable_documents).
     """
     if element in PICTURE_ELEMENTS:
         unread = unread_documents(db, version, evidence)
         # Our failure to read the source's own topo is never its absence: held, and fetched again.
         ours = sorted({d.get('reason') or 'unreadable' for d in slice_documents(db, version, evidence, 'unreadable')})
+        # Read, but its reading left lines it did not tie to a place or climb: one may be this climb's.
+        loose = sum(d.get('loose', 0) for d in slice_documents(db, version, evidence, 'read'))
         return ((['original_linked_document:%d' % len(unread)] if unread else []) +
-                ['original_linked_document_unreadable:' + code for code in ours])
+                ['original_linked_document_unreadable:' + code for code in ours] +
+                (['original_linked_document_unbound:%d' % loose] if loose else []))
     if element not in LOCATION_ELEMENTS or not needs_links(db, version):
         return []
     found = index(db, version)

@@ -157,15 +157,17 @@ def original_links(db, version, element, pages):
 
 
 def attached_documents(db, version, element, pages, *, linked_from=None):
-    """A photograph or line question also shows the pages of the source's own documents its pages link
-    (an attachment's topo), after its own pages, once each. Other elements keep their evidence."""
+    """A photograph or line question also shows the pictures of the source's own documents its pages link
+    (an attachment's topo), after its own pages, once each, when they are few enough to show whole
+    (original_signals.SHOWN_PICTURES). A larger document is never cut short: its absence is judged by
+    whether the parent's verified reading of it accounted for every line it found (absence_blockers).
+    Other elements keep their evidence."""
     from . import original_signals
     if element not in original_signals.PICTURE_ELEMENTS:
         return pages
     have = {str(p['id']) for p in pages}
     added = [p for p in original_signals.attachment_pages(
-        db, version, linked_from if linked_from is not None else sorted(have),
-        images_only=linked_from is not None) if str(p['id']) not in have]
+        db, version, linked_from if linked_from is not None else sorted(have)) if str(p['id']) not in have]
     return [*pages, *added] if added else pages
 
 
