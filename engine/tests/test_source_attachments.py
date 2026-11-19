@@ -101,5 +101,37 @@ class AttachmentsAreCapturedAndNeverDeliver(unittest.TestCase):
             db.rollback()
 
 
+    def test_a_linked_picture_from_the_links_reader_becomes_an_attachment(self):
+        try:
+            from rockingest_engine import source_map_links
+        except ImportError:
+            self.skipTest('links reader not on this branch')
+        from rockingest_engine.db import connect, uid, add_unit
+        from rockingest_engine import climb_work
+        from psycopg.types.json import Jsonb
+        source, version = uid(), uid()
+        topo = 'https://static.example-builder.com/media/a1b2c3_00112233445566778899aabbccddeeff~mv2.jpg'
+        with connect() as db, patch('rockingest_engine.intake.schedule_next'), patch('rockingest_engine.intake.enqueue'):
+            db.execute("""INSERT INTO sources(id,identity,kind,display_name,url,climb_workflow)
+                VALUES(%s,%s,'web','Synthetic guide',%s,%s)""", (source, source, SITE, climb_work.POLICY))
+            db.execute('INSERT INTO versions(id,source_id,number,current) VALUES(%s,%s,1,true)', (version, source))
+            db.execute('INSERT INTO climb_work(id,source_id,version_id,subject_id) VALUES(%s,%s,%s,%s)', (uid(), source, version, uid()))
+            document = uid()
+            db.execute("INSERT INTO pages(id,version_id,number,url,text) VALUES(%s,%s,1,%s,'Sector page')", (document, version, SITE + 'sector'))
+            db.execute("""INSERT INTO pages(id,version_id,number,url,text,image_blob,container_page_id)
+                VALUES(%s,%s,2,%s,'',%s,%s)""", (uid(), version, OWN_MEDIA, 'b' * 64, document))
+            unit = add_unit(db, version, source_map_links.UNIT_KIND, source_map_links.UNIT_VERSION, {'stage': source_map_links.STAGE})
+            db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s', (Jsonb({'policy': source_map_links.POLICY,
+                'complete': True, 'pages': [{'pageId': document, 'number': 1, 'url': SITE + 'sector', 'links': [
+                    {'kind': 'document', 'format': 'jpg', 'href': topo, 'text': 'topo'},
+                    {'kind': 'document', 'format': 'pdf', 'href': THIRD_PARTY, 'text': 'anchors'}]}]}), unit))
+            self.assertEqual(attachments.adopt(db, version), 1)
+            child = db.execute('SELECT * FROM sources WHERE parent_id=%s', (source,)).fetchone()
+            self.assertEqual((child['url'], child['scope']), (topo, attachments.SCOPE))
+            self.assertIsNone(db.execute('SELECT 1 FROM discovered_pdfs WHERE source_id=%s AND url=%s', (source, THIRD_PARTY)).fetchone(),
+                              'a third-party document is not even offered')
+            db.rollback()
+
+
 if __name__ == '__main__':
     unittest.main()

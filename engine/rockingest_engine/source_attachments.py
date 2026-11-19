@@ -83,6 +83,20 @@ def version_is_attachment(db, version_id):
     return bool(row) and is_attachment(db, row['source_id'])
 
 
+def linked_documents(db, version_id):
+    """(address, label, referring page) of every document the original's pages link to.
+
+    From the one reader of an original's links (source_map_links): a linked picture, such
+    as a sector topo .jpg, never reaches discovered_pdfs."""
+    try:
+        from .source_map_links import receipt
+    except ImportError:  # Until the links reader ships, discovered_pdfs is the only list.
+        return []
+    found = receipt(db, version_id)
+    return [(link['href'], link.get('text') or '', page.get('url')) for page in (found or {}).get('pages') or []
+            for link in page.get('links') or [] if link.get('kind') == 'document' and link.get('href')]
+
+
 def adopt(db, version_id):
     """Ingest the source's own undecided linked documents as attachments; at most once per file."""
     # An attachment serves its parent's climbs: a source without climbs (a gym's page) has none to serve.
@@ -91,11 +105,15 @@ def adopt(db, version_id):
         AND EXISTS(SELECT 1 FROM climb_work w WHERE w.source_id=s.id)''', (version_id, SCOPE)).fetchone()
     if not source or not source['url']:
         return 0
+    known = accounts(db, version_id, source['url'])
+    from .workflows import pdf_link
+    for address, label, referrer in linked_documents(db, version_id):
+        if referrer and own(address, source['url'], known):
+            pdf_link(db, source['id'], version_id, address, label or file_name(address), referrer)
     pending = db.execute('''SELECT * FROM discovered_pdfs WHERE source_id=%s AND coalesce(decision,'pending')='pending'
         ORDER BY url''', (source['id'],)).fetchall()
     if not pending:
         return 0
-    known = accounts(db, version_id, source['url'])
     chosen = [row for row in pending if own(row['url'], source['url'], known)]
     if not chosen:
         return 0
