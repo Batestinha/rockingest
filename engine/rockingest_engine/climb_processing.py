@@ -29,6 +29,8 @@ WORK = {
     'container_map_staging_pending': 'container_maps',
     'approach_routing_pending': 'access', 'approach_classification_pending': 'access',
     'pending_work': 'pending', 'required_work_failed': 'failed',
+    # A person reviews the import proposal (climb_proposals); preparation continues meanwhile.
+    'awaiting_human_review': 'review',
 }
 
 

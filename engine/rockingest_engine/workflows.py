@@ -1351,7 +1351,7 @@ def maintain_once():
                 AND input->>'recipe' IS DISTINCT FROM %s AND receipt IS NULL''',
                 (Jsonb({'replacedByRecipe': semantics.RECIPE}), page['version_id'], str(page['id']), semantics.RECIPE))
             db.execute('''UPDATE facts SET superseded=true,ready=false WHERE page_id=%s
-                AND NOT (recipe=ANY(%s)) AND NOT removed''', (page['id'], semantics.COMPATIBLE_RECIPES))
+                AND NOT (recipe=ANY(%s)) AND recipe<>'reviewer-edit-v1' AND NOT removed''', (page['id'], semantics.COMPATIBLE_RECIPES))
             interpret_page(db, page)
         for version_id in {page['version_id'] for page in legacy}:
             schedule_next(db, version_id)

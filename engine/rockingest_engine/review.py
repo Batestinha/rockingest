@@ -50,7 +50,42 @@ def selected_facts(db, source_id, body):
     return version, selected
 
 
+def reviewed_entry(version, actor, request_id, fact, revision):
+    """One approved fact revision, as a reviewed-facts envelope carries it."""
+    return {**revision['payload'], 'factSha256': revision['sha256'],
+            'approval': {'id': stable_id(request_id, str(fact['id'])), 'actorUserId': actor, 'documentId': str(version['id']),
+                         'factSha256': revision['sha256'], 'evidenceSha256': fact['evidence_sha256'], 'kind': 'fact_decision'}}
+
+
+def record_decision(db, request_id, actor, fact, decision, value, note, source_id):
+    """Insert one human decision and its learning signal."""
+    decision_id = stable_id(request_id, str(fact['id']))
+    db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note)
+        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
+               (decision_id, request_id, fact['id'], actor, decision, fact['fact_sha256'], fact['evidence_sha256'], Jsonb(value), note))
+    from .model_learning import human_decision
+    human_decision(db, fact, decision, decision_id, source_id)
+    return decision_id
+
+
+def record_feedback(db, version, actor, request_id, fact, prompt):
+    """Ask for a corrected reading of one fact with the person's words; returns the feedback id."""
+    feedback_id = stable_id(request_id, str(fact['id']), 'feedback')
+    db.execute('INSERT INTO feedback(id,version_id,actor_id,prompt,targets) VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING',
+               (feedback_id, version['id'], actor, prompt, Jsonb([str(fact['id'])])))
+    from .interpretation import enabled
+    if not enabled(db):
+        context = db.execute('SELECT input FROM units WHERE id=%s', (fact['unit_id'],)).fetchone()['input']
+        add_unit(db, version['id'], 'correct', feedback_id, {**context, 'pageId': str(fact['page_id']), 'feedbackId': feedback_id,
+                                                          'feedback': prompt, 'targetIds': [str(fact['id'])]})
+    return feedback_id
+
+
 def prepare(db, actor, source_id, body):
+    from .climb_proposals import enabled as proposal_review
+    if proposal_review(db):
+        # People review climb import proposals instead (climb_proposal_review).
+        fail('fact_review_retired', 410)
     request_id = body['requestId']
     db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', (request_id,))
     prior = db.execute('SELECT * FROM decision_requests WHERE id=%s', (request_id,)).fetchone()
@@ -79,10 +114,7 @@ def prepare(db, actor, source_id, body):
             continue
         approval_id = stable_id(request_id, str(fact['id']))
         if v2:
-            revision=revisions[str(fact['id'])]
-            payload_facts.append({**revision['payload'],'factSha256':revision['sha256'],
-                'approval':{'id':approval_id,'actorUserId':actor,'documentId':str(version['id']),
-                    'factSha256':revision['sha256'],'evidenceSha256':fact['evidence_sha256'],'kind':'fact_decision'}})
+            payload_facts.append(reviewed_entry(version, actor, request_id, fact, revisions[str(fact['id'])]))
             continue
         payload_facts.append({'subjectKey': fact['subject_key'], 'subjectKind': fact['subject_kind'], 'field': fact['field'],
                               'value': fact['value'], 'removed': fact['removed'], 'uncertain': fact['uncertain'],
@@ -135,24 +167,12 @@ def commit(db, actor, source_id, request_id, authorization):
             value=None
         if decision['decision'] == 'corrected' and 'value' not in decision:
             fail('correction_value_required', 400)
-        db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
-                   (stable_id(request_id, str(fact['id'])), request_id, fact['id'], actor, decision['decision'],
-                    fact['fact_sha256'], fact['evidence_sha256'], Jsonb(value), decision.get('note', '')))
-        from .model_learning import human_decision
-        human_decision(db,fact,decision['decision'],stable_id(request_id,str(fact['id'])),source_id)
+        record_decision(db, request_id, actor, fact, decision['decision'], value, decision.get('note', ''), source_id)
         prompt = body.get('feedback', {}).get('prompt', '') or decision.get('note', '')
         if decision['decision'] == 'corrected':
             prompt = f"Requested correction of {fact['subject_name']} {fact['field']} to {value}. {prompt}"
         if decision['decision'] != 'approved' and prompt:
-            feedback_id = stable_id(request_id, str(fact['id']), 'feedback')
-            db.execute('INSERT INTO feedback(id,version_id,actor_id,prompt,targets) VALUES(%s,%s,%s,%s,%s)',
-                       (feedback_id, version['id'], actor, prompt, Jsonb([str(fact['id'])])))
-            context = db.execute('SELECT input FROM units WHERE id=%s', (fact['unit_id'],)).fetchone()['input']
-            from .interpretation import enabled
-            if not enabled(db):
-                add_unit(db, version['id'], 'correct', feedback_id, {**context, 'pageId': str(fact['page_id']), 'feedbackId': feedback_id,
-                                                                  'feedback': prompt, 'targetIds': [str(fact['id'])]})
+            record_feedback(db, version, actor, request_id, fact, prompt)
     db.execute("UPDATE decision_requests SET state='committed',authorization_id=%s WHERE id=%s",
                (authorization['id'] if authorization else None, request_id))
     if v2 and revisions:
@@ -190,7 +210,7 @@ def proof(db, body):
         fail('approval_seal_invalid')
     if db.execute('SELECT 1 FROM sources WHERE id=%s AND retired_at IS NOT NULL', (version['source_id'],)).fetchone():
         fail('approval_source_retired')
-    system = v2 and all(fact['approval']['kind'] == 'system_derivation' for fact in payload['facts'])
+    system = v2 and bool(payload['facts']) and all(fact['approval']['kind'] == 'system_derivation' for fact in payload['facts'])
     if system:
         # A retained machine derivation is its own authority. The compatibility
         # actor field never turns it into an exact human approval.

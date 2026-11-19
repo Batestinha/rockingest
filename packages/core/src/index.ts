@@ -19,3 +19,4 @@ export {SourceSpatialObservationV1Schema, ApprovedFactsEnvelopeV2Schema,
   type SourceSpatialObservationV1, type ApprovedFactsEnvelopeV2,
   type ReviewedFactRevisionV1} from './rockdb-reviewed/spatial-observations.js';
 export {canonicalFactsJson} from './rockdb-reviewed/canonical-facts-json.js';
+export * from "./climbProposals.js";

@@ -44,3 +44,7 @@ Qualification includes the frozen Baía census (76 problems with sectors), all
 121 retained Cabo pages, exact Guincho presentation order, mixed prose and
 historical scope, index ambiguity, independent group readiness, stale-pass
 rejection, provenance validation, and isolated PostgreSQL approval tests.
+
+## Climb import proposals
+
+With the engine setting `proposal_review` on (2026-11-19), people no longer decide on website facts one by one. They review each climb's import proposal: the climb as Rockingest would import it, with the facts shown as its evidence. See "Human review of import proposals" in `docs/rocksuite-climb-delivery.md`.

@@ -2,6 +2,7 @@ import type {FastifyInstance, FastifyRequest} from 'fastify';
 import {Readable} from 'node:stream';
 import {z} from 'zod';
 import {ApprovedFactsEnvelopeSchema, ApprovedFactsEnvelopeV2Schema, canonicalFactsJson, FactDecisionInputSchema, CreateSourceUploadSchema,
+  ClimbProposalApprovalEnvelopeV1Schema, ClimbProposalDecisionInputSchema, ClimbProposalEditInputSchema,
   TaskRoutingInputSchema, SourceDefaultsInputSchema, AgentConnectionInputSchema, NativeSettingsSchema,
   SourceCategoryInputSchema,SourceCategoryAssignmentInputSchema} from '@topomare/rockingest-core';
 import {authorizeWorkspaceRequest, type WorkspacePermission} from './workspaceAuthorization.js';
@@ -27,6 +28,12 @@ const paths:ReadonlyArray<[string, RegExp, WorkspacePermission]> = [
   ['PUT', new RegExp(`^/sources/${UUID}/categories$`), 'operate'],
   ['POST', new RegExp(`^/pdf-links/${UUID}/decision$`), 'operate'],
   ['POST', new RegExp(`^/sources/${UUID}/fact-decisions$`), 'review'],
+  // Human review of climb import proposals (engine climb_proposal_review).
+  ['GET', new RegExp(`^/sources/${UUID}/climb-proposals$`), 'read'],
+  ['GET', new RegExp(`^/climb-proposals/${UUID}$`), 'read'],
+  ['GET', new RegExp(`^/climb-proposals/${UUID}/media/${UUID}$`), 'read'],
+  ['POST', new RegExp(`^/sources/${UUID}/climb-proposals/decisions$`), 'review'],
+  ['POST', new RegExp(`^/sources/${UUID}/climb-proposals/${UUID}/edits$`), 'review'],
   ['PUT', new RegExp(`^/sources/${UUID}/fact-visibility$`), 'review'],
   ['PUT', new RegExp(`^/sources/${UUID}/auto-publish$`), 'submit'],
   ['GET', /^\/(processing-settings|model-settings|model-results|routing-preview)$/, 'configure'],
@@ -97,7 +104,29 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
         }
         return await json(await engine.request(`${base}/commit`,'POST',actor,JSON.stringify({requestId:input.requestId,authorization:approval})));
       }
+      if(path.endsWith('/climb-proposals/decisions')) {
+        // As for fact decisions: the engine binds the decision, Platform signs an approval's exact payload.
+        const input=ClimbProposalDecisionInputSchema.parse(request.body);
+        const prepared=await json(await engine.request(`${path}/prepare`,'POST',actor,JSON.stringify(input)));
+        let approval:unknown=null;
+        if(prepared.payload&&prepared.state!=='committed') {
+          const payload=ClimbProposalApprovalEnvelopeV1Schema.parse(prepared.payload);
+          const hash=createHash('sha256').update(canonicalFactsJson(payload)).digest('hex');
+          if(payload.submittedByUserId!==actor||payload.idempotencyKey!==input.requestId||hash!==prepared.payloadSha256)
+            return reply.code(502).send({error:'approval_binding_invalid'});
+          const response=await platform.fetch({method:'POST',pathAndQuery:'/v1/integrations/climbing-ingest/approved-delivery-authorizations',
+            context:authorization.context,contentType:'application/json',body:JSON.stringify({payloadSha256:prepared.payloadSha256,
+              idempotencyKey:input.requestId,destination:'rockdb'})});
+          if(!response.ok)return reply.code(503).send({error:'delivery_authorization_unavailable',message:'Platform approval authorization is temporarily unavailable. The proposals remain awaiting review.'});
+          const value=DeliveryAuthorizationSchema.parse(await response.json());
+          if(value.approvingUserId!==actor||value.payloadSha256!==prepared.payloadSha256||value.idempotencyKey!==input.requestId)
+            return reply.code(502).send({error:'approval_authorization_invalid'});
+          approval=value;
+        }
+        return await json(await engine.request(`${path}/commit`,'POST',actor,JSON.stringify({requestId:input.requestId,authorization:approval})));
+      }
       let body=request.body;
+      if(path.endsWith('/edits')&&request.method==='POST')body=ClimbProposalEditInputSchema.parse(body);
       if(path==='/uploads'&&request.method==='POST')body=CreateSourceUploadSchema.parse(body);
       if(path==='/task-routing'&&request.method==='PUT')body=TaskRoutingInputSchema.parse(body);
       if(path.endsWith('/auto-publish'))body=z.object({enabled:z.boolean()}).strict().parse(body);

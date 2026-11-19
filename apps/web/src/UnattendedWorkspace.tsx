@@ -11,7 +11,7 @@ import {CapturedSource} from './CapturedSource.js';
 import {collapseRepeatedFacts,coveredFacts,factReference,promptMentions,reviewPageGroups} from '@topomare/rockingest-core';
 import {FactSourceEvidence,type EvidenceMemory} from './FactSourceEvidence.js';
 import {FactRows} from './FactRows.js';
-import {isSpatial,SpatialFactEditor} from './SpatialFact.js';
+import {FactValueEditor} from './FactValueEditor.js';
 import {subjectTitle,valueText,fieldLabel,factFieldLabel,rowFields,pageInterpretationMessage} from './factReviewPresentation.js';
 import {refreshFeedbackDraft} from './factFeedbackDraft.js';
 import {sourceFamilies} from './sourceHierarchy.js';
@@ -21,6 +21,7 @@ import {queuePages,queueSection,reviewedPages,recheckingPages,type QueueSection,
 import {SourceRemoval} from './SourceRemoval.js';
 import {WorkingNow} from './WorkingNow.js';
 import {ClimbImports} from './ClimbImports.js';
+import {ProposalReview} from './ProposalReview.js';
 import {SourceClimbLedgerPanel} from './SourceClimbLedger.js';
 import {CategoryBadges,CategoryFilter,CategoryManager,CategoryPicker,SourceCategoryEditor,categoryFilterKey,savedCategoryFilter} from './SourceCategories.js';
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,reviewSubjectWindow,secondaryFacts} from './reviewCounts.js';
@@ -217,20 +218,6 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
   </div>;
 }
 
-function FactValueEditor({value,onChange,label}:{value:unknown;onChange:(value:unknown)=>void;label:string}){
-  useWorkspacePreferences();
-  if(isSpatial(value))return <SpatialFactEditor value={value} onChange={onChange}/>;
-  if(typeof value==='boolean')return <Checkbox checked={value} onChange={event=>onChange(event.target.checked)}>{label}</Checkbox>;
-  if(typeof value==='number')return <InputNumber aria-label={label} value={value} onChange={next=>{if(next!==null)onChange(next);}}/>;
-  if(Array.isArray(value))return <Space direction="vertical" className="full-width">{value.map((item,index)=><div key={index} className="fact-edit-item">
-    <FactValueEditor label={`${label} ${index+1}`} value={item} onChange={next=>onChange(value.map((current,at)=>at===index?next:current))}/>
-    <Button aria-label={t("Remove {0} {1}", label, index+1)} icon={<Trash2 size={15}/>} onClick={()=>onChange(value.filter((_,at)=>at!==index))}/>
-    </div>)}<Button icon={<Plus size={15}/>} onClick={()=>onChange([...value,typeof value[0]==='object'&&value[0]!==null?structuredClone(value[0]):''])}>{t("Add item")}</Button></Space>;
-  if(value!==null&&typeof value==='object')return <Space direction="vertical" className="full-width">{Object.entries(value).map(([field,item])=><div key={field}>
-    <Text>{fieldLabel(field)}</Text><FactValueEditor label={`${label}: ${fieldLabel(field)}`} value={item} onChange={next=>onChange({...value,[field]:next})}/></div>)}</Space>;
-  return <Input.TextArea aria-label={label} autoSize={{minRows:2,maxRows:10}} value={String(value??'')} onChange={event=>onChange(event.target.value)}/>;
-}
-
 const searchable=(text:string)=>text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
 
 export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sourceId:string;initialDocumentId?:string|undefined;access:WorkspaceAccess;onBack:()=>void}){
@@ -280,7 +267,10 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const reviewed=useMemo(()=>summary&&collapseRepeatedFacts(summary),[summary]);
   const data=useMemo(()=>reviewed&&(evidence.key===evidenceKey?withEvidence(reviewed,evidence):reviewed),[reviewed,evidence,evidenceKey]);
   const historical=Boolean(version&&data?.versions.some(item=>item.documentId===version&&!item.current));
-  const reviewable=(fact:ReviewFact)=>needsFactReview(fact)&&!historical;
+  // With proposal review on, people decide on climb import proposals; facts here are read-only evidence.
+  const proposalMode=Boolean(summary?.proposalReview);
+  const [proposalsOpen,setProposalsOpen]=useState(false);
+  const reviewable=(fact:ReviewFact)=>needsFactReview(fact)&&!historical&&!proposalMode;
   const groups=useMemo(()=>reviewed?reviewPageGroups(reviewed):[],[reviewed]);
   const group=groups.find(item=>item.key===pageKey)??groups.find(item=>item.subjects.some(subject=>subject.facts.length>0))??groups[0];
   const groupIndex=groups.findIndex(item=>item.key===group?.key);
@@ -425,7 +415,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     setExpanded(current=>new Set([...current,key]));
     requestAnimationFrame(()=>factList.current?.querySelector(`[data-row-number="${target.rowNumber}"]`)?.scrollIntoView({block:'nearest'}));
   };
-  const rowProps=data?{workspace:data,selected,activeRow:activeSubject?.key,activeFact:active,busy,canReview:access.review&&!historical,reviewable,onSelect:toggle,onFocus:focusRow,onEdit:editFact,
+  const rowProps=data?{workspace:data,selected,activeRow:activeSubject?.key,activeFact:active,busy,canReview:access.review&&!historical&&!proposalMode,reviewable,onSelect:toggle,onFocus:focusRow,onEdit:editFact,
     canSubmit:access.submit,onApprovePlace:(places:ReviewSubject[])=>void decide('approved',undefined,undefined,places),onReject:(_:ReviewSubject,fact:ReviewFact)=>startReject([fact.key]),
     onReference:openReference,
     expanded,onExpand:(key:string)=>setExpanded(current=>{const next=new Set(current);if(next.has(key))next.delete(key);else next.add(key);return next;})}:undefined;
@@ -498,13 +488,19 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       <Drawer title={t('Captured content')} open={capturedOpen} onClose={()=>setCapturedOpen(false)} width="min(960px, 100vw)" destroyOnClose>
         <CapturedSource sourceId={sourceId} canChoose={access.operate}/>
       </Drawer></>:null}
-    <div className="page-heading review-heading"><div><Title level={1}>{data?.displayName??t("Source")}</Title><div className="review-status"><Text>{t(data?.guidebook?'{0} guidebook pages':'{0} source pages',groups.length)}</Text><Tag color={sourceCounts.readyFacts?'gold':data?.processing?'blue':'default'}>{t(sourceCounts.readyFacts===1?'1 fact to review in this source':'{0} facts to review in this source',sourceCounts.readyFacts)}</Tag>
+    <div className="page-heading review-heading"><div><Title level={1}>{data?.displayName??t("Source")}</Title><div className="review-status"><Text>{t(data?.guidebook?'{0} guidebook pages':'{0} source pages',groups.length)}</Text>{proposalMode?<Tag color={data?.climbs?.awaitingReview?'gold':data?.processing?'blue':'default'}>{t(data?.climbs?.awaitingReview===1?'1 climb awaits your review':'{0} climbs await your review',data?.climbs?.awaitingReview??0)}</Tag>:<Tag color={sourceCounts.readyFacts?'gold':data?.processing?'blue':'default'}>{t(sourceCounts.readyFacts===1?'1 fact to review in this source':'{0} facts to review in this source',sourceCounts.readyFacts)}</Tag>}
       {data&&data.versions.length>1?<Button type="link" size="small" className="review-version-link" onClick={()=>setSourceDetailsOpen(true)}>
         {t(historical?'Previous version from {0}':'Current version from {0}',date(data.versions.find(item=>item.documentId===(version??data.documentId))?.capturedAt??null))}</Button>:null}
       {data?.processing?<Text className="background-review-status">{t('Still processing · facts are incomplete')}</Text>:null}</div>
       </div></div>
     {error?<Alert type="error" message={error}/>:null}
     {historical?<Alert type="info" message={t("Previous source version. Its approvals remain in the history.")}/>:null}
+    {proposalMode&&!historical?<Alert type="info" showIcon className="proposal-banner" message={t('Climbs are reviewed as import proposals')}
+      description={<Space direction="vertical"><Text>{t('You review each climb as it would be imported. The facts below are the evidence behind those proposals.')}</Text>
+        <Button type="primary" onClick={()=>setProposalsOpen(true)}>{data?.climbs?.awaitingReview?t(data.climbs.awaitingReview===1?'Review 1 climb proposal':'Review {0} climb proposals',data.climbs.awaitingReview):t('Open climb proposals')}</Button></Space>}/>:null}
+    <Drawer title={t('Climb import proposals')} open={proposalsOpen} onClose={()=>{setProposalsOpen(false);void load();}} width="min(1100px,100vw)" destroyOnClose>
+      <ProposalReview sourceId={sourceId} access={access} onChanged={()=>void load()}/>
+    </Drawer>
     {data?.guidebook?<div className="guidebook-navigation"><Select aria-label={t('Guidebook language')} value={data.guidebook.language??edition}
       disabled={Boolean(reject)} options={data.guidebook.editions.map(item=>({value:item.language,label:item.language==='pt'?'Português':item.language==='en'?'English':item.language.toUpperCase()}))}
       onChange={value=>{setEdition(value as typeof edition);setPageKey(undefined);setSelected([]);setActive(undefined);setActiveRow(undefined);}}/>
@@ -525,7 +521,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       </div><div className="review-page-actions">
       <Checkbox className="needs-review-toggle" checked={needsReview} onChange={event=>setNeedsReview(event.target.checked)}>{t('Only facts needing review')}</Checkbox>
       {hasSecondary?<Button aria-expanded={!collapsedCount} onClick={togglePageFields}>{collapsedCount?t(collapsedCount===1?'Show 1 hidden detail':'Show {0} hidden details',collapsedCount):t('Hide extra details')}</Button>:null}
-      {access.review&&!historical?<Button onClick={()=>{toggle(selectable.slice(0,500),true);setExpanded(current=>new Set([...current,...visible.map(subject=>subject.key)]));}} disabled={busy||!selectable.length}>
+      {access.review&&!historical&&!proposalMode?<Button onClick={()=>{toggle(selectable.slice(0,500),true);setExpanded(current=>new Set([...current,...visible.map(subject=>subject.key)]));}} disabled={busy||!selectable.length}>
         {selectable.length>500?t('Select first 500 of {0} facts on this page',selectable.length):t(selectable.length===1?'Select 1 fact on this page':'Select all {0} facts on this page',selectable.length)}</Button>:null}</div>
       </div>
     </header>
@@ -551,7 +547,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
           {supportingTotal>supportMounted?<div className="review-more-rows"><Button type="text" onClick={()=>setSupport({key:windowKey,open:true,count:supportMounted+ROW_BATCH})}>
             {t('Show more subjects ({0} left on this page)',supportingTotal-supportMounted)}</Button></div>:null}</>:null}
       </section>:null}
-      {data?.climbs?<Collapse ghost items={[{key:'imports',label:t('RockSuite climb imports'),children:<Space direction="vertical"><ClimbImports climbs={data.climbs}/>{data.documentId && !archiveWorkspace && <SourceClimbLedgerPanel key={data.documentId} sourceId={sourceId} versionId={data.documentId}/>}</Space>}]} />:null}
+      {data?.climbs?<Collapse ghost items={[{key:'imports',label:t('RockSuite climb imports'),children:<Space direction="vertical"><ClimbImports climbs={data.climbs} {...(proposalMode?{onReview:()=>setProposalsOpen(true)}:{})}/>{data.documentId && !archiveWorkspace && <SourceClimbLedgerPanel key={data.documentId} sourceId={sourceId} versionId={data.documentId}/>}</Space>}]} />:null}
       {data?.feedback?.length?<Collapse className="feedback-history" items={[{key:'feedback',label:t('Rejection feedback'),children:data.feedback.map(item=><article key={item.id}>
         <Tag>{t(item.state==='queued'?'Queued':item.state==='repairing'?'Repairing':item.state==='verifying'?'Verifying correction':item.state==='ready_for_review'?'Ready for review':'Needs clarification')}</Tag>
         <Paragraph>{item.prompt||t('No additional instructions')}</Paragraph>{item.summary?<Paragraph>{item.summary}</Paragraph>:null}</article>)}]}/>:null}

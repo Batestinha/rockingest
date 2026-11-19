@@ -14,7 +14,7 @@ const render=(climbs:NonNullable<FactWorkspace['climbs']>)=>renderToStaticMarkup
 it('keeps source checks and queued deliveries separate from accepted imports',()=>{
   publishPreferences({language:'en'});
   const text=render(summary());
-  for(const label of ['0 imported climbs · 0 complete · 0 with missing information','2 awaiting assembly · 1 awaiting delivery',
+  for(const label of ['0 visible climbs · 0 complete · 0 incomplete','2 awaiting assembly · 1 awaiting delivery',
     'Unnamed climb · 11','Required work is unfinished','Source relationships need reconciliation',
     'Source interpretation checks: 3','Photo cleanup and line verification: 1','Missing information checks: 3',
     'Unfinished checks do not count as missing information.'])expect(text).toContain(label);
@@ -30,5 +30,21 @@ it('reports unknown import totals honestly and translates the workflow stages',(
   expect(text).toContain('À espera de reconciliação com Rockexplorer');
   expect(text).toContain('A organizar a escalada');
   expect(text).toContain('Transferência de conteúdos: 1');
-  expect(text).not.toContain('0 escaladas importadas');
+  expect(text).not.toContain('0 escaladas visíveis');
+});
+
+it('offers proposal review when climbs await it and names what each climb waits for',()=>{
+  publishPreferences({language:'en'});
+  const data=summary();data.awaitingReview=2;
+  data.issues=[{climbId:'a',name:'Filhos da trovoada',state:'pending',reasons:['awaiting_human_review:facts','workflow_stage:blocked']},
+    {climbId:'b',name:'Second',state:'pending',reasons:['sector_access_incomplete:parking_connection:sector-1']},
+    {climbId:'c',name:'Third',state:'pending',reasons:['owning_route_not_imported']}];
+  const markup=renderToStaticMarkup(<ClimbImports climbs={data} onReview={()=>undefined}/>);
+  const text=markup.replace(/<[^>]+>/g,'');
+  for(const label of ['2 climbs await your review','Review climb proposals','Waiting for your review of its import proposal',
+    "Waiting until its sector's parking and approach are established",'Waiting for its route to be imported first'])
+    expect(text.replace(/&#x27;/g,"'")).toContain(label);
+  expect(text).not.toContain('awaiting_human_review');
+  publishPreferences({language:'pt'});
+  expect(render(data)).toContain('2 escaladas aguardam a sua revisão');
 });

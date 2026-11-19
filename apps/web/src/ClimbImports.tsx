@@ -1,4 +1,4 @@
-import {Space,Tag,Typography} from 'antd';
+import {Button,Space,Tag,Typography} from 'antd';
 import type {FactWorkspace} from '@topomare/rockingest-core';
 import {t} from './i18n.js';
 
@@ -11,6 +11,25 @@ const requirements={'native':'Source interpretation checks','source-evidence':'S
   'photo-preparation':'Photo cleanup and line verification','media-staging':'Media transfer',
   'approach-classification':'Approach classification','omission':'Missing information checks'};
 
+// What a climb waits for, in words people use; the first matching rule wins.
+const waits:[(reason:string)=>boolean,string][]=[
+  [r=>r.startsWith('awaiting_human_review'),'Waiting for your review of its import proposal'],
+  [r=>r.startsWith('human_relationship_conflict')||r.startsWith('source_parent'),'Source relationships need reconciliation'],
+  [r=>r.startsWith('sector_access_incomplete'),"Waiting until its sector's parking and approach are established"],
+  [r=>r.startsWith('owning_route_not_imported'),'Waiting for its route to be imported first'],
+  [r=>r==='physical_rock_unresolved','Establishing which rock it is on'],
+  [r=>r==='climb_location_not_established','Establishing where it is'],
+  [r=>r==='guide_outline_pending',"Waiting for the guide's places to be checked"],
+  [r=>r==='source_definition_pending','Waiting for the source to define this climb'],
+  [r=>r.startsWith('unfinished_media'),'A source photograph or line is still being prepared'],
+  [r=>r==='omission_assessment_pending','Checking whether missing information is genuinely absent'],
+];
+
+function waitText(issue:{state:string;reasons:string[]}){
+  const rule=waits.find(([matches])=>issue.reasons.some(matches));
+  return rule?rule[1]:issue.state==='failed'?'Assembly failed validation':'Required evidence is still being processed or reviewed';
+}
+
 function remaining(reasons:string[]){
   const counts=new Map<string,number>();
   for(const reason of reasons){
@@ -21,8 +40,10 @@ function remaining(reasons:string[]){
   return [...counts].map(([kind,count])=>t('{0}: {1}',t(requirements[kind as keyof typeof requirements]),count)).join(' · ');
 }
 
-export function ClimbImports({climbs}:{climbs:Imports}){
+export function ClimbImports({climbs,onReview}:{climbs:Imports;onReview?:()=>void}){
   return <Space direction="vertical" aria-label={t('RockSuite climb imports')}>
+    {climbs.awaitingReview?<Space wrap><Text strong>{t(climbs.awaitingReview===1?'1 climb awaits your review':'{0} climbs await your review',climbs.awaitingReview)}</Text>
+      {onReview?<Button size="small" type="primary" onClick={onReview}>{t('Review climb proposals')}</Button>:null}</Space>:null}
     <Text>{climbs.imported===null?t('Waiting for owner reconciliation'):t('{0} visible climbs · {1} complete · {2} incomplete',climbs.imported,climbs.complete??0,climbs.incomplete??0)}</Text>
     {climbs.inventoryEntries!==undefined?<Text>{t('{0} entries in verified source inventories',climbs.inventoryEntries)}</Text>:null}
     <Text>{t('{0} awaiting assembly · {1} awaiting delivery',climbs.pendingAssembly,climbs.pendingDelivery)}</Text>
@@ -36,9 +57,7 @@ export function ClimbImports({climbs}:{climbs:Imports}){
         issue.name.startsWith('Unnamed climb')?t('Unnamed climb')+issue.name.slice('Unnamed climb'.length):issue.name;
       return <div key={issue.climbId}>
         <Text strong>{name}</Text>{' '}{stage&&stage in stages?<Tag>{t(stages[stage as keyof typeof stages])}</Tag>:null}
-        <div><Text type={issue.state==='failed'?'warning':'secondary'}>{t(issue.reasons.some(r=>r.startsWith('human_relationship_conflict')||r.startsWith('source_parent'))?
-          'Source relationships need reconciliation':issue.reasons.some(r=>r.startsWith('unfinished_media'))?'A source photograph or line is still being prepared':
-          issue.reasons.includes('omission_assessment_pending')?'Checking whether missing information is genuinely absent':issue.state==='failed'?'Assembly failed validation':'Required evidence is still being processed or reviewed')}</Text></div>
+        <div><Text type={issue.state==='failed'?'warning':'secondary'}>{t(waitText(issue))}</Text></div>
         {needed?<div><Text type="secondary">{needed}</Text></div>:null}
       </div>;
     })}

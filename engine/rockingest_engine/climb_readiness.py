@@ -58,7 +58,13 @@ def required_subject_targets(graph, packet, ref):
     return required
 
 
-def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obligations=None):
+def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obligations=None, approval_optional=False):
+    """Subjects whose required evidence is ready, checked and approved.
+
+    ``approval_optional`` answers whether a person's approval is all that is
+    missing: an import proposal is shown for review only then. Every native
+    check, capture and render obligation still holds the subject.
+    """
     from .current_publications import active_sql, POLICY as PROJECTION_POLICY
     from .retired_reviewers import lapsed
     bindings = db.execute('''SELECT b.entity_key,b.source_subject_id FROM source_entity_bindings b
@@ -79,7 +85,7 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obliga
     if len(facts)>100000:
         raise ValueError('climb_readiness_bound')
     for fact in facts:
-        if not fact['ready'] or not fact['approved']:
+        if not fact['ready'] or not (fact['approved'] or approval_optional):
             held.add(keys[fact['subject_key']])
     units=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
         AND NOT EXISTS(SELECT 1 FROM interpretation_reconciliations r WHERE r.interpretation_id=i.id
