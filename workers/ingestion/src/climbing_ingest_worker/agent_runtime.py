@@ -646,11 +646,42 @@ def credential_lock(target, purpose, timeout=5):
 
 _subscription_slots = contextvars.ContextVar('subscription_slots', default=frozenset())
 
+# Seconds before a Grok access token's expiry from which its client may renew.
+# Beyond the longest call (the 1200 s interpretation budget) plus slack, so a call
+# started before it never renews in flight while another client renews.
+XAI_RENEWAL_MARGIN = 2700
+
+
+def xai_renewal_due(credential_file: str, margin: int = XAI_RENEWAL_MARGIN) -> bool:
+    """Whether the official Grok client may renew this sign-in now.
+
+    Unreadable, ambiguous or undated sign-ins count as due: serializing is always safe."""
+    try:
+        entries = [v for v in json.loads(Path(credential_file).read_text()).values() if isinstance(v, dict)]
+        if len(entries) != 1:
+            return True
+        stamp = re.fullmatch(r'(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?Z', entries[0]['expires_at'])
+        expires = datetime.strptime(stamp.group(1), '%Y-%m-%dT%H:%M:%S').replace(tzinfo=timezone.utc).timestamp()
+        return expires - time.time() < margin
+    except Exception:
+        return True
+
+
+def parallel_subscription(connection) -> bool:
+    """Calls on one sign-in may run side by side: never while its client may renew.
+
+    OpenAI has its own renewal lease (openai_renewal_lease). A Grok sign-in carries
+    its expiry, so its calls share the account except near renewal; Grok was held
+    to one call at a time with every other provider unusable (2026-11-19)."""
+    if connection['access_type'] != 'subscription' or connection['provider'] == 'openai':
+        return True
+    return connection['provider'] == 'xai' and not xai_renewal_due(connection['credential_file'])
+
 
 @contextmanager
 def subscription_slot(connection, timeout=5):
     """Reserve before dispatch; nested execution reuses this thread's lease."""
-    if connection['access_type'] != 'subscription' or connection['provider'] == 'openai':
+    if parallel_subscription(connection):
         yield
         return
     key = str(Path(connection['credential_file']).parent)

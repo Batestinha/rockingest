@@ -8,7 +8,7 @@ from contextlib import contextmanager, ExitStack
 from pathlib import Path
 
 from psycopg.types.json import Jsonb
-from climbing_ingest_worker.agent_runtime import subscription_slot, AgentError
+from climbing_ingest_worker.agent_runtime import subscription_slot, parallel_subscription, AgentError
 from climbing_ingest_worker.task_routing import ordered_choices, primary_count, subscriptions_first, access_checked
 
 from . import connection_health
@@ -64,7 +64,7 @@ class Waiting(RuntimeError):
 def exclusive_key(account):
     # Match the actual cross-container subscription lock, including two
     # commissioned files which share its directory. Do not disclose paths.
-    if account['access_type'] == 'subscription' and account['provider'] != 'openai':
+    if not parallel_subscription(account):
         return digest(str(Path(account['credential_file']).parent))
     return None
 

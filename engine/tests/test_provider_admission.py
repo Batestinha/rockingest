@@ -367,6 +367,32 @@ class AdmissionTests(unittest.TestCase):
             with self.assertRaisesRegex(agent_runtime.AgentError,'agent_credential_busy'):
                 with agent_runtime.credential_lock(due,'subscription',timeout=0.1):pass
 
+    def test_grok_calls_share_a_sign_in_except_while_it_may_renew(self):
+        import json,time
+        from climbing_ingest_worker import agent_runtime
+        def credential(seconds, entries=1):
+            stamp=time.strftime('%Y-%m-%dT%H:%M:%S',time.gmtime(time.time()+seconds))+'.256532287Z'
+            Path(self.account['credential_file']).write_text(json.dumps({f'https://auth.x.ai::fixture{i}':
+                {'expires_at':stamp,'key':'synthetic','refresh_token':'synthetic'} for i in range(entries)}))
+        credential(6*3600)
+        self.assertTrue(agent_runtime.parallel_subscription(self.account))
+        self.assertIsNone(admission.exclusive_key(self.account))
+        units=[self.unit() for _ in range(2)]
+        with ExitStack() as stack:
+            for unit in units:
+                account=stack.enter_context(admission.reserve(self.session(stack),'topo_extraction',str(unit['id']),0,self.settings))[0]
+                self.assertEqual(account['id'],self.account['id'],'two calls share one fresh Grok sign-in')
+        for seconds,entries in ((600,1),(6*3600,2)):
+            credential(seconds,entries)
+            self.assertFalse(agent_runtime.parallel_subscription(self.account))
+            self.assertIsNotNone(admission.exclusive_key(self.account))
+            with subscription_slot(self.account,timeout=0):
+                with self.assertRaisesRegex(agent_runtime.AgentError,'agent_credential_busy'):
+                    with agent_runtime.credential_lock(self.account['credential_file'],'subscription',timeout=0.1):pass
+        Path(self.account['credential_file']).write_text('{')
+        self.assertFalse(agent_runtime.parallel_subscription(self.account),'an unreadable sign-in serializes')
+        Path(self.account['credential_file']).unlink()
+
     def test_waiting_span_is_not_failed_execution_or_active_processing_time(self):
         from datetime import datetime,timezone
         unit=self.unit()
