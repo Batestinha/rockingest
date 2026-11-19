@@ -222,6 +222,9 @@ def _worth_asking(context):
 
 def due(db, version):
     """A reading of what the source says now, once what feeds it has finished."""
+    from . import sector_access
+    if sector_access.enabled(db, version):
+        return None  # Each sector is read from its own evidence instead (sector_access, access-reading-v2).
     version_id = version['id']
     if db.execute("""SELECT 1 FROM units WHERE version_id=%s AND receipt IS NULL AND (input_key=%s OR input->>'stage'='label_nature') LIMIT 1""",
                   (version_id, linked_maps.UNIT_VERSION)).fetchone():
@@ -422,6 +425,10 @@ def apply(db, version):
     drawn = [] if map_access.owns(db, version) else _believed_maps(db, version['id'])
     wanted = wanted_facts(unit['input']['context'], unit['receipt']['reading'], drawn)
     wanted = _onto_sectors(db, wanted)
+    # A sector its own reading has settled is stated there (sector_access): never also by this whole-guide reading.
+    from . import sector_access
+    settled = sector_access.read_sectors(db, version)
+    wanted = [item for item in wanted if not (item[0] in settled and item[1] in FIELDS)]
     keep = set()
     source = str(version['source_id'])
     for subject_key, field, identity, value in wanted:
