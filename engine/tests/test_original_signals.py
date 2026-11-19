@@ -148,5 +148,70 @@ class Spellings(unittest.TestCase):
         self.assertNotEqual(signals.url_key('https://example.org/a'), signals.url_key('https://example.org/b'))
 
 
+class RecoveryCanCiteTheMap(unittest.TestCase):
+    """Native recovery sees a page's map links and can cite a marker, under native validation."""
+    def packet(self):
+        import test_interpretation_v2 as fixtures
+        packet, graph = fixtures.sample()
+        for anchor in packet['anchors']:
+            anchor.update(pageId=page(1, CRAG)['id'], sourceUrl=CRAG)
+        return packet, graph
+
+    def test_a_document_s_map_links_join_one_target_anchor_once(self):
+        db = db_with([{'pageId': page(1, CRAG)['id'], 'url': CRAG, 'links': LINKS}])
+        packet, _ = self.packet()
+        text = [a for a in packet['anchors'] if a['kind'] == 'text']
+        once = signals.with_page_links(db, VERSION['id'], packet)
+        carrying = [a for a in once['anchors'] if a.get('sourceLinks')]
+        self.assertEqual(len(carrying), 1)
+        self.assertIn(carrying[0]['id'], set(packet['targets']) | {text[0]['id']})
+        self.assertEqual([l['scope'] for l in carrying[0]['sourceLinks']], ['page', 'page'])
+        marker = carrying[0]['sourceLinks'][0]['linkedMap']['markers'][1]
+        self.assertEqual(marker['geometryText'], '{"type":"Point","coordinates":[-9.11,38.11]}')
+        self.assertEqual(signals.with_page_links(db, VERSION['id'], once), once)
+
+    def test_a_link_a_block_already_carries_is_not_repeated(self):
+        db = db_with([{'pageId': page(1, CRAG)['id'], 'url': CRAG, 'links': LINKS}])
+        packet, _ = self.packet()
+        packet['anchors'][0]['sourceLinks'] = [{'text': 'Explore', 'url': LINKS[1]['href'], 'sourceHref': LINKS[1]['href']}]
+        added = signals.with_page_links(db, VERSION['id'], packet)
+        urls = [l['url'] for a in added['anchors'] for l in a.get('sourceLinks') or []]
+        self.assertEqual(sorted(urls), sorted({LINKS[0]['href'], LINKS[1]['href']}))
+
+    def test_the_model_reads_each_marker_s_exact_geometry_and_each_line_by_its_ends(self):
+        from rockingest_engine import interpretation as engine
+        db = db_with([{'pageId': page(1, CRAG)['id'], 'url': CRAG, 'links': LINKS}])
+        packet, _ = self.packet()
+        shown = engine.prompt_packet(signals.with_page_links(db, VERSION['id'], packet), False)
+        link = next(l for a in shown['anchors'] for l in a.get('sourceLinks') or [] if l.get('linkedMap'))
+        self.assertEqual(link['scope'], 'page')
+        self.assertEqual(link['linkedMap']['lines'], [{'name': 'Path to Crag', 'start': [-9.1, 38.1], 'end': [-9.11, 38.11], 'points': 3}])
+        self.assertEqual(link['linkedMap']['markers'][1]['name'], 'Crag - Big Boulder')
+
+    def test_a_marker_supports_a_location_only_with_its_exact_geometry(self):
+        from rockingest_engine import knowledge as k, spatial
+        db = db_with([{'pageId': page(1, CRAG)['id'], 'url': CRAG, 'links': LINKS}])
+        packet, graph = self.packet()
+        packet = signals.with_page_links(db, VERSION['id'], packet)
+        carrier = next(a for a in packet['anchors'] if a.get('sourceLinks'))
+        claim = graph['claims'][0]
+        claim.update(field='location', value='Big Boulder', evidence=[carrier['id']], spatial={key: None for key in
+            ('coordinateText','sourceCrs','sourceDatum','sourceAxisOrder','geometryText',
+             'precisionText','uncertaintyText','extentText','relativeLocation')})
+        claim['spatial'].update(basis='source_geometry', role='subject_position', sourceCrs='WGS 84',
+            sourceAxisOrder='longitude_latitude', geometryText='{"type": "Point", "coordinates": [-9.11, 38.11]}')
+        codes = {i['code'] for i in k.validate(graph, packet)}
+        self.assertNotIn('unsupported_location_metadata', codes)
+        self.assertEqual(spatial.normalize(claim['spatial'])['geometry'], {'type': 'Point', 'coordinates': [-9.11, 38.11]})
+        # A point the map does not hold is invented, however plausible.
+        claim['spatial']['geometryText'] = '{"type":"Point","coordinates":[-9.12,38.11]}'
+        self.assertIn('unsupported_location_metadata', {i['code'] for i in k.validate(graph, packet)})
+        # Nor does a marker support a claim that does not cite the anchor carrying its link.
+        claim['spatial']['geometryText'] = '{"type":"Point","coordinates":[-9.11,38.11]}'
+        claim['evidence'] = [a['id'] for a in packet['anchors'] if not a.get('sourceLinks')][:1]
+        if claim['evidence']:
+            self.assertIn('unsupported_location_metadata', {i['code'] for i in k.validate(graph, packet)})
+
+
 if __name__ == '__main__':
     unittest.main()

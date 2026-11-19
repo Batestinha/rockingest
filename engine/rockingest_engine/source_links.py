@@ -209,8 +209,9 @@ def enrich(db, version_id, packet):
     missing = blocks - index.keys()
     if missing:
         index.update(block_links(db, version_id, missing))
+    from .original_signals import with_page_links
     if not index:
-        return packet
+        return with_page_links(db, version_id, packet)
     anchors = []
     for anchor in packet['anchors']:
         links = []; seen = set()
@@ -226,7 +227,8 @@ def enrich(db, version_id, packet):
                     links.append({**link, 'sourceBlock': str(block)}); seen.add(key)
         clean = {key: value for key, value in anchor.items() if key != 'sourceLinks'}
         anchors.append({**clean, 'sourceLinks': links} if links else clean)
-    return {**packet, 'anchors': anchors, 'sourceLinkPolicy': POLICY, 'sourceLinkEvidence': index}
+    return with_page_links(db, version_id,
+                           {**packet, 'anchors': anchors, 'sourceLinkPolicy': POLICY, 'sourceLinkEvidence': index})
 
 
 def pending(db, version_id):
