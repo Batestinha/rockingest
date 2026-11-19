@@ -53,6 +53,12 @@ class ProposalReviewTests(unittest.TestCase):
         """The climb as complete() assembles it under proposal review, ready to persist."""
         with connect() as db:
             rows = proposals.review_rows(db, f['version'])
+            # complete() re-checks these by id under the version lock; a different selection
+            # there would make every completion see changed inputs and never finish.
+            for subjects in (None, [f['subject']]):
+                full = proposals.review_rows(db, f['version'], subjects)
+                light = proposals.review_rows(db, f['version'], subjects, revision_ids=True)
+                self.assertEqual(sorted(str(r['revision_id']) for r in light), sorted(str(r['revision_id']) for r in full))
             version = db.execute('SELECT * FROM versions WHERE id=%s', (f['version'],)).fetchone()
         owner = {'sourceId': f['source'], 'records': [], 'boundaryRecords': [], 'aliases': [], 'heads': [], 'imports': []}
         raw = [{'sequence': i + 1, 'receivedAt': r['created_at'].isoformat(), 'fact': {**r['payload'], 'approval': {'kind': 'fact_decision'}}}

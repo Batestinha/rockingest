@@ -341,6 +341,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             assembly=uid()
             db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,'{}','pending')",
                        (assembly,f['version'],uid(),f['subject'],'a'*64))
+            # 0-2 wait on their rock (neither owed work nor context, so they rank by age alone).
             # 3: approved before its last judgement; 4: approved, but also held by its rock;
             # 5: still awaiting the person; 6: approved since it was last judged.
             blockers={3:['awaiting_human_review:facts'],4:['awaiting_human_review:facts','physical_rock_unresolved'],
@@ -352,7 +353,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                 enqueue(db,'complete_climb',key,[str(job['id']),1],queue='climbs')
                 db.execute("""UPDATE climb_work SET queued_generation=1,completed_generation=1,assembly_id=%s,state='blocked',blocker=%s,
                     last_progress_at=now()+%s*interval '1 second',updated_at=now()-interval '10 minutes' WHERE id=%s""",
-                           (assembly,Jsonb(blockers.get(index,['pending_work:line'])),index,job['id']))
+                           (assembly,Jsonb(blockers.get(index,['physical_rock_unresolved'])),index,job['id']))
                 db.execute("UPDATE dbos.workflow_status SET created_at=(extract(epoch FROM now())*1000)::bigint-3600000+%s WHERE workflow_uuid=%s",(index,key))
                 if index in proposals:
                     state,age=proposals[index]
