@@ -10,6 +10,20 @@ TOPOS = 'https://www.example-guide.pt/_files/ugd/a1b2c3_fedcba9876543210fedcba98
 OTHER = 'https://climbing-federation.example.org/documents/anchors.pdf'
 
 
+class ACitationNamesTheDocumentHoldingItsPage(unittest.TestCase):
+    def test_an_attachment_page_cites_the_attachment_and_any_other_page_is_unchanged(self):
+        from rockingest_engine.interpretation_publish import source_citation
+        anchor = {'id': 'a1', 'kind': 'text', 'text': 'Big Line 6a', 'sourceSha256': 'a' * 64}
+        own = {'id': 'p1', 'number': 3, 'title': 'Sector', 'version_id': 'parent-version'}
+        attached = {'id': 'p2', 'number': 1, 'title': 'Topos', 'version_id': 'attachment-version'}
+        self.assertEqual(source_citation('parent-version', anchor, own, None)['sourceDocumentId'], 'parent-version')
+        self.assertEqual(source_citation('parent-version', anchor, attached, None)['sourceDocumentId'], 'attachment-version')
+        # A page row without its version keeps the old citation (and its digest).
+        legacy = {k: v for k, v in own.items() if k != 'version_id'}
+        self.assertEqual(source_citation('parent-version', anchor, legacy, None),
+                         source_citation('parent-version', anchor, own, None))
+
+
 class TheParentReadsItsAttachments(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
