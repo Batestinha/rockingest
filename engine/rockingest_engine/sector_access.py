@@ -145,10 +145,14 @@ def sector_context(db, version, structure, place_key, place):
              OR (f.field='spatial_observation' AND f.value->>'role'=ANY(%s) AND f.value#>>'{raw,relativeLocation}' IS NOT NULL))
         ORDER BY f.field,f.subject_name,f.value,f.id LIMIT 400''',
         (version['id'], sorted(members), list(TEXT_FIELDS), list(WAY_IN))).fetchall()
-    said, size = [], 0
+    said, size, seen = [], 0, set()
     for row in rows:
         if not row['text'] or size + len(row['text']) > MOST_SAID:
             continue
+        # The same words repeated on several climbs or readings are one statement about reaching the sector.
+        if plain(row['text']) in seen:
+            continue
+        seen.add(plain(row['text']))
         size += len(row['text'])
         said.append({'ref': f'L{len(said) + 1}', 'subject': row['subject_name'], 'field': row['field'],
                      'text': row['text'], 'fact': str(row['id']), 'page': str(row['page_id'])})
