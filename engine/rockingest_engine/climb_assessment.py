@@ -24,8 +24,11 @@ No notion of location at all cannot qualify for delivery. Grade and other option
 completeness requirements. Assess only this climb and its relevant ancestry. Return JSON.'''
 RULES += ''' An original marked capture="web-text" is the complete text capture of a web page; that web page's
 pictures were captured as separate originals with their own page numbers. Its lack of a page image is not missing or
-unreadable evidence. A link to an online map, file or website that this source capture does not contain is not part of
-the source: name it in the reason, but it neither makes the information PRESENT nor requires more pages.'''
+unreadable evidence. originalLinks, where an original has them, are the link targets that original page itself carries
+(its text capture drops them) and, for a linked map, the markers and lines read from that map. They are part of the
+source: a coordinate, or a map marker for this climb, its rock or the rocks of its sector, makes location PRESENT; name
+the link and the marker. A link to another website whose content this capture does not contain is not part of the
+source: name it in the reason, but it neither makes the information PRESENT nor requires more pages.'''
 RULES += ''' For a container assessment, guidebook_map means every original guidebook map
 covering this named sector, area or region, including relevant overview maps on other pages.
 If the cited pages cannot establish this scope, return UNRESOLVED and identify the additional
@@ -154,10 +157,14 @@ def ask(db, version, candidate, question, *, plan=True):
     basis = {'policy': original.POLICY, 'element': element, 'climb': identity,
              'subjectIds': question['subjectIds'], 'originals': original.manifest(question['pages'])}
     dependency = wire_digest(basis)
+    from . import original_signals as signals
     verified = []
     waiting = False
     for index, pages in enumerate(original.batches(question['pages'])):
         evidence, images = original.evidence(pages)
+        # An absence is never accepted while the original holds the information, or before its
+        # links have been read: the text capture alone cannot establish it (Cabo, 2026-11-19).
+        refused = signals.absence_blockers(db, version, element, evidence)
         key = stable_id(original.POLICY, version['id'], shared['id'] if shared else candidate['id'], element, dependency, index)
         data = {'questionPolicy': original.POLICY, 'questionId': key,
             'dependencySha256': dependency, 'subjectIds': question['subjectIds'],
@@ -194,7 +201,10 @@ def ask(db, version, candidate, question, *, plan=True):
             and receipt.get('evidenceSha256') == wire_digest(evidence)
             and len(receipt.get('assessments', [])) == 1
             and receipt['assessments'][0].get('element') == element
-            and receipt['assessments'][0].get('status') == 'ABSENT')
+            and receipt['assessments'][0].get('status') == 'ABSENT'
+            and not refused)
+        if refused and plan:
+            candidate['errors'] = sorted({*candidate.get('errors', []), *refused})
         if not valid:
             waiting = True
         else:
@@ -434,10 +444,16 @@ def commit(db, unit, result):
     if {a['element'] for a in result['assessments']} != set(data['elements']):
         raise ValueError('incomplete_climb_assessment')
     absent = all(a['status']=='ABSENT' for a in result['assessments'])
-    receipt = {**result, 'absenceVerified': absent and unit['kind']=='climb_verify_absence',
-               'dependencySha256': data['dependencySha256'], 'evidenceSha256': wire_digest(data['evidence'])}
+    from .original_signals import refused as contradicted
+    # An absence its own originals contradict is recovered, never verified or sent on to verify.
+    against = sorted({code for element in data['elements'] for code in contradicted(element, data['evidence'])})
+    receipt = {**result, 'absenceVerified': absent and unit['kind']=='climb_verify_absence' and not against,
+               'dependencySha256': data['dependencySha256'], 'evidenceSha256': wire_digest(data['evidence']),
+               **({'absenceRefused': against} if absent and against else {})}
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
-    if absent and unit['kind']=='climb_assess':
+    if absent and against:
+        recover_missing(db,unit,result)
+    elif absent and unit['kind']=='climb_assess':
         add_unit(db, unit['version_id'], 'climb_verify_absence', unit['input_key'], {**data, 'proposal': result['assessments']})
     elif not absent:
         # Evidence found or unresolved is technical recovery, never permission to omit it.

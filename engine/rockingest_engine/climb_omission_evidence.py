@@ -70,7 +70,8 @@ def questions(db, version, candidate):
         if not ids or any(p not in pages for p in ids):return []
         originals=sorted((pages[p] for p in ids),key=lambda p:(p['number'],str(p['id'])))
         for element in elements:
-            result.append({'elements':[element],'subjectIds':list(related),'pages':originals})
+            shown=original_links(db,version,element,originals)
+            result.append({'elements':[element],'subjectIds':list(related),'pages':shown})
     return result
 
 
@@ -139,8 +140,20 @@ def shared_location(db, version, structure, candidate):
         if page['image_blob'] and page['number'] not in maps:
             page = {**page, 'image_blob': None, 'imageOmitted': page['image_blob']}
         pages.append(page)
+    pages = original_links(db, version, 'location', pages)
     return {'elements': ['location'], 'subjectIds': sorted(members), 'pages': pages,
             'shared': {'scope': 'sector', 'id': sector['id'], 'name': sector['fields'].get('name', ''), 'subjectId': node}}
+
+
+def original_links(db, version, element, pages):
+    """A location question also shows what its pages' originals link to (map markers, coordinates).
+
+    The text capture of a web page or PDF drops its link targets; an absence judged from
+    that text alone shares the capture's blind spot. Other elements keep their evidence."""
+    from . import original_signals
+    if element not in original_signals.LOCATION_ELEMENTS:
+        return pages
+    return original_signals.annotate(db, version, pages)
 
 
 def batches(pages):
@@ -151,6 +164,7 @@ def batches(pages):
         for start in range(0,max(1,len(text)),16000):
             part={**page,'text':text[start:start+16000],'textStart':start,'textEnd':min(start+16000,len(text)),
                   'textLength':len(text)}
+            if start:part.pop('originalLinks',None)  # A page's links are shown once, with its first part.
             added={page['image_blob']} if page['image_blob'] else set()
             if current and (characters+len(part['text'])>64000 or len(images|added)>4 or len(current)>=64):
                 result.append(current);current=[];images=set();characters=0
@@ -169,6 +183,7 @@ def evidence(pages):
         # are separate originals. Say so, rather than leave a missing image.
         **({'imageOmitted':True} if p.get('imageOmitted') else
            {'capture':'web-text'} if p.get('url') and not p['image_blob'] else {}),
+        **({'originalLinks':p['originalLinks']} if p.get('originalLinks') else {}),
         'image':images.index(p['image_blob'])+1 if p['image_blob'] else None} for p in pages]
     return originals,images
 
@@ -180,7 +195,9 @@ def manifest(pages):
         'imageSha256':p.get('imageOmitted') or p['image_blob'],'textSha256':wire_digest(p['text'] or ''),
         'textLength':len(p['text'] or ''),
         **({'imageOmitted':True} if p.get('imageOmitted') else
-           {'capture':'web-text'} if p.get('url') and not p['image_blob'] else {})} for p in pages]
+           {'capture':'web-text'} if p.get('url') and not p['image_blob'] else {}),
+        # A page whose original links nothing keeps its manifest entry, and so its question.
+        **({'originalLinksSha256':wire_digest(p['originalLinks'])} if p.get('originalLinks') else {})} for p in pages]
 
 
 # One photograph/line question per stable group of a sector's inventory climbs
