@@ -75,6 +75,23 @@ class SourceInferenceOrderTests(unittest.TestCase):
             self.assertTrue(blocked(db,units[1]),'A call in flight still holds its guide\'s turn')
             db.rollback()
 
+    def test_a_migrated_guides_attachment_takes_the_slot_its_family_leaves(self):
+        fixtures=[self.fixture()[1] for _ in range(3)]
+        with connect() as db:
+            versions=self.isolated_roots(db,fixtures);self.queue_ages(db,versions,(3,2,1))
+            db.execute('UPDATE settings SET interpretation_recipe=%s WHERE id=1',(knowledge.RECIPE,))
+            source=lambda v:db.execute('SELECT source_id FROM versions WHERE id=%s',(v,)).fetchone()['source_id']
+            for version,minutes in ((versions[0],30),(versions[1],10)):
+                db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=%s",(source(version),))
+                db.execute("""INSERT INTO audit(action,resource_id,details,created_at)
+                    VALUES('rocksuite.climb_workflow_changed',%s,'{}',now()-%s*interval '1 minute')""",(source(version),minutes))
+            # The youngest source is still on the old default but attached to the first guide.
+            db.execute('UPDATE sources SET parent_id=%s WHERE id=%s',(source(versions[0]),source(versions[2])))
+            attachment=self.unit(db,versions[2]);later=self.unit(db,versions[1])
+            self.assertFalse(blocked(db,attachment),'an attachment ranks with its guide and takes the second slot')
+            self.assertTrue(blocked(db,later),'the next guide waits behind the guide and its attachment')
+            db.rollback()
+
     def test_linked_source_inherits_its_older_family_position(self):
         _,first,_,_=self.fixture();_,second,_,_=self.fixture();_,third,_,_=self.fixture()
         with connect() as db:

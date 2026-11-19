@@ -44,8 +44,10 @@ def blocked(db, unit):
     from .climb_work import preparation_sql
     from .provider_admission import CAPACITY
     kinds=[k for k in AI_KINDS if k not in PARSER_KINDS]
+    # A linked source (a topo PDF a guide's own site attaches) is in its family's scope and workflow.
     migrated=bool(db.execute("""SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
-        WHERE v.id=%s AND s.climb_workflow<>'legacy'""",(unit['version_id'],)).fetchone())
+        LEFT JOIN sources family ON family.id=s.parent_id
+        WHERE v.id=%s AND coalesce(family.climb_workflow,s.climb_workflow)<>'legacy'""",(unit['version_id'],)).fetchone())
     earlier="""FROM versions v JOIN sources s ON s.id=v.source_id LEFT JOIN sources parent ON parent.id=s.parent_id
         JOIN versions own_version ON own_version.id=%s JOIN sources own ON own.id=own_version.source_id
         LEFT JOIN sources family ON family.id=own.parent_id
