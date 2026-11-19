@@ -50,11 +50,15 @@ class AttachmentsAreCapturedAndNeverDeliver(unittest.TestCase):
             db.execute("""INSERT INTO sources(id,identity,kind,display_name,url,climb_workflow)
                 VALUES(%s,%s,'web','Synthetic guide',%s,%s)""", (source, source, SITE, climb_work.POLICY))
             db.execute('INSERT INTO versions(id,source_id,number,current) VALUES(%s,%s,1,true)', (version, source))
+            rows = {}
+            db.execute('INSERT INTO discovered_pdfs(id,source_id,url,label) VALUES(%s,%s,%s,%s)', (uid(), source, SITE_PDF, 'Topos'))
+            self.assertEqual(attachments.adopt(db, version), 0, 'a source without climbs has nothing to serve')
+            db.execute('DELETE FROM discovered_pdfs WHERE source_id=%s', (source,))
+            db.execute('INSERT INTO climb_work(id,source_id,version_id,subject_id) VALUES(%s,%s,%s,%s)', (uid(), source, version, uid()))
             document = uid()
             db.execute("INSERT INTO pages(id,version_id,number,url,text) VALUES(%s,%s,1,%s,'Sector page')", (document, version, SITE + 'sector'))
             db.execute("""INSERT INTO pages(id,version_id,number,url,text,image_blob,container_page_id)
                 VALUES(%s,%s,2,%s,'',%s,%s)""", (uid(), version, OWN_MEDIA, 'b' * 64, document))
-            rows = {}
             for url in (OWN_UPLOAD, SAME_FILE_ON_SITE, SITE_PDF, THIRD_PARTY, PROXY):
                 rows[url] = stable_id(source, url)
                 db.execute('INSERT INTO discovered_pdfs(id,source_id,url,label) VALUES(%s,%s,%s,%s)', (rows[url], source, url, 'Topos'))
