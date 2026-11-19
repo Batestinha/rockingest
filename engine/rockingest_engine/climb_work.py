@@ -433,6 +433,9 @@ def maintain(db):
     prioritize_pending(db)
 
 
+# A retained completion ticket older than this also joins the next batch (AGED_SLOTS per batch).
+AGED_SECONDS = 7200
+AGED_SLOTS = 2
 # Blockers that only name owed, requirement-backed work (LIKE patterns).
 WORK_BLOCKERS = ('pending_work:%', 'unfinished_media:%', 'unfinished_subject:%', 'approach_classification_pending:%',
                  'approach_routing_pending:%', 'container_map_assessment_pending:%', 'inputs_changed_during_completion',
@@ -526,11 +529,21 @@ def prioritize_pending(db):
         ORDER BY CASE WHEN c.assembly_id IS NULL THEN c.position>1 ELSE c.position>3 END,
             c.position,c.created_at,c.id LIMIT 4 FOR UPDATE OF q SKIP LOCKED''',
         (fresh_ids, QUEUE, POLICY, QUEUE)).fetchall()
-    if selected:
-        ids=[r['workflow_uuid'] for r in selected]
+    # Aging: the ranked batch refills as soon as it starts, so it took every slot
+    # and retained tickets waited up to 59 h (2026-11-19) for changes nobody
+    # re-read. The oldest tickets past AGED_SECONDS also join every batch.
+    aged=db.execute('''SELECT q.workflow_uuid '''+scope+'''
+        AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
+        AND w.state NOT IN ('running','superseded') AND (w.retry_at IS NULL OR w.retry_at<=now())
+        AND q.priority=100 AND q.created_at<(extract(epoch FROM now())*1000)::bigint-%s*1000
+        AND NOT (q.workflow_uuid=ANY(%s::text[]))
+        ORDER BY q.created_at,q.workflow_uuid LIMIT %s FOR UPDATE OF q SKIP LOCKED''',
+        (QUEUE,POLICY,AGED_SECONDS,[r['workflow_uuid'] for r in selected],AGED_SLOTS)).fetchall()
+    if selected or aged:
+        ids=[r['workflow_uuid'] for r in [*selected,*aged]]
         db.execute("UPDATE dbos.workflow_status SET priority=1 WHERE workflow_uuid=ANY(%s) AND status='ENQUEUED' AND priority=100", (ids,))
         audit(db,None,'rocksuite.climb_completion_batch',None,
-            {'workflowIds':ids,'knownSlots':3,'discoverySlots':1,'acceptedCoverage':False})
+            {'workflowIds':ids,'knownSlots':3,'discoverySlots':1,'agedSlots':len(aged),'acceptedCoverage':False})
 
 
 def source_requirements(db, job, subjects, rows, settled, pending, obligations, inventory=None):
