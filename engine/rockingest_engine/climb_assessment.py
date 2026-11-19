@@ -58,7 +58,8 @@ evidence establishes that it is genuinely unavailable for that climb. An empty e
 unreadable evidence, missing capture or incomplete review is not absence. Return PRESENT when the original evidence
 contains it: cite the page in pageIds and describe in where exactly where that climb's rock is on it and, for a line,
 the printed label or name that identifies the line as that climb's. A photo or line of another climb or rock is not
-this climb's (label 17 is not label 7). Return UNRESOLVED if scope or legibility is insufficient. Never invent a
+this climb's (label 17 is not label 7). A climb listed with a topoLabel is numbered on its topo by that label, not by
+its printedLabel (the sector list's number). Return UNRESOLVED if scope or legibility is insufficient. Never invent a
 photo or drawn line. Every answer cites the supplied original page IDs and explains the determination; for ABSENT
 cite the pages you inspected for that climb, preferring those of its own rock or sector, and leave where empty.
 Return JSON.'''

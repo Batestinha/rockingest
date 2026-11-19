@@ -323,10 +323,17 @@ def shared_photo(db, version, structure, candidate, own_pages):
         return None
     rocks = {**{s: n for s, n in structure['nodes'].items() if n['kind'] in ('CLIFF', 'BOULDER')},
              **(((inventory['structure'].get('rocks') or {}).get('rocks')) or {})}
+    readings = inventory['structure'].get('readings') or {}
     def identity(cid):
         climb = group['climbs'][cid]
         rock = rocks.get(climb.get('rockId') or '') or {}
+        # A topo that numbers its lines apart from the list (a settled label offset)
+        # shows both: "list label 11, topo label 4". Only then, so agreeing groups
+        # keep their question keys (sidecar-e7, 2026-11-19).
+        topo = sorted({str(readings[s]['labelOffset']['readingLabel']) for s in group['subjects'].get(cid, ())
+                       if (readings.get(s) or {}).get('labelOffset')} - {str(climb.get('label'))})
         return {'id': cid, 'kind': climb.get('kind'), 'name': climb.get('name'), 'printedLabel': climb.get('label'),
+                **({'topoLabel': topo[0] if len(topo) == 1 else topo} if topo else {}),
                 'grade': climb.get('grade'), 'rock': ({'kind': rock.get('kind'), 'name': rock.get('name')}
                                                       if rock else None)}
     identifier = stable_id(SHARED_PHOTO_POLICY, version['id'], node, group['inventorySha256'], group['index'])
