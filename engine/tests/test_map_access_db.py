@@ -182,9 +182,34 @@ def test_closed_captures_no_interpretation_run_visits_are_read_too(self):
         self.assertNotIn(str(other['version']), listed(db), 'an interpreted version is read in its own positions pass')
 
 
+def test_qr_decoding_runs_while_the_ai_lane_is_paused(self):
+    from rockingest_engine import source_qr, workflows
+    f = self.fixture()
+    with connect() as db:
+        unit = add_unit(db, f['version'], source_qr.UNIT_KIND, source_qr.UNIT_VERSION + ':0:test',
+                        {'stage': source_qr.STAGE, 'chunk': 0, 'images': []})
+        model = add_unit(db, f['version'], 'map_calibration', 'access-reading-v1:paused-test',
+                         {'stage': 'access_reading', 'context': {'sectors': {}, 'parkings': {}, 'climbs': {}, 'said': ''}})
+        db.execute('UPDATE settings SET paused=true WHERE id=1')
+    try:
+        # No AI gate (pause, source order, host admission) holds QR decoding back on the capture worker.
+        with patch('rockingest_engine.inference_admission.admission', side_effect=AssertionError('no host admission')):
+            self.assertEqual(workflows.attempt_unit(str(unit), 0), {'committed': True})
+        with connect() as db:
+            receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (unit,)).fetchone()['receipt']
+        self.assertEqual(receipt['policy'], source_qr.DETECTOR)
+        # Work that calls a model still waits for the pause to lift.
+        with patch.object(workflows, 'perform', side_effect=AssertionError('no model call while paused')):
+            self.assertEqual(workflows.attempt_unit(str(model), 0)['waiting'], 'administrative_pause')
+    finally:
+        with connect() as db:
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+
+
 for _test in (test_linked_map_access_is_written_delivered_kept_and_withdrawn, test_a_branch_pass_writes_only_settled_sectors,
               test_the_access_reading_leaves_drawn_trails_to_the_linked_maps, test_the_map_links_reading_is_due_once_and_always_settles,
-              test_the_newest_complete_reading_is_the_one_used, test_closed_captures_no_interpretation_run_visits_are_read_too):
+              test_the_newest_complete_reading_is_the_one_used, test_closed_captures_no_interpretation_run_visits_are_read_too,
+              test_qr_decoding_runs_while_the_ai_lane_is_paused):
     setattr(MapAccessTests, _test.__name__, _test)
 
 
