@@ -249,6 +249,18 @@ class ClimbInventoryCorrectionTests(ClimbInventoryTests):
             self.assertEqual(grade['sys'], inventory.REASON)
             self.assertEqual(inventory.apply_corrections(db, db.execute('SELECT * FROM versions WHERE id=%s', (f['version'],)).fetchone(), row), [],
                              'corrections apply once')
+            # Judged again on its current facts, a reading still on another stated rock stays held.
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (f['version'],)).fetchone()
+            structure = work.outline_structure(db, version)
+            self.assertEqual(inventory.reassess(db, version, structure, row, other['subject']), 'climb_inventory_rock_conflict')
+            # Once the rock is not in conflict (here: the guide states none) and the name agrees, the printed
+            # grade is corrected for that reading alone and it settles.
+            reading = inventory.current_reading(db, f['version'], structure, other['subject'])
+            freed = {**row, 'inventory': {**row['inventory'], 'climbs': [
+                {**c, 'rockId': None, 'name': reading['name'], 'label': reading['label']} if c['id'] == 'c2' else c for c in row['inventory']['climbs']]}}
+            self.assertEqual(inventory.reassess(db, version, structure, freed, other['subject']), ('settled', str(verify['id'])))
+            settled = inventory.adopted(db, f['version'], read['input']['sectorSubjectId'])['structure']['readings'][other['subject']]
+            self.assertEqual((settled['facts'], settled.get('corrected')), ('MATCH', ['grade']))
 
 
 def _rock(id, name=None, where='the block left of the path'):

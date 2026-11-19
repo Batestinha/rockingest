@@ -418,6 +418,10 @@ def inventory_decision(db, version, structure, climb, chain, candidate, *, settl
         return None
     adopted = climb_inventory.ensure(db, version, structure, sector, candidate)
     decided = climb_inventory.decision(adopted, climb) if adopted else None
+    if decided in climb_inventory.REASSESSED:
+        # A held matched reading is judged again on what it says now (sidecar-e7, 2026-11-19).
+        decided = climb_inventory.reassess(db, version, structure, climb_inventory.adopted(db, version['id'], sector),
+                                           climb, candidate) or decided
     if decided is None or isinstance(decided, str):
         return decided
     return {'sector': sector, 'verificationId': decided[1]}

@@ -48,6 +48,8 @@ CORRECTABLE = (('grade', 'grade'), ('name', 'name'), ('label', 'source_label'))
 # Why a matched reading the inventory cannot correct still waits (see mismatches).
 HELD = {'rock_conflict': 'climb_inventory_rock_conflict', 'identity_doubt': 'climb_inventory_identity_doubt',
         'unprinted_value': 'climb_inventory_unprinted_value'}
+# Decisions on a matched reading that differed: judged again on its current facts (reassess).
+REASSESSED = frozenset((*HELD.values(), 'climb_inventory_mismatch'))
 BLOCKERS = {'DUPLICATE': 'climb_inventory_duplicate', 'NOT_A_CLIMB': 'climb_inventory_not_a_climb',
             'OUTSIDE_SECTOR': 'climb_inventory_outside_sector'}
 
@@ -218,6 +220,43 @@ def sector_rocks(db, version_id, structure, sector):
     return result
 
 
+def _reading_value(entry, field, value):
+    """Fold one reviewed fact into a reading's name, label, grade and disciplines."""
+    if field == 'climbing_problem' and isinstance(value, dict):
+        entry['name'] = _value(value.get('name')) or entry.get('name')
+        entry['grade'] = _value(value.get('gradeValue')) or entry.get('grade')
+    elif field in ('name', 'source_name'):
+        entry['name'] = _value(value) or entry.get('name')
+    elif field == 'source_label':
+        entry['label'] = _value(value) or entry.get('label')
+    elif field == 'grade':
+        entry['grade'] = _value(value) or entry.get('grade')
+    elif field == 'climbing_discipline' and isinstance(value, dict):
+        entry['disciplines'] = sorted(set(entry.get('disciplines', [])) | set(value.get('disciplines') or []))
+
+
+CURRENT_PARENTS = """SELECT f.value->>'targetSourceSubjectId' parent FROM facts f
+    JOIN source_entity_bindings b ON b.entity_key=f.subject_key WHERE f.version_id=%s AND b.source_subject_id=%s
+    AND f.field='subject_relation' AND f.value->>'relation'='parent' AND NOT f.superseded AND NOT f.removed"""
+
+
+def current_reading(db, version_id, structure, subject):
+    """One reading's CURRENT name, label, grade and rock, as an inventory input would state them now.
+
+    An adopted inventory keeps the reading it was given; a later correction or
+    recheck of that reading must be judged on what the reading says now."""
+    from .climb_assembly import approved_rows
+    entry = {}
+    for row in approved_rows(db, version_id, [str(subject)]):
+        fact = row['payload']
+        if fact['operation'] == 'upsert' and fact['sourceSubjectId'] == str(subject):
+            _reading_value(entry, fact['field'], fact['value'])
+    parents = {r['parent'] for r in db.execute(CURRENT_PARENTS, (version_id, str(subject))).fetchall()}
+    rock = sorted({rock_of(structure, p)[0] for p in parents} - {None})
+    return {'subjectId': str(subject), 'name': entry.get('name'), 'label': entry.get('label'), 'grade': entry.get('grade'),
+            'rockId': rock[0] if len(rock) == 1 else None}
+
+
 def inputs(db, version, structure, sector):
     """The sector, its rocks, its earlier climb readings and their originals; bounded."""
     from .climb_assembly import approved_rows
@@ -237,18 +276,7 @@ def inputs(db, version, structure, sector):
         page = numbers.get(str(row.get('page_id'))) or (fact.get('citation') or {}).get('pageNumber')
         if page is not None:
             entry['pages'].add(page); cited.add(page)
-        field, value = fact['field'], fact['value']
-        if field == 'climbing_problem' and isinstance(value, dict):
-            entry['name'] = _value(value.get('name')) or entry.get('name')
-            entry['grade'] = _value(value.get('gradeValue')) or entry.get('grade')
-        elif field in ('name', 'source_name'):
-            entry['name'] = _value(value) or entry.get('name')
-        elif field == 'source_label':
-            entry['label'] = _value(value) or entry.get('label')
-        elif field == 'grade':
-            entry['grade'] = _value(value) or entry.get('grade')
-        elif field == 'climbing_discipline' and isinstance(value, dict):
-            entry['disciplines'] = sorted(set(entry.get('disciplines', [])) | set(value.get('disciplines') or []))
+        _reading_value(entry, fact['field'], fact['value'])
     rock_list = sector_rocks(db, version_id, structure, sector)
     listed = []
     for subject in readings:
@@ -607,16 +635,35 @@ def _identity(value):
     return ''.join(ch for ch in str(value).casefold() if ch.isalnum())
 
 
+def classify(climb, reading):
+    """('correct', fields), ('match', {}) or ('held', reason) for one matched reading that differed.
+
+    A rock the guide does not state is not a conflicting rock (sidecar-e7, 2026-11-19):
+    the reading's rock stands. Held: two different stated rocks (rock_conflict), a
+    printed name or label that differs from the reading's own (identity_doubt:
+    possibly another climb, never corrected as a typo), or a value the reading has
+    that the guide does not print (unprinted_value; a printed value is never removed)."""
+    stated, read = climb.get('rockId') or None, reading.get('rockId') or None
+    if stated is not None and read is not None and stated != read:
+        return 'held', {'reason': 'rock_conflict', 'inventoryRockId': stated, 'readingRockId': read}
+    if any(climb.get(key) is not None and reading.get(key) is not None
+           and _identity(climb[key]) != _identity(reading[key]) for key in ('name', 'label')):
+        return 'held', {'reason': 'identity_doubt',
+            'inventory': {k: climb.get(k) for k in ('name', 'label')}, 'reading': {k: reading.get(k) for k in ('name', 'label')}}
+    fields = {}
+    for key, field in CORRECTABLE:
+        verified, value = climb.get(key), reading.get(key)
+        if verified is None and value is not None:
+            return 'held', {'reason': 'unprinted_value', 'field': field}
+        if verified is not None and not _same(verified, value):
+            fields[field] = verified
+    return ('correct', fields) if fields else ('match', {})
+
+
 def mismatches(db, row):
     """Matched readings that differ from the verified inventory: what to correct, what stays held.
 
-    Returns (corrections, held). A correction publishes the guide's printed grade,
-    name or label for a reading on the same rock. A rock the guide does not state
-    is not a conflicting rock (sidecar-e7, 2026-11-19): the reading's rock stands.
-    Held, with its reason: two different stated rocks (rock_conflict), a printed
-    name or label that differs from the reading's own (identity_doubt: possibly
-    another climb, never corrected as a typo), or a value the reading has that the
-    guide does not print (unprinted_value; a printed value is never removed)."""
+    Returns (corrections, held), judged on the reading the inventory was given."""
     data = db.execute('SELECT input FROM units WHERE id=%s', (row['read_unit_id'],)).fetchone()['input']['inventoryInput']
     readings = {r['subjectId']: r for r in data['readings']}
     climbs = {c['id']: c for c in row['inventory']['climbs']}
@@ -625,27 +672,92 @@ def mismatches(db, row):
         climb, reading = climbs.get(entry['climbId']), readings.get(entry['subjectId'])
         if entry['disposition'] != 'SAME_CLIMB' or entry['facts'] != 'MISMATCH' or not climb or not reading:
             continue
-        stated, read = climb.get('rockId') or None, reading.get('rockId') or None
-        if stated is not None and read is not None and stated != read:
-            held[entry['subjectId']] = {'reason': 'rock_conflict', 'inventoryRockId': stated, 'readingRockId': read}
-            continue
-        if any(climb.get(key) is not None and reading.get(key) is not None
-               and _identity(climb[key]) != _identity(reading[key]) for key in ('name', 'label')):
-            held[entry['subjectId']] = {'reason': 'identity_doubt',
-                'inventory': {k: climb.get(k) for k in ('name', 'label')}, 'reading': {k: reading.get(k) for k in ('name', 'label')}}
-            continue
-        fields = {}
-        for key, field in CORRECTABLE:
-            verified, value = climb.get(key), reading.get(key)
-            if verified is None and value is not None:
-                fields = None; break
-            if verified is not None and not _same(verified, value):
-                fields[field] = verified
-        if fields:
-            result[entry['subjectId']] = {'fields': fields, 'evidence': climb['evidence'][0]}
+        kind, value = classify(climb, reading)
+        if kind == 'correct':
+            result[entry['subjectId']] = {'fields': value, 'evidence': climb['evidence'][0]}
         else:
-            held[entry['subjectId']] = {'reason': 'unprinted_value' if fields is None else 'mismatch'}
+            held[entry['subjectId']] = value if kind == 'held' else {'reason': 'mismatch'}
     return result, held
+
+
+RECHECK_FIELDS = {'rock_conflict': ('subject_relation', 'parent'), 'identity_doubt': ('name', 'source_name', 'source_label'),
+                  'unprinted_value': ('grade', 'climbing_problem')}
+RECHECK = 'climb-inventory-held-recheck-v1'
+
+
+def reassess(db, version, structure, row, subject, candidate=None):
+    """Judge a held matched reading again on its CURRENT facts (sidecar-e7, 2026-11-19).
+
+    A reading that now matches, or can be corrected on the same rock, settles. A
+    reading still in conflict gets one scoped native recheck per distinct current
+    reading; its completion wakes the climb through a requirement. After that check,
+    an unprinted grade (optional: never holds a climb) settles with what the reading
+    then says; a rock or identity conflict that remains stays held, naming both."""
+    from . import climb_requirements as requirements
+    entry = row['structure']['readings'].get(str(subject)) or {}
+    climb = next((c for c in row['inventory']['climbs'] if c['id'] == entry.get('climbId')), None)
+    if entry.get('disposition') != 'SAME_CLIMB' or not climb:
+        return None
+    reading = current_reading(db, version['id'], structure, subject)
+    kind, value = classify(climb, reading)
+    if kind == 'match':
+        given = db.execute('SELECT input FROM units WHERE id=%s', (row['read_unit_id'],)).fetchone()['input']['inventoryInput']
+        snapshot = next((r for r in given['readings'] if r['subjectId'] == str(subject)), None)
+        if snapshot is None or classify(climb, snapshot)[0] == 'match':
+            # The inventory's mismatch concerns something outside name, grade, label
+            # and rock: nothing here can settle it, so it is not silently accepted.
+            return None
+    if kind != 'held':
+        if kind == 'correct':
+            apply_corrections(db, version, row, only={str(subject): {'fields': value, 'evidence': climb['evidence'][0]}})
+        else:
+            settle_match(db, version, row, subject)
+        return 'settled', row['structure']['verificationId']
+    key = stable_id(RECHECK, version['id'], row['sector_subject_id'], subject, wire_digest([value, reading]))
+    done = db.execute("SELECT details FROM audit WHERE resource_id=%s AND action='climb_inventory.held_rechecked'",
+                      (key,)).fetchone()
+    if not done:
+        work = request_recheck(db, version, subject, climb, reading, value, key)
+        requirement = requirements.require(db, version['id'], 'inventory-recheck:' + str(subject), 'inventory-recheck',
+                                           {'policy': RECHECK, 'key': key}, work_ids=[work] if work else [])
+        if candidate and candidate.get('_workId'):
+            requirements.attach(db, candidate['_workId'], candidate['_generation'], [requirement])
+        pending = work and not db.execute('SELECT 1 FROM units WHERE id=%s AND receipt IS NOT NULL', (work,)).fetchone()
+        if pending or not work:
+            return HELD.get(value['reason'], 'climb_inventory_mismatch')
+        audit(db, None, 'climb_inventory.held_rechecked', key, {'subject': str(subject), 'held': value, 'workId': str(work)})
+    if value['reason'] == 'unprinted_value':
+        settle_match(db, version, row, subject)
+        return 'settled', row['structure']['verificationId']
+    return HELD.get(value['reason'], 'climb_inventory_mismatch')
+
+
+def request_recheck(db, version, subject, climb, reading, held, key):
+    """One scoped native recheck of the reading's facts the inventory disputes; its work id or None."""
+    from .climb_recovery import recheck
+    from .current_publications import active_sql
+    fields = RECHECK_FIELDS[held['reason']]
+    rows = db.execute("""SELECT p.interpretation_id,array_agg(DISTINCT p.target) targets FROM interpretation_publications p
+        JOIN facts f ON f.id=p.fact_id JOIN source_entity_bindings b ON b.entity_key=f.subject_key
+        WHERE f.version_id=%s AND b.source_subject_id=%s AND f.field=ANY(%s)
+        AND NOT f.superseded AND NOT f.removed AND """ + active_sql() + """ GROUP BY p.interpretation_id""",
+        (version['id'], str(subject), list(fields))).fetchall()
+    reason = ('The verified sector climb inventory states this climb as ' + json.dumps(
+        {k: climb.get(k) for k in ('name', 'label', 'grade', 'rockId')}, ensure_ascii=False)
+        + ' (evidence ' + json.dumps(climb.get('evidence', [])[:2], ensure_ascii=False) + '); this reading states '
+        + json.dumps({k: reading.get(k) for k in ('name', 'label', 'grade', 'rockId')}, ensure_ascii=False)
+        + '. Check the disputed ' + held['reason'].replace('_', ' ') + ' against the original source only.')
+    work = None
+    for row in rows:
+        work = recheck(db, row['interpretation_id'], sorted(row['targets']), reason, key) or work
+    return work
+
+
+def settle_match(db, version, row, subject):
+    structure = row['structure']
+    structure['readings'][str(subject)] = {**structure['readings'][str(subject)], 'facts': 'MATCH', 'reassessed': True}
+    db.execute('UPDATE climb_inventories SET structure=%s WHERE version_id=%s AND sector_subject_id=%s',
+               (Jsonb(structure), version['id'], row['sector_subject_id']))
 
 
 def corrections(db, row):
@@ -670,12 +782,14 @@ def _fact(db, version, entity, field, value, citation, unit_id, visibility, orig
     return db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
 
 
-def apply_corrections(db, version, row):
-    """Publish the verified printed values for matched readings that differ, as system facts."""
+def apply_corrections(db, version, row, only=None):
+    """Publish the verified printed values for matched readings that differ, as system facts.
+
+    `only` corrects the given readings, judged on their current facts (reassess)."""
     from .place_positions import deliver
     if not row:
         return []
-    planned, held = mismatches(db, row)
+    planned, held = (only, {}) if only is not None else mismatches(db, row)
     structure = row['structure']
     done = [s for s in planned if structure['readings'].get(s, {}).get('facts') != 'MATCH']
     marked = {s: h for s, h in held.items() if s in structure['readings'] and structure['readings'][s].get('held') != h}
