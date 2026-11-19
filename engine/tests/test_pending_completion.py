@@ -42,6 +42,17 @@ class PendingCompletionTests(unittest.TestCase):
         self.assertEqual(authorization(Db(None), 's', head)['actorId'], 'a2')
         self.assertEqual(authorization(Db(None), 's', head), authorization(Db(None), 's', head), 'the seal check derives the same')
 
+    def test_a_sector_without_placed_parking_or_approach_is_withheld(self):
+        # Access belongs to the sector the climb names; Praia da Ursa went out with neither.
+        payload = upsert(records=[segment(graphSha256='g', traceSha256='t')])
+        payload['records'][0]['fields']['climb']['sectorId'] = 'sector'
+        sector = {'id': 'sector', 'fields': {'kind': 'SECTOR', 'container': {'access': {'complete': False,
+                  'missing': ['parking', 'parking_connection', 'sector_border'], 'parkingIds': [], 'approachIds': ['a']}}}}
+        payload['records'].append(sector)
+        self.assertEqual(incomplete(payload), ['sector_access_incomplete:parking'])
+        sector['fields']['container']['access'].update(complete=True, missing=[])
+        self.assertEqual(incomplete(payload), [])
+
     def test_referenced_context_and_withdrawals_are_not_judged(self):
         reference = {'id': 's', 'referenceRevision': 3, 'fields': {'kind': 'PATH_SEGMENT'}}
         self.assertEqual(incomplete(upsert(records=[reference])), [])

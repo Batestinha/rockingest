@@ -35,11 +35,16 @@ class ClimbDeliveryTests(unittest.TestCase):
         cls.bundle=patch.object(assembly,'BUNDLE',Path(bundle) if bundle else
                                Path(__file__).parents[2]/'packages/climb-assembly/dist/assembler.mjs')
         cls.bundle.start()
+        # These synthetic climbs carry no sector access (parking, approach). The sector access
+        # gate is covered on its own by SectorAccessGateTests and the test below that lifts it.
+        cls.access_gate=patch('rockingest_engine.climb_preparation.access_gate')
+        cls.access_gate.start()
         fixtures.PersistenceTests.setUpClass.__func__(cls)
 
     @classmethod
     def tearDownClass(cls):
         fixtures.PersistenceTests.tearDownClass.__func__(cls)
+        cls.access_gate.stop()
         cls.bundle.stop()
 
     def fixture(self,base=None,*,named=True,located=True):
@@ -352,6 +357,24 @@ class ClimbDeliveryTests(unittest.TestCase):
         self.assertIsNotNone(again)
         self.assertEqual({r['id']:r['revision'] for r in again['payload']['records'] if 'referenceRevision' not in r},
                          {k:v+2 for k,v in sent.items()})
+
+    def test_a_climb_waits_while_its_sector_has_no_established_access(self):
+        from rockingest_engine import climb_preparation
+        f,version,owner,row=self.ready()
+        candidate=self.candidate(f)[3]
+        omissions=[{'element':element,'reason':'Synthetic independently verified absence','sourceDocumentId':f['version'],
+            'sourceSha256':f['sha'],'assessmentId':uid(),'evidenceSha256':f['sha']} for element in candidate['missing']]
+        self.access_gate.stop()
+        try:
+            with connect() as db,patch.object(assessment,'omissions',return_value=omissions):
+                db.execute("UPDATE climb_outbox SET state='superseded' WHERE version_id=%s",(f['version'],))
+                assembly.persist_candidate(db,version,candidate,assembly.approved_rows(db,f['version']),owner)
+                held=db.execute("SELECT candidate FROM climb_assemblies WHERE version_id=%s AND climb_id=%s ORDER BY created_at DESC LIMIT 1",
+                                (f['version'],candidate['id'])).fetchone()['candidate']
+                self.assertIn('sector_access_incomplete:approach,parking,parking_connection,sector_border:'+candidate['access']['sectorId'],held['errors'])
+                self.assertIsNone(db.execute("SELECT 1 FROM climb_outbox WHERE version_id=%s AND state='pending'",(f['version'],)).fetchone())
+        finally:
+            self.access_gate.start()
 
     def test_reviewed_input_keeps_source_subject_and_current_approval_scope(self):
         f=self.fixture();neighbor=self.fixture(f);unrelated=self.fixture()
@@ -974,6 +997,30 @@ class RecordRevisionTests(unittest.TestCase):
         self.assertEqual(assembly.record_revision(None,self.owner(3,True),self.KEY,'new'),4)
         # Assembled but never accepted: nothing on the owner side to rise above.
         self.assertEqual(assembly.record_revision({'revision':3,'content_sha256':'same','accepted_revision':None},None,self.KEY,'same'),3)
+
+
+class SectorAccessGateTests(unittest.TestCase):
+    """Access belongs to the sector; a climb leaves only once it is established."""
+    def gate(self,missing,outside=False):
+        from rockingest_engine.climb_preparation import access_gate
+        candidate={'errors':[],'access':{'sectorId':'s','complete':not missing,'missing':missing},**({'accessOutsideCoverage':True} if outside else {})}
+        access_gate(candidate)
+        return candidate['errors']
+
+    def test_established_access_lets_the_climb_go(self):
+        self.assertEqual(self.gate([]),[])
+
+    def test_an_unplaced_parking_holds_every_climb_of_the_sector(self):
+        # Praia da Ursa, 2026-11-19: both parkings unplaced, so no approach could start at one.
+        self.assertEqual(self.gate(['parking','parking_connection','sector_border']),
+                         ['sector_access_incomplete:parking,parking_connection,sector_border:s'])
+        self.assertEqual(self.gate(['approach','parking','parking_connection','sector_border']),
+                         ['sector_access_incomplete:approach,parking,parking_connection,sector_border:s'])
+
+    def test_written_directions_suffice_only_outside_routing_coverage(self):
+        self.assertEqual(self.gate(['parking_connection','sector_border']),['sector_access_incomplete:parking_connection,sector_border:s'])
+        self.assertEqual(self.gate(['parking_connection','sector_border'],outside=True),[])
+        self.assertEqual(self.gate(['parking','parking_connection'],outside=True),['sector_access_incomplete:parking:s'])
 
 
 class CompilerFailureTests(unittest.TestCase):

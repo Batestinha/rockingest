@@ -157,6 +157,7 @@ def prepare_traces(db, version, candidate):
             result = receipt['result']
             if result['outcome'] in WITHHELD:
                 outside = True
+                candidate['accessOutsideCoverage'] = candidate.get('accessOutsideCoverage') or result['outcome'] == 'OUTSIDE_COVERAGE'
                 continue
             resolved.extend(result['sections'])
             comparisons.append(result['comparison'])
@@ -191,6 +192,7 @@ def route_connectors(db, version, candidate, skip=frozenset()):
         result = receipt['result']
         if result['outcome'] in WITHHELD:
             withheld.add(record['id'])
+            candidate['accessOutsideCoverage'] = candidate.get('accessOutsideCoverage') or result['outcome'] == 'OUTSIDE_COVERAGE'
             continue
         fields = record['fields']
         fields['pathSections'] = result['sections']

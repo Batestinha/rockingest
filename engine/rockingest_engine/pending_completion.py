@@ -30,6 +30,13 @@ def incomplete(payload):
         reasons.append('processing:' + ','.join(sorted({p['element'] for p in climb['processing']})))
     if climb.get('ownership') == 'SECTOR':
         reasons.append('rock_unestablished')
+    # Access belongs to the climb's sector, which records it when delivered. A sector without a placed
+    # parking or any approach was not finished (Praia da Ursa, 2026-11-19).
+    sector = next((r for r in payload['records'] if r['id'] == climb.get('sectorId') and r.get('referenceRevision') is None), None)
+    access = (((sector or {}).get('fields') or {}).get('container') or {}).get('access') or {}
+    gaps = sorted(set(access.get('missing') or []) & {'parking', 'approach'})
+    if gaps:
+        reasons.append('sector_access_incomplete:' + ','.join(gaps))
     for record in payload['records']:
         if record.get('referenceRevision') is None and record['fields'].get('kind') == 'PATH_SEGMENT':
             comparisons = record['fields'].get('traceComparisons') or []

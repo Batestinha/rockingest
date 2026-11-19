@@ -12,6 +12,27 @@ from .db import add_unit, connect, stable_id, enqueue
 from .fact_revisions import wire_digest
 
 
+def access_gate(candidate):
+    """A climb leaves only once its sector's access is established (rules 5).
+
+    Access belongs to the sector, never to a climb: its parkings, and approaches from them. Sector
+    Praia da Ursa (Cabo da Roca, 2026-11-19) was delivered with three climbs while both parkings were
+    unplaced and its four approaches had no path, although the guide gives both for every sector.
+    The sector already recorded its access as incomplete; nothing held the climbs back. Now the
+    sector needs a parking with a position and an approach that starts at that parking and reaches
+    the sector. Written directions alone are enough only where the approach left the routing
+    graph's coverage (user, 2026-11-18).
+    """
+    access = candidate.get('access')
+    if not access:
+        return
+    missing = set(access.get('missing') or [])
+    if candidate.get('accessOutsideCoverage'):
+        missing -= {'parking_connection', 'sector_border'}
+    if missing:
+        candidate['errors'].append('sector_access_incomplete:' + ','.join(sorted(missing)) + ':' + access['sectorId'])
+
+
 def prepare(db, version, candidate, rows):
     from .climb_assessment import omissions
     from .climb_approach_routing import prepare as route_approaches
@@ -71,6 +92,7 @@ def prepare(db, version, candidate, rows):
         if fields['kind'] == 'SECTOR':
             context['access'] = {k: v for k, v in candidate['access'].items() if k not in ('sectorId', 'distances', 'routing')}
         fields['container'] = context
+    access_gate(candidate)
     approaches = [r for r in records if r['fields']['kind'] == 'APPROACH']
     # Ratings describe the walk the climb will carry, so they wait until its geometry is settled.
     unsettled = any(e.startswith('approach_routing_pending:') for e in candidate['errors'])
