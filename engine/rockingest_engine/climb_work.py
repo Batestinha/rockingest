@@ -453,6 +453,9 @@ def maintain(db):
     from .climb_discovery import maintain as discover_entries
     discover_entries(db)
     resume_details(db)
+    # A release's change to delivered content reaches live climbs by itself, a few versions per tick (climb_refresh).
+    from .climb_refresh import maintain as refresh_content
+    refresh_content(db)
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.

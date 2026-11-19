@@ -5,7 +5,7 @@ import {type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetwor
 import {guideComparisonEvidence,type ApproachEvidenceRequest,type ApproachEvidenceV2} from '@batestinha/rockexplorer/climbing/approach-evidence';
 import {compareGuideTrace,guideSection} from '@batestinha/rockexplorer/climbing/guide-access';
 import {traceComparisonIssue} from '@batestinha/rockexplorer/climbing/climb-delivery';
-import {alignGuideSection,estimateParking,routeConnector} from '../src/approach-routing.js';
+import {alignGuideSection,checkParking,estimateParking,routeConnector} from '../src/approach-routing.js';
 import {finishGuideAccess,recomputeAccess} from '../src/assemble.js';
 import {emptySourceFields} from '../src/source-record.js';
 
@@ -116,6 +116,48 @@ it('keeps an estimated parking explicitly bound to an accessible road in the pro
   const run=(tags:Record<string,string>)=>estimateParking({sourceId,request,proof:evidence(request,{},network(tags))});
   expect((await run({highway:'residential'})).point).toBeTruthy();
   expect((await run({highway:'residential',motor_vehicle:'private'})).point).toBe(null);
+});
+
+/** One shard of straight two-point ways, all with the same tags (the fixture network() has a single L-shaped path). */
+function waysNetwork(lines:ApproachCoordinate[][],tags:Record<string,string>={highway:'residential'}){
+  const base=network(tags),shard:ApproachNetworkShard={...base.shards[0]!,edges:lines.map((coordinates,i)=>({edgeId:'way'+i,wayId:String(10+i),
+    fromNode:String(100+2*i),toNode:String(101+2*i),nodeIds:[String(100+2*i),String(101+2*i)],coordinates,direction:'BOTH' as const,tags}))};
+  const manifest:ApproachNetworkManifest={...base.manifest,shards:[{...base.manifest.shards[0]!,sha256:hash(shard),byteSize:Buffer.byteLength(canonicalValue(shard))}]};
+  return {binding:{releaseId:shard.releaseId,manifestSha256:hash(manifest)},manifest,shards:[shard]};
+}
+describe('parking road check (user 2026-11-19: a parking 50 m into the forest "can be detected")',()=>{
+  const check=(point:ApproachCoordinate,net:ReturnType<typeof network>|null,reviseMetres=100)=>{
+    const request={requestId:randomUUID(),point};
+    return checkParking({sourceId,request,proof:evidence(request,{},net),reviseMetres});
+  };
+  it('measures a parking beside a path as on a way, with no road to move it to',async()=>{
+    const result=await check(p(5,5),network({highway:'path'}));
+    expect(result.covered).toBe(true);expect(result.way).toEqual({metres:5,highway:'path'});expect(result.road).toBe(null);
+  });
+  it('names the nearest car-accessible road for a parking off every way',async()=>{
+    const result=await check(p(40,-30),network({highway:'residential'}));
+    expect(result.way).toEqual({metres:50,highway:'residential'});
+    expect(result.road!.metres).toBe(50);expect(result.road!.highway).toBe('residential');
+  });
+  it('never moves a parking onto a road closed to cars, nor beyond the revision radius',async()=>{
+    expect((await check(p(40,-30),network({highway:'residential',motor_vehicle:'no'}))).road).toBe(null);
+    expect((await check(p(40,-30),network({highway:'track'}))).road).toBe(null);
+    const far=await check(p(40,-150),network({highway:'residential'}));
+    expect(far.way!.metres).toBeGreaterThan(100);expect(far.road).toBe(null);
+  });
+  it('leaves the choice open between two roads about as near on either side, but not between pieces of one road',async()=>{
+    const sides=await check(p(0),waysNetwork([[p(-200,40),p(200,40)],[p(-200,-45),p(200,-45)]]));
+    expect(sides.way!.metres).toBe(40);expect(sides.road).toBe(null);
+    const split=await check(p(0),waysNetwork([[p(-200,40),p(10,40)],[p(10,40),p(200,40)]]));
+    expect(split.road!.metres).toBe(40);expect(split.road!.point[1]).toBeCloseTo(p(0,40)[1],7);
+  });
+  it('knows nothing outside the network, refuses a proof without one, and checks only a point',async()=>{
+    const outside=await check([-9,41],{...network(),shards:[]});
+    expect(outside).toMatchObject({covered:false,way:null,road:null});
+    await expect(check(p(5,5),null)).rejects.toThrow('parking_check_network_unavailable');
+    const routed={requestId:randomUUID(),point:p(0),route:{from:p(0),to:p(10)}};
+    await expect(checkParking({sourceId,request:routed,proof:{},reviseMetres:100})).rejects.toThrow('parking_check_binding');
+  });
 });
 
 describe('guide approach connectors',()=>{

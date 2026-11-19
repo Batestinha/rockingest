@@ -30,7 +30,15 @@ TRACE_RECIPE = 'rocksuite-guide-trace-v4'
 # evidence, which the owner still holds in its ledger, instead of asking Valhalla again (no owner call, no wait).
 EARLIER_TRACE_RECIPES = ('rocksuite-guide-trace-v3', 'rocksuite-guide-trace-v2')
 ROUTE_RECIPE = 'rocksuite-gap-route-v1'
-RECIPES = {'parking': PARKING_RECIPE, 'trace': TRACE_RECIPE, 'route': ROUTE_RECIPE}
+# A parking must be on or beside a mapped road or path (user 2026-11-19, Monte Rodel "Place P2", 50 m into the forest:
+# "the closest path is 50 meters away. so you're expect to drive thru 50 meters of forest to park. this is obviously non
+# sensical and can be detected"; "path or road of course"). One farther than PARKING_WAY_METRES from every mapped way is
+# revised: moved onto the nearest car-accessible way within PARKING_REVISE_METRES when that way is unambiguous, otherwise
+# left unplaced, so its sector's other placed parking or the sector's road estimate applies instead.
+PARKING_CHECK_RECIPE = 'rocksuite-parking-road-check-v1'
+PARKING_WAY_METRES = 25
+PARKING_REVISE_METRES = 100
+RECIPES = {'parking': PARKING_RECIPE, 'parking_check': PARKING_CHECK_RECIPE, 'trace': TRACE_RECIPE, 'route': ROUTE_RECIPE}
 MAX_SECTIONS = 512  # The record model's bound on one segment's sections.
 CHUNK = 512
 # No approach geometry without a Valhalla comparison: these answers leave written directions only.
@@ -141,6 +149,52 @@ def suppress_unplaced_parkings(candidate):
             record['fields']['parkingId'] = None
     candidate['unplacedParkingsLeftOut'] = sorted(drop)
     return drop
+
+
+def check_parkings(db, version, candidate):
+    """Every placed source parking checked against the pinned network, one shared owner proof per parking.
+
+    Returns (pending, revised parking ids). A parking a person placed on the owner keeps its correction there; a
+    reference, an estimate (already on a road) or a parking outside the network is left as it is."""
+    pending, revised, completed, checks = False, [], [], []
+    for record in candidate['records']:
+        fields = record['fields']
+        point = fields['kind'] == 'PARKING' and fields['spatial'].get('point')
+        if not point or 'referenceRevision' in record or fields.get('parkingEstimate') or not fields.get('sources'):
+            continue
+        data = {'operation': 'parking_check', 'sourceId': str(version['source_id']), 'parkingId': record['id'],
+                'point': point['coordinates'], 'reviseMetres': PARKING_REVISE_METRES}
+        done, receipt = _proof_unit(db, version, candidate, 'parking-check:'+record['id'], 'parking_check', data)
+        if not receipt:
+            candidate['errors'].append('approach_routing_pending:'+record['id'])
+            pending = True
+            continue
+        result = receipt['result']
+        way, road = result.get('way'), result.get('road')
+        if not result.get('covered'):
+            outcome = 'UNMEASURED' if result.get('unmeasured') else 'OUTSIDE_NETWORK'
+        elif way and way['metres'] <= PARKING_WAY_METRES:
+            outcome = 'ON_WAY'
+        elif road:
+            outcome = 'MOVED_TO_ROAD'
+            spatial = fields['spatial']
+            spatial.update(point={'type': 'Point', 'coordinates': road['point']}, precision='APPROXIMATE',
+                           horizontalUncertaintyMetres=max(spatial.get('horizontalUncertaintyMetres') or 0, round(road['metres'])))
+            fields['parkingEstimate'] = {'basis': 'NEARBY_ROAD', 'evidenceIds': record['evidenceIds']}
+        else:
+            outcome = 'UNPLACED'
+            fields['spatial'].update(point=None, footprint=None, precision='UNKNOWN', horizontalUncertaintyMetres=None)
+        if outcome in ('MOVED_TO_ROAD', 'UNPLACED'):
+            # Only a revision binds the climb to its proof: a parking left as it is changes nothing the climb holds,
+            # so the check alone never re-delivers a climb.
+            revised.append(record['id'])
+            completed.append(done)
+        checks.append({'parkingId': record['id'], 'outcome': outcome, 'point': point['coordinates'],
+                       'wayMetres': way and way['metres'], 'roadMetres': road and road['metres']})
+    if checks:
+        candidate['parkingChecks'] = checks
+    _retain(candidate, completed)
+    return pending, revised
 
 
 def estimate_parkings(db, version, candidate):
@@ -268,8 +322,10 @@ def withhold(candidate, withheld):
 
 
 def prepare(db, version, candidate):
-    """Parking estimates, compared guide stretches, routed gaps, then the access they measure."""
-    pending = estimate_parkings(db, version, candidate)
+    """Parking checks and estimates, compared guide stretches, routed gaps, then the access they measure."""
+    checking, revised = check_parkings(db, version, candidate)
+    # A parking the check left unplaced is estimated on its sector's nearest road, or left out beside a placed one.
+    pending = estimate_parkings(db, version, candidate) or checking
     left_out = suppress_unplaced_parkings(candidate)
     traced, withheld, aligned = prepare_traces(db, version, candidate)
     if pending or traced:
@@ -277,7 +333,7 @@ def prepare(db, version, candidate):
         return
     from .climb_assembly import compiler
     access = candidate.get('access')
-    if access and left_out:
+    if access and (left_out or revised):
         candidate['access'] = access = compiler('recomputeAccess', {'records': candidate['records'], 'sectorId': access['sectorId']})
     finished = False
     if access and any(r['fields'].get('sourceAccess', {}).get('guideEvidence') for r in candidate['records']):
@@ -305,11 +361,18 @@ def prepare(db, version, candidate):
         candidate['access'] = compiler('recomputeAccess', {'records': candidate['records'], 'sectorId': access['sectorId']})
 
 
+class EvidenceTooLarge(RuntimeError):
+    """The owner refused the request's network selection as over its byte bound (HTTP 413)."""
+
+
 def fetch_proof(source_id, request):
     url = os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN']+'/v1/climbing/sources/'+source_id+'/approach-evidence'
     with httpx.Client(timeout=45, follow_redirects=False) as client:
         with client.stream('POST', url, json=request,
                 headers={'authorization': 'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')}) as response:
+            if response.status_code == 413:
+                # The owner's bounded shard selection around this request is too large: permanent for this release.
+                raise EvidenceTooLarge('approach_evidence_selection_too_large')
             if not response.is_success:
                 raise RuntimeError('approach_evidence_unavailable')
             body = bytearray()
@@ -335,6 +398,10 @@ def perform(unit):
             request = {'requestId': str(unit['id']), 'point': data['point']}
             value = {'sourceId': source, 'request': request, 'outline': data.get('outline')}
             name = 'estimateParking'
+        elif operation == 'parking_check':
+            request = {'requestId': str(unit['id']), 'point': data['point']}
+            value = {'sourceId': source, 'request': request, 'reviseMetres': data['reviseMetres']}
+            name = 'checkParking'
         elif operation == 'trace':
             trace = data['section']['coordinates']
             request = {'requestId': str(unit['id']), 'point': trace[-1], 'trace': trace}
@@ -358,7 +425,15 @@ def perform(unit):
             except (CompilerFailure, ValueError, RuntimeError, OSError):
                 result = None
         if result is None:
-            body = fetch_proof(source, request)
+            try:
+                body = fetch_proof(source, request)
+            except EvidenceTooLarge:
+                if operation != 'parking_check':
+                    raise
+                # A check the owner cannot prove leaves the parking as it is, stated, instead of holding the climb.
+                result = {'covered': False, 'unmeasured': 'approach_evidence_selection_too_large', 'way': None, 'road': None}
+                return {'recipe': RECIPES[operation], 'dependencySha256': unit['input_key'], 'proofBlob': None,
+                        'resultSha256': wire_digest(result), 'result': result}
             # The proof goes to the assembler as the bytes the owner sent; the engine never parses it.
             result = compiler(name, value, raw={'proof': body})
         # Proof expiry is checked now, before immutable retention. Replays reuse the committed calculation.
