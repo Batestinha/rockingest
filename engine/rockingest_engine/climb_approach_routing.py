@@ -23,7 +23,11 @@ from .fact_revisions import wire_digest
 MAX_PROOF_BYTES = 48 * 1024 * 1024
 # Parking estimates are unchanged by rules 5, so their retained receipts stay valid.
 PARKING_RECIPE = 'rocksuite-guide-trace-v1'
-TRACE_RECIPE = 'rocksuite-guide-trace-v2'
+# v3 (rockexplorer 2.3.0, user 2026-11-19 production fix): a guide stretch follows the paths Valhalla matched.
+TRACE_RECIPE = 'rocksuite-guide-trace-v3'
+# A chunk compared under an earlier recipe keeps the owner proof it retained: v3 re-reads that same evidence,
+# which the owner still holds in its ledger, instead of asking Valhalla again (no owner call, no routing wait).
+EARLIER_TRACE_RECIPES = ('rocksuite-guide-trace-v2',)
 ROUTE_RECIPE = 'rocksuite-gap-route-v1'
 RECIPES = {'parking': PARKING_RECIPE, 'trace': TRACE_RECIPE, 'route': ROUTE_RECIPE}
 MAX_SECTIONS = 512  # The record model's bound on one segment's sections.
@@ -71,7 +75,16 @@ def _proof_unit(db, version, candidate, resource, operation, data):
     """The shared unit for one owner proof, its requirement, and its verified receipt once retained."""
     from .climb_requirements import unit as requirement
     key = wire_digest([RECIPES[operation], data])
-    unit_id = add_unit(db, version['id'], 'climb_approach_route', key, data)
+    stored = data
+    if operation == 'trace' and not db.execute('SELECT 1 FROM units WHERE id=%s',
+                                                (stable_id(version['id'], 'climb_approach_route', key),)).fetchone():
+        for recipe in EARLIER_TRACE_RECIPES:
+            earlier = db.execute('''SELECT id,receipt->>'proofBlob' blob FROM units WHERE id=%s AND receipt ? 'proofBlob' ''',
+                (stable_id(version['id'], 'climb_approach_route', wire_digest([recipe, data])),)).fetchone()
+            if earlier:
+                stored = {**data, 'retainedProof': {'unitId': str(earlier['id']), 'proofBlob': earlier['blob']}}
+                break
+    unit_id = add_unit(db, version['id'], 'climb_approach_route', key, stored)
     row = db.execute('SELECT receipt FROM units WHERE id=%s', (unit_id,)).fetchone()
     receipt = row['receipt'] if row else None
     requirement(db, version['id'], candidate, resource, 'approach-routing', data, [unit_id], receipt)
@@ -303,7 +316,7 @@ def fetch_proof(source_id, request):
 
 
 def perform(unit):
-    from .climb_assembly import compiler
+    from .climb_assembly import compiler, CompilerFailure
     from .memory_trim import trim
     data = unit['input']
     operation = data.get('operation')
@@ -327,11 +340,24 @@ def perform(unit):
             request = {'requestId': str(unit['id']), 'point': start, 'route': {'from': start, 'to': end}}
             value = {k: data[k] for k in ('sourceId', 'chunkId', 'section')} | {'request': request}
             name = 'routeConnector'
-        body = fetch_proof(source, request)
-        # The proof goes to the assembler as the bytes the owner sent; the engine never parses it.
-        result = compiler(name, value, raw={'proof': body})
+        result, kept = None, None
+        retained = data.get('retainedProof') if operation == 'trace' else None
+        if retained:
+            # The same owner proof, verified as of its issue time under its original request. Any failure falls
+            # back to a fresh proof below, so a re-check can never strand a chunk.
+            try:
+                body = blobs.read(retained['proofBlob'])
+                result = compiler(name, value | {'retained': True, 'request': {**request, 'requestId': retained['unitId']}},
+                                  raw={'proof': body})
+                kept = retained['proofBlob']
+            except (CompilerFailure, ValueError, RuntimeError, OSError):
+                result = None
+        if result is None:
+            body = fetch_proof(source, request)
+            # The proof goes to the assembler as the bytes the owner sent; the engine never parses it.
+            result = compiler(name, value, raw={'proof': body})
         # Proof expiry is checked now, before immutable retention. Replays reuse the committed calculation.
-        return {'recipe': RECIPES[operation], 'dependencySha256': unit['input_key'], 'proofBlob': blobs.put(body),
+        return {'recipe': RECIPES[operation], 'dependencySha256': unit['input_key'], 'proofBlob': kept or blobs.put(body),
                 'resultSha256': wire_digest(result), 'result': result}
     finally:
         body = None

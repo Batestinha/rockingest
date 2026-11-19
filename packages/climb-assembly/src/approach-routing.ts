@@ -21,7 +21,12 @@ export const MAX_SEGMENT_SECTIONS=512;
 const MAX_SECTION_POINTS=4096;
 
 const ChunkInput=z.object({sourceId:z.string().uuid(),request:ApproachEvidenceRequestSchema,proof:z.unknown(),
-  section:ApproachFreeSectionSchema,chunkId:z.string().uuid(),first:z.number().int().nonnegative(),last:z.number().int().positive()}).strict();
+  section:ApproachFreeSectionSchema,chunkId:z.string().uuid(),first:z.number().int().nonnegative(),last:z.number().int().positive(),
+  retained:z.literal(true).optional()}).strict();
+/** A proof Rockingest already verified fresh and retained under an immutable receipt is checked again as of its own
+ * issue time: the same bytes, request binding and digests, so a newer comparison rule (TRACE recipe v3) re-reads
+ * the evidence the owner issued and still holds in its ledger instead of asking Valhalla again. */
+const issuedAt=(proof:unknown)=>Date.parse(z.object({issuedAt:z.string()}).passthrough().parse(proof).issuedAt)+1000;
 /** One chunk (at most 512 points) of a guide stretch compared with the pinned Valhalla pedestrian graph.
  * The owner reproduces this exact comparison from the evidence it issued: the sections are compareGuideTrace's
  * own answer over that evidence, GUIDEBOOK when nothing matches uniquely. Outside coverage there is no geometry. */
@@ -30,7 +35,8 @@ export async function alignGuideSection(raw:unknown){
   if(!isGuideSection(input.section)||input.section.path.classification!=='UNVERIFIED'||!trace||input.request.route||
     canonicalValue(trace)!==canonicalValue(input.section.coordinates)||trace.length!==input.last-input.first+1)
     throw Error('guide_trace_binding');
-  const proof=await verifyApproachEvidenceV2(input.proof,{sourceId:input.sourceId,request:input.request});
+  const proof=await verifyApproachEvidenceV2(input.proof,{sourceId:input.sourceId,request:input.request},
+    input.retained?issuedAt(input.proof):Date.now());
   if(proof.coverage!=='INSIDE'||!proof.trace||proof.trace.status==='OUTSIDE_COVERAGE')
     return {outcome:'OUTSIDE_COVERAGE' as const,proofSha256:proof.proofSha256};
   const sections=compareGuideTrace(trace,guideComparisonEvidence(proof),input.section,key=>uuidOf([input.chunkId,key]));

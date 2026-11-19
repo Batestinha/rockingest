@@ -158,6 +158,26 @@ class ApproachRoutingTests(unittest.TestCase):
         self.assertTrue(self.candidate['access']['measured'])
         self.assertEqual(len(self.candidate['traceReceipts']), 1, 'The withholding proof is retained')
 
+    def test_a_v3_recheck_keeps_the_chunks_retained_owner_proof(self):
+        """Rule v3 (2.3.0) re-reads the proof an earlier recipe retained: no owner call, no routing wait."""
+        from rockingest_engine.db import stable_id
+        routing.prepare(self.db, self.version, copy.deepcopy(self.candidate))
+        data = self.units('trace')[0]['input']
+        self.assertNotIn('retainedProof', data)
+        self.db.execute('DELETE FROM units')
+        earlier_key = wire_digest(['rocksuite-guide-trace-v2', data])
+        earlier_id = stable_id(self.version['id'], 'climb_approach_route', earlier_key)
+        self.db.execute('INSERT INTO units(id,version_id,kind,input_key,input,receipt) VALUES(%s,%s,%s,%s,%s,%s)',
+            (earlier_id, self.version['id'], 'climb_approach_route', earlier_key, Jsonb(data),
+             Jsonb({'recipe': 'rocksuite-guide-trace-v2', 'dependencySha256': earlier_key, 'proofBlob': 'c'*64})))
+        candidate = copy.deepcopy(self.candidate)
+        routing.prepare(self.db, self.version, candidate)
+        key = wire_digest([routing.TRACE_RECIPE, data])
+        recheck = next(u for u in self.units('trace') if u['input_key'] == key)
+        self.assertEqual(str(recheck['id']), stable_id(self.version['id'], 'climb_approach_route', key), 'the reference is no part of the key')
+        self.assertEqual(recheck['input'], {**data, 'retainedProof': {'unitId': str(earlier_id), 'proofBlob': 'c'*64}})
+        self.assertEqual(candidate['errors'], ['approach_routing_pending:'+self.guide['id']])
+
     def test_retired_work_fails_without_calling_the_owner(self):
         with patch.object(routing, 'fetch_proof') as fetch:
             for data in ({'sourceId': str(uuid4()), 'point': [0, 0], 'approach': {}},
@@ -201,6 +221,40 @@ class ApproachEvidenceTransportTests(unittest.TestCase):
         self.assertEqual(decoded['input']['request']['route'], {'from': start, 'to': end})
         self.assertEqual(result['result'], {'outcome': 'NO_ROUTE'})
         trim.assert_called_once_with()
+
+    def test_a_retained_proof_is_reread_as_issued_and_a_refusal_falls_back_to_a_fresh_one(self):
+        from rockingest_engine import climb_assembly
+        proof = json.dumps({'proofSha256': 'a'*64, 'issuedAt': '2026-11-19T06:09:01.650Z'}).encode()
+        earlier, trace = str(uuid4()), [[-8.0, 40.0], [-8.0001, 40.0001]]
+        unit = {'id': uuid4(), 'input_key': 'f'*64, 'input': {'operation': 'trace', 'sourceId': str(uuid4()), 'chunkId': str(uuid4()),
+                'first': 0, 'last': 1, 'section': {'mode': 'FREE', 'coordinates': trace},
+                'retainedProof': {'unitId': earlier, 'proofBlob': 'c'*64}}}
+        sent = []
+        def answer(refuse_retained):
+            def run(args, input, **kwargs):
+                decoded = json.loads(input); sent.append(decoded['input'])
+                if refuse_retained and decoded['input'].get('retained'):
+                    return subprocess.CompletedProcess(args, 1, stdout=b'', stderr=b'Invalid or expired approach evidence')
+                return subprocess.CompletedProcess(args, 0, stdout=b'{"outcome":"ALIGNED"}', stderr=b'')
+            return run
+        with patch.object(climb_assembly.subprocess, 'run', side_effect=answer(False)), \
+                patch.object(routing, 'fetch_proof') as fetch, patch.object(routing.blobs, 'read', return_value=proof) as read, \
+                patch.object(routing.blobs, 'put') as put, patch('rockingest_engine.memory_trim.trim'):
+            result = routing.perform(unit)
+        fetch.assert_not_called(); put.assert_not_called(); read.assert_called_once_with('c'*64)
+        self.assertEqual(sent[0]['retained'], True)
+        self.assertEqual(sent[0]['request'], {'requestId': earlier, 'point': trace[-1], 'trace': trace}, 'the request the proof was issued for')
+        self.assertNotIn('retainedProof', sent[0])
+        self.assertEqual((result['recipe'], result['proofBlob'], result['result']), (routing.TRACE_RECIPE, 'c'*64, {'outcome': 'ALIGNED'}))
+        sent.clear()
+        with patch.object(climb_assembly.subprocess, 'run', side_effect=answer(True)), \
+                patch.object(routing, 'fetch_proof', return_value=proof) as fetch, patch.object(routing.blobs, 'read', return_value=proof), \
+                patch.object(routing.blobs, 'put', return_value='d'*64), patch('rockingest_engine.memory_trim.trim'):
+            result = routing.perform(unit)
+        fetch.assert_called_once()
+        self.assertEqual(sent[-1]['request']['requestId'], str(unit['id']))
+        self.assertNotIn('retained', sent[-1])
+        self.assertEqual(result['proofBlob'], 'd'*64)
 
     def test_geographic_continuation_does_not_invent_terrain_ratings(self):
         evidence = str(uuid4())
