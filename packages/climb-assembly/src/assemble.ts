@@ -493,6 +493,15 @@ export function validateGraph(input:{payload:unknown;snapshot:Snapshot}){
       }
     }
   }
+  // A held climb (PENDING_COMPLETION) keeps the owner's references, including the derived parent the snapshot may no
+  // longer carry. As an ARCHIVED record only their existence is checked, so stand in for those the snapshot leaves out
+  // (a top-level archived region: its kind is not part of that check and it raises no rule of its own).
+  const held=payload.operation==='WITHDRAW'?graph.find(r=>r.id===payload.climbId&&r.stage==='ARCHIVED'):undefined;
+  if(held)for(const id of [held.parentId,held.sectorId,held.parkingId,...held.sectorIds,...held.segmentIds,...(held.route?.pitchIds??[])]){
+    if(!id||present.has(id))continue;
+    present.add(id);
+    graph.push({...emptySourceFields('REGION','Historical context'),id,revision:1,stage:'ARCHIVED'});
+  }
   assertClimbingGraph(graph);
   if(payload.operation==='UPSERT')assertImportedBoundaries([...new Map([
     ...(input.snapshot.boundaryRecords??[]).map(r=>[r.id,r] as const),
