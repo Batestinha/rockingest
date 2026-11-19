@@ -20,9 +20,10 @@ class WhatBelongsToTheSource(unittest.TestCase):
         self.assertEqual(attachments.site('https://shop.example.com.pt/x'), 'example.com.pt')
 
     def test_only_documents_a_person_opens(self):
-        for url in (SITE_PDF, OWN_UPLOAD, OWN_MEDIA, 'https://example-guide.pt/topo.PNG'):
+        for url in (SITE_PDF, OWN_UPLOAD, 'https://example-guide.pt/TOPO.PDF'):
             self.assertTrue(attachments.document(url), url)
-        for url in (PROXY, 'https://example-guide.pt/sector', 'https://www.youtube.com/embed/abc',
+        # A linked picture waits until a download keeps an image's own type.
+        for url in (OWN_MEDIA, 'https://example-guide.pt/topo.PNG', PROXY, 'https://example-guide.pt/sector', 'https://www.youtube.com/embed/abc',
                     'https://www.googletagmanager.com/ns.html?id=GTM-1', 'geo:38.1,-9.1'):
             self.assertFalse(attachments.document(url), url)
 
@@ -101,7 +102,7 @@ class AttachmentsAreCapturedAndNeverDeliver(unittest.TestCase):
             db.rollback()
 
 
-    def test_a_linked_picture_from_the_links_reader_becomes_an_attachment(self):
+    def test_a_document_from_the_links_reader_becomes_an_attachment(self):
         try:
             from rockingest_engine import source_map_links
         except ImportError:
@@ -111,6 +112,7 @@ class AttachmentsAreCapturedAndNeverDeliver(unittest.TestCase):
         from psycopg.types.json import Jsonb
         source, version = uid(), uid()
         topo = 'https://static.example-builder.com/media/a1b2c3_00112233445566778899aabbccddeeff~mv2.jpg'
+        topo_pdf = 'https://a1b2c3d4-0000-4000-8000-000000000000.files-host.com/ugd/a1b2c3_99887766554433221100ffeeddccbbaa.pdf'
         with connect() as db, patch('rockingest_engine.intake.schedule_next'), patch('rockingest_engine.intake.enqueue'):
             db.execute("""INSERT INTO sources(id,identity,kind,display_name,url,climb_workflow)
                 VALUES(%s,%s,'web','Synthetic guide',%s,%s)""", (source, source, SITE, climb_work.POLICY))
@@ -124,10 +126,13 @@ class AttachmentsAreCapturedAndNeverDeliver(unittest.TestCase):
             db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s', (Jsonb({'policy': source_map_links.POLICY,
                 'complete': True, 'pages': [{'pageId': document, 'number': 1, 'url': SITE + 'sector', 'links': [
                     {'kind': 'document', 'format': 'jpg', 'href': topo, 'text': 'topo'},
+                    {'kind': 'document', 'format': 'pdf', 'href': topo_pdf, 'text': 'topos'},
                     {'kind': 'document', 'format': 'pdf', 'href': THIRD_PARTY, 'text': 'anchors'}]}]}), unit))
             self.assertEqual(attachments.adopt(db, version), 1)
             child = db.execute('SELECT * FROM sources WHERE parent_id=%s', (source,)).fetchone()
-            self.assertEqual((child['url'], child['scope']), (topo, attachments.SCOPE))
+            self.assertEqual((child['url'], child['scope']), (topo_pdf, attachments.SCOPE))
+            self.assertIsNone(db.execute('SELECT 1 FROM discovered_pdfs WHERE source_id=%s AND url=%s', (source, topo)).fetchone(),
+                              'a linked picture waits until downloads keep its type')
             self.assertIsNone(db.execute('SELECT 1 FROM discovered_pdfs WHERE source_id=%s AND url=%s', (source, THIRD_PARTY)).fetchone(),
                               'a third-party document is not even offered')
             db.rollback()
