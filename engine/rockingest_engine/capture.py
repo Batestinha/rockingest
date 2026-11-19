@@ -94,14 +94,20 @@ def picture_url(url):
     return bool(PICTURE.search(urlsplit(url).path))
 
 
+UNSUPPORTED_DOWNLOAD = 'download_unsupported_type'
+
+
 def downloaded_media(result):
-    """A chosen download's own type: a PDF, or the supported picture it is."""
+    """A chosen download's own type: a PDF, or the supported picture it is; None for a type no reader opens.
+
+    A CDN can serve a chosen .jpg as AVIF or SVG. That answer does not change by asking again, so it is
+    settled by the caller, never retried every hour."""
     if result.get('pdf_download'):
         return 'application/pdf'
     media = result.get('media')
     if media in SUPPORTED and media.startswith('image/'):
         return media
-    raise CaptureError('selected_pdf_changed_type', 3600)
+    return None
 
 
 def in_scope(candidate, start, scope):
@@ -196,7 +202,9 @@ def fetch(url, *, pdf_consent=False, image_only=False, client=None, validate=pub
                     parts.append(part)
                 data = b''.join(parts)
                 # A chosen picture (an attachment's topo .jpg) is that picture, not a PDF that changed type.
-                if pdf_consent and not is_pdf and not (image_only and media.startswith('image/')):
+                # Whatever a picture's address serves is returned: downloaded_media judges it, and a type no
+                # reader opens (AVIF, SVG, an HTML error page) settles once instead of retrying every hour.
+                if pdf_consent and not is_pdf and not image_only:
                     raise CaptureError('selected_pdf_changed_type', 3600)
                 return {'url': url, 'data': data, 'media': media, 'pdf_download': is_pdf}
         raise CaptureError('redirect_limit', 3600)

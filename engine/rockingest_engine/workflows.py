@@ -679,9 +679,19 @@ def commit_result(db, unit, source, version, result):
             if count > 2000:
                 raise RuntimeError('website_scope_limit')
     elif kind == 'download':
-        db.execute('UPDATE versions SET original_blob=%s,sha256=%s,media_type=%s WHERE id=%s',
-                   (result['blob'], result['blob'], capture.downloaded_media(result), version_id))
-        add_unit(db, version_id, 'file', 'original', {})
+        media = capture.downloaded_media(result)
+        if media:
+            db.execute('UPDATE versions SET original_blob=%s,sha256=%s,media_type=%s WHERE id=%s',
+                       (result['blob'], result['blob'], media, version_id))
+            add_unit(db, version_id, 'file', 'original', {})
+        else:
+            # Served as a type no reader opens: the download settles saying so, never asked again every hour.
+            # The document stays unread, its version has no original, and its parent's climbs are woken.
+            result['refused'] = {'code': capture.UNSUPPORTED_DOWNLOAD, 'media': result.get('media')}
+            audit(db, None, 'source.download_refused', source['id'], {'url': result.get('url'), 'versionId': str(version_id),
+                  'code': capture.UNSUPPORTED_DOWNLOAD, 'media': result.get('media')})
+            from .source_attachments import wake_parent
+            wake_parent(db, source['id'])
     elif kind == 'file':
         if result['pages'] > 3000:
             raise RuntimeError('document_page_limit')

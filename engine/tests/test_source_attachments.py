@@ -64,8 +64,85 @@ class APictureDownloadsAsThatPicture(unittest.TestCase):
         self.assertEqual(capture.downloaded_media(document), 'application/pdf')
         with self.assertRaisesRegex(capture.CaptureError, 'selected_pdf_changed_type'):
             self.fetch(SITE_PDF, 'text/html', b'<html>moved</html>')
-        with self.assertRaisesRegex(capture.CaptureError, 'selected_pdf_changed_type'):
-            self.fetch(OWN_MEDIA, 'text/html', b'<html>not a picture</html>')
+        # Whatever a picture's address serves comes back: a type no reader opens is settled by the caller.
+        for media, body in (('text/html', b'<html>not a picture</html>'), ('image/avif', b'avif'), ('image/svg+xml', b'<svg/>')):
+            served = self.fetch(OWN_MEDIA, media, body)
+            self.assertIsNone(capture.downloaded_media(served), media)
+
+
+def child_attachment(db, url, climbs=True):
+    """A guide with climb work, and one of its own linked documents adopted as an attachment."""
+    from rockingest_engine.db import uid, add_unit
+    from rockingest_engine import climb_work
+    parent, parent_version, child, child_version = uid(), uid(), uid(), uid()
+    db.execute("""INSERT INTO sources(id,identity,kind,display_name,url,climb_workflow)
+        VALUES(%s,%s,'web','Synthetic guide',%s,%s)""", (parent, parent, SITE, climb_work.POLICY))
+    db.execute('INSERT INTO versions(id,source_id,number,current) VALUES(%s,%s,1,true)', (parent_version, parent))
+    work = uid()
+    if climbs:
+        db.execute('INSERT INTO climb_work(id,source_id,version_id,subject_id,blocker) VALUES(%s,%s,%s,%s,%s)',
+                   (work, parent, parent_version, uid(), '["original_linked_document:1"]'))
+    db.execute("""INSERT INTO sources(id,identity,kind,display_name,url,scope,parent_id)
+        VALUES(%s,%s,'file','Topo',%s,%s,%s)""", (child, child, url, attachments.SCOPE, parent))
+    db.execute('INSERT INTO versions(id,source_id,number,current) VALUES(%s,%s,1,true)', (child_version, child))
+    unit = add_unit(db, child_version, 'download', url, {'url': url})
+    return parent_version, work, child, child_version, unit
+
+
+class ADownloadNoReaderOpensSettles(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from rockingest_engine.db import migrate
+        migrate()
+
+    def test_an_unsupported_type_is_a_settled_audited_failure_that_wakes_the_parent(self):
+        from rockingest_engine.db import connect
+        from rockingest_engine import blobs, workflows, capture
+        with connect() as db, patch.object(workflows, 'schedule_next'):
+            parent_version, work, child, child_version, unit_id = child_attachment(db, OWN_MEDIA)
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (unit_id,)).fetchone()
+            source = db.execute('SELECT * FROM sources WHERE id=%s', (child,)).fetchone()
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (child_version,)).fetchone()
+            before = db.execute('SELECT generation FROM climb_work WHERE id=%s', (work,)).fetchone()['generation']
+            result = {'url': OWN_MEDIA, 'blob': blobs.put(b'avif body'), 'media': 'image/avif', 'pdf_download': False}
+            workflows.commit_result(db, unit, source, version, result)
+            settled = db.execute('SELECT * FROM units WHERE id=%s', (unit_id,)).fetchone()
+            self.assertEqual(settled['receipt']['refused'], {'code': capture.UNSUPPORTED_DOWNLOAD, 'media': 'image/avif'})
+            self.assertIsNone(settled['retry_at'], 'never asked again')
+            self.assertIsNone(db.execute('SELECT original_blob FROM versions WHERE id=%s', (child_version,)).fetchone()['original_blob'])
+            self.assertIsNone(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='file'", (child_version,)).fetchone())
+            audit = db.execute("SELECT details FROM audit WHERE action='source.download_refused' AND resource_id=%s", (child,)).fetchone()
+            self.assertEqual((audit['details']['media'], audit['details']['code']), ('image/avif', capture.UNSUPPORTED_DOWNLOAD))
+            self.assertEqual(db.execute('SELECT generation FROM climb_work WHERE id=%s', (work,)).fetchone()['generation'], before + 1)
+            db.rollback()
+
+    def test_a_jpeg_original_reaches_its_pages_as_a_jpeg(self):
+        import io
+        from PIL import Image
+        from rockingest_engine.db import connect
+        from rockingest_engine import workflows, capture
+        picture = io.BytesIO()
+        Image.new('RGB', (320, 200), 'white').save(picture, 'JPEG')
+        with connect() as db:
+            _, _, _, child_version, unit_id = child_attachment(db, OWN_MEDIA, climbs=False)
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+        served = {'url': OWN_MEDIA, 'data': picture.getvalue(), 'media': 'image/jpeg', 'pdf_download': False}
+        with patch.object(capture, 'fetch', return_value=served) as fetch, patch.object(workflows, 'schedule_next'):
+            self.assertEqual(workflows.attempt_unit(str(unit_id), 0), {'committed': True})
+            self.assertTrue(fetch.call_args.kwargs['image_only'], 'a picture address downloads as that picture')
+            with connect() as db:
+                version = db.execute('SELECT * FROM versions WHERE id=%s', (child_version,)).fetchone()
+                self.assertEqual(version['media_type'], 'image/jpeg')
+                (file_unit,) = db.execute("SELECT id FROM units WHERE version_id=%s AND kind='file'", (child_version,)).fetchall()
+            self.assertEqual(workflows.attempt_unit(str(file_unit['id']), 0), {'committed': True})
+            with connect() as db:
+                (page_unit,) = db.execute("SELECT id FROM units WHERE version_id=%s AND kind='page'", (child_version,)).fetchall()
+            self.assertEqual(workflows.attempt_unit(str(page_unit['id']), 0), {'committed': True})
+        with connect() as db:
+            (page,) = db.execute('SELECT * FROM pages WHERE version_id=%s', (child_version,)).fetchall()
+            self.assertEqual(page['number'], 1)
+            self.assertIsNotNone(page['image_blob'], 'the picture is its page')
+            self.assertEqual(db.execute('SELECT media_type FROM versions WHERE id=%s', (child_version,)).fetchone()['media_type'], 'image/jpeg')
 
 
 class AttachmentsAreCapturedAndNeverDeliver(unittest.TestCase):
