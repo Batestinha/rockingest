@@ -29,6 +29,11 @@ def access_gate(candidate):
     missing = set(access.get('missing') or [])
     if candidate.get('accessOutsideCoverage'):
         missing -= {'parking_connection', 'sector_border'}
+    sector = next((r for r in candidate.get('records', []) if r['id'] == access['sectorId']), None)
+    if not (((sector or {}).get('fields') or {}).get('spatial') or {}).get('footprint'):
+        # Without an outline there is no border to arrive at; the guide's trail ends where it leads.
+        # No Cabo da Roca sector has one (2026-11-19), so requiring it would hold every climb for good.
+        missing.discard('sector_border')
     if missing:
         candidate['errors'].append('sector_access_incomplete:' + ','.join(sorted(missing)) + ':' + access['sectorId'])
 

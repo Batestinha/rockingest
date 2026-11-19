@@ -371,7 +371,8 @@ class ClimbDeliveryTests(unittest.TestCase):
                 assembly.persist_candidate(db,version,candidate,assembly.approved_rows(db,f['version']),owner)
                 held=db.execute("SELECT candidate FROM climb_assemblies WHERE version_id=%s AND climb_id=%s ORDER BY created_at DESC LIMIT 1",
                                 (f['version'],candidate['id'])).fetchone()['candidate']
-                self.assertIn('sector_access_incomplete:approach,parking,parking_connection,sector_border:'+candidate['access']['sectorId'],held['errors'])
+                self.assertTrue([e for e in held['errors'] if e.startswith('sector_access_incomplete:approach,parking,parking_connection')
+                                 and e.endswith(':'+candidate['access']['sectorId'])],held['errors'])
                 self.assertIsNone(db.execute("SELECT 1 FROM climb_outbox WHERE version_id=%s AND state='pending'",(f['version'],)).fetchone())
         finally:
             self.access_gate.start()
@@ -1001,11 +1002,19 @@ class RecordRevisionTests(unittest.TestCase):
 
 class SectorAccessGateTests(unittest.TestCase):
     """Access belongs to the sector; a climb leaves only once it is established."""
-    def gate(self,missing,outside=False):
+    def gate(self,missing,outside=False,outline=True):
         from rockingest_engine.climb_preparation import access_gate
-        candidate={'errors':[],'access':{'sectorId':'s','complete':not missing,'missing':missing},**({'accessOutsideCoverage':True} if outside else {})}
+        sector={'id':'s','fields':{'kind':'SECTOR','spatial':{'footprint':{'type':'Polygon','coordinates':[]} if outline else None}}}
+        candidate={'errors':[],'records':[sector],'access':{'sectorId':'s','complete':not missing,'missing':missing},
+                   **({'accessOutsideCoverage':True} if outside else {})}
         access_gate(candidate)
         return candidate['errors']
+
+    def test_a_sector_without_an_outline_needs_no_border_arrival(self):
+        # No Cabo da Roca sector has an outline: parking, approach and their connection are still required.
+        self.assertEqual(self.gate(['sector_border'],outline=False),[])
+        self.assertEqual(self.gate(['parking','parking_connection','sector_border'],outline=False),
+                         ['sector_access_incomplete:parking,parking_connection:s'])
 
     def test_established_access_lets_the_climb_go(self):
         self.assertEqual(self.gate([]),[])
