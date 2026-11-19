@@ -48,7 +48,7 @@ CONTEXT = {'sector': {'key': 'sector-key', 'subject': 'sector-subject', 'name': 
                     {'ref': 'L2', 'subject': 'A Sector', 'field': 'description', 'fact': 'fact-2', 'page': 'page-1',
                      'text': 'Na maré alta o acesso à praia fica cortado.'}],
            'parkings': {'P1': {'name': 'Forte Parking', 'point': [-9.1, 38.7], 'where': 'on the map the guide links to', 'basis': 'map_pin'},
-                        'P2': {'name': 'Parque do Forte', 'point': [-9.2, 38.8], 'where': 'junto ao forte', 'basis': 'printed'}},
+                        'P2': {'name': 'Parque da Praia', 'point': [-9.2, 38.8], 'where': 'junto à praia', 'basis': 'printed'}},
            'trails': [], 'drawn': []}
 
 
@@ -61,7 +61,7 @@ class WordsAloneDoNotSettleAParking(unittest.TestCase):
 
     def test_a_parking_named_in_the_quote_needs_no_check_and_one_matched_by_meaning_does(self):
         owed = access.claims(CONTEXT, self.reading('P2'))
-        self.assertEqual([c['kind'] for c in owed], ['approach_parking', 'parking_match'], 'the words do not name "Parque do Forte"')
+        self.assertEqual([c['kind'] for c in owed], ['approach_parking', 'parking_match'], 'the words do not name "Parque da Praia"')
         named = {**CONTEXT, 'parkings': {'P1': {**CONTEXT['parkings']['P1'], 'name': 'parque junto ao forte'}}}
         self.assertEqual([c['kind'] for c in access.claims(named, self.reading('P1'))], ['approach_parking'],
                          'the parking is named in its own quote, but not in the walk')
@@ -76,7 +76,7 @@ class WordsAloneDoNotSettleAParking(unittest.TestCase):
         self.assertEqual(unconfirmed[0][3]['fact'], 'fact-1', 'cited from the line that holds the words')
         confirmed = access.wanted_facts(CONTEXT, self.reading('P2'), confirmed={'A0', 'K0'})
         self.assertEqual([field for field, *_ in confirmed], ['served_by_parking', 'approach_route', 'characteristic'])
-        self.assertEqual(confirmed[1][2]['parking']['name'], 'Parque do Forte')
+        self.assertEqual(confirmed[1][2]['parking']['name'], 'Parque da Praia')
         self.assertEqual(confirmed[2][2]['key'], 'TIDE_DEPENDENT')
 
     def test_a_worded_parking_with_no_listed_place_is_never_placed(self):
@@ -150,6 +150,35 @@ class OnlyAPreciseLookupIsAParking(unittest.TestCase):
         (item,) = result['landmarks']
         self.assertGreater(item['horizontalUncertaintyMetres'], 1000)
         self.assertFalse(access.placeable(item))
+
+
+class ArribasDireitasHasOneEspinhacoParking(unittest.TestCase):
+    """Cabo, 2026-11-19: Arribas Direitas carried the map's "Parking Espinhaço", the words' "estacionamento de
+    Espinhaço", a bare "Parking", and two text-only approaches beside the map's trail."""
+    LINE = 'Estacionar no estacionamento de Espinhaço e seguir o trilho para sul até às arribas.'
+
+    def context(self):
+        return {'sector': {'key': 'arribas', 'subject': 'arribas-subject', 'name': 'Arribas Direitas'},
+                'said': [{'ref': 'L1', 'subject': 'Arribas Direitas', 'field': 'access', 'fact': 'f1', 'page': 'p1', 'text': self.LINE}],
+                'parkings': {'P1': {'name': 'Parking Espinhaço', 'point': [-9.4870, 38.7710], 'basis': 'map_pin', 'where': 'on the map'},
+                             'P2': {'name': 'estacionamento de Espinhaço', 'point': [-9.4600, 38.7900], 'basis': 'printed', 'where': 'Espinhaço'},
+                             'P3': {'name': 'Parking', 'point': None, 'basis': 'printed', 'where': None}},
+                'drawn': [{'name': 'Acesso Arribas Direitas', 'parking': 'Parking Espinhaço'}], 'trails': ['Acesso Arribas Direitas']}
+
+    def test_one_parking_and_the_trail_is_the_walk(self):
+        self.assertTrue(access.same_parking({'name': 'estacionamento de Espinhaço'}, {'name': 'Parking Espinhaço'}))
+        self.assertFalse(access.same_parking({'name': 'Parking'}, {'name': 'Parking Espinhaço'}), 'a bare word names no place')
+        reading = {'parkings': [{'parking': 'P2', 'name': 'estacionamento de Espinhaço', 'quote': 'Estacionar no estacionamento de Espinhaço'},
+                                {'parking': 'P3', 'name': 'Parking', 'quote': 'Estacionar no estacionamento'}],
+                   'approaches': [{'parking': 'P2', 'quote': 'Estacionar no estacionamento de Espinhaço e seguir o trilho para sul',
+                                   'minutes': None, 'metres': None, 'steepness': None, 'safety': None},
+                                  {'parking': None, 'quote': 'seguir o trilho para sul até às arribas',
+                                   'minutes': None, 'metres': None, 'steepness': None, 'safety': None}],
+                   'tide': []}
+        held = []
+        facts = access.wanted_facts(self.context(), reading, confirmed={'A0', 'K0', 'K1'}, held=held)
+        self.assertEqual(facts, [], 'the map states the one Espinhaço parking and draws the walk: nothing is stated twice')
+        self.assertEqual(held, [])
 
 
 if __name__ == '__main__':

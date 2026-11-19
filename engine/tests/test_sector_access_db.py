@@ -19,17 +19,19 @@ for _name in [name for name in dir(map_tests.MapAccessTests) if name.startswith(
     setattr(SectorAccessTests, _name, None)
 
 
-def _whole_guide_fact(db, f, key, subject):
-    """A v1 statement of this sector's approach, delivered, as the whole-guide reading left it."""
+def _whole_guide_fact(db, f, key, subject, field='approach_route'):
+    """A v1 statement of this sector's access, delivered, as the whole-guide reading left it."""
     fact = uid()
     citation = {'sourceDocumentId': f['version'], 'pageId': f['page'], 'pageNumber': 1, 'sourceText': FOREIGN,
                 'imageUrl': None, 'locator': {}, 'evidenceSha256': f['sha']}
-    value = {'schemaVersion': 1, 'name': None, 'parking': None, 'directions': FOREIGN, 'minutes': None, 'metres': None,
-             'steepnessStars': None, 'safetyStars': None, 'line': None, 'lineOrigin': None}
+    value = ({'schemaVersion': 1, 'name': None, 'parking': None, 'directions': FOREIGN, 'minutes': None, 'metres': None,
+              'steepnessStars': None, 'safetyStars': None, 'line': None, 'lineOrigin': None} if field == 'approach_route' else
+             {'schemaVersion': 1, 'parking': {'name': 'estacionamento de Exemplo', 'point': [-8.01, 40.01], 'where': 'Exemplo'},
+              'evidence': 'Estacionar no estacionamento de Exemplo'})
     db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
-        fact_sha256,evidence_sha256,ready,recipe) VALUES(%s,%s,%s,%s,%s,'sector','Praia do Exemplo','approach_route',%s,%s,%s,%s,true,%s)''',
-        (fact, f['version'], f['page'], f['unit'], key, Jsonb(value), Jsonb(citation), digest(fact), f['sha'], access_reading.RECIPE))
-    observation = fact_revisions.observation_id(db, f['source'], subject, 'access:approach_route:v1')
+        fact_sha256,evidence_sha256,ready,recipe) VALUES(%s,%s,%s,%s,%s,'sector','Praia do Exemplo',%s,%s,%s,%s,%s,true,%s)''',
+        (fact, f['version'], f['page'], f['unit'], key, field, Jsonb(value), Jsonb(citation), digest(fact), f['sha'], access_reading.RECIPE))
+    observation = fact_revisions.observation_id(db, f['source'], subject, f'access:{field}:v1')
     fact_revisions.materialize(db, db.execute('SELECT * FROM facts WHERE id=%s', (fact,)).fetchone(), subject_id=subject,
                                observation=str(observation), visibility='MEMBERS')
     return fact
@@ -43,6 +45,7 @@ def test_a_sector_is_read_from_its_own_words_and_hands_over_from_the_whole_guide
         subject = places[key]['subject']
         legacy = [s for s, node in structure['legacy'].items() if node == subject]
         old = _whole_guide_fact(db, f, key, subject)
+        old_parking = _whole_guide_fact(db, f, key, subject, 'served_by_parking')
     # The guide's own words about reaching this sector, on one of its readings.
     reading_place = {**f, 'subject': legacy[0], 'subject_kind': 'sector'}
     self.add_fact(reading_place, 'access', OWN)
@@ -81,6 +84,8 @@ def test_a_sector_is_read_from_its_own_words_and_hands_over_from_the_whole_guide
         retired = db.execute('SELECT removed,verification_note FROM facts WHERE id=%s', (old,)).fetchone()
         self.assertTrue(retired['removed'], "this sector's whole-guide statement is retired")
         self.assertEqual(retired['verification_note'], sector_access.GONE)
+        self.assertTrue(db.execute('SELECT removed FROM facts WHERE id=%s', (old_parking,)).fetchone()['removed'],
+                        "the sector's whole-guide parking (a second name for the map's) is retired: one parking stays")
         self.assertIn(old, [str(w) for w in written] + list(written))
         # Publishing again changes nothing.
         self.assertEqual(sector_access.apply(db, version), [])

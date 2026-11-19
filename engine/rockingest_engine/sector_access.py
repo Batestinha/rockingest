@@ -232,8 +232,26 @@ def perform(unit, settings):
     return {'reading': result['output'], 'provider': result['provider']}
 
 
+# Words that say "a parking", never which: "estacionamento de Espinhaço" and "Parking Espinhaço" are one place.
+PARKING_WORDS = re.compile(r"\b(?:parking|car\s*park|parque(?:\s+de\s+estacionamento)?|estacionamento|lot|aparcamiento|"
+                           r"de|do|da|dos|das|the|of)\b")
+
+
+def parking_core(name):
+    """A parking's own name without the words that only say it is a parking; empty for a bare "Parking"."""
+    return ' '.join(PARKING_WORDS.sub(' ', plain(name or '')).split())
+
+
+def same_parking(a, b):
+    """Two parkings are one place by their own name, or by points within SAME_PARKING_METRES."""
+    core_a, core_b = parking_core(a.get('name')), parking_core(b.get('name'))
+    return bool(core_a and core_a == core_b) or _near(a.get('point'), b.get('point'))
+
+
 def _names(parking):
-    return [plain(parking.get('name') or '')] if parking.get('name') else []
+    """How a quote can name this parking: its full name, or its own name without the parking words."""
+    names = [plain(parking.get('name') or ''), parking_core(parking.get('name'))]
+    return [name for name in dict.fromkeys(names) if len(name) >= 3]
 
 
 def claims(context, reading):
@@ -337,10 +355,12 @@ def _near(a, b):
 
 
 def mapped(context, parking):
-    """Whether the guide's own map already states this parking: by name or by its point. Then it is ONE parking."""
+    """Whether the guide's own map already states this parking: by its own name or its point. Then it is ONE parking."""
     pins = [p for p in context['parkings'].values() if p.get('basis') == 'map_pin']
-    return parking.get('basis') == 'map_pin' or any(plain(p['name'] or '') == plain(parking.get('name') or '')
-                                                    or _near(p.get('point'), parking.get('point')) for p in pins)
+    if parking.get('basis') == 'map_pin' or any(same_parking(p, parking) for p in pins):
+        return True
+    # A bare "Parking" with no point of its own, beside the parking the map pins, names no other place.
+    return bool(pins) and not parking_core(parking.get('name')) and not parking.get('point')
 
 
 def wanted_facts(context, reading, confirmed, held=None):
@@ -368,11 +388,11 @@ def wanted_facts(context, reading, confirmed, held=None):
         if parking and any(c['id'] == f'A{index}' for c in claims(context, reading)) and f'A{index}' not in confirmed:
             parking = None  # Which parking the words start from was not confirmed: the walk is kept without it.
         named = [trail for trail in drawn if plain(trail['name']) and plain(trail['name']) in plain(approach['quote'])]
-        if parking and any(plain(trail['parking'] or '') == plain(parking['name'] or '') for trail in drawn):
+        if parking and any(trail['parking'] and same_parking({'name': trail['parking']}, parking) for trail in drawn):
             continue  # The map draws this walk from this parking: the trail is the approach.
         if drawn and not parking and not [t for t in drawn if plain(t['name']) in plain(approach['quote'])]:
             continue  # Words that do not say where they start, beside a drawn trail, are that walk; not a second one.
-        if named and (not parking or all(plain(trail['parking'] or '') != plain(parking['name'] or '') for trail in named)):
+        if named and (not parking or not any(trail['parking'] and same_parking({'name': trail['parking']}, parking) for trail in named)):
             held.append({'kind': 'contradicts_map', 'quote': approach['quote'], 'trails': [t['name'] for t in named],
                          'parking': parking['name'] if parking else None})
             continue
