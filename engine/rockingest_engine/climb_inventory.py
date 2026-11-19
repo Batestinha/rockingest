@@ -23,6 +23,9 @@ mismatch is an explicit blocker; a natively settled reading keeps its settlement
 is merged, renamed, re-graded or invented.
 """
 import json
+import re
+import unicodedata
+from collections import Counter
 
 import jsonschema
 from psycopg.types.json import Jsonb
@@ -631,11 +634,42 @@ def _same(a, b):
     return ' '.join(str(a).split()) == ' '.join(str(b).split()) if a is not None and b is not None else a is b
 
 
+# Annotations an inventory adds to a printed name; never part of the name itself.
+ANNOTATIONS = re.compile(r'\s*\((?:collapsed|variants)\)\s*$', re.IGNORECASE)
+
+
 def _identity(value):
-    return ''.join(ch for ch in str(value).casefold() if ch.isalnum())
+    """A name or label folded for comparison: case, accents, punctuation and the
+    inventory's "(collapsed)"/"(variants)" annotations do not make another climb
+    (sidecar-e7, 2026-11-19: "Ameli" is "Améli")."""
+    text = unicodedata.normalize('NFKD', ANNOTATIONS.sub('', str(value)))
+    return ''.join(ch for ch in text.casefold() if ch.isalnum() and not unicodedata.combining(ch))
 
 
-def classify(climb, reading):
+def label_offset(climbs, readings, entries):
+    """Whether a sector's printed labels differ from its readings' systematically.
+
+    A topo can number its lines apart from the sector's list (Cabo, 2026-11-19: "Via do
+    canto" is 11 in the list and 4 on its topo). Counted over every matched pair whose
+    folded names are equal and which both carry a label; names unique on both sides."""
+    matched = [(climbs[e['climbId']], readings[e['subjectId']]) for e in entries
+               if e.get('disposition') == 'SAME_CLIMB' and e.get('climbId') in climbs and e.get('subjectId') in readings]
+    listed = Counter(_identity(c['name']) for c in climbs.values() if c.get('name'))
+    read = Counter(_identity(r['name']) for _, r in matched if r.get('name'))
+    pairs = [(c, r) for c, r in matched if c.get('name') and r.get('name') and _identity(c['name']) == _identity(r['name'])
+             and c.get('label') is not None and r.get('label') is not None]
+    disagree = sum(1 for c, r in pairs if _identity(c['label']) != _identity(r['label']))
+    return {'pairs': len(pairs), 'disagree': disagree,
+            'systematic': len(pairs) >= OFFSET_PAIRS and 3 * disagree >= 2 * len(pairs),
+            'unique': sorted(n for n, count in read.items() if count == 1 and listed.get(n) == 1)}
+
+
+# A label-only difference settles identity only in a sector with at least this many
+# name-matched labelled pairs, two thirds of which disagree (sidecar-e7, rule b).
+OFFSET_PAIRS = 3
+
+
+def classify(climb, reading, offset=None, notes=None):
     """('correct', fields), ('match', {}) or ('held', reason) for one matched reading that differed.
 
     A rock the guide does not state is not a conflicting rock (sidecar-e7, 2026-11-19):
@@ -646,15 +680,26 @@ def classify(climb, reading):
     stated, read = climb.get('rockId') or None, reading.get('rockId') or None
     if stated is not None and read is not None and stated != read:
         return 'held', {'reason': 'rock_conflict', 'inventoryRockId': stated, 'readingRockId': read}
-    if any(climb.get(key) is not None and reading.get(key) is not None
-           and _identity(climb[key]) != _identity(reading[key]) for key in ('name', 'label')):
+    differs = {key: climb.get(key) is not None and reading.get(key) is not None
+               and _identity(climb[key]) != _identity(reading[key]) for key in ('name', 'label')}
+    # Same folded name, unique on both sides, in a sector whose labels are offset
+    # systematically: the same climb. Its printed label is the list's; the topo's
+    # own label stays on the line drawings it came from (sidecar-e7, rule b).
+    offset_label = (differs['label'] and not differs['name'] and bool(offset) and offset['systematic']
+                    and bool(reading.get('name')) and _identity(reading['name']) in offset['unique'])
+    if differs['name'] or differs['label'] and not offset_label:
         return 'held', {'reason': 'identity_doubt',
             'inventory': {k: climb.get(k) for k in ('name', 'label')}, 'reading': {k: reading.get(k) for k in ('name', 'label')}}
+    if offset_label and notes is not None:
+        notes['labelOffset'] = {'inventoryLabel': climb['label'], 'readingLabel': reading['label'],
+                                'sector': {k: offset[k] for k in ('pairs', 'disagree')}}
     fields = {}
     for key, field in CORRECTABLE:
         verified, value = climb.get(key), reading.get(key)
         if verified is None and value is not None:
             return 'held', {'reason': 'unprinted_value', 'field': field}
+        if key == 'name' and verified is not None and ANNOTATIONS.search(str(verified)):
+            continue  # an annotated name is not the printed form
         if verified is not None and not _same(verified, value):
             fields[field] = verified
     return ('correct', fields) if fields else ('match', {})
@@ -667,14 +712,16 @@ def mismatches(db, row):
     data = db.execute('SELECT input FROM units WHERE id=%s', (row['read_unit_id'],)).fetchone()['input']['inventoryInput']
     readings = {r['subjectId']: r for r in data['readings']}
     climbs = {c['id']: c for c in row['inventory']['climbs']}
+    offset = label_offset(climbs, readings, row['inventory']['readings'])
     result, held = {}, {}
     for entry in row['inventory']['readings']:
         climb, reading = climbs.get(entry['climbId']), readings.get(entry['subjectId'])
         if entry['disposition'] != 'SAME_CLIMB' or entry['facts'] != 'MISMATCH' or not climb or not reading:
             continue
-        kind, value = classify(climb, reading)
+        notes = {}
+        kind, value = classify(climb, reading, offset, notes)
         if kind == 'correct':
-            result[entry['subjectId']] = {'fields': value, 'evidence': climb['evidence'][0]}
+            result[entry['subjectId']] = {'fields': value, 'evidence': climb['evidence'][0], **notes}
         else:
             held[entry['subjectId']] = value if kind == 'held' else {'reason': 'mismatch'}
     return result, held
@@ -699,17 +746,20 @@ def reassess(db, version, structure, row, subject, candidate=None):
     if entry.get('disposition') != 'SAME_CLIMB' or not climb:
         return None
     reading = current_reading(db, version['id'], structure, subject)
-    kind, value = classify(climb, reading)
+    given = db.execute('SELECT input FROM units WHERE id=%s', (row['read_unit_id'],)).fetchone()['input']['inventoryInput']
+    offset = label_offset({c['id']: c for c in row['inventory']['climbs']}, {r['subjectId']: r for r in given['readings']},
+                          row['inventory']['readings'])
+    notes = {}
+    kind, value = classify(climb, reading, offset, notes)
     if kind == 'match':
-        given = db.execute('SELECT input FROM units WHERE id=%s', (row['read_unit_id'],)).fetchone()['input']['inventoryInput']
         snapshot = next((r for r in given['readings'] if r['subjectId'] == str(subject)), None)
-        if snapshot is None or classify(climb, snapshot)[0] == 'match':
+        if snapshot is None or classify(climb, snapshot, offset)[0] == 'match':
             # The inventory's mismatch concerns something outside name, grade, label
             # and rock: nothing here can settle it, so it is not silently accepted.
             return None
     if kind != 'held':
         if kind == 'correct':
-            apply_corrections(db, version, row, only={str(subject): {'fields': value, 'evidence': climb['evidence'][0]}})
+            apply_corrections(db, version, row, only={str(subject): {'fields': value, 'evidence': climb['evidence'][0], **notes}})
         else:
             settle_match(db, version, row, subject)
         return 'settled', row['structure']['verificationId']
@@ -820,15 +870,18 @@ def apply_corrections(db, version, row, only=None):
         for field, value in sorted(planned[subject]['fields'].items()):
             facts.append(_fact(db, version, entity, field, value, citation, row['verify_unit_id'], visibility))
         structure['readings'][subject] = {**structure['readings'][subject], 'facts': 'MATCH',
-                                          'corrected': sorted(planned[subject]['fields'])}
+                                          'corrected': sorted(planned[subject]['fields']),
+                                          **({'labelOffset': planned[subject]['labelOffset']}
+                                             if planned[subject].get('labelOffset') else {})}
     fresh = [f for f in facts if not db.execute('SELECT 1 FROM decisions WHERE fact_id=%s AND fact_sha256=%s',
                                                 (f['id'], f['fact_sha256'])).fetchone()]
     if fresh:
         deliver(db, version, fresh, REASON)
     db.execute('UPDATE climb_inventories SET structure=%s WHERE version_id=%s AND sector_subject_id=%s',
                (Jsonb(structure), version['id'], row['sector_subject_id']))
+    offsets = {s: planned[s]['labelOffset'] for s in done if planned[s].get('labelOffset')}
     audit(db, None, 'climb_inventory.corrected', version['id'], {'sector': str(row['sector_subject_id']),
-          'readings': sorted(done), 'facts': len(facts)})
+          'readings': sorted(done), 'facts': len(facts), **({'labelOffsets': offsets} if offsets else {})})
     return sorted(done)
 
 

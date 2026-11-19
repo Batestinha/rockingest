@@ -289,6 +289,57 @@ class ClimbInventoryMismatchRulesTests(unittest.TestCase):
                                           {'rockId': None, 'name': 'Buracos', 'label': '9', 'grade': None})
         self.assertEqual(corrections['s1']['fields'], {'grade': '6a+'})
 
+    def sector(self, pairs, extra_reading=None):
+        """An inventory and its matched readings from (name, list label, reading name, topo label) pairs."""
+        climbs = {f'c{i}': {'id': f'c{i}', 'name': n, 'label': l, 'grade': None, 'rockId': None,
+                            'evidence': [{'pageNumber': 1, 'quote': 'q'}]} for i, (n, l, _, _) in enumerate(pairs)}
+        readings = {f's{i}': {'subjectId': f's{i}', 'name': rn, 'label': rl, 'grade': None, 'rockId': None}
+                    for i, (_, _, rn, rl) in enumerate(pairs)}
+        entries = [{'subjectId': f's{i}', 'climbId': f'c{i}', 'disposition': 'SAME_CLIMB', 'facts': 'MISMATCH'}
+                   for i in range(len(pairs))]
+        if extra_reading:
+            readings['sx'] = {'subjectId': 'sx', **extra_reading}
+            entries.append({'subjectId': 'sx', 'climbId': extra_reading['climbId'], 'disposition': 'SAME_CLIMB', 'facts': 'MISMATCH'})
+        return climbs, readings, entries
+
+    def test_names_fold_case_accents_punctuation_and_annotations(self):
+        self.assertEqual(inventory._identity('Améli'), inventory._identity('Ameli'))
+        self.assertEqual(inventory._identity('Atracção pelo Grotesco'), inventory._identity('Atraccao pelo grotesco'))
+        self.assertEqual(inventory._identity('Normandia (collapsed)'), inventory._identity('NORMANDIA'))
+        self.assertNotEqual(inventory._identity('Cor de Rosa II (variants)'), inventory._identity('Cor de rosa (variante)'))
+        kind, fields = inventory.classify({'name': 'Améli', 'label': '4', 'grade': None, 'rockId': None},
+                                          {'name': 'Ameli', 'label': '4', 'grade': None, 'rockId': None})
+        self.assertEqual((kind, fields), ('correct', {'name': 'Améli'}))
+        kind, fields = inventory.classify({'name': 'Normandia (collapsed)', 'label': None, 'grade': None, 'rockId': None},
+                                          {'name': 'NORMANDIA', 'label': None, 'grade': None, 'rockId': None})
+        self.assertEqual(kind, 'match', 'an annotated name is never published as the printed form')
+
+    def test_a_systematic_label_offset_settles_identity_only(self):
+        pairs = [('Via do canto', '11', 'Via do canto', '4'), ('Covil', '14', 'Covil', '11'),
+                 ('Diagonal', '9', 'Diagonal', '3'), ('Minimalista', '6', 'Minimalista', '6')]
+        climbs, readings, entries = self.sector(pairs)
+        offset = inventory.label_offset(climbs, readings, entries)
+        self.assertEqual((offset['pairs'], offset['disagree'], offset['systematic']), (4, 3, True))
+        notes = {}
+        kind, fields = inventory.classify(climbs['c0'], readings['s0'], offset, notes)
+        self.assertEqual((kind, fields), ('correct', {'source_label': '11'}), "the climb keeps the list's label")
+        self.assertEqual(notes['labelOffset'], {'inventoryLabel': '11', 'readingLabel': '4', 'sector': {'pairs': 4, 'disagree': 3}})
+        # Without the sector's statistics (or below two thirds) a label-only difference stays held.
+        self.assertEqual(inventory.classify(climbs['c0'], readings['s0'])[1]['reason'], 'identity_doubt')
+        lone = inventory.label_offset(*self.sector([pairs[0], ('Covil', '14', 'Covil', '14'), ('Diagonal', '9', 'Diagonal', '9')]))
+        self.assertFalse(lone['systematic'])
+        self.assertFalse(inventory.label_offset(*self.sector(pairs[:2]))['systematic'], 'fewer than three pairs')
+        # A name another matched reading also carries is not unique: it stays held.
+        climbs, readings, entries = self.sector(pairs, {'climbId': 'c3', 'name': 'Via do Canto', 'label': '2',
+                                                        'grade': None, 'rockId': None})
+        offset = inventory.label_offset(climbs, readings, entries)
+        self.assertEqual(inventory.classify(climbs['c0'], readings['s0'], offset)[1]['reason'], 'identity_doubt')
+        # A different name never settles, whatever the offset.
+        climbs, readings, entries = self.sector(pairs)
+        offset = inventory.label_offset(climbs, readings, entries)
+        other = {**readings['s1'], 'name': 'Covil II'}
+        self.assertEqual(inventory.classify(climbs['c1'], other, offset)[1]['reason'], 'identity_doubt')
+
     def test_two_stated_rocks_or_another_printed_name_stay_held_with_their_reason(self):
         _, held = self.classify({'rockId': 'r2', 'name': 'A', 'label': '1', 'grade': None},
                                 {'rockId': 'r1', 'name': 'A', 'label': '1', 'grade': None})
