@@ -233,7 +233,7 @@ class DocumentsThatCannotBeReadOrHoldNothing(TheParentReadsItsAttachments):
             for code in ('website_http_404', 'website_http_410'):
                 db.execute('UPDATE units SET error_code=%s,attempt=1 WHERE id=%s', (code, download['id']))
                 self.assertEqual(guard(), [], code)
-                self.assertEqual(gone(), [{'url': TOPOS, 'reason': code}])
+                self.assertEqual(gone(), [{'url': TOPOS, 'reason': 'no longer available from the source: ' + code}])
             self.assertIn('no longer available', signals.unreadable_note(gone()))
             # Ours: a bot challenge, another website answer, a fourth failure of any kind. Held, never absent.
             for code, attempt in (('website_bot_challenge', 1), ('website_http_403', 1), ('capture_response_deadline', 4)):
