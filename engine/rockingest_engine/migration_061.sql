@@ -61,6 +61,16 @@ CREATE TABLE IF NOT EXISTS facility_seal_checks (
  checked_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Addresses of venues no map link places, geocoded once (facility_reading.geocode, the engine's rate-limited Nominatim
+-- client): found (a street or finer match, APPROXIMATE with an uncertainty by match level), not_found or ambiguous.
+CREATE TABLE IF NOT EXISTS facility_geocodes (
+ query_sha256 text PRIMARY KEY CHECK(query_sha256 ~ '^[a-f0-9]{64}$'), query text NOT NULL,
+ status text NOT NULL CHECK(status IN ('found','not_found','ambiguous')),
+ point jsonb, uncertainty_metres double precision, place_rank integer, unit_id uuid REFERENCES units(id),
+ looked_up_at timestamptz NOT NULL DEFAULT now(),
+ CHECK((status='found')=(point IS NOT NULL AND uncertainty_metres IS NOT NULL))
+);
+
 -- The existing gym, directory and municipal-wall sources, chosen by rule, never by name: every source the facility
 -- monitoring manifest commissioned (ops/engine/configure-facility-monitoring.py audits facility.monitoring.configured)
 -- or that is filed under the Gyms category.

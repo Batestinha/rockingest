@@ -390,6 +390,8 @@ class FacilityFeedTests(unittest.TestCase):
         self.assertEqual((withdrawal['facilityId'], withdrawal['operation'], withdrawal['withdrawal']['kind']),
                          (duplicate, 'WITHDRAW', 'IDENTITY_ERROR'))
         self.assertEqual(withdrawal['withdrawal']['actorId'], assembly.SYSTEM_ACTOR)
+        # Sent for the surviving venue, which the snapshot's heads name, never the merged-away one.
+        self.assertEqual(withdrawal['record']['id'], merged()['heads'][0]['recordId'])
         self.assertEqual(assembly.rules_errors(withdrawal), [])
         self.assertEqual((work['state'], work['blocker'][0]['code']), ('waiting', 'facility_merge_withdrawal_pending'))
         self.deliver(owner)
@@ -423,20 +425,46 @@ class FacilityFeedTests(unittest.TestCase):
             engine_db.schedule_next(db, version)
         self.assertIsNotNone(self.planned(version))
 
-    def test_a_venue_without_a_position_or_strong_identity_waits_with_its_next_step(self):
-        source = self.source(self.slug('lost-wall'))
-        version = self.capture(source, self.slug('lost-wall'), 'Lost Wall')
+    def test_a_venue_without_a_map_link_is_placed_by_its_geocoded_address(self):
+        with connect() as db:  # Every synthetic listing prints the same address: forget earlier runs' lookups of it.
+            db.execute("DELETE FROM facility_geocodes WHERE query='1 Example Street, Exampletown'")
+        slug = self.slug('lost-wall')
+        version = self.capture(self.source(slug), slug, 'Lost Wall')
         self.read(version, 'Lost Wall', findings=[{'target': 'venue:v1:link:L1', 'problem': 'not the venue', 'correction': 'omit'}])
+        facility = stable_id('rocksuite-facility', assembly.alias('ROCK_CLIMBING_PORTUGAL', slug))
+        with connect() as db:
+            assembly.assemble(db, Owner().snapshot())
+            work = db.execute('SELECT * FROM facility_work WHERE facility_id=%s', (facility,)).fetchone()
+            unit = db.execute('SELECT * FROM units WHERE version_id=%s AND input_key=%s', (version, reading.GEOCODE_KEY)).fetchone()
+        self.assertEqual((work['state'], work['blocker'][0]['code']), ('waiting', 'facility_geocode_pending'))
+        self.assertTrue(work['next_step'])
+        self.assertEqual(unit['input'], {'stage': reading.GEOCODE_STAGE, 'queries': ['1 Example Street, Exampletown']})
+        answer = [{'place_rank': 30, 'lon': '-9.105', 'lat': '38.505'}]
+        with patch('rockingest_engine.sketch_inference.search', return_value=answer) as search:
+            workflows.attempt_unit(str(unit['id']), unit['attempt'])
+        search.assert_called_once_with('1 Example Street, Exampletown')
+        with connect() as db:
+            assembly.assemble(db, Owner().snapshot())
+            payload = db.execute("SELECT payload FROM facility_outbox WHERE facility_id=%s AND state='pending'", (facility,)).fetchone()['payload']
+        spatial = payload['record']['fields']['spatial']
+        self.assertEqual((spatial['point']['coordinates'], spatial['horizontalUncertaintyMetres']), ([-9.105, 38.505], 50.0))
+        self.assertEqual(assembly.rules_errors(payload), [])
+
+    def test_a_venue_without_a_position_or_strong_identity_waits_with_its_next_step(self):
+        slug = self.slug('nowhere-wall')
+        version = self.capture(self.source(slug), slug, 'Nowhere Wall')
+        self.read(version, 'Nowhere Wall', findings=[{'target': 'venue:v1:link:L1', 'problem': 'not the venue', 'correction': 'omit'},
+                                                     {'target': 'venue:v1:address', 'problem': 'not printed', 'correction': 'omit'}])
         with connect() as db:
             assembly.assemble(db, Owner().snapshot())
             work = db.execute('SELECT * FROM facility_work WHERE facility_id=%s', (stable_id('rocksuite-facility',
-                              assembly.alias('ROCK_CLIMBING_PORTUGAL', self.slug('lost-wall'))),)).fetchone()
+                              assembly.alias('ROCK_CLIMBING_PORTUGAL', slug)),)).fetchone()
         self.assertEqual((work['state'], work['blocker'][0]['code']), ('waiting', 'facility_position_unknown'))
         self.assertTrue(work['next_step'])
         with connect() as db:
             view = assembly.work_view(db)
         item = next(i for i in view['items'] if i['facilityId'] == str(work['facility_id']))
-        self.assertEqual((item['name'], item['blocker'][0]['code'], item['lastDelivery']), ('Lost Wall', 'facility_position_unknown', None))
+        self.assertEqual((item['name'], item['blocker'][0]['code'], item['lastDelivery']), ('Nowhere Wall', 'facility_position_unknown', None))
 
     def test_maintenance_asks_for_one_pass_and_defers_while_the_owner_is_away(self):
         self.source(self.slug('maintained-wall'))

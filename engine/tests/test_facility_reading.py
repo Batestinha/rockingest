@@ -119,6 +119,24 @@ class ReadingRulesTests(unittest.TestCase):
         self.assertEqual(len(applied), 5)
 
 
+class GeocodeTests(unittest.TestCase):
+    def result(self, rank, lon, lat):
+        return {'place_rank': rank, 'lon': str(lon), 'lat': str(lat)}
+
+    def test_only_a_street_or_finer_match_places_a_venue(self):
+        self.assertEqual(reading.classify([self.result(30, -9.1, 38.5)]), ('found', [-9.1, 38.5], 50.0, 30))
+        self.assertEqual(reading.classify([self.result(26, -9.1, 38.5)])[:3], ('found', [-9.1, 38.5], 300.0))
+        self.assertEqual(reading.classify([self.result(16, -9.1, 38.5)])[0], 'not_found')  # a town is too coarse
+        self.assertEqual(reading.classify([])[0], 'not_found')
+
+    def test_matches_far_apart_are_ambiguous(self):
+        self.assertEqual(reading.classify([self.result(30, -9.1, 38.5), self.result(27, -8.6, 41.1)])[0], 'ambiguous')
+        self.assertEqual(reading.classify([self.result(30, -9.1, 38.5), self.result(27, -9.1001, 38.5001)])[0], 'found')
+
+    def test_an_address_key_ignores_spacing_and_case(self):
+        self.assertEqual(reading.address_key('1 Example  Street, Town'), reading.address_key('1 example street, town'))
+
+
 class StatementTests(unittest.TestCase):
     def test_ids_website_and_position_are_derived_from_cited_links(self):
         [statement] = reading.derive(data(), [venue()])

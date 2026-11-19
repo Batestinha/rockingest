@@ -73,8 +73,10 @@ REASSEMBLE_CODES = ('facility_identity_mismatch', 'facility_revision_conflict', 
                     'facility_idempotency_conflict', 'REVISION_CONFLICT', 'DELIVERY_CONFLICT', 'SOURCE_REVISION_CONFLICT',
                     'facility_evidence_changed')
 NEXT_STEP = {
-    'facility_position_unknown': 'Waits for a map link with coordinates in one of its sources; assembled again whenever any '
-                                 'of its sources is read again (weekly checks).',
+    'facility_position_unknown': 'No map link places it and no source prints an address found at street level; assembled '
+                                 'again whenever any of its sources is read again (weekly checks).',
+    'facility_geocode_pending': 'Its printed address is being looked up on the map; a lookup that fails is retried with '
+                                'backoff.',
     'facility_identity_weak': 'Only an operator website or a social page identifies it, which cannot create a venue; waits '
                               'for a directory or OpenStreetMap listing that links it, assembled again on every reading.',
     'facility_identity_missing': 'No explicit outside ID identifies it; assembled again whenever its source is read again.',
@@ -345,16 +347,28 @@ def identify(component, banned, index, identities, taken, records=frozenset()):
 
 # --- Record -----------------------------------------------------------------------------------------------------
 
-def build(component, banned, record_id, completed_at):
-    """The assembled record content of one venue, or (None, blocker)."""
+def build(component, banned, record_id, completed_at, geocodes=None):
+    """The assembled record content of one venue, or (None, blocker).
+
+    The position is a map link's point where any statement has one (by precedence), otherwise the geocoded printed
+    address of the highest-precedence statement whose address was found at street level or finer."""
+    from .facility_reading import address_key
     stmts = sorted(component, key=order)
+    geocodes = geocodes or {}
 
     def first(predicate):
         return next((s for s in stmts if predicate(s)), None)
     name = first(lambda s: s['name'])
     position = first(lambda s: s['position'])
-    if not position:
-        return None, {'code': 'facility_position_unknown'}
+    if position:
+        point = {'point': position['position']['point'], 'uncertaintyMetres': position['position']['uncertaintyMetres']}
+    else:
+        position = first(lambda s: s['address'] and (geocodes.get(address_key(s['address'])) or {}).get('status') == 'found')
+        if not position:
+            pending = [s['address'] for s in stmts if s['address'] and address_key(s['address']) not in geocodes]
+            return None, {'code': 'facility_geocode_pending' if pending else 'facility_position_unknown'}
+        found = geocodes[address_key(position['address'])]
+        point = {'point': found['point'], 'uncertaintyMetres': found['uncertainty_metres']}
     website = first(lambda s: s['website'])
     address = first(lambda s: s['address'])
     status = first(lambda s: s['status'] != 'UNKNOWN')
@@ -404,8 +418,8 @@ def build(component, banned, record_id, completed_at):
         'externalIds': [{'source': s, 'id': i} for s, i in external]}
     fields = {'kind': 'CLIMBING_FACILITY', 'name': name['name'].strip()[:240], 'description': '', 'parentId': None,
               'visibility': 'PUBLIC', 'stage': 'DEVELOPMENT_STARTED', 'generated': False,
-              'spatial': {'point': {'type': 'Point', 'coordinates': position['position']['point']}, 'footprint': None,
-                          'horizontalUncertaintyMetres': position['position']['uncertaintyMetres'],
+              'spatial': {'point': {'type': 'Point', 'coordinates': point['point']}, 'footprint': None,
+                          'horizontalUncertaintyMetres': point['uncertaintyMetres'],
                           'precision': 'APPROXIMATE', 'evidenceIds': [position['readingId']]},
               'sources': [], 'characteristics': [], 'media': [], 'establishment': [], 'grade': None,
               'facility': facility, 'sectorIds': [], 'sectorId': None, 'parkingId': None, 'segmentIds': [], 'line': None}
@@ -622,6 +636,9 @@ def assemble(db, owner, at=None):
     index = owner_index(owner)
     components, banned = merge(statements, {name: next(iter(records)) for name, records in index['aliases'].items()
                                             if len(records) == 1})
+    from .facility_reading import address_key
+    geocodes = {r['query_sha256']: r for r in db.execute('SELECT * FROM facility_geocodes WHERE query_sha256=ANY(%s)',
+                ([address_key(s['address']) for s in statements if s['address'] and not s['position']],)).fetchall()}
     identities = {r['origin_alias']: str(r['facility_id']) for r in db.execute('SELECT * FROM facility_identities').fetchall()}
     delivered = delivered_rows(db)
     taken, records, results, unidentified = set(), set(), {}, {}
@@ -649,7 +666,7 @@ def assemble(db, owner, at=None):
                          for s in statements_for(source_id, source_runs[source_id]['content'], row,
                                                  body[str(source_runs[source_id]['content']['id'])], extra[str(row['id'])])
                          if any(s['key'] == c['key'] and s['sourceId'] == c['sourceId'] for c in component)]
-        built, blocker = build(component, banned, record_id, completed)
+        built, blocker = build(component, banned, record_id, completed, geocodes)
         results[facility_id] = {'recordId': record_id, 'built': built, 'blocker': blocker, 'head': head,
                                 'shared': index['shared'].get(record_id, []),
                                 'names': [s['name'] for s in component],
@@ -846,6 +863,8 @@ def withdraw_retired(db, index, results, delivered, completed):
         payload.update(idempotencyKey=key, revision=revision, revisionId=stable_id(key, 'revision'),
                        previousRevisionId=head['revisionId'], operation='WITHDRAW', approvals=[], withdrawal=withdrawal)
         payload['record']['revision'] = revision
+        # The owner's canonical venue: after people merged venues, the surviving id (heads name it), never the merged one.
+        payload['record']['id'] = head['recordId']
         payload['assembly'] = {**payload['assembly'], 'id': stable_id('rocksuite-facility-assembly', facility_id, dependency),
                                'dependencySha256': dependency, 'completedAt': completed}
         _work(db, facility_id, facility_id, head['recordId'], 'queued', None, {**candidate, 'withdrawal': withdrawal}, dependency)

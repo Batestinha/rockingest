@@ -297,7 +297,10 @@ Fact review: they carry no approvals and never deliver Raw Facts.
   independently. Every value is cited with a page and an exact quote. The reader chooses links by
   id and never types a URL, an ID or a coordinate. Code derives the explicit IDs (Rock Climbing
   Portugal listing slug, OSM element, the operator's website host or Instagram profile) and the
-  map-link position, APPROXIMATE with 30 m uncertainty. Opening hours must be normalized and
+  map-link position, APPROXIMATE with 30 m uncertainty. A venue no map link places takes its printed address,
+  looked up once with the engine's rate-limited Nominatim client (`facility_geocode`). Only a street-level or
+  finer match counts (APPROXIMATE, 50 to 300 m), and matches far apart are ambiguous. A miss is looked up again
+  on a capture 30 days later. Opening hours must be normalized and
   admission notes must be paraphrases. A value the check disputes becomes unknown, and a disputed
   name drops the venue. A capture with identical evidence reuses the settled reading without a
   call. A disputed or unverified reading is read again after 28 days. A failed capture states

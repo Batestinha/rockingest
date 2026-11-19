@@ -271,6 +271,9 @@ def perform(unit, source, version):
     if kind in ('facility_read', 'facility_verify'):
         from .facility_reading import perform as read_facilities
         return read_facilities(unit)
+    if kind == 'map_calibration' and data.get('stage') == 'facility_geocode':
+        from .facility_reading import geocode
+        return geocode(unit)
     if kind == 'map_calibration':
         from .place_positions import perform as calibrate
         with connect() as db: settings=db.execute('SELECT * FROM settings WHERE id=1').fetchone()
@@ -600,6 +603,10 @@ def commit_result(db, unit, source, version, result):
         commit_categories(db, unit, result)
         enqueue(db, 'advance_source', 'advance:'+str(unit['id'])+':'+str(unit['attempt']),
                 [str(unit['version_id']), str(unit['id'])])
+        return
+    if unit['kind'] == 'map_calibration' and unit['input'].get('stage') == 'facility_geocode':
+        from .facility_reading import commit_geocode
+        commit_geocode(db, unit, result)
         return
     if unit['kind'] in ('facility_read', 'facility_verify'):
         from .facility_reading import commit as commit_facilities
