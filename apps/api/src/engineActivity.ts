@@ -89,6 +89,9 @@ export function readEngineActivity(pool:Pool,query:ActivityQuery){
     UNION ALL
     -- Climbs held until a person reviews their import proposal, one row per source, so a held
     -- delivery always shows why it waits. Read from climb_work alone: it predates proposals.
+    -- Only climbs that review alone holds have a proposal to review; a climb that still waits on
+    -- its own work also names the review it will need, and counting it announced 4 Cabo climbs
+    -- with nothing to review (2026-11-19 23:18).
     SELECT 'climb-review','content-review',jsonb_build_object('id','climb-review:'||s.id,'title',s.display_name,
         'created_at',min(w.updated_at),'updated_at',max(w.updated_at),'state','awaiting_user',
         'stage',count(*)||CASE WHEN count(*)=1 THEN ' climb awaits review of its import proposal'
@@ -96,6 +99,7 @@ export function readEngineActivity(pool:Pool,query:ActivityQuery){
         'path','/?view=source&source='||s.id) AS j
     FROM climb_work w JOIN versions v ON v.id=w.version_id AND v.current JOIN sources s ON s.id=w.source_id
     WHERE s.retired_at IS NULL AND w.state='blocked' AND w.blocker::text LIKE '%"awaiting_human_review%'
+      AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) e(code) WHERE e.code NOT LIKE 'awaiting\\_human\\_review%')
     GROUP BY s.id,s.display_name
     UNION ALL
     -- Parser self-checks repairing a parser component (the many waiting for their turn are not listed one by one).
