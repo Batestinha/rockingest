@@ -902,6 +902,10 @@ def attempt_unit(unit_id, attempt):
                 locked = lock_work_unit(db, unit_id)
                 if locked['receipt'] is None and locked['attempt'] == attempt:
                     commit_result(db, unit, source, version, result)
+                    # A capture of a guide's attachment that kept failing has now been read: the parent's climbs
+                    # held beside it ("unreadable") are judged again, never left waiting for a wake that never comes.
+                    from .source_attachments import capture_recovered
+                    capture_recovered(db, locked, source)
         if os.environ.get('ENGINE_FAILPOINT') == 'after_receipt':
             os._exit(92)
         if unit['kind'].startswith('climb_'):

@@ -168,6 +168,19 @@ def wake_parent(db, source_id):
     return True
 
 
+# The units that read the document itself. Only their failures make it unreadable on our side: other work on an
+# attachment's version (a book-region reading, a QR or links pass) says nothing about whether it can be read
+# (2026-11-19: a looping book reading held 16 Cabo climbs as original_linked_document_unreadable:worker_recovery).
+CAPTURE_KINDS = ('download', 'file', 'page', 'capture')
+
+
+def capture_recovered(db, unit, source):
+    """Called when a unit commits: a capture unit of an attachment that had been failing wakes its parent."""
+    if unit['kind'] not in CAPTURE_KINDS or not unit.get('error_code') or source.get('scope') != SCOPE:
+        return False
+    return wake_parent(db, source['id'])
+
+
 def capture_failed(db, unit, code):
     """An attachment's capture that fails as it will keep failing (a refused or dead link, a bot challenge,
     or a fourth failure of any kind): the document now counts as unreadable (original_signals), so the
