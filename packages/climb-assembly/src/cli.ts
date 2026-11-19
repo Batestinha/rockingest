@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {assemble,assembleClimb,finishGuideAccess,recomputeAccess,validate,validateReceipt,withdrawalBase,validateGraph,type AssemblyInput} from './assemble.js';
-import {alignGuideSection,estimateParking,routeConnector} from './approach-routing.js';
+import {alignGuideSection,checkParking,estimateParking,routeConnector} from './approach-routing.js';
 import {visualInventory} from './visual-inventory.js';
 import {validateFacility} from './facility.js';
 const input=JSON.parse(readFileSync(0,'utf8')) as {operation:string;input:unknown};
@@ -8,6 +8,7 @@ if(input.operation==='assemble')process.stdout.write(JSON.stringify(assemble(inp
 else if(input.operation==='assembleClimb')process.stdout.write(JSON.stringify(assembleClimb(input.input as AssemblyInput&{climbSubjectId:string})));
 else if(input.operation==='finishGuideAccess')process.stdout.write(JSON.stringify(finishGuideAccess(input.input)));
 else if(input.operation==='estimateParking')process.stdout.write(JSON.stringify(await estimateParking(input.input)));
+else if(input.operation==='checkParking')process.stdout.write(JSON.stringify(await checkParking(input.input)));
 else if(input.operation==='alignGuideSection')process.stdout.write(JSON.stringify(await alignGuideSection(input.input)));
 else if(input.operation==='routeConnector')process.stdout.write(JSON.stringify(await routeConnector(input.input)));
 else if(input.operation==='recomputeAccess')process.stdout.write(JSON.stringify(recomputeAccess(input.input)));

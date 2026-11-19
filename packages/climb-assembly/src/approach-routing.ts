@@ -71,17 +71,56 @@ export async function routeConnector(raw:unknown){
     chunkId:input.chunkId,first:0,last:1,traceSha256:await comparisonTraceSha256([route.from,route.to]),outcome}};
 }
 
+/** Ways a car reaches a parking by: the roads a parking is placed on, unless closed to motor vehicles. */
+const PARKING_ROADS=new Set(['residential','service','unclassified','tertiary','secondary','primary','living_street']);
+const carAccessible=(tags:Readonly<Record<string,string|undefined>>)=>PARKING_ROADS.has(tags.highway??'')&&
+  ![tags.access,tags.vehicle,tags.motor_vehicle].some(t=>t==='no'||t==='private');
+
 /** A sector's missing parking placed on the nearest accessible road named by one fresh proof. */
 export async function estimateParking(raw:unknown){
   const input=z.object({sourceId:z.string().uuid(),request:ApproachEvidenceRequestSchema,proof:z.unknown(),outline:z.union([PolygonSchema,MultiPolygonSchema]).nullable().optional()}).strict().parse(raw);
   const proof=await verifyApproachEvidenceV2(input.proof,{sourceId:input.sourceId,request:input.request});
   const {nearestOnLine}=await import('@batestinha/rockexplorer/climbing/approach-snap');
-  const roads=new Set(['residential','service','unclassified','tertiary','secondary','primary','living_street']);
   const candidates=(proof.network?.shards.flatMap(s=>s.edges)??[]).flatMap(edge=>{
-    if(!roads.has(edge.tags.highway??'')||[edge.tags.access,edge.tags.vehicle,edge.tags.motor_vehicle].some(t=>t==='no'||t==='private'))return [];
+    if(!carAccessible(edge.tags))return [];
     const found=nearestOnLine(input.request.point,edge.coordinates);return found&&found.distance<=320&&(!input.outline||!pointReachesSector(input.outline,found.coordinate))?[{...found,id:edge.edgeId}]:[];
   }).sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id));
   const first=candidates[0];
   const chosen=first&&!candidates.some(c=>c.distance<=first.distance+10&&approachMetres(c.coordinate,first.coordinate)>10)?first:undefined;
   return {point:chosen?.coordinate??null,distance:chosen?.distance??null,network:proof.network?.binding??null,proofSha256:proof.proofSha256};
+}
+
+/** The owner's trail-read radius: the proof holds every network shard this close to the requested point. */
+const PARKING_MEASURE_METRES=320;
+const ParkingCheckInput=z.object({sourceId:z.string().uuid(),request:ApproachEvidenceRequestSchema,proof:z.unknown(),
+  reviseMetres:z.number().positive().max(PARKING_MEASURE_METRES)}).strict();
+/** A placed parking checked against the pinned network in one fresh proof (user 2026-11-19, Monte Rodel "Place P2",
+ * 50 m into the forest: "you're expect to drive thru 50 meters of forest to park. this is obviously non sensical and
+ * can be detected"; "path or road of course"). It answers how far the nearest mapped way of any kind is, and the
+ * nearest car-accessible way within `reviseMetres`, which a parking off every way is moved onto. That road is named
+ * only when no other road about as near lies somewhere else (then which one the guide meant is unknown). Points of
+ * one road around its nearest point are the same place, not a competitor. The owner selects every network shard
+ * within its trail-read radius of the point; with none there, the point lies outside the network (`covered` false)
+ * and nothing is measured. A proof without any network release is a transient owner state, never an answer. */
+export async function checkParking(raw:unknown){
+  const input=ParkingCheckInput.parse(raw);
+  if(input.request.trace||input.request.route)throw Error('parking_check_binding');
+  const proof=await verifyApproachEvidenceV2(input.proof,{sourceId:input.sourceId,request:input.request});
+  if(!proof.network)throw Error('parking_check_network_unavailable');
+  const {nearestOnLine}=await import('@batestinha/rockexplorer/climbing/approach-snap');
+  const point=input.request.point,shards=proof.network.shards,covered=shards.length>0;
+  // Only ways whose extent comes within the read radius are measured exactly: one far beyond it is never the answer.
+  const dy=PARKING_MEASURE_METRES/111_320,dx=dy/Math.max(.08,Math.cos(point[1]*Math.PI/180));
+  const meets=(line:readonly (readonly number[])[])=>{let w=Infinity,s=Infinity,e=-Infinity,n=-Infinity;
+    for(const p of line){const x=p[0]??NaN,y=p[1]??NaN;w=Math.min(w,x);e=Math.max(e,x);s=Math.min(s,y);n=Math.max(n,y);}
+    return w<=point[0]+dx&&e>=point[0]-dx&&s<=point[1]+dy&&n>=point[1]-dy;};
+  const near=shards.flatMap(s=>s.edges).flatMap(edge=>{const found=meets(edge.coordinates)?nearestOnLine(point,edge.coordinates):undefined;
+    return found&&found.distance<=PARKING_MEASURE_METRES?[{coordinate:found.coordinate,distance:found.distance,id:edge.edgeId,tags:edge.tags}]:[];})
+    .sort((a,b)=>a.distance-b.distance||a.id.localeCompare(b.id));
+  const roads=near.filter(c=>c.distance<=input.reviseMetres&&carAccessible(c.tags)),first=roads[0];
+  const road=first&&!roads.some(c=>c.distance<=first.distance+10&&approachMetres(c.coordinate,first.coordinate)>Math.max(30,first.distance))?first:undefined;
+  const tenth=(metres:number)=>Math.round(metres*10)/10,way=near[0];
+  return {covered,way:way?{metres:tenth(way.distance),highway:way.tags.highway??null}:null,
+    road:road?{point:road.coordinate,metres:tenth(road.distance),highway:road.tags.highway??null}:null,
+    network:proof.network?.binding??null,proofSha256:proof.proofSha256};
 }

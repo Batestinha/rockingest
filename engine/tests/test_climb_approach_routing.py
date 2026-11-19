@@ -320,3 +320,150 @@ class SectorParkingTests(unittest.TestCase):
         candidate = {'records': [placed, text, sector], 'errors': []}
         with patch.object(routing, '_proof_unit', side_effect=AssertionError('no estimate expected')):
             self.assertFalse(routing.estimate_parkings(None, {'source_id': 's'}, candidate))
+
+
+class ParkingRoadCheckTests(unittest.TestCase):
+    """User 2026-11-19, Monte Rodel "Place P2", 50 m into the forest: "you're expect to drive thru 50 meters of forest
+    to park. this is obviously non sensical and can be detected". A parking is on or beside a mapped road or path."""
+    P2 = [-9.415322, 38.7806791]
+
+    def setUp(self):
+        self.version = {'id': str(uuid4()), 'source_id': str(uuid4())}
+
+    def parking(self, sector='rodel', point=P2, **extra):
+        return {'id': str(uuid4()), 'evidenceIds': [str(uuid4())], **extra, 'fields': {
+            'kind': 'PARKING', 'name': 'Place P2', 'sources': [{'sourceId': 's'}], 'sectorIds': [sector],
+            'spatial': {'point': {'type': 'Point', 'coordinates': list(point)} if point else None, 'footprint': None,
+                        'precision': 'SKETCH', 'horizontalUncertaintyMetres': 40, 'evidenceIds': []}}}
+
+    def candidate(self, *records):
+        return {'records': list(records), 'errors': [], 'dependencySha256': 'a'*64}
+
+    def check(self, candidate, answers):
+        """check_parkings with each parking's owner proof answered by answers[parking id] (None: still pending)."""
+        asked = []
+        def unit(db, version, cand, resource, operation, data):
+            self.assertEqual((operation, resource), ('parking_check', 'parking-check:'+data['parkingId']))
+            asked.append(data)
+            result = answers[data['parkingId']]
+            if result is None:
+                return None, None
+            return {'assessmentId': str(uuid4()), 'dependencySha256': 'k', 'resultSha256': wire_digest(result)}, {'result': result}
+        with patch.object(routing, '_proof_unit', side_effect=unit):
+            return routing.check_parkings(None, self.version, candidate), asked
+
+    def test_a_parking_beside_a_road_or_path_stays_where_the_source_put_it(self):
+        parking = self.parking()
+        before = copy.deepcopy(parking)
+        candidate = self.candidate(parking)
+        (pending, revised), asked = self.check(candidate, {parking['id']: {
+            'covered': True, 'way': {'metres': 4.2, 'highway': 'path'}, 'road': None}})
+        self.assertEqual((pending, revised), (False, []))
+        self.assertEqual(parking, before)
+        self.assertEqual(asked, [{'operation': 'parking_check', 'sourceId': self.version['source_id'], 'parkingId': parking['id'],
+                                  'point': self.P2, 'reviseMetres': routing.PARKING_REVISE_METRES}])
+        self.assertEqual(candidate['parkingChecks'][0]['outcome'], 'ON_WAY')
+        # A parking left as it is changes nothing the climb holds: no re-delivery from the check alone.
+        self.assertEqual(candidate['dependencySha256'], 'a'*64)
+        self.assertNotIn('traceReceipts', candidate)
+
+    def test_a_parking_in_the_forest_moves_onto_the_nearest_road(self):
+        parking = self.parking()
+        candidate = self.candidate(parking)
+        road = [-9.4149, 38.7801]
+        (pending, revised), _ = self.check(candidate, {parking['id']: {
+            'covered': True, 'way': {'metres': 50.0, 'highway': 'path'}, 'road': {'point': road, 'metres': 62.4, 'highway': 'unclassified'}}})
+        self.assertEqual((pending, revised), (False, [parking['id']]))
+        spatial = parking['fields']['spatial']
+        self.assertEqual(spatial['point'], {'type': 'Point', 'coordinates': road})
+        self.assertEqual((spatial['precision'], spatial['horizontalUncertaintyMetres']), ('APPROXIMATE', 62))
+        self.assertEqual(parking['fields']['parkingEstimate'], {'basis': 'NEARBY_ROAD', 'evidenceIds': parking['evidenceIds']})
+        self.assertEqual(candidate['parkingChecks'][0], {'parkingId': parking['id'], 'outcome': 'MOVED_TO_ROAD',
+                                                          'point': self.P2, 'wayMetres': 50.0, 'roadMetres': 62.4})
+        self.assertNotEqual(candidate['dependencySha256'], 'a'*64)
+        self.assertEqual(len(candidate['traceReceipts']), 1)
+
+    def test_with_no_clear_road_it_is_unplaced_and_the_sectors_placed_parking_serves(self):
+        p1, p2 = self.parking(point=[-9.4195, 38.778389]), self.parking()
+        approach = {'id': 'a', 'fields': {'kind': 'APPROACH', 'parkingId': p2['id'], 'sectorIds': ['rodel'], 'spatial': {}}}
+        candidate = self.candidate(p1, p2, approach)
+        (pending, revised), _ = self.check(candidate, {
+            p1['id']: {'covered': True, 'way': {'metres': 1.5, 'highway': 'tertiary'}, 'road': {'point': [-9.4195, 38.77839], 'metres': 1.5, 'highway': 'tertiary'}},
+            p2['id']: {'covered': True, 'way': {'metres': 50.0, 'highway': 'path'}, 'road': None}})
+        self.assertEqual((pending, revised), (False, [p2['id']]))
+        self.assertIsNone(p2['fields']['spatial']['point'])
+        self.assertEqual(p2['fields']['spatial']['precision'], 'UNKNOWN')
+        self.assertNotIn('parkingEstimate', p2['fields'])
+        # The existing rule then leaves the unplaced parking out beside the placed one.
+        self.assertEqual(routing.suppress_unplaced_parkings(candidate), {p2['id']})
+        self.assertIsNone(approach['fields']['parkingId'])
+
+    def test_a_sectors_only_parking_off_every_way_is_estimated_on_the_sectors_road(self):
+        parking = self.parking()
+        sector = {'id': 'rodel', 'evidenceIds': [], 'fields': {'kind': 'SECTOR', 'spatial': {
+            'point': {'type': 'Point', 'coordinates': [-9.4188, 38.7822]}, 'footprint': None}}}
+        candidate = self.candidate(parking, sector)
+        self.check(candidate, {parking['id']: {'covered': True, 'way': {'metres': 50.0, 'highway': 'path'}, 'road': None}})
+        estimate = {'point': [-9.4186, 38.7811], 'distance': 120.0}
+        with patch.object(routing, '_proof_unit', return_value=({'assessmentId': 'e', 'dependencySha256': 'k',
+                                                                  'resultSha256': wire_digest(estimate)}, {'result': estimate})) as unit:
+            self.assertFalse(routing.estimate_parkings(None, self.version, candidate))
+        self.assertEqual(unit.call_args.args[4], 'parking')
+        self.assertEqual(parking['fields']['spatial']['point']['coordinates'], estimate['point'])
+        self.assertEqual(parking['fields']['parkingEstimate']['basis'], 'NEARBY_ROAD')
+
+    def test_outside_the_network_or_unmeasurable_the_parking_is_kept_and_stated(self):
+        outside, big = self.parking(), self.parking()
+        candidate = self.candidate(outside, big)
+        before = copy.deepcopy([outside, big])
+        (pending, revised), _ = self.check(candidate, {
+            outside['id']: {'covered': False, 'way': None, 'road': None},
+            big['id']: {'covered': False, 'unmeasured': 'approach_evidence_selection_too_large', 'way': None, 'road': None}})
+        self.assertEqual((pending, revised), (False, []))
+        self.assertEqual([outside, big], before)
+        self.assertEqual([c['outcome'] for c in candidate['parkingChecks']], ['OUTSIDE_NETWORK', 'UNMEASURED'])
+
+    def test_an_unanswered_check_holds_the_climb(self):
+        parking = self.parking()
+        candidate = self.candidate(parking)
+        (pending, revised), _ = self.check(candidate, {parking['id']: None})
+        self.assertEqual((pending, revised), (True, []))
+        self.assertEqual(candidate['errors'], ['approach_routing_pending:'+parking['id']])
+
+    def test_references_estimates_and_unplaced_parkings_are_not_checked(self):
+        reference = self.parking(referenceRevision=3)
+        estimated = self.parking()
+        estimated['fields']['parkingEstimate'] = {'basis': 'NEARBY_ROAD', 'evidenceIds': estimated['evidenceIds']}
+        unplaced = self.parking(point=None)
+        candidate = self.candidate(reference, estimated, unplaced)
+        with patch.object(routing, '_proof_unit', side_effect=AssertionError('no check expected')):
+            self.assertEqual(routing.check_parkings(None, self.version, candidate), (False, []))
+        self.assertNotIn('parkingChecks', candidate)
+
+    def test_the_performer_asks_the_owner_for_the_parkings_point_alone(self):
+        unit = {'id': str(uuid4()), 'input_key': 'k', 'input': {'operation': 'parking_check', 'sourceId': self.version['source_id'],
+                'parkingId': 'p', 'point': self.P2, 'reviseMetres': 100}}
+        answer = {'covered': True, 'way': {'metres': 50.0, 'highway': 'path'}, 'road': None, 'network': None, 'proofSha256': 'f'*64}
+        calls = []
+        with patch.object(routing, 'fetch_proof', return_value=b'proof') as fetch, \
+                patch('rockingest_engine.climb_assembly.compiler', side_effect=lambda name, value, raw: calls.append((name, value, raw)) or answer), \
+                patch.object(routing.blobs, 'put', return_value='blob-sha'):
+            receipt = routing.perform(unit)
+        fetch.assert_called_once_with(self.version['source_id'], {'requestId': unit['id'], 'point': self.P2})
+        self.assertEqual(calls, [('checkParking', {'sourceId': self.version['source_id'], 'reviseMetres': 100,
+                                                    'request': {'requestId': unit['id'], 'point': self.P2}}, {'proof': b'proof'})])
+        self.assertEqual(receipt, {'recipe': routing.PARKING_CHECK_RECIPE, 'dependencySha256': 'k', 'proofBlob': 'blob-sha',
+                                   'resultSha256': wire_digest(answer), 'result': answer})
+
+    def test_an_owner_selection_too_large_states_the_check_unmeasured_but_holds_other_proofs(self):
+        unit = {'id': str(uuid4()), 'input_key': 'k', 'input': {'operation': 'parking_check', 'sourceId': self.version['source_id'],
+                'parkingId': 'p', 'point': self.P2, 'reviseMetres': 100}}
+        with patch.object(routing, 'fetch_proof', side_effect=routing.EvidenceTooLarge('approach_evidence_selection_too_large')):
+            receipt = routing.perform(unit)
+            self.assertEqual(receipt['result'], {'covered': False, 'unmeasured': 'approach_evidence_selection_too_large', 'way': None, 'road': None})
+            self.assertIsNone(receipt['proofBlob'])
+            self.assertEqual(receipt['recipe'], routing.PARKING_CHECK_RECIPE)
+            route = {**unit, 'input': {'operation': 'route', 'sourceId': self.version['source_id'], 'chunkId': 'c',
+                                       'section': {'coordinates': [self.P2, [-9.41, 38.78]]}}}
+            with self.assertRaises(routing.EvidenceTooLarge):
+                routing.perform(route)
