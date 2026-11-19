@@ -3,6 +3,7 @@
 The Node bundle uses the pinned shared validator and producer-owned interpretation
 code. Raw Facts and their approvals stay internal; only assembled records leave.
 """
+import threading
 import json
 import logging
 from copy import deepcopy
@@ -270,16 +271,59 @@ def bound_rows(db, version_id, candidate):
             *outline_rows(db, version_id, outlined, candidate.get('outlineEvidence') or {}, candidate.get('outlineAccess') or {})]
 
 
-def snapshot(source_id):
+def _snapshot_text(source_id):
     with httpx.Client(timeout=30, follow_redirects=False) as client:
         response = client.get(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'] + '/v1/climbing/sources/' + source_id + '/assembly-snapshot',
                               headers={'authorization': 'Bearer ' + token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')})
         if not response.is_success or len(response.content) > 32 * 1024 * 1024:
             raise RuntimeError('climb_identity_unavailable')
-        body = response.json()
-        if body.get('sourceId') != source_id:
-            raise RuntimeError('climb_identity_mismatch')
-        return body
+        return response.text
+
+
+def _snapshot_body(source_id, text):
+    body = json.loads(text)
+    if body.get('sourceId') != source_id:
+        raise RuntimeError('climb_identity_mismatch')
+    return body
+
+
+def snapshot(source_id):
+    return _snapshot_body(source_id, _snapshot_text(source_id))
+
+
+# The owner's assembly snapshot is fetched for every climb completion (~4.2 s at the owner for
+# Cabo); at ~345 completions an hour it kept the owner API at ~1.1 cores (2026-11-19). A
+# completion now shares it for SNAPSHOT_TTL_SECONDS while nothing Rockingest delivered,
+# withdrew or had refused for that source changed (the outbox marker). Delivery, seal and
+# withdrawal still read it fresh, and the owner re-verifies every delivery, so a stale
+# snapshot can at worst cost a refusal, which changes the marker.
+SNAPSHOT_TTL_SECONDS = 60
+_SNAPSHOTS = {}
+_SNAPSHOT_LOCK = threading.Lock()
+
+
+def outbox_marker(db, source_id):
+    row = db.execute('''SELECT count(*) n,max(created_at) created,max(delivered_at) delivered,coalesce(sum(attempt),0) attempts,
+        count(*) FILTER (WHERE state='superseded') superseded FROM climb_outbox WHERE source_id=%s''', (source_id,)).fetchone()
+    return (row['n'], str(row['created']), str(row['delivered']), int(row['attempts']), row['superseded'])
+
+
+def cached_snapshot(source_id, *, db=None, clock=time.monotonic):
+    """The owner snapshot for a completion: shared briefly per source, never across sources."""
+    if db is None:
+        with connect() as fresh:
+            marker = outbox_marker(fresh, source_id)
+    else:
+        marker = outbox_marker(db, source_id)
+    with _SNAPSHOT_LOCK:
+        hit = _SNAPSHOTS.get(source_id)
+        if hit and hit[1] == marker and clock() - hit[0] < SNAPSHOT_TTL_SECONDS:
+            return _snapshot_body(source_id, hit[2])  # parsed anew: no caller shares a mutable copy
+    text = _snapshot_text(source_id)
+    body = _snapshot_body(source_id, text)
+    with _SNAPSHOT_LOCK:
+        _SNAPSHOTS[source_id] = (clock(), marker, text)
+    return body
 
 
 def payload_basis(owner,climb_id):
