@@ -430,6 +430,8 @@ export function withdrawalBase(input:{payload:unknown;snapshot:Snapshot}){
 export function validateGraph(input:{payload:unknown;snapshot:Snapshot}){
   input={...input,snapshot:SnapshotSchema.parse(input.snapshot)};
   const payload=validate(input.payload),states=new Map(input.snapshot.records.map(s=>[s.record.id,s] as [string,RecordState]));
+  /** Records whose state this delivery changes; everything else is the owner's current, already checked state. */
+  const applied=new Set<string>();
   for(const record of payload.records){
     if(payload.operation==='WITHDRAW'&&record.id!==payload.climbId)continue;
     if(record.referenceRevision!==undefined){const current=input.snapshot.boundaryRecords.find(r=>r.id===record.id);
@@ -447,7 +449,7 @@ export function validateGraph(input:{payload:unknown;snapshot:Snapshot}){
       if(canonicalValue(old.fields)!==canonicalValue(claim.fields)||old.withdrawn!==claim.withdrawn)throw Error('source_context_changed');
       continue;
     }
-    states.set(record.id,before?contribute(before,claim):newSourceRecord(record.id,claim));
+    states.set(record.id,before?contribute(before,claim):newSourceRecord(record.id,claim));applied.add(record.id);
   }
   const shared=new Set(input.snapshot.heads.filter(h=>h.climb_id!==payload.climbId&&h.operation==='UPSERT').flatMap(h=>h.context_ids));
   const released=payload.releaseContextIds.filter(id=>!shared.has(id));
@@ -458,9 +460,16 @@ export function validateGraph(input:{payload:unknown;snapshot:Snapshot}){
   })];
   for(const r of retire){const before=states.get(r.id),old=before?.contributions.find(c=>c.key===r.key);
     if(!before||!old||!isClimbSourceContribution(old.key,payload.sourceId,old.fields)||old.revision!==r.revision&&!old.withdrawn)throw Error('source_context_changed');
-    if(!old.withdrawn)states.set(r.id,contribute(before,{...old,revision:old.revision+1,withdrawn:true}));
+    if(!old.withdrawn)states.set(r.id,contribute(before,{...old,revision:old.revision+1,withdrawn:true}));applied.add(r.id);
   }
-  assertClimbingGraph([...states.values()].map(s=>s.record));
+  // The owner's snapshot leaves out archived climbs, which a photo of unchanged context can still name (a withdrawn
+  // climb stays an ARCHIVED record there). The owner checks those references against its full graph at intake; this
+  // check covers what the delivery changes, and only drops such out-of-snapshot photo references of unchanged records.
+  const known=(id:string)=>states.has(id);
+  assertClimbingGraph([...states.values()].map(({record:r})=>applied.has(r.id)||r.media.every(m=>m.problemIds.every(known)&&
+    (m.presentation?.schemaVersion!==2||m.presentation.routes.every(route=>known(route.climb.id))))?r:
+    {...r,media:r.media.map(m=>({...m,problemIds:m.problemIds.filter(known),
+      ...(m.presentation?.schemaVersion===2?{presentation:{...m.presentation,routes:m.presentation.routes.filter(route=>known(route.climb.id))}}:{})}))}));
   if(payload.operation==='UPSERT')assertImportedBoundaries([...new Map([
     ...(input.snapshot.boundaryRecords??[]).map(r=>[r.id,r] as const),
     ...[...states.values()].map(s=>[s.record.id,s.record] as const),

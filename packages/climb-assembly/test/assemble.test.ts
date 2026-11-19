@@ -129,6 +129,21 @@ describe('producer-owned climb assembly',()=>{
     const inside=assemble(f.input)[0]!;
     expect(inside.access?.complete).toBe(false);expect(inside.access?.missing).toContain('sector_border');
   });
+  it('checks what a delivery changes: an unchanged rock photo may name an archived climb outside the snapshot',()=>{
+    const f=fixture(),p=envelope(assemble(f.input)[0]!,f.input,f.version,f.sha);
+    const rock=p.records.find(r=>['BOULDER','CLIFF'].includes(r.fields.kind))!,archived=randomUUID(),photo=randomUUID();
+    const media={id:photo,assetId:photo,kind:'PHOTO' as const,status:'READY' as const,provider:'CATALOG' as const,sha256:f.sha,
+      byteSize:100,mimeType:'image/jpeg',revision:1,problemIds:[archived],
+      imageView:{id:photo,role:'ORIGINAL' as const,originalSha256:f.sha,processing:'READY' as const}};
+    // The owner keeps a withdrawn climb as an ARCHIVED record; its assembly snapshot leaves that record out.
+    const sibling={...newSourceRecord(randomUUID(),{key:'synthetic-sibling-rock',revision:1,withdrawn:false,
+      fields:{...structuredClone(rock.fields),name:'Sibling rock',media:[media]},claimIds:rock.evidenceIds}),independent:false};
+    const snapshot={...f.input.snapshot,records:[...f.input.snapshot.records,sibling]};
+    expect(()=>validateGraph({payload:p,snapshot:snapshot as never})).not.toThrow();
+    // A record the delivery itself contributes is still checked in full.
+    rock.fields.media=[media];
+    expect(()=>validateGraph({payload:p,snapshot:snapshot as never})).toThrow(/Missing or invalid climbing relationship/);
+  });
   it('retains unrelated source polygons without treating them as canonical container boundaries',()=>{
     const f=fixture(),p=envelope(assemble(f.input)[0]!,f.input,f.version,f.sha);
     const region=p.records.find(r=>r.fields.kind==='REGION')!;
