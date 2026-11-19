@@ -405,6 +405,9 @@ def commit(db, unit, result):
     # reassembled: positions and access read the receipt on their own pass.
     if enabled(db, unit['version_id']):
         changed(db, unit['version_id'], unit_id=unit['id'])
+    # Absences that waited for the original's links can now be judged (original_signals).
+    from .original_signals import links_read
+    links_read(db, unit['version_id'])
     return {'complete': result['receipt']['complete'], 'links': result['receipt'].get('linkCount', 0)}
 
 

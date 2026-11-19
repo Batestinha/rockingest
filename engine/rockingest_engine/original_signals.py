@@ -25,10 +25,10 @@ import threading
 from collections import OrderedDict
 from urllib.parse import unquote, urlsplit
 
+from .linked_maps import UNIT_VERSION as MAPS_VERSION
+from .source_map_links import STAGE as LINKS_STAGE, UNIT_VERSION as LINKS_VERSION
+
 POLICY = 'original-location-signals-v1'
-LINKS_STAGE = 'map_links'
-LINKS_VERSION = 'map-links-v1'
-MAPS_VERSION = 'linked-map-v4'
 # A link whose kind places something, read as the guide's own position for it.
 POSITION_KINDS = frozenset(('pin', 'earth_view', 'view'))
 # A link that names a route or a place to arrive at: access, not a climb's position.
