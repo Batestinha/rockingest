@@ -1322,7 +1322,9 @@ def _human_digest(db, version_id):
 # QR decoding is CPU work for the heavy capture worker, which runs the same engine image. A facility's address
 # lookup is network work at Nominatim's one request a second (facility_reading.geocode): it must not hold one of
 # the two inference slots for minutes (ingestion speed, train 2).
-NO_MODEL_STAGES = {'map_qr': 'capture', 'facility_geocode': 'capture'}
+# Reading a version's map links (source_map_links) parses its captured originals: no model either. Gated as AI
+# work, 32 of 34 such units waited undispatched behind the source order after train 1 (2026-11-19).
+NO_MODEL_STAGES = {'map_qr': 'capture', 'facility_geocode': 'capture', 'map_links': 'capture'}
 
 
 def calls_a_model(unit):
