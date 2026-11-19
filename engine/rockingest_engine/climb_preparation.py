@@ -72,11 +72,17 @@ def prepare(db, version, candidate, rows):
             context['access'] = {k: v for k, v in candidate['access'].items() if k not in ('sectorId', 'distances', 'routing')}
         fields['container'] = context
     approaches = [r for r in records if r['fields']['kind'] == 'APPROACH']
+    # Ratings describe the walk the climb will carry, so they wait until its geometry is settled.
+    unsettled = any(e.startswith('approach_routing_pending:') for e in candidate['errors'])
+    generated = {r['id'] for r in records if r['fields']['kind'] == 'PATH_SEGMENT' and r['fields'].get('generated')}
     for record in approaches:
+        if unsettled:
+            candidate['errors'].append('approach_classification_pending:'+record['id'])
+            continue
         facts = [r['payload'] for r in rows if str(r['revision_id']) in record['evidenceIds']]
-        routing = next((r for r in candidate.get('approachRouting', []) if r['approachId'] == record['id']), None)
-        if candidate['access']['distances'][record['id']]['basis'] == 'ESTIMATED_GEOMETRY':
-            routing = {**(routing or {}), 'unassessedContinuation': True}
+        # A connector Rockingest added, routed or estimated, is a stretch the guide's text does not describe.
+        # Short alignment joins inside a compared guide stretch are not (user decision 2026-11-19).
+        routing = {'unassessedContinuation': True} if set(record['fields']['segmentIds']) & generated else None
         key = wire_digest([record['id'], record['evidenceIds'], facts, routing, 'approach-classification-v2'])
         data = {'approachId': record['id'], 'evidenceIds': record['evidenceIds'], 'facts': facts,
                 'routing': routing, 'dependencySha256': key}

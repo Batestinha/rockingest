@@ -19,6 +19,7 @@ from rockingest_engine.fact_revisions import wire_digest
 
 @unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
 class ApproachRoutingTests(unittest.TestCase):
+    """Rules 5: every delivered PATH_SEGMENT is compared (TRACE) or routed (ROUTE) before access is measured."""
     def setUp(self):
         url = urlsplit(os.environ['ENGINE_DATABASE_URL'])
         self.assertIn(url.hostname, ('localhost', '127.0.0.1', 'database-test'))
@@ -32,70 +33,137 @@ class ApproachRoutingTests(unittest.TestCase):
         def record(kind, **fields):
             return {'id': str(uuid4()), 'fields': {'kind': kind, **fields},
                     'aliases': [], 'evidenceIds': [str(uuid4())], 'replaces': []}
+        source = {'sourceId': self.version['source_id'], 'edition': str(uuid4()), 'kind': 'GUIDEBOOK',
+                  'permission': 'UNKNOWN', 'recordedAt': '2026-11-14T00:00:00Z'}
+        def section(coordinates, segment_id, classification='UNVERIFIED'):
+            return {'mode': 'FREE', 'coordinates': coordinates, 'backing': 'ROCKDEV', 'path': {'schemaVersion': 1,
+                    'segmentId': segment_id, 'revision': 1, 'classification': classification, 'sources': [source],
+                    'evidence': {'method': 'UNKNOWN', 'notes': 'evidence', 'photoIds': []}, 'attributes': {}, 'derivedFrom': []}}
+        self.section = section
         self.sector = record('SECTOR', spatial={'footprint': {'type': 'Polygon', 'coordinates': [[[0, 0], [1, 0], [1, 1], [0, 0]]]}})
         self.parking = record('PARKING', spatial={'point': {'type': 'Point', 'coordinates': [-.001, 0]}})
-        self.segment = record('PATH_SEGMENT', line={'type': 'LineString', 'coordinates': [[-.001, 0], [-.0001, 0]]})
-        self.approach = record('APPROACH', sectorId=self.sector['id'], parkingId=self.parking['id'], segmentIds=[self.segment['id']])
-        self.candidate = {'id': str(uuid4()), 'records': [self.sector, self.parking, self.segment, self.approach],
-            'dependencySha256': 'a'*64, 'errors': [], 'access': {'sectorId': self.sector['id'],
-                'routing': {self.approach['id']: [-.0001, 0]}, 'distances': {self.approach['id']: {'metres': 100, 'basis': 'GEOMETRY'}},
-                'complete': False, 'missing': ['sector_border']}}
+        self.guide = record('PATH_SEGMENT', line={'type': 'LineString', 'coordinates': [[-.001, 0], [-.0005, .0001], [-.0001, 0]]})
+        self.guide['fields']['pathSections'] = [section(self.guide['fields']['line']['coordinates'], self.guide['id'])]
+        self.gap = record('PATH_SEGMENT', generated=True, line={'type': 'LineString', 'coordinates': [[-.0001, 0], [0, 0]]})
+        self.gap['fields']['pathSections'] = [section([[-.0001, 0], [0, 0]], self.gap['id'], 'ESTIMATED_CONNECTOR')]
+        self.approach = record('APPROACH', sectorId=self.sector['id'], parkingId=self.parking['id'],
+                               segmentIds=[self.guide['id'], self.gap['id']])
+        self.candidate = {'id': str(uuid4()), 'records': [self.sector, self.parking, self.guide, self.gap, self.approach],
+            'dependencySha256': 'a'*64, 'errors': [], 'access': {'sectorId': self.sector['id'], 'routing': {},
+                'distances': {self.approach['id']: {'metres': 100, 'basis': 'ESTIMATED_GEOMETRY'}}, 'complete': True, 'missing': []}}
+        self.measured = []
+        def compiler(operation, value):
+            self.assertEqual(operation, 'recomputeAccess')
+            self.measured.append(copy.deepcopy(value))
+            return {'sectorId': value['sectorId'], 'routing': {}, 'complete': True, 'missing': [], 'measured': True,
+                    'distances': {self.approach['id']: {'metres': 130, 'basis': 'GEOMETRY'}}}
+        patcher = patch('rockingest_engine.climb_assembly.compiler', side_effect=compiler)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
-    def test_neighbours_share_one_calculation_and_remain_pending_until_its_receipt(self):
-        first, neighbour = copy.deepcopy(self.candidate), copy.deepcopy(self.candidate)
-        neighbour['id'] = str(uuid4())
-        routing.prepare(self.db, self.version, first)
-        routing.prepare(self.db, self.version, neighbour)
-        self.assertEqual(self.db.execute('SELECT count(*) n FROM units').fetchone()['n'], 1)
-        self.assertEqual(first['errors'], ['approach_routing_pending:'+self.approach['id']])
-        self.assertEqual(neighbour['errors'], first['errors'])
-        self.assertFalse(first['access']['complete'])
-        self.assertEqual(first['records'], self.candidate['records'])
+    def units(self, operation=None):
+        return self.db.execute("SELECT * FROM units WHERE %s::text IS NULL OR input->>'operation'=%s ORDER BY input_key",
+                               (operation, operation)).fetchall()
 
-    def receipt(self, reaches=True):
-        routing.prepare(self.db, self.version, copy.deepcopy(self.candidate))
-        unit = self.db.execute('SELECT * FROM units').fetchone()
-        extension = {'id': str(uuid4()), 'fields': {'kind': 'PATH_SEGMENT', 'generated': True,
-                     'line': {'type': 'LineString', 'coordinates': [[-.0001, 0], [0, 0]]}}} if reaches else None
-        fields = {**self.approach['fields'], 'segmentIds': self.approach['fields']['segmentIds']+([extension['id']] if extension else []),
-                  'approachTerminal': {'outcome': 'EXTENDED' if reaches else 'UNREACHED'}}
-        result = {'approach': {'id': self.approach['id'], 'fields': fields}, 'extension': extension,
-            'distance': {'metres': 120 if reaches else 100, 'basis': 'GEOMETRY'}, 'reaches': reaches,
-            'unassessedContinuation': reaches, 'proofSha256': 'b'*64, 'network': None, 'recipe': routing.RECIPE}
-        receipt = {'recipe': routing.RECIPE, 'dependencySha256': unit['input_key'], 'proofBlob': 'c'*64,
+    def answer(self, operation, result):
+        unit = self.units(operation)[-1]
+        receipt = {'recipe': routing.RECIPES[operation], 'dependencySha256': unit['input_key'], 'proofBlob': 'c'*64,
                    'resultSha256': wire_digest(result), 'result': result}
         self.db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb(receipt), unit['id']))
         return unit, receipt
 
-    def test_calculated_extension_precedes_measurement_and_binds_the_delivery_dependency(self):
-        unit, receipt = self.receipt()
+    def comparison(self, unit, mode, outcome, first=0, last=1):
+        data = unit['input']
+        return {'mode': mode, 'proofSha256': 'b'*64, 'graphSha256': 'd'*64, 'chunkId': data['chunkId'],
+                'first': first, 'last': last, 'traceSha256': 'e'*64, 'outcome': outcome}
+
+    def test_neighbours_share_one_trace_and_connectors_wait_for_compared_ends(self):
+        first, neighbour = copy.deepcopy(self.candidate), copy.deepcopy(self.candidate)
+        neighbour['id'] = str(uuid4())
+        routing.prepare(self.db, self.version, first)
+        routing.prepare(self.db, self.version, neighbour)
+        units = self.units()
+        self.assertEqual([u['input']['operation'] for u in units], ['trace'])
+        self.assertEqual(units[0]['input']['first'], 0)
+        self.assertEqual(units[0]['input']['last'], 2)
+        self.assertEqual(first['errors'], ['approach_routing_pending:'+self.guide['id']])
+        self.assertEqual(neighbour['errors'], first['errors'])
+        self.assertEqual(first['records'], self.candidate['records'])
+        self.assertEqual(self.measured, [])
+
+    def test_compared_stretch_and_routed_gap_are_applied_exactly_then_measured(self):
+        routing.prepare(self.db, self.version, copy.deepcopy(self.candidate))
+        trace_unit = self.units('trace')[0]
+        runs = [self.section([[-.001, 0], [-.0005, .0001]], str(uuid4())),
+                self.section([[-.0005, .0001], [-.0001, 0]], str(uuid4()))]
+        self.answer('trace', {'outcome': 'ALIGNED', 'sections': runs,
+                              'comparison': self.comparison(trace_unit, 'TRACE', 'ALIGNED', 0, 2)})
+        waiting = copy.deepcopy(self.candidate)
+        routing.prepare(self.db, self.version, waiting)
+        self.assertEqual(waiting['errors'], ['approach_routing_pending:'+self.gap['id']], 'The gap is routed once its ends are compared')
+        route_unit = self.units('route')[0]
+        self.assertEqual(route_unit['input']['section']['coordinates'], [[-.0001, 0], [0, 0]])
+        walk = [[-.0001, 0], [-.00005, .00002], [0, 0]]
+        routed = {**self.section(walk, self.gap['id']), 'backing': 'OSM'}
+        self.answer('route', {'outcome': 'ROUTED', 'sections': [routed],
+                              'comparison': self.comparison(route_unit, 'ROUTE', 'ROUTED')})
         original = copy.deepcopy(self.candidate)
         routing.prepare(self.db, self.version, self.candidate)
-        self.assertEqual(self.candidate['records'][2], original['records'][2], 'Original segment remains immutable')
-        self.assertEqual(self.candidate['records'][-1]['id'], receipt['result']['extension']['id'])
-        self.assertTrue(self.candidate['access']['complete'])
-        self.assertEqual(self.candidate['access']['distances'][self.approach['id']]['metres'], 120)
+        self.assertEqual(self.candidate['errors'], [])
+        guide, gap = self.candidate['records'][2]['fields'], self.candidate['records'][3]['fields']
+        self.assertEqual(guide['pathSections'], runs)
+        self.assertEqual(guide['line']['coordinates'], [[-.001, 0], [-.0005, .0001], [-.0001, 0]])
+        self.assertEqual([c['mode'] for c in guide['traceComparisons']], ['TRACE'])
+        self.assertEqual(gap['line']['coordinates'], walk)
+        self.assertEqual(gap['traceComparisons'][0]['outcome'], 'ROUTED')
+        self.assertTrue(self.candidate['access']['measured'], 'Access is measured over the routed walk')
+        self.assertEqual(self.measured[-1]['records'][3]['fields']['line']['coordinates'], walk)
+        self.assertEqual({r['assessmentId'] for r in self.candidate['traceReceipts']}, {str(trace_unit['id']), str(route_unit['id'])})
         self.assertNotEqual(self.candidate['dependencySha256'], original['dependencySha256'])
-        self.assertEqual(self.candidate['approachRouting'][0]['assessmentId'], str(unit['id']))
         routing.verify_receipts(self.db, self.version['id'], self.candidate)
         replay = copy.deepcopy(original)
         routing.prepare(self.db, self.version, replay)
-        self.assertEqual(replay, self.candidate, 'Replay uses one immutable calculation, not fresh proof timestamps')
-        self.db.execute("UPDATE units SET receipt=jsonb_set(receipt,'{result,reaches}','false')")
+        self.assertEqual(replay, self.candidate, 'Replay uses the retained calculations, not fresh proofs')
+        self.db.execute("UPDATE units SET receipt=jsonb_set(receipt,'{result,outcome}','\"NO_ROUTE\"') WHERE id=%s", (route_unit['id'],))
+        with self.assertRaisesRegex(ValueError, 'approach_routing_receipt_mismatch'):
+            routing.prepare(self.db, self.version, copy.deepcopy(original))
         with self.assertRaisesRegex(ValueError, 'calculation_changed'):
             routing.verify_receipts(self.db, self.version['id'], self.candidate)
 
-    def test_no_path_remains_incomplete_and_a_changed_border_gets_new_work(self):
-        self.receipt(reaches=False)
-        changed = copy.deepcopy(self.candidate)
+    def test_a_definite_no_route_keeps_the_straight_estimated_connector(self):
+        routing.prepare(self.db, self.version, copy.deepcopy(self.candidate))
+        trace_unit = self.units('trace')[0]
+        self.answer('trace', {'outcome': 'GUIDEBOOK', 'sections': self.guide['fields']['pathSections'],
+                              'comparison': self.comparison(trace_unit, 'TRACE', 'GUIDEBOOK', 0, 2)})
+        routing.prepare(self.db, self.version, copy.deepcopy(self.candidate))
+        route_unit = self.units('route')[0]
+        self.answer('route', {'outcome': 'NO_ROUTE', 'sections': self.gap['fields']['pathSections'],
+                              'comparison': self.comparison(route_unit, 'ROUTE', 'NO_ROUTE')})
         routing.prepare(self.db, self.version, self.candidate)
-        self.assertFalse(self.candidate['access']['complete'])
-        self.assertEqual(self.candidate['access']['missing'], ['sector_border'])
-        self.assertEqual(len(self.candidate['records']), 4)
-        changed['records'][0]['fields']['spatial']['footprint']['coordinates'][0][1] = [2, 0]
-        routing.prepare(self.db, self.version, changed)
-        self.assertIn('approach_routing_pending:'+self.approach['id'], changed['errors'])
-        self.assertEqual(self.db.execute('SELECT count(*) n FROM units').fetchone()['n'], 2)
+        self.assertEqual(self.candidate['errors'], [])
+        gap = self.candidate['records'][3]['fields']
+        self.assertEqual(gap['line']['coordinates'], [[-.0001, 0], [0, 0]])
+        self.assertEqual(gap['pathSections'][0]['path']['classification'], 'ESTIMATED_CONNECTOR')
+        self.assertEqual(self.measured, [], 'Unchanged geometry needs no new measurement')
+
+    def test_outside_coverage_leaves_written_directions_only(self):
+        routing.prepare(self.db, self.version, copy.deepcopy(self.candidate))
+        self.answer('trace', {'outcome': 'OUTSIDE_COVERAGE', 'proofSha256': 'b'*64})
+        routing.prepare(self.db, self.version, self.candidate)
+        self.assertEqual(self.units('route'), [], 'A connector of a withheld approach is never routed')
+        self.assertEqual(self.candidate['errors'], [])
+        self.assertEqual(self.candidate['records'][-1]['fields']['segmentIds'], [])
+        self.assertEqual([r['fields']['kind'] for r in self.candidate['records']], ['SECTOR', 'PARKING', 'APPROACH'])
+        self.assertTrue(self.candidate['access']['measured'])
+        self.assertEqual(len(self.candidate['traceReceipts']), 1, 'The withholding proof is retained')
+
+    def test_retired_work_fails_without_calling_the_owner(self):
+        with patch.object(routing, 'fetch_proof') as fetch:
+            for data in ({'sourceId': str(uuid4()), 'point': [0, 0], 'approach': {}},
+                         {'operation': 'trace', 'sourceId': str(uuid4()), 'chunkId': str(uuid4()), 'section': {}}):
+                with self.assertRaisesRegex(ValueError, 'approach_routing_recipe_retired'):
+                    routing.perform({'id': uuid4(), 'input': data, 'input_key': 'f'*64})
+            fetch.assert_not_called()
 
 
 class ApproachEvidenceTransportTests(unittest.TestCase):

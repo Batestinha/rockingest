@@ -108,6 +108,12 @@ The user decided on 2026-11-18 that a climb leaves Rockingest only when all of i
   - Outside the graph's coverage only the text directions are delivered.
   - A failed or unreachable request is never a result.
   - The owner checks every comparison against the evidence it issued.
+  - How Rockingest does it (`climb_approach_routing.py`, `packages/climb-assembly/src/approach-routing.ts`):
+    - **TRACE.** A guide stretch (one UNVERIFIED guidebook section) is compared in chunks of at most 512 points chained end to start. Each chunk's sections are exactly `compareGuideTrace`'s answer over the owner's v2 evidence: GUIDEBOOK when nothing matches uniquely, otherwise ALIGNED. The segment's line is the owner's join of those sections. Short alignment joins inside a compared stretch stay estimated connectors, with no further routing (user, 2026-11-19).
+    - **ROUTE.** Every gap the guide does not draw is a two-point estimated connector routed between its ends. Those gaps are parking to its line, between two of its stretches whose compared ends no longer meet exactly, its line's end to the sector border, and parking to the sector for written directions only. ROUTED becomes a solid path that also cites OpenStreetMap; a definite NO_ROUTE keeps exactly the straight connector.
+    - **Order.** Connectors wait for the compared stretches and placed parkings, so each starts from final ends. Approach ratings wait until all of it is settled, then distance and completeness are measured over the result.
+    - **Withheld geometry.** Outside coverage, a route the record model cannot hold (more than 4096 points) or a segment that cannot be compared leaves that approach with its written directions only. Its segments leave the delivery and its connectors are not routed.
+    - The former FOLLOW terminal extension is retired: the owner can never reproduce it. Work queued under a retired recipe fails plainly (`approach_routing_recipe_retired`) and is not requested again.
 - **Already delivered climbs that fall short** are withdrawn as `PENDING_COMPLETION` (`python -m rockingest_engine.pending_completion`, preview then `--apply`). They return through an ordinary complete delivery, with people's corrections and votes kept by the owner.
 - The canonical topo render and its annotation check happen after delivery, in the owner and in RockDev's drawing export. They are not Rockingest work.
 
@@ -696,18 +702,18 @@ measuring distance or ranking alternatives. The immutable Raw Fact retains the
 source's full line. A path entirely inside the sector does not establish a
 parking-to-border connection. Without a known boundary, retain the source path
 and show that the sector-border connection is unverified.
-When a source path ends short of a known border, Rockingest obtains a fresh,
-bounded geographic proof and uses the shared authored-trail/OSM terminal rule.
-It verifies source, request, expiry, proof hash and the complete pinned shard
-selection before calculating. A supported continuation is a separate generated
-segment retaining its path metadata, traversal and network binding; the source
-segment and Raw Fact remain unchanged. A direct free chord cannot complete an
-imported approach. Failed evidence retrieval remains pending, never evidence of
-no path. One durable calculation is shared by climbs using the same approach
-and border, and its receipt binds the assembled delivery before classification.
-The geographic proof establishes geometry, not a terrain survey: whole-route
-steepness and exposure remain unknown for an unassessed continuation, with known
-source-section hazards retained in the reasons. Rockexplorer does not perform
+When a source path ends short of a known border, Rockingest adds a generated
+connector from its end to the border and routes it over the pinned pedestrian
+graph, like every other gap (rules 5, above). Each proof is fresh and bounded,
+and Rockingest verifies source, request, expiry, proof hash and the complete
+pinned shard selection before calculating. The source segment and Raw Fact
+remain unchanged apart from its compared geometry. Failed evidence retrieval
+remains pending, never evidence of no path. One durable calculation is shared by
+climbs using the same stretch or gap, and its receipt binds the assembled
+delivery before classification. A geographic proof establishes geometry, not a
+terrain survey. Whole-route steepness and exposure therefore remain unknown when
+any connector Rockingest added is part of the walk, routed or estimated. Known
+source-section hazards are retained in the reasons. Rockexplorer does not perform
 these import calculations.
 Distance is the measured connected path length when geometry exists,
 otherwise the source-stated metres, otherwise unknown. Display stars are three

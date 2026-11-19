@@ -1,8 +1,13 @@
-"""Durable producer-owned terminal routing, before access classification.
+"""Producer-owned Valhalla checks of approach geometry, before access classification (delivery rules 5).
 
-One bounded proof per approach/geometry/border, shared by neighbouring climbs.
-The owner's endpoint returns geographic evidence only; Rockingest verifies it,
-calculates the walk and retains its receipt before any delivery can be sealed.
+Every delivered PATH_SEGMENT carries the comparisons the owner reproduces from its own ledger of issued
+evidence (user decision 2026-11-18): a guide stretch is compared in chunks of at most 512 points (TRACE),
+and every gap the guide does not draw (parking to its line, between two of its stretches, its end to the
+sector border, parking to the sector for written directions) is routed between its two known ends
+(ROUTE). One fresh owner proof per unit, shared by neighbouring climbs; Rockingest verifies it and retains
+the receipt before any delivery can be sealed. Outside the pinned graph's coverage an approach keeps only
+its written directions. Nothing here walks the network itself: the former FOLLOW terminal extension could
+never be reproduced by the owner and is retired.
 """
 import copy
 import json
@@ -16,11 +21,16 @@ from .db import add_unit, enqueue, stable_id
 from .delivery import token
 from .fact_revisions import wire_digest
 
-RECIPE = 'rockingest-approach-terminal-v1'
 MAX_PROOF_BYTES = 48 * 1024 * 1024
-
-
-TRACE_RECIPE = 'rocksuite-guide-trace-v1'
+# Parking estimates are unchanged by rules 5, so their retained receipts stay valid.
+PARKING_RECIPE = 'rocksuite-guide-trace-v1'
+TRACE_RECIPE = 'rocksuite-guide-trace-v2'
+ROUTE_RECIPE = 'rocksuite-gap-route-v1'
+RECIPES = {'parking': PARKING_RECIPE, 'trace': TRACE_RECIPE, 'route': ROUTE_RECIPE}
+MAX_SECTIONS = 512  # The record model's bound on one segment's sections.
+CHUNK = 512
+# No approach geometry without a Valhalla comparison: these answers leave written directions only.
+WITHHELD = ('OUTSIDE_COVERAGE', 'UNREPRESENTABLE')
 
 
 def pin_physical_revisions(candidate, owner):
@@ -58,131 +68,188 @@ def pin_physical_revisions(candidate, owner):
         candidate['dependencySha256'] = wire_digest([candidate['dependencySha256'], sorted(changes)])
 
 
-def prepare_traces(db, version, candidate):
+def _proof_unit(db, version, candidate, resource, operation, data):
+    """The shared unit for one owner proof, its requirement, and its verified receipt once retained."""
     from .climb_requirements import unit as requirement
-    completed = []
+    key = wire_digest([RECIPES[operation], data])
+    unit_id = add_unit(db, version['id'], 'climb_approach_route', key, data)
+    row = db.execute('SELECT receipt FROM units WHERE id=%s', (unit_id,)).fetchone()
+    receipt = row['receipt'] if row else None
+    requirement(db, version['id'], candidate, resource, 'approach-routing', data, [unit_id], receipt)
+    if receipt is not None and (receipt.get('recipe') != RECIPES[operation] or receipt['dependencySha256'] != key
+                                or receipt['resultSha256'] != wire_digest(receipt['result'])):
+        raise ValueError('approach_routing_receipt_mismatch')
+    return {'assessmentId': str(unit_id), 'dependencySha256': key,
+            'resultSha256': receipt['resultSha256']} if receipt else None, receipt
+
+
+def _single_free(record):
+    """The one FREE section of a not yet compared, delivered PATH_SEGMENT, or None."""
+    fields = record['fields']
+    if fields['kind'] != 'PATH_SEGMENT' or 'referenceRevision' in record or fields.get('traceComparisons'):
+        return None
+    sections = fields.get('pathSections') or []
+    if len(sections) != 1 or sections[0].get('mode') != 'FREE' or not sections[0].get('path') or not fields.get('line'):
+        return None
+    return sections[0]
+
+
+def _retain(candidate, completed):
+    if completed:
+        candidate['traceReceipts'] = [*candidate.get('traceReceipts', []), *completed]
+        candidate['dependencySha256'] = wire_digest([candidate['dependencySha256'], 'approach-comparisons-v1', completed])
+
+
+def estimate_parkings(db, version, candidate):
+    """A sector's unplaced source parking, estimated on the nearest accessible road. Returns pending."""
+    pending, completed = False, []
     records = {r['id']: r for r in candidate['records']}
-    for record in list(records.values()):
+    for record in candidate['records']:
         fields = record['fields']
-        if fields['kind']=='PARKING' and fields.get('sources') and not fields['spatial']['point']:
-            sector = next((records.get(id) for id in fields['sectorIds'] if records.get(id)), None)
-            anchor = sector and sector['fields']['spatial'].get('point')
-            if anchor:
-                data = {'operation':'parking','sourceId':str(version['source_id']),'point':anchor['coordinates'],
-                        'parkingId':record['id'],'evidenceIds':record['evidenceIds'], 'outline':sector['fields']['spatial'].get('footprint')}
-                key = wire_digest([TRACE_RECIPE, data])
-                unit_id = add_unit(db,version['id'],'climb_approach_route',key,data)
-                row = db.execute('SELECT receipt FROM units WHERE id=%s',(unit_id,)).fetchone()
-                receipt = row['receipt'] if row else None
-                requirement(db,version['id'],candidate,'parking:'+record['id'],'approach-routing',data,[unit_id],receipt)
-                if not receipt:
-                    candidate['errors'].append('approach_routing_pending:'+record['id'])
-                elif receipt['dependencySha256']!=key or receipt['resultSha256']!=wire_digest(receipt['result']):
-                    raise ValueError('parking_evidence_mismatch')
-                else:
-                    result = receipt['result']
-                    if result['point']:
-                        fields['spatial'].update(point={'type':'Point','coordinates':result['point']},precision='APPROXIMATE',
-                            evidenceIds=record['evidenceIds'],horizontalUncertaintyMetres=320)
-                        fields['parkingEstimate']={'basis':'NEARBY_ROAD','evidenceIds':record['evidenceIds']}
-                    completed.append({'assessmentId':str(unit_id),'dependencySha256':key,'resultSha256':receipt['resultSha256']})
-        fields = record['fields']
-        sections = fields.get('pathSections') or []
-        if fields['kind'] != 'PATH_SEGMENT' or len(sections) != 1:
+        if not (fields['kind'] == 'PARKING' and fields.get('sources') and not fields['spatial']['point']):
             continue
-        section = sections[0]
-        meta = section.get('path') or {}
-        if (meta.get('classification') != 'UNVERIFIED' or
-                not any(s['kind']=='GUIDEBOOK' for s in meta.get('sources', []))):
+        sector = next((records.get(id) for id in fields['sectorIds'] if records.get(id)), None)
+        anchor = sector and sector['fields']['spatial'].get('point')
+        if not anchor:
+            continue
+        data = {'operation': 'parking', 'sourceId': str(version['source_id']), 'point': anchor['coordinates'],
+                'parkingId': record['id'], 'evidenceIds': record['evidenceIds'], 'outline': sector['fields']['spatial'].get('footprint')}
+        done, receipt = _proof_unit(db, version, candidate, 'parking:'+record['id'], 'parking', data)
+        if not receipt:
+            candidate['errors'].append('approach_routing_pending:'+record['id'])
+            pending = True
+            continue
+        result = receipt['result']
+        if result['point']:
+            fields['spatial'].update(point={'type': 'Point', 'coordinates': result['point']}, precision='APPROXIMATE',
+                                     evidenceIds=record['evidenceIds'], horizontalUncertaintyMetres=320)
+            fields['parkingEstimate'] = {'basis': 'NEARBY_ROAD', 'evidenceIds': record['evidenceIds']}
+        completed.append(done)
+    _retain(candidate, completed)
+    return pending
+
+
+def prepare_traces(db, version, candidate):
+    """Every guide stretch compared, chunk by chunk, with the pinned pedestrian graph.
+
+    Returns (pending, withheld segment ids, any aligned geometry applied)."""
+    pending, withheld, aligned, completed = False, set(), False, []
+    for record in candidate['records']:
+        section = _single_free(record)
+        meta = section['path'] if section else {}
+        if (not section or meta.get('classification') != 'UNVERIFIED'
+                or not any(s['kind'] == 'GUIDEBOOK' for s in meta.get('sources', []))):
             continue
         line = section['coordinates']
-        resolved, comparisons = [], []
-        for first in range(0, len(line)-1, 511):
-            chunk = line[first:first+512]
-            chunk_id = meta['segmentId'] if len(line)<=512 else stable_id(meta['segmentId'], 'chunk', str(first))
-            data = {'operation':'trace','sourceId':str(version['source_id']), 'chunkId':chunk_id,
-                    'section':{**section, 'coordinates':chunk, 'path':{**meta,'segmentId':chunk_id}}}
-            key = wire_digest([TRACE_RECIPE, data])
-            unit_id = add_unit(db, version['id'], 'climb_approach_route', key, data)
-            row = db.execute('SELECT receipt FROM units WHERE id=%s',(unit_id,)).fetchone()
-            receipt = row['receipt'] if row else None
-            requirement(db,version['id'],candidate,'trace:'+chunk_id,'approach-routing',data,[unit_id],receipt)
+        firsts = range(0, len(line)-1, CHUNK-1)
+        resolved, comparisons, outside = [], [], False
+        for first in firsts:
+            chunk = line[first:first+CHUNK]
+            chunk_id = meta['segmentId'] if len(line) <= CHUNK else stable_id(meta['segmentId'], 'chunk', str(first))
+            data = {'operation': 'trace', 'sourceId': str(version['source_id']), 'chunkId': chunk_id,
+                    'first': first, 'last': first+len(chunk)-1,
+                    'section': {**section, 'coordinates': chunk, 'path': {**meta, 'segmentId': chunk_id}}}
+            done, receipt = _proof_unit(db, version, candidate, 'trace:'+chunk_id, 'trace', data)
             if not receipt:
                 candidate['errors'].append('approach_routing_pending:'+chunk_id)
+                pending = True
                 continue
-            if receipt['dependencySha256']!=key or receipt['resultSha256']!=wire_digest(receipt['result']):
-                raise ValueError('guide_trace_receipt_mismatch')
+            completed.append(done)
             result = receipt['result']
+            if result['outcome'] in WITHHELD:
+                outside = True
+                continue
             resolved.extend(result['sections'])
-            comparisons.append({k:result[k] for k in ('proofSha256','graphSha256','outcome')} |
-                               {'first':first,'last':first+len(chunk)-1})
-            completed.append({'assessmentId':str(unit_id),'dependencySha256':key,'resultSha256':receipt['resultSha256']})
-        if comparisons and len(comparisons)==(len(line)-2)//511+1:
+            comparisons.append(result['comparison'])
+        if outside or len(resolved) > MAX_SECTIONS:
+            withheld.add(record['id'])
+        elif len(comparisons) == len(firsts):
+            fields = record['fields']
             fields['pathSections'] = resolved
-            fields['line']['coordinates'] = [p for i,s in enumerate(resolved) for p in s['coordinates'][int(i>0):]]
+            # Exactly the owner's join of the compared sections.
+            fields['line'] = {**fields['line'], 'coordinates': [p for i, s in enumerate(resolved) for p in s['coordinates'][int(i > 0):]]}
             fields['traceComparisons'] = comparisons
-    if completed:
-        candidate['traceReceipts'] = completed
-        candidate['dependencySha256'] = wire_digest([candidate['dependencySha256'], TRACE_RECIPE, completed])
+            aligned = aligned or any(c['outcome'] == 'ALIGNED' for c in comparisons)
+    _retain(candidate, completed)
+    return pending, withheld, aligned
+
+
+def route_connectors(db, version, candidate, skip=frozenset()):
+    """Every gap connector routed between its two ends. Returns (pending, withheld segment ids, any routed)."""
+    pending, withheld, routed, completed = False, set(), False, []
+    for record in candidate['records']:
+        section = _single_free(record)
+        if (not section or record['id'] in skip or section['path'].get('classification') != 'ESTIMATED_CONNECTOR'
+                or len(section['coordinates']) != 2):
+            continue
+        data = {'operation': 'route', 'sourceId': str(version['source_id']), 'chunkId': section['path']['segmentId'], 'section': section}
+        done, receipt = _proof_unit(db, version, candidate, 'route:'+section['path']['segmentId'], 'route', data)
+        if not receipt:
+            candidate['errors'].append('approach_routing_pending:'+section['path']['segmentId'])
+            pending = True
+            continue
+        completed.append(done)
+        result = receipt['result']
+        if result['outcome'] in WITHHELD:
+            withheld.add(record['id'])
+            continue
+        fields = record['fields']
+        fields['pathSections'] = result['sections']
+        fields['line'] = {**fields['line'], 'coordinates': result['sections'][0]['coordinates']}
+        fields['traceComparisons'] = [result['comparison']]
+        routed = routed or result['outcome'] == 'ROUTED'
+    _retain(candidate, completed)
+    return pending, withheld, routed
+
+
+def withhold(candidate, withheld):
+    """An approach that uses a withheld segment keeps only its written directions. The withheld segments,
+    and those only such an approach used, leave the candidate. Returns the approach ids changed."""
+    approaches = [r for r in candidate['records'] if r['fields']['kind'] == 'APPROACH']
+    changed, released = [], set(withheld)
+    for approach in approaches:
+        if set(approach['fields']['segmentIds']) & withheld:
+            released |= set(approach['fields']['segmentIds'])
+            approach['fields']['segmentIds'] = []
+            changed.append(approach['id'])
+    drop = released - {id for a in approaches for id in a['fields']['segmentIds']}
+    candidate['records'] = [r for r in candidate['records'] if r['fields']['kind'] != 'PATH_SEGMENT' or r['id'] not in drop]
+    return changed
 
 
 def prepare(db, version, candidate):
-    prepare_traces(db, version, candidate)
+    """Parking estimates, compared guide stretches, routed gaps, then the access they measure."""
+    pending = estimate_parkings(db, version, candidate)
+    traced, withheld, aligned = prepare_traces(db, version, candidate)
+    if pending or traced:
+        # Every connector starts from a compared line's own ends and a placed parking.
+        return
+    from .climb_assembly import compiler
     access = candidate.get('access')
-    if not access:
-        return
-    if any(r['fields'].get('sourceAccess',{}).get('guideEvidence') for r in candidate['records']):
-        from .climb_assembly import compiler
-        final = compiler('finishGuideAccess', {'records':candidate['records'],'sectorId':access['sectorId']})
+    finished = False
+    if access and any(r['fields'].get('sourceAccess', {}).get('guideEvidence') for r in candidate['records']):
+        final = compiler('finishGuideAccess', {'records': candidate['records'], 'sectorId': access['sectorId']})
         candidate['records'].extend(final['added'])
-        changed = {r['id']:r['segmentIds'] for r in final['updated']}
+        changed = {r['id']: r['segmentIds'] for r in final['updated']}
         for r in candidate['records']:
-            if r['id'] in changed: r['fields']['segmentIds'] = changed[r['id']]
+            if r['id'] in changed:
+                r['fields']['segmentIds'] = changed[r['id']]
         access = candidate['access'] = final['access']
-    if not access.get('routing'):
+        finished = True
+    # An approach already losing its geometry keeps written directions only: its connectors are not routed.
+    doomed = {id for r in candidate['records'] if r['fields']['kind'] == 'APPROACH' and set(r['fields']['segmentIds']) & withheld
+              for id in r['fields']['segmentIds']}
+    routing, gaps, routed = route_connectors(db, version, candidate, doomed)
+    if routing:
         return
-    records = {r['id']: r for r in candidate['records']}
-    completed = []
-    for approach_id, point in sorted(access['routing'].items()):
-        approach = records[approach_id]
-        fields = approach['fields']
-        selected = [approach, records[fields['sectorId']], records[fields['parkingId']],
-                    *(records[id] for id in fields['segmentIds'])]
-        data = {'sourceId': str(version['source_id']), 'point': point,
-                'approach': {k: approach[k] for k in ('id', 'fields')},
-                'sector': {k: selected[1][k] for k in ('id', 'fields')},
-                'parking': {k: selected[2][k] for k in ('id', 'fields')},
-                'segments': [{k: r[k] for k in ('id', 'fields')} for r in selected[3:]],
-                'evidenceIds': sorted({id for r in selected for id in r['evidenceIds']})}
-        key = wire_digest([RECIPE, data])
-        id = add_unit(db, version['id'], 'climb_approach_route', key, data)
-        row = db.execute('SELECT receipt FROM units WHERE id=%s', (id,)).fetchone()
-        receipt = row['receipt'] if row else None
-        from .climb_requirements import unit as requirement
-        requirement(db,version['id'],candidate,'approach:'+approach_id,'approach-routing',data,[id],receipt)
-        if not receipt:
-            candidate['errors'].append('approach_routing_pending:'+approach_id)
-            continue
-        if receipt['dependencySha256'] != key or receipt['resultSha256'] != wire_digest(receipt['result']):
-            raise ValueError('approach_routing_receipt_mismatch')
-        result = receipt['result']
-        if result['approach']['id'] != approach_id:
-            raise ValueError('approach_routing_binding')
-        approach['fields'] = copy.deepcopy(result['approach']['fields'])
-        extension = result['extension']
-        if extension:
-            candidate['records'].append({**copy.deepcopy(extension), 'aliases': [],
-                'evidenceIds': data['evidenceIds'], 'replaces': []})
-        access['distances'][approach_id] = result['distance']
-        if result['reaches']:
-            access['missing'] = [m for m in access['missing'] if m != 'sector_border']
-            access['complete'] = not access['missing']
-        completed.append({'approachId': approach_id, 'assessmentId': str(id),
-            'dependencySha256': key, 'resultSha256': receipt['resultSha256'],
-            'proofSha256': result['proofSha256'], 'unassessedContinuation': result['unassessedContinuation']})
-    candidate['approachRouting'] = completed
-    if completed:
-        candidate['dependencySha256'] = wire_digest([candidate['dependencySha256'], RECIPE, completed])
+    withheld |= gaps
+    # A segment neither compared nor routed is never delivered as geometry.
+    withheld |= {r['id'] for r in candidate['records'] if r['fields']['kind'] == 'PATH_SEGMENT'
+                 and 'referenceRevision' not in r and not r['fields'].get('traceComparisons')}
+    if withheld:
+        withhold(candidate, withheld)
+    if access and (withheld or routed or aligned and not finished):
+        candidate['access'] = compiler('recomputeAccess', {'records': candidate['records'], 'sectorId': access['sectorId']})
 
 
 def fetch_proof(source_id, request):
@@ -203,38 +270,41 @@ def fetch_proof(source_id, request):
 def perform(unit):
     from .climb_assembly import compiler
     data = unit['input']
-    if data.get('operation') == 'parking':
-        request = {'requestId':str(unit['id']),'point':data['point']}
-        body = fetch_proof(data['sourceId'],request)
-        result = compiler('estimateParking',{'sourceId':data['sourceId'],'request':request,'proof':json.loads(body),'outline':data.get('outline')})
-        return {'recipe':TRACE_RECIPE,'dependencySha256':unit['input_key'],'proofBlob':blobs.put(body),
-                'resultSha256':wire_digest(result),'result':result}
-    if data.get('operation') == 'trace':
+    operation = data.get('operation')
+    if operation not in RECIPES or operation == 'trace' and 'first' not in data:
+        # Work from a retired recipe (the former FOLLOW terminal extension, v1 trace evidence) is no longer
+        # requested by any assembly; it fails plainly instead of calling the owner.
+        raise ValueError('approach_routing_recipe_retired')
+    source = data['sourceId']
+    if operation == 'parking':
+        request = {'requestId': str(unit['id']), 'point': data['point']}
+        body = fetch_proof(source, request)
+        result = compiler('estimateParking', {'sourceId': source, 'request': request, 'proof': json.loads(body), 'outline': data.get('outline')})
+    elif operation == 'trace':
         trace = data['section']['coordinates']
-        request = {'requestId':str(unit['id']),'point':trace[-1],'trace':trace}
-        body = fetch_proof(data['sourceId'],request)
-        result = compiler('alignGuideSection',{k:data[k] for k in ('sourceId','chunkId','section')} |
-                          {'request':request,'proof':json.loads(body)})
-        return {'recipe':TRACE_RECIPE,'dependencySha256':unit['input_key'],'proofBlob':blobs.put(body),
-                'resultSha256':wire_digest(result),'result':result}
-    request = {'requestId': str(unit['id']), 'point': data['point']}
-    body = fetch_proof(data['sourceId'], request)
-    # Proof expiry is checked now, before immutable retention. Replays reuse the
-    # committed calculation, not an expired proof as if it were newly fetched.
-    result = compiler('routeApproach', {k: data[k] for k in ('sourceId', 'approach', 'sector', 'parking', 'segments')} | {
-        'request': request, 'proof': json.loads(body),
-        'extensionId': stable_id(data['sourceId'], data['approach']['id'], RECIPE)})
-    return {'recipe': RECIPE, 'dependencySha256': unit['input_key'],
-            'proofBlob': blobs.put(body), 'resultSha256': wire_digest(result), 'result': result}
+        request = {'requestId': str(unit['id']), 'point': trace[-1], 'trace': trace}
+        body = fetch_proof(source, request)
+        result = compiler('alignGuideSection', {k: data[k] for k in ('sourceId', 'chunkId', 'section', 'first', 'last')} |
+                          {'request': request, 'proof': json.loads(body)})
+    else:
+        start, end = data['section']['coordinates']
+        request = {'requestId': str(unit['id']), 'point': start, 'route': {'from': start, 'to': end}}
+        body = fetch_proof(source, request)
+        result = compiler('routeConnector', {k: data[k] for k in ('sourceId', 'chunkId', 'section')} |
+                          {'request': request, 'proof': json.loads(body)})
+    # Proof expiry is checked now, before immutable retention. Replays reuse the committed calculation.
+    return {'recipe': RECIPES[operation], 'dependencySha256': unit['input_key'], 'proofBlob': blobs.put(body),
+            'resultSha256': wire_digest(result), 'result': result}
 
 
 def commit(db, unit, result):
     from .climb_assembly import request
-    if result['recipe'] != (TRACE_RECIPE if unit['input'].get('operation') in ('trace','parking') else RECIPE) or result['dependencySha256'] != unit['input_key'] or result['resultSha256'] != wire_digest(result['result']):
+    if (result['recipe'] != RECIPES.get(unit['input'].get('operation')) or result['dependencySha256'] != unit['input_key']
+            or result['resultSha256'] != wire_digest(result['result'])):
         raise ValueError('approach_routing_receipt_mismatch')
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s',
                (Jsonb(result), unit['id']))
-    request(db, unit['version_id'],unit_id=unit['id'])
+    request(db, unit['version_id'], unit_id=unit['id'])
     enqueue(db, 'advance_source', 'approach-routing:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])
 
 

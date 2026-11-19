@@ -1,30 +1,74 @@
-import {hasEstimatedSection} from '@batestinha/rockexplorer/climbing/access-presentation';
+/** Producer-owned Valhalla checks of approach geometry (delivery rules 5, user decision 2026-11-18).
+ *
+ * Every delivered PATH_SEGMENT carries the comparisons the owner reproduces from its own ledger of issued
+ * evidence: a guide stretch is compared chunk by chunk (TRACE), and a gap the guide does not draw is routed
+ * between its two known ends (ROUTE). Outside the pinned graph's coverage there is no approach geometry,
+ * only the source's written directions. The former FOLLOW terminal extension is gone: the owner can never
+ * reproduce it, so it could only ever be refused. */
 import {z} from 'zod';
 import {createHash} from 'node:crypto';
-import {RecordFieldsSchema,ClimbingRecordSchema,PolygonSchema,MultiPolygonSchema} from '@batestinha/rockexplorer/climbing/model';
+import {PolygonSchema,MultiPolygonSchema} from '@batestinha/rockexplorer/climbing/model';
 import {canonicalValue} from '@batestinha/rockexplorer/climbing/record-state';
-import {verifyApproachEvidence} from '@batestinha/rockexplorer/climbing/approach-evidence';
-import {computeApproachTerminalWithTrails} from '@batestinha/rockexplorer/climbing/approach-terminal-routing';
-import {approachLength,approachMetres,joinApproachCoordinates,ApproachTrailRequestSchema} from '@batestinha/rockexplorer/climbing/approach-network';
-import {approachSectorArrival,lineMetres,pointReachesSector} from '@batestinha/rockexplorer/map/approach-clip';
-import {emptySourceFields} from './source-record.js';
+import {verifyApproachEvidenceV2,guideComparisonEvidence,comparisonTraceSha256,ApproachEvidenceRequestSchema} from '@batestinha/rockexplorer/climbing/approach-evidence';
+import {approachMetres,ApproachFreeSectionSchema} from '@batestinha/rockexplorer/climbing/approach-network';
+import {pointReachesSector} from '@batestinha/rockexplorer/map/approach-clip';
+import {compareGuideTrace,isGuideSection} from '@batestinha/rockexplorer/climbing/guide-access';
 
-import {compareGuideTrace,estimatedEntry,guideSection,isGuideSection} from '@batestinha/rockexplorer/climbing/guide-access';
-import {ApproachFreeSectionSchema} from '@batestinha/rockexplorer/climbing/approach-network';
+const sha=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
+const uuidOf=(parts:unknown)=>{const h=sha(parts);return h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32);};
+/** A segment holds at most this many sections and a FREE section this many points (the record model's bounds). */
+export const MAX_SEGMENT_SECTIONS=512;
+const MAX_SECTION_POINTS=4096;
+
+const ChunkInput=z.object({sourceId:z.string().uuid(),request:ApproachEvidenceRequestSchema,proof:z.unknown(),
+  section:ApproachFreeSectionSchema,chunkId:z.string().uuid(),first:z.number().int().nonnegative(),last:z.number().int().positive()}).strict();
+/** One chunk (at most 512 points) of a guide stretch compared with the pinned Valhalla pedestrian graph.
+ * The owner reproduces this exact comparison from the evidence it issued: the sections are compareGuideTrace's
+ * own answer over that evidence, GUIDEBOOK when nothing matches uniquely. Outside coverage there is no geometry. */
 export async function alignGuideSection(raw:unknown){
-  const input=z.object({sourceId:z.string().uuid(),request:ApproachTrailRequestSchema,proof:z.unknown(),
-    section:ApproachFreeSectionSchema,chunkId:z.string().uuid()}).strict().parse(raw);
-  const proof=await verifyApproachEvidence(input.proof,input);
-  if(!isGuideSection(input.section)||!input.request.trace||canonicalValue(input.request.trace)!==canonicalValue(input.section.coordinates))
+  const input=ChunkInput.parse(raw),trace=input.request.trace;
+  if(!isGuideSection(input.section)||input.section.path.classification!=='UNVERIFIED'||!trace||input.request.route||
+    canonicalValue(trace)!==canonicalValue(input.section.coordinates)||trace.length!==input.last-input.first+1)
     throw Error('guide_trace_binding');
-  const identity=(key:string)=>{const h=sha([input.chunkId,key]);return h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32);};
-  const sections=compareGuideTrace(input.section.coordinates,proof,input.section,identity);
-  return {sections,coordinates:joinApproachCoordinates(sections.map(s=>s.coordinates)),proofSha256:proof.proofSha256,
-    graphSha256:proof.trace?.graphSha256??null,outcome:sections.length===1&&sections[0]===input.section?'GUIDEBOOK':'ALIGNED'};
+  const proof=await verifyApproachEvidenceV2(input.proof,{sourceId:input.sourceId,request:input.request});
+  if(proof.coverage!=='INSIDE'||!proof.trace||proof.trace.status==='OUTSIDE_COVERAGE')
+    return {outcome:'OUTSIDE_COVERAGE' as const,proofSha256:proof.proofSha256};
+  const sections=compareGuideTrace(trace,guideComparisonEvidence(proof),input.section,key=>uuidOf([input.chunkId,key]));
+  const outcome=sections.length===1&&sections[0]===input.section?'GUIDEBOOK' as const:'ALIGNED' as const;
+  return {outcome,sections,comparison:{mode:'TRACE' as const,proofSha256:proof.proofSha256,graphSha256:proof.graphSha256!,
+    chunkId:input.chunkId,first:input.first,last:input.last,traceSha256:await comparisonTraceSha256(trace),outcome}};
 }
+
+const ConnectorInput=z.object({sourceId:z.string().uuid(),request:ApproachEvidenceRequestSchema,proof:z.unknown(),
+  section:ApproachFreeSectionSchema,chunkId:z.string().uuid()}).strict();
+/** A gap between two known ends that the guide does not draw (parking to its line, between two of its
+ * stretches, its line's end to the sector border, or parking to the sector for written directions), routed
+ * over the pinned pedestrian graph. ROUTED: the walk as routed, a solid path that cites OpenStreetMap.
+ * A definite NO_ROUTE: exactly the straight [from, to], an estimated connector the apps show dashed and
+ * "Unverified". Outside coverage, or a route the record model cannot hold: no geometry. */
+export async function routeConnector(raw:unknown){
+  const input=ConnectorInput.parse(raw),route=input.request.route,path=input.section.path;
+  if(!route||input.request.trace||!path||path.classification!=='ESTIMATED_CONNECTOR'||
+    canonicalValue(input.section.coordinates)!==canonicalValue([route.from,route.to]))throw Error('connector_route_binding');
+  const proof=await verifyApproachEvidenceV2(input.proof,{sourceId:input.sourceId,request:input.request});
+  if(proof.coverage!=='INSIDE'||!proof.route||proof.route.status==='OUTSIDE_COVERAGE')
+    return {outcome:'OUTSIDE_COVERAGE' as const,proofSha256:proof.proofSha256};
+  const routed=proof.route.status==='ROUTED'?proof.route:undefined;
+  if(routed&&routed.coordinates.length>MAX_SECTION_POINTS)return {outcome:'UNREPRESENTABLE' as const,proofSha256:proof.proofSha256};
+  const coordinates=routed?routed.coordinates:[route.from,route.to];
+  const section=ApproachFreeSectionSchema.parse({...input.section,coordinates,...(routed?{backing:'OSM'}:{}),path:{...path,
+    classification:routed?'UNVERIFIED':'ESTIMATED_CONNECTOR',
+    sources:routed?[...path.sources,{sourceId:'openstreetmap',edition:'valhalla:'+proof.graphSha256,kind:'OSM',
+      permission:'UNKNOWN',recordedAt:proof.issuedAt}]:path.sources}});
+  const outcome=routed?'ROUTED' as const:'NO_ROUTE' as const;
+  return {outcome,sections:[section],comparison:{mode:'ROUTE' as const,proofSha256:proof.proofSha256,graphSha256:proof.graphSha256!,
+    chunkId:input.chunkId,first:0,last:1,traceSha256:await comparisonTraceSha256([route.from,route.to]),outcome}};
+}
+
+/** A sector's missing parking placed on the nearest accessible road named by one fresh proof. */
 export async function estimateParking(raw:unknown){
-  const input=z.object({sourceId:z.string().uuid(),request:ApproachTrailRequestSchema,proof:z.unknown(),outline:z.union([PolygonSchema,MultiPolygonSchema]).nullable().optional()}).strict().parse(raw);
-  const proof=await verifyApproachEvidence(input.proof,input);
+  const input=z.object({sourceId:z.string().uuid(),request:ApproachEvidenceRequestSchema,proof:z.unknown(),outline:z.union([PolygonSchema,MultiPolygonSchema]).nullable().optional()}).strict().parse(raw);
+  const proof=await verifyApproachEvidenceV2(input.proof,{sourceId:input.sourceId,request:input.request});
   const {nearestOnLine}=await import('@batestinha/rockexplorer/climbing/approach-snap');
   const roads=new Set(['residential','service','unclassified','tertiary','secondary','primary','living_street']);
   const candidates=(proof.network?.shards.flatMap(s=>s.edges)??[]).flatMap(edge=>{
@@ -34,58 +78,4 @@ export async function estimateParking(raw:unknown){
   const first=candidates[0];
   const chosen=first&&!candidates.some(c=>c.distance<=first.distance+10&&approachMetres(c.coordinate,first.coordinate)>10)?first:undefined;
   return {point:chosen?.coordinate??null,distance:chosen?.distance??null,network:proof.network?.binding??null,proofSha256:proof.proofSha256};
-}
-function sectionId(parent:string,key:string){
-  const h=createHash('sha256').update(parent+':'+key).digest('hex');
-  return h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32);
-}
-
-const Record=z.object({id:z.string().uuid(),fields:RecordFieldsSchema}).strict();
-const Input=z.object({sourceId:z.string().uuid(),request:ApproachTrailRequestSchema,proof:z.unknown(),
-  approach:Record,sector:Record,parking:Record,segments:z.array(Record).min(1).max(4095),extensionId:z.string().uuid()}).strict();
-const sha=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
-
-/** Producer calculation over one fresh, authenticated geographic proof. Source
- * segments stay unchanged; a supported continuation is a separate record. */
-export async function routeApproach(raw:unknown){
-  const input=Input.parse(raw),{approach,sector,parking,segments}=input;
-  for(const record of [approach,sector,parking,...segments])ClimbingRecordSchema.parse({...record.fields,id:record.id,revision:1});
-  if(approach.fields.kind!=='APPROACH'||sector.fields.kind!=='SECTOR'||parking.fields.kind!=='PARKING'||
-    approach.fields.sectorId!==sector.id||approach.fields.parkingId!==parking.id||!sector.fields.spatial.footprint||
-    !parking.fields.spatial.point||segments.some(s=>s.fields.kind!=='PATH_SEGMENT'||!s.fields.line)||
-    canonicalValue(approach.fields.segmentIds)!==canonicalValue(segments.map(s=>s.id)))throw Error('approach_routing_binding');
-  const lines=segments.map(s=>s.fields.line!.coordinates),line=joinApproachCoordinates(lines),polygon=sector.fields.spatial.footprint;
-  if(canonicalValue(line[0])!==canonicalValue(parking.fields.spatial.point.coordinates)||
-    canonicalValue(line.at(-1))!==canonicalValue(input.request.point))throw Error('approach_routing_endpoints');
-  const proof=await verifyApproachEvidence(input.proof,{sourceId:input.sourceId,request:input.request});
-  const computed=computeApproachTerminalWithTrails(lines,polygon,{authoredSections:proof.authoredSections,
-    ...(proof.network?{network:proof.network}:{})});
-  // A short direct chord is not source evidence for an imported approach.
-  const supported=computed.terminal.outcome==='EXTENDED'&&computed.terminal.route!=='FREE'&&computed.extension!==null;
-  if(supported&&!computed.extensionSections?.length)throw Error('approach_routing_provenance_unavailable');
-  const basis=approach.fields.sourceAccess?.guideEvidence;
-  const estimated=!supported&&basis&&approach.fields.description.trim()?estimatedEntry(line.at(-1)!,polygon):undefined;
-  const extensionLine=supported?computed.extension:estimated;
-  const sections=computed.extensionSections?.map((s,i)=>{
-    if(!basis)return s;
-    if(s.mode==='FREE')return s.path?s:guideSection(s.coordinates,sectionId(input.extensionId,String(i)),basis,true);
-    return {...s,connectors:s.connectors.map((c,j)=>c.path?c:guideSection(c.coordinates,sectionId(input.extensionId,i+':'+j),basis,true))};
-  });
-  const extension=extensionLine?{id:input.extensionId,fields:{...emptySourceFields('PATH_SEGMENT',approach.fields.name),
-    stage:approach.fields.stage,generated:true,sources:approach.fields.sources,
-    line:{type:'LineString' as const,coordinates:extensionLine},
-    ...(supported&&sections?{pathSections:sections}:basis?{pathSections:[guideSection(extensionLine,input.extensionId,basis,true)]}:{})}}:null;
-  const terminal={...(supported?computed.terminal:estimated?{outcome:'EXTENDED' as const,route:'FREE' as const,cut:null,gapMetres:approachLength(estimated)}:{outcome:'UNREACHED' as const,cut:null,route:null,gapMetres:computed.terminal.gapMetres}),
-    extensionId:extension?.id??null,outlineSha256:sha(polygon)};
-  if(extension)ClimbingRecordSchema.parse({...extension.fields,id:extension.id,revision:1});
-  const fields={...approach.fields,segmentIds:[...approach.fields.segmentIds,...(extension?[extension.id]:[])],approachTerminal:terminal};
-  ClimbingRecordSchema.parse({...fields,id:approach.id,revision:1});
-  const resolved=extension?joinApproachCoordinates([...lines,extension.fields.line.coordinates]):line;
-  const arrival=approachSectorArrival(polygon,resolved);
-  const reaches=Boolean(arrival&&lineMetres([arrival.coordinate,resolved.at(-1)!])<=.02);
-  if(extension&&!reaches)throw Error('approach_routing_border');
-  const estimatedDistance=[...segments,...(extension?[extension]:[])].some(s=>hasEstimatedSection(s.fields.pathSections));
-  return {approach:{id:approach.id,fields},extension,distance:{metres:approachLength(resolved),basis:estimatedDistance?'ESTIMATED_GEOMETRY':'GEOMETRY'},
-    reaches,unassessedContinuation:Boolean(extension),proofSha256:proof.proofSha256,
-    network:proof.network?.binding??null,recipe:'rockingest-approach-terminal-v1'};
 }

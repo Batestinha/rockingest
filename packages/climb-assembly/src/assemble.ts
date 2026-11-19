@@ -9,7 +9,7 @@ import {RecordFieldsSchema,ClimbingRecordSchema,assertClimbingGraph,type RecordF
 import {sourceContextReference,isClimbSourceContribution,protectedClimbContext,missingClimbElements,hasClimbLocation,validateCurrentClimbDelivery,RockSuiteClimbDeliverySchema,RockSuiteClimbReceiptSchema} from '@batestinha/rockexplorer/climbing/climb-delivery';
 import {canonicalValue,newHumanRecord,replaceRecordReferences,newSourceRecord,contribute,RecordStateSchema,type RecordState} from '@batestinha/rockexplorer/climbing/record-state';
 import {sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type CurrentSourceFact} from './source-record.js';
-import {estimatedEntry,guideSection} from '@batestinha/rockexplorer/climbing/guide-access';
+import {estimatedEntry,guideSection,type GuideSectionBasis} from '@batestinha/rockexplorer/climbing/guide-access';
 import {emptySourceFields} from './source-record.js';
 import {sourceAccessContributions} from './source-access.js';
 
@@ -81,27 +81,54 @@ function accessPreparation(records:Candidate['records'],sectorId:string){
   return {sectorId,distances,routing,complete:!missing.length,parkingIds:parkings,approachIds:approaches.map(r=>r.id),missing};
 }
 
+/** The connectors a guide approach still needs once its own stretches are compared: parking to its line,
+ * between two of its stretches whose compared ends no longer meet exactly, and from its line's end to the
+ * sector border (for written directions only, parking to the sector). Each is a straight estimated connector
+ * here; the producer routes every one over Valhalla before any delivery (rules 5). */
 export function finishGuideAccess(raw:unknown){
   const {records,sectorId}=z.object({records:z.array(z.object({id:z.string(),fields:RecordFieldsSchema}).passthrough()),
     sectorId:z.string()}).parse(raw);
   const byId=new Map(records.map(r=>[r.id,r])),outline=byId.get(sectorId)?.fields.spatial.footprint;
-  const added:Candidate['records']=[],updated:{id:string;segmentIds:string[]}[]=[];
+  const added:Candidate['records']=[],updated=new Map<string,string[]>();
+  const line=(id:string)=>byId.get(id)?.fields.line?.coordinates;
+  const connector=(a:(typeof records)[number],key:string,coords:[number,number][],basis:GuideSectionBasis)=>{
+    const id=identity('estimated-access:'+a.id+':'+key);
+    const fields={...emptySourceFields('PATH_SEGMENT',a.fields.name),generated:true,sources:a.fields.sources,stage:a.fields.stage,
+      line:{type:'LineString' as const,coordinates:coords},pathSections:[guideSection(coords,id,basis,true)]};
+    added.push({id,fields,aliases:[],evidenceIds:[basis.evidenceId],replaces:[]});
+    return id;
+  };
   for(const a of records){
     const r=a.fields,basis=r.sourceAccess?.guideEvidence;
-    if(r.kind!=='APPROACH'||r.sectorId!==sectorId||!basis||!r.parkingId)continue;
-    const parking=byId.get(r.parkingId)?.fields.spatial.point?.coordinates;
-    if(!parking)continue;
-    const first=r.segmentIds.length?byId.get(r.segmentIds[0]!)?.fields.line?.coordinates[0]:undefined;
-    const coords=first?(approachMetres(parking,first)>.01?[parking,first]:undefined):
-      !r.segmentIds.length&&r.description.trim()&&outline?estimatedEntry(parking,outline):undefined;
-    if(!coords)continue;
-    const id=identity('estimated-access:'+a.id+(first?':parking':':entry'));
-    const fields={...emptySourceFields('PATH_SEGMENT',r.name),generated:true,sources:r.sources,stage:r.stage,line:{type:'LineString' as const,coordinates:coords},
-      pathSections:[guideSection(coords,id,basis,true)]};
-    added.push({id,fields,aliases:[],evidenceIds:[basis.evidenceId],replaces:[]});r.segmentIds=[id,...r.segmentIds];updated.push({id:a.id,segmentIds:r.segmentIds});
+    if(r.kind!=='APPROACH'||r.sectorId!==sectorId||!basis)continue;
+    const ids:string[]=[];
+    for(const [i,id] of r.segmentIds.entries()){
+      const end=i?line(r.segmentIds[i-1]!)?.at(-1):undefined,start=line(id)?.[0];
+      if(end&&start&&canonicalValue(end)!==canonicalValue(start))ids.push(connector(a,'join:'+id,[end,start],basis));
+      ids.push(id);
+    }
+    const parking=r.parkingId?byId.get(r.parkingId)?.fields.spatial.point?.coordinates:undefined;
+    const first=r.segmentIds.length?line(r.segmentIds[0]!)?.[0]:undefined;
+    const coords=!parking?undefined:first?(approachMetres(parking,first)>.01?[parking,first]:undefined):
+      r.description.trim()&&outline?estimatedEntry(parking,outline):undefined;
+    if(coords)ids.unshift(connector(a,first?'parking':'entry',coords,basis));
+    if(canonicalValue(ids)!==canonicalValue(r.segmentIds)){r.segmentIds=ids;updated.set(a.id,ids);}
   }
-  const all=[...records,...added].map(r=>({id:r.id,fields:r.fields,aliases:[],evidenceIds:[],replaces:[]}));
-  return {added,updated,access:accessPreparation(all,sectorId)};
+  const all=()=>[...records,...added].map(r=>({id:r.id,fields:r.fields,aliases:[],evidenceIds:[],replaces:[]}));
+  // A line that stops short of the sector border gets one more connector, from its end to the border.
+  for(const [approachId,end] of Object.entries(accessPreparation(all(),sectorId).routing).sort(([a],[b])=>a.localeCompare(b))){
+    const a=byId.get(approachId),basis=a?.fields.sourceAccess?.guideEvidence,coords=outline?estimatedEntry(end,outline):undefined;
+    if(!a||!basis||!coords)continue;
+    a.fields.segmentIds=[...a.fields.segmentIds,connector(a,'border',coords,basis)];updated.set(approachId,a.fields.segmentIds);
+  }
+  return {added,updated:[...updated].map(([id,segmentIds])=>({id,segmentIds})),access:accessPreparation(all(),sectorId)};
+}
+
+/** Access measurements again, after the producer routed or withheld approach geometry. */
+export function recomputeAccess(raw:unknown){
+  const {records,sectorId}=z.object({records:z.array(z.object({id:z.string(),fields:RecordFieldsSchema}).passthrough()),
+    sectorId:z.string()}).parse(raw);
+  return accessPreparation(records.map(r=>({id:r.id,fields:r.fields,aliases:[],evidenceIds:[],replaces:[]})),sectorId);
 }
 
 /** All source interpretation happens here, before the outbox exists. No receiver
