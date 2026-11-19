@@ -433,6 +433,12 @@ def maintain(db):
     prioritize_pending(db)
 
 
+# Blockers that only name owed, requirement-backed work (LIKE patterns).
+WORK_BLOCKERS = ('pending_work:%', 'unfinished_media:%', 'unfinished_subject:%', 'approach_classification_pending:%',
+                 'approach_routing_pending:%', 'container_map_assessment_pending:%', 'inputs_changed_during_completion',
+                 'required_processing_pending', 'climb_requirements_pending')
+
+
 def prioritize_pending(db):
     """Keep a small, fair completion batch ahead of the retained FIFO backlog.
 
@@ -484,6 +490,21 @@ def prioritize_pending(db):
             AND a.asset_id=ANY(w.assets) AND a.completed_at>to_timestamp(w.created_at/1000.0)''',
         (QUEUE,POLICY)).fetchall()
     fresh_ids=[r['workflow_uuid'] for r in fresh_media]
+    # A climb that last waited only on owed work, all of whose requirements are
+    # now satisfied, may now be complete. Behind the retained FIFO backlog (600
+    # tickets, ~6 h on 2026-11-19) nothing noticed that for hours. Admission
+    # hint only: assembly still checks every proof and error itself.
+    unblocked=db.execute(f'''SELECT q.workflow_uuid '''+scope+f''' AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
+        AND w.state NOT IN ('running','superseded') AND (w.retry_at IS NULL OR w.retry_at<=now())
+        AND EXISTS(SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
+            WHERE d.work_id=w.id AND d.generation={requirements.current_generation_sql()} AND d.blocking)
+        AND NOT EXISTS(SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
+            WHERE d.work_id=w.id AND d.generation={requirements.current_generation_sql()} AND d.blocking
+            AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL))
+        AND jsonb_array_length(w.blocker)>0 AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) e(code)
+            WHERE NOT (e.code LIKE ANY(%s)))
+        LIMIT 64''',(QUEUE,POLICY,list(WORK_BLOCKERS))).fetchall()
+    fresh_ids+=[r['workflow_uuid'] for r in unblocked if r['workflow_uuid'] not in fresh_ids]
     # A technical failure can leave a ready assembly behind or prevent the
     # first assembly altogether. Its due retry uses that partition's existing
     # slot; an empty blocker list on unseen work is not a reason to postpone

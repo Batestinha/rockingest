@@ -268,6 +268,39 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertEqual(next_batch,{tickets[0],tickets[6]},'Unseen discovery resumes after the retry takes its turn')
             self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],0)
 
+    def test_a_climb_whose_owed_work_is_all_satisfied_jumps_the_retained_backlog(self):
+        from rockingest_engine import climb_work as work,climb_requirements as requirements
+        from rockingest_engine.db import enqueue
+        f=self.fixture();fixtures=[f,*[self.fixture(f) for _ in range(6)]]
+        with connect() as db,db.transaction(force_rollback=True):
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            jobs={str(r['subject_id']):r for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            assembly=uid()
+            db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,'{}','pending')",
+                       (assembly,f['version'],uid(),f['subject'],'a'*64))
+            tickets=[]
+            for index,fixture in enumerate(fixtures):
+                job=jobs[fixture['subject']];key=f"complete-climb:{job['id']}:1";tickets.append(key)
+                enqueue(db,'complete_climb',key,[str(job['id']),1],queue='climbs')
+                blocker=['physical_rock_unresolved','pending_work:line'] if index==5 else ['pending_work:line']
+                db.execute("UPDATE climb_work SET queued_generation=1,completed_generation=1,assembly_id=%s,state='blocked',blocker=%s,last_progress_at=now()+%s*interval '1 second' WHERE id=%s",
+                           (assembly,Jsonb(blocker),index,job['id']))
+                db.execute("UPDATE dbos.workflow_status SET created_at=(extract(epoch FROM now())*1000)::bigint-3600000+%s WHERE workflow_uuid=%s",(index,key))
+            for index in (4,5,6):
+                requirement=requirements.require(db,f['version'],'climb:'+str(index),'omission:line',{'n':index})
+                requirements.attach(db,jobs[fixtures[index]['subject']]['id'],1,[requirement])
+                if index!=6:
+                    requirements.finish(db,requirement['id'],'absent',receipt={'verificationId':uid()})
+            db.execute("UPDATE climb_work SET generation=1 WHERE version_id=%s",(f['version'],))
+            work.prioritize_pending(db)
+            chosen={r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=1",(tickets,))}
+            self.assertIn(tickets[4],chosen,'its last owed work is done: it may now complete')
+            self.assertEqual(len(chosen),4)
+            ordered=db.execute("SELECT details FROM audit WHERE action='rocksuite.climb_completion_batch' ORDER BY id DESC LIMIT 1").fetchone()
+            self.assertIsNotNone(ordered)
+
     def test_fresh_accepted_media_wakes_retained_ticket_without_claiming_acceptance(self):
         from rockingest_engine import climb_work as work,climb_requirements as requirements
         from rockingest_engine.db import enqueue
