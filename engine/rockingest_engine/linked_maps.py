@@ -258,6 +258,9 @@ def commit(db, unit, result):
     from psycopg.types.json import Jsonb
     receipt = {'maps': result['maps'], 'spots': result['spots']}
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
+    # Absences that waited for the maps the original links to can now be judged (original_signals).
+    from .original_signals import links_read
+    links_read(db, unit['version_id'])
     return {'maps': len(result['maps']), 'spots': len(result['spots'])}
 
 
