@@ -506,5 +506,6 @@ def apply(db, version, eligible_subjects=None):
 
 
 def due(db, version_id):
+    """The map-link readings a version still needs (its QR chunks, then the reading itself)."""
     from . import source_map_links
     return source_map_links.due(db, version_id)

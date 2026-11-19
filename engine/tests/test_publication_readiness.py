@@ -107,7 +107,7 @@ class SettledMapEvidence(unittest.TestCase):
              patch.object(place_positions,'pending_system_facts',return_value=[{'id':'position'}]) as pending, \
              patch.object(place_positions,'deliver') as deliver, \
              patch.object(place_positions,'withdraw_empty_sectors',side_effect=AssertionError('unfinished source')), \
-             patch.object(map_access,'due',return_value=None), \
+             patch.object(map_access,'due',return_value=[]), \
              patch.object(map_access,'apply',return_value=[]) as access:
             place_positions._schedule_settled_version(None,version,False)
         linked.assert_called_once_with(None,version,eligible_subjects=eligible)
@@ -124,7 +124,7 @@ class SettledMapEvidence(unittest.TestCase):
         with patch('rockingest_engine.publication_readiness.settled_subjects',return_value=frozenset()), \
              patch('rockingest_engine.source_map_figures.due',return_value=[wanted]), \
              patch.object(linked_maps,'due',return_value=None), \
-             patch.object(map_access,'due',return_value=None), \
+             patch.object(map_access,'due',return_value=[]), \
              patch.object(place_positions,'dispatch_ready_calibrations'), \
              patch.object(place_positions,'add_unit',return_value='map-work') as add, \
              patch.object(place_positions,'dispatch_calibration') as dispatch, \

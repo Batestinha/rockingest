@@ -213,5 +213,30 @@ class RecoveryCanCiteTheMap(unittest.TestCase):
             self.assertIn('unsupported_location_metadata', {i['code'] for i in k.validate(graph, packet)})
 
 
+class ReadingVersions(unittest.TestCase):
+    """A newer map-links reading replaces an earlier one only once it has settled."""
+    def db(self, readings):
+        signals._cache.clear()
+        db = FakeDb()
+        db.rows = {key: ({'id': unit} if unit else None) for key, (unit, _) in readings.items()}
+        db.receipts = {unit: {'id': unit, 'receipt': receipt([{'pageId': page(1, CRAG)['id'], 'url': CRAG, 'links': LINKS}], complete)}
+                       for unit, complete in readings.values() if unit}
+        return db
+
+    def test_an_earlier_reading_stands_while_the_newer_one_is_pending(self):
+        old, new = signals.LINKS_VERSIONS[-1], signals.LINKS_VERSIONS[0]
+        self.assertNotEqual(old, new)
+        found = signals.index(self.db({old: ('u-old', True), new: (None, None)}), VERSION)
+        self.assertEqual(found['unit'], 'u-old')
+        self.assertTrue(found['complete'])
+
+    def test_the_newest_settled_reading_wins_unless_it_is_incomplete(self):
+        old, new = signals.LINKS_VERSIONS[-1], signals.LINKS_VERSIONS[0]
+        self.assertEqual(signals.index(self.db({old: ('u-old', True), new: ('u-new', True)}), VERSION)['unit'], 'u-new')
+        self.assertEqual(signals.index(self.db({old: ('u-old', True), new: ('u-new', False)}), VERSION)['unit'], 'u-old')
+        self.assertEqual(signals.index(self.db({old: ('u-old', False), new: ('u-new', False)}), VERSION)['unit'], 'u-new')
+        self.assertIsNone(signals.index(self.db({old: (None, None), new: (None, None)}), VERSION))
+
+
 if __name__ == '__main__':
     unittest.main()

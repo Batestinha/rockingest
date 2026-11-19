@@ -12,3 +12,5 @@ weasyprint==70.0
 playwright==1.64.0
 pyproj==3.7.2
 rfc8785==0.1.4
+numpy==2.5.5
+opencv-python-headless==5.0.0.93
