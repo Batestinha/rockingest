@@ -3,6 +3,9 @@
 The source-wide request is discovery only. A climb owns its assembly transaction,
 and shared source/media requirements wake only their current consumers.
 """
+import contextvars
+from contextlib import contextmanager
+
 from dbos import DBOS
 from psycopg.types.json import Jsonb
 
@@ -37,8 +40,36 @@ def preparation_sql(alias='u'):
             AND (cr.state NOT IN ('verified','absent') OR cr.receipt IS NULL)),false))'''
 
 
+_SCHEDULING_SCOPE = contextvars.ContextVar('climb_scheduling_scope', default=None)
+
+
+@contextmanager
+def scheduling_scope():
+    """One dispatch pass: its lanes share the same scheduling hints."""
+    token = _SCHEDULING_SCOPE.set({})
+    try:
+        yield
+    finally:
+        _SCHEDULING_SCOPE.reset(token)
+
+
 def scheduling_rows(db, versions):
-    """Queue preferences come from current requirements, not past failures."""
+    """Queue preferences come from current requirements, not past failures.
+
+    Within one dispatch pass (scheduling_scope) each of a source's lanes reuses
+    these hints instead of re-reading every current requirement. They order
+    admission only and grant nothing."""
+    memo = _SCHEDULING_SCOPE.get()
+    key = tuple(sorted(str(v) for v in versions))
+    if memo is not None and key in memo:
+        return [dict(row) for row in memo[key]]
+    rows = _scheduling_rows(db, versions)
+    if memo is not None:
+        memo[key] = rows
+    return [dict(row) for row in rows]
+
+
+def _scheduling_rows(db, versions):
     jobs=db.execute('''SELECT w.id,w.version_id,w.climb_id,w.subject_id,w.state,w.blocker,w.neighbourhood
         FROM climb_work w JOIN sources s ON s.id=w.source_id WHERE w.version_id=ANY(%s::uuid[])
         AND s.climb_workflow=%s AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))

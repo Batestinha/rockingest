@@ -63,8 +63,10 @@ def preparation(db, first, kinds):
           'climb',jsonb_build_object('id',u.input#>'{climb,id}','kind',u.input#>'{climb,kind}')) input
       FROM picked p JOIN units u ON u.id=p.id ORDER BY p.stage_rank,p.chain_ordinal,p.ordinal''',
         (first['version_id'], [kind for kind in kinds if kind.startswith('climb_')])).fetchall()
-    from .climb_work import eligible_units
-    rows=eligible_units(db,rows)
+    # The fenced candidate set above already applied the requirement boundary
+    # (preparation_sql): admitted work ids, unfinished photo assets and sector
+    # inventory coverage, exactly what eligible_units() would re-check here from
+    # every current requirement (~60k rows on Cabo, 1-2.5 s per pass).
     if not rows:return None
     # One photo requirement can contain many already-enumerated native calls.
     # Its regions cannot finish that photo independently. Count only unfinished

@@ -229,6 +229,12 @@ def preparation_token(db, version_id):
 def dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
     """Dispatch existing prepared units; no capture, interpretation or refresh."""
     if climbs_only and db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:return
+    from .climb_work import scheduling_scope
+    with scheduling_scope():
+        return _dispatch_units(db,version_id,v2=v2,ordering=ordering,climbs_only=climbs_only)
+
+
+def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
     capture_kinds = ['capture', 'file', 'download', 'page', 'asset', 'render_web', 'discover_web']
     # Approach routing calls RockDB's approach-evidence endpoint. Only the resident
     # engine holds that origin and token; the heavy capture worker has neither, so
