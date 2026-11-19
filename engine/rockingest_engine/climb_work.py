@@ -809,10 +809,18 @@ def complete(work_id, generation):
         changed_input = job['input_sha256']!=candidate['dependencySha256']
         neighbourhood={k:candidate['records'][0]['fields']['climb'].get(k)
             for k in ('rockId','sectorId','areaId','regionId')} if candidate['records'] else {}
+        # An assembler failure can follow owner state Rockingest does not observe: a context record archived out of
+        # order failed 74 climbs on 2026-11-19 that then waited for an input change that never came. Retry it with
+        # backoff (5 min doubling, at most 6 h) through the ordinary scheduler instead.
+        retry = state == 'failed'
         db.execute('''UPDATE climb_work SET climb_id=%s,state=%s,assembly_id=%s,blocker=%s,input_sha256=%s,
-            completed_generation=greatest(completed_generation,%s),updated_at=now(),attempts=0,retry_at=NULL,neighbourhood=%s,
+            completed_generation=greatest(completed_generation,%s),updated_at=now(),
+            attempts=CASE WHEN %s THEN attempts+1 ELSE 0 END,
+            retry_at=CASE WHEN %s THEN now()+least(21600,300*power(2,least(attempts,6)))*interval '1 second' END,
+            generation=CASE WHEN %s THEN greatest(generation,%s+1) ELSE generation END,neighbourhood=%s,
             last_progress_at=CASE WHEN %s THEN now() ELSE last_progress_at END WHERE id=%s''',
-            (candidate['id'],state,identifier,Jsonb(candidate['errors']),candidate['dependencySha256'],generation,Jsonb(neighbourhood),changed_input,work_id))
+            (candidate['id'],state,identifier,Jsonb(candidate['errors']),candidate['dependencySha256'],generation,
+             retry,retry,retry,generation,Jsonb(neighbourhood),changed_input,work_id))
         assembly.reconcile_inventory(db, version, owner)
         from .climb_owner_watch import observe
         observe(db,version,owner)

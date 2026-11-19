@@ -757,6 +757,28 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertEqual(new['input']['reusePreparationId'],verification)
             self.assertNotIn(asset,topos.prepared(db,f['version'],[changed]),'A new line still needs its own independent verification')
 
+    def test_an_assembler_failure_is_retried_with_backoff_not_left_for_an_input_change(self):
+        from rockingest_engine import climb_work as work, climb_assembly as assembly
+        f=self.fixture();_,_,owner,_=self.candidate(f)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+            db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
+        real=assembly.compiler
+        def failing(operation,value,raw=None):
+            result=real(operation,value,raw)
+            # As when the owner archived a context record the assembly still names (2026-11-19).
+            return {**result,'errors':[*result['errors'],'assembly_failed:Missing climbing relationship: synthetic']} if operation=='assembleClimb' else result
+        with patch.object(assembly,'snapshot',return_value=owner),patch.object(assembly,'compiler',side_effect=failing):
+            work.complete(str(job['id']),job['generation'])
+        with connect() as db:
+            row=db.execute("SELECT *,extract(epoch FROM retry_at-now()) wait FROM climb_work WHERE id=%s",(job['id'],)).fetchone()
+            self.assertEqual(row['state'],'failed')
+            self.assertEqual(row['attempts'],1)
+            self.assertGreater(row['generation'],row['completed_generation'],'the scheduler retries it without a new input')
+            self.assertTrue(200<row['wait']<=300,row['wait'])
+
     def test_one_complete_climb_queues_while_neighbour_is_unfinished_and_survives_restart(self):
         from rockingest_engine import climb_work as work, climb_assembly as assembly
         f=self.fixture(); neighbour=self.fixture(f,located=False)

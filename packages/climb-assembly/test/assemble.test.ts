@@ -215,6 +215,27 @@ describe('producer-owned climb assembly',()=>{
     expect(c.records[0]!.fields.climb!.regionId).toBe(region.id);
     expect(()=>validate(envelope(c,f.input,f.version,f.sha))).not.toThrow();
   });
+  it('holds a pitch whose route the owner does not hold as waiting for that route, never as a failure',()=>{
+    const f=fixture();
+    const routeId=f.ids.climb,pitchId=f.ids.neighbour;
+    f.input.rows=f.input.rows.filter(row=>row.fact.field==='name'||row.fact.field==='subject_relation');
+    for(const {fact} of f.input.rows){
+      if(fact.sourceSubjectId===routeId)fact.subjectKind='route';
+      if(fact.sourceSubjectId===pitchId){
+        fact.subjectKind='pitch';
+        if(fact.field==='subject_relation')fact.value={schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:routeId};
+      }
+    }
+    const route=assembleClimb({...f.input,climbSubjectId:routeId});
+    // Never delivered: the owner's snapshot has no route.
+    const waiting=assembleClimb({...f.input,climbSubjectId:pitchId});
+    expect(waiting.errors).toEqual(['owning_route_not_imported']);
+    expect(waiting.dependencies).toContain(routeId);
+    // Withdrawn since: the owner holds it archived and leaves it out of the snapshot's active context.
+    f.input.snapshot.records=route.records.map(r=>({...newSourceRecord(r.id,{key:'synthetic:'+r.id,revision:1,withdrawn:false,
+      fields:{...r.fields,stage:r.id===route.id?'ARCHIVED':r.fields.stage},claimIds:r.evidenceIds}),independent:false}));
+    expect(assembleClimb({...f.input,climbSubjectId:pitchId}).errors).toEqual(['owning_route_not_imported']);
+  });
   it('binds a separately described pitch to its accepted route without importing the route again',()=>{
     const f=fixture();
     const routeId=f.ids.climb,pitchId=f.ids.neighbour;
