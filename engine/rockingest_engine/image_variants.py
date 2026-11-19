@@ -292,11 +292,16 @@ def refresh(db, version_id, *, maximum=2):
         return 0
     decided = {r['fingerprint'] for r in db.execute("""SELECT details->>'fingerprint' fingerprint
         FROM audit WHERE resource_id=%s AND action='website.image_variant_decided'""", (version_id,)).fetchall()}
-    pending_work = db.execute("""SELECT input FROM units WHERE version_id=%s AND receipt IS NULL
-        AND (input ? %s OR input ? 'imageVariantReconciliation')""", (version_id, COMPARISON)).fetchall()
-    pending = {r['input']['imageVariantFingerprint'] for r in pending_work if COMPARISON in r['input']}
+    # Only interpretation work carries a variant comparison; climb work never does. Testing the keys
+    # on every open unit detoasted ~20k climb inputs of Cabo inside its version-locked pass (2.2 s,
+    # the lock's main holder after train 3a, 2026-11-19); only the three keys used are read.
+    pending_work = db.execute("""SELECT input ? %s AS comparison, input->>'imageVariantFingerprint' AS fingerprint,
+        input->'imageVariantRoots' AS roots, input->>'rootId' AS root_id FROM units
+        WHERE version_id=%s AND receipt IS NULL AND kind NOT LIKE 'climb\\_%%'
+        AND (input ? %s OR input ? 'imageVariantReconciliation')""", (COMPARISON, version_id, COMPARISON)).fetchall()
+    pending = {r['fingerprint'] for r in pending_work if r['comparison']}
     occupied = {root for r in pending_work
-                for root in r['input'].get('imageVariantRoots', [r['input']['rootId']])}
+                for root in (r['roots'] if r['roots'] is not None else [r['root_id']])}
     budget = max(0, maximum - len(pending_work))
     candidates = sorted(pairs(db, version_id), key=lambda pair: (
         pair['primary']['state'] == 'complete' and
