@@ -85,8 +85,10 @@ def version_is_attachment(db, version_id):
 
 def adopt(db, version_id):
     """Ingest the source's own undecided linked documents as attachments; at most once per file."""
+    # An attachment serves its parent's climbs: a source without climbs (a gym's page) has none to serve.
     source = db.execute('''SELECT s.* FROM versions v JOIN sources s ON s.id=v.source_id
-        WHERE v.id=%s AND v.current AND s.retired_at IS NULL AND s.scope<>%s''', (version_id, SCOPE)).fetchone()
+        WHERE v.id=%s AND v.current AND s.retired_at IS NULL AND s.scope<>%s
+        AND EXISTS(SELECT 1 FROM climb_work w WHERE w.source_id=s.id)''', (version_id, SCOPE)).fetchone()
     if not source or not source['url']:
         return 0
     pending = db.execute('''SELECT * FROM discovered_pdfs WHERE source_id=%s AND coalesce(decision,'pending')='pending'
