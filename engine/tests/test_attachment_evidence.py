@@ -24,8 +24,9 @@ class TheParentReadsItsAttachments(unittest.TestCase):
         db.execute("""INSERT INTO sources(id,identity,kind,display_name,url,climb_workflow)
             VALUES(%s,%s,'web','Synthetic guide',%s,%s)""", (parent, parent, SITE, climb_work.POLICY))
         db.execute('INSERT INTO versions(id,source_id,number,current,capture_closed) VALUES(%s,%s,1,true,true)', (version, parent))
-        db.execute("INSERT INTO pages(id,version_id,number,url,text,sha256) VALUES(%s,%s,1,%s,'A sector. Topos (PDF).',%s)",
-                   (own_page, version, SECTOR, 'c' * 64))
+        captured = add_unit(db, version, 'capture', SECTOR, {'url': SECTOR})
+        db.execute('''INSERT INTO pages(id,version_id,unit_id,number,url,title,text,blob,sha256)
+            VALUES(%s,%s,%s,1,%s,'A sector','A sector. Topos (PDF).',%s,%s)''', (own_page, version, captured, SECTOR, 'f' * 64, 'c' * 64))
         db.execute("INSERT INTO interpretation_runs(version_id,recipe,state,completed_at) VALUES(%s,%s,'complete',now())", (version, RECIPE))
         own_unit = uid()
         db.execute("""INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state)
@@ -48,8 +49,8 @@ class TheParentReadsItsAttachments(unittest.TestCase):
         unit = add_unit(db, version, 'page', '1', {'number': 1})
         db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s", (unit,))
         page = uid()
-        db.execute('INSERT INTO pages(id,version_id,unit_id,number,text,sha256,title) VALUES(%s,%s,%s,1,%s,%s,%s)',
-                   (page, version, unit, text, ('e%d' % number) * 32, 'Topos'))
+        db.execute('''INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256)
+            VALUES(%s,%s,%s,1,'Topos',%s,%s,%s)''', (page, version, unit, text, 'f' * 64, ('e%d' % number) * 32))
         return version, page
 
     def test_extension_retirement_wake_and_the_photo_guard(self):
