@@ -15,6 +15,8 @@ RANKING = 'climb-completion-cost-v6'
 # it must not always lose to a much larger, enumerated source branch.
 DISCOVERY_ERRORS = {'physical_rock_unresolved', 'climb_location_not_established'}
 MAX_CLIMBS = 10000
+# Candidates per unit kind in one ranking window of 256.
+KIND_WINDOW = 64
 ACTION = 'rocksuite.climb_work_scheduled'
 
 
@@ -32,26 +34,34 @@ def preparation(db, first, kinds):
     # A photo's bounded cleanup/review/localization chain keeps its original
     # queue position. Otherwise every new follow-up falls outside this window
     # again (Cabo, 2026-11-16: a finished cleanup's review behind 1,033 jobs).
-    rows = db.execute('''SELECT u.id,u.version_id,u.kind,u.ordinal,u.attempt,
+    # Each kind gets its own share of the window (2026-11-19): ordered by ordinal
+    # alone, 248 photo-cleanup parts filled it and 6,860 omission questions never
+    # entered it, so none was asked for a day while one provider slot was free.
+    rows = db.execute('''SELECT id,version_id,kind,ordinal,attempt,input FROM (
+        SELECT u.id,u.version_id,u.kind,u.ordinal,u.attempt,
         jsonb_build_object('subjectIds',coalesce(u.input->'subjectIds','[]'::jsonb),
           'assetId',u.input->'assetId',
           'approachId',coalesce(u.input->'approachId',u.input#>'{approach,id}'),
           'topoVerification',jsonb_build_object('stage',u.input#>'{topoVerification,stage}',
             'planId',u.input#>'{topoVerification,planId}'),
-          'climb',jsonb_build_object('id',u.input#>'{climb,id}','kind',u.input#>'{climb,kind}')) input
+          'climb',jsonb_build_object('id',u.input#>'{climb,id}','kind',u.input#>'{climb,kind}')) input,
+          CASE WHEN u.kind IN ('climb_outline_read','climb_outline_verify') THEN 0
+            WHEN u.kind IN ('climb_inventory_read','climb_inventory_verify') THEN 1
+            WHEN u.kind='climb_topo_verify' AND u.input#>>'{topoVerification,stage}' IN ('review','ink_join') THEN 2
+            ELSE 3 END stage_rank,
+          coalesce(photo_root.ordinal,u.ordinal) chain_ordinal,
+          row_number() OVER (PARTITION BY u.kind,
+            u.kind='climb_topo_verify' AND u.input#>>'{topoVerification,stage}' IN ('review','ink_join')
+            ORDER BY coalesce(photo_root.ordinal,u.ordinal),u.ordinal) kind_rank
         FROM units u LEFT JOIN units photo_root ON u.kind IN ('climb_topo_cleanup','climb_topo_verify')
           AND photo_root.version_id=u.version_id AND photo_root.kind='climb_topo_cleanup'
           AND photo_root.input_key=u.input->>'cleanupRootKey'
           AND photo_root.input->>'assetId'=u.input->>'assetId' AND photo_root.receipt IS NOT NULL
         WHERE u.version_id=%s AND u.kind=ANY(%s) AND u.receipt IS NULL
         AND u.workflow_id IS NULL AND (u.retry_at IS NULL OR u.retry_at<=now())
-        AND '''+preparation_sql()+''' ORDER BY
-          CASE WHEN u.kind IN ('climb_outline_read','climb_outline_verify') THEN 0
-            WHEN u.kind IN ('climb_inventory_read','climb_inventory_verify') THEN 1
-            WHEN u.kind='climb_topo_verify' AND u.input#>>'{topoVerification,stage}' IN ('review','ink_join') THEN 2
-            ELSE 3 END,
-          coalesce(photo_root.ordinal,u.ordinal),u.ordinal LIMIT 256''',
-        (first['version_id'], [kind for kind in kinds if kind.startswith('climb_')])).fetchall()
+        AND '''+preparation_sql()+''') ranked WHERE kind_rank<=%s
+        ORDER BY stage_rank,chain_ordinal,ordinal LIMIT 256''',
+        (first['version_id'], [kind for kind in kinds if kind.startswith('climb_')], KIND_WINDOW)).fetchall()
     from .climb_work import eligible_units
     rows=eligible_units(db,rows)
     if not rows:return None

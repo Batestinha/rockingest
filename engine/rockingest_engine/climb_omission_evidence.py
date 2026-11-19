@@ -7,6 +7,7 @@ import re
 
 from .current_publications import active_sql
 from .climb_readiness import REQUIRED_FIELDS
+from .db import stable_id
 from .fact_revisions import wire_digest
 
 POLICY = 'climb-omission-question-v2'
@@ -180,3 +181,124 @@ def manifest(pages):
         'textLength':len(p['text'] or ''),
         **({'imageOmitted':True} if p.get('imageOmitted') else
            {'capture':'web-text'} if p.get('url') and not p['image_blob'] else {})} for p in pages]
+
+
+# One photograph/line question per stable group of a sector's inventory climbs
+# (2026-11-19). A per-climb question re-read ~112 originals (90 of them pictures)
+# in ~25 slices for every climb: Cabo da Roca owed ~7,600 such slices for 194
+# climbs. The group question reads each sector picture once for up to GROUP_SIZE
+# climbs, with one answer per climb. A climb still owns its verdict: it is
+# answered here only when the group scope covers all of its own picture pages, an
+# answer counts for it only when the independent check agrees for that climb and
+# cites only its own pages, and anything else falls back to its own question.
+SHARED_PHOTO_POLICY = 'climb-omission-shared-photo-v1'
+SHARED_PHOTO_ELEMENTS = ('photograph', 'line')
+GROUP_SIZE = 20
+SHARED_PHOTO_SCOPE = ('Shared CLIMB GROUP question. Assess EACH listed climb separately and return exactly one answer '
+    'per listed climb and element. photograph: an actual photograph of that climb\'s own rock in these originals. '
+    'line: that climb\'s own line drawn on such a photograph. ABSENT only when this slice\'s originals establish that '
+    'none shows it. PRESENT must cite the page and say where that climb\'s rock is on it and, for a line, the printed '
+    'label or name that identifies that line as this climb\'s. A photo or line of a different climb or rock (for '
+    'example label 17 when the climb is 7) is not this climb\'s. UNRESOLVED when this slice cannot establish it. '
+    'Cite only pages that show or concern that climb\'s own rock. Text-only originals cannot hold a photograph and '
+    'are omitted from this question. Maps, sketches and diagrams are not photographs. Assess this complete slice; '
+    'other slices in scopeManifest are assessed separately.')
+
+
+def picture_pages(pages):
+    """The originals of a question that can hold a photograph."""
+    return {str(p['id']) for p in pages if p.get('image_blob')}
+
+
+def outline_ancestors(structure, node):
+    """The outline places above a sector, and the earlier readings mapped onto them."""
+    places = set()
+    current = structure['nodes'][node].get('parentSubjectId')
+    while current and current in structure['nodes'] and current not in places:
+        places.add(current)
+        current = structure['nodes'][current].get('parentSubjectId')
+    return places | {s for s, n in structure['legacy'].items() if n in places}
+
+
+def climb_group(inventory, subject):
+    """The stable group of an adopted sector inventory holding one climb reading.
+
+    Groups partition ALL the inventory's climbs in id order, so completions never
+    shift them; they change only when the inventory itself is re-adopted."""
+    structure = (inventory or {}).get('structure') or {}
+    entry = structure.get('readings', {}).get(str(subject))
+    climbs = structure.get('climbs') or {}
+    if not entry or entry.get('disposition') != 'SAME_CLIMB' or entry.get('climbId') not in climbs:
+        return None
+    ids = sorted(climbs)
+    index = ids.index(entry['climbId']) // GROUP_SIZE
+    members = ids[index * GROUP_SIZE:(index + 1) * GROUP_SIZE]
+    subjects = {cid: sorted(s for s, e in structure['readings'].items()
+                            if e.get('disposition') == 'SAME_CLIMB' and e.get('climbId') == cid) for cid in members}
+    return {'index': index, 'climbId': entry['climbId'], 'members': members, 'subjects': subjects,
+            'climbs': climbs, 'inventorySha256': structure.get('inventorySha256') or inventory.get('inventory_sha256')}
+
+
+def photo_scope(db, version, structure, node):
+    """Every picture cited by the sector's readings, or by its ancestors' geography.
+
+    A photo of a climb's rock is often an area or region overview, so ancestors'
+    pictures stay in; only text-only originals, which cannot hold a photograph,
+    are left out. Chosen by content, never by the citing record's level."""
+    members = sector_members(db, version, structure, node)
+    ancestors = outline_ancestors(structure, node)
+    rows = db.execute('''SELECT DISTINCT f.id,f.page_id,f.field,b.source_subject_id::text subject FROM facts f
+        JOIN source_entity_bindings b ON b.entity_key=f.subject_key WHERE f.version_id=%s
+        AND NOT f.superseded AND NOT f.removed AND '''+active_sql()+''' AND b.source_subject_id=ANY(%s::uuid[]) LIMIT 100001''',
+        (version['id'], sorted(members | ancestors))).fetchall()
+    if len(rows) > 100000:
+        raise ValueError('climb_shared_photo_bound')
+    chosen = {str(r['id']): str(r['page_id']) for r in rows if r['subject'] in members or contextual(r['field'])}
+    pages = set(chosen.values())
+    for extra in db.execute('SELECT page_id FROM fact_evidence WHERE fact_id=ANY(%s::uuid[])', (list(chosen),)).fetchall():
+        pages.add(str(extra['page_id']))
+    if len(pages) > 2048:
+        raise ValueError('climb_shared_photo_bound')
+    return [p for p in db.execute('''SELECT id,number,sha256,image_blob,text,title,url FROM pages
+        WHERE id=ANY(%s::uuid[]) AND image_blob IS NOT NULL ORDER BY number,id''', (sorted(pages),)).fetchall()]
+
+
+def shared_photo(db, version, structure, candidate, own_pages):
+    """The group question answering photograph and line for this climb, or None.
+
+    None keeps the climb's own per-climb questions: no adopted inventory lists it,
+    or the group scope does not cover every picture of its own question."""
+    if not structure:
+        return None
+    from . import climb_inventory
+    if not climb_inventory.enabled(db, version['id']):
+        return None
+    sector = next((r for r in candidate['records'] if r['fields']['kind'] == 'SECTOR'), None)
+    node = next((s['subjectId'] for s in (sector or {'fields': {'sources': []}})['fields']['sources']
+                 if s['subjectId'] in structure['nodes']), None)
+    if not node or structure['nodes'][node]['kind'] != 'SECTOR':
+        return None
+    inventory = climb_inventory.adopted(db, version['id'], node)
+    group = climb_group(inventory, candidate.get('subjectId'))
+    if not group:
+        return None
+    pages = photo_scope(db, version, structure, node)
+    scope = {str(p['id']) for p in pages}
+    own = set(own_pages)
+    if not own or not own <= scope:
+        return None
+    rocks = {**{s: n for s, n in structure['nodes'].items() if n['kind'] in ('CLIFF', 'BOULDER')},
+             **(((inventory['structure'].get('rocks') or {}).get('rocks')) or {})}
+    def identity(cid):
+        climb = group['climbs'][cid]
+        rock = rocks.get(climb.get('rockId') or '') or {}
+        return {'id': cid, 'kind': climb.get('kind'), 'name': climb.get('name'), 'printedLabel': climb.get('label'),
+                'grade': climb.get('grade'), 'rock': ({'kind': rock.get('kind'), 'name': rock.get('name')}
+                                                      if rock else None)}
+    identifier = stable_id(SHARED_PHOTO_POLICY, version['id'], node, group['inventorySha256'], group['index'])
+    return {'elements': list(SHARED_PHOTO_ELEMENTS), 'pages': pages, 'own': sorted(own),
+            'subjectIds': sorted({s for cid in group['members'] for s in group['subjects'][cid]}),
+            'shared': {'scope': 'climb-group', 'id': identifier, 'sectorSubjectId': node,
+                       'name': sector['fields'].get('name', ''), 'climbId': group['climbId'],
+                       'climbs': [identity(cid) for cid in group['members']],
+                       'subjects': group['subjects']}}

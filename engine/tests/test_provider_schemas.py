@@ -32,6 +32,12 @@ class ProviderSchemaTests(unittest.TestCase):
         self.assertTrue(any(n.get('uniqueItems') for n in nodes(local)))
         self.assertEqual(next(n for n in nodes(local) if n.get('type') == 'array' and 'uniqueItems' in n)['items']['enum'], ['p1', 'p2'])
 
+    def test_shared_photo_questions_keep_uniqueness_at_the_local_boundary(self):
+        self.assertStrict(climb_assessment.shared_schema(['c1', 'c1', 'c2'], ['photograph', 'line', 'line'], ['p1', 'p1']))
+        local = climb_assessment.shared_schema(['c1', 'c2'], ['photograph', 'line'], ['p1'], local=True)
+        self.assertTrue(any(n.get('uniqueItems') for n in nodes(local)))
+        self.assertEqual(local['properties']['assessments']['minItems'], 4)
+
     def test_approach_classification_keeps_uniqueness_at_the_local_boundary(self):
         for continuation in (False, True):
             self.assertStrict(climb_preparation.schema(['e1', 'e1', 'e2'], continuation))

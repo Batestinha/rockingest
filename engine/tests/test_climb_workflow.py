@@ -811,7 +811,8 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                 db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
             with patch.object(assembly,'snapshot',return_value=owner):
                 work.complete(str(job['id']),generation)
-        self.assertEqual(completed_elements,{'guidebook_map','photograph','line'})
+        # The line follows from the verified photograph absence; it is never asked on its own.
+        self.assertEqual(completed_elements,{'guidebook_map','photograph'})
         with patch.object(assembly,'snapshot',return_value=owner):
             # Recovered durable invocation cannot create another delivery.
             work.complete(str(job['id']),generation)

@@ -1,11 +1,14 @@
 """The verified sector climb inventory settles matching readings; isolated PostgreSQL only."""
+import io
 import unittest
 from unittest.mock import patch
 
+from PIL import Image
 from psycopg.types.json import Jsonb
 
 from rockingest_engine import climb_assembly as assembly, climb_assessment as assessment, climb_work as work
 from rockingest_engine import climb_inventory as inventory, fact_revisions, guide_outline as outline
+from rockingest_engine import blobs, climb_omission_evidence as original
 from rockingest_engine.db import connect, digest, uid
 import test_guide_outline as outline_tests
 
@@ -413,11 +416,145 @@ class ClimbInventoryRockTests(ClimbInventoryTests):
         self.assertNotIn('physical_rock_unresolved', state['blocker'] or [])
 
 
+def _answer(climb, page, **statuses):
+    return [{'climbId': climb, 'element': element, 'status': status, 'reason': 'Synthetic ' + status.lower(),
+             'where': 'the left boulder, label 1' if status == 'PRESENT' else '', 'pageIds': [page]}
+            for element, status in statuses.items()]
+
+
+class SharedPhotoRulesTests(unittest.TestCase):
+    def test_groups_partition_every_inventory_climb_and_ignore_completion(self):
+        climbs = {f'c{i:02d}': _climb(f'c{i:02d}', None) for i in range(45)}
+        readings = {f's{i}': _reading(f's{i}', 'SAME_CLIMB', f'c{i:02d}', 'MATCH') for i in range(45)}
+        readings['dup'] = _reading('dup', 'DUPLICATE', 'c03')
+        row = {'structure': {'climbs': climbs, 'readings': readings, 'inventorySha256': 'x'}}
+        first, last = original.climb_group(row, 's3'), original.climb_group(row, 's44')
+        self.assertEqual((first['index'], len(first['members'])), (0, original.GROUP_SIZE))
+        self.assertEqual((last['index'], last['members']), (2, ['c40', 'c41', 'c42', 'c43', 'c44']))
+        self.assertEqual(first['subjects']['c03'], ['s3'], 'a duplicate reading is not the climb\'s own subject')
+        self.assertIsNone(original.climb_group(row, 'dup'))
+        self.assertIsNone(original.climb_group(row, 'unknown'))
+
+    def test_only_two_agreeing_absences_settle_a_climb(self):
+        own = {'p1', 'p2'}
+        entries = lambda **s: assessment.shared_entries({'assessments': _answer('c1', 'p1', **s)})
+        absent = entries(photograph='ABSENT')
+        self.assertEqual(assessment.slice_outcome(absent, absent, 'c1', 'photograph', own), 'absent')
+        self.assertEqual(assessment.slice_outcome(None, None, 'c1', 'photograph', own), 'waiting')
+        self.assertEqual(assessment.slice_outcome(absent, None, 'c1', 'photograph', own), 'waiting')
+        self.assertEqual(assessment.slice_outcome(absent, entries(photograph='UNRESOLVED'), 'c1', 'photograph', own), 'fallback')
+        self.assertEqual(assessment.slice_outcome(absent, entries(photograph='PRESENT'), 'c1', 'photograph', own), 'present')
+        self.assertEqual(assessment.slice_outcome(entries(photograph='PRESENT'), None, 'c1', 'photograph', own), 'present')
+        self.assertEqual(assessment.slice_outcome(entries(photograph='UNRESOLVED'), None, 'c1', 'photograph', own), 'fallback')
+        self.assertEqual(assessment.slice_outcome(absent, absent, 'c2', 'photograph', own), 'fallback', 'no answer for the climb')
+        foreign = assessment.shared_entries({'assessments': _answer('c1', 'p9', photograph='PRESENT')})
+        self.assertEqual(assessment.slice_outcome(foreign, None, 'c1', 'photograph', own), 'fallback',
+                         'a neighbour\'s picture is never credited to this climb')
+        vague = assessment.shared_entries({'assessments': [{**_answer('c1', 'p1', photograph='PRESENT')[0], 'where': ' '}]})
+        self.assertEqual(assessment.slice_outcome(vague, None, 'c1', 'photograph', own), 'fallback')
+
+    def test_every_listed_climb_and_element_is_answered_once(self):
+        data = {'climbs': [{'id': 'c1'}, {'id': 'c2'}], 'elements': ['photograph', 'line']}
+        full = [*_answer('c1', 'p', photograph='ABSENT', line='ABSENT'), *_answer('c2', 'p', photograph='ABSENT', line='ABSENT')]
+        self.assertTrue(assessment.shared_complete(data, full))
+        self.assertFalse(assessment.shared_complete(data, full[:3]))
+        self.assertFalse(assessment.shared_complete(data, [*full[:3], full[0]]))
+        self.assertIsNone(assessment.shared_entries({'assessments': [*full, full[0]]}), 'a duplicate answer is malformed')
+
+
+class SharedPhotoOmissionTests(ClimbInventoryTests):
+    def adopted_climb(self):
+        f = self.fixture()
+        _, _, owner, _ = self.candidate(f)
+        sector = self.legacy(f, 'sector', 'Praia do Exemplo')
+        self.relation({**f, 'subject': f['rock'], 'subject_kind': 'boulder'}, sector)
+        self.pending_fact(f, 'source_name', 'A reading still under native review')
+        picture = io.BytesIO()
+        Image.new('RGB', (40, 40), (90, 90, 90)).save(picture, 'PNG')
+        with connect() as db:
+            db.execute('UPDATE pages SET image_blob=%s WHERE id=%s', (blobs.put(picture.getvalue()), f['page']))
+            db.execute('UPDATE sources SET climb_workflow=%s,structure_policy=%s,auto_publish=false WHERE id=%s',
+                       (work.POLICY, outline.POLICY, f['source']))
+            work.discover(db, f['version'])
+            job = db.execute('SELECT id FROM climb_work WHERE subject_id=%s', (f['subject'],)).fetchone()['id']
+        self.complete(job, owner)
+        with connect() as db:
+            self.receive_pending_partial(db, f['version'], owner)
+        self.adopt_single_sector(f, [
+            {'subjectId': sector['subject'], 'disposition': 'SAME_PLACE', 'nodeId': 'sector', 'reason': 'sector'},
+            {'subjectId': f['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'boulder'}])
+        with connect() as db:
+            self.receive_pending_partial(db, f['version'], owner)
+            inventory.change(db, f['source'], 'synthetic-opt-in', apply=True)
+        self.complete(job, owner)
+        with connect() as db:
+            self.receive_pending_partial(db, f['version'], owner)
+            read = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.READ)).fetchone()
+            inventory.commit(db, read, {'climbs': [_climb('c1', f['rock'])], 'summary': 'One problem',
+                                        'readings': [_reading(f['subject'], 'SAME_CLIMB', 'c1', 'MATCH')], 'provider': {}})
+            verify = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.VERIFY)).fetchone()
+            inventory.commit(db, verify, {'verified': True, 'findings': [], 'summary': 'Checked', 'provider': {}})
+        self.complete(job, owner)
+        with connect() as db:
+            self.receive_pending_partial(db, f['version'], owner)
+        return f, owner, job
+
+    def questions(self, f, policy):
+        with connect() as db:
+            return db.execute("""SELECT * FROM units WHERE version_id=%s AND kind='climb_assess'
+                AND input->>'questionPolicy'=%s AND receipt IS NULL ORDER BY ordinal""", (f['version'], policy)).fetchall()
+
+    def test_one_group_question_settles_photograph_and_line_for_its_climbs(self):
+        f, owner, job = self.adopted_climb()
+        shared = self.questions(f, original.SHARED_PHOTO_POLICY)
+        self.assertEqual(len(shared), 1)
+        self.assertEqual([c['id'] for c in shared[0]['input']['climbs']], ['c1'])
+        self.assertEqual(shared[0]['input']['elements'], ['photograph', 'line'])
+        self.assertFalse([u for u in self.questions(f, original.POLICY) if u['input']['elements'][0] in ('photograph', 'line')],
+                         'no per-climb photograph or line question is bought')
+        answer = {'assessments': _answer('c1', f['page'], photograph='ABSENT', line='ABSENT')}
+        with connect() as db:
+            assessment.commit(db, shared[0], answer)
+            check = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",
+                               (f['version'], shared[0]['input_key'])).fetchone()
+            self.assertIsNotNone(check)
+            assessment.commit(db, check, answer)
+            for unit in self.questions(f, original.POLICY):
+                proposal = {'assessments': [{'element': unit['input']['elements'][0], 'status': 'ABSENT',
+                    'reason': 'Isolated synthetic original omits this element', 'pageIds': [f['page']]}]}
+                assessment.commit(db, unit, proposal)
+                other = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",
+                                   (f['version'], unit['input_key'])).fetchone()
+                assessment.commit(db, other, proposal)
+        state = self.complete(job, owner)
+        with connect() as db:
+            rows = db.execute('SELECT * FROM climb_outbox WHERE assembly_id=%s', (state['assembly_id'],)).fetchall()
+            self.assertEqual(len(rows), 1, state['blocker'])
+            omissions = {o['element']: o for o in rows[0]['payload']['records'][0]['fields']['climb']['omissions']}
+            self.assertEqual(omissions['photograph']['assessmentId'], str(check['id']))
+            self.assertEqual(omissions['line']['assessmentId'], str(check['id']))
+
+    def test_an_unclear_check_asks_the_climbs_own_question_instead(self):
+        f, owner, job = self.adopted_climb()
+        shared = self.questions(f, original.SHARED_PHOTO_POLICY)[0]
+        with connect() as db:
+            assessment.commit(db, shared, {'assessments': _answer('c1', f['page'], photograph='ABSENT', line='ABSENT')})
+            check = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",
+                               (f['version'], shared['input_key'])).fetchone()
+            assessment.commit(db, check, {'assessments': _answer('c1', f['page'], photograph='UNRESOLVED', line='ABSENT')})
+        state = self.complete(job, owner)
+        own = [u['input']['elements'][0] for u in self.questions(f, original.POLICY)]
+        self.assertIn('photograph', own, state['blocker'])
+        self.assertNotIn('line', own, 'a line waits for its photograph verdict')
+        with connect() as db:
+            self.assertFalse(db.execute('SELECT 1 FROM climb_outbox WHERE version_id=%s', (f['version'],)).fetchone())
+
+
 def load_tests(loader, tests, pattern):
     """Only this module's own tests; the inherited outline and delivery suites run in their modules."""
     suite = unittest.TestSuite()
     for case in (ClimbInventoryRulesTests, ClimbInventoryRepeatTests, ClimbInventoryTests, ClimbInventoryCorrectionTests, RequirementWorkIdTests,
-                 ClimbInventoryRockRulesTests, ClimbInventoryRockTests):
+                 ClimbInventoryRockRulesTests, ClimbInventoryRockTests, SharedPhotoRulesTests, SharedPhotoOmissionTests):
         for name in sorted(vars(case)):
             if name.startswith('test_'):
                 suite.addTest(case(name))

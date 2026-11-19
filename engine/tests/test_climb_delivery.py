@@ -658,15 +658,22 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertIsNone(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='climb_assess'",(f['version'],)).fetchone())
             self.assertIsNone(assessment.omissions(db,version,candidate,identifier))
             units=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess' ORDER BY id",(f['version'],)).fetchall()
-            self.assertEqual(len(units),len(candidate['missing']))
+            # A line is never asked while its photograph is missing: it follows from that verdict.
+            asked=[e for e in candidate['missing'] if not (e=='line' and 'photograph' in candidate['missing'])]
+            self.assertEqual(sorted(u['input']['elements'][0] for u in units),sorted(asked))
             for unit in units:
                 result={'assessments':[{'element':element,'status':'ABSENT','reason':'Synthetic original does not supply this element','pageIds':[f['page']]} for element in unit['input']['elements']]}
                 assessment.commit(db,unit,result)
                 self.assertIsNone(assessment.omissions(db,version,candidate,identifier))
                 verify=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",(f['version'],unit['input_key'])).fetchone()
                 assessment.commit(db,verify,result)
-            self.assertEqual({item['element'] for item in assessment.omissions(db,version,candidate,identifier)},
-                             {'photograph','line'})
+            settled={item['element']:item for item in assessment.omissions(db,version,candidate,identifier)}
+            self.assertEqual(set(settled),{'photograph','line'})
+            self.assertTrue(settled['line']['reason'].startswith('Derived'),'a derived line is never shown as its own verdict')
+            self.assertEqual(settled['line']['assessmentId'],settled['photograph']['assessmentId'])
+            # The seal re-reads the same proofs without planning anything.
+            self.assertEqual(assessment.omissions(db,version,candidate,identifier,plan=False),
+                             sorted(settled.values(),key=lambda r:r['element']))
 
     def test_present_or_unresolved_evidence_never_becomes_an_omission(self):
         f=self.fixture();version,rows,owner,candidate=self.candidate(f);identifier=uid()
