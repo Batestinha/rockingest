@@ -32,7 +32,8 @@ def preparation_sql(alias='u'):
         OR {inventory_admission(alias)}
         OR coalesce(({alias}.version_id,{alias}.id) IN (SELECT cw.version_id,unnest(cr.work_ids) {current}),false)
         OR coalesce(({alias}.version_id,{alias}.input->>'assetId') IN (
-            SELECT cw.version_id,cr.input->>'assetId' {current} AND cr.input ? 'assetId'
+            SELECT cw.version_id,cr.input->>'assetId' {current} AND left(cr.kind,9)<>'omission:'
+            AND CASE WHEN left(cr.kind,9)='omission:' THEN false ELSE cr.input ? 'assetId' END
             AND (cr.state NOT IN ('verified','absent') OR cr.receipt IS NULL)),false))'''
 
 
@@ -43,10 +44,13 @@ def scheduling_rows(db, versions):
         AND s.climb_workflow=%s AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
         AND w.state NOT IN ('imported','withdrawn','superseded') LIMIT 10001''',(versions,POLICY)).fetchall()
     if len(jobs)>10000:raise ValueError('climb_scheduling_bound')
-    deps=db.execute(f'''SELECT d.work_id,d.blocking,r.kind,r.input,r.state,r.receipt IS NOT NULL proven,i.revision_id
+    # Only the fields read below: whole inputs moved ~260 MB per Cabo dispatch pass.
+    deps=db.execute(f'''SELECT d.work_id,d.blocking,r.kind,CASE WHEN left(r.kind,9)='omission:' THEN '{{}}'::jsonb ELSE
+            jsonb_strip_nulls(jsonb_build_object('rootId',r.input->'rootId','assetId',r.input->'assetId',
+            'subjectId',r.input->'subjectId','target',r.input->'target')) END input,r.state,r.receipt IS NOT NULL proven,i.revision_id
         FROM climb_dependencies d JOIN climb_work w ON w.id=d.work_id
         JOIN climb_requirements r ON r.id=d.requirement_id
-        LEFT JOIN interpretation_units i ON i.id::text=r.input->>'rootId'
+        LEFT JOIN interpretation_units i ON i.id::text=(CASE WHEN left(r.kind,9)='omission:' THEN NULL ELSE r.input->>'rootId' END)
         WHERE w.id=ANY(%s::uuid[]) AND d.generation={requirements.current_generation_sql()}
         LIMIT 100001''',([j['id'] for j in jobs],)).fetchall()
     if len(deps)>100000:raise ValueError('climb_scheduling_requirement_bound')
@@ -124,7 +128,9 @@ def eligible_units(db, units):
         FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=ANY(%s::uuid[]) AND s.climb_workflow=%s''',
         (versions,POLICY))}
     if not modes:return units
-    rows=db.execute(f'''SELECT w.version_id,r.input,r.work_ids,r.state,r.receipt IS NOT NULL proven
+    rows=db.execute(f'''SELECT w.version_id,CASE WHEN left(r.kind,9)='omission:' THEN '{{}}'::jsonb ELSE
+            jsonb_strip_nulls(jsonb_build_object('rootId',r.input->'rootId','assetId',r.input->'assetId',
+            'subjectId',r.input->'subjectId','target',r.input->'target')) END input,r.work_ids,r.state,r.receipt IS NOT NULL proven
         FROM climb_work w JOIN sources s ON s.id=w.source_id
         JOIN climb_dependencies d ON d.work_id=w.id AND d.generation={requirements.current_generation_sql()}
         JOIN climb_requirements r ON r.id=d.requirement_id WHERE w.version_id=ANY(%s::uuid[])
@@ -211,9 +217,9 @@ def changed(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb
         AND (w.subject_id::text=ANY(%s::text[]) OR w.climb_id=%s OR EXISTS(
             SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
             WHERE d.work_id=w.id AND d.generation={requirements.current_generation_sql()}
-            AND (r.input->>'subjectId'=ANY(%s::text[]) OR r.input->>'rootId'=%s
-                 OR r.input->>'assetId'=%s OR %s::uuid=ANY(r.work_ids))))''',
-        (version_id, asset, sorted(related), climb, sorted(related), root, asset, unit_id))
+            AND (%s::uuid=ANY(r.work_ids) OR CASE WHEN left(r.kind,9)='omission:' THEN false ELSE
+                 r.input->>'subjectId'=ANY(%s::text[]) OR r.input->>'rootId'=%s OR r.input->>'assetId'=%s END)))''',
+        (version_id, asset, sorted(related), climb, unit_id, sorted(related), root, asset))
 
 
 def context(db, version_id, subject_id, structure=None, chain_parents=None):

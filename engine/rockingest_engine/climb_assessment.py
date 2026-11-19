@@ -167,7 +167,10 @@ def ask(db, version, candidate, question, *, plan=True):
                 'Assess this question against this complete original evidence slice. '
                 'Other slices in scopeManifest are assessed separately. Identify any additional original '
                 'needed outside that manifest. Uninspected or unreadable evidence is UNRESOLVED, not ABSENT.'}
-        inputs = {'question': basis, 'slice': wire_digest(evidence)}
+        # The question's digest, not its 112-page manifest: every dispatch pass reads
+        # all current requirement inputs (6,490 of ~40 KB each on Cabo, 2026-11-19).
+        inputs = {'question': {'policy': original.POLICY, 'element': element, 'dependencySha256': dependency},
+                  'slice': wire_digest(evidence)}
         requirement = None
         if plan:
             unit_id = add_unit(db, version['id'], 'climb_assess', key, data)
@@ -277,7 +280,8 @@ def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True
         proposal = shared_entries(assessed['receipt']) if assessed and bound(assessed['receipt']) else None
         verdict = shared_entries(check['receipt']) if check and bound(check['receipt']) else None
         for element in elements:
-            inputs = {'question': basis, 'slice': wire_digest(evidence), 'climbId': climb, 'element': element}
+            inputs = {'question': {'policy': original.SHARED_PHOTO_POLICY, 'group': shared['id'], 'dependencySha256': dependency},
+                      'slice': wire_digest(evidence), 'climbId': climb, 'element': element}
             requirement = None
             if plan:
                 requirement = requirements.require(db, version['id'], candidate['id'], 'omission:'+element, inputs,
