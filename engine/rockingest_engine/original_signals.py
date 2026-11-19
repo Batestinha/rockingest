@@ -510,7 +510,8 @@ def unreadable_documents(db, version, element, evidence):
     not read holds the absence instead (absence_blockers)."""
     if element not in PICTURE_ELEMENTS:
         return []
-    noted = [{'url': d['url'], 'reason': d.get('reason') or 'gone'} for d in slice_documents(db, version, evidence, 'gone')]
+    noted = [{'url': d['url'], 'reason': 'no longer available from the source: ' + (d.get('reason') or 'gone')}
+             for d in slice_documents(db, version, evidence, 'gone')]
     for document in slice_documents(db, version, evidence, 'read'):
         if document.get('loose'):
             labels = ', '.join(sorted({f['label'] for f in document['loose']})[:12])
