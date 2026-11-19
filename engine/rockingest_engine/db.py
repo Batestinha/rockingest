@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 APP = 'rockingest-engine'
-SCHEMA_VERSION = 61
+SCHEMA_VERSION = 62
 NAMESPACE = UUID('f208c794-6bf2-4cc9-a380-ae41a89c28dd')
 
 
@@ -173,7 +173,9 @@ def migrate():
             db.execute(Path(__file__).with_name('migration_059.sql').read_text())
         if not installed or installed < 60:
             db.execute(Path(__file__).with_name('migration_060.sql').read_text())
-        db.execute(Path(__file__).with_name('migration_061.sql').read_text())
+        if not installed or installed < 61:
+            db.execute(Path(__file__).with_name('migration_061.sql').read_text())
+        db.execute(Path(__file__).with_name('migration_062.sql').read_text())
 
 
 def enqueue(db, name: str, key: str, args: list, *, queue='control', delay=0):

@@ -93,6 +93,11 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
                     'stage': unit['kind'], 'code': unit['error_code'], 'message': unit['error_code'].replace('_', ' '),
                     'count': 1, 'retryAt': iso(unit['retry_at'])} for unit in errors[:30]],
     }
+    from .climb_proposals import enabled as proposal_review
+    if proposal_review(db):
+        # People review climb import proposals: these decide the source's review section.
+        progress['proposals'] = {'awaiting': db.execute('''SELECT count(*) n FROM climb_proposals
+            WHERE version_id=%s AND state='awaiting_review' ''', (version['id'],)).fetchone()['n']}
     if lifecycle:
         progress['reviewReadyAt'] = iso(version.get('review_ready_at') or version['complete_at'])
         progress['followUp'] = follow_up(db, version)
@@ -197,6 +202,7 @@ def source_fingerprint_parts(db, version_ids):
           (SELECT concat_ws('/',count(*),max(delivered_at),sum(attempt)) FROM climb_outbox WHERE version_id=v.id),
           (SELECT checked_at FROM climb_reconciliation WHERE source_id=s.id),
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE state<>'ready')) FROM climb_assemblies WHERE version_id=v.id),
+          (SELECT concat_ws('/',count(*) FILTER(WHERE state='awaiting_review'),max(updated_at)) FROM climb_proposals WHERE version_id=v.id),
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE i.state NOT IN ('complete','excluded')),max(i.completed_at))
              FROM interpretation_units i WHERE i.version_id=v.id)) AS fingerprint,
           (SELECT concat_ws('/',sum(u.attempt),count(u.workflow_id),count(u.error_code)) FROM units u WHERE u.version_id=v.id) AS churn
@@ -381,6 +387,9 @@ def queue_section(progress):
     every one of its facts has a decision."""
     if not progress.get('automatedComplete'):
         return 'processing'
+    if 'proposals' in progress:
+        # With proposal review on, a source waits for a person only while a climb proposal does.
+        return 'ready_for_review' if progress['proposals']['awaiting'] else 'reviewed'
     facts = progress.get('facts') or {}
     return 'reviewed' if not facts.get('ready') and not facts.get('awaitingVerification') and facts.get('reviewed') else 'ready_for_review'
 
@@ -845,6 +854,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
     deliveries = db.execute("SELECT * FROM climb_outbox WHERE version_id=%s AND state<>'superseded' ORDER BY created_at DESC LIMIT 500", (version['id'],)).fetchall()
     from .climb_reporting import summary as climb_summary
     climbs=climb_summary(db,source_id,version['id'])
+    from .climb_proposals import enabled as proposal_review
     ordered_subjects = document_subject_order(subjects, entities, by_id)
     for number, subject in enumerate(ordered_subjects, 1):
         subject['rowNumber'] = number
@@ -882,7 +892,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
     from .interpretation_views import workspace as interpretation_workspace
     understanding=interpretation_workspace(db,version['id'],schema_version=3 if interpretation=='v3' else 2,reuse=True) if interpretation and not summary else None
     return {**({'interpretation':understanding} if understanding else {}),**({'scope':'summary'} if summary else {}),**{key: base[key] for key in ('sourceId', 'documentId', 'displayName', 'status', 'activity', 'processing', 'pendingFacts', 'nextCheckAt')},
-            'runId': str(version['id']), 'factVisibility':source['fact_visibility'], 'autoPublish':source['kind']=='file' if source['auto_publish'] is None else source['auto_publish'], **({'guidebook':book} if guidebook and book else {}),
+            'runId': str(version['id']), 'factVisibility':source['fact_visibility'], 'autoPublish':source['kind']=='file' if source['auto_publish'] is None else source['auto_publish'], 'proposalReview':proposal_review(db), **({'guidebook':book} if guidebook and book else {}),
             'reviewRevision': review_revision,
             'columns': [{'letter': column_letter(i), 'field': name, **({'label': source_labels[name]} if name in source_labels else {})}
                         for i, name in enumerate(fields)],

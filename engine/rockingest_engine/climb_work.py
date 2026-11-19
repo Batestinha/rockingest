@@ -290,7 +290,7 @@ def changed(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb
         (version_id, asset, sorted(related), climb, unit_id, sorted(related), root, asset))
 
 
-def context(db, version_id, subject_id, structure=None, chain_parents=None):
+def context(db, version_id, subject_id, structure=None, chain_parents=None, reader=None):
     """Retrieve asserted ancestors, including competing/unpublished parents.
 
     This is retrieval, not parent selection: the producer must still settle the
@@ -299,8 +299,11 @@ def context(db, version_id, subject_id, structure=None, chain_parents=None):
     outline places and the outline's own ancestry is followed instead; readings
     the outline rejected are not retrieved. ``chain_parents`` receives each
     retrieved subject's asserted parents for the outline's parent overrides.
+    ``reader`` replaces the approved rows, so an import proposal follows the
+    parents its open readings assert (climb_proposals.review_rows).
     """
     from .climb_assembly import approved_rows
+    reader = reader or approved_rows
     seen = set()
     pending = {str(subject_id)}
     collected = {}
@@ -329,7 +332,7 @@ def context(db, version_id, subject_id, structure=None, chain_parents=None):
         seen.update(batch)
         if len(seen)>MAX_CONTEXT:
             raise ValueError('climb_context_bound')
-        rows = approved_rows(db, version_id, batch)
+        rows = reader(db, version_id, batch)
         for row in rows:
             collected[str(row['revision_id'])] = row
         asserted = {}
@@ -484,6 +487,8 @@ def maintain(db):
     from .climb_discovery import maintain as discover_entries
     discover_entries(db)
     resume_details(db)
+    from .climb_proposals import expire_prepared
+    expire_prepared(db)
     # A release's change to delivered content reaches live climbs by itself, a few versions per tick (climb_refresh).
     from .climb_refresh import maintain as refresh_content
     refresh_content(db)
@@ -625,6 +630,19 @@ def prioritize_pending(db):
             WHERE NOT (e.code LIKE ANY(%s)))
         LIMIT 64''',(QUEUE,POLICY,list(WORK_BLOCKERS))).fetchall()
     fresh_ids+=[r['workflow_uuid'] for r in unblocked if r['workflow_uuid'] not in fresh_ids]
+    # A climb held only for a person's review, whose proposal that person approved after
+    # its last judgement, may now deliver. The approval wakes it, but its old review
+    # blocker ranks it like owed work, behind the retained backlog (1,890 tickets on
+    # 2026-11-19), while the reviewer waits for the import. Admission hint only: the gate
+    # still requires the records the person reviewed.
+    from .climb_proposals import BLOCKER as REVIEW_BLOCKER
+    reviewed=db.execute('''SELECT q.workflow_uuid '''+scope+''' AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
+        AND w.state NOT IN ('running','superseded') AND (w.retry_at IS NULL OR w.retry_at<=now())
+        AND jsonb_array_length(w.blocker)>0 AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) e(code)
+            WHERE e.code NOT LIKE %s)
+        AND EXISTS(SELECT 1 FROM climb_proposals p WHERE p.work_id=w.id AND p.state='approved' AND p.updated_at>w.updated_at)
+        LIMIT 64''', (QUEUE, POLICY, REVIEW_BLOCKER + '%')).fetchall()
+    fresh_ids+=[r['workflow_uuid'] for r in reviewed if r['workflow_uuid'] not in fresh_ids]
     # A technical failure can leave a ready assembly behind or prevent the
     # first assembly altogether. Its due retry uses that partition's existing
     # slot; an empty blocker list on unseen work is not a reason to postpone
@@ -862,6 +880,11 @@ def _complete(work_id, generation):
         db.execute("UPDATE climb_work SET state='running',queued_generation=greatest(queued_generation,%s),updated_at=now() WHERE id=%s", (generation,work_id))
         db.commit()
         job = {**job,'generation':generation}
+        # With proposal review on, the climb is assembled from approved and open
+        # readings: a person reviews that proposal, never a bag of Raw Facts.
+        from . import climb_proposals as proposals
+        review_mode = proposals.mode(db, version['id'])
+        reader = proposals.review_rows if review_mode else assembly.approved_rows
         from . import guide_outline
         structure = None
         if guide_outline.enabled(db, version['id']):
@@ -874,19 +897,19 @@ def _complete(work_id, generation):
             db.commit()
         chain = {}
         phase('outline')
-        subjects, rows = context(db, version['id'], job['subject_id'], structure, chain)
+        subjects, rows = context(db, version['id'], job['subject_id'], structure, chain, reader)
         phase('context')
         from .auto_publish import review_context
         if review_context(db,version,subjects):
             db.commit()
             chain = {}
-            subjects,rows=context(db,version['id'],job['subject_id'],structure,chain)
+            subjects,rows=context(db,version['id'],job['subject_id'],structure,chain,reader)
         # A climb read only in its sector is on the rock the verified sector inventory places it on.
         placed = rock_placement(db, version, structure, str(job['subject_id']), chain,
                                 {'_workId': work_id, '_generation': generation})
         if placed:
             structure = placed['structure']
-            more, more_rows = context(db, version['id'], placed['rockId'], structure, chain)
+            more, more_rows = context(db, version['id'], placed['rockId'], structure, chain, reader)
             known = {str(r['revision_id']) for r in rows}
             rows = sorted([*rows, *(r for r in more_rows if str(r['revision_id']) not in known)],
                           key=lambda r: (r['created_at'], str(r['revision_id'])))
@@ -899,7 +922,8 @@ def _complete(work_id, generation):
         if placed:
             overrides[str(job['subject_id'])] = placed['rockId']
         pending = {}; obligations = {}
-        native_settled = sorted(settled_subjects(db, version['id'], subjects, pending_work=pending,obligations=obligations))
+        native_settled = sorted(settled_subjects(db, version['id'], subjects, pending_work=pending,obligations=obligations,
+                                                 approval_optional=bool(review_mode)))
         settled, inventory = native_settled, {}
         decided = inventory_decision(db, version, structure, str(job['subject_id']), chain,
                                      {'_workId': work_id, '_generation': generation}, settled=str(job['subject_id']) in settled)
@@ -983,9 +1007,9 @@ def _complete(work_id, generation):
         phase('version_lock_wait')
         # Under the lock only the revision ids are compared: reading every payload here held
         # Cabo's version lock 20-40 s for wide climbs (2026-11-19).
-        fresh_rows=[*assembly.approved_rows(db,version['id'],subjects,revision_ids=True),
+        fresh_rows=[*reader(db,version['id'],subjects,revision_ids=True),
                     *outline_evidence(db,version['id'],structure,subjects)[0]]
-        fresh_settled=sorted(settled_subjects(db,version['id'],subjects))
+        fresh_settled=sorted(settled_subjects(db,version['id'],subjects,approval_optional=bool(review_mode)))
         fresh_media,fresh_pending=media(db,version,media_subjects,structure,evidence=evidence)
         if (sorted(str(r['revision_id']) for r in fresh_rows)!=sorted(str(r['revision_id']) for r in rows)
                 or fresh_settled!=native_settled or wire_digest([fresh_media,fresh_pending])!=wire_digest([climb_media,pending_media])):
@@ -999,6 +1023,9 @@ def _complete(work_id, generation):
             return
         phase('fresh_check')
         owner_references(db,job,rows,owner)
+        if review_mode:
+            candidate['proposalMode'] = review_mode
+            proposals.mark(candidate, rows, db, version['id'])
         assembly.persist_candidate(db, version, candidate, rows, owner)
         phase('persist')
         identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], assembly.RECIPE)
@@ -1021,6 +1048,8 @@ def _complete(work_id, generation):
             last_progress_at=CASE WHEN %s THEN now() ELSE last_progress_at END WHERE id=%s''',
             (candidate['id'],state,identifier,Jsonb(candidate['errors']),candidate['dependencySha256'],generation,
              retry,retry,retry,generation,Jsonb(neighbourhood),changed_input,work_id))
+        if review_mode:
+            proposals.refresh(db, version, job, candidate, identifier, rows, owner)
         assembly.reconcile_inventory(db, version, owner)
         from .climb_owner_watch import observe
         observe(db,version,owner)

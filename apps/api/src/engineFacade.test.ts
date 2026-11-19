@@ -125,6 +125,46 @@ test('V2 approval preserves canonical payload hash and uses exactly one Platform
   }finally{await app.close();}
 });
 
+test('proposal approval signs the canonical envelope once and a send-back asks Platform for nothing',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const {createHash}=await import('node:crypto');
+  const {ApprovedFactsEnvelopeV2Schema,ClimbProposalApprovalEnvelopeV1Schema,canonicalFactsJson}=await import('@topomare/rockingest-core');
+  const fixture=JSON.parse(await readFile(new URL('../../../engine/rockingest_engine/contracts/spatial-facts.fixtures.v1.json',import.meta.url),'utf8'));
+  const facts=ApprovedFactsEnvelopeV2Schema.parse(fixture.wire.payload);
+  facts.submittedByUserId=actor;facts.facts[0]!.approval.actorUserId=actor;
+  const proposal='33333333-3333-4333-8333-333333333333';
+  const payload=ClimbProposalApprovalEnvelopeV1Schema.parse({...facts,contract:'rockingest.climb-proposal-approval.v1',
+    proposals:[{proposalId:proposal,climbId:'climb-1',reviewSha256:'a'.repeat(64),records:[{id:'climb-1',reviewSha256:'b'.repeat(64)}]}]});
+  const sha=createHash('sha256').update(canonicalFactsJson(payload)).digest('hex');
+  const upstream=platform();let authorizations=0;const engineCalls:string[]=[];
+  upstream.fetch=async request=>{
+    authorizations++;
+    assert.deepEqual(JSON.parse(String(request.body)),{payloadSha256:sha,idempotencyKey:payload.idempotencyKey,destination:'rockdb'});
+    return Response.json({schemaVersion:1,contract:'platform.approved-delivery.v1',id:other,payloadSha256:sha,
+      idempotencyKey:payload.idempotencyKey,approvingUserId:actor,destination:'rockdb',applicationKey:'climbing-ingest'});
+  };
+  let sendBack=false;
+  const app=Fastify();await registerEngineFacade(app,upstream,{request:async(path,_method,who,body)=>{
+    assert.equal(who,actor);engineCalls.push(path);
+    if(path.endsWith('/prepare'))return Response.json(sendBack?{id:payload.idempotencyKey,state:'prepared',payload:null,payloadSha256:null}:
+      {id:payload.idempotencyKey,state:'prepared',payload,payloadSha256:sha});
+    const authorization=JSON.parse(String(body)).authorization;
+    if(sendBack)assert.equal(authorization,null);else assert.equal(authorization.payloadSha256,sha);
+    return Response.json({requestId:payload.idempotencyKey,decisionIds:[],proposalIds:[proposal]});
+  }},'http://archive.invalid');
+  try{
+    const url=`/api/workspace/v1/sources/${payload.sourceId}/climb-proposals/decisions`;
+    const approve={requestId:payload.idempotencyKey,runId:payload.ingestionRunId,decision:'approved',proposals:[{proposalId:proposal,reviewSha256:'a'.repeat(64)}]};
+    const approved=await app.inject({method:'POST',url,payload:approve});
+    assert.equal(approved.statusCode,200,approved.body);assert.equal(authorizations,1);
+    assert.deepEqual(engineCalls,[`/sources/${payload.sourceId}/climb-proposals/decisions/prepare`,`/sources/${payload.sourceId}/climb-proposals/decisions/commit`]);
+    assert.equal((await app.inject({method:'POST',url,payload:{...approve,decision:'sent_back'}})).statusCode,400,'A send-back says what needs correcting');
+    sendBack=true;
+    const returned=await app.inject({method:'POST',url,payload:{...approve,decision:'sent_back',feedback:{prompt:'Grade is 6c on page 12'}}});
+    assert.equal(returned.statusCode,200,returned.body);assert.equal(authorizations,1,'Nothing is approved, so Platform signs nothing');
+  }finally{await app.close();}
+});
+
 test('the public gateway lets every method the engine facade routes reach it',()=>{
   const caddy=readFileSync(new URL('../../../ops/caddy/Caddyfile',import.meta.url),'utf8');
   const allowed=caddy.split('\n').map((line,index,lines)=>({line,next:lines[index+1]??''}))

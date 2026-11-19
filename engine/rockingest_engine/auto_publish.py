@@ -78,6 +78,9 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
             SELECT f.id FROM facts f WHERE f.version_id=%(version)s
             AND NOT f.superseded AND NOT f.removed AND f.ready
             AND f.delivery_revision_id IS NOT NULL AND f.inherited_decision_id IS NULL
+            -- A reviewer's own reading waits for that person's approval of the climb
+            -- proposal showing it; it is never approved as a system derivation.
+            AND f.recipe<>'reviewer-edit-v1'
             AND (%(subjects)s::uuid[] IS NULL OR EXISTS(SELECT 1 FROM source_entity_bindings b
                 WHERE b.entity_key=f.subject_key AND b.source_subject_id=ANY(%(subjects)s::uuid[])))
             -- Only approvals by a reviewer whose authority ended: the source's own review decides again.
@@ -87,6 +90,10 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
             JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
         WHERE (NOT {doubt('f.')} OR {qualified_whereabouts()})
             AND {active_sql()}
+            -- A person edited this observation: an automatic reading never replaces their value.
+            AND NOT EXISTS(SELECT 1 FROM source_fact_revisions edited JOIN facts edit ON edit.id=edited.fact_id
+                WHERE edited.observation_id=r.observation_id AND edit.recipe='reviewer-edit-v1' AND edit.id<>f.id
+                AND NOT edit.superseded)
             -- A later approved revision of the same statement means this one has been overtaken.
             AND NOT EXISTS(SELECT 1 FROM source_fact_revisions later JOIN decisions d ON d.fact_id=later.fact_id AND d.fact_sha256=later.sha256
                 AND d.decision='approved' AND NOT {lapsed('d')} WHERE later.observation_id=r.observation_id

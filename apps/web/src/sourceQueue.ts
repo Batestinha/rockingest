@@ -30,6 +30,8 @@ export function reviewedPages(progress:SourceProgress){
 /** A source moves to Reviewed only once processing is finished and every one of its facts has a decision. */
 export function queueSection(progress:SourceProgress):QueueSection{
   if(!progress.automatedComplete)return 'processing';
+  // With proposal review on, a source waits for a person only while a climb proposal does.
+  if(progress.proposals)return progress.proposals.awaiting>0?'ready_for_review':'reviewed';
   const {ready,awaitingVerification,reviewed}=progress.facts;
   return ready===0&&awaitingVerification===0&&reviewed>0?'reviewed':'ready_for_review';
 }

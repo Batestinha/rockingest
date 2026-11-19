@@ -15,7 +15,8 @@ from source changes or tests alone.
 
 ## Boundaries
 
-- Rockingest owns immutable capture, extraction, candidates, Raw Fact review,
+- Rockingest owns immutable capture, extraction, candidates, human review of
+  climb Import Proposals (Raw Facts as their evidence; `docs/rocksuite-climb-delivery.md`),
   parser improvement, RockSuite Climb assembly and validation, sealed deliveries
   and receipts. Queue only valid RockSuite Climbs with connected context; no
   parent-only or Raw Fact delivery is permitted under the replacement contract.
@@ -46,8 +47,9 @@ from source changes or tests alone.
 
 - Follow the unattended-processing contract in `README.md` and
   `docs/CAPTURE_AND_DOCUMENT_REVIEW.md`. After source addition, humans review,
-  correct, approve, or refuse extracted facts; the application owns technical
-  processing and recovery until those facts are ready for approval.
+  correct, approve, or send back climb Import Proposals (with `proposal_review`
+  on; extracted facts otherwise); the application owns technical processing and
+  recovery until a proposal is ready for review.
 - Required manual start, advance, retry, repair, or resume actions are product
   gaps, not acceptable prerequisites for source reviewers. Automation must also
   resume technical work caused by review feedback and process new monitored
