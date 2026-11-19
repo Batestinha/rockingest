@@ -456,6 +456,7 @@ def apply(db, version, eligible_subjects=None):
 
 GEOCODE_STAGE = 'sector_access_geocode'
 LANDMARK_METRES = 3000  # A worded parking is looked up only this close to where the guide itself places the sector.
+PLACED_PARKING_METRES = 100  # A looked-up place is a placed parking only this precise: a named car park, square or road end.
 
 
 def anchor(db, version, context):
@@ -500,10 +501,10 @@ def perform_geocode(unit):
             results = search(name, around=_box(lon, lat, LANDMARK_METRES))
         except (OSError, ValueError) as error:
             raise LookupUnavailable(str(error)) from error
-        status, point, uncertainty, rank = classify(results)
-        display = next((r.get('display_name') for r in results or [] if r.get('display_name')), None)
-        found.append({'name': name, 'status': status, 'point': point, 'uncertaintyMetres': uncertainty,
-                      'placeRank': rank, 'found': (display or '')[:240]})
+        status, point, _level, rank = classify(results)
+        chosen = next((r for r in results or [] if r.get('lat') and r.get('lon')), {})
+        found.append({'name': name, 'status': status, 'point': point, 'horizontalUncertaintyMetres': extent_metres(chosen),
+                      'placeRank': rank, 'found': (chosen.get('display_name') or '')[:240]})
     return {'landmarks': found}
 
 
@@ -516,13 +517,30 @@ def commit_geocode(db, unit, result):
     return result
 
 
+def extent_metres(result):
+    """Nominatim's own extent of a result: half its bounding box's diagonal, in metres (None when it gives none)."""
+    from .access_reading import _metres
+    try:
+        south, north, west, east = (float(value) for value in result['boundingbox'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return round(_metres([west, south], [east, north]) / 2, 1)
+
+
+def placeable(item):
+    """A looked-up place counts as a placed parking only when it is as precise as one: a village's centre is not."""
+    extent = item.get('horizontalUncertaintyMetres')
+    return item['status'] == 'found' and bool(item.get('point')) and extent is not None and extent <= PLACED_PARKING_METRES
+
+
 def landmarks(db, version, place_key):
-    """Landmarks looked up for this sector that were found: candidates its next reading may link, under verification."""
+    """Landmarks looked up for this sector precise enough to be a parking: candidates its next reading may link,
+    under verification. A wider result (a village, a beach) leaves the worded parking text-only."""
     rows = db.execute('''SELECT receipt FROM units WHERE version_id=%s AND kind='map_calibration' AND input->>'stage'=%s
         AND input->>'sector'=%s AND receipt IS NOT NULL ORDER BY completed_at DESC LIMIT 3''', (version['id'], GEOCODE_STAGE, place_key)).fetchall()
     found = {}
     for row in rows:
         for item in row['receipt'].get('landmarks') or []:
-            if item['status'] == 'found' and item.get('point'):
+            if placeable(item):
                 found.setdefault(plain(item['name']), item)
     return [found[key] for key in sorted(found)]

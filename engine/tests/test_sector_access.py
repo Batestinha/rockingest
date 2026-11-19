@@ -128,5 +128,29 @@ class ALookedUpLandmarkIsAlwaysVerified(unittest.TestCase):
         self.assertEqual(fact[2]['parking']['point'], [-9.3, 38.9])
 
 
+class OnlyAPreciseLookupIsAParking(unittest.TestCase):
+    def test_a_village_is_no_parking_and_a_named_car_park_is(self):
+        village = {'lat': '38.7700', 'lon': '-9.4860', 'boundingbox': ['38.7620', '38.7780', '-9.4960', '-9.4760'],
+                   'display_name': 'Espinhaço, Colares, Sintra, Lisboa, Portugal'}
+        car_park = {'lat': '38.7810', 'lon': '-9.4980', 'boundingbox': ['38.7806', '38.7814', '-9.4985', '-9.4975'],
+                    'display_name': 'Parque de estacionamento, Rua do Farol, Colares'}
+        self.assertGreater(access.extent_metres(village), 1000)
+        self.assertLess(access.extent_metres(car_park), 100)
+        self.assertFalse(access.placeable({'status': 'found', 'point': [-9.486, 38.77], 'horizontalUncertaintyMetres': access.extent_metres(village)}))
+        self.assertTrue(access.placeable({'status': 'found', 'point': [-9.498, 38.781], 'horizontalUncertaintyMetres': access.extent_metres(car_park)}))
+        self.assertFalse(access.placeable({'status': 'found', 'point': [-9.498, 38.781], 'horizontalUncertaintyMetres': None}),
+                         'no extent, no placed parking')
+
+    def test_a_lookup_records_the_extent_of_the_place_it_found(self):
+        from unittest.mock import patch
+        village = [{'lat': '38.7700', 'lon': '-9.4860', 'place_rank': 19, 'boundingbox': ['38.7620', '38.7780', '-9.4960', '-9.4760'],
+                    'display_name': 'Espinhaço, Colares'}]
+        with patch('rockingest_engine.sketch_inference.search', return_value=village):
+            result = access.perform_geocode({'input': {'around': [-9.49, 38.78], 'queries': ['Espinhaço']}})
+        (item,) = result['landmarks']
+        self.assertGreater(item['horizontalUncertaintyMetres'], 1000)
+        self.assertFalse(access.placeable(item))
+
+
 if __name__ == '__main__':
     unittest.main()
