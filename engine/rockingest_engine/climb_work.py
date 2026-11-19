@@ -549,14 +549,18 @@ OWNER_REFUSALS = frozenset(('climb_assembly_failed',))
 # a woken climb held only by these is re-judged before one that waits on its own unfinished
 # work and would come back blocked (2026-11-19: 127 Cabo climbs waited on sector access
 # 80 min after their sector's access facts landed, behind 1,890 tickets). Order only.
-CONTEXT_BLOCKERS = ('sector_access_incomplete%', 'original_links_pending%')
+# A climb that lost the bounded fresh-check race (inputs_changed_during_completion) had
+# finished its work and most likely completes when re-judged, so it goes here too, not
+# with owed work: one such Cabo climb waited 2 h for aging behind 2,511 tickets
+# (sidecar-f2, 2026-11-19).
+CONTEXT_BLOCKERS = ('sector_access_incomplete%', 'original_links_pending%', 'inputs_changed_during_completion')
 # A woken climb held only by its own owed work (WORK_BLOCKERS) mostly comes back blocked
 # when re-judged, so it goes after context-clearable and first-time climbs. Once its
 # requirements settle it is a fast-lane ticket (ranked first, above all of this), and
 # aging still lifts every old ticket (sidecar-e7, 2026-11-19). Order only.
 # Blockers that only name owed, requirement-backed work (LIKE patterns).
 WORK_BLOCKERS = ('pending_work:%', 'unfinished_media:%', 'unfinished_subject:%', 'approach_classification_pending:%',
-                 'approach_routing_pending:%', 'container_map_assessment_pending:%', 'inputs_changed_during_completion',
+                 'approach_routing_pending:%', 'container_map_assessment_pending:%',
                  'required_processing_pending', 'climb_requirements_pending')
 
 
