@@ -363,7 +363,9 @@ def announce_accounted(db, parent, attachments):
         version = str(attachment['version_id'])
         if not extended(db, parent, version):
             continue
+        from .topo_cleanup_recovery import escalation_route
         lines = sorted((f['feature_key'], f['revision'] or '', f['state']) for f in loose.get(version, []))
+        lines = lines and [*lines, ('escalation-route', str(escalation_route(db)), '')]
         state = hashlib.sha256(json.dumps(lines).encode()).hexdigest()[:16] if lines else ''
         last = db.execute('''SELECT details->>'state' state FROM audit WHERE resource_id=%s
             AND action='interpretation.attachment_accounted' AND details->>'attachmentVersion'=%s

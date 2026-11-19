@@ -120,8 +120,8 @@ class TheParentReadsItsAttachments(unittest.TestCase):
             # A document too large to show whole is never cut short: nothing is shown, and its reading accounts for it.
             with patch.object(signals, 'SHOWN_PICTURES', 0):
                 self.assertEqual(original.attached_documents(db, dict(row), 'line', own), own)
-            # A line its reading found but tied to nothing holds only the climb it could be (its printed label),
-            # for one native re-check; then the absence is judged either way. Other climbs are never held.
+            # A line its reading found but tied to nothing holds only the climb it could be (its printed label).
+            # One native re-check first; still untied, it stays held and parked: never an accepted absence.
             from rockingest_engine.db import uid, add_unit
             from psycopg.types.json import Jsonb
             work = add_unit(db, version, 'understand', 'synthetic-' + str(first_page), {})
@@ -149,19 +149,28 @@ class TheParentReadsItsAttachments(unittest.TestCase):
                 signals.request_loose_recheck(db, fresh, feature, 'climb-7', seven)
             asked.assert_called_once()
             self.assertEqual(guard(seven, 'climb-7'), ['original_linked_document_unbound:1'], 'held until the re-check is reviewed')
-            # Reviewed (a newer revision, complete) and still untied: the hold ends; the absence names the line.
+            # Reviewed (a newer revision, complete) and still untied: parked, visible, never absent.
             newer = uid()
             db.execute('''INSERT INTO interpretation_revisions(id,interpretation_id,work_id,graph_blob,validation)
                 VALUES(%s,%s,%s,%s,'[]')''', (newer, units[1]['id'], add_unit(db, version, 'understand', 'synthetic-2', {}), 'b' * 64))
             db.execute("UPDATE topo_features SET revision_id=%s WHERE revision_id=%s", (newer, revision))
             db.execute("UPDATE interpretation_units SET revision_id=%s,state='complete' WHERE id=%s", (newer, units[1]['id']))
-            self.assertEqual(guard(seven, 'climb-7'), [])
+            self.assertEqual(guard(seven, 'climb-7'), ['original_linked_document_unbound_parked:1'])
             fresh = dict(db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone())
             self.assertIn('untied lines labelled 7', signals.unreadable_note(signals.unreadable_documents(db, fresh, 'photograph', evidence)))
-            # A re-check that could not be asked ends the hold at once (never an open-ended wait).
+            # A re-check that could not be asked is parked the same way, never accepted.
             with patch('rockingest_engine.climb_recovery.recheck', return_value=None):
                 signals.request_loose_recheck(db, fresh, {**feature, 'revision': str(newer)}, 'climb-8', {'printedLabel': '7'})
-            self.assertEqual(guard({'printedLabel': '7'}, 'climb-8'), [])
+            self.assertEqual(guard({'printedLabel': '7'}, 'climb-8'), ['original_linked_document_unbound_parked:1'])
+            # Once identity work ties the line, nothing holds the climb.
+            tied, subject = 'tied-' + str(uid()), uid()
+            db.execute('UPDATE topo_features SET relationships=%s WHERE revision_id=%s',
+                       (Jsonb({'featureKeys': [], 'subjectKeys': [tied]}), newer))
+            db.execute("""INSERT INTO entities(key,version_id,kind,name,source_label,identity_path,citation)
+                VALUES(%s,%s,'route','Big Line','7','[]','{}')""", (tied, version))
+            db.execute('INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)', (subject, parent))
+            db.execute('INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES(%s,%s)', (tied, subject))
+            self.assertEqual(guard(seven, 'climb-7'), [])
             # A new attachment version retires the old units' facts and is read afresh.
             second, _ = self.attachment_version(db, child, 2, 'Sector topo, second edition.')
             self.assertEqual(attachments.extend(db, row), 1)

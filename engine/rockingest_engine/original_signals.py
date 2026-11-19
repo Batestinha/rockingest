@@ -431,7 +431,11 @@ def matched_loose(db, version, evidence, identity):
 
 def loose_state(db, version, feature, climb):
     """request: never re-checked for this climb; pending: its re-check has not been reviewed yet;
-    done: re-checked and reviewed (or a re-check could not be asked): the hold ends either way."""
+    parked: re-checked and reviewed, or a re-check could not be asked, and still untied.
+
+    A line labelled for this climb on the source's own topo is strong evidence the line EXISTS, so its
+    absence is never accepted (contract decision 2026-11-19): a parked hold stays visible and is judged
+    again when the line's binding changes, the attachment changes, or a stronger route is configured."""
     asked = db.execute('''SELECT details FROM audit WHERE resource_id=%s AND action='climb.loose_line_recheck'
         AND details->>'feature'=%s AND details->>'climbId'=%s ORDER BY id DESC LIMIT 1''',
         (str(version['id']), feature['feature_key'], str(climb))).fetchone()
@@ -439,8 +443,8 @@ def loose_state(db, version, feature, climb):
         return 'request'
     details = asked['details']
     if not details.get('requested'):
-        return 'done'
-    return 'done' if feature['state'] == 'complete' and feature['revision'] != details.get('revision') else 'pending'
+        return 'parked'
+    return 'parked' if feature['state'] == 'complete' and feature['revision'] != details.get('revision') else 'pending'
 
 
 def request_loose_recheck(db, version, feature, climb, identity):
@@ -522,21 +526,25 @@ def absence_blockers(db, version, element, evidence, identity=None, climb=None):
       source itself (its topos) that the parent has not read yet.
     - ``original_linked_document_unreadable:<code>``: one we could not read (our side). Held and fetched
       again with backoff; never an absence.
-    - ``original_linked_document_unbound:N``: read, but its verified reading found N lines, photos or topo
-      references it did not tie to an identified place or climb. Held until identity work ties them. Only a document the website says is gone does not wait:
+    - ``original_linked_document_unbound:N``: read, but its verified reading left N untied lines labelled for
+      this climb; one native re-check is owed or under review.
+    - ``original_linked_document_unbound_parked:N``: re-checked and still untied. Never accepted as absent;
+      woken when the line's binding, the attachment or the routing changes. Only a document the website says is gone does not wait:
       the accepted absence names it (unreadable_documents).
     """
     if element in PICTURE_ELEMENTS:
         unread = unread_documents(db, version, evidence)
         # Our failure to read the source's own topo is never its absence: held, and fetched again.
         ours = sorted({d.get('reason') or 'unreadable' for d in slice_documents(db, version, evidence, 'unreadable')})
-        # Read, but its reading left a line it did not tie, labelled like THIS climb: held until one native
-        # re-check has reviewed it (request_loose_recheck), then judged either way. Other loose lines never hold.
-        owed = [f for f in matched_loose(db, version, evidence, identity)
-                if climb is not None and loose_state(db, version, f, climb) != 'done']
+        # Read, but its reading left a line it did not tie, labelled like THIS climb: never an absence. One
+        # native re-check first (request_loose_recheck); still untied, it stays held, parked and visible.
+        # Untied lines labelled for no climb hold no one; an accepted absence lists them.
+        states = [loose_state(db, version, f, climb) for f in matched_loose(db, version, evidence, identity)] if climb is not None else []
+        owed, parked = sum(s != 'parked' for s in states), sum(s == 'parked' for s in states)
         return ((['original_linked_document:%d' % len(unread)] if unread else []) +
                 ['original_linked_document_unreadable:' + code for code in ours] +
-                (['original_linked_document_unbound:%d' % len(owed)] if owed else []))
+                (['original_linked_document_unbound:%d' % owed] if owed else []) +
+                (['original_linked_document_unbound_parked:%d' % parked] if parked else []))
     if element not in LOCATION_ELEMENTS or not needs_links(db, version):
         return []
     found = index(db, version)
