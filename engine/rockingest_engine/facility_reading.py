@@ -58,6 +58,8 @@ MAP_UNCERTAINTY_METRES = 30
 MAP_AGREEMENT_METRES = 100
 # A reading the check disputed, or could not settle, is read again after this long even when nothing changed.
 RECHECK_DISPUTED_DAYS = 28
+# How long a closed capture waits for the shared map-links reading (embedded maps) before it is read without it.
+MAP_LINKS_PATIENCE = timedelta(hours=6)
 INVALID_OUTPUT_ATTEMPTS = 3
 COPY_WINDOW = 40
 MARK = re.compile(r'⟦L\d{1,4}⟧')
@@ -298,22 +300,31 @@ def _receipt_links(db, version_id):
 
 
 def map_links_pending(db, version_id):
-    """True while the shared map-links reading of this capture is still to come. Schedules it when nothing has."""
+    """True while the shared map-links reading of this capture is still to come.
+
+    The positions pass reads the map links of captures no interpretation run visits (source_map_links.unvisited); where
+    that pass does not exist yet, the reading is scheduled here. A reading still missing MAP_LINKS_PATIENCE after the
+    capture closed is not waited for: the captured anchors keep their own map links, and nothing stalls."""
     try:
         from . import source_map_links
     except ImportError:
         return False
     if source_map_links.receipt(db, version_id) is not None:
         return False
-    unit = db.execute('SELECT id,receipt FROM units WHERE version_id=%s AND input_key=%s',
-                      (version_id, source_map_links.UNIT_VERSION)).fetchone()
-    if unit is None:
-        wanted = source_map_links.due(db, version_id)
-        if not wanted:
-            return False
-        unit_id = add_unit(db, version_id, source_map_links.UNIT_KIND, wanted['key'], wanted['input'])
+    closed = db.execute('SELECT max(completed_at) AS at FROM units WHERE version_id=%s AND kind=ANY(%s)',
+                        (version_id, list(CAPTURE_KINDS))).fetchone()['at']
+    if closed and closed < now() - MAP_LINKS_PATIENCE:
+        return False
+    wanted = source_map_links.due(db, version_id)
+    wanted = [wanted] if isinstance(wanted, dict) else list(wanted or [])
+    readings = list(getattr(source_map_links, 'READINGS', (source_map_links.UNIT_VERSION,)))
+    if not wanted and not db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=ANY(%s) LIMIT 1',
+                                     (version_id, readings)).fetchone():
+        return False  # Nothing is due and nothing is coming.
+    if not hasattr(source_map_links, 'unvisited'):
         from .place_positions import dispatch_calibration
-        dispatch_calibration(db, unit_id)
+        for item in wanted:
+            dispatch_calibration(db, add_unit(db, version_id, source_map_links.UNIT_KIND, item['key'], item['input']))
     return True
 
 

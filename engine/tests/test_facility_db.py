@@ -173,15 +173,28 @@ class FacilityFeedTests(unittest.TestCase):
         return unit
 
     def map_links(self, version_id):
-        """Where the shared map-links reading is installed, the facility read waits for it: run it as its worker would."""
+        """Where the shared map-links reading is installed, the facility read waits for it: run it as its worker would
+        (after the positions pass schedules it, where that pass reads captures without an interpretation run)."""
+        try:
+            from rockingest_engine import place_positions, source_map_links
+        except ImportError:
+            source_map_links = None
         with connect() as db:
             engine_db.schedule_next(db, version_id)
-            unit = db.execute("""SELECT id,attempt FROM units WHERE version_id=%s AND input_key='map-links-v1'
-                AND receipt IS NULL""", (version_id,)).fetchone()
-        if unit:
+            if source_map_links is not None and hasattr(place_positions, 'schedule_unread_map_links'):
+                place_positions.schedule_unread_map_links(db)
+            units = db.execute("""SELECT id,attempt FROM units WHERE version_id=%s AND kind='map_calibration'
+                AND input->>'stage' IN ('map_links','map_qr') AND receipt IS NULL ORDER BY ordinal""", (version_id,)).fetchall()
+        if units:
             self.assertFalse(self.planned(version_id), 'the read waits for the map-links reading')
-            workflows.attempt_unit(str(unit['id']), unit['attempt'])
+            for unit in units:
+                workflows.attempt_unit(str(unit['id']), unit['attempt'])
             with connect() as db:
+                if hasattr(place_positions, 'schedule_unread_map_links'):
+                    place_positions.schedule_unread_map_links(db)
+                for unit in db.execute("""SELECT id,attempt FROM units WHERE version_id=%s AND kind='map_calibration'
+                        AND input->>'stage' IN ('map_links','map_qr') AND receipt IS NULL""", (version_id,)).fetchall():
+                    workflows.attempt_unit(str(unit['id']), unit['attempt'])
                 engine_db.schedule_next(db, version_id)
 
     def planned(self, version_id):
@@ -396,6 +409,19 @@ class FacilityFeedTests(unittest.TestCase):
             work = db.execute('SELECT state,blocker,record_id FROM facility_work WHERE record_id=%s', (person['id'],)).fetchone()
             self.assertFalse(db.execute('SELECT 1 FROM facility_outbox WHERE record_id=%s', (person['id'],)).fetchone())
         self.assertEqual((work['state'], work['blocker'][0]['code']), ('held', 'facility_person_owned'))
+
+    def test_a_late_map_links_reading_never_holds_the_facility_read(self):
+        try:
+            from rockingest_engine import source_map_links  # noqa: F401
+        except ImportError:
+            self.skipTest('No shared map-links reading in this tree')
+        slug = self.slug('late-wall')
+        version = self.capture(self.source(slug), slug, 'Late Wall')
+        with connect() as db:
+            db.execute("UPDATE units SET completed_at=now()-interval '7 hours' WHERE version_id=%s", (version,))
+            db.execute("DELETE FROM units WHERE version_id=%s AND kind='map_calibration'", (version,))
+            engine_db.schedule_next(db, version)
+        self.assertIsNotNone(self.planned(version))
 
     def test_a_venue_without_a_position_or_strong_identity_waits_with_its_next_step(self):
         source = self.source(self.slug('lost-wall'))
