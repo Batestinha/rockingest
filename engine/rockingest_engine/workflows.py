@@ -1389,6 +1389,10 @@ def maintain_workflow():
     maintain_once()
 
 
+# Consecutive recoveries of one unit within a day before it stops as worker_recovery_repeated.
+RECOVERY_LIMIT = 8
+
+
 def recover_jobs(db):
     # A one-call scope keeps provider attempt zero across capacity retries.
     # Compare the workflow generation admitted with that call, not its paid-call
@@ -1408,9 +1412,21 @@ def recover_jobs(db):
     for unit in rows:
         attempt = unit['attempt'] + 1
         key = f"retry:{unit['id']}:{attempt}"
-        db.execute("UPDATE units SET attempt=%s,workflow_id=%s,error_code='worker_recovery',retry_at=now()+interval '30 seconds' WHERE id=%s",
-                   (attempt, key, unit['id']))
-        enqueue(db, 'retry', key, [str(unit['id']), attempt], delay=30)
+        # A workflow that keeps ending without a receipt is not a lost worker: a Cabo
+        # map_calibration (stage book) was re-run every ~1.6 min, 18 times, with no backoff
+        # (2026-11-19). Repeated recoveries back off, and after RECOVERY_LIMIT in a row the
+        # unit stops visibly instead of looping.
+        repeated = db.execute('''SELECT count(*) n FROM audit WHERE resource_id=%s AND action='processing.workflow_recovered'
+            AND created_at>now()-interval '1 day' ''', (unit['id'],)).fetchone()['n'] if unit['error_code'] == 'worker_recovery' else 0
+        if repeated >= RECOVERY_LIMIT:
+            db.execute("UPDATE units SET workflow_id=NULL,retry_at=NULL,error_code='worker_recovery_repeated' WHERE id=%s", (unit['id'],))
+            audit(db, None, 'processing.workflow_recovery_stopped', unit['id'],
+                  {'previousWorkflowId': unit['workflow_id'], 'recoveries': repeated, 'acceptedCoverage': False})
+            continue
+        delay = min(3600, 30 * 2 ** repeated)
+        db.execute("UPDATE units SET attempt=%s,workflow_id=%s,error_code='worker_recovery',retry_at=now()+make_interval(secs=>%s) WHERE id=%s",
+                   (attempt, key, delay, unit['id']))
+        enqueue(db, 'retry', key, [str(unit['id']), attempt], delay=delay)
         audit(db, None, 'processing.workflow_recovered', unit['id'],
               {'previousWorkflowId': unit['workflow_id'], 'previousStatus': unit['recovered_workflow_status'],
                'previousAttempt': unit['attempt'], 'attempt': attempt, 'acceptedCoverage': False})
