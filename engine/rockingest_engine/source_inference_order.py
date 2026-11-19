@@ -10,6 +10,13 @@ from .inference_admission import AI_KINDS
 from .inference_lanes import PARSER_KINDS
 
 
+# Source order: migrated guides first, in the order they were migrated (Cabo da
+# Roca 11-15, then each guide as it moves, smallest first per the user's 11-18
+# decision), then legacy guides by age. A linked source takes its family's place.
+RANK = """(coalesce({family}.climb_workflow,{source}.climb_workflow)='legacy',
+    coalesce((SELECT min(a.created_at) FROM audit a WHERE a.resource_id=coalesce({family}.id,{source}.id)
+        AND a.action='rocksuite.climb_workflow_changed'),coalesce({family}.created_at,{source}.created_at)),
+    {source}.created_at,{version}.id)"""
 # Auxiliary kinds whose results are live without a climb delivery.
 SHARED_KINDS = ('map_calibration', 'categorize_source')
 
@@ -49,8 +56,8 @@ def blocked(db, unit):
         AND NOT EXISTS(SELECT 1 FROM units r JOIN dbos.workflow_status rw ON rw.workflow_uuid=r.workflow_id
             WHERE r.id<>u.id AND r.receipt IS NULL AND rw.status IN ('ENQUEUED','PENDING')
             AND r.input->>'rootId'=u.input->>'rootId')
-        AND (coalesce(parent.created_at,s.created_at),s.created_at,v.id)
-          < (coalesce(family.created_at,own.created_at),own.created_at,own_version.id)
+        AND """+RANK.format(source='s',family='parent',version='v')+"""
+          < """+RANK.format(source='own',family='family',version='own_version')+"""
         AND NOT (%s AND EXISTS(SELECT 1 FROM units f JOIN dbos.workflow_status fw ON fw.workflow_uuid=f.workflow_id
             WHERE f.version_id=v.id AND f.receipt IS NULL AND f.kind=ANY(%s) AND fw.status IN ('ENQUEUED','PENDING')))
         ) AS blocked""",(unit['version_id'],kinds,shared,kinds)).fetchone()['blocked']
