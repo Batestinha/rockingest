@@ -884,8 +884,10 @@ def prepare(db, version):
 def _prepare(db, version, call):
     if not call(evidence.prepare,db,version): return False
     # Documents the source links from its own site are captured as its attachments.
-    from .source_attachments import adopt as adopt_attachments
+    from .source_attachments import adopt as adopt_attachments, extend as read_attachments
     call(adopt_attachments,db,version['id'])
+    # The parent reads its settled attachments' pages as its own evidence (contract decision A).
+    call(read_attachments,db,version)
     from .field_reconciliation_work import refresh as refresh_field_dependencies
     call(refresh_field_dependencies,db,version['id'])
     call(apply_feedback,db,version['id'])

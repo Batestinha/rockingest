@@ -22,6 +22,7 @@ Signals are deterministic attributes of the original, never agent-authored facts
 """
 import json
 import threading
+import time
 from collections import OrderedDict
 from urllib.parse import unquote, urlsplit
 
@@ -35,6 +36,8 @@ POSITION_KINDS = frozenset(('pin', 'earth_view', 'view'))
 ACCESS_KINDS = frozenset(('directions', 'track_file'))
 # Elements an absence of which an original's map links can contradict.
 LOCATION_ELEMENTS = frozenset(('location',))
+# Elements an unread linked document of the source itself (an attachment's topo) can hold.
+PICTURE_ELEMENTS = frozenset(('photograph', 'line'))
 MOST_MARKERS, MOST_LINES = 200, 100
 CACHE_ENTRIES = 16
 _cache = OrderedDict()
@@ -257,6 +260,141 @@ def refused(element, evidence):
     return ['original_location_signal:%d' % len(signals)] if signals else []
 
 
+DOCUMENT_STATE_SECONDS = 60  # The longest a version row may carry its documents' states.
+DOCUMENTS = '_ownLinkedDocuments'  # Where a completion's version row carries them.
+UNREADABLE_ATTEMPTS = 4  # A capture that fails this often is settled as unreadable, whatever its code.
+MOST_NOTED = 3
+
+
+def _document_state(row):
+    """(state, reason) of one own linked document: read, unreadable (why), or unread."""
+    from .capture import website_answer
+    from .recovery import execution_wait
+    if not row['child_id']:
+        # Never adopted: an adoption that failed is as settled as a capture that did.
+        return ('unreadable', row['adoption_failed'][:200]) if row['adoption_failed'] else ('unread', None)
+    if row['refused']:
+        return 'unreadable', row['refused']
+    failing = row['failing']
+    if failing and not execution_wait(failing) and (website_answer(failing) or (row['attempts'] or 0) >= UNREADABLE_ATTEMPTS):
+        return 'unreadable', failing
+    if row['complete'] and row['extended'] and row['done'] >= row['units']:
+        return 'read', None
+    return 'unread', None
+
+
+DOCUMENTS_SQL = '''WITH linked AS (
+        SELECT DISTINCT p.id page_id,d.id pdf_id,d.url,d.child_id FROM pdf_referrers r
+        JOIN pages p ON p.version_id=r.version_id AND p.url=r.page_url JOIN discovered_pdfs d ON d.id=r.pdf_id
+        WHERE r.version_id=%(version)s AND d.decision<>'ignore'),
+    children AS (
+        SELECT c.id child_id,c.scope,c.retired_at IS NOT NULL retired,cv.complete_at IS NOT NULL complete,cv.id::text current,
+            (SELECT u.receipt->'refused'->>'code' FROM units u WHERE u.version_id=cv.id AND u.receipt ? 'refused' LIMIT 1) refused,
+            (SELECT u.error_code FROM units u WHERE u.version_id=cv.id AND u.receipt IS NULL AND u.error_code IS NOT NULL
+             ORDER BY u.attempt DESC LIMIT 1) failing,
+            (SELECT max(u.attempt) FROM units u WHERE u.version_id=cv.id AND u.receipt IS NULL AND u.error_code IS NOT NULL) attempts,
+            EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=%(version)s AND a.action='interpretation.attachment_extended'
+                   AND a.details->>'attachmentVersion'=cv.id::text) extended
+        FROM sources c LEFT JOIN versions cv ON cv.source_id=c.id AND cv.current
+        WHERE c.id IN (SELECT child_id FROM linked)),
+    read AS (
+        SELECT split_part(source_key,':',2) current,count(*) units,count(*) FILTER(WHERE state IN ('complete','excluded')) done
+        FROM interpretation_units WHERE version_id=%(version)s AND source_key LIKE %(prefix)s GROUP BY 1)
+    SELECT l.page_id,l.url,l.child_id,c.scope,coalesce(c.retired,false) retired,coalesce(c.complete,false) complete,
+        c.refused,c.failing,c.attempts,coalesce(c.extended,false) extended,coalesce(r.units,0) units,coalesce(r.done,0) done,
+        CASE WHEN l.child_id IS NULL THEN (SELECT a.details->>'error' FROM audit a WHERE a.resource_id=l.pdf_id
+            AND a.action='source.attachment_failed' ORDER BY a.created_at DESC LIMIT 1) END adoption_failed
+    FROM linked l LEFT JOIN children c ON c.child_id=l.child_id LEFT JOIN read r ON r.current=c.current
+    ORDER BY l.page_id,l.url'''
+
+
+def linked_documents(db, version):
+    """page id -> the source's own documents that page links, each {'url', 'state', 'reason'?}.
+
+    A document of the source itself (an attachment, source_attachments) is 'read' once the parent has
+    read its current version, even one with nothing in it to read. It is 'unreadable' when it can
+    never be read as it is: a refused or failed adoption or download (a type no reader opens), a dead
+    or refused link, a bot challenge, or a capture failing again and again; the reason says which.
+    Otherwise it is 'unread'. Third-party documents, and documents ingested as sources of their own,
+    are not this source's to read and never appear. Read once per completion: the photo/line guard
+    asks per climb, element and slice, and every slice of one completion holds the same version row
+    (at most a minute, should a row be kept)."""
+    from . import source_attachments as attachments
+    key = str(version['id'])
+    now = time.monotonic()
+    held = version.get(DOCUMENTS) if isinstance(version, dict) else None
+    if held and held[0] > now:
+        return held[1]
+    source = db.execute('SELECT s.url FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=%s', (key,)).fetchone()
+    found = {}
+    if source and source['url']:
+        known = attachments.accounts(db, key, source['url'])
+        seen = set()
+        for row in db.execute(DOCUMENTS_SQL, {'version': key, 'prefix': attachments.UNIT_PREFIX + '%'}).fetchall():
+            if row['retired'] or (row['child_id'] and row['scope'] != attachments.SCOPE):
+                continue
+            if not attachments.own(row['url'], source['url'], known):
+                continue
+            # One file served at two addresses (the site's and its upload host's) is one document.
+            document = (str(row['page_id']), str(row['child_id'] or row['url']))
+            if document in seen:
+                continue
+            seen.add(document)
+            state, reason = _document_state(row)
+            found.setdefault(str(row['page_id']), []).append({'url': row['url'], 'state': state, **({'reason': reason} if reason else {})})
+    if isinstance(version, dict):
+        version[DOCUMENTS] = (now + DOCUMENT_STATE_SECONDS, found)
+    return found
+
+
+def slice_documents(db, version, evidence, state):
+    """The own linked documents of a slice's pages in one state, once each, in address order."""
+    documents = linked_documents(db, version)
+    chosen = {}
+    for original in evidence:
+        for document in documents.get(str(original['id']), []):
+            if document['state'] == state:
+                chosen.setdefault(document['url'], document)
+    return [chosen[url] for url in sorted(chosen)]
+
+
+def unread_documents(db, version, evidence):
+    """Documents of the source itself that the slice's pages link and the parent has not yet read."""
+    return [document['url'] for document in slice_documents(db, version, evidence, 'unread')]
+
+
+def unreadable_documents(db, version, element, evidence):
+    """The slice's own linked documents that can never be read as they are: an absence accepted
+    beside them says so, with which document and why."""
+    if element not in PICTURE_ELEMENTS:
+        return []
+    return [{'url': d['url'], 'reason': d.get('reason') or 'unreadable'} for d in slice_documents(db, version, evidence, 'unreadable')]
+
+
+def unreadable_note(unreadable):
+    """The words an accepted absence adds about the source's own documents it could not read (at most 700)."""
+    documents = list({d['url']: d for d in unreadable}.values())
+    if not documents:
+        return ''
+    listed = '; '.join(f"{d['url'][:200]} ({d['reason'][:80]})" for d in documents[:MOST_NOTED])
+    more = f' and {len(documents) - MOST_NOTED} more' if len(documents) > MOST_NOTED else ''
+    return f"\nThe source's own linked document could not be read: {listed}{more}."
+
+
+def remember_unreadable(db, version, climb, element, unreadable):
+    """An absence accepted beside an unreadable own document: asked again once that document is read."""
+    from .db import audit
+    documents = sorted(d['url'] for d in unreadable)
+    if not documents or db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='climb.absence_beside_unreadable_document'
+            AND details->>'climbId'=%s AND details->>'element'=%s AND details->'documents'=%s::jsonb LIMIT 1''',
+            (str(version['id']), str(climb), element, json.dumps(documents))).fetchone():
+        return False
+    audit(db, None, 'climb.absence_beside_unreadable_document', version['id'],
+          {'climbId': str(climb), 'element': element, 'documents': documents,
+           'reasons': {d['url']: d['reason'] for d in unreadable}, 'policy': POLICY})
+    return True
+
+
 def absence_blockers(db, version, element, evidence):
     """Why an absence of ``element`` cannot be accepted from this slice now; empty when nothing stands against it.
 
@@ -265,7 +403,13 @@ def absence_blockers(db, version, element, evidence):
     - ``original_links_unread``: the links read ended without a complete result.
     - ``original_location_signal:N``: the slice's originals hold N position signals; the
       position must be recovered, never declared missing.
+    - ``original_linked_document:N`` (photograph, line): the slice's pages link N documents of the
+      source itself (its topos) that the parent has not read yet. One that can never be read as it is
+      does not wait: the accepted absence names it (unreadable_documents).
     """
+    if element in PICTURE_ELEMENTS:
+        unread = unread_documents(db, version, evidence)
+        return ['original_linked_document:%d' % len(unread)] if unread else []
     if element not in LOCATION_ELEMENTS or not needs_links(db, version):
         return []
     found = index(db, version)

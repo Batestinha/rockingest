@@ -159,6 +159,7 @@ def ask(db, version, candidate, question, *, plan=True):
     dependency = wire_digest(basis)
     from . import original_signals as signals
     verified = []
+    unreadable = []
     waiting = False
     for index, pages in enumerate(original.batches(question['pages'])):
         evidence, images = original.evidence(pages)
@@ -209,19 +210,26 @@ def ask(db, version, candidate, question, *, plan=True):
             waiting = True
         else:
             verified.append(check)
+            # An own linked document that can never be read does not hold the absence back; it is named.
+            beside = signals.unreadable_documents(db, version, element, evidence)
+            unreadable.extend(d for d in beside if d not in unreadable)
             if plan:
                 requirements.finish(db, requirement['id'], 'absent', receipt={
                     'verificationId': str(check['id']), 'evidenceSha256': wire_digest(evidence),
-                    'assessment': receipt['assessments'][0]})
+                    'assessment': receipt['assessments'][0], **({'unreadableDocuments': beside} if beside else {})})
+                if beside:
+                    signals.remember_unreadable(db, version, candidate['id'], element, beside)
         if plan and candidate.get('_workId'):
             requirements.attach(db, candidate['_workId'], candidate['_generation'], [requirement])
     if waiting or not verified:
         return None
+    note = signals.unreadable_note(unreadable)
+    receipts = [r['receipt'] for r in verified]
     return {'element': element,
-            'reason': '\n'.join(r['receipt']['assessments'][0]['reason'] for r in verified)[:2000],
+            'reason': '\n'.join(r['receipt']['assessments'][0]['reason'] for r in verified)[:2000 - len(note)] + note,
             'sourceDocumentId': str(version['id']), 'sourceSha256': version['sha256'],
             'assessmentId': str(verified[-1]['id']),
-            'evidenceSha256': wire_digest([r['receipt'] for r in verified])}
+            'evidenceSha256': wire_digest({'receipts': receipts, 'unreadableDocuments': unreadable} if unreadable else receipts)}
 
 
 DERIVED_LINE = ('Derived, not separately assessed: no photograph of this climb\'s rock exists in the source '
@@ -258,6 +266,7 @@ def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True
     or a foreign citation re-asks the climb's own question (never ABSENT)."""
     from . import climb_omission_evidence as original
     from . import climb_requirements as requirements
+    from . import original_signals as signals
     shared = group['shared']
     climb = shared['climbId']
     own = set(group['own'])
@@ -297,14 +306,26 @@ def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True
                 requirement = requirements.require(db, version['id'], candidate['id'], 'omission:'+element, inputs,
                     work_ids=[unit_id, *([check['id']] if check else [])])
             state = slice_outcome(proposal, verdict, climb, element, own)
+            # Never an absence while the source's own linked document (its topo) is unread.
+            refused = signals.absence_blockers(db, version, element, evidence) if state == 'absent' else []
+            if refused:
+                state = 'refused'
+                if plan:
+                    candidate['errors'] = sorted({*candidate.get('errors', []), *refused})
             if state == 'absent':
                 entry = verdict[climb, element]
+                # An own linked document that can never be read does not hold the absence back, but the
+                # absence names it and is asked again once that document is read.
+                unreadable = signals.unreadable_documents(db, version, element, evidence)
                 results[element].append({'verificationId': str(check['id']), 'reason': entry['reason'],
-                                         'pageIds': entry['pageIds'], 'slice': index})
+                                         'pageIds': entry['pageIds'], 'slice': index,
+                                         **({'unreadableDocuments': unreadable} if unreadable else {})})
                 if plan:
                     requirements.finish(db, requirement['id'], 'absent', receipt={
                         'verificationId': str(check['id']), 'evidenceSha256': wire_digest(evidence),
-                        'climbId': climb, 'assessment': entry})
+                        'climbId': climb, 'assessment': entry, **({'unreadableDocuments': unreadable} if unreadable else {})})
+                    if unreadable:
+                        signals.remember_unreadable(db, version, climb, element, unreadable)
             elif state == 'fallback':
                 outcome[element] = 'fallback'
             elif outcome[element] != 'fallback':
@@ -325,8 +346,10 @@ def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True
     complete = []
     for element in elements:
         if outcome[element] == 'absent' and results[element]:
+            # The documents it could not read are in the evidence digest, and always in the reason's words.
+            note = signals.unreadable_note([d for r in results[element] for d in r.get('unreadableDocuments', [])])
             complete.append({'element': element,
-                'reason': '\n'.join(r['reason'] for r in results[element])[:2000],
+                'reason': '\n'.join(r['reason'] for r in results[element])[:2000 - len(note)] + note,
                 'sourceDocumentId': str(version['id']), 'sourceSha256': version['sha256'],
                 'assessmentId': results[element][-1]['verificationId'],
                 'evidenceSha256': wire_digest([{'climbId': climb, 'element': element, **r} for r in results[element]])})

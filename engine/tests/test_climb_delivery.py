@@ -47,7 +47,7 @@ class ClimbDeliveryTests(unittest.TestCase):
         cls.access_gate.stop()
         cls.bundle.stop()
 
-    def fixture(self,base=None,*,named=True,located=True):
+    def fixture(self,base=None,*,named=True,located=True,cite=None):
         f={**base,'subject':uid()} if base else reviewed.RevisionTests.fixture(self)
         citation={'sourceDocumentId':f['version'],'pageId':f['page'],'pageNumber':1,'sourceText':'Synthetic named climb',
                   'imageUrl':None,'locator':{},'evidenceSha256':f['sha']}
@@ -89,7 +89,7 @@ class ClimbDeliveryTests(unittest.TestCase):
             position['subject'].update(sourceSubjectId=rock['subject'],kind='boulder',parentSourceSubjectId=f['sector'])
             position['role']='subject_position'
             self.add_fact(rock,'spatial_observation',position)
-        self.add_fact(f,'subject_relation',{'schemaVersion':1,'contract':'source.subject-relation.v1','relation':'parent','targetSourceSubjectId':rock['subject']})
+        self.add_fact(f,'subject_relation',{'schemaVersion':1,'contract':'source.subject-relation.v1','relation':'parent','targetSourceSubjectId':rock['subject']},cite=cite)
         f['rock']=rock['subject']
         return f
 
@@ -183,14 +183,16 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertIsNotNone(db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt'])
             self.assertIsNotNone(db.execute("SELECT id FROM units WHERE version_id=%s AND kind='climb_topo_verify' AND input_key=%s",(f['version'],key)).fetchone())
 
-    def add_fact(self,f,field,value):
-        citation={'sourceDocumentId':f['version'],'pageId':f['page'],'pageNumber':1,'sourceText':'Synthetic named climb',
+    def add_fact(self,f,field,value,*,cite=None):
+        # cite: the document and page a fact was read from when it is not the fixture's own page (an attachment's).
+        document,page=(cite['version'],cite['page']) if cite else (f['version'],f['page'])
+        citation={'sourceDocumentId':document,'pageId':page,'pageNumber':1,'sourceText':'Synthetic named climb',
                   'imageUrl':None,'locator':{},'evidenceSha256':f['sha']}
         with connect() as db:
             fact_id=uid()
             db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
                 fact_sha256,evidence_sha256,ready,recipe) VALUES(%s,%s,%s,%s,%s,%s,'Synthetic climb',%s,%s,%s,%s,%s,true,'synthetic')''',
-                (fact_id,f['version'],f['page'],f['unit'],f['subject'],f.get('subject_kind','problem'),field,Jsonb(value),Jsonb(citation),digest(fact_id),f['sha']))
+                (fact_id,f['version'],page,f['unit'],f['subject'],f.get('subject_kind','problem'),field,Jsonb(value),Jsonb(citation),digest(fact_id),f['sha']))
             observation=f['observation'] if field=='name' else fact_revisions.observation_id(db,f['source'],f['subject'],field+':'+fact_id)
             fact_revisions.materialize(db,db.execute('SELECT * FROM facts WHERE id=%s',(fact_id,)).fetchone(),subject_id=f['subject'],observation=observation)
             fact=db.execute('SELECT * FROM facts WHERE id=%s',(fact_id,)).fetchone()
@@ -630,6 +632,78 @@ class ClimbDeliveryTests(unittest.TestCase):
             # The bytes still need a receiver receipt before a climb can promise them.
             self.assertEqual(assets.photos(db,f['version']),([],[f['subject']]))
             self.assertEqual(assets.attachments(db,f['version'],True),attachments)
+
+    def attachment(self,f,image=None):
+        """One of the source's own linked documents, adopted as its attachment, settled with one page."""
+        from rockingest_engine import source_attachments
+        child,attachment,page=uid(),uid(),uid()
+        original=image or blobs.put(b'SYNTHETIC attachment topo only')
+        with connect() as db:
+            db.execute("INSERT INTO sources(id,identity,kind,display_name,scope,parent_id) VALUES(%s,%s,'file','SYNTHETIC topos',%s,%s)",
+                       (child,child,source_attachments.SCOPE,f['source'] if f else None))
+            db.execute("""INSERT INTO versions(id,source_id,number,current,sha256,original_blob,media_type,capture_closed,complete_at)
+                VALUES(%s,%s,1,true,%s,%s,'image/png',true,now())""",(attachment,child,original,original))
+            unit=add_unit(db,attachment,'page','1',{})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(unit,))
+            db.execute("""INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256,image_blob)
+                VALUES(%s,%s,%s,1,'SYNTHETIC topos','',%s,%s,%s)""",(page,attachment,unit,original,original,image))
+        return {'source':child,'version':attachment,'page':page}
+
+    def test_a_photo_and_its_line_on_an_attachment_page_bind_to_that_image(self):
+        # The parent reads its attachments' pages as its own (source_attachments): a photograph and its
+        # line read from an attachment's page are cropped from that page's image.
+        f=self.fixture();output=io.BytesIO()
+        Image.new('RGB',(101,79),(120,130,140)).save(output,'PNG')
+        attached=self.attachment(f,blobs.put(output.getvalue()))
+        with connect() as db:
+            image=db.execute('SELECT image_blob FROM pages WHERE id=%s',(attached['page'],)).fetchone()['image_blob']
+        common={'imageSha256':image,'meaning':'Synthetic topo of the linked document'}
+        self.add_fact(f,'rock_photo',{**common,'geometry':{'type':'box','points':[{'x':.13,'y':.17},{'x':.83,'y':.91}]}},cite=attached)
+        self.add_fact(f,'topo_line',{**common,'geometry':{'type':'polyline','points':[{'x':.25,'y':.4},{'x':.7,'y':.8}]}},cite=attached)
+        with connect() as db:
+            (photo,)=assets.attachments(db,f['version'],True)
+            self.assertNotIn('unavailable',photo,'the image is found on the attachment page')
+            self.assertEqual(len(photo['drawings']),1)
+            asset=db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s',(photo['assetId'],)).fetchone()
+            with Image.open(io.BytesIO(blobs.read(asset['image_blob']))) as cropped:
+                self.assertEqual(cropped.size,(71,59))
+
+    def test_a_climb_read_from_an_attachment_page_lists_it_and_waits_for_its_copy(self):
+        # A fact read from an attachment page cites that document (interpretation_publish.source_citation):
+        # the climb lists it among its sources, and is sent only once the owner holds a copy of it.
+        attached=self.attachment(None)
+        f=self.fixture(cite=attached)
+        with connect() as db:
+            db.execute('UPDATE sources SET parent_id=%s WHERE id=%s',(f['source'],attached['source']))
+        version,rows,owner,candidate=self.candidate(f)
+        self.assertIn(attached['version'],{r['payload']['citation']['sourceDocumentId'] for r in rows})
+        omissions=[{'element':element,'reason':'Synthetic independently verified absence','sourceDocumentId':f['version'],
+            'sourceSha256':f['sha'],'assessmentId':uid(),'evidenceSha256':f['sha']} for element in candidate['missing']]
+        with connect() as db,patch.object(assessment,'omissions',return_value=omissions):
+            assembly.persist_candidate(db,version,candidate,rows,owner)
+            row=db.execute('SELECT * FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()
+            db.execute('INSERT INTO source_copy_receipts(version_id,receipt) VALUES(%s,%s)',(f['version'],Jsonb({'synthetic':True})))
+        self.assertIsNotNone(row)
+        self.assertEqual({s['sourceDocumentId'] for s in row['payload']['sources']},{f['version'],attached['version']})
+        copied=[]
+        def deliver(attempt,copy,send):
+            with patch.dict(os.environ,{'ROCKDB_APPROVED_DELIVERY_ORIGIN':'https://synthetic.invalid'}),patch.object(assembly,'token',return_value='synthetic'), \
+                 patch.object(assembly,'owner_deliveries_paused',return_value=False),patch.object(assembly,'proof'), \
+                 patch.object(assembly,'source_copy',side_effect=copy),patch.object(assembly,'send_contribution',side_effect=send), \
+                 patch.object(assembly.httpx,'Client') as client:
+                client.return_value.__enter__.return_value.get.return_value=httpx.Response(404,json={})
+                inspect.unwrap(assembly.deliver_once)(str(row['id']),attempt)
+            with connect() as db:
+                return db.execute('SELECT state,error_code FROM climb_outbox WHERE id=%s',(row['id'],)).fetchone()
+        # The parent's own copy is there; the attachment's is not: nothing is sent yet.
+        self.assertEqual(deliver(0,lambda version:copied.append(str(version['id'])),AssertionError('sent before its copy')),
+                         {'state':'waiting','error_code':'source_copy_pending'})
+        self.assertEqual(copied,[attached['version']])
+        with connect() as db:
+            db.execute('INSERT INTO source_copy_receipts(version_id,receipt) VALUES(%s,%s)',(attached['version'],Jsonb({'synthetic':True})))
+        # With both copies held, the climb is sent.
+        self.assertEqual(deliver(1,AssertionError('copied again'),RuntimeError('synthetic_sent')),
+                         {'state':'waiting','error_code':'synthetic_sent'})
 
     def test_guide_map_preserves_full_page_and_cropped_figure_as_distinct_media(self):
         f=self.fixture();crop=[.1,.2,.6,.5]

@@ -222,7 +222,10 @@ def preparation_token(db, version_id):
              FROM interpretation_units i WHERE i.version_id=v.id),
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE q.state='prepared'),max(q.created_at))
              FROM decision_requests q WHERE q.source_id=v.source_id),
-          (SELECT max(updated_at) FROM settings)) AS token
+          (SELECT max(updated_at) FROM settings),
+          -- An attachment that settles is read by the preparation of its parent (source_attachments.extend).
+          (SELECT concat_ws('/',count(*),count(c.complete_at),max(c.complete_at)) FROM sources a
+             JOIN versions c ON c.source_id=a.id AND c.current WHERE a.parent_id=v.source_id AND a.scope='attachment')) AS token
         FROM versions v WHERE v.id=%s""", (version_id,)).fetchone()['token']
 
 

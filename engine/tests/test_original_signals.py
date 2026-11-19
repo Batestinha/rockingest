@@ -111,8 +111,14 @@ class RefusingAnAbsence(unittest.TestCase):
         db, shown = self.evidence(LINKS)
         self.assertEqual(self.blockers(db, 'location', shown), ['original_location_signal:2'])
         self.assertEqual(signals.refused('location', shown), ['original_location_signal:2'])
-        # Not every element: links say nothing about a photograph.
-        self.assertEqual(self.blockers(db, 'photograph', shown), [])
+        # Not every element: map links say nothing about a photograph. Only the source's own linked
+        # documents (its topos, test_attachment_evidence) hold a photograph or a line back.
+        with patch.object(signals, 'linked_documents', return_value={}):
+            self.assertEqual(self.blockers(db, 'photograph', shown), [])
+        unread = {shown[0]['id']: [{'url': CRAG + '/topos.pdf', 'state': 'unread'}]}
+        with patch.object(signals, 'linked_documents', return_value=unread):
+            self.assertEqual(self.blockers(db, 'line', shown), ['original_linked_document:1'])
+            self.assertEqual(self.blockers(db, 'location', shown), ['original_location_signal:2'])
 
     def test_a_parking_alone_does_not_locate_a_rock(self):
         db, shown = self.evidence([{'kind': 'my_map', 'mapId': 'map-two', 'text': 'Parking', 'href': 'h'}], maps=(PARKING_ONLY,))

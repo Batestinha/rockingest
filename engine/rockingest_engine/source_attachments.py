@@ -132,6 +132,9 @@ def adopt(db, version_id):
             if not db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='source.attachment_failed'
                     AND details->>'error'=%s LIMIT 1''', (row['id'], code)).fetchone():
                 audit(db, None, 'source.attachment_failed', row['id'], {'url': row['url'], 'error': code, 'policy': POLICY})
+                # Unreadable now (original_signals): the climbs waiting for it are judged again.
+                from .original_signals import links_read
+                links_read(db, version_id)
     return adopted
 
 
@@ -162,3 +165,173 @@ def wake_parent(db, source_id):
     from .original_signals import links_read
     links_read(db, parent['id'])
     return True
+
+
+def capture_failed(db, unit, code):
+    """An attachment's capture that fails as it will keep failing (a refused or dead link, a bot challenge,
+    or a fourth failure of any kind): the document now counts as unreadable (original_signals), so the
+    parent's climbs that wait for it are judged again, once."""
+    from .capture import website_answer
+    from .original_signals import UNREADABLE_ATTEMPTS
+    if not version_is_attachment(db, unit['version_id']):
+        return False
+    settles = website_answer(code) or unit['attempt'] + 1 >= UNREADABLE_ATTEMPTS
+    # Once as it settles: a new answer, or the failure that reaches the count; the same answer again wakes nothing.
+    if not settles or (unit.get('error_code') == code and unit['attempt'] + 1 != UNREADABLE_ATTEMPTS):
+        return False
+    row = db.execute('SELECT source_id FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()
+    return wake_parent(db, row['source_id'])
+
+
+EXTENSION = 'attachment-evidence-v1'
+UNIT_PREFIX = 'attachment:'
+
+
+def unit_key(attachment_version, key):
+    return f'{UNIT_PREFIX}{attachment_version}:{key}'
+
+
+def settled(db, parent_version_id):
+    """The parent's attachments whose current version is captured and settled, with the page that links each."""
+    return db.execute('''SELECT s.id source_id,s.display_name,v.id version_id,
+            (SELECT r.page_url FROM discovered_pdfs d JOIN pdf_referrers r ON r.pdf_id=d.id
+             WHERE d.child_id=s.id ORDER BY r.page_url LIMIT 1) referrer,
+            (SELECT d.label FROM discovered_pdfs d WHERE d.child_id=s.id ORDER BY d.url LIMIT 1) label
+        FROM versions parent JOIN sources s ON s.parent_id=parent.source_id AND s.scope=%s AND s.retired_at IS NULL
+        JOIN versions v ON v.source_id=s.id AND v.current AND v.capture_closed AND v.complete_at IS NOT NULL
+        WHERE parent.id=%s ORDER BY s.id''', (SCOPE, parent_version_id)).fetchall()
+
+
+def current_versions(db, parent_version_id):
+    """The current versions of a parent's attachments, whose pages the parent reads as its own."""
+    return [str(r['id']) for r in db.execute('''SELECT v.id FROM versions parent
+        JOIN sources s ON s.parent_id=parent.source_id AND s.scope=%s AND s.retired_at IS NULL
+        JOIN versions v ON v.source_id=s.id AND v.current WHERE parent.id=%s ORDER BY v.id''',
+        (SCOPE, str(parent_version_id))).fetchall()]
+
+
+def retire_stale(db, parent_version_id, current):
+    """Units built on an attachment version that is no longer current stop projecting their facts."""
+    stale = [row for row in db.execute('''SELECT * FROM interpretation_units WHERE version_id=%s
+        AND source_key LIKE %s AND state<>'excluded' ''', (parent_version_id, UNIT_PREFIX + '%')).fetchall()
+             if row['source_key'].split(':')[1] not in current]
+    for row in stale:
+        db.execute("UPDATE interpretation_units SET state='excluded',completed_at=coalesce(completed_at,now()) WHERE id=%s",
+                   (row['id'],))
+        if row['revision_id']:
+            # A unit's projection head decides which of its facts are current: none, once its page is superseded.
+            db.execute('''INSERT INTO interpretation_projection_heads(interpretation_id,revision_id,evidence_blob,policy,
+                    active_fact_ids,pending_fact_ids,required_targets) VALUES(%s,%s,%s,%s,'[]','[]','[]')
+                ON CONFLICT(interpretation_id) DO UPDATE SET active_fact_ids='[]',pending_fact_ids='[]',
+                    required_targets='[]',policy=excluded.policy,updated_at=now()''',
+                (row['id'], row['revision_id'], row['evidence_blob'], EXTENSION))
+        audit(db, None, 'interpretation.attachment_retired', row['id'],
+              {'sourceKey': row['source_key'], 'policy': EXTENSION})
+    if stale:
+        # Climbs that used the superseded pages' facts are assembled again without them.
+        subjects = [str(r['source_subject_id']) for r in db.execute('''SELECT DISTINCT b.source_subject_id
+            FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id JOIN source_entity_bindings b ON b.entity_key=f.subject_key
+            WHERE p.interpretation_id=ANY(%s::uuid[])''', ([str(r['id']) for r in stale],)).fetchall()]
+        if subjects:
+            from .climb_assembly import request
+            request(db, parent_version_id, subjects=subjects)
+    return len(stale)
+
+
+def extend(db, parent_version):
+    """The parent's run also reads its settled attachments' pages: once per attachment version.
+
+    Only units built from attachment pages are added; the parent's own pages and units are never
+    re-read or reset. A completed run re-opens only when something was added."""
+    from .interpretation_evidence import RECIPE, pdf_bundles, placements, placement_index
+    from .image_variants import ownership_anchors, primary_anchor, CANDIDATES
+    from .db import canonical, digest, stable_id
+    from . import blobs
+    from psycopg.types.json import Jsonb
+    parent = str(parent_version['id'])
+    if not db.execute('SELECT 1 FROM interpretation_runs WHERE version_id=%s', (parent,)).fetchone():
+        return 0  # The parent's own manifest comes first.
+    attachments = settled(db, parent)
+    # Retired only once replaced: a current version that is briefly unsettled keeps what was read from it.
+    retire_stale(db, parent, set(current_versions(db, parent)))
+    added = 0
+    for attachment in attachments:
+        version = str(attachment['version_id'])
+        # Once per attachment version, even one with no page to read (its audit says it was read).
+        if extended(db, parent, version) or db.execute('SELECT 1 FROM interpretation_units WHERE version_id=%s AND source_key LIKE %s LIMIT 1',
+                                                       (parent, unit_key(version, '%'))).fetchone():
+            continue
+        base = db.execute('SELECT coalesce(max(ordinal),0) n FROM interpretation_units WHERE version_id=%s',
+                          (parent,)).fetchone()['n']
+        index = placement_index(db, version)
+        context = {'sourceId': str(attachment['source_id']), 'title': attachment['display_name'],
+                   'linkedFrom': attachment['referrer'], 'linkText': attachment['label']}
+        for packet in pdf_bundles(db, version):
+            packet = {**packet, 'sourceKey': unit_key(version, packet['sourceKey']), 'attachmentOf': context,
+                      'ordinal': base + packet['ordinal']}
+            identifier = stable_id(parent, RECIPE, packet['sourceKey'])
+            page_ids = placements(db, version, ownership_anchors(packet), index)
+            primary = primary_anchor(packet)
+            inserted = db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
+                VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id''',
+                (identifier, parent, packet['sourceKey'], blobs.put(canonical(packet)), Jsonb(page_ids),
+                 packet['ordinal'])).fetchone()
+            if not inserted:
+                continue
+            added += 1
+            if primary and primary.get(CANDIDATES):
+                db.execute("UPDATE interpretation_units SET state='verifying' WHERE id=%s AND revision_id IS NULL", (identifier,))
+            for anchor in packet['anchors']:
+                db.execute('''INSERT INTO evidence_anchors(id,interpretation_id,page_id,content_sha256,kind,data)
+                    VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
+                    (anchor['id'], identifier, anchor['pageId'], digest(anchor), anchor['kind'], Jsonb(anchor)))
+        audit(db, None, 'interpretation.attachment_extended', parent,
+              {'attachmentVersion': version, 'policy': EXTENSION})
+    # A completed run re-opens only when there is something new for it to read.
+    if added:
+        db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s AND state<>'active'",
+                   (parent,))
+        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (parent,))
+    announce_read(db, parent, attachments)
+    return added
+
+
+def announce_read(db, parent, attachments):
+    """Once the parent has read an attachment version, wake the climbs whose absences waited for it (once)."""
+    from .original_signals import links_read
+    for attachment in attachments:
+        version = str(attachment['version_id'])
+        read = db.execute('''SELECT count(*) n, count(*) FILTER (WHERE state IN ('complete','excluded')) done
+            FROM interpretation_units WHERE version_id=%s AND source_key LIKE %s''', (parent, unit_key(version, '%'))).fetchone()
+        # A version with nothing to read (no page, or a download no reader opens) is read once extended.
+        if read['done'] < read['n'] or not extended(db, parent, version) or db.execute('''SELECT 1 FROM audit WHERE resource_id=%s
+                AND action='interpretation.attachment_read' AND details->>'attachmentVersion'=%s LIMIT 1''',
+                (parent, version)).fetchone():
+            continue
+        audit(db, None, 'interpretation.attachment_read', parent, {'attachmentVersion': version, 'units': read['n'], 'policy': EXTENSION})
+        links_read(db, parent)
+        if read['n']:
+            reopen_absences(db, parent, attachment['source_id'])
+
+
+def extended(db, parent, attachment_version):
+    return bool(db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='interpretation.attachment_extended'
+        AND details->>'attachmentVersion'=%s LIMIT 1''', (str(parent), str(attachment_version))).fetchone())
+
+
+def reopen_absences(db, parent, attachment_source):
+    """Climbs whose photo or line absence was accepted while this document could not be read are asked
+    again now that it is read: the absence was a visible gap, never a permanent one."""
+    urls = [r['url'] for r in db.execute('''SELECT url FROM sources WHERE id=%s AND url IS NOT NULL
+        UNION SELECT url FROM discovered_pdfs WHERE child_id=%s''', (str(attachment_source), str(attachment_source))).fetchall()]
+    if not urls:
+        return 0
+    climbs = sorted({r['climb'] for r in db.execute('''SELECT a.details->>'climbId' climb FROM audit a
+        WHERE a.resource_id=%s AND a.action='climb.absence_beside_unreadable_document'
+        AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(a.details->'documents') d WHERE d=ANY(%s))''',
+        (str(parent), urls)).fetchall() if r['climb']})
+    if climbs:
+        # A climb is named by its climb id, or by its work row when it has none (climb_work).
+        db.execute('''UPDATE climb_work SET generation=generation+1,updated_at=now() WHERE version_id=%s
+            AND (climb_id=ANY(%s) OR id::text=ANY(%s))''', (str(parent), climbs, climbs))
+    return len(climbs)

@@ -218,7 +218,9 @@ def source_citation(version_id,anchor,page,quote,feature=None):
         locator.update(evidenceKind='visual',imageSha256=anchor['imageSha256'])
         if feature:
             locator.update(region=k.geometry_bounds(feature['geometry']),featureGeometry=feature['geometry'])
-    cite={'sourceDocumentId':str(version_id),'pageId':str(page['id']),'pageNumber':page['number'],
+    # The document that holds the page: an attachment's page cites the attachment, which the
+    # climb then lists and copies as one of its sources. Any other page is in version_id itself.
+    cite={'sourceDocumentId':str(page.get('version_id') or version_id),'pageId':str(page['id']),'pageNumber':page['number'],
           'sourceText':quote or anchor.get('text','') or (feature or {}).get('label') or (feature or {}).get('meaning') or page['title'],
           'imageUrl':f"/api/workspace/v1/pages/{page['id']}/image" if page.get('image_blob') else None,'locator':locator}
     cite['evidenceSha256']=digest(cite)
