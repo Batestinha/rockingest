@@ -319,10 +319,9 @@ def cached_snapshot(source_id, *, db=None, clock=time.monotonic):
         hit = _SNAPSHOTS.get(source_id)
         if hit and hit[1] == marker and clock() - hit[0] < SNAPSHOT_TTL_SECONDS:
             return _snapshot_body(source_id, hit[2])  # parsed anew: no caller shares a mutable copy
-    text = _snapshot_text(source_id)
-    body = _snapshot_body(source_id, text)
+    body = snapshot(source_id)  # the one fetch seam
     with _SNAPSHOT_LOCK:
-        _SNAPSHOTS[source_id] = (clock(), marker, text)
+        _SNAPSHOTS[source_id] = (clock(), marker, json.dumps(body))
     return body
 
 

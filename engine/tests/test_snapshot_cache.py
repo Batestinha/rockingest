@@ -13,7 +13,7 @@ class SnapshotCacheTests(unittest.TestCase):
         self.addCleanup(assembly._SNAPSHOTS.clear)
         self.fetches = []
         self.marker = {'a': (1, 't', 't', 0, 0), 'b': (5, 't', 't', 0, 0)}
-        patcher = patch.object(assembly, '_snapshot_text', side_effect=self.fetch)
+        patcher = patch.object(assembly, 'snapshot', side_effect=self.fetch)
         patcher.start(); self.addCleanup(patcher.stop)
         marker = patch.object(assembly, 'outbox_marker', side_effect=lambda db, source: self.marker[source])
         marker.start(); self.addCleanup(marker.stop)
@@ -21,7 +21,7 @@ class SnapshotCacheTests(unittest.TestCase):
 
     def fetch(self, source):
         self.fetches.append(source)
-        return json.dumps({'sourceId': source, 'heads': [], 'aliases': [], 'n': len(self.fetches)})
+        return {'sourceId': source, 'heads': [], 'aliases': [], 'n': len(self.fetches)}
 
     def get(self, source):
         return assembly.cached_snapshot(source, db=object(), clock=lambda: self.now[0])
@@ -48,9 +48,12 @@ class SnapshotCacheTests(unittest.TestCase):
         self.assertEqual(self.fetches, ['a', 'b'])
 
     def test_a_mismatched_source_is_refused_even_from_the_owner(self):
-        with patch.object(assembly, '_snapshot_text', return_value=json.dumps({'sourceId': 'other'})):
-            with self.assertRaisesRegex(RuntimeError, 'climb_identity_mismatch'):
-                self.get('a')
+        self.get('a')
+        with assembly._SNAPSHOT_LOCK:  # a cached body is checked again on every hit
+            stamp, marker, _ = assembly._SNAPSHOTS['a']
+            assembly._SNAPSHOTS['a'] = (stamp, marker, json.dumps({'sourceId': 'other'}))
+        with self.assertRaisesRegex(RuntimeError, 'climb_identity_mismatch'):
+            self.get('a')
 
 
 if __name__ == '__main__':
