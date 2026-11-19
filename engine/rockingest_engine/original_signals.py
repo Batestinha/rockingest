@@ -429,35 +429,63 @@ def matched_loose(db, version, evidence, identity):
             for feature in document.get('loose', []) if could_be(feature['label'], identity)]
 
 
-def loose_state(db, version, feature, climb):
-    """request: never re-checked for this climb; pending: its re-check has not been reviewed yet;
-    parked: re-checked and reviewed, or a re-check could not be asked, and still untied.
+def _asked(db, version, feature, action):
+    """The latest re-check of this feature's attachment unit that covered it (one per unit and revision)."""
+    row = db.execute('''SELECT details FROM audit WHERE resource_id=%s AND action=%s AND details->>'unit'=%s
+        AND details->'features' ? %s ORDER BY id DESC LIMIT 1''',
+        (str(version['id']), action, str(feature['unit']), feature['feature_key'])).fetchone()
+    return row['details'] if row else None
 
-    A line labelled for this climb on the source's own topo is strong evidence the line EXISTS, so its
-    absence is never accepted (contract decision 2026-11-19): a parked hold stays visible and is judged
-    again when the line's binding changes, the attachment changes, or a stronger route is configured."""
-    asked = db.execute('''SELECT details FROM audit WHERE resource_id=%s AND action='climb.loose_line_recheck'
-        AND details->>'feature'=%s AND details->>'climbId'=%s ORDER BY id DESC LIMIT 1''',
-        (str(version['id']), feature['feature_key'], str(climb))).fetchone()
-    if not asked:
+
+def _reviewed(feature, asked):
+    """Whether the re-check asked has been answered: a newer complete revision, or none could be asked."""
+    return not asked.get('requested') or feature['state'] == 'complete' and feature['revision'] != asked.get('revision')
+
+
+def loose_state(db, version, feature, climb=None):
+    """request: its page was never re-checked for untied lines; pending: a re-check has not been reviewed yet;
+    escalate: re-checked and still untied, and a stronger (escalation) route is configured;
+    parked: re-checked (and escalated, when a route existed) and still untied.
+
+    A line labelled for a climb on the source's own topo is strong evidence the line EXISTS, so that climb's
+    absence is never accepted (contract decision 2026-11-19). Parked stays visible and is judged again when
+    the line's binding changes, the attachment changes, or an escalation route is configured. Re-checks are
+    per attachment unit and revision, covering all its untied lines at once (ingestion speed, cost)."""
+    from .topo_cleanup_recovery import escalation_route
+    first = _asked(db, version, feature, 'climb.loose_line_recheck')
+    if not first:
         return 'request'
-    details = asked['details']
-    if not details.get('requested'):
-        return 'parked'
-    return 'parked' if feature['state'] == 'complete' and feature['revision'] != details.get('revision') else 'pending'
+    if not _reviewed(feature, first):
+        return 'pending'
+    escalated = _asked(db, version, feature, 'climb.loose_line_escalated')
+    if not escalated:
+        return 'escalate' if escalation_route(db) else 'parked'
+    return 'parked' if _reviewed(feature, escalated) else 'pending'
 
 
-def request_loose_recheck(db, version, feature, climb, identity):
-    """One native re-check of the attachment page: is this untied line the climb's? Once per (feature, climb)."""
+def request_loose_recheck(db, version, feature, climb, identity, *, escalation=False):
+    """One native re-check of an attachment page for ALL its untied lines (then, at most once, on the
+    escalation route): tie each to the climb the source shows, or say none. Once per unit, revision and step."""
     from .climb_recovery import recheck
     from .db import audit, stable_id
-    reason = (f"An untied {feature['kind']} labelled {feature['label']!r} on the source's own linked document may be "
-              f"the climb {identity.get('name') or identity.get('printedLabel')!r}. Tie it to that climb if the source shows "
-              'it is, or say it is not; never tie it on its label alone.')
-    request = stable_id('loose-line-recheck', feature['feature_key'], str(climb))
-    asked = recheck(db, feature['unit'], ['feature:' + feature['feature_key']], reason, request, climb_id=str(climb))
-    audit(db, None, 'climb.loose_line_recheck', version['id'], {'feature': feature['feature_key'], 'climbId': str(climb),
-          'revision': feature['revision'], 'requested': asked is not None, 'policy': POLICY})
+    action = 'climb.loose_line_escalated' if escalation else 'climb.loose_line_recheck'
+    if db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action=%s AND details->>'unit'=%s
+            AND details->>'revision'=%s LIMIT 1''', (str(version['id']), action, str(feature['unit']), feature['revision'])).fetchone():
+        return False
+    lines = sorted({(f['feature_key'], f['kind'], f['label']) for d in linked_documents(db, version).values() for doc in d
+                    for f in doc.get('loose', []) if str(f['unit']) == str(feature['unit']) and f['revision'] == feature['revision']}
+                   | {(feature['feature_key'], feature['kind'], feature['label'])})
+    listed = '; '.join(f'{kind} labelled {label!r}' for _key, kind, label in lines[:40])
+    reason = (f"The source's own linked document has untied features on this page: {listed}. Tie each to the place or "
+              f"climb the source shows it belongs to (one is likely {identity.get('name') or identity.get('printedLabel')!r}), "
+              'or say it belongs to none; never tie one on its label alone.')
+    keys = [key for key, _kind, _label in lines]
+    request = stable_id('loose-line-recheck', str(feature['unit']), feature['revision'], 'escalated' if escalation else 'native')
+    asked = recheck(db, feature['unit'], ['feature:' + key for key in keys], reason, request, climb_id=str(climb),
+                    escalation=escalation)
+    audit(db, None, action, version['id'], {'unit': str(feature['unit']), 'revision': feature['revision'], 'features': keys,
+          'climbId': str(climb), 'requested': asked is not None, 'policy': POLICY})
+    return True
 
 
 def slice_documents(db, version, evidence, state):
@@ -540,7 +568,7 @@ def absence_blockers(db, version, element, evidence, identity=None, climb=None):
         # native re-check first (request_loose_recheck); still untied, it stays held, parked and visible.
         # Untied lines labelled for no climb hold no one; an accepted absence lists them.
         states = [loose_state(db, version, f, climb) for f in matched_loose(db, version, evidence, identity)] if climb is not None else []
-        owed, parked = sum(s != 'parked' for s in states), sum(s == 'parked' for s in states)
+        owed, parked = sum(state != 'parked' for state in states), sum(state == 'parked' for state in states)
         return ((['original_linked_document:%d' % len(unread)] if unread else []) +
                 ['original_linked_document_unreadable:' + code for code in ours] +
                 (['original_linked_document_unbound:%d' % owed] if owed else []) +

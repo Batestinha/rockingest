@@ -169,8 +169,9 @@ def ask(db, version, candidate, question, *, plan=True):
         refused = signals.absence_blockers(db, version, element, evidence, identity=mine, climb=candidate['id'])
         if plan and any(code.startswith('original_linked_document_unbound') for code in refused):
             for feature in signals.matched_loose(db, version, evidence, mine):
-                if signals.loose_state(db, version, feature, candidate['id']) == 'request':
-                    signals.request_loose_recheck(db, version, feature, candidate['id'], mine)
+                step = signals.loose_state(db, version, feature, candidate['id'])
+                if step in ('request', 'escalate'):
+                    signals.request_loose_recheck(db, version, feature, candidate['id'], mine, escalation=step == 'escalate')
         key = stable_id(original.POLICY, version['id'], shared['id'] if shared else candidate['id'], element, dependency, index)
         data = {'questionPolicy': original.POLICY, 'questionId': key,
             'dependencySha256': dependency, 'subjectIds': question['subjectIds'],
@@ -318,8 +319,9 @@ def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True
                                                climb=candidate['id']) if state == 'absent' else []
             if plan and any(code.startswith('original_linked_document_unbound') for code in refused):
                 for feature in signals.matched_loose(db, version, evidence, mine):
-                    if signals.loose_state(db, version, feature, candidate['id']) == 'request':
-                        signals.request_loose_recheck(db, version, feature, candidate['id'], mine)
+                    step = signals.loose_state(db, version, feature, candidate['id'])
+                    if step in ('request', 'escalate'):
+                        signals.request_loose_recheck(db, version, feature, candidate['id'], mine, escalation=step == 'escalate')
             if refused:
                 state = 'refused'
                 if plan:

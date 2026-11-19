@@ -158,10 +158,24 @@ class TheParentReadsItsAttachments(unittest.TestCase):
             self.assertEqual(guard(seven, 'climb-7'), ['original_linked_document_unbound_parked:1'])
             fresh = dict(db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone())
             self.assertIn('untied lines labelled 7', signals.unreadable_note(signals.unreadable_documents(db, fresh, 'photograph', evidence)))
+            (feature,) = signals.matched_loose(db, fresh, evidence, seven)
             # A re-check that could not be asked is parked the same way, never accepted.
             with patch('rockingest_engine.climb_recovery.recheck', return_value=None):
-                signals.request_loose_recheck(db, fresh, {**feature, 'revision': str(newer)}, 'climb-8', {'printedLabel': '7'})
+                self.assertTrue(signals.request_loose_recheck(db, fresh, feature, 'climb-8', {'printedLabel': '7'}))
             self.assertEqual(guard({'printedLabel': '7'}, 'climb-8'), ['original_linked_document_unbound_parked:1'])
+            # With an escalation route configured, the next step is ONE escalated re-check of the page, not parking.
+            with patch('rockingest_engine.topo_cleanup_recovery.escalation_route', return_value=True):
+                self.assertEqual(guard(seven, 'climb-7'), ['original_linked_document_unbound:1'])
+                fresh = dict(db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone())
+                (feature,) = signals.matched_loose(db, fresh, evidence, seven)
+                self.assertEqual(signals.loose_state(db, fresh, feature), 'escalate')
+                with patch('rockingest_engine.climb_recovery.recheck', return_value={'id': 'synthetic'}) as escalated:
+                    self.assertTrue(signals.request_loose_recheck(db, fresh, feature, 'climb-7', seven, escalation=True))
+                    self.assertFalse(signals.request_loose_recheck(db, fresh, feature, 'climb-9', seven, escalation=True),
+                                     'one re-check per page and revision, whichever climb asks')
+                self.assertTrue(escalated.call_args.kwargs['escalation'])
+                self.assertEqual(signals.loose_state(db, fresh, feature), 'pending')
+            self.assertEqual(guard(seven, 'climb-7'), ['original_linked_document_unbound:1'], 'held while escalated')
             # Once identity work ties the line, nothing holds the climb.
             tied, subject = 'tied-' + str(uid()), uid()
             db.execute('UPDATE topo_features SET relationships=%s WHERE revision_id=%s',
