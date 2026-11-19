@@ -286,7 +286,7 @@ def escalation_available(db):
     """A chosen escalation route with at least one enabled account of its kind."""
     from .provider import configured_accounts
     row = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
-    if not row:
+    if not row or not row['configuration'].get('connections'):
         return False
     policy = (row['configuration'].get('routing') or {}).get('tasks', {}).get(ESCALATION_TASK) or {}
     return any(choice and configured_accounts(row['configuration'], choice)
