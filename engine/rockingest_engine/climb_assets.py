@@ -69,6 +69,9 @@ def attachments(db, version_id, plan=False, *, subjects=None):
         if parent:parent_claims.setdefault(fact['sourceSubjectId'],set()).add(parent)
     # Conflicting parent evidence is held by assembly; it cannot select a photo.
     parents={subject:next(iter(values)) for subject,values in parent_claims.items() if len(values)==1}
+    # The parent reads its attachments' pages as its own (source_attachments): their images are its originals too.
+    from .source_attachments import current_versions
+    documents=[str(version_id),*current_versions(db,version_id)]
     for fact in active:
         try:
             value=fact['value']
@@ -81,8 +84,8 @@ def attachments(db, version_id, plan=False, *, subjects=None):
                 points=geometry['points'];x=min(p['x'] for p in points);y=min(p['y'] for p in points)
                 box=(x,y,max(p['x'] for p in points)-x,max(p['y'] for p in points)-y)
                 if min(x,y)<0 or min(box[2:])<=0 or x+box[2]>1.000001 or y+box[3]>1.000001:raise ValueError('invalid_photo_crop')
-            page=db.execute('SELECT image_blob,number FROM pages WHERE version_id=%s AND image_blob=%s LIMIT 1',
-                            (version_id,value.get('imageSha256'))).fetchone()
+            page=db.execute('''SELECT image_blob,number FROM pages WHERE version_id=ANY(%s::uuid[]) AND image_blob=%s
+                ORDER BY version_id=%s::uuid DESC LIMIT 1''',(documents,value.get('imageSha256'),str(version_id))).fetchone()
             if page is None and value.get('featureId'):
                 feature=db.execute('''SELECT f.image_sha256 image_blob FROM topo_features f JOIN interpretation_units i ON i.id=f.interpretation_id
                     WHERE f.id=%s AND f.image_sha256=%s AND i.version_id=%s AND f.ready AND NOT f.superseded''',

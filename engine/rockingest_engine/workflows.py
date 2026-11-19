@@ -936,6 +936,9 @@ def attempt_unit(unit_id, attempt):
             from .recovery import execution_wait
             if not execution_wait(code):
                 db.execute('UPDATE units SET last_execution_error=%s WHERE id=%s', (code, unit_id))
+                # An attachment that will keep failing no longer holds its parent's absences back.
+                from .source_attachments import capture_failed
+                capture_failed(db, locked, code)
             if locked['kind'] in ('parser_observe','parser_verify_observation'):
                 from .parser_component_feedback import failed as observation_failed
                 if observation_failed(db,locked,code):
