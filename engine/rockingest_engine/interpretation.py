@@ -866,6 +866,9 @@ def activate(db, row):
 
 
 def prepare(db, version):
+    from .source_attachments import version_is_attachment
+    if version_is_attachment(db, version['id']):
+        return False  # Its parent reads an attachment's pages (contract decision A, 2026-11-19).
     from .preparation_timings import observe
     with observe(version['id'],preparation=True) as call:
         return _prepare(db,version,call)
@@ -1892,6 +1895,12 @@ def commit(db,unit,version,result):
 def completion(db,version_id):
     if db.execute('SELECT 1 FROM versions WHERE id=%s AND NOT capture_closed',(version_id,)).fetchone():
         return False
+    from .source_attachments import version_is_attachment
+    from .source_lifecycle import PRIMARY_WORK_SQL
+    if version_is_attachment(db,version_id):
+        # Captured for its parent, which reads it: settled once its own capture work is done.
+        return not db.execute(f'SELECT 1 FROM units WHERE version_id=%s AND receipt IS NULL AND {PRIMARY_WORK_SQL}',
+                              (version_id,)).fetchone()
     from .interpretation_publish import pending as readiness_pending
     if readiness_pending(db,version_id):return False
     run=db.execute('SELECT * FROM interpretation_runs WHERE version_id=%s',(version_id,)).fetchone()
