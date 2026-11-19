@@ -120,7 +120,8 @@ class TheParentReadsItsAttachments(unittest.TestCase):
             # A document too large to show whole is never cut short: nothing is shown, and its reading accounts for it.
             with patch.object(signals, 'SHOWN_PICTURES', 0):
                 self.assertEqual(original.attached_documents(db, dict(row), 'line', own), own)
-            # A line its reading found but tied to no place or climb holds the absence until identity work ties it.
+            # A line its reading found but tied to nothing holds only the climb it could be (its printed label),
+            # for one native re-check; then the absence is judged either way. Other climbs are never held.
             from rockingest_engine.db import uid, add_unit
             from psycopg.types.json import Jsonb
             work = add_unit(db, version, 'understand', 'synthetic-' + str(first_page), {})
@@ -129,18 +130,38 @@ class TheParentReadsItsAttachments(unittest.TestCase):
                 VALUES(%s,%s,%s,%s,'[]')''', (revision, units[1]['id'], work, 'a' * 64))
             db.execute('UPDATE interpretation_units SET revision_id=%s WHERE id=%s', (revision, units[1]['id']))
             db.execute('''INSERT INTO topo_features(id,interpretation_id,revision_id,feature_key,image_sha256,kind,label,geometry,relationships,citation)
-                VALUES(%s,%s,%s,'line-1',%s,'route_line','1',%s,%s,'{}')''', (uid(), units[1]['id'], revision, '9' * 64,
+                VALUES(%s,%s,%s,'line-7',%s,'route_line','7',%s,%s,'{}')''', (uid(), units[1]['id'], revision, '9' * 64,
                 Jsonb({'type': 'LineString', 'coordinates': [[0.1, 0.2], [0.3, 0.4]]}), Jsonb({'featureKeys': [], 'subjectKeys': []})))
-            fresh = db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone()
-            self.assertEqual(signals.absence_blockers(db, dict(fresh), 'photograph', evidence), ['original_linked_document_unbound:1'])
-            before = db.execute('SELECT generation FROM climb_work WHERE version_id=%s', (version,)).fetchone()['generation']
-            attachments.extend(db, fresh)
-            attachments.extend(db, fresh)
-            self.assertEqual(db.execute('SELECT generation FROM climb_work WHERE version_id=%s', (version,)).fetchone()['generation'],
-                             before + 1, 'a change in loose lines wakes the held climbs once')
-            db.execute('UPDATE topo_features SET superseded=true WHERE revision_id=%s', (revision,))
-            fresh = db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone()
-            self.assertEqual(signals.absence_blockers(db, dict(fresh), 'photograph', evidence), [])
+            generation = lambda: db.execute('SELECT generation FROM climb_work WHERE version_id=%s', (version,)).fetchone()['generation']  # noqa: E731
+            before = generation()
+            for _ in range(2):
+                attachments.extend(db, db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone())
+            self.assertEqual(generation(), before + 1, 'a change in untied lines wakes the held climbs once')
+            seven, other = {'name': 'Big Line', 'printedLabel': '7'}, {'name': 'Small Line', 'printedLabel': '2'}
+            guard = lambda who, climb: signals.absence_blockers(  # noqa: E731
+                db, dict(db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone()), 'photograph', evidence,
+                identity=who, climb=climb)
+            self.assertEqual(guard(other, 'climb-2'), [], 'a line labelled for another climb never holds this one')
+            self.assertEqual(guard(seven, 'climb-7'), ['original_linked_document_unbound:1'])
+            fresh = dict(db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone())
+            (feature,) = signals.matched_loose(db, fresh, evidence, seven)
+            with patch('rockingest_engine.climb_recovery.recheck', return_value={'id': 'synthetic'}) as asked:
+                signals.request_loose_recheck(db, fresh, feature, 'climb-7', seven)
+            asked.assert_called_once()
+            self.assertEqual(guard(seven, 'climb-7'), ['original_linked_document_unbound:1'], 'held until the re-check is reviewed')
+            # Reviewed (a newer revision, complete) and still untied: the hold ends; the absence names the line.
+            newer = uid()
+            db.execute('''INSERT INTO interpretation_revisions(id,interpretation_id,work_id,graph_blob,validation)
+                VALUES(%s,%s,%s,%s,'[]')''', (newer, units[1]['id'], add_unit(db, version, 'understand', 'synthetic-2', {}), 'b' * 64))
+            db.execute("UPDATE topo_features SET revision_id=%s WHERE revision_id=%s", (newer, revision))
+            db.execute("UPDATE interpretation_units SET revision_id=%s,state='complete' WHERE id=%s", (newer, units[1]['id']))
+            self.assertEqual(guard(seven, 'climb-7'), [])
+            fresh = dict(db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone())
+            self.assertIn('untied lines labelled 7', signals.unreadable_note(signals.unreadable_documents(db, fresh, 'photograph', evidence)))
+            # A re-check that could not be asked ends the hold at once (never an open-ended wait).
+            with patch('rockingest_engine.climb_recovery.recheck', return_value=None):
+                signals.request_loose_recheck(db, fresh, {**feature, 'revision': str(newer)}, 'climb-8', {'printedLabel': '7'})
+            self.assertEqual(guard({'printedLabel': '7'}, 'climb-8'), [])
             # A new attachment version retires the old units' facts and is read afresh.
             second, _ = self.attachment_version(db, child, 2, 'Sector topo, second edition.')
             self.assertEqual(attachments.extend(db, row), 1)

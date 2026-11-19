@@ -16,6 +16,7 @@ climbs of its own; its evidence serves the parent's climbs. Parts of a guide ser
 Only documents count (a PDF, or a linked JPEG/PNG/WebP). Third-party documents, map services,
 embeds, trackers and video stay outside the source.
 """
+import json
 import re
 from urllib.parse import unquote, urlsplit
 
@@ -352,21 +353,25 @@ def announce_read(db, parent, attachments):
 
 
 def announce_accounted(db, parent, attachments):
-    """When identity work ties a read attachment's loose lines (original_signals.loose_lines), the climbs
-    held as original_linked_document_unbound are judged again: once per change of the count."""
+    """When a read attachment's untied lines change (tied by identity work, or re-checked and reviewed:
+    original_signals.loose_state), the climbs held as original_linked_document_unbound are judged again,
+    once per change."""
+    import hashlib
     from .original_signals import loose_lines, links_read
     loose = loose_lines(db, parent)
     for attachment in attachments:
         version = str(attachment['version_id'])
         if not extended(db, parent, version):
             continue
-        count = int(loose.get(version, 0))
-        last = db.execute('''SELECT (details->>'loose')::int n FROM audit WHERE resource_id=%s
+        lines = sorted((f['feature_key'], f['revision'] or '', f['state']) for f in loose.get(version, []))
+        state = hashlib.sha256(json.dumps(lines).encode()).hexdigest()[:16] if lines else ''
+        last = db.execute('''SELECT details->>'state' state FROM audit WHERE resource_id=%s
             AND action='interpretation.attachment_accounted' AND details->>'attachmentVersion'=%s
             ORDER BY id DESC LIMIT 1''', (parent, version)).fetchone()
-        if (last['n'] if last else 0) == count:
+        if (last['state'] if last else '') == state:
             continue
-        audit(db, None, 'interpretation.attachment_accounted', parent, {'attachmentVersion': version, 'loose': count, 'policy': EXTENSION})
+        audit(db, None, 'interpretation.attachment_accounted', parent,
+              {'attachmentVersion': version, 'loose': len(lines), 'state': state, 'policy': EXTENSION})
         links_read(db, parent)
 
 
