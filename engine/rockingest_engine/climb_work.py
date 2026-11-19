@@ -750,7 +750,38 @@ def owner_references(db,job,rows,owner):
         requirements.attach(db,job['id'],job['generation'],[requirement],blocking=False)
 
 
+_PHASES = contextvars.ContextVar('climb_completion_phases', default=None)
+# Completions slower than this log where their time went (one line each).
+SLOW_COMPLETION_SECONDS = 30
+
+
+def phase(name):
+    """Mark the end of one completion phase (no-op outside complete())."""
+    import time
+    held = _PHASES.get()
+    if held is not None:
+        now = time.monotonic()
+        held['phases'].append([name, round((now - held['last']) * 1000)])
+        held['last'] = now
+
+
 def complete(work_id, generation):
+    """Complete one climb; a slow completion logs its phases, to find what holds the lane."""
+    import json, logging, time
+    started = time.monotonic()
+    token = _PHASES.set({'last': started, 'phases': []})
+    try:
+        return _complete(work_id, generation)
+    finally:
+        held = _PHASES.get()
+        _PHASES.reset(token)
+        total = time.monotonic() - started
+        if total >= SLOW_COMPLETION_SECONDS:
+            logging.getLogger(__name__).info('slow climb completion %s', json.dumps(
+                {'workId': str(work_id), 'milliseconds': round(total * 1000), 'phases': held['phases']}))
+
+
+def _complete(work_id, generation):
     from . import climb_assembly as assembly, climb_assets as assets
     from .climb_readiness import settled_subjects, pending_climb_work
     with connect() as db:
@@ -782,7 +813,9 @@ def complete(work_id, generation):
                 return
             db.commit()
         chain = {}
+        phase('outline')
         subjects, rows = context(db, version['id'], job['subject_id'], structure, chain)
+        phase('context')
         from .auto_publish import review_context
         if review_context(db,version,subjects):
             db.commit()
@@ -824,7 +857,9 @@ def complete(work_id, generation):
         settled = sorted(set(settled) | set(inventory))
         from .climb_discovery import obligations as original_obligations
         original_obligations(db,job,pending,obligations)
+        phase('settled_inventory')
         source_requirements(db, job, subjects, rows, settled, pending, obligations, inventory=inventory)
+        phase('requirements')
         # Resolving a shared requirement can wake another climb. Release those
         # row locks before native recovery takes its version -> root locks.
         db.commit()
@@ -850,11 +885,14 @@ def complete(work_id, generation):
             return
         rows = sorted([*rows, *evidence_rows], key=lambda r: (r['created_at'], str(r['revision_id'])))
         media_subjects = sorted(set(subjects) | set(evidence))
+        phase('native')
         assets.plan(db, version['id'], subjects=media_subjects, job=job)
         climb_media, pending_media = media(db, version, media_subjects, structure, plan=True, evidence=evidence)
         from .source_labels import labels
         label = next((s for s in labels(db) if s['sourceId']==str(version['source_id'])), None)
+    phase('media')
     owner = assembly.snapshot(str(version['source_id']))
+    phase('owner_snapshot')
     raw = [{'sequence':i+1,'receivedAt':r['created_at'].isoformat(), 'fact':{**r['payload'],
         'approval':{'kind':'system_derivation' if r['automatic'] else 'fact_decision'}}} for i,r in enumerate(rows)]
     candidate = assembly.compiler('assembleClimb', {'climbSubjectId':str(job['subject_id']),
@@ -880,7 +918,9 @@ def complete(work_id, generation):
         # A source preparation pass holds this lock for its whole pass; waiting for
         # it is ordinary, and failing after 30 s only retried the climb later.
         db.execute("SET LOCAL statement_timeout='150s'")
+        phase('compile')
         db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version['id'],))
+        phase('version_lock_wait')
         fresh_rows=[*assembly.approved_rows(db,version['id'],subjects),
                     *outline_evidence(db,version['id'],structure,subjects)[0]]
         fresh_settled=sorted(settled_subjects(db,version['id'],subjects))
@@ -895,8 +935,10 @@ def complete(work_id, generation):
                 blocker='["inputs_changed_during_completion"]',updated_at=now() WHERE id=%s''',
                 (generation,generation,candidate['id'],work_id))
             return
+        phase('fresh_check')
         owner_references(db,job,rows,owner)
         assembly.persist_candidate(db, version, candidate, rows, owner)
+        phase('persist')
         identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], assembly.RECIPE)
         outbox = db.execute("SELECT state,receipt FROM climb_outbox WHERE assembly_id=%s AND state<>'superseded' ORDER BY revision DESC LIMIT 1", (identifier,)).fetchone()
         state = ('imported' if outbox['state']=='delivered' and (outbox.get('receipt') or {}).get('complete') else 'pending' if outbox['state']=='delivered' else 'queued') if outbox else (
