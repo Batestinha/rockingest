@@ -114,5 +114,77 @@ class PageLinks(unittest.TestCase):
         self.assertEqual([(l['kind'], l['text']) for l in found], [('pin', 'Car park')])
 
 
+class QrCodesAndShortLinks(unittest.TestCase):
+    SHORT = 'https://maps.app.goo.gl/AbC123'
+
+    def found(self, codes, bounded=False, complete=True):
+        image = {'image': 'img-sha', 'pages': [{'pageId': 'asset-1', 'number': 7, 'containerPageId': 'page-1'}], 'codes': codes}
+        return {'captured': [], 'original': None, 'pages': [], 'qrBounded': bounded,
+                'qr': [{'policy': 'opencv-qr-bounded-v2', 'complete': True, 'opencv': '5.0.0', 'chunk': 0, 'images': [image]}]
+                if complete else [{'policy': 'opencv-qr-bounded-v2', 'complete': False, 'error': 'opencv_unavailable: x'}],
+                'qrPages': {'asset-1': {'id': 'asset-1', 'number': 7, 'url': None, 'title': ''},
+                            'page-1': {'id': 'page-1', 'number': 3, 'url': 'https://guide.example.org/sector', 'title': 'Seal Bay'}}}
+
+    def code(self, payload, decoded=True):
+        return {'region': {'x': .1, 'y': .2, 'width': .1, 'height': .1}, 'polygon': [[.1, .2], [.2, .2], [.2, .3], [.1, .3]],
+                'recipe': 'original', 'decoded': decoded, 'payload': payload, 'payloadSha256': 'sha' if payload else None,
+                'issues': [] if decoded else ['undecodable_qr']}
+
+    def test_a_code_is_a_link_of_the_page_that_shows_it_with_where_it_is_printed(self):
+        receipt = links.links(self.found([self.code('geo:40.1,-8.2'), self.code('Thanks for climbing'),
+                                          self.code(None, decoded=False)]), resolve=False)
+        (page,) = receipt['pages']
+        self.assertEqual((page['pageId'], page['title'], page['url'], page['containerPageId']),
+                         ('asset-1', 'Seal Bay', 'https://guide.example.org/sector', 'page-1'))
+        pin, words = page['links']
+        # A printed map link is that link, read like any other; its QR details sit beside it.
+        self.assertEqual((pin['kind'], pin['point'], pin['qr']['payload']), ('pin', [-8.2, 40.1], 'geo:40.1,-8.2'))
+        self.assertEqual(pin['qr']['region'], {'x': .1, 'y': .2, 'width': .1, 'height': .1})
+        # Other words are kind 'qr', which no position reader counts.
+        self.assertEqual((words['kind'], words['href'], words['qr']['payload']), ('qr', None, 'Thanks for climbing'))
+        # A shape that decodes to nothing is never a link: photographs hold such shapes.
+        self.assertEqual(receipt['qr']['undecoded'], 1)
+        self.assertEqual(receipt['qr']['detections'][0]['pageId'], 'asset-1')
+        self.assertEqual({k: receipt['qr'][k] for k in ('complete', 'images', 'codes', 'chunks')},
+                         {'complete': True, 'images': 1, 'codes': 2, 'chunks': 1})
+        self.assertNotIn('resolution', receipt)
+
+    def test_an_image_whose_shapes_decode_to_nothing_adds_no_page(self):
+        receipt = links.links(self.found([self.code(None, decoded=False)]), resolve=False)
+        self.assertEqual((receipt['pages'], receipt['qr']['undecoded'], receipt['linkCount']), ([], 1, 0))
+
+    def test_images_left_unread_make_the_qr_reading_incomplete(self):
+        self.assertFalse(links.links(self.found([], bounded=True), resolve=False)['qr']['complete'])
+        incomplete = links.links(self.found([], complete=False), resolve=False)['qr']
+        self.assertEqual((incomplete['complete'], incomplete['issues']), (False, ['opencv_unavailable: x']))
+
+    def test_a_short_link_printed_or_linked_is_resolved_once_into_the_map_link_it_leads_to(self):
+        calls = []
+
+        def resolve_all(short):
+            calls.append(sorted({link['href'] for link in short}))
+            return {self.SHORT: {'policy': 'map-link-resolution-v1', 'final': 'https://maps.google.com/?q=40.1,-8.2',
+                                 'link': {'kind': 'pin', 'point': [-8.2, 40.1], 'semantics': 'explicit_pin', 'href': 'https://maps.google.com/?q=40.1,-8.2'},
+                                 'failure': None, 'redirects': [{'url': self.SHORT, 'status': 302}], 'evidenceSha256': 'e' * 64},
+                    'https://maps.app.goo.gl/Gone': {'policy': 'map-link-resolution-v1', 'final': None, 'link': None,
+                                                     'failure': {'code': 'no_map_redirect', 'retryable': False}, 'redirects': [], 'evidenceSha256': 'f' * 64}}
+        found = self.found([self.code(self.SHORT)])
+        receipt = links.links(found, resolve_all=resolve_all)
+        (page,) = receipt['pages']
+        (resolved,) = page['links']
+        self.assertEqual((resolved['kind'], resolved['point'], resolved['shortened']['href']), ('pin', [-8.2, 40.1], self.SHORT))
+        self.assertEqual((resolved['shortened']['evidenceSha256'], resolved['qr']['payload']), ('e' * 64, self.SHORT))
+        self.assertEqual({k: receipt['resolution'][k] for k in ('links', 'resolved')}, {'links': 2, 'resolved': 1})
+        self.assertEqual(calls, [[self.SHORT]])
+        # A linked short link resolves in place; one whose redirect leads nowhere stays a short link saying why.
+        pages = [{'pageId': 'p', 'number': 1, 'url': 'u', 'title': 't', 'links': [
+            {'kind': 'shortened', 'host': 'maps.app.goo.gl', 'href': self.SHORT, 'text': 'Parking'},
+            {'kind': 'shortened', 'host': 'maps.app.goo.gl', 'href': 'https://maps.app.goo.gl/Gone', 'text': 'Crag'}]}]
+        links.resolve_short_links(pages, resolve_all)
+        parking, crag = pages[0]['links']
+        self.assertEqual((parking['kind'], parking['text'], parking['href']), ('pin', 'Parking', 'https://maps.google.com/?q=40.1,-8.2'))
+        self.assertEqual((crag['kind'], crag['resolution']['failure']['code']), ('shortened', 'no_map_redirect'))
+
+
 if __name__ == '__main__':
     unittest.main()

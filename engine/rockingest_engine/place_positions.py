@@ -477,6 +477,9 @@ def perform(unit, settings):
     if unit['input'].get('stage') == 'map_links':
         from .source_map_links import perform as read_map_links
         return read_map_links(unit, settings)
+    if unit['input'].get('stage') == 'map_qr':
+        from .source_qr import perform as read_qr_codes
+        return read_qr_codes(unit, settings)
     if unit['input'].get('stage') == 'access_reading':
         from .access_reading import perform as read_access
         return read_access(unit, settings)
@@ -524,6 +527,9 @@ def commit(db, unit, result):
     if unit['input'].get('stage') == 'map_links':
         from .source_map_links import commit as commit_map_links
         return commit_map_links(db, unit, result)
+    if unit['input'].get('stage') == 'map_qr':
+        from .source_qr import commit as commit_qr_codes
+        return commit_qr_codes(db, unit, result)
     if unit['input'].get('stage') == 'access_reading':
         from .access_reading import commit as commit_access
         return commit_access(db, unit, result)
@@ -1312,26 +1318,49 @@ def _human_digest(db, version_id):
     return digest
 
 
+# Map stages that call no model, and the queue each runs on instead of the paid inference slots.
+# QR decoding is CPU work for the heavy capture worker, which runs the same engine image.
+NO_MODEL_STAGES = {'map_qr': 'capture'}
+
+
+def calls_a_model(unit):
+    """Whether a unit's work is a model call, so that the AI fences (source order, host admission) apply to it."""
+    return not (unit['kind'] == 'map_calibration' and (unit.get('input') or {}).get('stage') in NO_MODEL_STAGES)
+
+
 def dispatch_calibration(db, unit_id):
     """Apply source order before map work occupies the inference queue.
 
     Otherwise later maps occupy the inference queue only to defer at the paid
     call fence, repeatedly hiding free slots from the older source's scheduler.
-    A deferred unit remains ready with its original input and attempt.
+    A deferred unit remains ready with its original input and attempt. Map work
+    that calls no model takes no inference slot and waits for no source's turn.
     """
     from .source_inference_order import blocked
     if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
         return False
-    unit = db.execute('''SELECT u.id,u.version_id,u.kind,u.attempt FROM units u
+    unit = db.execute('''SELECT u.id,u.version_id,u.kind,u.attempt,u.input FROM units u
         JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
         WHERE u.id=%s AND u.kind='map_calibration' AND v.current AND s.retired_at IS NULL
         AND u.receipt IS NULL AND u.workflow_id IS NULL AND u.retry_at IS NULL
         FOR UPDATE OF u SKIP LOCKED''', (unit_id,)).fetchone()
-    if not unit or blocked(db, unit):
+    model = bool(unit) and calls_a_model(unit)
+    if not unit or model and blocked(db, unit):
         return False
+    if not model:
+        # One such unit at a time on its worker queue, which has a single slot and no priority:
+        # a website capture then waits at most one chunk. The next goes when this one commits.
+        stage = unit['input']['stage']
+        db.execute('SELECT pg_advisory_xact_lock(hashtext(%s))', ('map-calibration-dispatch:' + stage,))
+        if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+                WHERE u.kind='map_calibration' AND u.input->>'stage'=%s AND u.receipt IS NULL AND u.id<>%s
+                AND w.queue_name=%s AND w.status IN ('ENQUEUED','PENDING') LIMIT 1''',
+                (stage, unit['id'], NO_MODEL_STAGES[stage])).fetchone():
+            return False
     workflow = f"map-calibration:{unit['id']}:{unit['attempt']}"
     db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
-    enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference')
+    enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']],
+            queue='inference' if model else NO_MODEL_STAGES[unit['input']['stage']])
     return True
 
 
@@ -1398,9 +1427,30 @@ def _read_version_tokens(db, version_ids):
         FROM versions v WHERE v.id=ANY(%s::uuid[])''', ([str(version_id) for version_id in version_ids],)).fetchall()}
 
 
+def schedule_unread_map_links(db):
+    """Read the map links of closed captures no interpretation run visits (facility feeds have none).
+
+    Every other version's reading is due in its own positions pass below. A reading that waits for
+    its turn is dispatched again on a later pass."""
+    from . import source_map_links
+    for row in source_map_links.unvisited(db):
+        for wanted in source_map_links.due(db, row['version_id']):
+            add_unit(db, row['version_id'], source_map_links.UNIT_KIND, wanted['key'], wanted['input'])
+        for unit in source_map_links.undispatched(db, row['version_id']):
+            dispatch_calibration(db, unit)
+
+
 def schedule(db):
     """Publish settled positions while other branches reconcile; finish source-wide repairs once complete."""
     paused = db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']
+    if not paused:
+        try:
+            with db.transaction():
+                schedule_unread_map_links(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+            logging.getLogger(__name__).exception('map links scheduling failed')
     versions = db.execute('''SELECT v.*,r.state AS interpretation_state FROM versions v JOIN sources s ON s.id=v.source_id JOIN interpretation_runs r ON r.version_id=v.id
         WHERE v.current AND s.retired_at IS NULL ''').fetchall()
     tokens = version_tokens(db, [version['id'] for version in versions])
@@ -1449,7 +1499,7 @@ def _schedule_settled_version(db, version, paused):
     # connected climb needs its guide maps before the whole source can finish.
     _schedule_map_inventory(db,version,paused)
     from . import map_access
-    for wanted in [] if paused else [linked_maps.due(db, version['id']), map_access.due(db, version['id'])]:
+    for wanted in [] if paused else [linked_maps.due(db, version['id']), *map_access.due(db, version['id'])]:
         if wanted:
             unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
             dispatch_calibration(db, unit)
@@ -1524,7 +1574,7 @@ def _schedule_version(db, version, paused):
     from . import linked_maps, source_integrity
     source_integrity.repair(db, version)
     from . import map_access
-    for wanted in [] if paused else [linked_maps.due(db, version['id']), map_access.due(db, version['id'])]:
+    for wanted in [] if paused else [linked_maps.due(db, version['id']), *map_access.due(db, version['id'])]:
         if wanted:
             unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
             dispatch_calibration(db, unit)
