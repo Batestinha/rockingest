@@ -34,6 +34,13 @@ class AutomaticCategoryTests(unittest.TestCase):
         self.db.rollback()
         self.context.__exit__(None, None, None)
 
+    def test_a_new_source_starts_on_the_only_climb_workflow(self):
+        # The legacy climb workflow is retired: a guidebook file reads its outline, a web page does not.
+        self.assertEqual((self.source['climb_workflow'], self.source['structure_policy']), ('requirements-v1', 'guide-outline-v1'))
+        with patch.object(intake, 'schedule_next'):
+            page = intake.accept(self.db, ACTOR, uid(), 'web', 'Gym page', url='https://example.invalid/' + uid())
+        self.assertEqual((page['climb_workflow'], page['structure_policy']), ('requirements-v1', None))
+
     @contextmanager
     def connection(self):
         yield self.db
