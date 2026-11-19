@@ -67,15 +67,17 @@ class ContentRefreshTests(unittest.TestCase):
         self.assertEqual(self.requested, [(cabo['id'], 'superseded-by-pending'), (cabo['id'], 'with-parking')])
         self.tick()
         self.assertEqual(len(self.requested), 2, 'a version is refreshed once per generation')
-        self.assertEqual(self.db.execute('SELECT event_key FROM climb_work_events WHERE version_id=%s', (cabo['id'],)).fetchone()['event_key'],
-                         'content-generation:parking-road-check-v1')
+        done = {r['event_key'] for r in self.db.execute('SELECT event_key FROM climb_work_events WHERE version_id=%s', (cabo['id'],))}
+        self.assertEqual(done, {'content-generation:'+g for g, _, _ in climb_refresh.GENERATIONS})
 
     def test_versions_without_deliveries_finish_at_once_and_old_versions_are_ignored(self):
         empty, old = self.version(), self.version(current=False)
         self.deliver(old, 'old')
         self.tick()
         self.assertEqual(self.requested, [])
-        self.assertEqual(self.db.execute('SELECT count(*) n FROM climb_work_events WHERE version_id=%s', (empty['id'],)).fetchone()['n'], 1)
+        # One mark per generation: a version with nothing delivered and nothing held is done for each at once.
+        self.assertEqual(self.db.execute('SELECT count(*) n FROM climb_work_events WHERE version_id=%s', (empty['id'],)).fetchone()['n'],
+                         len(climb_refresh.GENERATIONS))
         self.assertEqual(self.db.execute('SELECT count(*) n FROM climb_work_events WHERE version_id=%s', (old['id'],)).fetchone()['n'], 0)
 
     def test_climbs_held_by_a_changed_rule_are_judged_anew_once(self):
