@@ -34,7 +34,11 @@ def main():
     DBOS.register_queue('inference', worker_concurrency=1, global_concurrency=2)
     DBOS.register_queue('delivery', worker_concurrency=1, global_concurrency=1)
     DBOS.register_queue(climb_execution.CONTROL,worker_concurrency=1,global_concurrency=1)
-    DBOS.register_queue(climb_execution.QUEUE,worker_concurrency=1,global_concurrency=1)
+    # Two climb completions at once (2026-11-19): each spends much of its ~45 s
+    # waiting on the database, the owner snapshot and the assembler subprocess,
+    # while the serial lane (~80/h) paced every guide's migration. Writes of
+    # one source still serialize on its version lock.
+    DBOS.register_queue(climb_execution.QUEUE,worker_concurrency=climb_execution.COMPLETIONS,global_concurrency=climb_execution.COMPLETIONS)
     DBOS.register_queue(climb_execution.MEDIA,worker_concurrency=1,global_concurrency=1)
     DBOS.register_queue(climb_execution.DELIVERY,worker_concurrency=1,global_concurrency=1)
     DBOS.register_queue(climb_execution.ROUTING,worker_concurrency=1,global_concurrency=1)

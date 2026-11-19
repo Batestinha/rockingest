@@ -6,6 +6,8 @@ from dbos import DBOS
 from .db import connect,enqueue,stable_id,audit
 
 QUEUE='climbs'
+# Climb completions that may run at once in the resident engine.
+COMPLETIONS=2
 CONTROL='climb-control'
 MEDIA='climb-media'
 # A sealed climb's delivery is one short owner request: it must not wait behind
