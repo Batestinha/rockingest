@@ -35,31 +35,33 @@ def preparation(db, first, kinds):
     # Kinds take turns filling the window (2026-11-19): ordered by ordinal alone,
     # 248 photo-cleanup parts filled it and 6,860 omission questions never entered
     # it, so none was asked for a day. A lone kind still fills the whole window.
-    rows = db.execute('''SELECT id,version_id,kind,ordinal,attempt,input FROM (
-        SELECT * FROM (SELECT u.id,u.version_id,u.kind,u.ordinal,u.attempt,
-        jsonb_build_object('subjectIds',coalesce(u.input->'subjectIds','[]'::jsonb),
-          'assetId',u.input->'assetId',
-          'approachId',coalesce(u.input->'approachId',u.input#>'{approach,id}'),
-          'topoVerification',jsonb_build_object('stage',u.input#>'{topoVerification,stage}',
-            'planId',u.input#>'{topoVerification,planId}'),
-          'climb',jsonb_build_object('id',u.input#>'{climb,id}','kind',u.input#>'{climb,kind}')) input,
+    # The boundary runs once, as before, in a fenced set of ids; ranking over the
+    # whole candidate select (a window function there) took ~30 s on Cabo.
+    rows = db.execute('''WITH eligible AS MATERIALIZED (
+        SELECT u.id,u.kind,u.ordinal,
           CASE WHEN u.kind IN ('climb_outline_read','climb_outline_verify') THEN 0
             WHEN u.kind IN ('climb_inventory_read','climb_inventory_verify') THEN 1
             WHEN u.kind='climb_topo_verify' AND u.input#>>'{topoVerification,stage}' IN ('review','ink_join') THEN 2
             ELSE 3 END stage_rank,
-          coalesce(photo_root.ordinal,u.ordinal) chain_ordinal,
-          row_number() OVER (PARTITION BY u.kind,
-            u.kind='climb_topo_verify' AND u.input#>>'{topoVerification,stage}' IN ('review','ink_join')
-            ORDER BY coalesce(photo_root.ordinal,u.ordinal),u.ordinal) kind_rank
+          coalesce(photo_root.ordinal,u.ordinal) chain_ordinal
         FROM units u LEFT JOIN units photo_root ON u.kind IN ('climb_topo_cleanup','climb_topo_verify')
           AND photo_root.version_id=u.version_id AND photo_root.kind='climb_topo_cleanup'
           AND photo_root.input_key=u.input->>'cleanupRootKey'
           AND photo_root.input->>'assetId'=u.input->>'assetId' AND photo_root.receipt IS NOT NULL
         WHERE u.version_id=%s AND u.kind=ANY(%s) AND u.receipt IS NULL
         AND u.workflow_id IS NULL AND (u.retry_at IS NULL OR u.retry_at<=now())
-        AND '''+preparation_sql()+''') ranked
-        ORDER BY kind_rank,stage_rank,chain_ordinal,ordinal LIMIT 256) windowed
-        ORDER BY stage_rank,chain_ordinal,ordinal''',
+        AND '''+preparation_sql()+'''),
+      picked AS (SELECT * FROM (SELECT e.*,row_number() OVER (PARTITION BY e.kind,e.stage_rank<3
+            ORDER BY e.chain_ordinal,e.ordinal) kind_rank FROM eligible e) ranked
+        ORDER BY kind_rank,stage_rank,chain_ordinal,ordinal LIMIT 256)
+      SELECT u.id,u.version_id,u.kind,u.ordinal,u.attempt,
+        jsonb_build_object('subjectIds',coalesce(u.input->'subjectIds','[]'::jsonb),
+          'assetId',u.input->'assetId',
+          'approachId',coalesce(u.input->'approachId',u.input#>'{approach,id}'),
+          'topoVerification',jsonb_build_object('stage',u.input#>'{topoVerification,stage}',
+            'planId',u.input#>'{topoVerification,planId}'),
+          'climb',jsonb_build_object('id',u.input#>'{climb,id}','kind',u.input#>'{climb,kind}')) input
+      FROM picked p JOIN units u ON u.id=p.id ORDER BY p.stage_rank,p.chain_ordinal,p.ordinal''',
         (first['version_id'], [kind for kind in kinds if kind.startswith('climb_')])).fetchall()
     from .climb_work import eligible_units
     rows=eligible_units(db,rows)
