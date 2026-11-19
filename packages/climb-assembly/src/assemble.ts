@@ -5,7 +5,7 @@ import {RawFactSchema} from './raw-facts.js';
 import {createHash} from 'node:crypto';
 import {sourceSubjectPlace,type SourceSubjectFact} from '@batestinha/rockexplorer/source-subject';
 import {isClimb} from '@batestinha/rockexplorer/climbing/roped-model';
-import {RecordFieldsSchema,ClimbingRecordSchema,assertClimbingGraph,type RecordFields,type ClimbingRecord} from '@batestinha/rockexplorer/climbing/model';
+import {RecordFieldsSchema,ClimbingRecordSchema,assertClimbingGraph,PARENT_KINDS,type RecordFields,type ClimbingRecord} from '@batestinha/rockexplorer/climbing/model';
 import {sourceContextReference,isClimbSourceContribution,protectedClimbContext,missingClimbElements,hasClimbLocation,validateCurrentClimbDelivery,RockSuiteClimbDeliverySchema,RockSuiteClimbReceiptSchema} from '@batestinha/rockexplorer/climbing/climb-delivery';
 import {canonicalValue,newHumanRecord,replaceRecordReferences,newSourceRecord,contribute,RecordStateSchema,type RecordState} from '@batestinha/rockexplorer/climbing/record-state';
 import {sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type CurrentSourceFact} from './source-record.js';
@@ -420,8 +420,9 @@ export function withdrawalBase(input:{payload:unknown;snapshot:Snapshot}){
     const id=aliases.get(r.id)??r.id,{revision:_revision,id:_id,discoveryOrigins:_origins,...fields}=state.record;
     const current=input.snapshot.records.find(s=>s.record.id===id);
     const prior=current?.contributions.find(c=>c.key==='rocksuite:'+payload.sourceId+':'+id);
+    // A context reference asserts nothing of its own, so it replaces nothing (rules 5 refuses it otherwise).
     return {...r,id,fields,revision:Math.max(r.revision,prior?.revision??0),
-      replaces:(current?.contributions??[]).filter(c=>!c.withdrawn&&isClimbSourceContribution(c.key,payload.sourceId,c.fields)&&c.key!=='rocksuite:'+payload.sourceId+':'+id)
+      replaces:r.referenceRevision!==undefined?[]:(current?.contributions??[]).filter(c=>!c.withdrawn&&isClimbSourceContribution(c.key,payload.sourceId,c.fields)&&c.key!=='rocksuite:'+payload.sourceId+':'+id)
         .map(c=>({key:c.key,revision:c.revision}))};
   });
   return {...payload,climbId:aliases.get(payload.climbId)??payload.climbId,records:[...new Map(records.map(r=>[r.id,r])).values()],retireLegacyContext:[]};
@@ -462,14 +463,24 @@ export function validateGraph(input:{payload:unknown;snapshot:Snapshot}){
     if(!before||!old||!isClimbSourceContribution(old.key,payload.sourceId,old.fields)||old.revision!==r.revision&&!old.withdrawn)throw Error('source_context_changed');
     if(!old.withdrawn)states.set(r.id,contribute(before,{...old,revision:old.revision+1,withdrawn:true}));applied.add(r.id);
   }
-  // The owner's snapshot leaves out archived climbs, which a photo of unchanged context can still name (a withdrawn
-  // climb stays an ARCHIVED record there). The owner checks those references against its full graph at intake; this
-  // check covers what the delivery changes, and only drops such out-of-snapshot photo references of unchanged records.
-  const known=(id:string)=>states.has(id);
-  assertClimbingGraph([...states.values()].map(({record:r})=>applied.has(r.id)||r.media.every(m=>m.problemIds.every(known)&&
-    (m.presentation?.schemaVersion!==2||m.presentation.routes.every(route=>known(route.climb.id))))?r:
-    {...r,media:r.media.map(m=>({...m,problemIds:m.problemIds.filter(known),
-      ...(m.presentation?.schemaVersion===2?{presentation:{...m.presentation,routes:m.presentation.routes.filter(route=>known(route.climb.id))}}:{})}))}));
+  // The owner's snapshot leaves out ARCHIVED climbs, which photos of unchanged context still name: a withdrawn climb
+  // stays an ARCHIVED record there, under its rock. Stand in for each one as the owner holds it, so this check covers
+  // what the delivery changes; the owner checks its full graph at intake. A delivery's own records are checked in full.
+  const graph=[...states.values()].map(s=>s.record),present=new Set(graph.map(r=>r.id));
+  for(const r of [...graph]){
+    if(applied.has(r.id))continue;
+    for(const m of r.media){
+      const named:[string,'PROBLEM'|'ROUTE'|'PITCH'][]=[...m.problemIds.map(id=>[id,'PROBLEM'] as [string,'PROBLEM']),
+        ...(m.presentation?.schemaVersion===2?m.presentation.routes.map(route=>[route.climb.id,route.climb.kind] as [string,'PROBLEM'|'ROUTE'|'PITCH']):[])];
+      for(const [id,kind] of new Map(named)){ // a typed topo route's kind wins over the plain reference
+        if(present.has(id))continue;
+        present.add(id);
+        graph.push({...emptySourceFields(kind,'Archived climb'),id,revision:1,stage:'ARCHIVED',
+          parentId:PARENT_KINDS[kind].includes(r.kind)?r.id:null});
+      }
+    }
+  }
+  assertClimbingGraph(graph);
   if(payload.operation==='UPSERT')assertImportedBoundaries([...new Map([
     ...(input.snapshot.boundaryRecords??[]).map(r=>[r.id,r] as const),
     ...[...states.values()].map(s=>[s.record.id,s.record] as const),

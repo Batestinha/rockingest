@@ -1,7 +1,7 @@
 """No database: which accepted climbs fall short of rules 5 and are withheld."""
 import unittest
 
-from rockingest_engine.pending_completion import incomplete
+from rockingest_engine.pending_completion import authorization, incomplete
 
 
 def upsert(climb=None, records=(), rules=5):
@@ -26,6 +26,21 @@ class PendingCompletionTests(unittest.TestCase):
     def test_an_uncompared_approach_segment_is_withheld(self):
         self.assertEqual(incomplete(upsert(records=[segment()])), ['approach_uncompared:s'])
         self.assertEqual(incomplete(upsert(records=[segment(graphSha256=None, traceSha256='t')])), ['approach_uncompared:s'])
+
+    def test_a_source_without_a_recorded_actor_is_withdrawn_for_its_approver(self):
+        class Rows:
+            def __init__(self, row): self.row = row
+            def fetchone(self): return self.row
+        class Db:
+            def __init__(self, actor): self.actor = actor
+            def execute(self, sql, params):
+                if 'FROM sources' in sql:
+                    return Rows({'actor_id': self.actor})
+                return Rows({'payload': {'approvals': [{'actorId': 'a1', 'kind': 'SYSTEM'}, {'actorId': 'a2', 'kind': 'HUMAN'}]}})
+        head = {'revision_id': '00000000-0000-4000-8000-000000000001'}
+        self.assertEqual(authorization(Db('owner-actor'), 's', head)['actorId'], 'owner-actor')
+        self.assertEqual(authorization(Db(None), 's', head)['actorId'], 'a2')
+        self.assertEqual(authorization(Db(None), 's', head), authorization(Db(None), 's', head), 'the seal check derives the same')
 
     def test_referenced_context_and_withdrawals_are_not_judged(self):
         reference = {'id': 's', 'referenceRevision': 3, 'fields': {'kind': 'PATH_SEGMENT'}}

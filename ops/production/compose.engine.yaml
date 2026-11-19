@@ -234,7 +234,10 @@ services:
     # 2026-10-31: Cabo (18.6k facts) peaks near 1.1 GB rendering its review;
     # 384m OOM-killed the engine on every open.
     mem_limit: 1536m
-    cpus: 0.5
+    # 2026-11-19: pinned at 0.5 the engine completed about one climb a minute (771 waiting
+    # after the rules-5 re-assembly). One core, inside the slice's 1.5-core quota, leaves
+    # the database and API half a core; raise both together via the host profile.
+    cpus: 1.0
     pids_limit: 128
     healthcheck:
       test: [CMD, python, -c, "import os,urllib.request,pathlib; r=urllib.request.Request('http://127.0.0.1:4105/health',headers={'x-engine-token':pathlib.Path(os.environ['ENGINE_TOKEN_FILE']).read_text().strip()}); urllib.request.urlopen(r,timeout=3)"]

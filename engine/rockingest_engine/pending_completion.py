@@ -42,6 +42,14 @@ def incomplete(payload):
 
 def authorization(db, source_id, head):
     actor = db.execute('SELECT actor_id FROM sources WHERE id=%s', (source_id,)).fetchone()['actor_id']
+    if actor is None:
+        # Sources registered before their actor was recorded (Cabo da Roca, Baia do Mexilhoeiro): the
+        # person who approved the withheld revision. Deterministic, so the seal check derives the same.
+        approvals = (accepted_payload(db, head) or {}).get('approvals') or []
+        actor = next((a['actorId'] for a in approvals if a.get('kind') == 'HUMAN'),
+                     approvals[0]['actorId'] if approvals else None)
+    if actor is None:
+        raise ValueError('climb_withdrawal_actor_unknown')
     return {'kind': 'PENDING_COMPLETION', 'requestId': stable_id(POLICY, str(head['revision_id'])),
             'actorId': str(actor), 'reason': REASON}
 
@@ -101,10 +109,22 @@ def main(argv=None):
             print(json.dumps({**summary, 'error': 'preview_changed'}), file=sys.stderr)
             return 2
         heads = {h['climb_id']: h for h in owner['heads']}
+        queued, failed = 0, []
         for entry in entries:
             head = heads[entry['climbId']]
-            climb_assembly.withdraw_climb(db, version, owner, head, authorization(db, args.source, head))
-        print(json.dumps({**summary, 'queued': len(entries)}))
+            # One climb that cannot be withdrawn yet stays visible and reported; it never holds back the rest.
+            db.execute('SAVEPOINT pending_completion')
+            try:
+                climb_assembly.withdraw_climb(db, version, owner, head, authorization(db, args.source, head))
+            except (ValueError, RuntimeError) as error:
+                db.execute('ROLLBACK TO SAVEPOINT pending_completion')
+                detail = getattr(error, 'detail', None) or ''
+                line = next((l.strip() for l in detail.splitlines() if l.startswith('Error') or '"message"' in l), '')
+                failed.append({'climbId': entry['climbId'], 'error': str(error), 'detail': line[:300]})
+                continue
+            db.execute('RELEASE SAVEPOINT pending_completion')
+            queued += 1
+        print(json.dumps({**summary, 'queued': queued, 'failed': failed}))
     return 0
 
 

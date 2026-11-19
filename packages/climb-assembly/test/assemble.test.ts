@@ -141,7 +141,7 @@ describe('producer-owned climb assembly',()=>{
     const snapshot={...f.input.snapshot,records:[...f.input.snapshot.records,sibling]};
     expect(()=>validateGraph({payload:p,snapshot:snapshot as never})).not.toThrow();
     // A record the delivery itself contributes is still checked in full.
-    rock.fields.media=[media];
+    rock.fields.media=[{...media,problemIds:[randomUUID()]}];
     expect(()=>validateGraph({payload:p,snapshot:snapshot as never})).toThrow(/Missing or invalid climbing relationship/);
   });
   it('retains unrelated source polygons without treating them as canonical container boundaries',()=>{
