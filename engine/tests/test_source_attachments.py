@@ -31,10 +31,9 @@ class WhatBelongsToTheSource(unittest.TestCase):
         self.assertEqual(attachments.site('https://shop.example.com.pt/x'), 'example.com.pt')
 
     def test_only_documents_a_person_opens(self):
-        for url in (SITE_PDF, OWN_UPLOAD, 'https://example-guide.pt/TOPO.PDF'):
+        for url in (SITE_PDF, OWN_UPLOAD, OWN_MEDIA, 'https://example-guide.pt/topo.PNG', 'https://example-guide.pt/TOPO.PDF'):
             self.assertTrue(attachments.document(url), url)
-        # A linked picture waits until a download keeps an image's own type.
-        for url in (OWN_MEDIA, 'https://example-guide.pt/topo.PNG', PROXY, 'https://example-guide.pt/sector', 'https://www.youtube.com/embed/abc',
+        for url in (PROXY, 'https://example-guide.pt/sector', 'https://www.youtube.com/embed/abc',
                     'https://www.googletagmanager.com/ns.html?id=GTM-1', 'geo:38.1,-9.1'):
             self.assertFalse(attachments.document(url), url)
 
@@ -46,6 +45,27 @@ class WhatBelongsToTheSource(unittest.TestCase):
         self.assertFalse(attachments.own(OWN_UPLOAD, SITE, set()), 'an upload host alone is not the site')
         self.assertFalse(attachments.own(THIRD_PARTY, SITE, known))
         self.assertFalse(attachments.own(PROXY, SITE, known))
+
+
+class APictureDownloadsAsThatPicture(unittest.TestCase):
+    def fetch(self, url, media, body):
+        import httpx
+        from rockingest_engine import capture
+        with httpx.Client(transport=httpx.MockTransport(lambda _: httpx.Response(200,
+                headers={'content-type': media}, content=body))) as client:
+            return capture.fetch(url, pdf_consent=True, image_only=capture.picture_url(url), client=client,
+                                 validate=lambda x: x)
+
+    def test_a_chosen_picture_keeps_its_type_and_a_chosen_pdf_must_stay_one(self):
+        from rockingest_engine import capture
+        picture = self.fetch(OWN_MEDIA, 'image/jpeg', b'\xff\xd8\xffjpeg')
+        self.assertEqual(capture.downloaded_media(picture), 'image/jpeg')
+        document = self.fetch(SITE_PDF, 'application/pdf', b'%PDF-1.7 body')
+        self.assertEqual(capture.downloaded_media(document), 'application/pdf')
+        with self.assertRaisesRegex(capture.CaptureError, 'selected_pdf_changed_type'):
+            self.fetch(SITE_PDF, 'text/html', b'<html>moved</html>')
+        with self.assertRaisesRegex(capture.CaptureError, 'selected_pdf_changed_type'):
+            self.fetch(OWN_MEDIA, 'text/html', b'<html>not a picture</html>')
 
 
 class AttachmentsAreCapturedAndNeverDeliver(unittest.TestCase):
@@ -135,11 +155,11 @@ class AttachmentsAreCapturedAndNeverDeliver(unittest.TestCase):
                     {'kind': 'document', 'format': 'jpg', 'href': topo, 'text': 'topo'},
                     {'kind': 'document', 'format': 'pdf', 'href': topo_pdf, 'text': 'topos'},
                     {'kind': 'document', 'format': 'pdf', 'href': THIRD_PARTY, 'text': 'anchors'}]}]}), unit))
-            self.assertEqual(attachments.adopt(db, version), 1)
-            child = db.execute('SELECT * FROM sources WHERE parent_id=%s', (source,)).fetchone()
-            self.assertEqual((child['url'], child['scope']), (topo_pdf, attachments.SCOPE))
-            self.assertIsNone(db.execute('SELECT 1 FROM discovered_pdfs WHERE source_id=%s AND url=%s', (source, topo)).fetchone(),
-                              'a linked picture waits until downloads keep its type')
+            self.assertEqual(attachments.adopt(db, version), 2)
+            child = db.execute('SELECT * FROM sources WHERE parent_id=%s AND url=%s', (source, topo_pdf)).fetchone()
+            self.assertEqual(child['scope'], attachments.SCOPE)
+            pictures = db.execute('SELECT * FROM sources WHERE parent_id=%s AND url=%s', (source, topo)).fetchall()
+            self.assertEqual(len(pictures), 1, 'a linked picture is an attachment too')
             self.assertIsNone(db.execute('SELECT 1 FROM discovered_pdfs WHERE source_id=%s AND url=%s', (source, THIRD_PARTY)).fetchone(),
                               'a third-party document is not even offered')
             db.rollback()

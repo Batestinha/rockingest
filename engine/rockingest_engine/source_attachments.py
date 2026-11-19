@@ -23,9 +23,7 @@ from .db import audit
 
 POLICY = 'source-attachments-v1'
 SCOPE = 'attachment'
-# PDFs for now: the download step accepts only a PDF (capture.fetch raises selected_pdf_changed_type,
-# retried hourly), so a linked picture waits until downloads keep an image's own type.
-DOCUMENT = re.compile(r'\.pdf$', re.I)
+DOCUMENT = re.compile(r'\.(pdf|jpe?g|png|webp)$', re.I)
 ACCOUNT = re.compile(r'^([0-9a-f]{6})_[0-9a-f]{16,}')
 SECOND_LEVEL = frozenset(('com', 'org', 'net', 'gov', 'edu', 'co', 'ac'))
 _attachments = {}

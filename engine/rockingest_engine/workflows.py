@@ -314,7 +314,7 @@ def perform(unit, source, version):
             handler=render if kind=='render_document' else perform_outline if kind in ('outline_web','verify_web_outline') else perform_plan
             return handler(db,unit)
     if kind in ('capture', 'download'):
-        result = {'url':data['url'],'blob':data['reuseBlob'],'media':'text/html'} if data.get('reuseBlob') else capture.fetch(data['url'], pdf_consent=kind == 'download')
+        result = {'url':data['url'],'blob':data['reuseBlob'],'media':'text/html'} if data.get('reuseBlob') else capture.fetch(data['url'], pdf_consent=kind == 'download', image_only=kind == 'download' and capture.picture_url(data['url']))
         if 'data' in result:
             result['blob'] = blobs.put(result.pop('data'))
         if result.get('blob') and kind=='capture':
@@ -680,7 +680,7 @@ def commit_result(db, unit, source, version, result):
                 raise RuntimeError('website_scope_limit')
     elif kind == 'download':
         db.execute('UPDATE versions SET original_blob=%s,sha256=%s,media_type=%s WHERE id=%s',
-                   (result['blob'], result['blob'], 'application/pdf', version_id))
+                   (result['blob'], result['blob'], capture.downloaded_media(result), version_id))
         add_unit(db, version_id, 'file', 'original', {})
     elif kind == 'file':
         if result['pages'] > 3000:
