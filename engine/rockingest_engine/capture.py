@@ -86,6 +86,24 @@ def pdf_url(url):
     return bool(re.search(r'\.pdf(?:$|[?&#;/])|(?:format|type|ext)=pdf(?:$|[&#])', value))
 
 
+PICTURE = re.compile(r'\.(jpe?g|png|webp)$', re.I)
+
+
+def picture_url(url):
+    """A chosen document that is a picture by its address: it downloads as that picture."""
+    return bool(PICTURE.search(urlsplit(url).path))
+
+
+def downloaded_media(result):
+    """A chosen download's own type: a PDF, or the supported picture it is."""
+    if result.get('pdf_download'):
+        return 'application/pdf'
+    media = result.get('media')
+    if media in SUPPORTED and media.startswith('image/'):
+        return media
+    raise CaptureError('selected_pdf_changed_type', 3600)
+
+
 def in_scope(candidate, start, scope):
     a, b = urlsplit(candidate), urlsplit(start)
     if a.hostname.removeprefix('www.') != b.hostname.removeprefix('www.'):
@@ -177,7 +195,8 @@ def fetch(url, *, pdf_consent=False, image_only=False, client=None, validate=pub
                         raise CaptureError('source_response_too_large', 3600)
                     parts.append(part)
                 data = b''.join(parts)
-                if pdf_consent and not is_pdf:
+                # A chosen picture (an attachment's topo .jpg) is that picture, not a PDF that changed type.
+                if pdf_consent and not is_pdf and not (image_only and media.startswith('image/')):
                     raise CaptureError('selected_pdf_changed_type', 3600)
                 return {'url': url, 'data': data, 'media': media, 'pdf_download': is_pdf}
         raise CaptureError('redirect_limit', 3600)
