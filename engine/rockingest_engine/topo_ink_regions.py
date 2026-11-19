@@ -235,7 +235,8 @@ evidence, so inspect their pixels directly.'''
             earlier = rejections(db, unit)
         if earlier:
             # A new request: the rejected answer is not reused, and the reason is given.
-            instruction += ('\nEarlier answers for this crop were rejected locally ('
+            # The count keeps each re-ask a distinct request, so no rejected reply is reused.
+            instruction += ('\n' + str(len(earlier)) + ' earlier answer(s) for this crop were rejected locally ('
                 + ', '.join(sorted({r['code'] for r in earlier})) + '): every polygon must enclose at least one pixel '
                 'and no polygon may cover more than ' + format(recovery.MAX_REGION_SHARE, '.0%') + ' of the whole photograph. '
                 'Return only polygons within those bounds, split into smaller stroke pieces, or an empty list if the crop '
