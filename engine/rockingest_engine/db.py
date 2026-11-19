@@ -39,8 +39,13 @@ def database_url() -> str:
 
 
 def _open(statement_timeout_ms):
-    conn = psycopg.connect(database_url(), row_factory=dict_row,
-                           options=f'-c statement_timeout={int(statement_timeout_ms)} -c idle_in_transaction_session_timeout=60000')
+    # An explicit options parameter makes libpq ignore PGOPTIONS, so a "read-only" preview run with
+    # PGOPTIONS='-c default_transaction_read_only=on' was writable through engine code (2026-11-19).
+    # The caller's PGOPTIONS still applies, after the engine's own settings.
+    options = f'-c statement_timeout={int(statement_timeout_ms)} -c idle_in_transaction_session_timeout=60000'
+    if os.environ.get('PGOPTIONS', '').strip():
+        options += ' ' + os.environ['PGOPTIONS'].strip()
+    conn = psycopg.connect(database_url(), row_factory=dict_row, options=options)
     # Short-lived sessions almost never reached psycopg's automatic server-side
     # preparation; a reused one would, and `SELECT *` plans then break when a
     # deploy changes a table. Keep statements unprepared, as before.
