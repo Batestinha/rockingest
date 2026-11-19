@@ -31,5 +31,24 @@ class LaneFloorTests(unittest.TestCase):
             self.assertIs(schedule.choose([self.repair], {}, starved={'advance'}), self.repair)
 
 
+class StarvedLanesTests(unittest.TestCase):
+    """Starvation is relative to the lanes that were served."""
+    def lanes(self, served, candidates):
+        class Db:
+            def execute(self, sql, params):
+                class Rows:
+                    def fetchall(self_inner): return [{'lane': lane} for lane in served]
+                return Rows()
+        return schedule.starved_lanes(Db(), candidates)
+
+    def test_a_lane_unserved_while_another_is_served_is_starved(self):
+        work = [candidate('repair', 'recovery', 1), candidate('read', 'advance', 2)]
+        self.assertEqual(self.lanes(['recovery'], work), {'advance'})
+
+    def test_with_no_lane_served_at_all_none_is_starved(self):
+        work = [candidate('repair', 'recovery', 1), candidate('read', 'advance', 2)]
+        self.assertEqual(self.lanes([], work), set())
+
+
 if __name__ == '__main__':
     unittest.main()

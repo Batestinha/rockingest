@@ -77,7 +77,11 @@ LANE_FLOOR_SECONDS = 1800
 
 
 def starved_lanes(db, candidates):
-    """Lanes of these candidates with no interpretation call started in LANE_FLOOR_SECONDS."""
+    """Lanes of these candidates with no interpretation call started in LANE_FLOOR_SECONDS while other lanes had calls.
+
+    Starvation is relative: when no lane was served at all (an idle or just-started engine, a fresh database), the
+    normal order runs and no lane is favoured. Otherwise every lane would count as starved and the floor would
+    replace the whole order (train 3c QA, 2026-11-19: review hand-off and context admission persistence tests)."""
     lanes = {c['input'].get('lane', 'recovery') for c in candidates}
     if not lanes:
         return set()
@@ -85,7 +89,7 @@ def starved_lanes(db, candidates):
         FROM agent_attempts a JOIN units u ON u.id=a.unit_id
         WHERE a.created_at>now()-make_interval(secs=>%s) AND u.kind=ANY(%s)''',
         (LANE_FLOOR_SECONDS, list(KINDS))).fetchall()}
-    return lanes - served
+    return lanes - served if served else set()
 
 
 def choose(candidates, costs, last_served=None, *, finish_reviews=False,
