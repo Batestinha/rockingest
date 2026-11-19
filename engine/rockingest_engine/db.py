@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 APP = 'rockingest-engine'
-SCHEMA_VERSION = 60
+SCHEMA_VERSION = 61
 NAMESPACE = UUID('f208c794-6bf2-4cc9-a380-ae41a89c28dd')
 
 
@@ -171,7 +171,9 @@ def migrate():
             db.execute(Path(__file__).with_name('migration_058.sql').read_text())
         if not installed or installed < 59:
             db.execute(Path(__file__).with_name('migration_059.sql').read_text())
-        db.execute(Path(__file__).with_name('migration_060.sql').read_text())
+        if not installed or installed < 60:
+            db.execute(Path(__file__).with_name('migration_060.sql').read_text())
+        db.execute(Path(__file__).with_name('migration_061.sql').read_text())
 
 
 def enqueue(db, name: str, key: str, args: list, *, queue='control', delay=0):
@@ -248,7 +250,7 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
     from .climb_execution import ROUTING
     for queue, kinds in [('capture', [*capture_kinds, 'seal_source', 'locate', 'image_regions', 'render_document']),
                          (ROUTING, ['climb_approach_route']),
-                         ('extract', ['climb_outline_read', 'climb_outline_verify', 'climb_inventory_read', 'climb_inventory_verify', 'climb_assess', 'climb_verify_absence', 'climb_photo_check', 'climb_access_assess', 'climb_access_verify', 'climb_topo_verify', 'categorize_source', 'extract', 'correct', 'verify', 'transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline'])]:
+                         ('extract', ['climb_outline_read', 'climb_outline_verify', 'climb_inventory_read', 'climb_inventory_verify', 'climb_assess', 'climb_verify_absence', 'climb_photo_check', 'climb_access_assess', 'climb_access_verify', 'climb_topo_verify', 'categorize_source', 'facility_read', 'facility_verify', 'extract', 'correct', 'verify', 'transcribe','plan_web','verify_web_plan','outline_web','verify_web_outline'])]:
         if climbs_only:kinds=[k for k in kinds if k.startswith('climb_')]
         if v2 and queue=='extract': kinds=[k for k in kinds if k not in ('extract','correct','verify')]
         if ordering:kinds=[kind for kind in kinds if kind not in ('extract','correct','verify','transcribe')]
@@ -265,7 +267,7 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
         # rest keep their order; climb work wins on ordinal exactly as before.
         climb_kinds = [k for k in kinds if k.startswith('climb_')]
         other_kinds = [k for k in kinds if not k.startswith('climb_')]
-        row = db.execute('''SELECT id,attempt,kind,version_id,ordinal,CASE WHEN kind IN ('categorize_source','locate','image_regions','verify','verify_web_plan','verify_web_outline') THEN 0
+        row = db.execute('''SELECT id,attempt,kind,version_id,ordinal,CASE WHEN kind IN ('categorize_source','locate','image_regions','verify','verify_web_plan','verify_web_outline','facility_verify') THEN 0
                                 WHEN %s AND kind IN ('extract','transcribe')
                                     AND NOT (input ?| ARRAY['candidateBlob','splitReason','textScope']) THEN 1
                                 WHEN kind='correct' AND (input_key LIKE 'recovery:%%'
@@ -330,6 +332,11 @@ def _schedule_next(db, version_id, call):
         AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=v.id
             AND u.kind=ANY(%s) AND u.receipt IS NULL)''', (version_id, capture_kinds)).fetchone():
         add_unit(db, version_id, 'seal_source', 'original-v1', {})
+    # A gym, directory or municipal-wall source is read for its climbing facilities, never as natural rock.
+    from . import facility_reading
+    if facility_reading.enabled(db, version_id):
+        call(facility_reading.schedule, db, version_id)
+        return
     from .web_documents import prepare
     document_complete=call(prepare,db,version_id)
     if document_complete is False and not db.execute('SELECT current FROM versions WHERE id=%s',(version_id,)).fetchone()['current']:

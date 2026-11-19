@@ -17,8 +17,9 @@ RANK = """(coalesce({family}.climb_workflow,{source}.climb_workflow)='legacy',
     coalesce((SELECT min(a.created_at) FROM audit a WHERE a.resource_id=coalesce({family}.id,{source}.id)
         AND a.action='rocksuite.climb_workflow_changed'),coalesce({family}.created_at,{source}.created_at)),
     {source}.created_at,{version}.id)"""
-# Auxiliary kinds whose results are live without a climb delivery.
-SHARED_KINDS = ('map_calibration', 'categorize_source')
+# Auxiliary kinds whose results are live without a climb delivery. A gym source's facility reading and its
+# check feed venue contributions directly (agreed with ingestion speed, 2026-11-19).
+SHARED_KINDS = ('map_calibration', 'categorize_source', 'facility_read', 'facility_verify')
 
 
 def blocked(db, unit):

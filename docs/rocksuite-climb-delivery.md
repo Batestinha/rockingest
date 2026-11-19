@@ -278,6 +278,51 @@ the sector (their parent and whereabouts, a name only when printed). Each placed
 owned by its rock, a new rock owing no per-page native review. The seal re-checks the placement
 it used, and a climb the guide places on no rock remains blocked.
 
+## Facility contributions (rocksuite.facility-contribution.v1)
+
+Climbing gyms are Rockingest-fed (user decisions, 2026-11-19). Rockingest may set status and
+admission and so publish a gym automatically, a checked source reading counts as verification,
+Rockingest may create venues keyed by explicit outside IDs, and operator site > directory > OSM.
+People's Rockdev corrections still win at the owner. Facility contributions are separate from Raw
+Fact review: they carry no approvals and never deliver Raw Facts.
+
+- **Policy.** A gym, directory or municipal-wall source has `sources.reading_policy =
+  'facility-reading-v1'`. Migration 061 sets it on every source the facility monitoring manifest
+  commissioned (audit `facility.monitoring.configured`) or filed under the Gyms category, and
+  `ops/engine/configure-facility-monitoring.py` sets it on new ones. Such a source leaves the
+  natural-rock interpretation, the web guidebook and climb work (its pending guidebook units are
+  closed with an audited receipt) and is read only for its venues (`facility_reading.py`).
+- **Reading.** Once a capture is closed and sealed (and its map links are read), one
+  `facility_read` reads every venue the captured pages describe and one `facility_verify` checks it
+  independently. Every value is cited with a page and an exact quote. The reader chooses links by
+  id and never types a URL, an ID or a coordinate. Code derives the explicit IDs (Rock Climbing
+  Portugal listing slug, OSM element, the operator's website host or Instagram profile) and the
+  map-link position, APPROXIMATE with 30 m uncertainty. Opening hours must be normalized and
+  admission notes must be paraphrases. A value the check disputes becomes unknown, and a disputed
+  name drops the venue. A capture with identical evidence reuses the settled reading without a
+  call. A disputed or unverified reading is read again after 28 days. A failed capture states
+  nothing. A settled reading completes the version, so weekly checks continue.
+- **Assembly.** `facility_assembly.py` merges statements only through explicit IDs or links.
+  Listings and OSM elements are strong. An operator host or social page is weak: it joins only when
+  it points at one venue, and never creates a venue alone. Each value comes from the
+  highest-precedence statement that states it. `verifiedAt` is the newest capture of a reading
+  establishing both status and admission. References are every page used, with its capture time.
+  A venue attaches to an owner venue, the reviewed seed included, through the aliases of the
+  owner's facility snapshot; otherwise it is created under a facility id minted from its
+  establishing alias.
+- **Delivery.** One contribution per venue (`rocksuite-facility:<facilityId>`) goes through the
+  RockDB relay (`/v1/climbing/facility-deliveries`, its receipt route and `/facility-snapshot`).
+  Lineage comes from the owner's heads; payloads are idempotent; source copies are uploaded first.
+  The owner asks the same producer seal route as climbs with
+  `rocksuite.facility-seal.request.v1`. A venue is re-delivered only when its content changes.
+  Identical weekly captures keep the delivered basis until it is 30 days old. WITHDRAW
+  (SOURCE_RETIRED) happens only when every source of a delivered venue is retired. A closure is
+  status CLOSED.
+- **Never stalled.** Each venue's state is in `facility_work`: queued, delivered, withdrawn, or
+  waiting or held with an explicit blocker (`facility_position_unknown`, `facility_identity_weak`,
+  `facility_identity_conflict`, an owner refusal) and its automatic next step. Readings and
+  retirements trigger a new pass, and the owner snapshot is reconciled at least hourly.
+
 ## A climb
 
 At minimum, a climb is an **identified climbing problem with at least a vague,

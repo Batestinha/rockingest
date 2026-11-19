@@ -1,0 +1,98 @@
+{
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "contract": {
+      "type": "string",
+      "const": "rocksuite.facility-receipt.v1"
+    },
+    "id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "idempotencyKey": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "payloadSha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "facilityId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "recordId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+    },
+    "revision": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "revisionId": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "operation": {
+      "type": "string",
+      "enum": [
+        "UPSERT",
+        "WITHDRAW"
+      ]
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "CREATED",
+        "UPDATED",
+        "UNCHANGED",
+        "WITHDRAWN"
+      ]
+    },
+    "recordRevision": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "minimum": -9007199254740991,
+      "maximum": 9007199254740991
+    },
+    "published": {
+      "type": "boolean"
+    },
+    "receivedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "through": {
+      "type": "string",
+      "pattern": "^\\d+$"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "contract",
+    "id",
+    "idempotencyKey",
+    "payloadSha256",
+    "facilityId",
+    "recordId",
+    "revision",
+    "revisionId",
+    "operation",
+    "outcome",
+    "recordRevision",
+    "published",
+    "receivedAt",
+    "through"
+  ],
+  "additionalProperties": false,
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://contracts.topomare.invalid/rockexplorer/source/rocksuite_facility_receipt_v1.schema.json"
+}

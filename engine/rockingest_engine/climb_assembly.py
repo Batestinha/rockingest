@@ -103,6 +103,11 @@ def request(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb
     from .source_attachments import version_is_attachment
     if version_is_attachment(db, version_id):
         return  # An attachment never assembles climbs of its own (source_attachments).
+    from . import facility_reading
+    if facility_reading.enabled(db, version_id):
+        # A facility source has no climbs: its readings and retirement feed the facility assembly instead.
+        facility_reading.changed(db, version_id)
+        return
     from .climb_work import enabled, changed
     if enabled(db, version_id):
         changed(db, version_id, unit_id=unit_id, subjects=subjects,asset_id=asset_id,climb_id=climb_id)
