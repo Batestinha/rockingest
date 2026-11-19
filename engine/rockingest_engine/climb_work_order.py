@@ -15,8 +15,6 @@ RANKING = 'climb-completion-cost-v6'
 # it must not always lose to a much larger, enumerated source branch.
 DISCOVERY_ERRORS = {'physical_rock_unresolved', 'climb_location_not_established'}
 MAX_CLIMBS = 10000
-# Candidates per unit kind in one ranking window of 256.
-KIND_WINDOW = 32
 ACTION = 'rocksuite.climb_work_scheduled'
 
 
@@ -34,11 +32,11 @@ def preparation(db, first, kinds):
     # A photo's bounded cleanup/review/localization chain keeps its original
     # queue position. Otherwise every new follow-up falls outside this window
     # again (Cabo, 2026-11-16: a finished cleanup's review behind 1,033 jobs).
-    # Each kind gets its own share of the window (2026-11-19): ordered by ordinal
-    # alone, 248 photo-cleanup parts filled it and 6,860 omission questions never
-    # entered it, so none was asked for a day while one provider slot was free.
+    # Kinds take turns filling the window (2026-11-19): ordered by ordinal alone,
+    # 248 photo-cleanup parts filled it and 6,860 omission questions never entered
+    # it, so none was asked for a day. A lone kind still fills the whole window.
     rows = db.execute('''SELECT id,version_id,kind,ordinal,attempt,input FROM (
-        SELECT u.id,u.version_id,u.kind,u.ordinal,u.attempt,
+        SELECT * FROM (SELECT u.id,u.version_id,u.kind,u.ordinal,u.attempt,
         jsonb_build_object('subjectIds',coalesce(u.input->'subjectIds','[]'::jsonb),
           'assetId',u.input->'assetId',
           'approachId',coalesce(u.input->'approachId',u.input#>'{approach,id}'),
@@ -59,9 +57,10 @@ def preparation(db, first, kinds):
           AND photo_root.input->>'assetId'=u.input->>'assetId' AND photo_root.receipt IS NOT NULL
         WHERE u.version_id=%s AND u.kind=ANY(%s) AND u.receipt IS NULL
         AND u.workflow_id IS NULL AND (u.retry_at IS NULL OR u.retry_at<=now())
-        AND '''+preparation_sql()+''') ranked WHERE kind_rank<=%s
-        ORDER BY stage_rank,chain_ordinal,ordinal LIMIT 256''',
-        (first['version_id'], [kind for kind in kinds if kind.startswith('climb_')], KIND_WINDOW)).fetchall()
+        AND '''+preparation_sql()+''') ranked
+        ORDER BY kind_rank,stage_rank,chain_ordinal,ordinal LIMIT 256) windowed
+        ORDER BY stage_rank,chain_ordinal,ordinal''',
+        (first['version_id'], [kind for kind in kinds if kind.startswith('climb_')])).fetchall()
     from .climb_work import eligible_units
     rows=eligible_units(db,rows)
     if not rows:return None

@@ -481,6 +481,26 @@ class ClimbWorkPersistenceTests(unittest.TestCase):
             self.db.execute('UPDATE units SET '+condition+' WHERE id=%s', (ids[200],))
             self.assertEqual(str(order.preparation(self.db, first, ['climb_topo_verify'])['id']), ids[0])
 
+    def test_a_newer_kind_of_question_is_not_hidden_behind_a_full_photo_window(self):
+        near, broad = str(uuid4()), str(uuid4())
+        self.assembly('finishable', near, blockers=1)
+        self.assembly('unfinished', broad, blockers=5)
+        photos = [str(uuid4()) for _ in range(300)]
+        with self.db.cursor() as cursor:
+            cursor.executemany('''INSERT INTO units(id,version_id,kind,ordinal,input)
+                VALUES(%s,%s,'climb_topo_verify',%s,%s)''',
+                [(identifier, self.version, n, Jsonb({'subjectIds': [broad], 'images': ['immutable-original']}))
+                 for n, identifier in enumerate(photos)])
+        question = str(uuid4())
+        self.db.execute('''INSERT INTO units(id,version_id,kind,ordinal,input) VALUES(%s,%s,'climb_assess',5000,%s)''',
+                        (question, self.version, Jsonb({'subjectIds': [near], 'elements': ['name']})))
+        first = self.db.execute('SELECT * FROM units WHERE id=%s', (photos[0],)).fetchone()
+        chosen = order.preparation(self.db, first, ['climb_topo_verify', 'climb_assess'])
+        self.assertEqual(str(chosen['id']), question,
+                         'Kinds share the bounded window: 300 older photo parts cannot hide a finishing question')
+        self.db.execute("UPDATE units SET workflow_id='running' WHERE id=%s", (question,))
+        self.assertEqual(str(order.preparation(self.db, first, ['climb_topo_verify', 'climb_assess'])['id']), photos[0])
+
     def test_shared_and_finishing_checks_remain_visible_beyond_a_full_photo_window(self):
         root, asset, outline, inventory, ready_root, review = [str(uuid4()) for _ in range(6)]
         self.db.execute('''INSERT INTO units(id,version_id,kind,input_key,ordinal,input,receipt)
