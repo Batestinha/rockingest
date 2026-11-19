@@ -106,6 +106,34 @@ def _scheduling_rows(db, versions):
     return list(indexed.values())
 
 
+# A climb held because its source's own linked document (its topo) is not read yet: original_signals.absence_blockers.
+AWAITED_DOCUMENT = '^original_linked_document:[0-9]+$'
+MAX_AWAITED_READINGS = 1000
+
+
+def awaited_readings(db, versions):
+    """(version, root) of the unread attachment readings that held climbs wait on.
+
+    The parent reads its own attachments through interpretation roots keyed ``attachment:<version>:``
+    (source_attachments.extend). Those roots carry no climb hint, so per-climb repairs outranked them on
+    every pass: on 2026-11-19 Cabo had read 0 of 97 such roots in 4 h while 43+ climbs waited on them.
+    Bounded: only sources with a climb currently held on an unread own document, only the current
+    version of a live attachment, only roots not yet complete. A queue preference; it grants nothing."""
+    if not versions:
+        return frozenset()
+    rows = db.execute('''SELECT i.version_id,i.id FROM interpretation_units i
+        JOIN versions av ON av.id::text=split_part(i.source_key,':',2) AND av.current
+        JOIN sources sa ON sa.id=av.source_id AND sa.retired_at IS NULL AND sa.scope='attachment'
+        WHERE i.version_id=ANY(%s::uuid[]) AND i.source_key LIKE 'attachment:%%'
+        AND i.state NOT IN ('complete','excluded')
+        AND EXISTS(SELECT 1 FROM climb_work w WHERE w.version_id=i.version_id
+            AND w.state NOT IN ('imported','withdrawn','superseded')
+            AND jsonb_typeof(w.blocker)='array'
+            AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) code WHERE code ~ %s))
+        ORDER BY i.ordinal LIMIT %s''', (list(versions), AWAITED_DOCUMENT, MAX_AWAITED_READINGS)).fetchall()
+    return frozenset((str(r['version_id']), str(r['id'])) for r in rows)
+
+
 def recovery_context_units(db, units):
     """Keep required native recovery runnable after outline/inventory adoption.
 
@@ -149,12 +177,14 @@ def recovery_context_units(db, units):
         (Jsonb(contexts),POLICY))}
 
 
-def eligible_units(db, units):
+def eligible_units(db, units, readings=frozenset()):
     """Do not spend on obsolete page-wide/preparation work after activation.
 
     Existing running calls are outside admission and finish normally. A cohort
     is a rollout boundary only; after it is removed, discovery proceeds beside
     completion, with all identified climbs eligible for the shared scheduler.
+    ``readings`` (awaited_readings) are the attachment roots held climbs wait on:
+    always needed work, cohort or not.
     """
     if not units:return units
     versions=sorted({str(u['version_id']) for u in units})
@@ -194,7 +224,8 @@ def eligible_units(db, units):
         if version not in modes or data.get('feedbackId') or unit.get('retained_result_retry'):
             result.append(unit);continue
         root=data.get('rootId')
-        if root and ((version,root) in roots or modes[version] is None and (unit['kind']=='understand' or root not in claimed)):
+        if root and ((version,root) in roots or (version,root) in readings
+                     or modes[version] is None and (unit['kind']=='understand' or root not in claimed)):
             result.append(unit)
         elif str(unit['id']) in recovery or str(unit['id']) in coverage or str(unit['id']) in work or (version,data.get('assetId')) in assets:
             result.append(unit)
