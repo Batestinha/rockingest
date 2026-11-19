@@ -168,13 +168,27 @@ class UnvisitedVersions(unittest.TestCase):
         from unittest.mock import Mock, patch
         from rockingest_engine import place_positions, source_map_links
         db = Mock()
-        rows = [{'version_id': 'feed', 'unit_id': None}, {'version_id': 'waiting', 'unit_id': 'unit-waiting'}]
-        with patch.object(source_map_links, 'unvisited', return_value=rows), \
-             patch.object(place_positions, 'add_unit', return_value='unit-feed') as add, \
+        wanted = {'key': 'map-qr-v1:0:abc', 'input': {'stage': 'map_qr', 'chunk': 0, 'images': []}}
+        with patch.object(source_map_links, 'unvisited', return_value=[{'version_id': 'feed'}]), \
+             patch.object(source_map_links, 'due', return_value=[wanted]) as due, \
+             patch.object(source_map_links, 'undispatched', return_value=['unit-new', 'unit-waiting']), \
+             patch.object(place_positions, 'add_unit', return_value='unit-new') as add, \
              patch.object(place_positions, 'dispatch_calibration') as dispatch:
             place_positions.schedule_unread_map_links(db)
-        add.assert_called_once_with(db, 'feed', 'map_calibration', 'map-links-v1', {'stage': 'map_links'})
-        self.assertEqual([call.args for call in dispatch.call_args_list], [(db, 'unit-feed'), (db, 'unit-waiting')])
+        due.assert_called_once_with(db, 'feed')
+        add.assert_called_once_with(db, 'feed', 'map_calibration', wanted['key'], wanted['input'])
+        self.assertEqual([call.args for call in dispatch.call_args_list], [(db, 'unit-new'), (db, 'unit-waiting')])
+
+
+class QrLinks(unittest.TestCase):
+    def test_a_map_a_page_prints_as_a_qr_code_belongs_to_it_like_a_linked_one(self):
+        printed = dict(PAGES[1])
+        printed['links'] = [{'kind': 'my_map', 'mapId': COVE_MAP['id'], 'href': 'https://www.google.com/maps/d/viewer?mid=' + COVE_MAP['id'],
+                             'text': '', 'qr': {'payload': 'x', 'region': {'x': 0, 'y': 0, 'width': .1, 'height': .1}, 'image': 'img'}},
+                            *[link for link in PAGES[1]['links'] if link['kind'] != 'my_map']]
+        result = plan(pages=[PAGES[0], printed, PAGES[2]])
+        (cove,) = [t for t in trails(result, 'cove') if t['map'] == COVE_MAP['id']]
+        self.assertEqual(cove['link']['qr']['image'], 'img')
 
 
 if __name__ == '__main__':

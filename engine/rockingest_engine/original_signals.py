@@ -26,7 +26,7 @@ from collections import OrderedDict
 from urllib.parse import unquote, urlsplit
 
 from .linked_maps import UNIT_VERSION as MAPS_VERSION
-from .source_map_links import STAGE as LINKS_STAGE, UNIT_VERSION as LINKS_VERSION
+from .source_map_links import READINGS as LINKS_VERSIONS, STAGE as LINKS_STAGE, UNIT_VERSION as LINKS_VERSION
 
 POLICY = 'original-location-signals-v1'
 # A link whose kind places something, read as the guide's own position for it.
@@ -59,6 +59,15 @@ def _done(db, version_id, key):
 
 def _receipt(db, unit_id):
     return db.execute('SELECT receipt FROM units WHERE id=%s', (unit_id,)).fetchone()['receipt']
+
+
+def _links(db, version_id):
+    """The map-links reading a version is judged by: the newest settled one, unless it is incomplete
+    and an earlier reading is complete. An earlier reading stands while a newer one is pending."""
+    settled = [unit for unit in (_done(db, version_id, key) for key in LINKS_VERSIONS) if unit]
+    if len(settled) > 1 and not _receipt(db, settled[0]).get('complete'):
+        return next((unit for unit in settled[1:] if _receipt(db, unit).get('complete')), settled[0])
+    return settled[0] if settled else None
 
 
 def _pending_unit(db, version_id, key):
@@ -112,7 +121,7 @@ def shown_link(link, maps):
 
 def index(db, version):
     """Links per captured page, or None while the original's links have not been read."""
-    links, maps = _done(db, version['id'], LINKS_VERSION), _done(db, version['id'], MAPS_VERSION)
+    links, maps = _links(db, version['id']), _done(db, version['id'], MAPS_VERSION)
     if not links:
         return None
     key = (str(version['id']), links, maps)
@@ -277,8 +286,8 @@ def links_read(db, version_id):
 
 def waiting_work(db, version):
     """The units whose result can change an absence verdict: the links read and the maps they lead to."""
-    return [u for u in (_pending_unit(db, version['id'], LINKS_VERSION),
-                        _pending_unit(db, version['id'], MAPS_VERSION)) if u]
+    links = next((unit for unit in (_pending_unit(db, version['id'], key) for key in LINKS_VERSIONS) if unit), None)
+    return [u for u in (links, _pending_unit(db, version['id'], MAPS_VERSION)) if u]
 
 
 def report(db, version_id):

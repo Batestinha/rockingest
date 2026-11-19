@@ -477,6 +477,9 @@ def perform(unit, settings):
     if unit['input'].get('stage') == 'map_links':
         from .source_map_links import perform as read_map_links
         return read_map_links(unit, settings)
+    if unit['input'].get('stage') == 'map_qr':
+        from .source_qr import perform as read_qr_codes
+        return read_qr_codes(unit, settings)
     if unit['input'].get('stage') == 'access_reading':
         from .access_reading import perform as read_access
         return read_access(unit, settings)
@@ -524,6 +527,9 @@ def commit(db, unit, result):
     if unit['input'].get('stage') == 'map_links':
         from .source_map_links import commit as commit_map_links
         return commit_map_links(db, unit, result)
+    if unit['input'].get('stage') == 'map_qr':
+        from .source_qr import commit as commit_qr_codes
+        return commit_qr_codes(db, unit, result)
     if unit['input'].get('stage') == 'access_reading':
         from .access_reading import commit as commit_access
         return commit_access(db, unit, result)
@@ -1405,9 +1411,10 @@ def schedule_unread_map_links(db):
     its turn is dispatched again on a later pass."""
     from . import source_map_links
     for row in source_map_links.unvisited(db):
-        unit = row['unit_id'] or add_unit(db, row['version_id'], source_map_links.UNIT_KIND, source_map_links.UNIT_VERSION,
-                                          {'stage': source_map_links.STAGE})
-        dispatch_calibration(db, unit)
+        for wanted in source_map_links.due(db, row['version_id']):
+            add_unit(db, row['version_id'], source_map_links.UNIT_KIND, wanted['key'], wanted['input'])
+        for unit in source_map_links.undispatched(db, row['version_id']):
+            dispatch_calibration(db, unit)
 
 
 def schedule(db):
@@ -1469,7 +1476,7 @@ def _schedule_settled_version(db, version, paused):
     # connected climb needs its guide maps before the whole source can finish.
     _schedule_map_inventory(db,version,paused)
     from . import map_access
-    for wanted in [] if paused else [linked_maps.due(db, version['id']), map_access.due(db, version['id'])]:
+    for wanted in [] if paused else [linked_maps.due(db, version['id']), *map_access.due(db, version['id'])]:
         if wanted:
             unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
             dispatch_calibration(db, unit)
@@ -1544,7 +1551,7 @@ def _schedule_version(db, version, paused):
     from . import linked_maps, source_integrity
     source_integrity.repair(db, version)
     from . import map_access
-    for wanted in [] if paused else [linked_maps.due(db, version['id']), map_access.due(db, version['id'])]:
+    for wanted in [] if paused else [linked_maps.due(db, version['id']), *map_access.due(db, version['id'])]:
         if wanted:
             unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
             dispatch_calibration(db, unit)

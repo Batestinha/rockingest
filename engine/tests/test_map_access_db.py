@@ -112,15 +112,24 @@ def test_the_access_reading_leaves_drawn_trails_to_the_linked_maps(self):
 
 
 def test_the_map_links_reading_is_due_once_and_always_settles(self):
+    from rockingest_engine import source_qr
     f = self.fixture()
     with connect() as db:
         db.execute('UPDATE versions SET capture_closed=false WHERE id=%s', (f['version'],))
-        self.assertIsNone(source_map_links.due(db, f['version']), 'an open capture is not read yet')
+        self.assertEqual(source_map_links.due(db, f['version']), [], 'an open capture is not read yet')
         db.execute('UPDATE versions SET capture_closed=true WHERE id=%s', (f['version'],))
-        wanted = source_map_links.due(db, f['version'])
+        db.execute('UPDATE pages SET image_blob=%s WHERE id=%s', ('a' * 64, f['page']))
+        (chunk,) = source_map_links.due(db, f['version'])
+        self.assertTrue(chunk['key'].startswith(source_qr.UNIT_VERSION + ':'), 'its images are read for QR codes first')
+        self.assertEqual(chunk['input']['images'][0]['pages'][0]['pageId'], str(f['page']))
+        qr_unit = add_unit(db, f['version'], source_qr.UNIT_KIND, chunk['key'], chunk['input'])
+        self.assertEqual(source_map_links.due(db, f['version']), [], 'the reading waits for its QR chunks')
+        source_qr.commit(db, db.execute('SELECT * FROM units WHERE id=%s', (qr_unit,)).fetchone(),
+                         {'receipt': {'policy': source_qr.DETECTOR, 'complete': True, 'opencv': 'test', 'chunk': 0, 'images': []}})
+        (wanted,) = source_map_links.due(db, f['version'])
         self.assertEqual(wanted, {'key': source_map_links.UNIT_VERSION, 'input': {'stage': source_map_links.STAGE}})
         unit_id = add_unit(db, f['version'], source_map_links.UNIT_KIND, wanted['key'], wanted['input'])
-        self.assertIsNone(source_map_links.due(db, f['version']), 'it is read once')
+        self.assertEqual(source_map_links.due(db, f['version']), [], 'it is read once')
         unit = db.execute('SELECT * FROM units WHERE id=%s', (unit_id,)).fetchone()
         self.assertIsNone(source_map_links.receipt(db, f['version']), 'pending until its reading settles')
     with patch.object(source_map_links, 'links', side_effect=ValueError('captured_map_byte_limit')):
@@ -136,6 +145,20 @@ def test_the_map_links_reading_is_due_once_and_always_settles(self):
         if found['complete']:
             self.assertEqual(found['policy'], source_map_links.POLICY)
             self.assertEqual(found['linkCount'], sum(len(p['links']) for p in found['pages']))
+            self.assertEqual(found['qr']['chunks'], 1)
+
+
+def test_the_newest_complete_reading_is_the_one_used(self):
+    f = self.fixture()
+    with connect() as db:
+        old = add_unit(db, f['version'], source_map_links.UNIT_KIND, 'map-links-v1', {'stage': source_map_links.STAGE})
+        db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb({'policy': 'source-map-links-v1', 'complete': True, 'pages': []}), old))
+        new = add_unit(db, f['version'], source_map_links.UNIT_KIND, source_map_links.UNIT_VERSION, {'stage': source_map_links.STAGE})
+        self.assertEqual(source_map_links.receipt(db, f['version'])['unitId'], str(old), 'an earlier reading stands while the new one is pending')
+        db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb({'policy': source_map_links.POLICY, 'complete': False, 'error': 'x'}), new))
+        self.assertEqual(source_map_links.receipt(db, f['version'])['unitId'], str(old), 'and while it failed')
+        db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb({'policy': source_map_links.POLICY, 'complete': True, 'pages': []}), new))
+        self.assertEqual(source_map_links.receipt(db, f['version'])['unitId'], str(new))
 
 
 def test_closed_captures_no_interpretation_run_visits_are_read_too(self):
@@ -143,14 +166,15 @@ def test_closed_captures_no_interpretation_run_visits_are_read_too(self):
     f = self.fixture()
 
     def listed(db):
-        return {str(row['version_id']): row['unit_id'] for row in source_map_links.unvisited(db, limit=1000000)}
+        return {str(row['version_id']) for row in source_map_links.unvisited(db, limit=1000000)}
     with connect() as db:
         self.assertIsNone(db.execute('SELECT 1 FROM interpretation_runs WHERE version_id=%s', (f['version'],)).fetchone())
-        self.assertIsNone(listed(db)[str(f['version'])], 'a facility feed has no interpretation run, and its links are unread')
+        self.assertIn(str(f['version']), listed(db), 'a facility feed has no interpretation run, and its links are unread')
         unit = add_unit(db, f['version'], source_map_links.UNIT_KIND, source_map_links.UNIT_VERSION, {'stage': source_map_links.STAGE})
-        self.assertEqual(str(listed(db)[str(f['version'])]), str(unit), 'a reading waiting for its turn is dispatched again')
+        self.assertIn(str(f['version']), listed(db), 'it stays listed until its reading settles')
+        self.assertEqual([str(u) for u in source_map_links.undispatched(db, f['version'])], [str(unit)], 'a waiting reading is dispatched again')
         db.execute("UPDATE units SET workflow_id='map-calibration:test' WHERE id=%s", (unit,))
-        self.assertNotIn(str(f['version']), listed(db), 'a dispatched reading is not sent twice')
+        self.assertEqual(source_map_links.undispatched(db, f['version']), [], 'a dispatched reading is not sent twice')
         db.execute("UPDATE units SET workflow_id=NULL,receipt='{}' WHERE id=%s", (unit,))
         self.assertNotIn(str(f['version']), listed(db), 'a settled reading is done')
         other = self.fixture()
@@ -160,7 +184,7 @@ def test_closed_captures_no_interpretation_run_visits_are_read_too(self):
 
 for _test in (test_linked_map_access_is_written_delivered_kept_and_withdrawn, test_a_branch_pass_writes_only_settled_sectors,
               test_the_access_reading_leaves_drawn_trails_to_the_linked_maps, test_the_map_links_reading_is_due_once_and_always_settles,
-              test_closed_captures_no_interpretation_run_visits_are_read_too):
+              test_the_newest_complete_reading_is_the_one_used, test_closed_captures_no_interpretation_run_visits_are_read_too):
     setattr(MapAccessTests, _test.__name__, _test)
 
 
