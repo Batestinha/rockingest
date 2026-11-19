@@ -1535,6 +1535,10 @@ def _schedule_settled_version(db, version, paused):
     map_access.apply(db, version, eligible_subjects=eligible)
     # What the guide says about reaching each settled sector, read from that sector's own evidence and verified.
     from . import sector_access
+    if not paused:
+        # Readings made after the outline was adopted are assigned in verified follow-up rounds, never orphaned.
+        from .guide_outline import maintain_followup
+        maintain_followup(db, version)
     for wanted in [] if paused else sector_access.due(db, version, eligible_subjects=eligible):
         unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
         dispatch_calibration(db, unit)
@@ -1619,6 +1623,9 @@ def _schedule_version(db, version, paused):
     map_access.apply(db, version)
     # What the guide says about reaching each sector, read from that sector's own evidence and verified.
     from . import sector_access
+    if not paused:
+        from .guide_outline import maintain_followup
+        maintain_followup(db, version)
     for wanted in [] if paused else sector_access.due(db, version):
         unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
         dispatch_calibration(db, unit)

@@ -501,6 +501,87 @@ class GuideOutlineTests(ClimbDeliveryTests):
             self.assertEqual(db.execute('SELECT generation FROM climb_work WHERE subject_id=%s', (f['subject'],)).fetchone()['generation'], before + 1)
             self.assertEqual(counts(), facts)
 
+    def test_a_reading_made_after_adoption_is_assigned_by_a_verified_follow_up_never_orphaned(self):
+        """Cabo, 2026-11-19: 74 readings made after the outline's adoption were never assigned; their climbs waited
+        for good in generated containers. A follow-up round assigns them, verified, dark until switched on."""
+        f = self.fixture()
+        _, _, owner, _ = self.candidate(f)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s,structure_policy=%s WHERE id=%s', (work.POLICY, outline.POLICY, f['source']))
+            work.discover(db, f['version'])
+            job = db.execute('SELECT id FROM climb_work WHERE subject_id=%s', (f['subject'],)).fetchone()['id']
+        self.complete(job, owner)
+        self.adopt_single_sector(f, [{'subjectId': f['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'boulder'}])
+        with connect() as db:
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (f['version'],)).fetchone()
+            self.assertIsNone(outline.followup(db, version), 'nothing unassigned: no round')
+        late = self.legacy(f, 'cliff', 'Placa Tardia')
+        with connect() as db:
+            planned = outline.followup(db, version)
+            self.assertIsNotNone(planned)
+            self.assertIsNone(outline.followup(db, version), 'one round at a time')
+            read = db.execute('SELECT * FROM units WHERE id=%s', (planned,)).fetchone()
+            self.assertEqual([p['subjectId'] for p in read['input']['outlineInput']['legacyPlaces']], [late['subject']])
+            work_ids = db.execute("SELECT work_ids FROM climb_requirements WHERE kind=%s AND version_id=%s",
+                                  (outline.REQUIREMENT, f['version'])).fetchone()['work_ids']
+            self.assertIn(planned, [str(w) for w in work_ids], "admitted as the outline requirement's work")
+            proposed = {'changedNodes': [_node('placa', 'CLIFF', 'sector', 'Placa Tardia')], 'removedNodeIds': [],
+                        'changedLegacy': [{'subjectId': late['subject'], 'disposition': 'SAME_PLACE', 'nodeId': 'placa',
+                                           'reason': 'its own cliff in the sector'}], 'summary': 'One late cliff'}
+            outline.commit(db, read, {**proposed, 'provider': {}})
+            verify = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s AND input_key=%s',
+                                (f['version'], outline.VERIFY, str(read['id']))).fetchone()
+            self.assertEqual(verify['input']['patch']['changedLegacy'], proposed['changedLegacy'])
+            outline.commit(db, verify, {'verified': True, 'findings': [], 'summary': 'Checked', 'provider': {}})
+            row = outline.adopted(db, f['version'])
+            self.assertNotIn(late['subject'], row['structure']['legacy'], 'dark: verified, not applied')
+            self.assertIsNone(outline.followup(db, version), 'the same set is never read again')
+            preview = outline.followup_change(db, f['source'], uid())
+            self.assertFalse(preview['applied'])
+            self.assertEqual([(a['subjectId'], a['disposition']) for a in preview['verified']['assignments']],
+                             [(late['subject'], 'SAME_PLACE')])
+            self.assertEqual([r['subjectId'] for r in preview['unassigned']], [late['subject']])
+            applied = outline.followup_change(db, f['source'], uid(), apply=True)
+            self.assertEqual(applied['result']['nodes'], 1)
+            row = outline.adopted(db, f['version'])
+            self.assertIn(late['subject'], row['structure']['legacy'])
+            self.assertIn('placa', [n['id'] for n in row['outline']['nodes']])
+            self.assertEqual(row['outline_sha256'], outline.adopted(db, f['version'])['outline_sha256'])
+            self.assertEqual(len([n for n in row['outline']['nodes'] if n['id'] in ('region', 'area', 'sector')]), 3,
+                             'the settled outline is unchanged')
+            self.assertIsNone(outline.followup(db, version), 'nothing left unassigned')
+            self.assertTrue(outline.followup_apply_enabled(db, f['source']))
+            self.assertIsNone(outline.pending_followup(db, version), 'applied once')
+
+    def test_a_follow_up_with_a_wrong_assignment_is_corrected_not_applied(self):
+        f = self.fixture()
+        _, _, owner, _ = self.candidate(f)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s,structure_policy=%s WHERE id=%s', (work.POLICY, outline.POLICY, f['source']))
+            work.discover(db, f['version'])
+            job = db.execute('SELECT id FROM climb_work WHERE subject_id=%s', (f['subject'],)).fetchone()['id']
+        self.complete(job, owner)
+        self.adopt_single_sector(f, [{'subjectId': f['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'boulder'}])
+        late = self.legacy(f, 'sector', 'Cova Tardia')
+        with connect() as db:
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (f['version'],)).fetchone()
+            read = db.execute('SELECT * FROM units WHERE id=%s', (outline.followup(db, version),)).fetchone()
+            outline.commit(db, read, {'changedNodes': [], 'removedNodeIds': ['sector'], 'changedLegacy': [],
+                                      'summary': '', 'provider': {}})
+            second = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s AND input_key=%s',
+                                (f['version'], outline.READ, read['input']['inputSha256'] + ':1')).fetchone()
+            self.assertTrue(any('never removes' in x['problem'] for x in second['input']['findings']),
+                            'deterministic rules send it straight to correction')
+            outline.commit(db, second, {'changedNodes': [], 'removedNodeIds': [], 'summary': '', 'provider': {},
+                                        'changedLegacy': [{'subjectId': late['subject'], 'disposition': 'SAME_PLACE',
+                                                           'nodeId': 'sector', 'reason': 'same sector'}]})
+            verify = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s AND input_key=%s',
+                                (f['version'], outline.VERIFY, str(second['id']))).fetchone()
+            finding = {'target': 'legacy:' + late['subject'], 'problem': 'The originals cannot identify this reading',
+                       'correction': 'Leave it unresolved', 'resolution': 'UNRESOLVE_READING'}
+            outline.commit(db, verify, {'verified': False, 'findings': [finding], 'summary': '', 'provider': {}})
+            unit, final = outline.pending_followup(db, version)
+            self.assertEqual(final['changedLegacy'][0]['disposition'], 'UNRESOLVED', 'an unresolvable reading stays explicit')
 
 if __name__ == '__main__':
     unittest.main()
