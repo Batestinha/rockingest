@@ -867,6 +867,43 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertGreater(row['generation'],row['completed_generation'],'the scheduler retries it without a new input')
             self.assertTrue(200<row['wait']<=300,row['wait'])
 
+    def test_an_owner_refusal_of_a_finished_climb_is_retried_with_backoff(self):
+        from rockingest_engine import climb_work as work, climb_assembly as assembly
+        f=self.fixture();_,_,owner,_=self.candidate(f)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+            db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
+        real=assembly.compiler
+        def refusing(operation,value,raw=None):
+            if operation=='validateGraph':
+                raise assembly.CompilerFailure('climb_assembly_failed','Error: Missing or invalid climbing relationship: synthetic')
+            return real(operation,value,raw)
+        generation=job['generation']
+        for _ in range(4):
+            with patch.object(assembly,'snapshot',return_value=owner),patch.object(assembly,'compiler',side_effect=refusing):
+                work.complete(str(job['id']),generation)
+            with connect() as db:
+                units=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess' AND receipt IS NULL",(f['version'],)).fetchall()
+                for unit in units:
+                    proposal={'assessments':[{'element':unit['input']['elements'][0],'status':'ABSENT',
+                        'reason':'Isolated synthetic original omits this element','pageIds':[f['page']]}]}
+                    assessment.commit(db,unit,proposal)
+                    check=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",
+                        (f['version'],unit['input_key'])).fetchone()
+                    assessment.commit(db,check,proposal)
+                row=db.execute("SELECT *,extract(epoch FROM retry_at-now()) wait FROM climb_work WHERE id=%s",(job['id'],)).fetchone()
+                if row['blocker']==['climb_assembly_failed']:
+                    break
+                generation=row['generation']
+                db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
+        self.assertEqual(row['blocker'],['climb_assembly_failed'])
+        self.assertEqual(row['state'],'failed','a finished climb the owner refused is retried, not left blocked')
+        self.assertEqual(row['attempts'],1)
+        self.assertGreater(row['generation'],row['completed_generation'])
+        self.assertTrue(200<row['wait']<=300,row['wait'])
+
     def test_one_complete_climb_queues_while_neighbour_is_unfinished_and_survives_restart(self):
         from rockingest_engine import climb_work as work, climb_assembly as assembly
         f=self.fixture(); neighbour=self.fixture(f,located=False)

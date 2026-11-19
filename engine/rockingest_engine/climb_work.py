@@ -484,6 +484,10 @@ DEAD_READING = """(w.state='waiting' AND w.blocker='["source_definition_pending"
 # A retained completion ticket older than this also joins the next batch (AGED_SLOTS per batch).
 AGED_SECONDS = 7200
 AGED_SLOTS = 2
+# The owner's graph check refused a finished climb just before delivery. It follows owner
+# state Rockingest does not observe, so it retries with backoff like an assembler failure:
+# as a plain blocker, 128 Cabo climbs whose own work was done waited from 11-18 17:49 on.
+OWNER_REFUSALS = frozenset(('climb_assembly_failed',))
 # Blockers that only name owed, requirement-backed work (LIKE patterns).
 WORK_BLOCKERS = ('pending_work:%', 'unfinished_media:%', 'unfinished_subject:%', 'approach_classification_pending:%',
                  'approach_routing_pending:%', 'container_map_assessment_pending:%', 'inputs_changed_during_completion',
@@ -887,7 +891,8 @@ def complete(work_id, generation):
         identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], assembly.RECIPE)
         outbox = db.execute("SELECT state,receipt FROM climb_outbox WHERE assembly_id=%s AND state<>'superseded' ORDER BY revision DESC LIMIT 1", (identifier,)).fetchone()
         state = ('imported' if outbox['state']=='delivered' and (outbox.get('receipt') or {}).get('complete') else 'pending' if outbox['state']=='delivered' else 'queued') if outbox else (
-            'failed' if any(e.startswith('assembly_failed:') for e in candidate['errors']) else 'blocked' if candidate['errors'] else 'ready')
+            'failed' if any(e.startswith('assembly_failed:') or e in OWNER_REFUSALS for e in candidate['errors'])
+            else 'blocked' if candidate['errors'] else 'ready')
         changed_input = job['input_sha256']!=candidate['dependencySha256']
         neighbourhood={k:candidate['records'][0]['fields']['climb'].get(k)
             for k in ('rockId','sectorId','areaId','regionId')} if candidate['records'] else {}
