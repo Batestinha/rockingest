@@ -846,8 +846,11 @@ def attempt_unit(unit_id, attempt):
         from .source_inference_order import blocked as source_order_blocked
         from .source_context import bind_cited_context
         from .interpretation_context import attach as attach_interpretation_context
+        from .place_positions import calls_a_model
+        # Map work that calls no model (QR decoding) runs on the capture worker, outside every AI fence.
+        ai = unit['kind'] in AI_KINDS and calls_a_model(unit)
         with connect() as db:
-            if unit['kind'] in AI_KINDS:
+            if ai:
                 if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
                     raise Deferred('administrative_pause')
                 if source_order_blocked(db,unit):raise Deferred('inference_source_order')
@@ -856,10 +859,10 @@ def attempt_unit(unit_id, attempt):
         from .timing import execution
         from .interpretation import KINDS as INTERPRETATION_KINDS
         from contextlib import nullcontext
-        scope=admission() if unit['kind'] in AI_KINDS else nullcontext()
+        scope=admission() if ai else nullcontext()
         with scope:
             with connect() as db:
-                if unit['kind'] in AI_KINDS and db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
+                if ai and db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
                     raise Deferred('administrative_pause')
             with execution(unit):
                 result = perform(unit, source, version)
