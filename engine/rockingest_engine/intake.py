@@ -56,7 +56,7 @@ def accept(db, actor, identity, kind, name, *, url=None, scope='page', monitorin
     return source
 
 
-def choose_pdf(db, actor, pdf_id, decision, monitoring=None):
+def choose_pdf(db, actor, pdf_id, decision, monitoring=None, scope='page'):
     if decision not in ('ingest', 'ignore'):
         fail('invalid_pdf_choice', 400)
     if monitoring is not None and (type(monitoring) is not int or not 5 <= monitoring <= 525600):
@@ -72,7 +72,7 @@ def choose_pdf(db, actor, pdf_id, decision, monitoring=None):
     if decision == 'ingest':
         referrer = db.execute('SELECT page_url FROM pdf_referrers WHERE pdf_id=%s ORDER BY page_url LIMIT 1', (pdf_id,)).fetchone()
         child = accept(db, actor, f"pdf:{row['source_id']}:{row['url']}", 'file', row['label'], url=row['url'],
-                       parent=row['source_id'], origin=referrer['page_url'], monitoring=monitoring)
+                       scope=scope, parent=row['source_id'], origin=referrer['page_url'], monitoring=monitoring)
         child_id = child['id']
     row = db.execute('''UPDATE discovered_pdfs SET decision=%s,actor_id=%s,decided_at=now(),child_id=%s,monitor_minutes=%s
         WHERE id=%s RETURNING *''', (decision, actor, child_id, monitoring, pdf_id)).fetchone()

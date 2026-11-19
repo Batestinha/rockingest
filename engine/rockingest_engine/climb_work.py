@@ -170,8 +170,9 @@ def eligible_units(db, units):
 
 
 def enabled(db, version_id):
+    # An attachment's evidence serves its parent's climbs; it has no climb work of its own.
     return bool(db.execute('''SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
-        WHERE v.id=%s AND s.climb_workflow=%s''', (version_id, POLICY)).fetchone())
+        WHERE v.id=%s AND s.climb_workflow=%s AND s.scope<>'attachment' ''', (version_id, POLICY)).fetchone())
 
 
 def discover(db, version_id):

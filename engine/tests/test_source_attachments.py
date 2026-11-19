@@ -1,0 +1,87 @@
+"""A source's own linked documents are captured as attachments that never deliver climbs."""
+import unittest
+from unittest.mock import patch
+
+from rockingest_engine import source_attachments as attachments
+
+SITE = 'https://www.example-guide.pt/'
+OWN_MEDIA = 'https://static.example-builder.com/media/a1b2c3_0123456789abcdef0123456789abcdef~mv2.jpg'
+OWN_UPLOAD = 'https://a1b2c3d4-0000-4000-8000-000000000000.files-host.com/ugd/a1b2c3_fedcba9876543210fedcba9876543210.pdf'
+SAME_FILE_ON_SITE = 'https://www.example-guide.pt/_files/ugd/a1b2c3_fedcba9876543210fedcba9876543210.pdf'
+SITE_PDF = 'https://example-guide.pt/docs/topos-of-a-sector.pdf'
+THIRD_PARTY = 'https://climbing-federation.example.org/documents/anchors.pdf'
+PROXY = 'https://www.example-guide.pt/_next/image?url=%2Fassets%2Fposter.jpg&w=1920'
+
+
+class WhatBelongsToTheSource(unittest.TestCase):
+    def test_one_site_whatever_its_host_spelling(self):
+        self.assertEqual(attachments.site('https://www.example-guide.pt/a'), 'example-guide.pt')
+        self.assertEqual(attachments.site('http://files.example-guide.pt/b'), 'example-guide.pt')
+        self.assertEqual(attachments.site('https://shop.example.com.pt/x'), 'example.com.pt')
+
+    def test_only_documents_a_person_opens(self):
+        for url in (SITE_PDF, OWN_UPLOAD, OWN_MEDIA, 'https://example-guide.pt/topo.PNG'):
+            self.assertTrue(attachments.document(url), url)
+        for url in (PROXY, 'https://example-guide.pt/sector', 'https://www.youtube.com/embed/abc',
+                    'https://www.googletagmanager.com/ns.html?id=GTM-1', 'geo:38.1,-9.1'):
+            self.assertFalse(attachments.document(url), url)
+
+    def test_own_by_site_or_by_the_upload_account_the_site_itself_uses(self):
+        known = {attachments.account(OWN_MEDIA)}
+        self.assertEqual(known, {'a1b2c3'})
+        self.assertTrue(attachments.own(SITE_PDF, SITE, set()))
+        self.assertTrue(attachments.own(OWN_UPLOAD, SITE, known))
+        self.assertFalse(attachments.own(OWN_UPLOAD, SITE, set()), 'an upload host alone is not the site')
+        self.assertFalse(attachments.own(THIRD_PARTY, SITE, known))
+        self.assertFalse(attachments.own(PROXY, SITE, known))
+
+
+class AttachmentsAreCapturedAndNeverDeliver(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from rockingest_engine.db import migrate
+        migrate()
+
+    def test_adoption_and_the_delivery_gates(self):
+        from rockingest_engine.db import connect, uid, stable_id
+        from rockingest_engine import climb_assembly, climb_work
+        source, version = uid(), uid()
+        with connect() as db, patch('rockingest_engine.intake.schedule_next'), patch('rockingest_engine.intake.enqueue'):
+            db.execute("""INSERT INTO sources(id,identity,kind,display_name,url,climb_workflow)
+                VALUES(%s,%s,'web','Synthetic guide',%s,%s)""", (source, source, SITE, climb_work.POLICY))
+            db.execute('INSERT INTO versions(id,source_id,number,current) VALUES(%s,%s,1,true)', (version, source))
+            document = uid()
+            db.execute("INSERT INTO pages(id,version_id,number,url,text) VALUES(%s,%s,1,%s,'Sector page')", (document, version, SITE + 'sector'))
+            db.execute("""INSERT INTO pages(id,version_id,number,url,text,image_blob,container_page_id)
+                VALUES(%s,%s,2,%s,'',%s,%s)""", (uid(), version, OWN_MEDIA, 'b' * 64, document))
+            rows = {}
+            for url in (OWN_UPLOAD, SAME_FILE_ON_SITE, SITE_PDF, THIRD_PARTY, PROXY):
+                rows[url] = stable_id(source, url)
+                db.execute('INSERT INTO discovered_pdfs(id,source_id,url,label) VALUES(%s,%s,%s,%s)', (rows[url], source, url, 'Topos'))
+                db.execute('INSERT INTO pdf_referrers(pdf_id,version_id,page_url,label) VALUES(%s,%s,%s,%s)',
+                           (rows[url], version, SITE + 'sector', 'Topos'))
+            self.assertEqual(attachments.adopt(db, version), 3)
+            decided = {r['url']: r for r in db.execute('SELECT * FROM discovered_pdfs WHERE source_id=%s', (source,)).fetchall()}
+            # The same file on the site and on its upload host is one attachment, taken from the site.
+            self.assertEqual(decided[OWN_UPLOAD]['child_id'], decided[SAME_FILE_ON_SITE]['child_id'])
+            self.assertEqual(decided[THIRD_PARTY]['decision'], 'pending')
+            self.assertEqual(decided[PROXY]['decision'], 'pending')
+            children = db.execute('SELECT * FROM sources WHERE parent_id=%s ORDER BY url', (source,)).fetchall()
+            self.assertEqual(len(children), 2)
+            self.assertEqual({c['scope'] for c in children}, {attachments.SCOPE})
+            self.assertEqual(attachments.adopt(db, version), 0, 'adoption happens once')
+            child = children[0]
+            child_version = db.execute('SELECT id FROM versions WHERE source_id=%s', (child['id'],)).fetchone()['id']
+            # Read and kept, but no climb work, no assembly request and no outbox entry of its own.
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s', (climb_work.POLICY, child['id']))
+            self.assertFalse(climb_work.enabled(db, child_version))
+            climb_assembly.request(db, child_version)
+            self.assertIsNone(db.execute('SELECT 1 FROM climb_assembly_requests WHERE version_id=%s', (child_version,)).fetchone())
+            with self.assertRaisesRegex(ValueError, 'attachment_never_delivers'):
+                climb_assembly.queue(db, {'id': child_version, 'source_id': child['id']}, {})
+            self.assertTrue(climb_work.enabled(db, version), 'the parent keeps its climb work')
+            db.rollback()
+
+
+if __name__ == '__main__':
+    unittest.main()
