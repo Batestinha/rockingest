@@ -181,5 +181,14 @@ class ArribasDireitasHasOneEspinhacoParking(unittest.TestCase):
         self.assertEqual(held, [])
 
 
+class TheWholeGuideReadingIsRetiredWhereverTheOutlinePutIt(unittest.TestCase):
+    def test_the_sector_its_adopted_readings_and_its_rocks(self):
+        structure = {'nodes': {'S': {'kind': 'SECTOR', 'parentSubjectId': None}, 'R': {'kind': 'BOULDER', 'parentSubjectId': 'S'},
+                               'T': {'kind': 'SECTOR', 'parentSubjectId': None}},
+                     'legacy': {'a50b1fae': 'S', 'old-rock-sector': 'R', 'elsewhere': 'T', 'rejected': None},
+                     'legacyRocks': {'bloco-superior': 'S'}}
+        self.assertEqual(access.adopted_subjects(structure, 'S'), {'S', 'R', 'a50b1fae', 'old-rock-sector', 'bloco-superior'})
+
+
 if __name__ == '__main__':
     unittest.main()

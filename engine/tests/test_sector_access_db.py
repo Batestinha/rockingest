@@ -45,7 +45,8 @@ def test_a_sector_is_read_from_its_own_words_and_hands_over_from_the_whole_guide
         subject = places[key]['subject']
         legacy = [s for s, node in structure['legacy'].items() if node == subject]
         old = _whole_guide_fact(db, f, key, subject)
-        old_parking = _whole_guide_fact(db, f, key, subject, 'served_by_parking')
+        # As on Cabo, the whole-guide reading wrote its parking to the reading's own subject, which the outline adopts.
+        old_parking = _whole_guide_fact(db, f, legacy[0], subject, 'served_by_parking')
     # The guide's own words about reaching this sector, on one of its readings.
     reading_place = {**f, 'subject': legacy[0], 'subject_kind': 'sector'}
     self.add_fact(reading_place, 'access', OWN)

@@ -408,6 +408,15 @@ def wanted_facts(context, reading, confirmed, held=None):
     return [item for item in wanted if item[3]]
 
 
+def adopted_subjects(structure, node):
+    """The subjects the verified outline places in this sector: the sector, the earlier readings it adopts as the sector
+    or as one of its rocks, and its rocks. The whole-guide (v1) reading wrote this sector's access to any of them."""
+    legacy, legacy_rocks = structure.get('legacy') or {}, structure.get('legacyRocks') or {}
+    rocks = {s for s, n in (structure.get('nodes') or {}).items() if n.get('parentSubjectId') == node}
+    return {str(node)} | {s for s, n in legacy.items() if n == node or n in rocks} | \
+        {s for s, n in legacy_rocks.items() if n == node or n in rocks} | rocks
+
+
 def apply(db, version, eligible_subjects=None):
     """Publish each sector's settled reading, and retire only THAT sector's whole-guide (v1) facts, once."""
     from psycopg.types.json import Jsonb
@@ -417,7 +426,7 @@ def apply(db, version, eligible_subjects=None):
     from .place_positions import _approved, _subject, deliver
     if not enabled(db, version):
         return []
-    places, _structure = map_access.outline_places(db, version)
+    places, structure = map_access.outline_places(db, version)
     source, written = str(version['source_id']), []
     for key, place in sorted(places.items()):
         if place['kind'] != 'SECTOR' or eligible_subjects is not None and key not in eligible_subjects:
@@ -458,11 +467,16 @@ def apply(db, version, eligible_subjects=None):
                 fact_revisions.materialize(db, found, subject_id=str(subject['source_subject_id']), observation=str(observation),
                                            visibility='MEMBERS', successor=True)
                 written.append(identifier)
-        # This sector's earlier statements: its own stale v2 facts, and the whole-guide reading's (v1) for it.
+        # This sector's earlier statements: its own stale v2 facts, and the whole-guide reading's (v1) for it. The v1
+        # reading wrote to the reading's own subjects, which the outline adopts as this sector (Cabo's Arribas Direitas:
+        # v1 on a50b1fae, the outline sector 52396e59), so those keys are this sector's too.
+        adopted = sorted(adopted_subjects(structure, place['subject']))
         for fact in db.execute('''SELECT f.*,r.observation_id FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
-                WHERE f.version_id=%s AND f.subject_key=%s AND NOT f.removed AND NOT f.superseded
-                AND ((f.recipe=%s AND NOT f.id=ANY(%s::uuid[])) OR (f.recipe=%s AND f.field=ANY(%s)))''',
-                (version['id'], key, RECIPE, sorted(keep), V1, list(V1_FIELDS))).fetchall():
+                WHERE f.version_id=%s AND NOT f.removed AND NOT f.superseded
+                AND ((f.subject_key=%s AND f.recipe=%s AND NOT f.id=ANY(%s::uuid[]))
+                     OR (f.recipe=%s AND f.field=ANY(%s) AND (f.subject_key=%s OR EXISTS(SELECT 1 FROM source_entity_bindings b
+                         WHERE b.entity_key=f.subject_key AND b.source_subject_id::text=ANY(%s)))))''',
+                (version['id'], key, RECIPE, sorted(keep), V1, list(V1_FIELDS), key, adopted)).fetchall():
             db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (GONE, fact['id']))
             fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': GONE}, subject_id=str(subject['source_subject_id']),
                                        observation=str(fact['observation_id']), visibility='MEMBERS', successor=True, reason=GONE)
