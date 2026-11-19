@@ -1319,8 +1319,10 @@ def _human_digest(db, version_id):
 
 
 # Map stages that call no model, and the queue each runs on instead of the paid inference slots.
-# QR decoding is CPU work for the heavy capture worker, which runs the same engine image.
-NO_MODEL_STAGES = {'map_qr': 'capture'}
+# QR decoding is CPU work for the heavy capture worker, which runs the same engine image. A facility's address
+# lookup is network work at Nominatim's one request a second (facility_reading.geocode): it must not hold one of
+# the two inference slots for minutes (ingestion speed, train 2).
+NO_MODEL_STAGES = {'map_qr': 'capture', 'facility_geocode': 'capture'}
 
 
 def calls_a_model(unit):

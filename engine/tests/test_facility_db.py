@@ -114,8 +114,8 @@ class FacilityFeedTests(unittest.TestCase):
             db.execute("INSERT INTO settings(id,configuration) VALUES(1,'{}') ON CONFLICT DO NOTHING")
             # Each test sees only its own facility sources, and no earlier test's queued unit (none of them runs here).
             db.execute("UPDATE sources SET reading_policy=NULL WHERE reading_policy IS NOT NULL")
-            db.execute("""UPDATE dbos.workflow_status SET status='CANCELLED' WHERE name='unit' AND queue_name='inference'
-                AND status IN ('ENQUEUED','PENDING')""")
+            db.execute("""UPDATE dbos.workflow_status SET status='CANCELLED' WHERE name='unit'
+                AND queue_name IN ('inference','capture') AND status IN ('ENQUEUED','PENDING')""")
             db.execute("DELETE FROM facility_work")
         environment = patch.dict(os.environ, {'ROCKDB_APPROVED_DELIVERY_ORIGIN': 'http://rockdb.invalid',
                                               'ROCKDB_APPROVED_DELIVERY_TOKEN_FILE': self.secret.name})
@@ -443,9 +443,20 @@ class FacilityFeedTests(unittest.TestCase):
         self.assertEqual((work['state'], work['blocker'][0]['code']), ('waiting', 'facility_geocode_pending'))
         self.assertTrue(work['next_step'])
         self.assertEqual(unit['input'], {'stage': reading.GEOCODE_STAGE, 'queries': ['1 Example Street, Exampletown']})
+        with connect() as db:
+            # A lookup calls no model: it is queued on the capture worker, never on the two inference slots.
+            queued = db.execute('SELECT queue_name FROM dbos.workflow_status WHERE workflow_uuid=%s', (unit['workflow_id'],)).fetchone()
+            self.assertEqual(queued['queue_name'], 'capture')
+            db.execute("UPDATE settings SET paused=true WHERE id=1")
         answer = [{'place_rank': 30, 'lon': '-9.105', 'lat': '38.505'}]
-        with patch('rockingest_engine.sketch_inference.search', return_value=answer) as search:
-            workflows.attempt_unit(str(unit['id']), unit['attempt'])
+        try:
+            # It runs while the AI lane is paused: no administrative pause, host admission or source-order fence.
+            with patch('rockingest_engine.sketch_inference.search', return_value=answer) as search, \
+                    patch('rockingest_engine.inference_admission.admission', side_effect=AssertionError('AI admission')):
+                workflows.attempt_unit(str(unit['id']), unit['attempt'])
+        finally:
+            with connect() as db:
+                db.execute("UPDATE settings SET paused=false WHERE id=1")
         search.assert_called_once_with('1 Example Street, Exampletown')
         with connect() as db:
             assembly.assemble(db, Owner().snapshot())
@@ -500,6 +511,25 @@ class FacilityFeedTests(unittest.TestCase):
             db.execute("UPDATE dbos.workflow_status SET status='CANCELLED' WHERE workflow_uuid=ANY(%s)",
                        ([f"unit:{older['id']}:0", workflow],))
         self.assertEqual((held['error_code'], held['receipt']), ('inference_source_order', None))
+
+    def test_address_lookups_run_one_at_a_time_on_the_capture_worker(self):
+        from rockingest_engine import place_positions
+        units = []
+        with connect() as db:
+            for name in ('first-lookup', 'second-lookup'):
+                slug = self.slug(name)
+                version = self.capture(self.source(slug), slug, name.title())
+                units.append(add_unit(db, version, 'map_calibration', reading.GEOCODE_KEY,
+                                      {'stage': reading.GEOCODE_STAGE, 'queries': [name + ' address']}))
+            db.execute("""UPDATE dbos.workflow_status SET status='CANCELLED' WHERE queue_name='capture'
+                AND status IN ('ENQUEUED','PENDING') AND workflow_uuid LIKE 'map-calibration:%%'""")
+            self.assertTrue(place_positions.dispatch_calibration(db, units[0]))
+            self.assertFalse(place_positions.dispatch_calibration(db, units[1]), 'one lookup in flight at a time')
+            first = db.execute('SELECT workflow_id FROM units WHERE id=%s', (units[0],)).fetchone()['workflow_id']
+            self.assertEqual(db.execute('SELECT queue_name FROM dbos.workflow_status WHERE workflow_uuid=%s',
+                                        (first,)).fetchone()['queue_name'], 'capture')
+            db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE workflow_uuid=%s", (first,))
+            self.assertTrue(place_positions.dispatch_calibration(db, units[1]))
 
     def test_maintenance_asks_for_one_pass_and_defers_while_the_owner_is_away(self):
         self.source(self.slug('maintained-wall'))
