@@ -439,6 +439,9 @@ class GuideOutlineTests(ClimbDeliveryTests):
             outline.commit(db, recheck, {'verified': False, 'findings': [fresh], 'summary': 'One doubt', 'provider': {}})
             adopted = outline.adopted(db, f['version'])
             self.assertIsNotNone(adopted)
+            # With one workflow left, an adopted outline goes on to list each sector's climbs.
+            self.assertEqual(db.execute('SELECT climb_inventory_policy FROM sources WHERE id=%s', (f['source'],)).fetchone()
+                             ['climb_inventory_policy'], 'climb-inventory-v1')
             self.assertEqual(adopted['structure']['review']['advisory'], [fresh])
             self.assertIn('Printed Area', [n['name'] for n in adopted['outline']['nodes']])
             self.assertIsNone(db.execute('SELECT 1 FROM units WHERE version_id=%s AND kind=%s AND input_key LIKE %s',

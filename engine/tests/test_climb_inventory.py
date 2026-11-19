@@ -153,9 +153,10 @@ class ClimbInventoryTests(outline_tests.GuideOutlineTests):
         self.assertIn('unfinished_subject:' + f['subject'], state['errors'])
         with connect() as db:
             self.receive_pending_partial(db, f['version'], owner)
-            self.assertIsNone(db.execute('SELECT 1 FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.READ)).fetchone(),
-                              'no inventory before the source opts in')
-            self.assertEqual(inventory.change(db, f['source'], 'synthetic-opt-in', apply=True)['to'], inventory.POLICY)
+            # One climb workflow remains, so adopting the outline already turned on the sector inventory.
+            self.assertEqual(db.execute('SELECT climb_inventory_policy FROM sources WHERE id=%s', (f['source'],)).fetchone()
+                             ['climb_inventory_policy'], inventory.POLICY)
+            self.assertEqual(inventory.change(db, f['source'], 'synthetic-opt-in', apply=True)['from'], inventory.POLICY)
         state = self.complete(jobs[0], owner)
         self.assertIn('unfinished_subject:' + f['subject'], state['errors'])
         with connect() as db:
