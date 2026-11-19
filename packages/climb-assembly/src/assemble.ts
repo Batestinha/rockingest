@@ -7,7 +7,7 @@ import {sourceSubjectPlace,type SourceSubjectFact} from '@batestinha/rockexplore
 import {isClimb} from '@batestinha/rockexplorer/climbing/roped-model';
 import {RecordFieldsSchema,ClimbingRecordSchema,assertClimbingGraph,PARENT_KINDS,type RecordFields,type ClimbingRecord} from '@batestinha/rockexplorer/climbing/model';
 import {sourceContextReference,isClimbSourceContribution,protectedClimbContext,missingClimbElements,hasClimbLocation,validateCurrentClimbDelivery,RockSuiteClimbDeliverySchema,RockSuiteClimbReceiptSchema} from '@batestinha/rockexplorer/climbing/climb-delivery';
-import {canonicalValue,newHumanRecord,replaceRecordReferences,newSourceRecord,contribute,RecordStateSchema,type RecordState} from '@batestinha/rockexplorer/climbing/record-state';
+import {canonicalValue,newHumanRecord,replaceRecordReferences,newSourceRecord,contribute,withCompletionHold,RecordStateSchema,type RecordState} from '@batestinha/rockexplorer/climbing/record-state';
 import {sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type CurrentSourceFact} from './source-record.js';
 import {estimatedEntry,guideSection,type GuideSectionBasis} from '@batestinha/rockexplorer/climbing/guide-access';
 import {emptySourceFields} from './source-record.js';
@@ -450,7 +450,11 @@ export function validateGraph(input:{payload:unknown;snapshot:Snapshot}){
       if(canonicalValue(old.fields)!==canonicalValue(claim.fields)||old.withdrawn!==claim.withdrawn)throw Error('source_context_changed');
       continue;
     }
-    states.set(record.id,before?contribute(before,claim):newSourceRecord(record.id,claim));applied.add(record.id);
+    let next=before?contribute(before,claim):newSourceRecord(record.id,claim);
+    // As the owner does: PENDING_COMPLETION holds the climb, any other outcome clears a hold.
+    if(record.id===payload.climbId)next=withCompletionHold(next,payload.operation==='WITHDRAW'&&payload.withdrawal?.kind==='PENDING_COMPLETION'?
+      {requestId:payload.withdrawal.requestId}:undefined);
+    states.set(record.id,next);applied.add(record.id);
   }
   const shared=new Set(input.snapshot.heads.filter(h=>h.climb_id!==payload.climbId&&h.operation==='UPSERT').flatMap(h=>h.context_ids));
   const released=payload.releaseContextIds.filter(id=>!shared.has(id));
@@ -467,6 +471,15 @@ export function validateGraph(input:{payload:unknown;snapshot:Snapshot}){
   // stays an ARCHIVED record there, under its rock. Stand in for each one as the owner holds it, so this check covers
   // what the delivery changes; the owner checks its full graph at intake. A delivery's own records are checked in full.
   const graph=[...states.values()].map(s=>s.record),present=new Set(graph.map(r=>r.id));
+  // Boundary records are owner records too. A record can now resolve onto one: a withdrawn climb falls back to the
+  // owner's derived parent, a canonical sector outside this source. Refer to it, and to its parents, as the owner does.
+  const boundary=new Map((input.snapshot.boundaryRecords??[]).map(r=>[r.id,r]));
+  for(let i=0;i<graph.length;i++){const r=graph[i]!;
+    for(const id of [r.parentId,r.climb?.sectorId,r.climb?.rockId]){
+      const owner=id&&!present.has(id)?boundary.get(id):undefined;
+      if(owner){present.add(owner.id);graph.push(owner as ClimbingRecord);}
+    }
+  }
   for(const r of [...graph]){
     if(applied.has(r.id))continue;
     for(const m of r.media){

@@ -644,7 +644,9 @@ def proof(db, body, *, recent=True):
            for record in row['payload'].get('records', [])
            for media in record.get('fields', {}).get('media', [])):
         raise EvidenceChanged('topo_preparation_policy')
-    if recent and row['payload']['operation'] == 'UPSERT':
+    # A withdrawal is verified the same way just before posting (snapshot, graph, authorization); repeating it
+    # here exceeded the owner's 10 s seal budget for a 2,000-record source (2026-11-19).
+    if recent and row['payload']['operation'] in ('UPSERT', 'WITHDRAW'):
         candidate = db.execute('SELECT * FROM climb_assemblies WHERE id=%s', (row['assembly_id'],)).fetchone()
         checked = candidate and candidate['state'] == 'ready' and db.execute('''SELECT 1 FROM climb_seal_checks
             WHERE outbox_id=%s AND payload_sha256=%s AND dependency_sha256=%s
@@ -833,7 +835,7 @@ def deliver_once(delivery_id, attempt):
         with connect() as db:
             proof(db, {'schemaVersion': 1, 'contract': 'rocksuite.climb-seal.request.v1', 'idempotencyKey': delivery_id, 'payloadSha256': row['payload_sha256']},
                   recent=False)
-            if row['payload']['operation'] == 'UPSERT':
+            if row['payload']['operation'] in ('UPSERT', 'WITHDRAW'):
                 # The owner asks for this seal while handling the post below.
                 dependency = db.execute('SELECT dependency_sha256 FROM climb_assemblies WHERE id=%s', (row['assembly_id'],)).fetchone()
                 db.execute('''INSERT INTO climb_seal_checks(outbox_id,payload_sha256,dependency_sha256) VALUES(%s,%s,%s)
