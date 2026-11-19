@@ -137,6 +137,34 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertEqual(db.execute("SELECT count(*) n FROM dbos.workflow_status WHERE workflow_uuid LIKE %s",(f"complete-climb:{busy['id']}:%",)).fetchone()['n'],1)
             db.rollback()
 
+    def test_a_reading_with_no_current_fact_waits_without_being_completed_again(self):
+        from rockingest_engine import climb_work as work
+        f=self.fixture();other=self.fixture(f)
+        with connect() as db:
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            jobs={str(r['subject_id']):r for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            for climb in (f,other):
+                db.execute("""UPDATE climb_work SET state='waiting',blocker='["source_definition_pending"]',
+                    generation=5,queued_generation=4,completed_generation=4 WHERE id=%s""",(jobs[climb['subject']]['id'],))
+            # The other reading's facts were all superseded: nothing can define it any more.
+            db.execute("""UPDATE facts SET superseded=true WHERE subject_key IN (SELECT entity_key FROM source_entity_bindings
+                WHERE source_subject_id=%s)""",(other['subject'],))
+            with patch('rockingest_engine.climb_discovery.maintain'),patch.object(work,'resume_details'):
+                work.maintain(db)
+            queued={str(r['subject_id']):r['queued_generation'] for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            self.assertEqual(queued[f['subject']],5,'a reading with current facts is completed again')
+            self.assertEqual(queued[other['subject']],4,'a reading with no current fact is not')
+            db.execute("""UPDATE facts SET superseded=false WHERE subject_key IN (SELECT entity_key FROM source_entity_bindings
+                WHERE source_subject_id=%s)""",(other['subject'],))
+            with patch('rockingest_engine.climb_discovery.maintain'),patch.object(work,'resume_details'):
+                work.maintain(db)
+            self.assertEqual(db.execute('SELECT queued_generation FROM climb_work WHERE id=%s',(jobs[other['subject']]['id'],)).fetchone()['queued_generation'],5,
+                             'once a fact of it is current again it is due at once')
+            db.rollback()
+
     def test_queued_completion_consumes_latest_generation_and_old_invocations_do_no_work(self):
         from rockingest_engine import climb_work as work,climb_assembly as assembly
         f=self.fixture();_,_,owner,_=self.candidate(f)

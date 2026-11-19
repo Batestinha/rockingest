@@ -424,6 +424,7 @@ def maintain(db):
         JOIN sources s ON s.id=w.source_id WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow=%s
         AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
         AND w.generation>w.queued_generation AND w.state NOT IN ('running','superseded')
+        AND NOT {dead}
         AND NOT EXISTS(SELECT 1 FROM active a WHERE a.work_id=w.id::text)
         AND (w.retry_at IS NULL OR w.retry_at<=now())
         ORDER BY CASE WHEN w.assembly_id IS {preference} NULL THEN 0 ELSE 1 END,
@@ -432,7 +433,7 @@ def maintain(db):
     # discovered. Keep the other three for finishing known work. Neither lane
     # can monopolize admission while shared evidence keeps changing.
     for preference, limit in (('', 1), ('NOT', 3)):
-        rows = db.execute(eligible.format(preference=preference), (POLICY, limit)).fetchall()
+        rows = db.execute(eligible.format(preference=preference, dead=DEAD_READING), (POLICY, limit)).fetchall()
         for row in rows:
             key = f"complete-climb:{row['id']}:{row['generation']}"
             enqueue(db, 'complete_climb', key, [str(row['id']), row['generation']], queue='climbs')
@@ -440,6 +441,12 @@ def maintain(db):
     prioritize_pending(db)
 
 
+# A reading with no current fact at all, waiting for a definition it can never get
+# (618 of Cabo's 789 such climbs, 2026-11-19), is not re-completed until a fact of
+# it is current again; its generation keeps counting, so it is then due at once.
+DEAD_READING = """(w.state='waiting' AND w.blocker='["source_definition_pending"]'::jsonb AND NOT EXISTS(
+    SELECT 1 FROM source_entity_bindings rb JOIN facts rf ON rf.subject_key=rb.entity_key
+    AND NOT rf.superseded AND NOT rf.removed WHERE rb.source_subject_id=w.subject_id AND rf.version_id=w.version_id))"""
 # A retained completion ticket older than this also joins the next batch (AGED_SLOTS per batch).
 AGED_SECONDS = 7200
 AGED_SLOTS = 2
@@ -529,7 +536,7 @@ def prioritize_pending(db):
                 jsonb_array_length(w.blocker),w.last_progress_at,q.created_at,w.id) position
         '''+scope+'''
         AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
-        AND w.state NOT IN ('running','superseded')
+        AND w.state NOT IN ('running','superseded') AND NOT '''+DEAD_READING+'''
         AND (w.retry_at IS NULL OR w.retry_at<=now()))
         SELECT q.workflow_uuid FROM candidates c JOIN dbos.workflow_status q USING(workflow_uuid)
         WHERE q.status='ENQUEUED' AND q.queue_name=%s AND q.priority=100
@@ -542,7 +549,7 @@ def prioritize_pending(db):
     aged=db.execute('''SELECT q.workflow_uuid '''+scope+'''
         AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
         AND w.state NOT IN ('running','superseded') AND (w.retry_at IS NULL OR w.retry_at<=now())
-        AND q.priority=100 AND q.created_at<(extract(epoch FROM now())*1000)::bigint-%s*1000
+        AND q.priority=100 AND q.created_at<(extract(epoch FROM now())*1000)::bigint-%s*1000 AND NOT '''+DEAD_READING+'''
         AND NOT (q.workflow_uuid=ANY(%s::text[]))
         ORDER BY q.created_at,q.workflow_uuid LIMIT %s FOR UPDATE OF q SKIP LOCKED''',
         (QUEUE,POLICY,AGED_SECONDS,[r['workflow_uuid'] for r in selected],AGED_SLOTS)).fetchall()
