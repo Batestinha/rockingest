@@ -70,8 +70,26 @@ def first_in_queue(candidates):
     return [c for c in candidates if c.get('queue_position') in (first,None)]
 
 
+# A lane with eligible work and no call started for this long gets one turn before the climb preference:
+# ready_climb always found a hinted repair first, so an un-hinted lane (new coverage, understand) waited
+# for weeks (b9, 2026-11-19: understand units idle since 11-02 on four guides).
+LANE_FLOOR_SECONDS = 1800
+
+
+def starved_lanes(db, candidates):
+    """Lanes of these candidates with no interpretation call started in LANE_FLOOR_SECONDS."""
+    lanes = {c['input'].get('lane', 'recovery') for c in candidates}
+    if not lanes:
+        return set()
+    served = {r['lane'] for r in db.execute('''SELECT DISTINCT coalesce(u.input->>'lane','recovery') lane
+        FROM agent_attempts a JOIN units u ON u.id=a.unit_id
+        WHERE a.created_at>now()-make_interval(secs=>%s) AND u.kind=ANY(%s)''',
+        (LANE_FLOOR_SECONDS, list(KINDS))).fetchall()}
+    return lanes - served
+
+
 def choose(candidates, costs, last_served=None, *, finish_reviews=False,
-           groups=None,occupied_families=(),history=None,read_awaited=False):
+           groups=None,occupied_families=(),history=None,read_awaited=False,starved=()):
     if not candidates: return None
     # Finish a retained paid response after a technical commit failure before
     # another full root rotation. Only its first replay qualifies; another
@@ -95,6 +113,9 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
         # 2026-11-19: 0 of 97 attachment roots in 4 h). Like the finishing review, at most one slot.
         awaited=[c for c in candidates if c.get('awaited_reading')]
         if awaited:return min(awaited,key=lambda c:(c['ordinal'],str(c['id'])))
+    if starved:
+        floor=[c for c in candidates if c['input'].get('lane','recovery') in starved]
+        if floor:return min(floor,key=lambda c:(c['ordinal'],str(c['id'])))
     focused=ready_climb(candidates,history)
     if focused:return focused
     last_served=last_served or {}
@@ -213,6 +234,7 @@ def schedule(db):
         candidate['awaited_reading']=(str(candidate['version_id']),candidate['input'].get('rootId')) in readings
     # One awaited reading at a time: a running one holds the allowance.
     reading_occupied=any((str(r['version_id']),r['root']) in readings for r in running)
+    starved=starved_lanes(db,candidates)
     for candidate in candidates:
         candidate['queue_position']=(float(candidate['family_added_seconds']),float(candidate['source_added_seconds']),str(candidate['version_id']))
     from .climb_work_order import annotate as climb_dependencies
@@ -257,7 +279,7 @@ def schedule(db):
                   and str(c['version_id']) not in deferred_versions]
         selected=choose(eligible,costs,last_served,finish_reviews=not review_occupied,
                         groups=groups,occupied_families=occupied_families,history=history,
-                        read_awaited=not reading_occupied)
+                        read_awaited=not reading_occupied,starved=starved)
         if not selected:break
         closing_review=selected.get('review_after_correction',False) or selected.get('review_after_partial',False)
         awaited=selected.get('awaited_reading',False)
@@ -290,6 +312,7 @@ def schedule(db):
         occupied.update(selected['input'].get('imageVariantRoots',[selected['input']['rootId']]))
         review_occupied=review_occupied or closing_review
         reading_occupied=reading_occupied or awaited
+        starved=starved-{selected['input'].get('lane','recovery')}  # one floor turn per lane per pass
         reserved+=1
         # A just-reserved slot counts toward fairness before it starts a span.
         source=str(selected['version_id']);root=selected['input']['rootId'];lane=selected['input'].get('lane','recovery')
