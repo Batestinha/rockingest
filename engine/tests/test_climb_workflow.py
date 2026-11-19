@@ -348,12 +348,12 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             assembly.persist_candidate(db,version,candidate,rows,owner)
         with connect() as db:
             saved=db.execute('SELECT * FROM climb_assemblies WHERE version_id=%s',(f['version'],)).fetchone()
-            self.assertEqual(saved['state'],'ready')
-            self.assertEqual(saved['candidate']['errors'],[])
-            processing=saved['candidate']['records'][0]['fields']['climb']['processing']
-            self.assertIn('climb_requirements_pending',[p['reason'] for p in processing])
+            # Rules 5: a pending native requirement keeps the climb pending, with nothing delivered.
+            self.assertEqual(saved['state'],'pending')
+            self.assertIn('climb_requirements_pending',saved['candidate']['errors'])
+            self.assertNotIn('processing',saved['candidate']['records'][0]['fields']['climb'])
             self.assertIsNotNone(db.execute('SELECT 1 FROM climb_requirements WHERE id=%s',(requirement['id'],)).fetchone())
-            self.assertIsNotNone(self.receive_pending_partial(db,f['version'],owner))
+            self.assertIsNone(self.receive_pending_partial(db,f['version'],owner))
 
     def test_scheduling_counts_current_blocking_requirements_beyond_the_error_summary(self):
         from rockingest_engine import climb_work as work,climb_requirements as requirements,climb_work_order as order
@@ -753,7 +753,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertEqual(new['input']['reusePreparationId'],verification)
             self.assertNotIn(asset,topos.prepared(db,f['version'],[changed]),'A new line still needs its own independent verification')
 
-    def test_one_climb_queues_while_neighbour_is_unfinished_and_survives_restart(self):
+    def test_one_complete_climb_queues_while_neighbour_is_unfinished_and_survives_restart(self):
         from rockingest_engine import climb_work as work, climb_assembly as assembly
         f=self.fixture(); neighbour=self.fixture(f,located=False)
         _,_,owner,_=self.candidate(f)
@@ -764,18 +764,15 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
         with patch.object(assembly,'snapshot',return_value=owner):
             work.complete(str(job['id']),1)
-        # The owner accepts the verified subset while each remaining native
-        # assessment continues. Every revision extends that same public head.
+        # Rules 5: nothing is delivered while the climb's own assessments continue;
+        # one complete revision follows once all of them are done.
         completed_elements=set()
-        partial_revisions=[]
-        for _ in range(2):
+        for _ in range(3):
             with connect() as db:
                 units=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess' AND receipt IS NULL",(f['version'],)).fetchall()
                 if not units:
                     break
-                partial=self.receive_pending_partial(db,f['version'],owner)
-                self.assertIsNotNone(partial)
-                partial_revisions.append(partial['revision'])
+                self.assertIsNone(self.receive_pending_partial(db,f['version'],owner))
                 completed_elements.update(u['input']['elements'][0] for u in units)
                 for unit in units:
                     proposal={'assessments':[{'element':unit['input']['elements'][0],'status':'ABSENT',
@@ -789,7 +786,6 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             with patch.object(assembly,'snapshot',return_value=owner):
                 work.complete(str(job['id']),generation)
         self.assertEqual(completed_elements,{'guidebook_map','photograph','line'})
-        self.assertEqual(partial_revisions,list(range(1,len(partial_revisions)+1)))
         with patch.object(assembly,'snapshot',return_value=owner):
             # Recovered durable invocation cannot create another delivery.
             work.complete(str(job['id']),generation)
@@ -797,8 +793,8 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             outbox=db.execute("SELECT * FROM climb_outbox WHERE version_id=%s AND state='pending'",(f['version'],)).fetchall()
             self.assertEqual(len(outbox),1)
             row=outbox[0]
-            self.assertEqual(row['revision'],partial_revisions[-1]+1)
-            self.assertFalse(row['payload']['records'][0]['fields']['climb']['processing'])
+            self.assertEqual(row['revision'],1)
+            self.assertNotIn('processing',row['payload']['records'][0]['fields']['climb'])
             self.assertEqual(db.execute('SELECT state FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['state'],'queued')
             self.assertEqual(db.execute('SELECT state FROM climb_work WHERE subject_id=%s',(neighbour['subject'],)).fetchone()['state'],'pending')
             before=db.execute('SELECT count(*) n FROM units').fetchone()['n']

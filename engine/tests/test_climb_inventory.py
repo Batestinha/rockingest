@@ -147,14 +147,14 @@ class ClimbInventoryTests(outline_tests.GuideOutlineTests):
             {'subjectId': f['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'boulder'},
             {'subjectId': twin['rock'], 'disposition': 'INSIDE', 'nodeId': 'sector', 'reason': 'boulder'}])
         state = self.complete(jobs[0], owner)
-        self.assertIn('unfinished_subject:' + f['subject'], [p['reason'] for p in state['climb']['processing']])
+        self.assertIn('unfinished_subject:' + f['subject'], state['errors'])
         with connect() as db:
             self.receive_pending_partial(db, f['version'], owner)
             self.assertIsNone(db.execute('SELECT 1 FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.READ)).fetchone(),
                               'no inventory before the source opts in')
             self.assertEqual(inventory.change(db, f['source'], 'synthetic-opt-in', apply=True)['to'], inventory.POLICY)
         state = self.complete(jobs[0], owner)
-        self.assertIn('unfinished_subject:' + f['subject'], [p['reason'] for p in state['climb']['processing']])
+        self.assertIn('unfinished_subject:' + f['subject'], state['errors'])
         with connect() as db:
             self.receive_pending_partial(db, f['version'], owner)
             read = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (f['version'], inventory.READ)).fetchone()

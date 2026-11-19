@@ -90,16 +90,17 @@ class KnowledgeTests(unittest.TestCase):
                 old=target[field];target[field]=value;self.assertTrue(invalid());target[field]=old
 
     def test_climbs_cannot_bypass_their_physical_rock_in_source_interpretations(self):
-        parents={'problem':'boulder','route':'cliff','pitch':'route',
-                 'boulder':'sector','cliff':'sector'}
-        for kind,required in parents.items():
+        # Either kind of rock holds either kind of climb, as the owner's RockSuite v2 model accepts.
+        parents={'problem':('boulder','cliff'),'route':('boulder','cliff'),'pitch':('route',),
+                 'boulder':('sector',),'cliff':('sector',)}
+        for kind,allowed in parents.items():
             for parent_kind in ('region','area','sector','boulder','cliff','route','pitch','problem'):
                 with self.subTest(kind=kind,parent_kind=parent_kind):
                     packet,graph=sample()
                     graph['entities'][0]['kind']=parent_kind
                     graph['entities'][1]['kind']=kind
                     invalid=any(i['code']=='invalid_containment' for i in k.validate(graph,packet))
-                    self.assertEqual(invalid,parent_kind!=required)
+                    self.assertEqual(invalid,parent_kind not in allowed)
             packet,graph=sample();graph['entities'][1].update(kind=kind,parentId=None)
             self.assertFalse(any(i['code']=='invalid_containment' for i in k.validate(graph,packet)))
 

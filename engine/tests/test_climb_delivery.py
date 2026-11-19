@@ -294,14 +294,16 @@ class ClimbDeliveryTests(unittest.TestCase):
         return version,rows,owner,candidate
 
     def receive_pending_partial(self, db, version_id, owner):
-        """Advance the isolated owner head after it verifies and accepts a partial revision."""
+        """Advance the isolated owner head after it verifies and accepts a waiting revision.
+
+        Rules 5 never delivers a partial climb, so a waiting revision is always complete."""
         row = db.execute("""SELECT * FROM climb_outbox WHERE version_id=%s
             AND state IN ('pending','waiting')""", (version_id,)).fetchone()
         if row is None:
             return None
         payload = row['payload']
         details = payload['records'][0]['fields']['climb']
-        self.assertTrue(details.get('processing'))
+        self.assertNotIn('processing', details)
         with patch.object(assembly, 'snapshot', return_value=owner):
             proof = assembly.proof(db, {'schemaVersion': 1, 'contract': 'rocksuite.climb-seal.request.v1',
                 'idempotencyKey': str(row['id']), 'payloadSha256': row['payload_sha256']}, recent=False)
@@ -429,8 +431,9 @@ class ClimbDeliveryTests(unittest.TestCase):
         for row in rows:row['payload']['operation']='retract'
         self.assertEqual(set(assembly.retracted_climbs(rows)),{f['subject']})
 
-    def test_unnamed_and_unlocated_climbs_queue_with_their_actual_information(self):
-        for named,located,expected in [(False,True,True),(True,False,True)]:
+    def test_unnamed_climbs_queue_and_climbs_without_whereabouts_wait(self):
+        # Rules 5: a missing name is a verified gap; a climb still needs source-supported whereabouts.
+        for named,located,expected in [(False,True,True),(True,False,False)]:
             with self.subTest(named=named,located=located):
                 f=self.fixture(named=named,located=located);version,rows,owner,candidate=self.candidate(f)
                 omissions=[{'element':element,'reason':'Synthetic verified absence','sourceDocumentId':f['version'],
@@ -449,7 +452,7 @@ class ClimbDeliveryTests(unittest.TestCase):
                         self.assertEqual('name' in [o['element'] for o in climb['climb']['omissions']],not named)
                         self.assertTrue(all(climb['climb'][level] for level in ('sectorId','areaId','regionId')))
 
-    def test_unfinished_required_review_exposes_only_approved_evidence_with_pending_work(self):
+    def test_unfinished_required_review_keeps_the_climb_pending_with_nothing_delivered(self):
         f=self.fixture();version,rows,owner,candidate=self.candidate(f)
         other=self.fixture(f)
         with connect() as db:
@@ -457,11 +460,11 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertFalse(assembly.processing_gate(db,f['version'],[f['subject']]))
             self.assertTrue(assembly.processing_gate(db,other['version'],[other['subject']]))
             assembly.persist_candidate(db,version,candidate,rows,owner)
-            envelope=db.execute('SELECT payload FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()
-            self.assertIsNotNone(envelope)
-            work=envelope['payload']['records'][0]['fields']['climb']['processing']
-            self.assertTrue(any(p['element']=='source_review' and p['status']=='PENDING' for p in work))
-            self.assertNotIn('facts',envelope['payload'])
+            # Rules 5: the unfinished review keeps the climb pending; nothing is delivered meanwhile.
+            self.assertIsNone(db.execute('SELECT payload FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone())
+            saved=db.execute('SELECT state,candidate FROM climb_assemblies WHERE version_id=%s',(f['version'],)).fetchone()
+            self.assertEqual(saved['state'],'pending')
+            self.assertIn('required_processing_pending',saved['candidate']['errors'])
 
     def test_rock_recovery_waits_for_the_climbs_existing_review_without_reopening_ancestors(self):
         f=self.fixture();version,rows,owner,candidate=self.candidate(f)
