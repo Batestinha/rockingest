@@ -5,7 +5,10 @@ import json
 from . import blobs, knowledge as k
 
 
-@lru_cache(maxsize=512)
+# Live sources hold ~1,500 interpreted graphs (Cabo alone 828, 2026-11-19). At
+# 512 entries every scheduler pass evicted and recomputed them: identity
+# comparison refresh took 9-33 s inside Cabo's version lock, 2.8 s when warm.
+@lru_cache(maxsize=4096)
 def _targets(evidence_root, version, identifier, graph_blob, evidence_blob):
     # Cache only the small derived index, keyed by immutable source hashes.
     # Repeated scheduler passes must not reread every unchanged source graph.
