@@ -1,3 +1,4 @@
+import json
 """The parent reads its attachments' pages as its own evidence (contract decision A, 2026-11-19)."""
 import unittest
 from unittest.mock import patch
@@ -292,6 +293,50 @@ class DocumentsThatCannotBeReadOrHoldNothing(TheParentReadsItsAttachments):
             self.assertTrue(attachments.capture_failed(db, {**download, 'error_code': 'capture_response_deadline', 'attempt': 3},
                                                        'capture_response_deadline'), 'a fourth failure settles it')
             self.assertEqual(generation(), before + 2)
+            db.rollback()
+
+    def test_only_the_document_s_own_capture_makes_it_unreadable_and_its_recovery_wakes_the_parent(self):
+        """Cabo, 2026-11-19: a looping book-region reading on the attachment's version (worker_recovery, attempt 20)
+        held 16 climbs as original_linked_document_unreadable; and when it ended nothing judged them again."""
+        from rockingest_engine.db import add_unit, connect
+        from rockingest_engine import original_signals as signals
+        with connect() as db, patch('rockingest_engine.intake.schedule_next'), patch('rockingest_engine.intake.enqueue'):
+            parent, version, own_page, row, child, download = self.adopted(db)
+            evidence = [{'id': own_page}]
+            guard = lambda: signals.absence_blockers(db, dict(row), 'photograph', evidence)  # noqa: E731
+            other = add_unit(db, download['version_id'], 'map_calibration', 'book-v2:synthetic', {'stage': 'book', 'sourceIds': [str(child)]})
+            db.execute("UPDATE units SET error_code='worker_recovery',attempt=20 WHERE id=%s", (other,))
+            self.assertEqual(guard(), ['original_linked_document:1'], 'other work on its version says nothing about reading it')
+            generation = lambda: db.execute('SELECT generation FROM climb_work WHERE version_id=%s', (version,)).fetchone()['generation']  # noqa: E731
+            before = generation()
+            source = {'id': child, 'scope': attachments.SCOPE}
+            self.assertFalse(attachments.capture_recovered(db, {**download, 'error_code': None}, source), 'a first success wakes nothing')
+            self.assertFalse(attachments.capture_recovered(db, {'kind': 'map_calibration', 'error_code': 'worker_recovery'}, source))
+            self.assertFalse(attachments.capture_recovered(db, {**download, 'error_code': 'capture_response_deadline'}, {'id': parent, 'scope': 'web'}))
+            self.assertTrue(attachments.capture_recovered(db, {**download, 'error_code': 'capture_response_deadline'}, source),
+                            'a capture that had been failing and is now read wakes the climbs held beside it')
+            self.assertEqual(generation(), before + 1)
+            db.rollback()
+
+    def test_a_hold_whose_reason_is_gone_is_judged_again_once(self):
+        """Never stall: 16 Cabo climbs stayed held as unreadable:worker_recovery after the failing work ended."""
+        from rockingest_engine.db import connect
+        with connect() as db, patch('rockingest_engine.intake.schedule_next'), patch('rockingest_engine.intake.enqueue'):
+            parent, version, own_page, row, child, download = self.adopted(db)
+            hold = lambda code: db.execute("""UPDATE climb_work SET blocker=%s::jsonb,completed_generation=generation
+                WHERE version_id=%s""", (json.dumps(['original_linked_document_unreadable:' + code]), version))  # noqa: E731
+            # Still unreadable for that reason: nothing to do.
+            db.execute("UPDATE units SET error_code='capture_response_deadline',attempt=4 WHERE id=%s", (download['id'],))
+            hold('capture_response_deadline')
+            self.assertEqual(attachments.reconcile_unreadable(db, version), 0)
+            # The reason is gone (the capture stopped failing, or the hold came from other work): judged again, once.
+            db.execute("UPDATE units SET error_code=NULL,attempt=0 WHERE id=%s", (download['id'],))
+            climbs = db.execute('SELECT count(*) n FROM climb_work WHERE version_id=%s', (version,)).fetchone()['n']
+            self.assertGreater(climbs, 0)
+            self.assertEqual(attachments.reconcile_unreadable(db, version), climbs)
+            self.assertEqual(attachments.reconcile_unreadable(db, version), 0, 'already waiting to be judged')
+            hold('worker_recovery')
+            self.assertEqual(attachments.reconcile_unreadable(db, version), climbs)
             db.rollback()
 
     def test_an_attachment_with_nothing_to_read_is_read_once(self):

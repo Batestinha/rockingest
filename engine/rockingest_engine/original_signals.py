@@ -301,8 +301,9 @@ DOCUMENTS_SQL = '''WITH linked AS (
         SELECT c.id child_id,c.scope,c.retired_at IS NOT NULL retired,cv.complete_at IS NOT NULL complete,cv.id::text current,
             (SELECT u.receipt->'refused'->>'code' FROM units u WHERE u.version_id=cv.id AND u.receipt ? 'refused' LIMIT 1) refused,
             (SELECT u.error_code FROM units u WHERE u.version_id=cv.id AND u.receipt IS NULL AND u.error_code IS NOT NULL
-             ORDER BY u.attempt DESC LIMIT 1) failing,
-            (SELECT max(u.attempt) FROM units u WHERE u.version_id=cv.id AND u.receipt IS NULL AND u.error_code IS NOT NULL) attempts,
+             AND u.kind=ANY(%(capture)s) ORDER BY u.attempt DESC LIMIT 1) failing,
+            (SELECT max(u.attempt) FROM units u WHERE u.version_id=cv.id AND u.receipt IS NULL AND u.error_code IS NOT NULL
+             AND u.kind=ANY(%(capture)s)) attempts,
             EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=%(version)s AND a.action='interpretation.attachment_extended'
                    AND a.details->>'attachmentVersion'=cv.id::text) extended
         FROM sources c LEFT JOIN versions cv ON cv.source_id=c.id AND cv.current
@@ -340,7 +341,7 @@ def linked_documents(db, version):
     if source and source['url']:
         known = attachments.accounts(db, key, source['url'])
         seen = set()
-        for row in db.execute(DOCUMENTS_SQL, {'version': key, 'prefix': attachments.UNIT_PREFIX + '%'}).fetchall():
+        for row in db.execute(DOCUMENTS_SQL, {'version': key, 'prefix': attachments.UNIT_PREFIX + '%', 'capture': list(attachments.CAPTURE_KINDS)}).fetchall():
             if row['retired'] or (row['child_id'] and row['scope'] != attachments.SCOPE):
                 continue
             if not attachments.own(row['url'], source['url'], known):

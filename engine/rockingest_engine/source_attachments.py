@@ -168,6 +168,19 @@ def wake_parent(db, source_id):
     return True
 
 
+# The units that read the document itself. Only their failures make it unreadable on our side: other work on an
+# attachment's version (a book-region reading, a QR or links pass) says nothing about whether it can be read
+# (2026-11-19: a looping book reading held 16 Cabo climbs as original_linked_document_unreadable:worker_recovery).
+CAPTURE_KINDS = ('download', 'file', 'page', 'capture')
+
+
+def capture_recovered(db, unit, source):
+    """Called when a unit commits: a capture unit of an attachment that had been failing wakes its parent."""
+    if unit['kind'] not in CAPTURE_KINDS or not unit.get('error_code') or source.get('scope') != SCOPE:
+        return False
+    return wake_parent(db, source['id'])
+
+
 def capture_failed(db, unit, code):
     """An attachment's capture that fails as it will keep failing (a refused or dead link, a bot challenge,
     or a fourth failure of any kind): the document now counts as unreadable (original_signals), so the
@@ -274,6 +287,34 @@ def refetch_unreadable(db, parent_version_id):
     return fetched
 
 
+HELD_UNREADABLE = 'original_linked_document_unreadable:'
+
+
+def reconcile_unreadable(db, parent_version_id):
+    """A climb held beside a document we could not read is judged again once no document is unreadable for
+    that reason any more, whatever ended it (a capture read at last, a reading that stopped failing).
+
+    Only climbs not already waiting to be judged are woken, so this never wakes the same climb twice."""
+    held = {row['code'][len(HELD_UNREADABLE):] for row in db.execute('''SELECT DISTINCT code FROM climb_work w
+        CROSS JOIN LATERAL jsonb_array_elements_text(CASE WHEN jsonb_typeof(w.blocker)='array' THEN w.blocker ELSE '[]'::jsonb END) code
+        WHERE w.version_id=%s AND code LIKE %s''', (str(parent_version_id), HELD_UNREADABLE + '%')).fetchall()}
+    if not held:
+        return 0
+    from .original_signals import linked_documents
+    version = db.execute('SELECT * FROM versions WHERE id=%s', (str(parent_version_id),)).fetchone()
+    current = {d.get('reason') for documents in linked_documents(db, dict(version)).values() for d in documents if d['state'] == 'unreadable'}
+    stale = sorted(HELD_UNREADABLE + code for code in held - current)
+    if not stale:
+        return 0
+    woken = db.execute('''UPDATE climb_work SET generation=generation+1,updated_at=now() WHERE version_id=%s
+        AND coalesce(completed_generation,0)>=generation
+        AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(blocker) code WHERE code=ANY(%s))''',
+        (str(parent_version_id), stale)).rowcount
+    if woken:
+        audit(db, None, 'source.attachment_unreadable_reconciled', parent_version_id, {'codes': stale, 'woken': woken, 'policy': POLICY})
+    return woken
+
+
 def extend(db, parent_version):
     """The parent's run also reads its settled attachments' pages: once per attachment version.
 
@@ -288,6 +329,7 @@ def extend(db, parent_version):
     if not db.execute('SELECT 1 FROM interpretation_runs WHERE version_id=%s', (parent,)).fetchone():
         return 0  # The parent's own manifest comes first.
     refetch_unreadable(db, parent)
+    reconcile_unreadable(db, parent)
     attachments = settled(db, parent)
     # Retired only once replaced: a current version that is briefly unsettled keeps what was read from it.
     retire_stale(db, parent, set(current_versions(db, parent)))
