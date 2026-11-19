@@ -161,13 +161,20 @@ def ask(db, version, candidate, question, *, plan=True):
     from . import original_signals as signals
     verified = []
     unreadable = []
+    located = []
     waiting = False
     for index, pages in enumerate(original.batches(question['pages'])):
         evidence, images = original.evidence(pages)
         # An absence is never accepted while the original holds the information, or before its
         # links have been read: the text capture alone cannot establish it (Cabo, 2026-11-19).
-        mine = {'name': fields.get('name') or '', 'printedLabel': fields.get('printedLabel')}
+        rocks = [r['fields'].get('name') for r in candidate['records'][1:] if r['fields']['kind'] in ('BOULDER', 'CLIFF')]
+        mine = signals.location_identity({'name': fields.get('name'), 'printedLabel': fields.get('printedLabel')}, rocks)
         refused = signals.absence_blockers(db, version, element, evidence, identity=mine, climb=candidate['id'])
+        if plan and any(code.startswith('original_location_signal:') for code in refused):
+            # A marker, view or coordinates of the source's own map names this climb or its rock: read it, once.
+            signals.request_location_recheck(db, version, candidate, evidence, mine)
+        if element in signals.LOCATION_ELEMENTS:
+            located.append(evidence)
         if plan and any(code.startswith('original_linked_document_unbound') for code in refused):
             for feature in signals.matched_loose(db, version, evidence, mine):
                 step = signals.loose_state(db, version, feature, candidate['id'])
@@ -231,6 +238,9 @@ def ask(db, version, candidate, question, *, plan=True):
     if waiting or not verified:
         return None
     note = signals.unreadable_note(unreadable)
+    if located:
+        # An accepted location absence says which places the source's own maps do place, so the gap stays visible.
+        note += signals.unattributed_note([original for evidence in located for original in evidence], mine)
     receipts = [r['receipt'] for r in verified]
     return {'element': element,
             'reason': '\n'.join(r['receipt']['assessments'][0]['reason'] for r in verified)[:2000 - len(note)] + note,
@@ -462,6 +472,11 @@ def perform(unit):
     return {**response['output'], 'provider': response['provider']}
 
 
+def signals_identity(who):
+    from .original_signals import location_identity
+    return location_identity(who, [c.get('name') for c in who.get('context') or [] if c.get('kind') in ('BOULDER', 'CLIFF')])
+
+
 def commit(db, unit, result):
     from .climb_assembly import request
     data = unit['input']
@@ -484,7 +499,11 @@ def commit(db, unit, result):
     absent = all(a['status']=='ABSENT' for a in result['assessments'])
     from .original_signals import refused as contradicted
     # An absence its own originals contradict is recovered, never verified or sent on to verify.
-    against = sorted({code for element in data['elements'] for code in contradicted(element, data['evidence'])})
+    # Per climb, its location absence is contradicted only by a position that names it or its rock. A shared
+    # sector question has no one climb: each climb is judged when its absence is accepted (absence_blockers).
+    who = data.get('climb') or {}
+    identity = None if who.get('kind') in ('SECTOR', 'CLIMB_GROUP') else signals_identity(who)
+    against = sorted({code for element in data['elements'] for code in contradicted(element, data['evidence'], identity)})
     receipt = {**result, 'absenceVerified': absent and unit['kind']=='climb_verify_absence' and not against,
                'dependencySha256': data['dependencySha256'], 'evidenceSha256': wire_digest(data['evidence']),
                **({'absenceRefused': against} if absent and against else {})}

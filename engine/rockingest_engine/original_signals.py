@@ -21,6 +21,7 @@ turns them into:
 Signals are deterministic attributes of the original, never agent-authored facts.
 """
 import json
+import re
 import threading
 import time
 from collections import OrderedDict
@@ -237,27 +238,120 @@ def marker_shapes(anchors, refs):
             for marker in link['linkedMap']['markers']}
 
 
-def position_signals(evidence):
-    """Original links in an evidence slice that give a position for something in it.
+# Words that name a kind of place, never a place: a marker "Placa" or "Bloco" names no rock.
+GENERIC_NAMES = frozenset(('placa', 'bloco', 'boulder', 'setor', 'sector', 'parede', 'wall', 'cliff', 'falesia', 'fissura',
+                           'diedro', 'via', 'pedra', 'rocha', 'rock', 'praia', 'beach', 'norte', 'sul', 'este', 'oeste'))
+SEGMENTS = re.compile(r'\s+[-–—|/]\s+|\s*[|/:]\s*|,\s*')
+PRINTED_PAIR = re.compile(r'(-?\d{1,2}[.,]\d{3,})\s*[,;]?\s+(-?\d{1,3}[.,]\d{3,})|(-?\d{1,2}\.\d{3,}),(-?\d{1,3}\.\d{3,})')
 
-    Deterministic, from the slice alone, so a stored verdict and a later check agree."""
+
+def fold(value):
+    """A name folded for comparison, as climb identity folds it (case, accents, punctuation, annotations)."""
+    from .climb_inventory import _identity
+    return _identity(value or '')
+
+
+def names(label, name):
+    """Whether a label names this place: its FULL folded name as a whole segment ("Ponta Atlântica - Placa Sul"
+    names Placa Sul). Never a generic word alone, never an "Unnamed ..." placeholder."""
+    wanted = fold(name)
+    if len(wanted) < 3 or wanted in GENERIC_NAMES or wanted.startswith('unnamed'):
+        return False
+    return wanted in {fold(part) for part in SEGMENTS.split(label or '') if fold(part)}
+
+
+def location_identity(climb, rocks=()):
+    """What a location signal must name to be this climb's: the climb, its non-numeric printed label, or its rock."""
+    return {'name': (climb or {}).get('name') or '', 'printedLabel': (climb or {}).get('printedLabel'),
+            'rocks': [rock for rock in rocks if rock]}
+
+
+def attributable(label, identity):
+    if not identity:
+        return False
+    printed = identity.get('printedLabel')
+    return bool(names(label, identity.get('name')) or printed and not fold(printed).isdigit() and names(label, printed)
+                or any(names(label, rock) for rock in identity.get('rocks') or []))
+
+
+def position_signals(evidence, identity=None):
+    """Positions an evidence slice's originals give, each marked whether it is THIS climb's.
+
+    A marker, pin, view or QR payload, by its label; a printed coordinate pair, by the line it is printed on.
+    Only an attributable one can contradict this climb's location absence: a sector's view or another place's
+    marker never places this climb (a climb takes its ROCK's position, never its sector's). Deterministic."""
     signals = []
     for original in evidence:
         for link in original.get('originalLinks') or []:
             if link['kind'] in POSITION_KINDS and link.get('point'):
-                signals.append({'page': original['id'], 'kind': link['kind'], 'text': link['text']})
-            elif link['kind'] == 'my_map' and link.get('map') and any(
-                    m['kind'] != 'parking' for m in link['map']['markers']):
-                signals.append({'page': original['id'], 'kind': 'my_map', 'text': link['map']['name'] or link['text']})
+                label = link.get('text') or ''
+                signals.append({'page': original['id'], 'kind': link['kind'], 'text': label, 'attributable': attributable(label, identity)})
+            elif link['kind'] == 'my_map' and link.get('map'):
+                for marker in link['map']['markers']:
+                    if marker['kind'] != 'parking':
+                        signals.append({'page': original['id'], 'kind': 'my_map', 'text': marker['name'],
+                                        'attributable': attributable(marker['name'], identity)})
+        for line in (original.get('text') or '').splitlines():
+            if PRINTED_PAIR.search(line):
+                signals.append({'page': original['id'], 'kind': 'printed', 'text': line.strip()[:200],
+                                'attributable': any(attributable(part, identity) for part in [line, *re.split(r'[.;:]', line)])})
     return signals
 
 
-def refused(element, evidence):
-    """Codes for a stored verdict: an absence its own evidence contradicts."""
+def refused(element, evidence, identity=None):
+    """Codes for a stored verdict: an absence its own evidence contradicts for THIS climb."""
     if element not in LOCATION_ELEMENTS:
         return []
-    signals = position_signals(evidence)
+    signals = [signal for signal in position_signals(evidence, identity) if signal['attributable']]
     return ['original_location_signal:%d' % len(signals)] if signals else []
+
+
+def unattributed_note(evidence, identity):
+    """The words an accepted location absence adds: the positions its originals give for OTHER places."""
+    others = [s for s in position_signals(evidence, identity) if not s['attributable']]
+    if not others:
+        return ''
+    views = sorted({s['text'] or s['kind'] for s in others if s['kind'] in POSITION_KINDS})
+    markers = sorted({s['text'] for s in others if s['kind'] == 'my_map'})
+    printed = sorted({s['text'] for s in others if s['kind'] == 'printed'})
+    parts = ([f"views ({'; '.join(views[:4])})"] if views else []) + \
+            ([f"markers of other places ({'; '.join(markers[:12])}{' and more' if len(markers) > 12 else ''})"] if markers else []) + \
+            ([f"printed coordinates of other places ({'; '.join(printed[:3])})"] if printed else [])
+    return "\nThe source's own maps and coordinates place the sector and other places, not this climb: " + ', '.join(parts)[:900] + '.'
+
+
+def location_state(db, version, climb):
+    """recheck: an attributable signal holds this climb and its readings were never re-checked for it;
+    parked: re-checked once and still unplaced. Woken when its rock gets a position or the map changes."""
+    return 'parked' if db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='climb.location_signal_recheck'
+        AND details->>'climbId'=%s LIMIT 1''', (str(version['id']), str(climb))).fetchone() else 'recheck'
+
+
+def request_location_recheck(db, version, candidate, evidence, identity):
+    """Once per climb: re-read its rock's (or its own) readings, saying which marker of the source's map names it."""
+    from .climb_recovery import recheck
+    from .current_publications import active_sql
+    from .db import audit, stable_id
+    named = [s for s in position_signals(evidence, identity) if s['attributable']]
+    if not named or location_state(db, version, candidate['id']) == 'parked':
+        return False
+    places = [r for r in candidate['records'] if r['fields']['kind'] in ('BOULDER', 'CLIFF')] or candidate['records'][:1]
+    subjects = sorted({source['subjectId'] for record in places for source in record['fields'].get('sources', [])})
+    reason = ('The source links its own map, which places this climb\'s rock (or the climb) at: '
+              + '; '.join(f"{s['kind']} {s['text']!r}" for s in named[:6])
+              + '. Read that position from the cited original (spatial basis source_geometry from the linked map marker, or '
+                'map_link), never from the marker of another place.')
+    requested = 0
+    for row in db.execute('''SELECT p.interpretation_id,array_agg(DISTINCT p.target) targets FROM interpretation_publications p
+            JOIN facts f ON f.id=p.fact_id JOIN source_entity_bindings b ON b.entity_key=f.subject_key
+            WHERE f.version_id=%s AND NOT f.superseded AND NOT f.removed AND b.source_subject_id=ANY(%s::uuid[]) AND ''' + active_sql() + '''
+            GROUP BY p.interpretation_id ORDER BY p.interpretation_id LIMIT 8''', (version['id'], subjects)).fetchall():
+        asked = recheck(db, row['interpretation_id'], sorted(row['targets']), reason,
+                        stable_id('location-signal-recheck', str(candidate['id']), str(row['interpretation_id'])), climb_id=str(candidate['id']))
+        requested += asked is not None
+    audit(db, None, 'climb.location_signal_recheck', version['id'], {'climbId': str(candidate['id']), 'signals': [s['text'] for s in named[:12]],
+          'requested': requested, 'policy': POLICY})
+    return True
 
 
 DOCUMENT_STATE_SECONDS = 60  # The longest a version row may carry its documents' states.
@@ -582,7 +676,10 @@ def absence_blockers(db, version, element, evidence, identity=None, climb=None):
         return ['original_links_pending']
     if not found['complete']:
         return ['original_links_unread']
-    return refused(element, evidence)
+    held = refused(element, evidence, identity)
+    if held and climb is not None and location_state(db, version, climb) == 'parked':
+        return [code.replace('original_location_signal:', 'original_location_signal_parked:') for code in held]
+    return held
 
 
 def links_read(db, version_id):

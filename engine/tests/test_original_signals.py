@@ -103,14 +103,22 @@ class RefusingAnAbsence(unittest.TestCase):
         shown, _ = original.evidence(signals.annotate(db, VERSION, [page(1, CRAG)]))
         return db, shown
 
-    def blockers(self, db, element, evidence):
+    def blockers(self, db, element, evidence, identity=None):
         with patch.object(signals, 'needs_links', return_value=True):
-            return signals.absence_blockers(db, VERSION, element, evidence)
+            return signals.absence_blockers(db, VERSION, element, evidence, identity=identity, climb='climb-1')
 
-    def test_a_map_marker_or_a_coordinate_contradicts_a_location_absence(self):
+    ROCK = {'name': 'A Climb', 'printedLabel': '3', 'rocks': ['Big Boulder']}
+
+    def test_only_a_position_that_names_this_climb_or_its_rock_contradicts_its_absence(self):
         db, shown = self.evidence(LINKS)
-        self.assertEqual(self.blockers(db, 'location', shown), ['original_location_signal:2'])
-        self.assertEqual(signals.refused('location', shown), ['original_location_signal:2'])
+        # The map's marker "Crag - Big Boulder" names this climb's rock; the crag's Earth view places no climb.
+        self.assertEqual(self.blockers(db, 'location', shown, self.ROCK), ['original_location_signal:1'])
+        self.assertEqual(signals.refused('location', shown, self.ROCK), ['original_location_signal:1'])
+        # A climb on another rock is not held by that marker or by the sector's view: its absence is judged as usual.
+        other = {'name': 'Another Climb', 'printedLabel': '9', 'rocks': ['Unnamed boulder']}
+        self.assertEqual(self.blockers(db, 'location', shown, other), [])
+        self.assertIn('Crag - Big Boulder', signals.unattributed_note(shown, other))
+        self.assertIn('views', signals.unattributed_note(shown, other))
         # Not every element: map links say nothing about a photograph. Only the source's own linked
         # documents (its topos, test_attachment_evidence) hold a photograph or a line back.
         with patch.object(signals, 'linked_documents', return_value={}):
@@ -118,7 +126,33 @@ class RefusingAnAbsence(unittest.TestCase):
         unread = {shown[0]['id']: [{'url': CRAG + '/topos.pdf', 'state': 'unread'}]}
         with patch.object(signals, 'linked_documents', return_value=unread):
             self.assertEqual(self.blockers(db, 'line', shown), ['original_linked_document:1'])
-            self.assertEqual(self.blockers(db, 'location', shown), ['original_location_signal:2'])
+            self.assertEqual(self.blockers(db, 'location', shown, self.ROCK), ['original_location_signal:1'])
+
+    def test_a_rock_is_named_only_by_its_full_name_as_a_whole_segment(self):
+        self.assertTrue(signals.names('Ponta Atlântica - Placa Sul', 'Placa Sul'))
+        self.assertTrue(signals.names('PONTA ATLANTICA - placa sul', 'Placa Sul'), 'case and accents never decide')
+        self.assertFalse(signals.names('Placa Sul Norte', 'Placa Sul'), 'part of a longer name is another place')
+        self.assertFalse(signals.names('Praia - Placa', 'Placa'), 'a generic word names no rock')
+        self.assertFalse(signals.names('Sector X - Unnamed boulder', 'Unnamed boulder'), 'a placeholder names nothing')
+        self.assertFalse(signals.attributable('Crag - 3', {'name': 'A Climb', 'printedLabel': '3', 'rocks': []}),
+                         'a bare number on a map is not this climb\'s printed number')
+
+    def test_printed_coordinates_hold_only_when_their_line_names_this_climb_or_its_rock(self):
+        own = [{'id': 'p1', 'text': 'Big Boulder: 38.7812, -9.4915\nParking: 38.7800, -9.4900', 'originalLinks': []}]
+        signals_found = signals.position_signals(own, self.ROCK)
+        self.assertEqual([s['attributable'] for s in signals_found], [True, False])
+        self.assertEqual(signals.refused('location', own, self.ROCK), ['original_location_signal:1'])
+
+    def test_after_its_one_recheck_a_held_climb_is_parked_never_accepted(self):
+        db, shown = self.evidence(LINKS)
+        with patch.object(signals, 'location_state', return_value='parked'):
+            self.assertEqual(self.blockers(db, 'location', shown, self.ROCK), ['original_location_signal_parked:1'])
+
+    def test_a_stored_verdict_knows_its_climb_only_for_a_per_climb_question(self):
+        from rockingest_engine import climb_assessment
+        who = {'id': 'c1', 'kind': 'PROBLEM', 'name': 'A Climb', 'printedLabel': '3',
+               'context': [{'id': 'r1', 'kind': 'BOULDER', 'name': 'Big Boulder'}, {'id': 's1', 'kind': 'SECTOR', 'name': 'Crag'}]}
+        self.assertEqual(climb_assessment.signals_identity(who)['rocks'], ['Big Boulder'])
 
     def test_a_parking_alone_does_not_locate_a_rock(self):
         db, shown = self.evidence([{'kind': 'my_map', 'mapId': 'map-two', 'text': 'Parking', 'href': 'h'}], maps=(PARKING_ONLY,))
