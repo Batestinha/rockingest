@@ -28,6 +28,23 @@ SHARED_KINDS = ('map_calibration', 'categorize_source', 'facility_read', 'facili
 OPENING_KINDS = ('climb_outline_read', 'climb_outline_verify')
 
 
+# A guide held behind earlier guides still gets a turn once this many AI calls have started anywhere
+# since its own last call: every migrated guide with admissible work moves at least every
+# FAIR_TURN_CALLS calls, instead of waiting hours to days behind Cabo (sidecar-e7, 2026-11-19).
+# Total spend is unchanged; only the order is.
+FAIR_TURN_CALLS = 10
+
+
+def fair_turn(db, version_id):
+    """Whether FAIR_TURN_CALLS AI calls have started since this version's own last call (or in a day)."""
+    return db.execute('''WITH own AS (SELECT max(a.created_at) last FROM agent_attempts a
+            WHERE a.created_at>now()-interval '1 day' AND a.reused_from_id IS NULL
+            AND a.unit_id IN (SELECT id FROM units WHERE version_id=%s))
+        SELECT count(*)>=%s turn FROM agent_attempts a, own WHERE a.reused_from_id IS NULL
+            AND a.created_at>coalesce(own.last, now()-interval '1 day')''',
+        (version_id, FAIR_TURN_CALLS)).fetchone()['turn']
+
+
 def blocked(db, unit):
     from .facility_reading import KINDS as FACILITY_KINDS, another_in_flight
     if unit['kind'] in FACILITY_KINDS and another_in_flight(db, unit):
@@ -79,7 +96,7 @@ def blocked(db, unit):
     if migrated and unit['kind'] not in SHARED_KINDS:
         busy=db.execute("SELECT count(*) n "+earlier+" AND (EXISTS("+waiting+" AND (u.kind NOT LIKE 'climb\\_%%' OR "
             +preparation_sql('u')+")) OR EXISTS("+flight+"))",(unit['version_id'],kinds,kinds)).fetchone()['n']
-        return busy>=CAPACITY
+        return busy>=CAPACITY and not fair_turn(db, unit['version_id'])
     return db.execute("SELECT EXISTS(SELECT 1 "+earlier+" AND EXISTS("+waiting+")"
         +(" AND NOT EXISTS("+flight+")" if unit['kind'] in SHARED_KINDS else "")+") AS blocked",
         (unit['version_id'],kinds,*([kinds] if unit['kind'] in SHARED_KINDS else []))).fetchone()['blocked']
