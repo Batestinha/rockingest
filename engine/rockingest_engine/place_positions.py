@@ -1398,9 +1398,29 @@ def _read_version_tokens(db, version_ids):
         FROM versions v WHERE v.id=ANY(%s::uuid[])''', ([str(version_id) for version_id in version_ids],)).fetchall()}
 
 
+def schedule_unread_map_links(db):
+    """Read the map links of closed captures no interpretation run visits (facility feeds have none).
+
+    Every other version's reading is due in its own positions pass below. A reading that waits for
+    its turn is dispatched again on a later pass."""
+    from . import source_map_links
+    for row in source_map_links.unvisited(db):
+        unit = row['unit_id'] or add_unit(db, row['version_id'], source_map_links.UNIT_KIND, source_map_links.UNIT_VERSION,
+                                          {'stage': source_map_links.STAGE})
+        dispatch_calibration(db, unit)
+
+
 def schedule(db):
     """Publish settled positions while other branches reconcile; finish source-wide repairs once complete."""
     paused = db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']
+    if not paused:
+        try:
+            with db.transaction():
+                schedule_unread_map_links(db)
+            db.commit()
+        except Exception:
+            db.rollback()
+            logging.getLogger(__name__).exception('map links scheduling failed')
     versions = db.execute('''SELECT v.*,r.state AS interpretation_state FROM versions v JOIN sources s ON s.id=v.source_id JOIN interpretation_runs r ON r.version_id=v.id
         WHERE v.current AND s.retired_at IS NULL ''').fetchall()
     tokens = version_tokens(db, [version['id'] for version in versions])
