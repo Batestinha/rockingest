@@ -60,6 +60,14 @@ MAP_AGREEMENT_METRES = 100
 RECHECK_DISPUTED_DAYS = 28
 # How long a closed capture waits for the shared map-links reading (embedded maps) before it is read without it.
 MAP_LINKS_PATIENCE = timedelta(hours=6)
+# A venue no map link places is placed by its printed address, looked up once with the engine's Nominatim client.
+GEOCODE_STAGE = 'facility_geocode'
+GEOCODE_KEY = 'facility-geocode-v1'
+# Only a street-level or finer match places a venue: (lowest place_rank, uncertainty in metres), finest first.
+GEOCODE_LEVELS = ((30, 50.0), (28, 100.0), (26, 300.0))
+GEOCODE_AGREEMENT_METRES = 1000.0
+# An address the map did not know (or matched ambiguously) is looked up again on a capture after this long.
+GEOCODE_RETRY_DAYS = 30
 INVALID_OUTPUT_ATTEMPTS = 3
 COPY_WINDOW = 40
 MARK = re.compile(r'⟦L\d{1,4}⟧')
@@ -761,6 +769,76 @@ def settled(db, version_id):
     return bool(reading(db, version_id))
 
 
+def address_key(address):
+    return wire_digest({'policy': GEOCODE_KEY, 'query': _space(address).casefold()})
+
+
+def classify(results):
+    """(status, point, uncertainty, place_rank) of one address search; only a street or finer match places a venue,
+    and street-level matches far apart are ambiguous."""
+    kept = []
+    for result in results or []:
+        try:
+            rank, point = int(result.get('place_rank') or 0), _point(result['lon'], result['lat'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        level = next((uncertainty for lowest, uncertainty in GEOCODE_LEVELS if rank >= lowest), None)
+        if point and level is not None:
+            kept.append((point, level, rank))
+    if not kept:
+        return 'not_found', None, None, None
+    best = kept[0]
+    if any(distance_metres(best[0], other[0]) > GEOCODE_AGREEMENT_METRES for other in kept[1:]):
+        return 'ambiguous', None, None, None
+    return 'found', best[0], best[1], best[2]
+
+
+def plan_geocodes(db, version):
+    """One lookup unit for the printed addresses of this reading's venues that no map link places."""
+    row = reading(db, version['id'])
+    queries = sorted({s['address'] for s in (row['venues'] if row else []) if s.get('address') and not s.get('position')})
+    if not queries:
+        return
+    known = {r['query_sha256'] for r in db.execute('''SELECT query_sha256 FROM facility_geocodes WHERE query_sha256=ANY(%s)
+        AND (status='found' OR looked_up_at>now()-%s*interval '1 day')''', ([address_key(q) for q in queries], GEOCODE_RETRY_DAYS)).fetchall()}
+    missing = [q for q in queries if address_key(q) not in known]
+    if not missing or db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (version['id'], GEOCODE_KEY)).fetchone():
+        return
+    from .place_positions import dispatch_calibration
+    dispatch_calibration(db, add_unit(db, version['id'], 'map_calibration', GEOCODE_KEY,
+                                      {'stage': GEOCODE_STAGE, 'queries': missing[:40]}))
+
+
+def geocode(unit):
+    """Look each printed address up (no provider call). The map service being away retries the unit later."""
+    from .sketch_inference import LookupUnavailable, search
+    found = []
+    for query in unit['input']['queries']:
+        try:
+            results = search(query)
+        except (OSError, ValueError) as error:
+            raise LookupUnavailable(str(error)) from error
+        status, point, uncertainty, rank = classify(results)
+        found.append({'query': query, 'status': status, 'point': point, 'uncertaintyMetres': uncertainty, 'placeRank': rank})
+    return {'geocodes': found}
+
+
+def commit_geocode(db, unit, result):
+    db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s',
+               (Jsonb(result), unit['id']))
+    for item in result['geocodes']:
+        db.execute('''INSERT INTO facility_geocodes(query_sha256,query,status,point,uncertainty_metres,place_rank,unit_id)
+            VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(query_sha256) DO UPDATE SET status=excluded.status,point=excluded.point,
+            uncertainty_metres=excluded.uncertainty_metres,place_rank=excluded.place_rank,unit_id=excluded.unit_id,
+            looked_up_at=now() WHERE facility_geocodes.status<>'found' ''',
+                   (address_key(item['query']), item['query'], item['status'],
+                    Jsonb(item['point']) if item['point'] else None, item['uncertaintyMetres'], item['placeRank'], unit['id']))
+    audit(db, None, 'facility.addresses_geocoded', unit['version_id'],
+          {'found': sum(i['status'] == 'found' for i in result['geocodes']), 'queries': len(result['geocodes'])})
+    from .facility_assembly import request
+    request(db)
+
+
 def schedule(db, version_id):
     """A facility source's turn of source arbitration: capture, then its reading; never guidebook or climb work."""
     from .db import dispatch_units
@@ -773,6 +851,11 @@ def schedule(db, version_id):
         db.execute('UPDATE versions SET capture_closed=%s,updated_at=now() WHERE id=%s', (closed, version_id))
     if closed and version['current'] and version['sha256']:
         plan(db, version)
+        plan_geocodes(db, version)
+    # Map-links and geocode readings that wait for their turn: no positions pass visits a facility source for them.
+    from .place_positions import dispatch_ready_calibrations
+    paused = db.execute('SELECT paused FROM settings WHERE id=1').fetchone()
+    dispatch_ready_calibrations(db, version_id, bool(paused and paused['paused']))
     dispatch_units(db, version_id, v2=True, ordering=False)
     pending = db.execute('''SELECT 1 FROM units WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL LIMIT 1''',
                          (version_id, list(KINDS))).fetchone()

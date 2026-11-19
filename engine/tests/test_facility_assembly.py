@@ -177,11 +177,33 @@ class BuildTests(unittest.TestCase):
         facility = built['content']['fields']['facility']
         self.assertEqual((facility['status'], facility['access'], facility['verifiedAt']), ('OPEN', 'PUBLIC', None))
 
-    def test_a_venue_without_a_map_position_waits(self):
+    def test_a_venue_without_a_map_position_is_placed_by_its_geocoded_address(self):
+        from rockingest_engine.facility_reading import address_key
         directory, operator = self.component()
         directory['position'] = None
         self.assertEqual(assembly.build([directory, operator], set(), 'record-1', '2026-11-19T12:00:00.000Z'),
+                         (None, {'code': 'facility_geocode_pending'}))
+        key = address_key(directory['address'])
+        found = {key: {'status': 'found', 'point': [-9.2, 38.6], 'uncertainty_metres': 50.0}}
+        built, _ = assembly.build([directory, operator], set(), 'record-1', '2026-11-19T12:00:00.000Z', found)
+        spatial = built['content']['fields']['spatial']
+        self.assertEqual((spatial['point']['coordinates'], spatial['horizontalUncertaintyMetres'], spatial['precision']),
+                         ([-9.2, 38.6], 50.0, 'APPROXIMATE'))
+        self.assertEqual(spatial['evidenceIds'], [directory['readingId']])
+        missing = {key: {'status': 'not_found', 'point': None, 'uncertainty_metres': None}}
+        self.assertEqual(assembly.build([directory, operator], set(), 'record-1', '2026-11-19T12:00:00.000Z', missing),
                          (None, {'code': 'facility_position_unknown'}))
+        directory['address'] = None
+        self.assertEqual(assembly.build([directory, operator], set(), 'record-1', '2026-11-19T12:00:00.000Z')[1],
+                         {'code': 'facility_position_unknown'})
+
+    def test_a_map_link_beats_a_geocoded_address_whatever_the_precedence(self):
+        from rockingest_engine.facility_reading import address_key
+        directory, operator = self.component()
+        operator['address'] = '9 Operator Road'
+        found = {address_key('9 Operator Road'): {'status': 'found', 'point': [-9.3, 38.7], 'uncertainty_metres': 50.0}}
+        built, _ = assembly.build([directory, operator], set(), 'record-1', '2026-11-19T12:00:00.000Z', found)
+        self.assertEqual(built['content']['fields']['spatial']['point']['coordinates'], [-9.1, 38.5])
 
     def test_boards_yield_to_a_higher_source_excluding_bouldering(self):
         directory, operator = self.component()

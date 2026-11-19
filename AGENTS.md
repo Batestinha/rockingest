@@ -19,7 +19,7 @@ from source changes or tests alone.
   parser improvement, RockSuite Climb assembly and validation, sealed deliveries
   and receipts. Queue only valid RockSuite Climbs with connected context; no
   parent-only or Raw Fact delivery is permitted under the replacement contract.
-- Rockexplorer owns authoritative RockSuite Records, resolution, voting, identity and shared presentation. Engine schema 57 and the pinned 2.0.0 artifact implement the v2 producer boundary.
+- Rockexplorer owns authoritative RockSuite Records, resolution, voting, identity and shared presentation. Engine schema 61 and the pinned 2.2.0 artifact implement the v2 producer boundary and the facility contribution v1 producer (`facility_reading.py`, `facility_assembly.py`).
   Rockingest enforces the pinned shared rules before delivery, retaining source
   evidence and uncertainty and preserving human corrections. Never add a second
   authoritative catalogue, direct Catalog SQL, dual writes or publication fallback.
