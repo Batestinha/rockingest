@@ -8,6 +8,7 @@ connected context. The former parent-only publication endpoint remains retired.
 """
 import hashlib
 import io
+import json
 
 from psycopg.types.json import Jsonb
 
@@ -384,6 +385,34 @@ def input_digest(db, version_id):
                       (RECIPE + ':' + PUBLICATION_RECIPE, *([version_id] * 8))).fetchone()['sha']
 
 
+def _decisions(planned):
+    """What a plan decides: its spread classifications and retained maps (the sets build makes follow from these)."""
+    return {'classifications': [dict(place=key, **chosen['spread'])
+                                for key, place in planned.items() for chosen in place['maps'] if 'spread' in chosen],
+            'retainedMaps': [chosen['retained']['map']['mapId']
+                             for place in planned.values() for chosen in place['maps'] if 'retained' in chosen]}
+
+
+def _comparable(details):
+    return (sorted(json.dumps(c, sort_keys=True, default=str) for c in details.get('classifications') or []),
+            sorted(str(m) for m in details.get('retainedMaps') or []))
+
+
+def already_planned(db, version, planned):
+    """True when this source's last applied plan decided exactly this, with no failed plan after it.
+
+    The digest moves constantly on a guide still being read (its entities, decisions and bindings), while what its
+    maps plan decides stays the same. b9, 2026-11-19: Cabo was re-planned 22 times in 70 min with an identical plan,
+    each time under its version lock, rewriting the plan and an audit."""
+    if planned is None:
+        return False
+    last = db.execute("""SELECT action,details FROM audit WHERE resource_id=%s
+        AND action IN ('source.maps_planned','source.maps_plan_failed') ORDER BY id DESC LIMIT 1""",
+        (version['source_id'],)).fetchone()
+    return bool(last and last['action'] == 'source.maps_planned'
+                and _comparable(last['details'] or {}) == _comparable(_decisions(planned)))
+
+
 def maintain(db):
     """Plan one finished version per pass whose map readings changed since its last plan."""
     for version in db.execute("""SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
@@ -394,6 +423,11 @@ def maintain(db):
             continue
         seen = db.execute('SELECT inputs_sha FROM source_map_plans WHERE version_id=%s', (version['id'],)).fetchone()
         if seen and seen['inputs_sha'] == inputs:
+            continue
+        # A version planned before, whose maps would be planned exactly as last time, only records the inputs it was
+        # read with: no version lock, no rebuild, no audit. The plan itself only reads.
+        if seen and already_planned(db, version, plan(db, version)):
+            db.execute('UPDATE source_map_plans SET inputs_sha=%s WHERE version_id=%s', (inputs, version['id']))
             continue
         lock_version(db, version['id'])
         # A reviewed adoption may have finished while this pass waited for its lock.
@@ -407,10 +441,7 @@ def maintain(db):
                 if planned is None:
                     continue
                 made = build(db, version, planned)
-                detail = {'sets': made, 'classifications': [dict(place=key, **chosen['spread'])
-                          for key, place in planned.items() for chosen in place['maps'] if 'spread' in chosen],
-                          'retainedMaps': [chosen['retained']['map']['mapId']
-                          for place in planned.values() for chosen in place['maps'] if 'retained' in chosen]}
+                detail = {'sets': made, **_decisions(planned)}
         except Exception as error:
             # Do not acknowledge failed inputs: normal upkeep must retry them.
             audit(db, None, 'source.maps_plan_failed', version['source_id'], {'failed': type(error).__name__})

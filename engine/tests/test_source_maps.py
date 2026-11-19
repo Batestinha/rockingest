@@ -96,3 +96,55 @@ class PageGroupPublicationTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class UnchangedPlanTests(unittest.TestCase):
+    """b9, 2026-11-19: Cabo re-planned 22 times in 70 min with an identical plan, each time under its version lock.
+    A version whose maps would be planned exactly as last time only records its new inputs."""
+    PLANNED = {'sector-1': {'maps': [{'spread': {'pageId': 'p1', 'layout': 'SPREAD'}}, {'retained': {'map': {'mapId': 'm1'}}}]}}
+
+    def run_pass(self, *, seen=True, last=('source.maps_planned', None), planned=None):
+        import contextlib
+        from unittest.mock import patch
+        from rockingest_engine import source_maps
+        planned = planned or self.PLANNED
+        version = {'id': 'v', 'source_id': 's'}
+        details = last[1] if last[1] is not None else {'sets': 3, **source_maps._decisions(self.PLANNED)}
+        writes, calls = [], []
+        class Result:
+            def __init__(self, rows): self.rows = rows
+            def fetchone(self): return self.rows[0] if self.rows else None
+            def fetchall(self): return self.rows
+        class Db:
+            def execute(self, sql, params=()):
+                if 'FROM versions v' in sql: return Result([version])
+                if 'SELECT inputs_sha' in sql: return Result([{'inputs_sha': 'old'}] if seen else [])
+                if 'FROM audit' in sql: return Result([{'action': last[0], 'details': details}])
+                writes.append((sql.split()[0], params)); return Result([])
+            def transaction(self): return contextlib.nullcontext()
+        with patch.object(source_maps, 'input_digest', return_value='new'), \
+                patch.object(source_maps, 'plan', return_value=planned), \
+                patch.object(source_maps, 'lock_version', side_effect=lambda db, v: calls.append('lock')), \
+                patch.object(source_maps, 'build', side_effect=lambda db, v, p: calls.append('build') or 0), \
+                patch.object(source_maps, 'audit', side_effect=lambda db, a, action, r, d: calls.append(action)):
+            source_maps.maintain(Db())
+        return writes, calls
+
+    def test_an_identical_plan_only_records_its_inputs(self):
+        writes, calls = self.run_pass()
+        self.assertEqual(calls, [])
+        self.assertEqual(writes, [('UPDATE', ('new', 'v'))])
+
+    def test_a_changed_plan_is_built_under_the_lock(self):
+        changed = {'sector-1': {'maps': [{'retained': {'map': {'mapId': 'm2'}}}]}}
+        writes, calls = self.run_pass(planned=changed)
+        self.assertEqual(calls, ['lock', 'build', 'source.maps_planned'])
+        self.assertEqual(writes[0][0], 'INSERT')
+
+    def test_a_failure_after_the_last_plan_is_always_retried(self):
+        _, calls = self.run_pass(last=('source.maps_plan_failed', {'failed': 'ValueError'}))
+        self.assertEqual(calls, ['lock', 'build', 'source.maps_planned'])
+
+    def test_a_version_never_planned_is_always_planned(self):
+        _, calls = self.run_pass(seen=False)
+        self.assertEqual(calls, ['lock', 'build', 'source.maps_planned'])
