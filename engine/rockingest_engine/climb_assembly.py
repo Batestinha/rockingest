@@ -856,7 +856,10 @@ def deliver_once(delivery_id, attempt):
                 {'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')},row['payload'],row['payload_sha256'])
             refusal=response.json() if response.status_code in (409,422) and len(response.content)<65536 else {}
             if response.status_code==409 and refusal.get('error') in ('climb_revision_conflict','SOURCE_REVISION_CONFLICT','DELIVERY_CONFLICT','climb_context_withdrawal_required'):
-                raise RuntimeError('climb_owner_changed')
+                # Keep the owner's own reason: three complete Cabo climbs were superseded 130 times on 2026-11-19
+                # with nothing but this code to show for it.
+                error=RuntimeError('climb_owner_changed');error.detail=json.dumps(refusal,sort_keys=True)[:DETAIL_BYTES]
+                raise error
             # The owner's rules (shared package 2.1.0) or its approach ledger refused the
             # assembled climb. Retrying the same envelope cannot succeed.
             if response.status_code==422 and refusal.get('error')=='climb_rules_refused' or \
