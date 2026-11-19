@@ -816,7 +816,10 @@ def classify(results):
 
 
 def plan_geocodes(db, version):
-    """One lookup unit for the printed addresses of this reading's venues that no map link places."""
+    """One lookup unit for the printed addresses of this reading's venues that no map link places.
+
+    It calls no model: place_positions.NO_MODEL_STAGES runs it on the capture worker, one at a time across all sources,
+    outside the AI fences (source order, host admission, the administrative pause)."""
     row = reading(db, version['id'])
     queries = sorted({s['address'] for s in (row['venues'] if row else []) if s.get('address') and not s.get('position')})
     if not queries:
