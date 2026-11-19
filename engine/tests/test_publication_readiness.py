@@ -110,6 +110,7 @@ class SettledMapEvidence(unittest.TestCase):
              patch.object(map_access,'due',return_value=[]), \
              patch('rockingest_engine.sector_access.due',return_value=[]), \
              patch('rockingest_engine.sector_access.apply',return_value=[]), \
+             patch('rockingest_engine.guide_outline.maintain_followup',return_value=None), \
              patch.object(map_access,'apply',return_value=[]) as access:
             place_positions._schedule_settled_version(None,version,False)
         linked.assert_called_once_with(None,version,eligible_subjects=eligible)
