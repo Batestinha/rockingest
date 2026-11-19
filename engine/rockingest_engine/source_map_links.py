@@ -376,6 +376,21 @@ def links(found):
             'linkCount': sum(len(page['links']) for page in pages), 'pages': pages}
 
 
+MOST_UNVISITED = 16
+
+
+def unvisited(db, limit=MOST_UNVISITED):
+    """Closed current captures with no interpretation run whose map links are unread, or whose reading
+    waits to be dispatched: (version_id, unit_id or None). Interpreted versions are read in their own
+    positions pass."""
+    return db.execute('''SELECT v.id AS version_id,u.id AS unit_id FROM versions v JOIN sources s ON s.id=v.source_id
+        LEFT JOIN units u ON u.version_id=v.id AND u.input_key=%s
+        WHERE v.current AND s.retired_at IS NULL AND v.capture_closed
+        AND NOT EXISTS(SELECT 1 FROM interpretation_runs r WHERE r.version_id=v.id)
+        AND (u.id IS NULL OR u.receipt IS NULL AND u.workflow_id IS NULL AND u.retry_at IS NULL)
+        ORDER BY u.id IS NOT NULL,v.id LIMIT %s''', (UNIT_VERSION, limit)).fetchall()
+
+
 def read(db, version_id):
     return links(captured_rows(db, version_id))
 

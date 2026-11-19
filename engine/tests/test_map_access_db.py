@@ -138,8 +138,29 @@ def test_the_map_links_reading_is_due_once_and_always_settles(self):
             self.assertEqual(found['linkCount'], sum(len(p['links']) for p in found['pages']))
 
 
+def test_closed_captures_no_interpretation_run_visits_are_read_too(self):
+    from rockingest_engine import knowledge
+    f = self.fixture()
+
+    def listed(db):
+        return {str(row['version_id']): row['unit_id'] for row in source_map_links.unvisited(db, limit=1000000)}
+    with connect() as db:
+        self.assertIsNone(db.execute('SELECT 1 FROM interpretation_runs WHERE version_id=%s', (f['version'],)).fetchone())
+        self.assertIsNone(listed(db)[str(f['version'])], 'a facility feed has no interpretation run, and its links are unread')
+        unit = add_unit(db, f['version'], source_map_links.UNIT_KIND, source_map_links.UNIT_VERSION, {'stage': source_map_links.STAGE})
+        self.assertEqual(str(listed(db)[str(f['version'])]), str(unit), 'a reading waiting for its turn is dispatched again')
+        db.execute("UPDATE units SET workflow_id='map-calibration:test' WHERE id=%s", (unit,))
+        self.assertNotIn(str(f['version']), listed(db), 'a dispatched reading is not sent twice')
+        db.execute("UPDATE units SET workflow_id=NULL,receipt='{}' WHERE id=%s", (unit,))
+        self.assertNotIn(str(f['version']), listed(db), 'a settled reading is done')
+        other = self.fixture()
+        db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,%s,'active')", (other['version'], knowledge.RECIPE))
+        self.assertNotIn(str(other['version']), listed(db), 'an interpreted version is read in its own positions pass')
+
+
 for _test in (test_linked_map_access_is_written_delivered_kept_and_withdrawn, test_a_branch_pass_writes_only_settled_sectors,
-              test_the_access_reading_leaves_drawn_trails_to_the_linked_maps, test_the_map_links_reading_is_due_once_and_always_settles):
+              test_the_access_reading_leaves_drawn_trails_to_the_linked_maps, test_the_map_links_reading_is_due_once_and_always_settles,
+              test_closed_captures_no_interpretation_run_visits_are_read_too):
     setattr(MapAccessTests, _test.__name__, _test)
 
 

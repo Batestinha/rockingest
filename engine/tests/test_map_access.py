@@ -162,5 +162,20 @@ class Facts(unittest.TestCase):
         self.assertEqual([access._outline_sector(structure, s) for s in ('old-area', 'rejected', 'unknown')], [None] * 3)
 
 
+
+class UnvisitedVersions(unittest.TestCase):
+    def test_closed_captures_no_interpretation_visits_still_have_their_map_links_read(self):
+        from unittest.mock import Mock, patch
+        from rockingest_engine import place_positions, source_map_links
+        db = Mock()
+        rows = [{'version_id': 'feed', 'unit_id': None}, {'version_id': 'waiting', 'unit_id': 'unit-waiting'}]
+        with patch.object(source_map_links, 'unvisited', return_value=rows), \
+             patch.object(place_positions, 'add_unit', return_value='unit-feed') as add, \
+             patch.object(place_positions, 'dispatch_calibration') as dispatch:
+            place_positions.schedule_unread_map_links(db)
+        add.assert_called_once_with(db, 'feed', 'map_calibration', 'map-links-v1', {'stage': 'map_links'})
+        self.assertEqual([call.args for call in dispatch.call_args_list], [(db, 'unit-feed'), (db, 'unit-waiting')])
+
+
 if __name__ == '__main__':
     unittest.main()
