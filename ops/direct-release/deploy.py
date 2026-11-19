@@ -264,6 +264,8 @@ def compose(*args, capture=False, timeout=None):
 
 # The new engine starts within this, before any worker is recreated.
 ENGINE_FIRST_TIMEOUT = 300
+# Services recreated right after the engine and before the graph reload (never the workers or the database).
+SERVICES_FIRST = ("archive", "api", "web", "gateway")
 # While the graph reload waits (a worker draining a paid call), say so this often.
 DRAIN_WARNING_SECONDS = 60
 
@@ -280,6 +282,14 @@ def engine_first():
         return
     compose("--profile", "core", "up", "-d", "--no-build", "--pull", "never", "--no-deps",
             "--wait", "--wait-timeout", str(ENGINE_FIRST_TIMEOUT), "engine")
+    # The user-facing services start right after the engine, also without their dependents: left to
+    # the graph reload, the new api and web sat created but unstarted for ~5 minutes while an inference
+    # worker drained a call (2026-11-19, 23:09-23:14). Only the workers wait for their drain; the
+    # database is left to the reload, since recreating it here would cut its clients off.
+    services = [s for s in SERVICES_FIRST if s in ENGINE_SERVICE_IMAGES]
+    if services:
+        compose("--profile", "core", "up", "-d", "--no-build", "--pull", "never", "--no-deps",
+                "--wait", "--wait-timeout", str(ENGINE_FIRST_TIMEOUT), *services)
 
 
 @contextlib.contextmanager

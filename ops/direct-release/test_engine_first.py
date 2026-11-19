@@ -20,12 +20,16 @@ class EngineFirstTest(unittest.TestCase):
         with patch.object(deploy, 'engine_compose_arguments', return_value=['--file', 'compose.engine.yaml']), \
                 patch.object(deploy, 'compose', side_effect=lambda *args, **kwargs: calls.append(args)):
             deploy.engine_first()
-        self.assertEqual(len(calls), 1)
-        args = calls[0]
-        self.assertEqual(args[-1], 'engine', 'only the engine service is named')
-        for flag in ('up', '-d', '--no-deps', '--wait', '--no-build'):
-            self.assertIn(flag, args)
-        self.assertEqual(args[args.index('--wait-timeout') + 1], str(deploy.ENGINE_FIRST_TIMEOUT))
+        self.assertEqual(len(calls), 2)
+        engine, services = calls
+        self.assertEqual(engine[-1], 'engine', 'the engine goes alone, first')
+        for args in calls:
+            for flag in ('up', '-d', '--no-deps', '--wait', '--no-build'):
+                self.assertIn(flag, args)
+            self.assertEqual(args[args.index('--wait-timeout') + 1], str(deploy.ENGINE_FIRST_TIMEOUT))
+        named = services[services.index('--wait-timeout') + 2:]
+        self.assertEqual(set(named), {'archive', 'api', 'web', 'gateway'}, 'the user-facing services start next')
+        self.assertFalse({'database', 'inference-a', 'inference-b'} & set(named), 'workers drain, the database stays')
 
     def test_without_the_engine_release_nothing_is_recreated_first(self):
         with patch.object(deploy, 'engine_compose_arguments', return_value=[]), \
@@ -53,7 +57,8 @@ class EngineFirstTest(unittest.TestCase):
             deploy.engine_first()
             with deploy.drain_watch(interval=0.1, status=status):
                 reload_services()
-        self.assertEqual(order, [('compose', 'engine'), ('reload', None)], 'the engine goes first')
+        self.assertEqual([o[0] for o in order], ['compose', 'compose', 'reload'], 'engine, then services, then the graph')
+        self.assertEqual(order[0][1], 'engine', 'the engine goes first')
         reports = [line for line in stderr.getvalue().splitlines() if 'activation still waiting' in line]
         self.assertGreaterEqual(len(reports), 2, 'a waiting step reports, never silently holds')
         self.assertIn('rockingest-inference-a-1', reports[0])
