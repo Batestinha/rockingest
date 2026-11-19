@@ -1,0 +1,81 @@
+import importlib.util
+import io
+import threading
+import time
+import unittest
+from contextlib import redirect_stderr
+from pathlib import Path
+from unittest.mock import patch
+
+spec = importlib.util.spec_from_file_location('direct_release', Path(__file__).with_name('deploy.py'))
+deploy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(deploy)
+
+
+class EngineFirstTest(unittest.TestCase):
+    """An activation must never leave the engine stopped while a worker drains a paid call (2026-11-19)."""
+
+    def test_the_engine_is_recreated_alone_without_its_dependents(self):
+        calls = []
+        with patch.object(deploy, 'engine_compose_arguments', return_value=['--file', 'compose.engine.yaml']), \
+                patch.object(deploy, 'compose', side_effect=lambda *args, **kwargs: calls.append(args)):
+            deploy.engine_first()
+        self.assertEqual(len(calls), 1)
+        args = calls[0]
+        self.assertEqual(args[-1], 'engine', 'only the engine service is named')
+        for flag in ('up', '-d', '--no-deps', '--wait', '--no-build'):
+            self.assertIn(flag, args)
+        self.assertEqual(args[args.index('--wait-timeout') + 1], str(deploy.ENGINE_FIRST_TIMEOUT))
+
+    def test_without_the_engine_release_nothing_is_recreated_first(self):
+        with patch.object(deploy, 'engine_compose_arguments', return_value=[]), \
+                patch.object(deploy, 'compose') as compose:
+            deploy.engine_first()
+        compose.assert_not_called()
+
+    def test_a_worker_held_in_a_call_delays_the_reload_but_not_the_engine(self):
+        """Simulated long drain: the graph reload blocks while one worker finishes its call."""
+        order, drained = [], threading.Event()
+        status = lambda: ('rockingest-engine-1\tUp 3 seconds (healthy)\n'
+                          'rockingest-inference-a-1\tUp 30 minutes (unhealthy)\n'
+                          'rockingest-inference-b-1\tCreated')
+
+        def compose(*args, **kwargs):
+            order.append(('compose', args[-1]))
+
+        def reload_services():
+            order.append(('reload', None))
+            drained.wait(0.35)  # inference-a still in its paid call
+
+        stderr = io.StringIO()
+        with patch.object(deploy, 'engine_compose_arguments', return_value=['--file', 'compose.engine.yaml']), \
+                patch.object(deploy, 'compose', side_effect=compose), redirect_stderr(stderr):
+            deploy.engine_first()
+            with deploy.drain_watch(interval=0.1, status=status):
+                reload_services()
+        self.assertEqual(order, [('compose', 'engine'), ('reload', None)], 'the engine goes first')
+        reports = [line for line in stderr.getvalue().splitlines() if 'activation still waiting' in line]
+        self.assertGreaterEqual(len(reports), 2, 'a waiting step reports, never silently holds')
+        self.assertIn('rockingest-inference-a-1', reports[0])
+        self.assertNotIn('rockingest-engine-1', reports[0], 'a healthy engine is not reported as waiting')
+
+    def test_a_failing_status_report_never_breaks_the_activation(self):
+        def broken():
+            raise OSError('docker unavailable')
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            with deploy.drain_watch(interval=0.05, status=broken):
+                time.sleep(0.15)
+        self.assertIn('status unavailable: OSError', stderr.getvalue())
+
+    def test_the_watch_stops_with_its_step(self):
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            with deploy.drain_watch(interval=0.05, status=lambda: ''):
+                pass
+            time.sleep(0.15)
+        self.assertEqual(stderr.getvalue(), '', 'a quick step reports nothing, and nothing after it ends')
+
+
+if __name__ == '__main__':
+    unittest.main()

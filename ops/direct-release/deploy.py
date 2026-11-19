@@ -6,6 +6,7 @@ activation never deletes images or repeats completed builds.
 """
 
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -15,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -258,6 +260,53 @@ def compose(*args, capture=False, timeout=None):
                "--file", str(SECURITY_COMPOSE),
                "--file", str(AGENT_SANDBOX_COMPOSE), *activity_compose_arguments(), *engine_compose_arguments(), *args,
                capture=capture, timeout=timeout)
+
+
+# The new engine starts within this, before any worker is recreated.
+ENGINE_FIRST_TIMEOUT = 300
+# While the graph reload waits (a worker draining a paid call), say so this often.
+DRAIN_WARNING_SECONDS = 60
+
+
+def engine_first():
+    """Recreate and start the engine alone, before the rest of the graph.
+
+    The inference workers depend on the engine, so recreating the whole graph stopped
+    them first and kept the new engine unstarted until a worker finished its paid call:
+    the engine was down 8 minutes while inference-a drained one (2026-11-19, 17:50-17:58).
+    Recreated alone, without its dependents, the engine is replaced in seconds; the graph
+    reload then replaces the workers, which drain while the new engine already runs."""
+    if not engine_compose_arguments():
+        return
+    compose("--profile", "core", "up", "-d", "--no-build", "--pull", "never", "--no-deps",
+            "--wait", "--wait-timeout", str(ENGINE_FIRST_TIMEOUT), "engine")
+
+
+@contextlib.contextmanager
+def drain_watch(interval=None, status=None):
+    """Report, every interval, what a waiting activation step is waiting for (never silently)."""
+    interval = DRAIN_WARNING_SECONDS if interval is None else interval
+    status = status or (lambda: run("docker", "ps", "-a", "--filter", "label=com.docker.compose.project=rockingest",
+                                    "--format", "{{.Names}}\t{{.Status}}", capture=True))
+    done = threading.Event()
+    started = time.monotonic()
+
+    def watch():
+        while not done.wait(interval):
+            try:
+                waiting = [line for line in status().splitlines() if line and "(healthy)" not in line]
+            except Exception as error:  # the report must never break the activation
+                waiting = [f"status unavailable: {type(error).__name__}"]
+            print(f"activation still waiting after {int(time.monotonic() - started)} s; not running healthy: "
+                  + ("; ".join(waiting) or "none"), file=sys.stderr, flush=True)
+
+    thread = threading.Thread(target=watch, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        done.set()
+        thread.join(timeout=5)
 
 
 def wait_for_engine_health(timeout=180):
@@ -507,7 +556,9 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
                     atomic_text(attempt / 'native-migration.done', 'Resume this exact release after activation failure.\n')
                 compose("--profile", "runtime-access", "run", "--rm", "runtime-access")
                 atomic_text(attempt / "migration.done", "done\n")
-        reload_services()
+        engine_first()
+        with drain_watch():
+            reload_services()
         compose("--profile", "core", "ps", "--status", "running")
         atomic_text(attempt / "active.json", json.dumps({"commit": commit, "tree": tree,
                     "images": images}) + "\n")
@@ -527,7 +578,9 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
             atomic_text(DROPIN, previous_dropin, 0o644)
         run("systemctl", "daemon-reload")
         try:
-            reload_services()
+            engine_first()
+            with drain_watch():
+                reload_services()
         except Exception as error:
             print(f"rollback reload failed: {error}", file=sys.stderr)
         raise
