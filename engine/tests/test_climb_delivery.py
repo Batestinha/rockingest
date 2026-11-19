@@ -661,8 +661,9 @@ class ClimbDeliveryTests(unittest.TestCase):
         self.add_fact(f,'rock_photo',{**common,'geometry':{'type':'box','points':[{'x':.13,'y':.17},{'x':.83,'y':.91}]}},cite=attached)
         self.add_fact(f,'topo_line',{**common,'geometry':{'type':'polyline','points':[{'x':.25,'y':.4},{'x':.7,'y':.8}]}},cite=attached)
         with connect() as db:
-            (photo,)=assets.attachments(db,f['version'],True)
-            self.assertNotIn('unavailable',photo,'the image is found on the attachment page')
+            media=assets.attachments(db,f['version'],True)
+            self.assertEqual([m.get('errorCode') for m in media],[None],'the image is found on the attachment page')
+            (photo,)=media
             self.assertEqual(len(photo['drawings']),1)
             asset=db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s',(photo['assetId'],)).fetchone()
             with Image.open(io.BytesIO(blobs.read(asset['image_blob']))) as cropped:

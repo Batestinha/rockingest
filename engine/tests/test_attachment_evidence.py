@@ -58,8 +58,10 @@ class TheParentReadsItsAttachments(unittest.TestCase):
         from rockingest_engine.db import uid, add_unit
         version = uid()
         db.execute('UPDATE versions SET current=false WHERE source_id=%s', (child,))
+        # After the version adoption made (choose_pdf), and any edition before this one.
         db.execute('''INSERT INTO versions(id,source_id,number,current,capture_closed,complete_at,media_type)
-            VALUES(%s,%s,%s,true,true,now(),'application/pdf')''', (version, child, number))
+            SELECT %s,%s,coalesce(max(number),0)+1,true,true,now(),'application/pdf' FROM versions WHERE source_id=%s''',
+            (version, child, child))
         unit = add_unit(db, version, 'page', '1', {'number': 1})
         db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s", (unit,))
         page = uid()
