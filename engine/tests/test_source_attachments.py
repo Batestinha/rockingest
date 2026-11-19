@@ -84,6 +84,20 @@ class AttachmentsAreCapturedAndNeverDeliver(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'attachment_never_delivers'):
                 climb_assembly.queue(db, {'id': child_version, 'source_id': child['id']}, {})
             self.assertTrue(climb_work.enabled(db, version), 'the parent keeps its climb work')
+            # Capture-only: its parent reads it, so it has no categorisation, no run of its own,
+            # and settles once its own capture work is done.
+            from rockingest_engine import interpretation
+            from rockingest_engine.source_categorization import KIND
+            kinds = {r['kind'] for r in db.execute('SELECT kind FROM units WHERE version_id=%s', (child_version,)).fetchall()}
+            self.assertNotIn(KIND, kinds)
+            self.assertIn('download', kinds)
+            row = db.execute('SELECT * FROM versions WHERE id=%s', (child_version,)).fetchone()
+            self.assertFalse(interpretation.prepare(db, row))
+            self.assertIsNone(db.execute('SELECT 1 FROM interpretation_runs WHERE version_id=%s', (child_version,)).fetchone())
+            db.execute('UPDATE versions SET capture_closed=true WHERE id=%s', (child_version,))
+            self.assertFalse(interpretation.completion(db, child_version), 'its download is still owed')
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE version_id=%s", (child_version,))
+            self.assertTrue(interpretation.completion(db, child_version))
             db.rollback()
 
 
