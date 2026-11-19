@@ -16,7 +16,7 @@ RANKING = 'climb-completion-cost-v6'
 DISCOVERY_ERRORS = {'physical_rock_unresolved', 'climb_location_not_established'}
 MAX_CLIMBS = 10000
 # Candidates per unit kind in one ranking window of 256.
-KIND_WINDOW = 64
+KIND_WINDOW = 32
 ACTION = 'rocksuite.climb_work_scheduled'
 
 

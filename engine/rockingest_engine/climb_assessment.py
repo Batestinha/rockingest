@@ -255,6 +255,7 @@ def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True
     dependency = wire_digest(basis)
     results = {e: [] for e in elements}
     outcome = {e: 'absent' for e in elements}
+    owed = {e: [] for e in elements}
     for index, pages in enumerate(original.batches(group['pages'])):
         mine = own & {str(p['id']) for p in pages}
         if not mine:
@@ -300,8 +301,13 @@ def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True
                 found = check if verdict and (verdict.get((climb, element)) or {}).get('status') == 'PRESENT' else assessed
                 recover_shared(db, found, {'assessments': [a for a in found['receipt']['assessments']
                                                            if a['climbId'] == climb and a['element'] == element]})
-            if plan and candidate.get('_workId'):
-                requirements.attach(db, candidate['_workId'], candidate['_generation'], [requirement])
+            if requirement:
+                owed[element].append(requirement)
+    if plan and candidate.get('_workId'):
+        # A re-asked element is owed by the climb's own question alone: its
+        # unanswerable group requirements must not hold the climb forever.
+        requirements.attach(db, candidate['_workId'], candidate['_generation'],
+                            [r for e in elements if outcome[e] != 'fallback' for r in owed[e]])
     complete = []
     for element in elements:
         if outcome[element] == 'absent' and results[element]:

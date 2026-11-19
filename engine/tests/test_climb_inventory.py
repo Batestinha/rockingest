@@ -545,9 +545,23 @@ class SharedPhotoOmissionTests(ClimbInventoryTests):
         state = self.complete(job, owner)
         own = [u['input']['elements'][0] for u in self.questions(f, original.POLICY)]
         self.assertIn('photograph', own, state['blocker'])
-        self.assertNotIn('line', own, 'a line waits for its photograph verdict')
+        self.assertNotIn('line', own, 'a line the group settled is not asked again')
         with connect() as db:
             self.assertFalse(db.execute('SELECT 1 FROM climb_outbox WHERE version_id=%s', (f['version'],)).fetchone())
+            for unit in self.questions(f, original.POLICY):
+                proposal = {'assessments': [{'element': unit['input']['elements'][0], 'status': 'ABSENT',
+                    'reason': 'Isolated synthetic original omits this element', 'pageIds': [f['page']]}]}
+                assessment.commit(db, unit, proposal)
+                other = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",
+                                   (f['version'], unit['input_key'])).fetchone()
+                assessment.commit(db, other, proposal)
+        state = self.complete(job, owner)
+        with connect() as db:
+            rows = db.execute('SELECT * FROM climb_outbox WHERE assembly_id=%s', (state['assembly_id'],)).fetchall()
+            self.assertEqual(len(rows), 1, 'the unanswered group requirement no longer holds the climb: %s' % state['blocker'])
+            omissions = {o['element']: o for o in rows[0]['payload']['records'][0]['fields']['climb']['omissions']}
+            self.assertNotEqual(omissions['photograph']['assessmentId'], str(check['id']), 'its own question settled it')
+            self.assertEqual(omissions['line']['assessmentId'], str(check['id']))
 
 
 def load_tests(loader, tests, pattern):
