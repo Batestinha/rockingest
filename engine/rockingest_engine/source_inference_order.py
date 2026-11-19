@@ -22,10 +22,18 @@ RANK = """(coalesce({family}.climb_workflow,{source}.climb_workflow)='legacy',
 SHARED_KINDS = ('map_calibration', 'categorize_source', 'facility_read', 'facility_verify')
 
 
+# A guide's outline reading opens the whole guide: until it is verified, none of the guide's climbs can
+# even be planned. There is one per guide, so it is never held behind earlier guides' work (12 guides
+# and 663 climbs waited behind Cabo's queue for hours, 2026-11-19).
+OPENING_KINDS = ('climb_outline_read', 'climb_outline_verify')
+
+
 def blocked(db, unit):
     from .facility_reading import KINDS as FACILITY_KINDS, another_in_flight
     if unit['kind'] in FACILITY_KINDS and another_in_flight(db, unit):
         return True  # One facility unit in flight at a time, globally (facility_reading.another_in_flight).
+    if unit['kind'] in OPENING_KINDS:
+        return False
     from .interpretation import KINDS, enabled
     if unit['kind'] not in AI_KINDS or unit['kind'] in (*KINDS,*PARSER_KINDS) or not enabled(db):
         return False

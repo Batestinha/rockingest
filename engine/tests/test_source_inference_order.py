@@ -75,6 +75,23 @@ class SourceInferenceOrderTests(unittest.TestCase):
             self.assertTrue(blocked(db,units[1]),'A call in flight still holds its guide\'s turn')
             db.rollback()
 
+    def test_a_later_guides_outline_reading_is_never_held_behind_earlier_guides(self):
+        fixtures=[self.fixture()[1] for _ in range(3)]
+        with connect() as db:
+            versions=self.isolated_roots(db,fixtures);self.queue_ages(db,versions,(3,2,1))
+            db.execute('UPDATE settings SET interpretation_recipe=%s WHERE id=1',(knowledge.RECIPE,))
+            source=lambda v:db.execute('SELECT source_id FROM versions WHERE id=%s',(v,)).fetchone()['source_id']
+            for version,minutes in ((versions[0],30),(versions[1],20),(versions[2],10)):
+                db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=%s",(source(version),))
+                db.execute("""INSERT INTO audit(action,resource_id,details,created_at)
+                    VALUES('rocksuite.climb_workflow_changed',%s,'{}',now()-%s*interval '1 minute')""",(source(version),minutes))
+            for version in versions[:2]:
+                self.unit(db,version)
+            self.assertTrue(blocked(db,self.unit(db,versions[2])),'its climb work waits while two earlier guides have work')
+            self.assertFalse(blocked(db,self.unit(db,versions[2],'climb_outline_read')),'the guide-opening read is not held')
+            self.assertFalse(blocked(db,self.unit(db,versions[2],'climb_outline_verify')))
+            db.rollback()
+
     def test_a_migrated_guides_attachment_takes_the_slot_its_family_leaves(self):
         fixtures=[self.fixture()[1] for _ in range(3)]
         with connect() as db:
