@@ -23,6 +23,19 @@ const KINDS:[string,string,string,string][]=[
   ['parser_observe','automation','Parser self-check','rockingest-automation'],
   ['parser_verify_observation','automation','Parser self-check','rockingest-automation'],
   ['parser_components','automation','Parser self-check','rockingest-automation'],
+  // Climb work: listed once admitted (see the WHERE below); never shown as a capture.
+  ['climb_outline_read','guide-processing','Reading the places of the guide','rockingest-guide-processing'],
+  ['climb_outline_verify','guide-processing','Checking the places of the guide','rockingest-guide-processing'],
+  ['climb_inventory_read','guide-processing','Reading the climbs of a sector','rockingest-guide-processing'],
+  ['climb_inventory_verify','guide-processing','Checking the climbs of a sector','rockingest-guide-processing'],
+  ['climb_assess','guide-processing','Checking what the source says about a climb','rockingest-guide-processing'],
+  ['climb_verify_absence','guide-processing','Checking that a climb detail is absent','rockingest-guide-processing'],
+  ['climb_photo_check','guide-processing','Checking a climb photo','rockingest-guide-processing'],
+  ['climb_topo_cleanup','guide-processing','Cleaning topo photos','rockingest-guide-processing'],
+  ['climb_topo_verify','guide-processing','Cleaning topo photos','rockingest-guide-processing'],
+  ['climb_access_assess','guide-processing','Reading an approach','rockingest-guide-processing'],
+  ['climb_access_verify','guide-processing','Checking an approach','rockingest-guide-processing'],
+  ['climb_approach_route','guide-processing','Routing an approach','rockingest-guide-processing'],
 ];
 const kinds=`(VALUES ${KINDS.map(([kind,activity,stage,executor])=>`('${kind}','${activity}','${stage}','${executor}')`).join(',')}) AS k(kind,activity,stage,executor)`;
 
@@ -52,6 +65,9 @@ export function readEngineActivity(pool:Pool,query:ActivityQuery){
       -- Same rule on units alone (completed_at decides when present), so it runs before the joins
       -- and the plan stays a small nested loop instead of a parallel hash over every unit.
       AND ($2::text IS NOT NULL OR u.receipt IS NULL OR u.completed_at IS NULL OR u.completed_at>=$6::timestamptz)
+      -- Planned climb work that no scheduler has admitted is not running or queued for a worker:
+      -- ~22,000 such units (2026-11-19) pushed every Hub poll past its 3 s statement timeout.
+      AND ($2::text IS NOT NULL OR u.receipt IS NOT NULL OR u.workflow_id IS NOT NULL OR u.kind NOT LIKE 'climb\\_%')
     UNION ALL
     -- Photo cleanup writes its unit only when a page is done; while it runs, its progress row shows it.
     SELECT 'topo-repair','guide-processing',jsonb_build_object('id','topo-repair:'||p.version_id||':'||p.page,
