@@ -108,6 +108,8 @@ class SettledMapEvidence(unittest.TestCase):
              patch.object(place_positions,'deliver') as deliver, \
              patch.object(place_positions,'withdraw_empty_sectors',side_effect=AssertionError('unfinished source')), \
              patch.object(map_access,'due',return_value=[]), \
+             patch('rockingest_engine.sector_access.due',return_value=[]), \
+             patch('rockingest_engine.sector_access.apply',return_value=[]), \
              patch.object(map_access,'apply',return_value=[]) as access:
             place_positions._schedule_settled_version(None,version,False)
         linked.assert_called_once_with(None,version,eligible_subjects=eligible)
