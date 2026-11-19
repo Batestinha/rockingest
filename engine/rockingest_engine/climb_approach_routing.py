@@ -99,13 +99,44 @@ def _retain(candidate, completed):
         candidate['dependencySha256'] = wire_digest([candidate['dependencySha256'], 'approach-comparisons-v1', completed])
 
 
+def placed_parking_sectors(candidate):
+    """Sectors that already have a parking with a position."""
+    return {sector for r in candidate['records'] if r['fields']['kind'] == 'PARKING' and r['fields']['spatial'].get('point')
+            for sector in r['fields'].get('sectorIds') or []}
+
+
+def suppress_unplaced_parkings(candidate):
+    """A sector with a placed parking does not also deliver parkings that have no position.
+
+    Praia da Ursa (Cabo da Roca, 2026-11-19): two text parkings with no point ("Parking", "parque de
+    estacionamento") sat beside the guide map's "Parking Farol Cabo Roca". A parking without a position
+    tells a climber nothing on the map; its source text stays a fact. References to it are cleared.
+    Returns the parking ids left out."""
+    placed = placed_parking_sectors(candidate)
+    drop = {r['id'] for r in candidate['records'] if r['fields']['kind'] == 'PARKING' and 'referenceRevision' not in r
+            and not r['fields']['spatial'].get('point') and set(r['fields'].get('sectorIds') or []) & placed}
+    if not drop:
+        return set()
+    candidate['records'] = [r for r in candidate['records'] if r['id'] not in drop]
+    for record in candidate['records']:
+        if record['fields'].get('parkingId') in drop:
+            record['fields']['parkingId'] = None
+    candidate['unplacedParkingsLeftOut'] = sorted(drop)
+    return drop
+
+
 def estimate_parkings(db, version, candidate):
-    """A sector's unplaced source parking, estimated on the nearest accessible road. Returns pending."""
+    """A sector's unplaced source parking, estimated on the nearest accessible road. Returns pending.
+
+    A sector that already has a placed parking needs no estimate: the unplaced one is left out instead."""
     pending, completed = False, []
     records = {r['id']: r for r in candidate['records']}
+    placed = placed_parking_sectors(candidate)
     for record in candidate['records']:
         fields = record['fields']
         if not (fields['kind'] == 'PARKING' and fields.get('sources') and not fields['spatial']['point']):
+            continue
+        if set(fields.get('sectorIds') or []) & placed:
             continue
         sector = next((records.get(id) for id in fields['sectorIds'] if records.get(id)), None)
         anchor = sector and sector['fields']['spatial'].get('point')
@@ -221,12 +252,15 @@ def withhold(candidate, withheld):
 def prepare(db, version, candidate):
     """Parking estimates, compared guide stretches, routed gaps, then the access they measure."""
     pending = estimate_parkings(db, version, candidate)
+    left_out = suppress_unplaced_parkings(candidate)
     traced, withheld, aligned = prepare_traces(db, version, candidate)
     if pending or traced:
         # Every connector starts from a compared line's own ends and a placed parking.
         return
     from .climb_assembly import compiler
     access = candidate.get('access')
+    if access and left_out:
+        candidate['access'] = access = compiler('recomputeAccess', {'records': candidate['records'], 'sectorId': access['sectorId']})
     finished = False
     if access and any(r['fields'].get('sourceAccess', {}).get('guideEvidence') for r in candidate['records']):
         final = compiler('finishGuideAccess', {'records': candidate['records'], 'sectorId': access['sectorId']})
