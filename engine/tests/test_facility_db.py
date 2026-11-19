@@ -112,8 +112,10 @@ class FacilityFeedTests(unittest.TestCase):
         self.run = uid()[:8]
         with connect() as db:
             db.execute("INSERT INTO settings(id,configuration) VALUES(1,'{}') ON CONFLICT DO NOTHING")
-            # Each test sees only its own facility sources.
+            # Each test sees only its own facility sources, and no earlier test's queued unit (none of them runs here).
             db.execute("UPDATE sources SET reading_policy=NULL WHERE reading_policy IS NOT NULL")
+            db.execute("""UPDATE dbos.workflow_status SET status='CANCELLED' WHERE name='unit' AND queue_name='inference'
+                AND status IN ('ENQUEUED','PENDING')""")
             db.execute("DELETE FROM facility_work")
         environment = patch.dict(os.environ, {'ROCKDB_APPROVED_DELIVERY_ORIGIN': 'http://rockdb.invalid',
                                               'ROCKDB_APPROVED_DELIVERY_TOKEN_FILE': self.secret.name})
@@ -170,6 +172,8 @@ class FacilityFeedTests(unittest.TestCase):
         with patch('rockingest_engine.provider.invoke', return_value={'output': output, 'provider': {'synthetic': True}}) as call:
             workflows.attempt_unit(str(unit['id']), unit['attempt'])
         self.assertEqual(call.call_args.args[0], reading.TASK)
+        with connect() as db:  # Its workflow finished, as DBOS would record it.
+            db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE workflow_uuid=%s", (unit['workflow_id'],))
         return unit
 
     def map_links(self, version_id):
@@ -465,6 +469,37 @@ class FacilityFeedTests(unittest.TestCase):
             view = assembly.work_view(db)
         item = next(i for i in view['items'] if i['facilityId'] == str(work['facility_id']))
         self.assertEqual((item['name'], item['blocker'][0]['code'], item['lastDelivery']), ('Nowhere Wall', 'facility_position_unknown', None))
+
+    def test_facility_calls_hold_at_most_one_inference_slot_across_sources(self):
+        from rockingest_engine import source_inference_order
+        from rockingest_engine.inference_admission import Deferred
+        versions = []
+        for name in ('first-slot', 'second-slot'):
+            slug = self.slug(name)
+            versions.append(self.capture(self.source(slug), slug, name.title()))
+            self.map_links(versions[-1])
+        with connect() as db:
+            units = [db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s', (v, reading.READ)).fetchone() for v in versions]
+            dispatched = [u for u in units if u['workflow_id']]
+            self.assertEqual(len(dispatched), 1, 'only one facility unit is dispatched while another is in flight')
+            waiting = next(u for u in units if not u['workflow_id'])
+            self.assertTrue(source_inference_order.blocked(db, waiting))
+            engine_db.schedule_next(db, waiting['version_id'])
+            self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s', (waiting['id'],)).fetchone()['workflow_id'])
+            # Of two units that were both queued (an older release, a recovery), only the older one may call.
+            workflow = f"unit:{waiting['id']}:0"
+            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, waiting['id']))
+            engine_db.enqueue(db, 'unit', workflow, [str(waiting['id']), 0], queue='inference')
+            older, newer = sorted([dispatched[0], waiting], key=lambda u: u['ordinal'])
+            self.assertFalse(source_inference_order.blocked(db, {**older, 'workflow_id': 'unit:x'}))
+            self.assertTrue(source_inference_order.blocked(db, {**newer, 'workflow_id': 'unit:x'}))
+        with patch('rockingest_engine.provider.invoke', side_effect=AssertionError('no call while another facility unit is in flight')):
+            workflows.attempt_unit(str(newer['id']), newer['attempt'])
+        with connect() as db:
+            held = db.execute('SELECT error_code,receipt FROM units WHERE id=%s', (newer['id'],)).fetchone()
+            db.execute("UPDATE dbos.workflow_status SET status='CANCELLED' WHERE workflow_uuid=ANY(%s)",
+                       ([f"unit:{older['id']}:0", workflow],))
+        self.assertEqual((held['error_code'], held['receipt']), ('inference_source_order', None))
 
     def test_maintenance_asks_for_one_pass_and_defers_while_the_owner_is_away(self):
         self.source(self.slug('maintained-wall'))
