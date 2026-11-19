@@ -43,11 +43,15 @@ def preparation(db, first, kinds):
             WHEN u.kind IN ('climb_inventory_read','climb_inventory_verify') THEN 1
             WHEN u.kind='climb_topo_verify' AND u.input#>>'{topoVerification,stage}' IN ('review','ink_join') THEN 2
             ELSE 3 END stage_rank,
-          coalesce(photo_root.ordinal,u.ordinal) chain_ordinal
-        FROM units u LEFT JOIN units photo_root ON u.kind IN ('climb_topo_cleanup','climb_topo_verify')
-          AND photo_root.version_id=u.version_id AND photo_root.kind='climb_topo_cleanup'
-          AND photo_root.input_key=u.input->>'cleanupRootKey'
-          AND photo_root.input->>'assetId'=u.input->>'assetId' AND photo_root.receipt IS NOT NULL
+          -- Only photo work has a cleanup root; other inputs (omission evidence,
+          -- 15-25 KB each) are not opened to look for one: that join read every
+          -- candidate's input and took ~7 s of the window on Cabo.
+          coalesce(CASE WHEN u.kind IN ('climb_topo_cleanup','climb_topo_verify') THEN (
+            SELECT photo_root.ordinal FROM units photo_root WHERE photo_root.version_id=u.version_id
+            AND photo_root.kind='climb_topo_cleanup' AND photo_root.input_key=u.input->>'cleanupRootKey'
+            AND photo_root.input->>'assetId'=u.input->>'assetId' AND photo_root.receipt IS NOT NULL LIMIT 1) END,
+            u.ordinal) chain_ordinal
+        FROM units u
         WHERE u.version_id=%s AND u.kind=ANY(%s) AND u.receipt IS NULL
         AND u.workflow_id IS NULL AND (u.retry_at IS NULL OR u.retry_at<=now())
         AND '''+preparation_sql()+'''),

@@ -20,6 +20,8 @@ MAX_CONTEXT = 256
 def preparation_sql(alias='u'):
     """Apply the requirement boundary before LIMIT, so stale jobs cannot starve it.
 
+    Omission questions never carry an asset and hold 15-25 KB of evidence each
+    (20,000 on 2026-11-19): their inputs are not opened for the asset probe.
     The boundary is one set per statement, probed once per unit. Joining every
     current requirement per unit re-read both JSON inputs for each pair: Cabo da
     Roca's ~500 queued climb units against ~1,800 requirements (2026-11-16) kept
@@ -34,7 +36,8 @@ def preparation_sql(alias='u'):
         WHERE cv.id={alias}.version_id AND cs.climb_workflow='requirements-v1')
         OR {inventory_admission(alias)}
         OR coalesce(({alias}.version_id,{alias}.id) IN (SELECT cw.version_id,unnest(cr.work_ids) {current}),false)
-        OR coalesce(({alias}.version_id,{alias}.input->>'assetId') IN (
+        OR coalesce(({alias}.version_id,CASE WHEN {alias}.kind NOT IN ('climb_assess','climb_verify_absence')
+            THEN {alias}.input->>'assetId' END) IN (
             SELECT cw.version_id,cr.input->>'assetId' {current} AND left(cr.kind,9)<>'omission:'
             AND CASE WHEN left(cr.kind,9)='omission:' THEN false ELSE cr.input ? 'assetId' END
             AND (cr.state NOT IN ('verified','absent') OR cr.receipt IS NULL)),false))'''
