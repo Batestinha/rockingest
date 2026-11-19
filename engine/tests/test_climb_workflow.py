@@ -329,6 +329,42 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             ordered=db.execute("SELECT details FROM audit WHERE action='rocksuite.climb_completion_batch' ORDER BY id DESC LIMIT 1").fetchone()
             self.assertIsNotNone(ordered)
 
+    def test_a_climb_approved_after_its_last_judgement_jumps_the_retained_backlog(self):
+        from rockingest_engine import climb_work as work
+        from rockingest_engine.db import enqueue
+        f=self.fixture();fixtures=[f,*[self.fixture(f) for _ in range(6)]]
+        with connect() as db,db.transaction(force_rollback=True):
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            jobs={str(r['subject_id']):r for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            assembly=uid()
+            db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,'{}','pending')",
+                       (assembly,f['version'],uid(),f['subject'],'a'*64))
+            # 3: approved before its last judgement; 4: approved, but also held by its rock;
+            # 5: still awaiting the person; 6: approved since it was last judged.
+            blockers={3:['awaiting_human_review:facts'],4:['awaiting_human_review:facts','physical_rock_unresolved'],
+                      5:['awaiting_human_review:records'],6:['awaiting_human_review:facts']}
+            proposals={3:('approved','-20 minutes'),4:('approved','0 minutes'),5:('awaiting_review','0 minutes'),6:('approved','0 minutes')}
+            tickets=[]
+            for index,fixture in enumerate(fixtures):
+                job=jobs[fixture['subject']];key=f"complete-climb:{job['id']}:1";tickets.append(key)
+                enqueue(db,'complete_climb',key,[str(job['id']),1],queue='climbs')
+                db.execute("""UPDATE climb_work SET queued_generation=1,completed_generation=1,assembly_id=%s,state='blocked',blocker=%s,
+                    last_progress_at=now()+%s*interval '1 second',updated_at=now()-interval '10 minutes' WHERE id=%s""",
+                           (assembly,Jsonb(blockers.get(index,['pending_work:line'])),index,job['id']))
+                db.execute("UPDATE dbos.workflow_status SET created_at=(extract(epoch FROM now())*1000)::bigint-3600000+%s WHERE workflow_uuid=%s",(index,key))
+                if index in proposals:
+                    state,age=proposals[index]
+                    db.execute("""INSERT INTO climb_proposals(id,source_id,version_id,work_id,climb_id,assembly_id,review_sha256,summary,state,updated_at)
+                        VALUES(%s,%s,%s,%s,%s,%s,%s,'{}',%s,now()+%s::interval)""",
+                               (uid(),f['source'],f['version'],job['id'],'climb-'+str(index),assembly,'d'*64,state,age))
+            work.prioritize_pending(db)
+            chosen={r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=1",(tickets,))}
+            self.assertEqual(chosen,{tickets[6],tickets[0],tickets[1],tickets[2]},
+                             'only the climb approved since it was last judged, and held by nothing else, goes first')
+            self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],0)
+
     def test_an_old_retained_ticket_joins_the_next_batch_however_it_ranks(self):
         from rockingest_engine import climb_work as work
         from rockingest_engine.db import enqueue

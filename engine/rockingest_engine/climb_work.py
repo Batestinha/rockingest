@@ -596,6 +596,19 @@ def prioritize_pending(db):
             WHERE NOT (e.code LIKE ANY(%s)))
         LIMIT 64''',(QUEUE,POLICY,list(WORK_BLOCKERS))).fetchall()
     fresh_ids+=[r['workflow_uuid'] for r in unblocked if r['workflow_uuid'] not in fresh_ids]
+    # A climb held only for a person's review, whose proposal that person approved after
+    # its last judgement, may now deliver. The approval wakes it, but its old review
+    # blocker ranks it like owed work, behind the retained backlog (1,890 tickets on
+    # 2026-11-19), while the reviewer waits for the import. Admission hint only: the gate
+    # still requires the records the person reviewed.
+    from .climb_proposals import BLOCKER as REVIEW_BLOCKER
+    reviewed=db.execute('''SELECT q.workflow_uuid '''+scope+''' AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
+        AND w.state NOT IN ('running','superseded') AND (w.retry_at IS NULL OR w.retry_at<=now())
+        AND jsonb_array_length(w.blocker)>0 AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) e(code)
+            WHERE e.code NOT LIKE %s)
+        AND EXISTS(SELECT 1 FROM climb_proposals p WHERE p.work_id=w.id AND p.state='approved' AND p.updated_at>w.updated_at)
+        LIMIT 64''', (QUEUE, POLICY, REVIEW_BLOCKER + '%')).fetchall()
+    fresh_ids+=[r['workflow_uuid'] for r in reviewed if r['workflow_uuid'] not in fresh_ids]
     # A technical failure can leave a ready assembly behind or prevent the
     # first assembly altogether. Its due retry uses that partition's existing
     # slot; an empty blocker list on unseen work is not a reason to postpone
