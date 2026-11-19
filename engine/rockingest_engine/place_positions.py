@@ -483,6 +483,12 @@ def perform(unit, settings):
     if unit['input'].get('stage') == 'access_reading':
         from .access_reading import perform as read_access
         return read_access(unit, settings)
+    if unit['input'].get('stage') == 'sector_access':
+        from .sector_access import perform as read_sector_access
+        return read_sector_access(unit, settings)
+    if unit['input'].get('stage') == 'sector_access_verify':
+        from .sector_access import perform_verify
+        return perform_verify(unit, settings)
     if unit['input'].get('stage') == 'problem_homes':
         from .problem_homes import perform as read_homes
         return read_homes(unit, settings)
@@ -533,6 +539,12 @@ def commit(db, unit, result):
     if unit['input'].get('stage') == 'access_reading':
         from .access_reading import commit as commit_access
         return commit_access(db, unit, result)
+    if unit['input'].get('stage') == 'sector_access':
+        from .sector_access import commit as commit_sector_access
+        return commit_sector_access(db, unit, result)
+    if unit['input'].get('stage') == 'sector_access_verify':
+        from .sector_access import commit_verify
+        return commit_verify(db, unit, result)
     if unit['input'].get('stage') == 'problem_homes':
         from .problem_homes import commit as commit_homes
         return commit_homes(db, unit, result)
@@ -1515,6 +1527,12 @@ def _schedule_settled_version(db, version, paused):
     linked = linked_maps.apply(db, version, eligible_subjects=eligible)
     # The parking pins and trails the guide's own maps draw, for its settled sectors.
     map_access.apply(db, version, eligible_subjects=eligible)
+    # What the guide says about reaching each settled sector, read from that sector's own evidence and verified.
+    from . import sector_access
+    for wanted in [] if paused else sector_access.due(db, version, eligible_subjects=eligible):
+        unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
+        dispatch_calibration(db, unit)
+    sector_access.apply(db, version, eligible_subjects=eligible)
     stored = derive(db, version, preferred=linked, eligible_subjects=eligible) + linked
     replaced = retract_replaced(db, version, stored, eligible_subjects=eligible)
     facts = pending_system_facts(db, version['id'], eligible_subjects=eligible)
@@ -1593,6 +1611,12 @@ def _schedule_version(db, version, paused):
     access_reading.apply(db, version)
     # What the guide's linked maps draw; the access reading leaves drawn trails to it.
     map_access.apply(db, version)
+    # What the guide says about reaching each sector, read from that sector's own evidence and verified.
+    from . import sector_access
+    for wanted in [] if paused else sector_access.due(db, version):
+        unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
+        dispatch_calibration(db, unit)
+    sector_access.apply(db, version)
     # A problem filed under a sector or area is read again from its page, one question: which boulder is it on?
     from . import problem_homes
     for wanted in [] if paused else problem_homes.due(db, version['id']):
