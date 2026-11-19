@@ -1842,7 +1842,14 @@ class InterpretationPersistenceTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT * FROM decisions WHERE id=%s',(decision,)).fetchone(),approved)
             corrections=db.execute("SELECT details FROM audit WHERE action='interpretation.identity_corrected' AND resource_id=%s",
                                    (identifier,)).fetchall()
-            self.assertEqual({r['details']['key'] for r in corrections},set(known.values()))
+            # The reading corrects the rock's own kind. Its hierarchy is not the reading's:
+            # verified relationship facts restore the climb's parent, audited as a projection.
+            self.assertIn(known['C'],{r['details']['key'] for r in corrections})
+            self.assertNotIn(known['3'],{r['details']['key'] for r in corrections})
+            self.assertTrue(all('parent_key' not in r['details']['after'] for r in corrections))
+            projected=db.execute("SELECT details FROM audit WHERE action='interpretation.parents_projected' AND resource_id=%s",
+                                 (row['version_id'],)).fetchall()
+            self.assertIn(known['3'],{key for r in projected for key in r['details']['keys']})
             from rockingest_engine import views
             source=db.execute('SELECT source_id FROM versions WHERE id=%s',(row['version_id'],)).fetchone()['source_id']
             subjects={s['key']:s for s in views.workspace(db,source)['subjects']}

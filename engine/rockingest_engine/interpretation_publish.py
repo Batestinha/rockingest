@@ -431,17 +431,24 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         db.execute('''INSERT INTO entities(key,version_id,kind,name,source_label,parent_key,identity_path,citation)
             VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
             (item['key'],version_id,item['kind'],item['name'],item['label'],item['parent_key'],Jsonb(item['path']),Jsonb(item['citation'])))
+        # Hierarchy is not this reading's to correct: refresh_parent_projections derives
+        # parent_key and every path above an entity from verified relationship facts at the
+        # end of this run. Writing the reading's own hierarchy first only for that refresh to
+        # revert it recorded a correction on every publish (Cabo, 2026-11-19: 1,154 in 48 h
+        # while an area's parent readings conflicted). The entity's own last path element
+        # still follows its corrected kind and name.
+        prefix=list(previous['identity_path'] or [])[:-1] if previous else []
         fields={'kind':item['kind'],'name':item['name'],'source_label':item['label'],
-                'parent_key':item['parent_key'],'identity_path':item['path'],'citation':item['citation']}
+                'identity_path':[*prefix,*item['path'][-1:]],'citation':item['citation']}
         if not field_scope and previous and any(previous[key]!=value for key,value in fields.items()) and owns_identity_projection(
                 db,row,item['key'],publishable('entity:'+ref)):
             # This table is the current candidate display/retrieval index.
             # Immutable revisions and exact fact/approval payloads retain the
             # previous interpretation. Only independently accepted entities
             # and their accepted parent closure can update this projection.
-            db.execute('''UPDATE entities SET kind=%s,name=%s,source_label=%s,parent_key=%s,
+            db.execute('''UPDATE entities SET kind=%s,name=%s,source_label=%s,
                 identity_path=%s,citation=%s WHERE key=%s''',
-                (item['kind'],item['name'],item['label'],item['parent_key'],Jsonb(item['path']),Jsonb(item['citation']),item['key']))
+                (item['kind'],item['name'],item['label'],Jsonb(fields['identity_path']),Jsonb(item['citation']),item['key']))
             audit(db,None,'interpretation.identity_corrected',row['id'],
                 {'key':item['key'],'revisionId':str(row['revision_id']),'workId':str(work_id),
                  'before':{key:previous[key] for key in fields},'after':fields})
