@@ -166,8 +166,8 @@ describe('producer-owned climb assembly',()=>{
     const f=fixture();f.input.rows=[f.row('climb','name','Unlocated problem')];
     const c=assemble(f.input)[0]!;
     // Rules 4 delivered it under unlocated containers with ownership SECTOR. It now
-    // waits for the native rock recovery this blocker schedules.
-    expect(c.errors).toEqual(['physical_rock_unresolved']);
+    // waits for the native rock and whereabouts recovery these blockers schedule.
+    expect([...c.errors].sort()).toEqual(['climb_location_not_established','physical_rock_unresolved']);
     expect(c.records.map(r=>r.fields.kind).sort()).toEqual(['AREA','PROBLEM','REGION','SECTOR']);
     expect(()=>validate(envelope(c,f.input,f.version,f.sha))).toThrow(/climb_physical_rock_required/);
   });

@@ -444,7 +444,7 @@ class ClimbDeliveryTests(unittest.TestCase):
                     self.assertEqual(row is not None,expected)
                     status=climb_reporting.summary(db,f['source'],f['version'])
                     self.assertIsNone(status['imported'])  # No authoritative reconciliation yet.
-                    self.assertEqual(status['pendingAssembly'],0 if expected else 1)
+                    self.assertEqual(status['pendingAssembly'],0 if expected else 1,status)
                     if row:
                         climb=row['payload']['records'][0]['fields']
                         self.assertEqual(bool(climb['name']),named)

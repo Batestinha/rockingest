@@ -336,10 +336,14 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertEqual(chosen(),ordinary)
             db.rollback()
 
-    def test_pending_manifest_commits_planned_requirements_alongside_partial_delivery(self):
+    def test_pending_manifest_commits_planned_requirements_and_keeps_the_climb_pending(self):
         from rockingest_engine import climb_work as work,climb_assembly as assembly,climb_requirements as requirements
         f=self.fixture();version,rows,owner,candidate=self.candidate(f)
-        with connect() as db:
+        # All other work done (maps, access, absences), so only the native manifest is still owed.
+        omissions=[{'element':element,'reason':'Synthetic verified absence','sourceDocumentId':f['version'],
+            'sourceSha256':f['sha'],'assessmentId':uid(),'evidenceSha256':f['sha']} for element in candidate['missing']]
+        with connect() as db,patch('rockingest_engine.climb_preparation.prepare'),\
+                patch.object(assessment,'omissions',return_value=omissions):
             work.discover(db,f['version'])
             job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
             candidate.update(_workId=str(job['id']),_generation=1)

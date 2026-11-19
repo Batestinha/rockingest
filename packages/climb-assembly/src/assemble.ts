@@ -382,6 +382,9 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     const record=ClimbingRecordSchema.parse({...climb.fields,id:climb.id,revision:1});
 
     const missing=missingClimbElements(record);
+    // Rules 5: every delivered climb needs source-supported whereabouts (the owner refuses it otherwise).
+    // Native recovery looks for them; a missing name or position stays a verified gap.
+    if(!hasClimbLocation(record))errors.push('climb_location_not_established');
     const access=accessPreparation(records,climb.fields.climb!.sectorId!);
     const dependencySha256=sha({records,access,dependencies:evidenceSubjects.map(id=>({id,ready:settled.has(id),revisions:input.rows.filter(r=>r.fact.sourceSubjectId===id).map(r=>r.fact.revisionId)})),photos,retireLegacyContext:legacy.filter(r=>!records.some(record=>record.id===r.id))});
     const outlineSubjects=evidenceSubjects.filter(outlineSourced).sort();
