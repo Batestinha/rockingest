@@ -189,6 +189,15 @@ def climb_ledger(source_id: UUID, documentId: UUID | None = None, sector: UUID |
             raise HTTPException(400, str(error)) from error
 
 
+@app.get('/facility-work')
+def facility_work(limit: int = 200):
+    """Each venue's facility assembly: queued, delivered, withdrawn, or waiting with its blocker and next step."""
+    from .facility_assembly import work_view
+    with connect() as db:
+        db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        return work_view(db, max(1, min(500, limit)))
+
+
 @app.get('/sources/{source_id}/review-document')
 def review_document(source_id: UUID, documentId: UUID | None = None, language: str | None = None):
     with connect() as db:
@@ -519,8 +528,12 @@ async def approval_seal(request: Request):
 
 def _climb_seal(body):
     from .climb_assembly import proof
+    from . import facility_assembly
     with connect() as db:
         try:
+            # The owner asks the same producer seal route for climbs and facility contributions; the request names which.
+            if isinstance(body, dict) and body.get('contract') == facility_assembly.SEAL_REQUEST:
+                return facility_assembly.proof(db, body)
             return proof(db, body)
         except ValueError as error:
             raise HTTPException(409, {'error': str(error)}) from error

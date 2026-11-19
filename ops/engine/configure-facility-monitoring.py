@@ -33,12 +33,17 @@ def validate(value):
     return value
 
 
+# Gym, directory and municipal-wall sources are read for their climbing facilities (engine facility_reading.py).
+READING_POLICY = 'facility-reading-v1'
+
+
 def action(prior, minutes):
     if prior is None:
         return 'create'
     if prior['retired_at'] is not None:
         raise ValueError('retired_source_requires_explicit_reactivation')
-    return 'unchanged' if prior['monitor_minutes'] == minutes and prior['auto_publish'] is False else 'configure'
+    return 'unchanged' if prior['monitor_minutes'] == minutes and prior['auto_publish'] is False and \
+        prior.get('reading_policy') == READING_POLICY else 'configure'
 
 
 def configure(manifest, *, apply=False):
@@ -61,7 +66,9 @@ def configure(manifest, *, apply=False):
             if apply and change == 'create':
                 prior = intake.accept(db, None, f'web:{url}:page', 'web', source['name'],
                                       url=url, scope='page', monitoring=minutes, web_recipe=RECIPE)
-                db.execute('UPDATE sources SET auto_publish=false WHERE id=%s AND auto_publish IS DISTINCT FROM false', (prior['id'],))
+                db.execute('''UPDATE sources SET auto_publish=false,reading_policy=%s WHERE id=%s
+                    AND (auto_publish IS DISTINCT FROM false OR reading_policy IS DISTINCT FROM %s)''',
+                           (READING_POLICY, prior['id'], READING_POLICY))
             elif apply and change == 'configure':
                 if prior['monitor_minutes'] != minutes:
                     number = db.execute('SELECT max(number)+1 AS n FROM versions WHERE source_id=%s', (prior['id'],)).fetchone()['n']
@@ -69,11 +76,15 @@ def configure(manifest, *, apply=False):
                     enqueue(db, 'monitor', key, [str(prior['id']), number], delay=minutes*60)
                     db.execute('UPDATE sources SET monitor_minutes=%s,monitor_workflow_id=%s,next_check_at=now()+make_interval(mins=>%s) WHERE id=%s',
                                (minutes, key, minutes, prior['id']))
-                db.execute('UPDATE sources SET auto_publish=false WHERE id=%s AND auto_publish IS DISTINCT FROM false', (prior['id'],))
+                db.execute('''UPDATE sources SET auto_publish=false,reading_policy=%s WHERE id=%s
+                    AND (auto_publish IS DISTINCT FROM false OR reading_policy IS DISTINCT FROM %s)''',
+                           (READING_POLICY, prior['id'], READING_POLICY))
             if apply and change != 'unchanged':
                 audit(db, None, 'facility.monitoring.configured', prior['id'],
-                      {'origin': 'owner-requested-operator', 'minutes': minutes, 'autoPublish': False, 'scope': 'page'})
-            current = db.execute('SELECT id,monitor_minutes,next_check_at,auto_publish FROM sources WHERE id=%s', (prior['id'],)).fetchone() if prior else None
+                      {'origin': 'owner-requested-operator', 'minutes': minutes, 'autoPublish': False, 'scope': 'page',
+                       'readingPolicy': READING_POLICY})
+            current = db.execute('SELECT id,monitor_minutes,next_check_at,auto_publish,reading_policy FROM sources WHERE id=%s',
+                                 (prior['id'],)).fetchone() if prior else None
             rows.append({'url': url, 'action': change, 'source': current})
     return rows
 

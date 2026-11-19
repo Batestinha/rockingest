@@ -70,7 +70,7 @@ def maintain(db):
     from .interpretation import graph_for
     roots=db.execute('''SELECT i.* FROM interpretation_units i JOIN versions v ON v.id=i.version_id
         JOIN sources s ON s.id=v.source_id LEFT JOIN climb_discovery_heads h ON h.root_id=i.id
-        WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow='requirements-v1'
+        WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow='requirements-v1' AND s.reading_policy IS NULL
         AND i.revision_id IS NOT NULL AND i.state<>'excluded'
         AND (h.revision_id IS DISTINCT FROM i.revision_id OR h.policy IS DISTINCT FROM %s)
         ORDER BY EXISTS(SELECT 1 FROM climb_work_origins o JOIN climb_work w ON w.id=o.work_id
