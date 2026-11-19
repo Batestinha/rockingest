@@ -165,7 +165,13 @@ def ask(db, version, candidate, question, *, plan=True):
         evidence, images = original.evidence(pages)
         # An absence is never accepted while the original holds the information, or before its
         # links have been read: the text capture alone cannot establish it (Cabo, 2026-11-19).
-        refused = signals.absence_blockers(db, version, element, evidence)
+        mine = {'name': fields.get('name') or '', 'printedLabel': fields.get('printedLabel')}
+        refused = signals.absence_blockers(db, version, element, evidence, identity=mine, climb=candidate['id'])
+        if plan and any(code.startswith('original_linked_document_unbound') for code in refused):
+            for feature in signals.matched_loose(db, version, evidence, mine):
+                step = signals.loose_state(db, version, feature, candidate['id'])
+                if step in ('request', 'escalate'):
+                    signals.request_loose_recheck(db, version, feature, candidate['id'], mine, escalation=step == 'escalate')
         key = stable_id(original.POLICY, version['id'], shared['id'] if shared else candidate['id'], element, dependency, index)
         data = {'questionPolicy': original.POLICY, 'questionId': key,
             'dependencySha256': dependency, 'subjectIds': question['subjectIds'],
@@ -307,7 +313,15 @@ def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True
                     work_ids=[unit_id, *([check['id']] if check else [])])
             state = slice_outcome(proposal, verdict, climb, element, own)
             # Never an absence while the source's own linked document (its topo) is unread.
-            refused = signals.absence_blockers(db, version, element, evidence) if state == 'absent' else []
+            mine = {'name': candidate['records'][0]['fields'].get('name') or '',
+                    'printedLabel': candidate['records'][0]['fields'].get('printedLabel')}
+            refused = signals.absence_blockers(db, version, element, evidence, identity=mine,
+                                               climb=candidate['id']) if state == 'absent' else []
+            if plan and any(code.startswith('original_linked_document_unbound') for code in refused):
+                for feature in signals.matched_loose(db, version, evidence, mine):
+                    step = signals.loose_state(db, version, feature, candidate['id'])
+                    if step in ('request', 'escalate'):
+                        signals.request_loose_recheck(db, version, feature, candidate['id'], mine, escalation=step == 'escalate')
             if refused:
                 state = 'refused'
                 if plan:

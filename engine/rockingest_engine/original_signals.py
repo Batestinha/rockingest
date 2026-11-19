@@ -262,24 +262,34 @@ def refused(element, evidence):
 
 DOCUMENT_STATE_SECONDS = 60  # The longest a version row may carry its documents' states.
 DOCUMENTS = '_ownLinkedDocuments'  # Where a completion's version row carries them.
-UNREADABLE_ATTEMPTS = 4  # A capture that fails this often is settled as unreadable, whatever its code.
+UNREADABLE_ATTEMPTS = 4  # A capture that fails this often is held as unreadable on our side, whatever its code.
+# The website itself says the document is no longer there: the only failure that is the source's gap, not ours.
+GONE = frozenset(('website_http_404', 'website_http_410'))
 MOST_NOTED = 3
 
 
 def _document_state(row):
-    """(state, reason) of one own linked document: read, unreadable (why), or unread."""
-    from .capture import website_answer
+    """(state, reason) of one own linked document, split by WHO failed (review 2026-11-19):
+
+    - read: the parent has read its current version;
+    - gone: the website says it is no longer there (HTTP 404/410). That is the source's gap: an absence
+      beside it is accepted and names it;
+    - unreadable: WE could not read it (our adoption failed, a bot challenge, a type no reader opens, a
+      capture failing again and again). That is never evidence the source lacks it: the absence is held,
+      and the document is fetched again with backoff (source_attachments.refetch_unreadable);
+    - unread: not read yet."""
     from .recovery import execution_wait
     if not row['child_id']:
-        # Never adopted: an adoption that failed is as settled as a capture that did.
-        return ('unreadable', row['adoption_failed'][:200]) if row['adoption_failed'] else ('unread', None)
+        return ('unreadable', 'adoption_failed') if row['adoption_failed'] else ('unread', None)
+    if row['complete'] and row['extended'] and row['done'] >= row['units'] and not row['refused']:
+        return 'read', None
+    failing = row['failing']
+    if failing in GONE:
+        return 'gone', failing
     if row['refused']:
         return 'unreadable', row['refused']
-    failing = row['failing']
-    if failing and not execution_wait(failing) and (website_answer(failing) or (row['attempts'] or 0) >= UNREADABLE_ATTEMPTS):
+    if failing and not execution_wait(failing) and (failing.startswith('website_') or (row['attempts'] or 0) >= UNREADABLE_ATTEMPTS):
         return 'unreadable', failing
-    if row['complete'] and row['extended'] and row['done'] >= row['units']:
-        return 'read', None
     return 'unread', None
 
 
@@ -300,7 +310,7 @@ DOCUMENTS_SQL = '''WITH linked AS (
     read AS (
         SELECT split_part(source_key,':',2) current,count(*) units,count(*) FILTER(WHERE state IN ('complete','excluded')) done
         FROM interpretation_units WHERE version_id=%(version)s AND source_key LIKE %(prefix)s GROUP BY 1)
-    SELECT l.page_id,l.url,l.child_id,c.scope,coalesce(c.retired,false) retired,coalesce(c.complete,false) complete,
+    SELECT l.page_id,l.url,l.child_id,c.current current_version,c.scope,coalesce(c.retired,false) retired,coalesce(c.complete,false) complete,
         c.refused,c.failing,c.attempts,coalesce(c.extended,false) extended,coalesce(r.units,0) units,coalesce(r.done,0) done,
         CASE WHEN l.child_id IS NULL THEN (SELECT a.details->>'error' FROM audit a WHERE a.resource_id=l.pdf_id
             AND a.action='source.attachment_failed' ORDER BY a.created_at DESC LIMIT 1) END adoption_failed
@@ -341,10 +351,141 @@ def linked_documents(db, version):
                 continue
             seen.add(document)
             state, reason = _document_state(row)
-            found.setdefault(str(row['page_id']), []).append({'url': row['url'], 'state': state, **({'reason': reason} if reason else {})})
+            found.setdefault(str(row['page_id']), []).append({'url': row['url'], 'state': state,
+                **({'reason': reason} if reason else {}), **({'version': row['current_version']} if state == 'read' else {})})
+    if any(d['state'] == 'read' for documents in found.values() for d in documents):
+        loose = loose_lines(db, key)
+        for documents in found.values():
+            for document in documents:
+                if document['state'] == 'read' and loose.get(str(document.get('version'))):
+                    document['loose'] = loose[str(document['version'])]
     if isinstance(version, dict):
         version[DOCUMENTS] = (now + DOCUMENT_STATE_SECONDS, found)
     return found
+
+
+SHOWN_PICTURES = 8  # A question shows a linked document's pictures whole up to this many (cost, ingestion speed).
+ACCOUNTED_KINDS = ('route_line', 'rock_photo', 'topo_reference')
+
+
+def attachment_pages(db, version, page_ids):
+    """The pictures of the source's own READ documents these pages link, once each, in link order; or none
+    when together they exceed SHOWN_PICTURES (never a partial set: see absence_blockers)."""
+    documents = linked_documents(db, version)
+    versions = []
+    for page in page_ids:
+        for document in documents.get(str(page), []):
+            if document['state'] == 'read' and document.get('version') and document['version'] not in versions:
+                versions.append(document['version'])
+    if not versions:
+        return []
+    pictures = db.execute('''SELECT id,number,sha256,image_blob,text,title,url FROM pages
+        WHERE version_id=ANY(%s::uuid[]) AND image_blob IS NOT NULL
+        ORDER BY array_position(%s::uuid[],version_id),number,id LIMIT %s''',
+        (versions, versions, SHOWN_PICTURES + 1)).fetchall()
+    return pictures if len(pictures) <= SHOWN_PICTURES else []
+
+
+LOOSE_SQL = '''SELECT split_part(i.source_key,':',2) attachment,f.feature_key,f.label,f.kind,i.id unit,i.revision_id::text revision,i.state
+    FROM interpretation_units i JOIN topo_features f ON f.interpretation_id=i.id AND f.revision_id=i.revision_id
+    WHERE i.version_id=%(version)s AND i.source_key LIKE %(prefix)s AND NOT f.superseded AND f.kind=ANY(%(kinds)s)
+    AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(coalesce(f.relationships->'subjectKeys','[]'::jsonb)) k(key)
+        JOIN source_entity_bindings b ON b.entity_key=k.key)
+    ORDER BY 1,f.feature_key LIMIT 2001'''
+
+
+def loose_lines(db, parent_version_id):
+    """attachment version -> the lines, photos or topo references the parent's reading of it found but did not
+    tie to any identified place or climb, each {feature, label, kind, unit, revision, state}."""
+    from .source_attachments import UNIT_PREFIX
+    found = {}
+    for row in db.execute(LOOSE_SQL, {'version': str(parent_version_id), 'prefix': UNIT_PREFIX + '%',
+                                      'kinds': list(ACCOUNTED_KINDS)}).fetchall():
+        found.setdefault(row['attachment'], []).append({k: (str(row[k]) if k == 'unit' else row[k])
+                                                        for k in ('feature_key', 'label', 'kind', 'unit', 'revision', 'state')})
+    return found
+
+
+def plain(text):
+    """Comparable words: case, accents and spacing never decide a match."""
+    import unicodedata
+    text = unicodedata.normalize('NFKD', text or '')
+    return ' '.join(''.join(c for c in text if not unicodedata.combining(c)).casefold().split())
+
+
+def could_be(label, identity):
+    """Whether a topo feature's printed label could be this climb's: its printed number, or its name."""
+    mark = plain(label)
+    if not mark or not identity:
+        return False
+    printed = plain(identity.get('printedLabel') or '')
+    name = plain(identity.get('name') or '')
+    return bool(printed and mark == printed or len(name) >= 4 and (name in mark or len(mark) >= 4 and mark in name))
+
+
+def matched_loose(db, version, evidence, identity):
+    """The loose features on the slice's read own documents that could be this climb's line."""
+    return [feature for document in slice_documents(db, version, evidence, 'read')
+            for feature in document.get('loose', []) if could_be(feature['label'], identity)]
+
+
+def _asked(db, version, feature, action):
+    """The latest re-check of this feature's attachment unit that covered it (one per unit and revision)."""
+    row = db.execute('''SELECT details FROM audit WHERE resource_id=%s AND action=%s AND details->>'unit'=%s
+        AND details->'features' ? %s ORDER BY id DESC LIMIT 1''',
+        (str(version['id']), action, str(feature['unit']), feature['feature_key'])).fetchone()
+    return row['details'] if row else None
+
+
+def _reviewed(feature, asked):
+    """Whether the re-check asked has been answered: a newer complete revision, or none could be asked."""
+    return not asked.get('requested') or feature['state'] == 'complete' and feature['revision'] != asked.get('revision')
+
+
+def loose_state(db, version, feature, climb=None):
+    """request: its page was never re-checked for untied lines; pending: a re-check has not been reviewed yet;
+    escalate: re-checked and still untied, and a stronger (escalation) route is configured;
+    parked: re-checked (and escalated, when a route existed) and still untied.
+
+    A line labelled for a climb on the source's own topo is strong evidence the line EXISTS, so that climb's
+    absence is never accepted (contract decision 2026-11-19). Parked stays visible and is judged again when
+    the line's binding changes, the attachment changes, or an escalation route is configured. Re-checks are
+    per attachment unit and revision, covering all its untied lines at once (ingestion speed, cost)."""
+    from .topo_cleanup_recovery import escalation_route
+    first = _asked(db, version, feature, 'climb.loose_line_recheck')
+    if not first:
+        return 'request'
+    if not _reviewed(feature, first):
+        return 'pending'
+    escalated = _asked(db, version, feature, 'climb.loose_line_escalated')
+    if not escalated:
+        return 'escalate' if escalation_route(db) else 'parked'
+    return 'parked' if _reviewed(feature, escalated) else 'pending'
+
+
+def request_loose_recheck(db, version, feature, climb, identity, *, escalation=False):
+    """One native re-check of an attachment page for ALL its untied lines (then, at most once, on the
+    escalation route): tie each to the climb the source shows, or say none. Once per unit, revision and step."""
+    from .climb_recovery import recheck
+    from .db import audit, stable_id
+    action = 'climb.loose_line_escalated' if escalation else 'climb.loose_line_recheck'
+    if db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action=%s AND details->>'unit'=%s
+            AND details->>'revision'=%s LIMIT 1''', (str(version['id']), action, str(feature['unit']), feature['revision'])).fetchone():
+        return False
+    lines = sorted({(f['feature_key'], f['kind'], f['label']) for d in linked_documents(db, version).values() for doc in d
+                    for f in doc.get('loose', []) if str(f['unit']) == str(feature['unit']) and f['revision'] == feature['revision']}
+                   | {(feature['feature_key'], feature['kind'], feature['label'])})
+    listed = '; '.join(f'{kind} labelled {label!r}' for _key, kind, label in lines[:40])
+    reason = (f"The source's own linked document has untied features on this page: {listed}. Tie each to the place or "
+              f"climb the source shows it belongs to (one is likely {identity.get('name') or identity.get('printedLabel')!r}), "
+              'or say it belongs to none; never tie one on its label alone.')
+    keys = [key for key, _kind, _label in lines]
+    request = stable_id('loose-line-recheck', str(feature['unit']), feature['revision'], 'escalated' if escalation else 'native')
+    asked = recheck(db, feature['unit'], ['feature:' + key for key in keys], reason, request, climb_id=str(climb),
+                    escalation=escalation)
+    audit(db, None, action, version['id'], {'unit': str(feature['unit']), 'revision': feature['revision'], 'features': keys,
+          'climbId': str(climb), 'requested': asked is not None, 'policy': POLICY})
+    return True
 
 
 def slice_documents(db, version, evidence, state):
@@ -364,11 +505,17 @@ def unread_documents(db, version, evidence):
 
 
 def unreadable_documents(db, version, element, evidence):
-    """The slice's own linked documents that can never be read as they are: an absence accepted
-    beside them says so, with which document and why."""
+    """The slice's own linked documents the website says are gone (HTTP 404/410): the only kind an
+    absence may be accepted beside, and it says so, with which document and why. A document WE could
+    not read holds the absence instead (absence_blockers)."""
     if element not in PICTURE_ELEMENTS:
         return []
-    return [{'url': d['url'], 'reason': d.get('reason') or 'unreadable'} for d in slice_documents(db, version, evidence, 'unreadable')]
+    noted = [{'url': d['url'], 'reason': d.get('reason') or 'gone'} for d in slice_documents(db, version, evidence, 'gone')]
+    for document in slice_documents(db, version, evidence, 'read'):
+        if document.get('loose'):
+            labels = ', '.join(sorted({f['label'] for f in document['loose']})[:12])
+            noted.append({'url': document['url'], 'reason': f'read; untied lines labelled {labels}'[:200]})
+    return noted
 
 
 def unreadable_note(unreadable):
@@ -378,7 +525,7 @@ def unreadable_note(unreadable):
         return ''
     listed = '; '.join(f"{d['url'][:200]} ({d['reason'][:80]})" for d in documents[:MOST_NOTED])
     more = f' and {len(documents) - MOST_NOTED} more' if len(documents) > MOST_NOTED else ''
-    return f"\nThe source's own linked document could not be read: {listed}{more}."
+    return f"\nThe source's own linked documents beside this absence: {listed}{more}."
 
 
 def remember_unreadable(db, version, climb, element, unreadable):
@@ -395,7 +542,7 @@ def remember_unreadable(db, version, climb, element, unreadable):
     return True
 
 
-def absence_blockers(db, version, element, evidence):
+def absence_blockers(db, version, element, evidence, identity=None, climb=None):
     """Why an absence of ``element`` cannot be accepted from this slice now; empty when nothing stands against it.
 
     - ``original_links_pending``: the original's links, or the maps they lead to, are not read yet.
@@ -404,12 +551,28 @@ def absence_blockers(db, version, element, evidence):
     - ``original_location_signal:N``: the slice's originals hold N position signals; the
       position must be recovered, never declared missing.
     - ``original_linked_document:N`` (photograph, line): the slice's pages link N documents of the
-      source itself (its topos) that the parent has not read yet. One that can never be read as it is
-      does not wait: the accepted absence names it (unreadable_documents).
+      source itself (its topos) that the parent has not read yet.
+    - ``original_linked_document_unreadable:<code>``: one we could not read (our side). Held and fetched
+      again with backoff; never an absence.
+    - ``original_linked_document_unbound:N``: read, but its verified reading left N untied lines labelled for
+      this climb; one native re-check is owed or under review.
+    - ``original_linked_document_unbound_parked:N``: re-checked and still untied. Never accepted as absent;
+      woken when the line's binding, the attachment or the routing changes. Only a document the website says is gone does not wait:
+      the accepted absence names it (unreadable_documents).
     """
     if element in PICTURE_ELEMENTS:
         unread = unread_documents(db, version, evidence)
-        return ['original_linked_document:%d' % len(unread)] if unread else []
+        # Our failure to read the source's own topo is never its absence: held, and fetched again.
+        ours = sorted({d.get('reason') or 'unreadable' for d in slice_documents(db, version, evidence, 'unreadable')})
+        # Read, but its reading left a line it did not tie, labelled like THIS climb: never an absence. One
+        # native re-check first (request_loose_recheck); still untied, it stays held, parked and visible.
+        # Untied lines labelled for no climb hold no one; an accepted absence lists them.
+        states = [loose_state(db, version, f, climb) for f in matched_loose(db, version, evidence, identity)] if climb is not None else []
+        owed, parked = sum(state != 'parked' for state in states), sum(state == 'parked' for state in states)
+        return ((['original_linked_document:%d' % len(unread)] if unread else []) +
+                ['original_linked_document_unreadable:' + code for code in ours] +
+                (['original_linked_document_unbound:%d' % owed] if owed else []) +
+                (['original_linked_document_unbound_parked:%d' % parked] if parked else []))
     if element not in LOCATION_ELEMENTS or not needs_links(db, version):
         return []
     found = index(db, version)

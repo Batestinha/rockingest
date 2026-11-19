@@ -1254,6 +1254,8 @@ accepted truth. Inspect the original evidence, retain every supported detail and
 resolve mistakes or omissions in this candidate. Disagreement between earlier agents
 alone is not source ambiguity. Preserve genuine uncertainty in the actual source.
 Context variant photographs are read-only: map features on the primary target only.'''
+    if kind in ('review_interpretation','repair_interpretation') and data.get('escalationTask')=='topo_escalation':
+        task='topo_escalation'
     try:
         response=retained_response(str(unit['id']),unit['attempt']) or invoke(
             task,POLICY+'\n'+spatial.RULES+'\n'+instruction+'\nINPUT:\n'+canonical(payload).decode(),schema,
@@ -1393,7 +1395,8 @@ def claim_identity_targets(graph, targets):
     return {'entity:'+ref for ref in closure}
 
 
-def request_claim_recheck(db, identifier, targets, reason, request_id, *, technical=False, identity=False, include_evidence=False, climb_id=None):
+def request_claim_recheck(db, identifier, targets, reason, request_id, *, technical=False, identity=False, include_evidence=False, climb_id=None,
+                          escalation=False):
     """Reopen disputed claims for native review without authoring replacements.
 
     This technical entry point has no human approval authority. Existing native
@@ -1474,6 +1477,9 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
         for key in ('instructions','reviewInstructions') if (text:=u['input'].get(key))))
     instructions='\n\n'.join([*retained_instructions,reason])
     if retained_instructions:context['reviewInstructions']='\n\n'.join(retained_instructions)
+    if escalation:
+        # Answered on the person's chosen escalation route (topo_cleanup_recovery.escalation_route), never the ordinary one.
+        context['escalationTask']='topo_escalation'
     work_id=work(db,row,'review_interpretation',packet,targets=required,findings=findings(db,identifier),
                  instructions=instructions,cycle=request_id,**context)
     for previous in pending:

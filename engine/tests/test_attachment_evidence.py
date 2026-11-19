@@ -107,6 +107,84 @@ class TheParentReadsItsAttachments(unittest.TestCase):
             after = db.execute('SELECT generation FROM climb_work WHERE version_id=%s', (version,)).fetchone()['generation']
             self.assertEqual(after, before + 1)
             self.assertEqual(signals.absence_blockers(db, dict(row), 'photograph', evidence), [])
+            # Read is not enough: a small own topo's PICTURES are shown to the photo and line questions,
+            # after their own pages, once each; text pages and other elements keep their evidence.
+            from rockingest_engine import climb_omission_evidence as original
+            own = db.execute('SELECT id,number,sha256,image_blob,text,title,url FROM pages WHERE id=%s', (own_page,)).fetchall()
+            self.assertEqual(original.attached_documents(db, dict(row), 'line', own), own, 'a text page is not a picture')
+            db.execute('UPDATE pages SET image_blob=%s WHERE id=%s', ('9' * 64, first_page))
+            shown = original.attached_documents(db, dict(row), 'line', own)
+            self.assertEqual([str(p['id']) for p in shown], [str(own_page), str(first_page)])
+            self.assertEqual(original.attached_documents(db, dict(row), 'location', own), own, 'location keeps its evidence')
+            self.assertEqual(original.attached_documents(db, dict(row), 'photograph', shown), shown, 'once each')
+            # A document too large to show whole is never cut short: nothing is shown, and its reading accounts for it.
+            with patch.object(signals, 'SHOWN_PICTURES', 0):
+                self.assertEqual(original.attached_documents(db, dict(row), 'line', own), own)
+            # A line its reading found but tied to nothing holds only the climb it could be (its printed label).
+            # One native re-check first; still untied, it stays held and parked: never an accepted absence.
+            from rockingest_engine.db import uid, add_unit
+            from psycopg.types.json import Jsonb
+            work = add_unit(db, version, 'understand', 'synthetic-' + str(first_page), {})
+            revision = uid()
+            db.execute('''INSERT INTO interpretation_revisions(id,interpretation_id,work_id,graph_blob,validation)
+                VALUES(%s,%s,%s,%s,'[]')''', (revision, units[1]['id'], work, 'a' * 64))
+            db.execute('UPDATE interpretation_units SET revision_id=%s WHERE id=%s', (revision, units[1]['id']))
+            db.execute('''INSERT INTO topo_features(id,interpretation_id,revision_id,feature_key,image_sha256,kind,label,geometry,relationships,citation)
+                VALUES(%s,%s,%s,'line-7',%s,'route_line','7',%s,%s,'{}')''', (uid(), units[1]['id'], revision, '9' * 64,
+                Jsonb({'type': 'LineString', 'coordinates': [[0.1, 0.2], [0.3, 0.4]]}), Jsonb({'featureKeys': [], 'subjectKeys': []})))
+            generation = lambda: db.execute('SELECT generation FROM climb_work WHERE version_id=%s', (version,)).fetchone()['generation']  # noqa: E731
+            before = generation()
+            for _ in range(2):
+                attachments.extend(db, db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone())
+            self.assertEqual(generation(), before + 1, 'a change in untied lines wakes the held climbs once')
+            seven, other = {'name': 'Big Line', 'printedLabel': '7'}, {'name': 'Small Line', 'printedLabel': '2'}
+            guard = lambda who, climb: signals.absence_blockers(  # noqa: E731
+                db, dict(db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone()), 'photograph', evidence,
+                identity=who, climb=climb)
+            self.assertEqual(guard(other, 'climb-2'), [], 'a line labelled for another climb never holds this one')
+            self.assertEqual(guard(seven, 'climb-7'), ['original_linked_document_unbound:1'])
+            fresh = dict(db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone())
+            (feature,) = signals.matched_loose(db, fresh, evidence, seven)
+            with patch('rockingest_engine.climb_recovery.recheck', return_value={'id': 'synthetic'}) as asked:
+                signals.request_loose_recheck(db, fresh, feature, 'climb-7', seven)
+            asked.assert_called_once()
+            self.assertEqual(guard(seven, 'climb-7'), ['original_linked_document_unbound:1'], 'held until the re-check is reviewed')
+            # Reviewed (a newer revision, complete) and still untied: parked, visible, never absent.
+            newer = uid()
+            db.execute('''INSERT INTO interpretation_revisions(id,interpretation_id,work_id,graph_blob,validation)
+                VALUES(%s,%s,%s,%s,'[]')''', (newer, units[1]['id'], add_unit(db, version, 'understand', 'synthetic-2', {}), 'b' * 64))
+            db.execute("UPDATE topo_features SET revision_id=%s WHERE revision_id=%s", (newer, revision))
+            db.execute("UPDATE interpretation_units SET revision_id=%s,state='complete' WHERE id=%s", (newer, units[1]['id']))
+            self.assertEqual(guard(seven, 'climb-7'), ['original_linked_document_unbound_parked:1'])
+            fresh = dict(db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone())
+            self.assertIn('untied lines labelled 7', signals.unreadable_note(signals.unreadable_documents(db, fresh, 'photograph', evidence)))
+            (feature,) = signals.matched_loose(db, fresh, evidence, seven)
+            # A re-check that could not be asked is parked the same way, never accepted.
+            with patch('rockingest_engine.climb_recovery.recheck', return_value=None):
+                self.assertTrue(signals.request_loose_recheck(db, fresh, feature, 'climb-8', {'printedLabel': '7'}))
+            self.assertEqual(guard({'printedLabel': '7'}, 'climb-8'), ['original_linked_document_unbound_parked:1'])
+            # With an escalation route configured, the next step is ONE escalated re-check of the page, not parking.
+            with patch('rockingest_engine.topo_cleanup_recovery.escalation_route', return_value=True):
+                self.assertEqual(guard(seven, 'climb-7'), ['original_linked_document_unbound:1'])
+                fresh = dict(db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone())
+                (feature,) = signals.matched_loose(db, fresh, evidence, seven)
+                self.assertEqual(signals.loose_state(db, fresh, feature), 'escalate')
+                with patch('rockingest_engine.climb_recovery.recheck', return_value={'id': 'synthetic'}) as escalated:
+                    self.assertTrue(signals.request_loose_recheck(db, fresh, feature, 'climb-7', seven, escalation=True))
+                    self.assertFalse(signals.request_loose_recheck(db, fresh, feature, 'climb-9', seven, escalation=True),
+                                     'one re-check per page and revision, whichever climb asks')
+                self.assertTrue(escalated.call_args.kwargs['escalation'])
+                self.assertEqual(signals.loose_state(db, fresh, feature), 'pending')
+            self.assertEqual(guard(seven, 'climb-7'), ['original_linked_document_unbound:1'], 'held while escalated')
+            # Once identity work ties the line, nothing holds the climb.
+            tied, subject = 'tied-' + str(uid()), uid()
+            db.execute('UPDATE topo_features SET relationships=%s WHERE revision_id=%s',
+                       (Jsonb({'featureKeys': [], 'subjectKeys': [tied]}), newer))
+            db.execute("""INSERT INTO entities(key,version_id,kind,name,source_label,identity_path,citation)
+                VALUES(%s,%s,'route','Big Line','7','[]','{}')""", (tied, version))
+            db.execute('INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)', (subject, parent))
+            db.execute('INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES(%s,%s)', (tied, subject))
+            self.assertEqual(guard(seven, 'climb-7'), [])
             # A new attachment version retires the old units' facts and is read afresh.
             second, _ = self.attachment_version(db, child, 2, 'Sector topo, second edition.')
             self.assertEqual(attachments.extend(db, row), 1)
@@ -138,32 +216,67 @@ class DocumentsThatCannotBeReadOrHoldNothing(TheParentReadsItsAttachments):
             WHERE v.source_id=%s AND u.kind='download'""", (child,)).fetchone()
         return parent, version, own_page, row, child, download
 
-    def test_a_document_that_can_never_be_read_counts_as_read_and_says_why(self):
+    def test_only_the_source_s_own_gap_is_an_absence_and_our_failures_hold(self):
+        """Split by WHO failed (review 2026-11-19): a document the website says is gone is the source's gap;
+        anything WE could not read is never its absence."""
         from rockingest_engine.db import connect
         from rockingest_engine import original_signals as signals
         with connect() as db, patch('rockingest_engine.intake.schedule_next'), patch('rockingest_engine.intake.enqueue'):
             parent, version, own_page, row, child, download = self.adopted(db)
             evidence = [{'id': own_page}]
             guard = lambda: signals.absence_blockers(db, dict(row), 'photograph', evidence)  # noqa: E731
-            unreadable = lambda: signals.unreadable_documents(db, dict(row), 'line', evidence)  # noqa: E731
+            gone = lambda: signals.unreadable_documents(db, dict(row), 'line', evidence)  # noqa: E731
             self.assertEqual(guard(), ['original_linked_document:1'], 'adopted, not yet captured')
-            # A capture that failed once for a passing reason still waits.
             db.execute("UPDATE units SET error_code='capture_response_deadline',attempt=1 WHERE id=%s", (download['id'],))
-            self.assertEqual(guard(), ['original_linked_document:1'])
-            # A refused or dead link, a bot challenge, or a fourth failure of any kind will not change by waiting.
-            for code, attempt in (('website_http_404', 1), ('website_bot_challenge', 1), ('capture_response_deadline', 4)):
-                db.execute('UPDATE units SET error_code=%s,attempt=%s WHERE id=%s', (code, attempt, download['id']))
+            self.assertEqual(guard(), ['original_linked_document:1'], 'a passing failure still waits')
+            # Gone from the website: the source's own gap. Accepted, and the absence names it.
+            for code in ('website_http_404', 'website_http_410'):
+                db.execute('UPDATE units SET error_code=%s,attempt=1 WHERE id=%s', (code, download['id']))
                 self.assertEqual(guard(), [], code)
-                self.assertEqual(unreadable(), [{'url': TOPOS, 'reason': code}])
-            # So does a download no reader opens, settled with its receipt.
+                self.assertEqual(gone(), [{'url': TOPOS, 'reason': code}])
+            self.assertIn('no longer available', signals.unreadable_note(gone()))
+            # Ours: a bot challenge, another website answer, a fourth failure of any kind. Held, never absent.
+            for code, attempt in (('website_bot_challenge', 1), ('website_http_403', 1), ('capture_response_deadline', 4)):
+                db.execute('UPDATE units SET error_code=%s,attempt=%s WHERE id=%s', (code, attempt, download['id']))
+                self.assertEqual(guard(), ['original_linked_document_unreadable:' + code], code)
+                self.assertEqual(gone(), [], code)
+            # A download no reader opens is ours too: held, and fetched again later (refetch_unreadable).
             db.execute("""UPDATE units SET error_code=NULL,attempt=0,completed_at=now(),
                 receipt='{"refused": {"code": "download_unsupported_type", "media": "image/avif"}}' WHERE id=%s""", (download['id'],))
-            self.assertEqual(guard(), [])
-            (document,) = unreadable()
-            self.assertEqual(document, {'url': TOPOS, 'reason': 'download_unsupported_type'})
-            self.assertIn(TOPOS, signals.unreadable_note([document]))
-            self.assertIn('download_unsupported_type', signals.unreadable_note([document]))
+            self.assertEqual(guard(), ['original_linked_document_unreadable:download_unsupported_type'])
+            self.assertEqual(gone(), [])
             self.assertEqual(signals.unreadable_documents(db, dict(row), 'location', evidence), [], 'only photographs and lines')
+            db.rollback()
+
+    def test_a_failed_adoption_is_ours_and_holds(self):
+        from rockingest_engine.db import connect
+        from rockingest_engine import original_signals as signals
+        with connect() as db, patch('rockingest_engine.intake.schedule_next'), patch('rockingest_engine.intake.enqueue'), \
+                patch('rockingest_engine.intake.choose_pdf', side_effect=RuntimeError('synthetic adoption failure')):
+            parent, version, own_page, own_unit = self.guide(db)
+            row = db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone()
+            self.assertEqual(attachments.adopt(db, version), 0)
+            self.assertEqual(signals.absence_blockers(db, dict(row), 'line', [{'id': own_page}]),
+                             ['original_linked_document_unreadable:adoption_failed'])
+            db.rollback()
+
+    def test_a_refused_download_is_fetched_again_with_backoff(self):
+        from rockingest_engine.db import connect
+        with connect() as db, patch('rockingest_engine.intake.schedule_next'), patch('rockingest_engine.intake.enqueue'), \
+                patch('rockingest_engine.db.schedule_next'):
+            parent, version, own_page, row, child, download = self.adopted(db)
+            db.execute("""UPDATE units SET completed_at=now(),
+                receipt='{"refused": {"code": "download_unsupported_type", "media": "image/avif"}}' WHERE id=%s""", (download['id'],))
+            versions = lambda: db.execute('SELECT count(*) n FROM versions WHERE source_id=%s', (child,)).fetchone()['n']  # noqa: E731
+            self.assertEqual(attachments.refetch_unreadable(db, version), 0, 'not before the first hour')
+            db.execute("UPDATE units SET completed_at=now()-interval '2 hours' WHERE id=%s", (download['id'],))
+            self.assertEqual(attachments.refetch_unreadable(db, version), 1)
+            self.assertEqual(versions(), 2)
+            current = db.execute('SELECT id FROM versions WHERE source_id=%s AND current', (child,)).fetchone()['id']
+            self.assertIsNotNone(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='download'", (current,)).fetchone())
+            # The new version is not refused (yet): nothing more is fetched until it answers and its own backoff passes.
+            self.assertEqual(attachments.refetch_unreadable(db, version), 0)
+            self.assertEqual(versions(), 2)
             db.rollback()
 
     def test_a_capture_that_will_keep_failing_wakes_the_parent_once(self):

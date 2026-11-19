@@ -16,6 +16,7 @@ climbs of its own; its evidence serves the parent's climbs. Parts of a guide ser
 Only documents count (a PDF, or a linked JPEG/PNG/WebP). Third-party documents, map services,
 embeds, trackers and video stay outside the source.
 """
+import json
 import re
 from urllib.parse import unquote, urlsplit
 
@@ -238,6 +239,41 @@ def retire_stale(db, parent_version_id, current):
     return len(stale)
 
 
+REFETCH_SECONDS = (3600, 6 * 3600, 24 * 3600, 7 * 86400)  # 1 h, 6 h, 24 h, then weekly.
+
+
+def refetch_unreadable(db, parent_version_id):
+    """An own document WE could not read (a download no reader opened) is fetched again with backoff.
+
+    Our failure is never the source's absence (review 2026-11-19), so the photo and line absences beside
+    it are held, and this is the automatic work that ends the hold: a new attachment version, made the
+    way a monitor re-capture makes one. A reader added for that type in the meantime reads it then."""
+    from .db import add_unit, schedule_next, stable_id
+    rows = db.execute('''SELECT s.id source_id,s.url,v.id version_id,u.receipt->'refused'->>'code' code,u.completed_at refused_at,
+            (SELECT count(*) FROM audit a WHERE a.resource_id=s.id AND a.action='source.attachment_refetched') refetches,
+            (SELECT max(a.created_at) FROM audit a WHERE a.resource_id=s.id AND a.action='source.attachment_refetched') last_refetch
+        FROM versions parent JOIN sources s ON s.parent_id=parent.source_id AND s.scope=%s AND s.retired_at IS NULL AND s.url IS NOT NULL
+        JOIN versions v ON v.source_id=s.id AND v.current
+        JOIN units u ON u.version_id=v.id AND u.kind='download' AND u.receipt ? 'refused'
+        WHERE parent.id=%s ORDER BY s.id''', (SCOPE, str(parent_version_id))).fetchall()
+    fetched = 0
+    for row in rows:
+        wait = REFETCH_SECONDS[min(row['refetches'], len(REFETCH_SECONDS) - 1)]
+        since = row['last_refetch'] or row['refused_at']
+        if not since or not db.execute('SELECT %s::timestamptz+make_interval(secs=>%s)<=now() due', (since, wait)).fetchone()['due']:
+            continue
+        number = db.execute('SELECT max(number)+1 n FROM versions WHERE source_id=%s', (row['source_id'],)).fetchone()['n']
+        version_id = stable_id(row['source_id'], 'version', number)
+        db.execute('UPDATE versions SET current=false WHERE source_id=%s AND current', (row['source_id'],))
+        db.execute('INSERT INTO versions(id,source_id,number) VALUES(%s,%s,%s)', (version_id, row['source_id'], number))
+        add_unit(db, version_id, 'download', row['url'], {'url': row['url']})
+        schedule_next(db, version_id)
+        audit(db, None, 'source.attachment_refetched', row['source_id'],
+              {'versionId': str(version_id), 'after': row['code'], 'attempt': row['refetches'] + 1, 'policy': POLICY})
+        fetched += 1
+    return fetched
+
+
 def extend(db, parent_version):
     """The parent's run also reads its settled attachments' pages: once per attachment version.
 
@@ -251,6 +287,7 @@ def extend(db, parent_version):
     parent = str(parent_version['id'])
     if not db.execute('SELECT 1 FROM interpretation_runs WHERE version_id=%s', (parent,)).fetchone():
         return 0  # The parent's own manifest comes first.
+    refetch_unreadable(db, parent)
     attachments = settled(db, parent)
     # Retired only once replaced: a current version that is briefly unsettled keeps what was read from it.
     retire_stale(db, parent, set(current_versions(db, parent)))
@@ -293,6 +330,7 @@ def extend(db, parent_version):
                    (parent,))
         db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (parent,))
     announce_read(db, parent, attachments)
+    announce_accounted(db, parent, attachments)
     return added
 
 
@@ -312,6 +350,31 @@ def announce_read(db, parent, attachments):
         links_read(db, parent)
         if read['n']:
             reopen_absences(db, parent, attachment['source_id'])
+
+
+def announce_accounted(db, parent, attachments):
+    """When a read attachment's untied lines change (tied by identity work, or re-checked and reviewed:
+    original_signals.loose_state), the climbs held as original_linked_document_unbound are judged again,
+    once per change."""
+    import hashlib
+    from .original_signals import loose_lines, links_read
+    loose = loose_lines(db, parent)
+    for attachment in attachments:
+        version = str(attachment['version_id'])
+        if not extended(db, parent, version):
+            continue
+        from .topo_cleanup_recovery import escalation_route
+        lines = sorted((f['feature_key'], f['revision'] or '', f['state']) for f in loose.get(version, []))
+        lines = lines and [*lines, ('escalation-route', str(escalation_route(db)), '')]
+        state = hashlib.sha256(json.dumps(lines).encode()).hexdigest()[:16] if lines else ''
+        last = db.execute('''SELECT details->>'state' state FROM audit WHERE resource_id=%s
+            AND action='interpretation.attachment_accounted' AND details->>'attachmentVersion'=%s
+            ORDER BY id DESC LIMIT 1''', (parent, version)).fetchone()
+        if (last['state'] if last else '') == state:
+            continue
+        audit(db, None, 'interpretation.attachment_accounted', parent,
+              {'attachmentVersion': version, 'loose': len(lines), 'state': state, 'policy': EXTENSION})
+        links_read(db, parent)
 
 
 def extended(db, parent, attachment_version):

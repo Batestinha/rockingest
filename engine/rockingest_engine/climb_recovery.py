@@ -5,11 +5,11 @@ from . import blobs,knowledge
 from .db import audit,stable_id
 
 
-def recheck(db,identifier,targets,reason,request_id,*,climb_id=None):
+def recheck(db,identifier,targets,reason,request_id,*,climb_id=None,escalation=False):
     from .interpretation import request_claim_recheck
     try:
         return request_claim_recheck(db,identifier,targets,reason,request_id,
-            technical=True,identity=True,include_evidence=True,climb_id=climb_id)
+            technical=True,identity=True,include_evidence=True,climb_id=climb_id,escalation=escalation)
     except ValueError as error:
         code=str(error)
         if code not in ('recheck_work_in_progress','recheck_requires_interpretation','recheck_requires_existing_claims'):
