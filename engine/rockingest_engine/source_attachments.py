@@ -241,4 +241,20 @@ def extend(db, parent_version):
         db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s AND state<>'active'",
                    (parent,))
         db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (parent,))
+    announce_read(db, parent, attachments)
     return added
+
+
+def announce_read(db, parent, attachments):
+    """Once the parent has read an attachment version, wake the climbs whose absences waited for it (once)."""
+    from .original_signals import links_read
+    for attachment in attachments:
+        version = str(attachment['version_id'])
+        read = db.execute('''SELECT count(*) n, count(*) FILTER (WHERE state IN ('complete','excluded')) done
+            FROM interpretation_units WHERE version_id=%s AND source_key LIKE %s''', (parent, unit_key(version, '%'))).fetchone()
+        if not read['n'] or read['done'] < read['n'] or db.execute('''SELECT 1 FROM audit WHERE resource_id=%s
+                AND action='interpretation.attachment_read' AND details->>'attachmentVersion'=%s LIMIT 1''',
+                (parent, version)).fetchone():
+            continue
+        audit(db, None, 'interpretation.attachment_read', parent, {'attachmentVersion': version, 'policy': EXTENSION})
+        links_read(db, parent)

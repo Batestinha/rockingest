@@ -35,6 +35,8 @@ POSITION_KINDS = frozenset(('pin', 'earth_view', 'view'))
 ACCESS_KINDS = frozenset(('directions', 'track_file'))
 # Elements an absence of which an original's map links can contradict.
 LOCATION_ELEMENTS = frozenset(('location',))
+# Elements an unread linked document of the source itself (an attachment's topo) can hold.
+PICTURE_ELEMENTS = frozenset(('photograph', 'line'))
 MOST_MARKERS, MOST_LINES = 200, 100
 CACHE_ENTRIES = 16
 _cache = OrderedDict()
@@ -248,6 +250,38 @@ def refused(element, evidence):
     return ['original_location_signal:%d' % len(signals)] if signals else []
 
 
+def unread_documents(db, version, evidence):
+    """Documents of the source itself that the slice's pages link and the parent has not yet read.
+
+    A third-party document is outside the source. An own one is unread until the parent's run holds
+    finished units for its attachment's current version (source_attachments.extend)."""
+    from . import source_attachments as attachments
+    pages = sorted({str(original['id']) for original in evidence})
+    if not pages:
+        return []
+    linked = db.execute('''SELECT DISTINCT d.id,d.url,coalesce(d.decision,'pending') decision,d.child_id
+        FROM pages p JOIN pdf_referrers r ON r.page_url=p.url JOIN discovered_pdfs d ON d.id=r.pdf_id
+        JOIN versions v ON v.id=p.version_id AND d.source_id=v.source_id
+        WHERE p.id=ANY(%s::uuid[])''', (pages,)).fetchall()
+    if not linked:
+        return []
+    source = db.execute('SELECT s.url FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=%s',
+                        (version['id'],)).fetchone()
+    known = attachments.accounts(db, version['id'], source['url'])
+    unread = []
+    for row in linked:
+        if row['decision'] == 'ignore' or not attachments.own(row['url'], source['url'], known):
+            continue
+        current = row['child_id'] and db.execute('''SELECT v.id FROM versions v WHERE v.source_id=%s AND v.current
+            AND v.complete_at IS NOT NULL''', (row['child_id'],)).fetchone()
+        read = current and db.execute('''SELECT count(*) n, count(*) FILTER (WHERE state IN ('complete','excluded')) done
+            FROM interpretation_units WHERE version_id=%s AND source_key LIKE %s''',
+            (version['id'], attachments.unit_key(current['id'], '%'))).fetchone()
+        if not read or not read['n'] or read['done'] < read['n']:
+            unread.append(row['url'])
+    return sorted(set(unread))
+
+
 def absence_blockers(db, version, element, evidence):
     """Why an absence of ``element`` cannot be accepted from this slice now; empty when nothing stands against it.
 
@@ -257,6 +291,9 @@ def absence_blockers(db, version, element, evidence):
     - ``original_location_signal:N``: the slice's originals hold N position signals; the
       position must be recovered, never declared missing.
     """
+    if element in PICTURE_ELEMENTS:
+        unread = unread_documents(db, version, evidence)
+        return ['original_linked_document:%d' % len(unread)] if unread else []
     if element not in LOCATION_ELEMENTS or not needs_links(db, version):
         return []
     found = index(db, version)

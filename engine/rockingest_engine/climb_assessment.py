@@ -258,6 +258,7 @@ def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True
     or a foreign citation re-asks the climb's own question (never ABSENT)."""
     from . import climb_omission_evidence as original
     from . import climb_requirements as requirements
+    from . import original_signals as signals
     shared = group['shared']
     climb = shared['climbId']
     own = set(group['own'])
@@ -297,6 +298,12 @@ def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True
                 requirement = requirements.require(db, version['id'], candidate['id'], 'omission:'+element, inputs,
                     work_ids=[unit_id, *([check['id']] if check else [])])
             state = slice_outcome(proposal, verdict, climb, element, own)
+            # Never an absence while the source's own linked document (its topo) is unread.
+            refused = signals.absence_blockers(db, version, element, evidence) if state == 'absent' else []
+            if refused:
+                state = 'refused'
+                if plan:
+                    candidate['errors'] = sorted({*candidate.get('errors', []), *refused})
             if state == 'absent':
                 entry = verdict[climb, element]
                 results[element].append({'verificationId': str(check['id']), 'reason': entry['reason'],
