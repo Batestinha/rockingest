@@ -69,6 +69,34 @@ class APictureDownloadsAsThatPicture(unittest.TestCase):
             served = self.fetch(OWN_MEDIA, media, body)
             self.assertIsNone(capture.downloaded_media(served), media)
 
+    def test_the_bytes_decide_and_the_label_only_when_they_say_nothing_known(self):
+        from rockingest_engine import capture
+        jpeg, png = b'\xff\xd8\xff\xe0\x00\x10JFIF\x00', b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'
+        webp = b'RIFF\x24\x00\x00\x00WEBPVP8 '
+        # A real JPEG is a JPEG, however it is labelled.
+        for media in ('application/octet-stream', 'image/jpg', 'image/pjpeg', 'image/png', 'text/plain'):
+            self.assertEqual(capture.downloaded_media(self.fetch(OWN_MEDIA, media, jpeg)), 'image/jpeg', media)
+        self.assertEqual(capture.downloaded_media(self.fetch(OWN_MEDIA, 'application/octet-stream', png)), 'image/png')
+        self.assertEqual(capture.downloaded_media(self.fetch(OWN_MEDIA, 'application/octet-stream', webp)), 'image/webp')
+        self.assertEqual(capture.downloaded_media(self.fetch(OWN_MEDIA, 'image/jpeg', b'%PDF-1.7 body')), 'application/pdf')
+        # Bytes that say nothing known: the label decides, and a type no reader opens is refused.
+        self.assertEqual(capture.downloaded_media(self.fetch(OWN_MEDIA, 'image/pjpeg', b'\x00\x01unknown')), 'image/jpeg')
+        avif = b'\x00\x00\x00\x1cftypavif\x00\x00\x00\x00'
+        for media, body in (('application/octet-stream', avif), ('image/avif', avif), ('image/jpeg; q=1', b''),
+                            ('image/svg+xml', b'<svg xmlns="http://www.w3.org/2000/svg"/>'), ('text/html', b'<!doctype html>')):
+            served = self.fetch(OWN_MEDIA, media, body)
+            self.assertEqual(capture.downloaded_media(served), 'image/jpeg' if media.startswith('image/jpeg') else None, media)
+
+    def test_a_stored_download_is_judged_by_its_stored_bytes(self):
+        import os
+        import tempfile
+        from rockingest_engine import blobs, capture
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {'ENGINE_EVIDENCE_DIR': root}):
+            jpeg = blobs.put(b'\xff\xd8\xff\xe0 a synthetic jpeg')
+            self.assertEqual(capture.downloaded_media({'blob': jpeg, 'media': 'application/octet-stream'}), 'image/jpeg')
+            unknown = blobs.put(b'\x00\x00\x00\x1cftypavif')
+            self.assertIsNone(capture.downloaded_media({'blob': unknown, 'media': 'image/avif'}))
+
 
 def child_attachment(db, url, climbs=True):
     """A guide with climb work, and one of its own linked documents adopted as an attachment."""
@@ -114,6 +142,25 @@ class ADownloadNoReaderOpensSettles(unittest.TestCase):
             audit = db.execute("SELECT details FROM audit WHERE action='source.download_refused' AND resource_id=%s", (child,)).fetchone()
             self.assertEqual((audit['details']['media'], audit['details']['code']), ('image/avif', capture.UNSUPPORTED_DOWNLOAD))
             self.assertEqual(db.execute('SELECT generation FROM climb_work WHERE id=%s', (work,)).fetchone()['generation'], before + 1)
+            db.rollback()
+
+    def test_a_real_picture_labelled_as_anything_becomes_the_original(self):
+        from rockingest_engine.db import connect
+        from rockingest_engine import blobs, workflows
+        with connect() as db, patch.object(workflows, 'schedule_next'):
+            _, _, child, child_version, unit_id = child_attachment(db, OWN_MEDIA, climbs=False)
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (unit_id,)).fetchone()
+            source = db.execute('SELECT * FROM sources WHERE id=%s', (child,)).fetchone()
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (child_version,)).fetchone()
+            for media in ('application/octet-stream', 'image/jpg', 'image/pjpeg'):
+                result = {'url': OWN_MEDIA, 'blob': blobs.put(b'\xff\xd8\xff\xe0 synthetic jpeg'), 'media': media, 'pdf_download': False}
+                with db.transaction(force_rollback=True):
+                    workflows.commit_result(db, unit, source, version, result)
+                    receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (unit_id,)).fetchone()['receipt']
+                    self.assertNotIn('refused', receipt, media)
+                    self.assertEqual(db.execute('SELECT media_type FROM versions WHERE id=%s', (child_version,)).fetchone()['media_type'],
+                                     'image/jpeg', media)
+                    self.assertIsNotNone(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='file'", (child_version,)).fetchone())
             db.rollback()
 
     def test_a_jpeg_original_reaches_its_pages_as_a_jpeg(self):
