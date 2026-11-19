@@ -23,11 +23,12 @@ from .fact_revisions import wire_digest
 MAX_PROOF_BYTES = 48 * 1024 * 1024
 # Parking estimates are unchanged by rules 5, so their retained receipts stay valid.
 PARKING_RECIPE = 'rocksuite-guide-trace-v1'
-# v3 (rockexplorer 2.3.0, user 2026-11-19 production fix): a guide stretch follows the paths Valhalla matched.
-TRACE_RECIPE = 'rocksuite-guide-trace-v3'
-# A chunk compared under an earlier recipe keeps the owner proof it retained: v3 re-reads that same evidence,
-# which the owner still holds in its ledger, instead of asking Valhalla again (no owner call, no routing wait).
-EARLIER_TRACE_RECIPES = ('rocksuite-guide-trace-v2',)
+# v4 (rockexplorer 2.4.1, user 2026-11-19: "entirely replaced by valhala's path"): a guide stretch is Valhalla's
+# path unless the discrepancy is massive. v3 (2.3.0) followed only the vertices Valhalla matched within 25 m.
+TRACE_RECIPE = 'rocksuite-guide-trace-v4'
+# A chunk compared under an earlier recipe keeps the owner proof it retained: the new recipe re-reads that same
+# evidence, which the owner still holds in its ledger, instead of asking Valhalla again (no owner call, no wait).
+EARLIER_TRACE_RECIPES = ('rocksuite-guide-trace-v3', 'rocksuite-guide-trace-v2')
 ROUTE_RECIPE = 'rocksuite-gap-route-v1'
 RECIPES = {'parking': PARKING_RECIPE, 'trace': TRACE_RECIPE, 'route': ROUTE_RECIPE}
 MAX_SECTIONS = 512  # The record model's bound on one segment's sections.
@@ -79,10 +80,14 @@ def _proof_unit(db, version, candidate, resource, operation, data):
     if operation == 'trace' and not db.execute('SELECT 1 FROM units WHERE id=%s',
                                                 (stable_id(version['id'], 'climb_approach_route', key),)).fetchone():
         for recipe in EARLIER_TRACE_RECIPES:
-            earlier = db.execute('''SELECT id,receipt->>'proofBlob' blob FROM units WHERE id=%s AND receipt ? 'proofBlob' ''',
+            earlier = db.execute('''SELECT id,receipt->>'proofBlob' blob,input->'retainedProof' retained FROM units
+                WHERE id=%s AND receipt ? 'proofBlob' ''',
                 (stable_id(version['id'], 'climb_approach_route', wire_digest([recipe, data])),)).fetchone()
             if earlier:
-                stored = {**data, 'retainedProof': {'unitId': str(earlier['id']), 'proofBlob': earlier['blob']}}
+                # A proof is bound to the request it was issued for. An earlier unit that itself re-read a retained
+                # proof names that original request; keep naming it, or the proof can never verify again.
+                kept = earlier['retained'] if earlier['retained'] and earlier['retained'].get('proofBlob') == earlier['blob'] else None
+                stored = {**data, 'retainedProof': kept or {'unitId': str(earlier['id']), 'proofBlob': earlier['blob']}}
                 break
     unit_id = add_unit(db, version['id'], 'climb_approach_route', key, stored)
     row = db.execute('SELECT receipt FROM units WHERE id=%s', (unit_id,)).fetchone()
