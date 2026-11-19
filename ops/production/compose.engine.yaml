@@ -195,6 +195,10 @@ services:
       # token shared with it and never sees contact details.
       ENGINE_NOTIFY_URL: http://platform-api:3200/internal/v1/notifications/provider-sign-in
       ENGINE_NOTIFY_TOKEN_FILE: /run/secrets/sign-in-notice-token
+      # As the inference workers: freed proofs and compiler buffers go back to the host
+      # (approach routing OOM-killed the engine at 2.5 GiB on 2026-11-19). See memory_trim.py.
+      MALLOC_MMAP_THRESHOLD_: "131072"
+      MALLOC_TRIM_THRESHOLD_: "131072"
     secrets:
       - source: engine_database_url
         target: engine-database-url

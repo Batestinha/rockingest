@@ -10,7 +10,6 @@ its written directions. Nothing here walks the network itself: the former FOLLOW
 never be reproduced by the owner and is retired.
 """
 import copy
-import json
 import os
 
 import httpx
@@ -269,6 +268,7 @@ def fetch_proof(source_id, request):
 
 def perform(unit):
     from .climb_assembly import compiler
+    from .memory_trim import trim
     data = unit['input']
     operation = data.get('operation')
     if operation not in RECIPES or operation == 'trace' and 'first' not in data:
@@ -276,25 +276,30 @@ def perform(unit):
         # requested by any assembly; it fails plainly instead of calling the owner.
         raise ValueError('approach_routing_recipe_retired')
     source = data['sourceId']
-    if operation == 'parking':
-        request = {'requestId': str(unit['id']), 'point': data['point']}
+    try:
+        if operation == 'parking':
+            request = {'requestId': str(unit['id']), 'point': data['point']}
+            value = {'sourceId': source, 'request': request, 'outline': data.get('outline')}
+            name = 'estimateParking'
+        elif operation == 'trace':
+            trace = data['section']['coordinates']
+            request = {'requestId': str(unit['id']), 'point': trace[-1], 'trace': trace}
+            value = {k: data[k] for k in ('sourceId', 'chunkId', 'section', 'first', 'last')} | {'request': request}
+            name = 'alignGuideSection'
+        else:
+            start, end = data['section']['coordinates']
+            request = {'requestId': str(unit['id']), 'point': start, 'route': {'from': start, 'to': end}}
+            value = {k: data[k] for k in ('sourceId', 'chunkId', 'section')} | {'request': request}
+            name = 'routeConnector'
         body = fetch_proof(source, request)
-        result = compiler('estimateParking', {'sourceId': source, 'request': request, 'proof': json.loads(body), 'outline': data.get('outline')})
-    elif operation == 'trace':
-        trace = data['section']['coordinates']
-        request = {'requestId': str(unit['id']), 'point': trace[-1], 'trace': trace}
-        body = fetch_proof(source, request)
-        result = compiler('alignGuideSection', {k: data[k] for k in ('sourceId', 'chunkId', 'section', 'first', 'last')} |
-                          {'request': request, 'proof': json.loads(body)})
-    else:
-        start, end = data['section']['coordinates']
-        request = {'requestId': str(unit['id']), 'point': start, 'route': {'from': start, 'to': end}}
-        body = fetch_proof(source, request)
-        result = compiler('routeConnector', {k: data[k] for k in ('sourceId', 'chunkId', 'section')} |
-                          {'request': request, 'proof': json.loads(body)})
-    # Proof expiry is checked now, before immutable retention. Replays reuse the committed calculation.
-    return {'recipe': RECIPES[operation], 'dependencySha256': unit['input_key'], 'proofBlob': blobs.put(body),
-            'resultSha256': wire_digest(result), 'result': result}
+        # The proof goes to the assembler as the bytes the owner sent; the engine never parses it.
+        result = compiler(name, value, raw={'proof': body})
+        # Proof expiry is checked now, before immutable retention. Replays reuse the committed calculation.
+        return {'recipe': RECIPES[operation], 'dependencySha256': unit['input_key'], 'proofBlob': blobs.put(body),
+                'resultSha256': wire_digest(result), 'result': result}
+    finally:
+        body = None
+        trim()
 
 
 def commit(db, unit, result):

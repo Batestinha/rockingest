@@ -77,8 +77,15 @@ def failure_detail(stderr, returncode):
     return text or ('exit %s' % returncode if returncode else 'assembler output exceeded its bound')
 
 
-def compiler(operation, value):
+def compiler(operation, value, raw=None):
+    """Run one assembler operation. `raw` maps input keys to values that are already JSON bytes (an owner
+    proof of up to 48 MB): spliced in unparsed, they never become Python objects in the resident engine,
+    where parsing them grew the process by hundreds of MiB per routing unit (OOM-killed 2026-11-19)."""
     encoded = json.dumps({'operation': operation, 'input': value}, default=str,ensure_ascii=False,separators=(',',':')).encode()
+    if raw:
+        head = encoded[:-2]  # without the closing braces of `input` and of the envelope
+        encoded = head + (b'' if head.endswith(b'{') else b',') + b','.join(
+            json.dumps(key).encode() + b':' + bytes(body) for key, body in raw.items()) + b'}}'
     if len(encoded) > 64 * 1024 * 1024:
         raise ValueError('climb_assembly_input_bound')
     result = subprocess.run(['node','--max-old-space-size=512',str(BUNDLE)], input=encoded, capture_output=True, timeout=90, check=False)

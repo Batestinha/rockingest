@@ -1,9 +1,10 @@
 #!/bin/sh
 # Started by topomare-rockingest-workers.timer. Installed as /opt/topomare/rockingest/workers-watchdog.sh.
 #
-# The inference workers run with `restart: "no"`: host policy lets only systemd start Rockingest, after the
-# storage guard, never Docker on its own. Without this watchdog an OOM-killed worker stayed down until someone
-# noticed (2026-11-18: both down from 17:48/18:43, no model call for three hours).
+# The resident engine and the inference workers run with `restart: "no"`: host policy lets only systemd start
+# Rockingest, after the storage guard, never Docker on its own. Without this watchdog an OOM-killed worker stayed
+# down until someone noticed (2026-11-18: both inference workers down from 17:48/18:43, no model call for three
+# hours; 2026-11-19: the engine OOM-killed at 00:29 and down for 75 minutes, nothing scheduled or delivered).
 #
 # It restarts a worker that crashed (OOM-killed, or a non-zero exit other than a stop signal) through the same
 # sanctioned `systemctl reload` the releases use. That starts only missing or stopped services; running ones keep
@@ -17,7 +18,7 @@ STATE=${WATCHDOG_STATE:-/var/lib/topomare/rockingest-workers}
 STATUS=${WATCHDOG_STATUS:-/run/topomare/workload-summary/rockingest-workers.json}
 PRESSURE=${WATCHDOG_PRESSURE:-/run/topomare/pressure-state.json}
 GUARD=${WATCHDOG_GUARD:-/usr/local/libexec/topomare-storage-guard}
-WORKERS="rockingest-inference-a-1 rockingest-inference-b-1"
+WORKERS="rockingest-engine-1 rockingest-inference-a-1 rockingest-inference-b-1"
 MAX_PER_HOUR=3
 SETTLE_SECONDS=60
 check=false; [ "${1:-}" = "--check" ] && check=true
@@ -56,7 +57,7 @@ calls() {
 }
 if [ -z "$crashed" ]; then
   # Log once when the workers come back, not on every healthy pass.
-  [ -e "$STATE/down" ] && ! $check && { rm -f "$STATE/down"; echo "inference workers running again"; }
+  [ -e "$STATE/down" ] && ! $check && { rm -f "$STATE/down"; echo "Rockingest workers running again"; }
   if [ -n "$stopped" ]; then report stopped "stopped on purpose:$stopped"; exit 0; fi
   flow=$(calls | tail -1)
   if [ "$flow" = stalled ]; then
@@ -68,7 +69,7 @@ if [ -z "$crashed" ]; then
     fi
   else
     [ -e "$STATE/stall-alerted" ] && ! $check && { rm -f "$STATE/stall-alerted"; echo "model calls flowing again"; }
-    report running "all inference workers running; calls $flow"
+    report running "engine and inference workers running; calls $flow"
   fi
   exit 0
 fi
@@ -78,7 +79,7 @@ if grep -q '"emergencyMode": *true' "$PRESSURE" 2>/dev/null; then report held "h
 # A release drains and restarts the workers itself.
 if ps -eo args= | grep -F 'ops/direct-release/deploy.py' | grep -v -F grep >/dev/null; then report held "a release is running"; exit 0; fi
 if ! "$GUARD" --profile /etc/topomare/host-profile.json >/dev/null 2>&1; then
-  report held "storage guard refused"; echo "inference workers crashed:$crashed; storage guard refused, not restarting"; exit 0
+  report held "storage guard refused"; echo "Rockingest workers crashed:$crashed; storage guard refused, not restarting"; exit 0
 fi
 $check || { mkdir -p "$STATE"; touch "$STATE/restarts" "$STATE/down"; }
 recent=$(awk -v t=$((now - 3600)) '$1 > t' "$STATE/restarts" 2>/dev/null | wc -l)
@@ -88,12 +89,12 @@ if [ "$recent" -ge "$MAX_PER_HOUR" ]; then
   last=$(stat -c %Y "$STATE/alerted" 2>/dev/null || echo 0)
   if [ $((now - last)) -ge 3600 ] && ! $check; then
     touch "$STATE/alerted"
-    echo "ALERT inference workers keep crashing:$crashed ($recent restarts in the last hour); not restarting again"
+    echo "ALERT Rockingest workers keep crashing:$crashed ($recent restarts in the last hour); not restarting again"
   fi
   exit 0
 fi
 if $check; then echo "check: would restart:$crashed ($recent restarts in the last hour)"; exit 0; fi
 echo "$now$crashed" >> "$STATE/restarts"
-echo "restarting crashed inference workers:$crashed"
+echo "restarting crashed Rockingest workers:$crashed"
 report restarting "worker crashed:$crashed"
 exec systemctl reload topomare-rockingest.service

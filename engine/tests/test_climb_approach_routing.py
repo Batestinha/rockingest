@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import subprocess
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -177,6 +178,29 @@ class ApproachEvidenceTransportTests(unittest.TestCase):
                         patch.object(routing, 'MAX_PROOF_BYTES', 100):
                     with self.assertRaises((RuntimeError, ValueError)):
                         routing.fetch_proof(str(uuid4()), {'requestId': str(uuid4()), 'point': [0, 0]})
+
+    def test_owner_proof_reaches_the_assembler_as_sent_and_each_unit_trims(self):
+        from rockingest_engine import climb_assembly
+        proof = json.dumps({'proofSha256': 'a'*64, 'network': None, 'coordinates': [[1.25, 2.5]]}).encode()
+        sent = {}
+        def run(args, input, **kwargs):
+            sent['input'] = input
+            return subprocess.CompletedProcess(args, 0, stdout=b'{"outcome":"NO_ROUTE"}', stderr=b'')
+        start, end = [-8.0, 40.0], [-8.0001, 40.0001]
+        unit = {'id': uuid4(), 'input_key': 'f'*64, 'input': {'operation': 'route', 'sourceId': str(uuid4()),
+                'chunkId': str(uuid4()), 'section': {'mode': 'FREE', 'coordinates': [start, end]}}}
+        with patch.object(climb_assembly.subprocess, 'run', side_effect=run), \
+                patch.object(routing, 'fetch_proof', return_value=proof), \
+                patch.object(routing.blobs, 'put', return_value='c'*64), \
+                patch('rockingest_engine.memory_trim.trim') as trim:
+            result = routing.perform(unit)
+        self.assertIn(b'"proof":' + proof + b'}}', sent['input'], 'spliced as the owner sent it')
+        decoded = json.loads(sent['input'])
+        self.assertEqual(decoded['operation'], 'routeConnector')
+        self.assertEqual(decoded['input']['proof'], json.loads(proof))
+        self.assertEqual(decoded['input']['request']['route'], {'from': start, 'to': end})
+        self.assertEqual(result['result'], {'outcome': 'NO_ROUTE'})
+        trim.assert_called_once_with()
 
     def test_geographic_continuation_does_not_invent_terrain_ratings(self):
         evidence = str(uuid4())
