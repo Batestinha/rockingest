@@ -932,7 +932,9 @@ def _complete(work_id, generation):
         phase('compile')
         db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version['id'],))
         phase('version_lock_wait')
-        fresh_rows=[*assembly.approved_rows(db,version['id'],subjects),
+        # Under the lock only the revision ids are compared: reading every payload here held
+        # Cabo's version lock 20-40 s for wide climbs (2026-11-19).
+        fresh_rows=[*assembly.approved_rows(db,version['id'],subjects,revision_ids=True),
                     *outline_evidence(db,version['id'],structure,subjects)[0]]
         fresh_settled=sorted(settled_subjects(db,version['id'],subjects))
         fresh_media,fresh_pending=media(db,version,media_subjects,structure,evidence=evidence)
