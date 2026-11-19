@@ -633,6 +633,12 @@ def adopt(db, version, read_unit_id, verify_unit_id, proposal, input_sha, review
                                                                 'verificationId': str(verify_unit_id)})
     audit(db, None, 'guide_outline.adopted', version['id'], {'nodes': len(proposal['nodes']), 'facts': len(created),
                                                              'outlineSha256': outline_sha})
+    # The climb-requirements workflow is the only one, so an adopted outline goes on to list each
+    # sector's climbs without a separate operator step (user, 2026-11-19: "retire the old pipeline").
+    source = db.execute('SELECT climb_workflow,climb_inventory_policy FROM sources WHERE id=%s', (version['source_id'],)).fetchone()
+    if source['climb_workflow'] == 'requirements-v1' and source['climb_inventory_policy'] is None and adopted(db, version['id']):
+        from . import climb_inventory
+        climb_inventory.change(db, version['source_id'], 'guide-outline-adopted:' + str(version['id']), apply=True)
 
 
 def parent_overrides(structure, chain_parents):

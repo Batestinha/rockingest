@@ -26,9 +26,16 @@ def accept(db, actor, identity, kind, name, *, url=None, scope='page', monitorin
     if prior:
         return prior
     source_id, version_id = uid(), uid()
-    source = db.execute('''INSERT INTO sources(id,identity,kind,display_name,url,scope,monitor_minutes,actor_id,parent_id,origin_url)
-        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *''',
-        (source_id, identity, kind, name, url, scope, monitoring, actor, parent, origin)).fetchone()
+    # Only the climb-requirements workflow exists (user, 2026-11-19: "retire the old pipeline"). A guidebook
+    # file also reads its verified outline; adopting that outline turns on its sector inventories. An
+    # attachment (a document its parent source links from its own host) has no structure of its own.
+    # guide_outline.POLICY, spelled out: intake also runs where the outline reader's imaging stack is not loaded.
+    OUTLINE = 'guide-outline-v1'
+    source = db.execute('''INSERT INTO sources(id,identity,kind,display_name,url,scope,monitor_minutes,actor_id,parent_id,origin_url,
+            climb_workflow,structure_policy)
+        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'requirements-v1',%s) RETURNING *''',
+        (source_id, identity, kind, name, url, scope, monitoring, actor, parent, origin,
+         OUTLINE if kind == 'file' and scope != 'attachment' else None)).fetchone()
     db.execute('''INSERT INTO versions(id,source_id,number,sha256,original_blob,media_type)
         VALUES(%s,%s,1,%s,%s,%s)''', (version_id, source_id, original, original, media))
     if web_recipe:
