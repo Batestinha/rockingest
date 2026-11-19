@@ -18,8 +18,14 @@ def blocked(db, unit):
         AND (state='running' OR state='succeeded' AND output_blob IS NOT NULL) LIMIT 1""",(unit['id'],)).fetchone():
         return False
     # An already running unit, a future retry or an obsolete source cannot hold
-    # an idle slot. Queued work still waiting to start is eligible. No row locks
-    # are acquired across sources, and no interpretation inputs are rewritten.
+    # an idle slot. No row locks are acquired across sources, and no
+    # interpretation inputs are rewritten.
+    # An older source that already has a call queued or running has its turn; it
+    # does not also hold every newer source's slot. Cabo da Roca, the oldest
+    # source, always has thousands of unfinished units, most never admissible, so
+    # strict order froze every other guide's photo, map and omission work from
+    # 2026-11-17 until 11-19 (map placements stuck at inference_source_order).
+    kinds=[k for k in AI_KINDS if k not in PARSER_KINDS]
     return db.execute("""SELECT EXISTS(
         SELECT 1 FROM units u JOIN versions v ON v.id=u.version_id
         JOIN sources s ON s.id=v.source_id LEFT JOIN sources parent ON parent.id=s.parent_id
@@ -35,4 +41,6 @@ def blocked(db, unit):
             AND r.input->>'rootId'=u.input->>'rootId')
         AND (coalesce(parent.created_at,s.created_at),s.created_at,v.id)
           < (coalesce(family.created_at,own.created_at),own.created_at,own_version.id)
-        ) AS blocked""",(unit['version_id'],[k for k in AI_KINDS if k not in PARSER_KINDS])).fetchone()['blocked']
+        AND NOT EXISTS(SELECT 1 FROM units f JOIN dbos.workflow_status fw ON fw.workflow_uuid=f.workflow_id
+            WHERE f.version_id=v.id AND f.receipt IS NULL AND f.kind=ANY(%s) AND fw.status IN ('ENQUEUED','PENDING'))
+        ) AS blocked""",(unit['version_id'],kinds,kinds)).fetchone()['blocked']
