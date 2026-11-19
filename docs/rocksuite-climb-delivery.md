@@ -309,12 +309,16 @@ Fact review: they carry no approvals and never deliver Raw Facts.
   establishing both status and admission. References are every page used, with its capture time.
   A venue attaches to an owner venue, the reviewed seed included, through the aliases of the
   owner's facility snapshot; otherwise it is created under a facility id minted from its
-  establishing alias.
+  establishing alias. A gym people created in Rockdev stays theirs: it is held (`facility_person_owned`) and
+  never updated.
 - **Delivery.** One contribution per venue (`rocksuite-facility:<facilityId>`) goes through the
   RockDB relay (`/v1/climbing/facility-deliveries`, its receipt route and `/facility-snapshot`).
   Lineage comes from the owner's heads; payloads are idempotent; source copies are uploaded first.
   The owner asks the same producer seal route as climbs with
-  `rocksuite.facility-seal.request.v1`. A venue is re-delivered only when its content changes.
+  `rocksuite.facility-seal.request.v1`. Before an envelope is queued and again before it is sent, it is checked
+  against the vendored 2.2.0 JSON schemas and the owner's own `validateFacilityContribution`. The assembler
+  bundle pins package 2.2.0 and runs that check as `validateFacility`. A venue is re-delivered only when its
+  content changes.
   Identical weekly captures keep the delivered basis until it is 30 days old. WITHDRAW
   (SOURCE_RETIRED) happens only when every source of a delivered venue is retired. A closure is
   status CLOSED.

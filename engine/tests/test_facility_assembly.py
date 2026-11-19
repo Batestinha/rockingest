@@ -109,6 +109,14 @@ class IdentityTests(unittest.TestCase):
         owner = self.owner({'seed-venue': [assembly.alias(*HOST)], 'other-venue': [assembly.alias(*RCP)]})
         self.assertEqual(assembly.identify(both, set(), owner, {}, set())[2]['code'], 'facility_identity_conflict')
 
+    def test_a_gym_people_created_in_rockdev_is_never_updated(self):
+        listed = [statement('directory', ids=[RCP])]
+        index = assembly.owner_index({'facilities': [{'id': 'person-gym', 'aliases': [assembly.alias(*RCP)], 'createdByHuman': True}],
+                                      'heads': []})
+        facility_id, record_id, blocker = assembly.identify(listed, set(), index, {}, set())
+        self.assertEqual((record_id, blocker['code']), ('person-gym', 'facility_person_owned'))
+        self.assertIsNotNone(facility_id)
+
     def test_a_venue_keeps_the_facility_id_of_its_head(self):
         listed = [statement('directory', ids=[RCP])]
         head = {'facilityId': 'f-1', 'recordId': 'seed-venue', 'revision': 2, 'revisionId': 'r-2', 'operation': 'UPSERT'}

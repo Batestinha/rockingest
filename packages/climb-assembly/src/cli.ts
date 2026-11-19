@@ -2,6 +2,7 @@ import {readFileSync} from 'node:fs';
 import {assemble,assembleClimb,finishGuideAccess,recomputeAccess,validate,validateReceipt,withdrawalBase,validateGraph,type AssemblyInput} from './assemble.js';
 import {alignGuideSection,estimateParking,routeConnector} from './approach-routing.js';
 import {visualInventory} from './visual-inventory.js';
+import {validateFacility} from './facility.js';
 const input=JSON.parse(readFileSync(0,'utf8')) as {operation:string;input:unknown};
 if(input.operation==='assemble')process.stdout.write(JSON.stringify(assemble(input.input as AssemblyInput)));
 else if(input.operation==='assembleClimb')process.stdout.write(JSON.stringify(assembleClimb(input.input as AssemblyInput&{climbSubjectId:string})));
@@ -15,4 +16,5 @@ else if(input.operation==='visualInventory')process.stdout.write(JSON.stringify(
 else if(input.operation==='validateGraph')process.stdout.write(JSON.stringify(validateGraph(input.input as Parameters<typeof validateGraph>[0])));
 else if(input.operation==='validate')process.stdout.write(JSON.stringify(validate(input.input)));
 else if(input.operation==='receipt')process.stdout.write(JSON.stringify(validateReceipt(input.input)));
+else if(input.operation==='validateFacility')process.stdout.write(JSON.stringify(validateFacility(input.input)));
 else throw Error('Unsupported RockSuite assembly operation');

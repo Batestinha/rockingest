@@ -87,6 +87,10 @@ NEXT_STEP = {
     'facility_payload_not_normalized': 'The owner refused the envelope form; assembled again when its readings change.',
     'facility_parent_unavailable': 'The owner refused its parent; assembled again when its readings change.',
     'facility_payload_invalid': 'The producer rules refused the envelope; assembled again when its readings change.',
+    'facility_person_owned': 'People created this venue in Rockdev and it stays theirs; Rockingest does not update it. '
+                             'Checked against the owner snapshot every hour.',
+    'facility_merge_withdrawal_pending': 'People merged this venue with another that a facility of ours holds; that '
+                                         'facility is withdrawn first, then this one is delivered.',
     'facility_owner_conflict_repeated': 'The owner refused this content several times; checked against the owner snapshot '
                                         'every hour.',
     'facility_evidence_missing': 'No current reading states this delivered venue; its last revision stays. Assembled again '
@@ -294,7 +298,9 @@ def owner_index(owner):
     shared = {record: sorted(h['facilityId'] for h in heads_ if h['facilityId'] != by_record[record]['facilityId'])
               for record, heads_ in live.items() if len(heads_) > 1}
     records = {f['id']: f for f in owner.get('facilities', [])}
-    return {'aliases': by_alias, 'heads': heads, 'byRecord': by_record, 'records': records, 'shared': shared}
+    # Gyms people created in Rockdev stay theirs (user, 2026-11-19): Rockingest never updates them.
+    human = {f['id'] for f in owner.get('facilities', []) if f.get('createdByHuman')}
+    return {'aliases': by_alias, 'heads': heads, 'byRecord': by_record, 'records': records, 'shared': shared, 'human': human}
 
 
 def establishing(aliases):
@@ -332,6 +338,8 @@ def identify(component, banned, index, identities, taken, records=frozenset()):
         return None, None, {'code': 'facility_identity_weak', 'detail': {'aliases': names}}
     if facility_id in taken or record_id in records:
         return None, None, {'code': 'facility_identity_split', 'detail': {'facilityId': facility_id, 'recordId': record_id}}
+    if record_id in index.get('human', ()):
+        return facility_id, record_id, {'code': 'facility_person_owned', 'detail': {'recordId': record_id}}
     return facility_id, record_id, None
 
 
@@ -474,6 +482,18 @@ def rules_errors(payload):
     return errors + facility_errors(record, assembly['completedAt'])
 
 
+def bundle_errors(payload):
+    """The owner's own facility rules v1: validateFacilityContribution of the pinned shared package 2.2.0, run through the
+    assembler bundle. [] when they accept the envelope, else its named refusal."""
+    from .climb_assembly import CompilerFailure, compiler
+    try:
+        compiler('validateFacility', payload)
+    except CompilerFailure as error:
+        found = re.search(r'facility_rules_refused:([a-z_]+)', error.detail or '')
+        return ['facility_rules_refused:' + found[1] if found else 'facility_contract_invalid']
+    return []
+
+
 def facility_errors(record, completed_at):
     fields, errors = record['fields'], []
     completed = _datetime(completed_at)
@@ -607,6 +627,13 @@ def assemble(db, owner, at=None):
     taken, records, results, unidentified = set(), set(), {}, {}
     for component in sorted(components, key=lambda c: min(order(s) for s in c)):
         facility_id, record_id, blocker = identify(component, banned, index, identities, taken, records)
+        if blocker and facility_id:
+            taken.add(facility_id)
+            records.add(record_id)
+            results[facility_id] = {'recordId': record_id, 'built': None, 'blocker': blocker, 'head': None, 'shared': [],
+                                    'names': [s['name'] for s in component],
+                                    'aliases': sorted({n for s in component for n in strong(s, banned) + weak(s, banned)})}
+            continue
         if blocker:
             key = 'unidentified:' + wire_digest(sorted([s['sourceId'], s['key'], s['name']] for s in component))[:32]
             unidentified[key] = {'blocker': blocker, 'statements': [{'sourceId': s['sourceId'], 'readingId': s['readingId'],
@@ -677,7 +704,8 @@ def place(db, facility_id, result, delivered, completed):
     """Record the venue's assembly; queue a delivery when its content changed and nothing holds it."""
     if result['blocker']:
         candidate = {'names': result['names'], 'aliases': result['aliases']}
-        _work(db, facility_id, facility_id, result['recordId'], 'waiting', result['blocker'], candidate, wire_digest(candidate))
+        state = 'held' if result['blocker']['code'] == 'facility_person_owned' else 'waiting'
+        _work(db, facility_id, facility_id, result['recordId'], state, result['blocker'], candidate, wire_digest(candidate))
         return
     built = result['built']
     content_sha = wire_digest(built['content'])
@@ -739,7 +767,7 @@ def queue(db, facility_id, record_id, built, content_sha, dependency, head, comp
                'record': {'id': record_id, 'revision': revision, 'fields': content['fields'], 'aliases': content['aliases'],
                           'evidenceIds': content['evidenceIds'], 'factEvidence': content['factEvidence']},
                'sources': content['sources'], 'approvals': []}
-    errors = rules_errors(payload)
+    errors = rules_errors(payload) or bundle_errors(payload)
     if errors:
         _work(db, facility_id, facility_id, record_id, 'held', {'code': 'facility_payload_invalid', 'detail': {'errors': errors}},
               {**built, 'contentSha256': content_sha}, dependency)
@@ -982,8 +1010,9 @@ def deliver_once(delivery_id, attempt):
             return
         if response.status_code != 404:
             raise RuntimeError('facility_receipt_lookup_pending')
-        if rules_errors(row['payload']):
-            supersede(row, 'facility_payload_invalid', {'errors': rules_errors(row['payload'])})
+        errors = rules_errors(row['payload']) or bundle_errors(row['payload'])
+        if errors:
+            supersede(row, 'facility_payload_invalid', {'errors': errors})
             return
         with connect() as db:
             proof(db, {'schemaVersion': 1, 'contract': SEAL_REQUEST, 'idempotencyKey': delivery_id,

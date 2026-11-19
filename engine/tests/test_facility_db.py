@@ -92,6 +92,11 @@ class FacilityFeedTests(unittest.TestCase):
     def setUpClass(cls):
         if os.environ.get('ENGINE_DATABASE_URL', '') != 'postgres://postgres@127.0.0.1/rockingest_test':
             raise unittest.SkipTest('Requires the isolated producer database')
+        # The owner's own rules run through the assembler bundle, as in the climb delivery tests.
+        bundle = os.environ.get('ROCKINGEST_ASSEMBLY_TEST_BUNDLE')
+        cls.bundle = patch.object(climb_assembly, 'BUNDLE', Path(bundle) if bundle else
+                                  Path(__file__).parents[2] / 'packages/climb-assembly/dist/assembler.mjs')
+        cls.bundle.start()
         fixtures.PersistenceTests.setUpClass.__func__(cls)
         cls.secret = tempfile.NamedTemporaryFile('w', delete=False)
         cls.secret.write('synthetic-token')
@@ -101,6 +106,7 @@ class FacilityFeedTests(unittest.TestCase):
     def tearDownClass(cls):
         Path(cls.secret.name).unlink(missing_ok=True)
         fixtures.PersistenceTests.tearDownClass.__func__(cls)
+        cls.bundle.stop()
 
     def setUp(self):
         self.run = uid()[:8]
@@ -259,6 +265,10 @@ class FacilityFeedTests(unittest.TestCase):
                              assembly.alias('ROCK_CLIMBING_PORTUGAL', self.slug('first-wall'))),)).fetchone()
         payload = row['payload']
         self.assertEqual(assembly.rules_errors(payload), [])
+        self.assertEqual(assembly.bundle_errors(payload), [])
+        broken = json.loads(json.dumps(payload))
+        broken['record']['factEvidence']['status'] = [stable_id('not-a-reading')]
+        self.assertEqual(assembly.bundle_errors(broken), ['facility_rules_refused:facility_evidence_unbound'])
         facility = payload['record']['fields']['facility']
         self.assertEqual((facility['status'], facility['access'], facility['bouldering']), ('OPEN', 'PUBLIC', True))
         self.assertEqual(facility['verifiedAt'], facility['references'][0]['checkedAt'])
@@ -376,6 +386,16 @@ class FacilityFeedTests(unittest.TestCase):
         self.assertEqual((upsert['facilityId'], upsert['revision']), (keeper, 2))
         self.assertTrue({assembly.alias('ROCK_CLIMBING_PORTUGAL', slug) for slug in slugs} <= set(upsert['record']['aliases']))
         self.assertEqual(assembly.rules_errors(upsert), [])
+
+    def test_a_gym_people_created_is_held_and_never_sent(self):
+        slug = self.slug('person-wall')
+        self.read(self.capture(self.source(slug), slug, 'Person Wall'), 'Person Wall')
+        person = {'id': 'person-' + self.run, 'aliases': [assembly.alias('ROCK_CLIMBING_PORTUGAL', slug)], 'createdByHuman': True}
+        with connect() as db:
+            assembly.assemble(db, Owner().snapshot([person]))
+            work = db.execute('SELECT state,blocker,record_id FROM facility_work WHERE record_id=%s', (person['id'],)).fetchone()
+            self.assertFalse(db.execute('SELECT 1 FROM facility_outbox WHERE record_id=%s', (person['id'],)).fetchone())
+        self.assertEqual((work['state'], work['blocker'][0]['code']), ('held', 'facility_person_owned'))
 
     def test_a_venue_without_a_position_or_strong_identity_waits_with_its_next_step(self):
         source = self.source(self.slug('lost-wall'))
