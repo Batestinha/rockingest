@@ -70,7 +70,7 @@ def questions(db, version, candidate):
         if not ids or any(p not in pages for p in ids):return []
         originals=sorted((pages[p] for p in ids),key=lambda p:(p['number'],str(p['id'])))
         for element in elements:
-            shown=original_links(db,version,element,originals)
+            shown=attached_documents(db,version,element,original_links(db,version,element,originals))
             result.append({'elements':[element],'subjectIds':list(related),'pages':shown})
     return result
 
@@ -154,6 +154,19 @@ def original_links(db, version, element, pages):
     if element not in original_signals.LOCATION_ELEMENTS:
         return pages
     return original_signals.annotate(db, version, pages)
+
+
+def attached_documents(db, version, element, pages, *, linked_from=None):
+    """A photograph or line question also shows the pages of the source's own documents its pages link
+    (an attachment's topo), after its own pages, once each. Other elements keep their evidence."""
+    from . import original_signals
+    if element not in original_signals.PICTURE_ELEMENTS:
+        return pages
+    have = {str(p['id']) for p in pages}
+    added = [p for p in original_signals.attachment_pages(
+        db, version, linked_from if linked_from is not None else sorted(have),
+        images_only=linked_from is not None) if str(p['id']) not in have]
+    return [*pages, *added] if added else pages
 
 
 def batches(pages):
@@ -276,8 +289,10 @@ def photo_scope(db, version, structure, node):
         pages.add(str(extra['page_id']))
     if len(pages) > 2048:
         raise ValueError('climb_shared_photo_bound')
-    return [p for p in db.execute('''SELECT id,number,sha256,image_blob,text,title,url FROM pages
+    pictures = [p for p in db.execute('''SELECT id,number,sha256,image_blob,text,title,url FROM pages
         WHERE id=ANY(%s::uuid[]) AND image_blob IS NOT NULL ORDER BY number,id''', (sorted(pages),)).fetchall()]
+    # The sector's text pages link its own topos (attachments): their pictures are this scope's too.
+    return attached_documents(db, version, 'photograph', pictures, linked_from=sorted(pages))
 
 
 def shared_photo(db, version, structure, candidate, own_pages):

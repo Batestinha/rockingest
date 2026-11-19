@@ -262,24 +262,34 @@ def refused(element, evidence):
 
 DOCUMENT_STATE_SECONDS = 60  # The longest a version row may carry its documents' states.
 DOCUMENTS = '_ownLinkedDocuments'  # Where a completion's version row carries them.
-UNREADABLE_ATTEMPTS = 4  # A capture that fails this often is settled as unreadable, whatever its code.
+UNREADABLE_ATTEMPTS = 4  # A capture that fails this often is held as unreadable on our side, whatever its code.
+# The website itself says the document is no longer there: the only failure that is the source's gap, not ours.
+GONE = frozenset(('website_http_404', 'website_http_410'))
 MOST_NOTED = 3
 
 
 def _document_state(row):
-    """(state, reason) of one own linked document: read, unreadable (why), or unread."""
-    from .capture import website_answer
+    """(state, reason) of one own linked document, split by WHO failed (review 2026-11-19):
+
+    - read: the parent has read its current version;
+    - gone: the website says it is no longer there (HTTP 404/410). That is the source's gap: an absence
+      beside it is accepted and names it;
+    - unreadable: WE could not read it (our adoption failed, a bot challenge, a type no reader opens, a
+      capture failing again and again). That is never evidence the source lacks it: the absence is held,
+      and the document is fetched again with backoff (source_attachments.refetch_unreadable);
+    - unread: not read yet."""
     from .recovery import execution_wait
     if not row['child_id']:
-        # Never adopted: an adoption that failed is as settled as a capture that did.
-        return ('unreadable', row['adoption_failed'][:200]) if row['adoption_failed'] else ('unread', None)
+        return ('unreadable', 'adoption_failed') if row['adoption_failed'] else ('unread', None)
+    if row['complete'] and row['extended'] and row['done'] >= row['units'] and not row['refused']:
+        return 'read', None
+    failing = row['failing']
+    if failing in GONE:
+        return 'gone', failing
     if row['refused']:
         return 'unreadable', row['refused']
-    failing = row['failing']
-    if failing and not execution_wait(failing) and (website_answer(failing) or (row['attempts'] or 0) >= UNREADABLE_ATTEMPTS):
+    if failing and not execution_wait(failing) and (failing.startswith('website_') or (row['attempts'] or 0) >= UNREADABLE_ATTEMPTS):
         return 'unreadable', failing
-    if row['complete'] and row['extended'] and row['done'] >= row['units']:
-        return 'read', None
     return 'unread', None
 
 
@@ -300,7 +310,7 @@ DOCUMENTS_SQL = '''WITH linked AS (
     read AS (
         SELECT split_part(source_key,':',2) current,count(*) units,count(*) FILTER(WHERE state IN ('complete','excluded')) done
         FROM interpretation_units WHERE version_id=%(version)s AND source_key LIKE %(prefix)s GROUP BY 1)
-    SELECT l.page_id,l.url,l.child_id,c.scope,coalesce(c.retired,false) retired,coalesce(c.complete,false) complete,
+    SELECT l.page_id,l.url,l.child_id,c.current current_version,c.scope,coalesce(c.retired,false) retired,coalesce(c.complete,false) complete,
         c.refused,c.failing,c.attempts,coalesce(c.extended,false) extended,coalesce(r.units,0) units,coalesce(r.done,0) done,
         CASE WHEN l.child_id IS NULL THEN (SELECT a.details->>'error' FROM audit a WHERE a.resource_id=l.pdf_id
             AND a.action='source.attachment_failed' ORDER BY a.created_at DESC LIMIT 1) END adoption_failed
@@ -341,10 +351,33 @@ def linked_documents(db, version):
                 continue
             seen.add(document)
             state, reason = _document_state(row)
-            found.setdefault(str(row['page_id']), []).append({'url': row['url'], 'state': state, **({'reason': reason} if reason else {})})
+            found.setdefault(str(row['page_id']), []).append({'url': row['url'], 'state': state,
+                **({'reason': reason} if reason else {}), **({'version': row['current_version']} if state == 'read' else {})})
     if isinstance(version, dict):
         version[DOCUMENTS] = (now + DOCUMENT_STATE_SECONDS, found)
     return found
+
+
+MOST_ATTACHED_PAGES = 64
+
+
+def attachment_pages(db, version, page_ids, *, images_only=False):
+    """Pages of the source's own READ documents that these pages link, once each, in link order.
+
+    Reading a linked topo is not enough: the photo and line questions must SEE it, or the assessor and its
+    verifier judge an absence without it (review 2026-11-19). Bounded; deterministic for one state."""
+    documents = linked_documents(db, version)
+    versions = []
+    for page in page_ids:
+        for document in documents.get(str(page), []):
+            if document['state'] == 'read' and document.get('version') and document['version'] not in versions:
+                versions.append(document['version'])
+    if not versions:
+        return []
+    return db.execute('''SELECT id,number,sha256,image_blob,text,title,url FROM pages
+        WHERE version_id=ANY(%s::uuid[])''' + (' AND image_blob IS NOT NULL' if images_only else '') + '''
+        ORDER BY array_position(%s::uuid[],version_id),number,id LIMIT %s''',
+        (versions, versions, MOST_ATTACHED_PAGES)).fetchall()
 
 
 def slice_documents(db, version, evidence, state):
@@ -364,11 +397,12 @@ def unread_documents(db, version, evidence):
 
 
 def unreadable_documents(db, version, element, evidence):
-    """The slice's own linked documents that can never be read as they are: an absence accepted
-    beside them says so, with which document and why."""
+    """The slice's own linked documents the website says are gone (HTTP 404/410): the only kind an
+    absence may be accepted beside, and it says so, with which document and why. A document WE could
+    not read holds the absence instead (absence_blockers)."""
     if element not in PICTURE_ELEMENTS:
         return []
-    return [{'url': d['url'], 'reason': d.get('reason') or 'unreadable'} for d in slice_documents(db, version, evidence, 'unreadable')]
+    return [{'url': d['url'], 'reason': d.get('reason') or 'gone'} for d in slice_documents(db, version, evidence, 'gone')]
 
 
 def unreadable_note(unreadable):
@@ -378,7 +412,7 @@ def unreadable_note(unreadable):
         return ''
     listed = '; '.join(f"{d['url'][:200]} ({d['reason'][:80]})" for d in documents[:MOST_NOTED])
     more = f' and {len(documents) - MOST_NOTED} more' if len(documents) > MOST_NOTED else ''
-    return f"\nThe source's own linked document could not be read: {listed}{more}."
+    return f"\nThe source's own linked document is no longer available from the source: {listed}{more}."
 
 
 def remember_unreadable(db, version, climb, element, unreadable):
@@ -404,12 +438,17 @@ def absence_blockers(db, version, element, evidence):
     - ``original_location_signal:N``: the slice's originals hold N position signals; the
       position must be recovered, never declared missing.
     - ``original_linked_document:N`` (photograph, line): the slice's pages link N documents of the
-      source itself (its topos) that the parent has not read yet. One that can never be read as it is
-      does not wait: the accepted absence names it (unreadable_documents).
+      source itself (its topos) that the parent has not read yet.
+    - ``original_linked_document_unreadable:<code>``: one we could not read (our side). Held and fetched
+      again with backoff; never an absence. Only a document the website says is gone does not wait:
+      the accepted absence names it (unreadable_documents).
     """
     if element in PICTURE_ELEMENTS:
         unread = unread_documents(db, version, evidence)
-        return ['original_linked_document:%d' % len(unread)] if unread else []
+        # Our failure to read the source's own topo is never its absence: held, and fetched again.
+        ours = sorted({d.get('reason') or 'unreadable' for d in slice_documents(db, version, evidence, 'unreadable')})
+        return ((['original_linked_document:%d' % len(unread)] if unread else []) +
+                ['original_linked_document_unreadable:' + code for code in ours])
     if element not in LOCATION_ELEMENTS or not needs_links(db, version):
         return []
     found = index(db, version)

@@ -107,6 +107,13 @@ class TheParentReadsItsAttachments(unittest.TestCase):
             after = db.execute('SELECT generation FROM climb_work WHERE version_id=%s', (version,)).fetchone()['generation']
             self.assertEqual(after, before + 1)
             self.assertEqual(signals.absence_blockers(db, dict(row), 'photograph', evidence), [])
+            # Read is not enough: the photo and line questions SEE its pages, after their own, once each.
+            from rockingest_engine import climb_omission_evidence as original
+            own = db.execute('SELECT id,number,sha256,image_blob,text,title,url FROM pages WHERE id=%s', (own_page,)).fetchall()
+            shown = original.attached_documents(db, dict(row), 'line', own)
+            self.assertEqual([str(p['id']) for p in shown], [str(own_page), str(first_page)])
+            self.assertEqual(original.attached_documents(db, dict(row), 'location', own), own, 'location keeps its evidence')
+            self.assertEqual(original.attached_documents(db, dict(row), 'photograph', shown), shown, 'once each')
             # A new attachment version retires the old units' facts and is read afresh.
             second, _ = self.attachment_version(db, child, 2, 'Sector topo, second edition.')
             self.assertEqual(attachments.extend(db, row), 1)
@@ -138,32 +145,67 @@ class DocumentsThatCannotBeReadOrHoldNothing(TheParentReadsItsAttachments):
             WHERE v.source_id=%s AND u.kind='download'""", (child,)).fetchone()
         return parent, version, own_page, row, child, download
 
-    def test_a_document_that_can_never_be_read_counts_as_read_and_says_why(self):
+    def test_only_the_source_s_own_gap_is_an_absence_and_our_failures_hold(self):
+        """Split by WHO failed (review 2026-11-19): a document the website says is gone is the source's gap;
+        anything WE could not read is never its absence."""
         from rockingest_engine.db import connect
         from rockingest_engine import original_signals as signals
         with connect() as db, patch('rockingest_engine.intake.schedule_next'), patch('rockingest_engine.intake.enqueue'):
             parent, version, own_page, row, child, download = self.adopted(db)
             evidence = [{'id': own_page}]
             guard = lambda: signals.absence_blockers(db, dict(row), 'photograph', evidence)  # noqa: E731
-            unreadable = lambda: signals.unreadable_documents(db, dict(row), 'line', evidence)  # noqa: E731
+            gone = lambda: signals.unreadable_documents(db, dict(row), 'line', evidence)  # noqa: E731
             self.assertEqual(guard(), ['original_linked_document:1'], 'adopted, not yet captured')
-            # A capture that failed once for a passing reason still waits.
             db.execute("UPDATE units SET error_code='capture_response_deadline',attempt=1 WHERE id=%s", (download['id'],))
-            self.assertEqual(guard(), ['original_linked_document:1'])
-            # A refused or dead link, a bot challenge, or a fourth failure of any kind will not change by waiting.
-            for code, attempt in (('website_http_404', 1), ('website_bot_challenge', 1), ('capture_response_deadline', 4)):
-                db.execute('UPDATE units SET error_code=%s,attempt=%s WHERE id=%s', (code, attempt, download['id']))
+            self.assertEqual(guard(), ['original_linked_document:1'], 'a passing failure still waits')
+            # Gone from the website: the source's own gap. Accepted, and the absence names it.
+            for code in ('website_http_404', 'website_http_410'):
+                db.execute('UPDATE units SET error_code=%s,attempt=1 WHERE id=%s', (code, download['id']))
                 self.assertEqual(guard(), [], code)
-                self.assertEqual(unreadable(), [{'url': TOPOS, 'reason': code}])
-            # So does a download no reader opens, settled with its receipt.
+                self.assertEqual(gone(), [{'url': TOPOS, 'reason': code}])
+            self.assertIn('no longer available', signals.unreadable_note(gone()))
+            # Ours: a bot challenge, another website answer, a fourth failure of any kind. Held, never absent.
+            for code, attempt in (('website_bot_challenge', 1), ('website_http_403', 1), ('capture_response_deadline', 4)):
+                db.execute('UPDATE units SET error_code=%s,attempt=%s WHERE id=%s', (code, attempt, download['id']))
+                self.assertEqual(guard(), ['original_linked_document_unreadable:' + code], code)
+                self.assertEqual(gone(), [], code)
+            # A download no reader opens is ours too: held, and fetched again later (refetch_unreadable).
             db.execute("""UPDATE units SET error_code=NULL,attempt=0,completed_at=now(),
                 receipt='{"refused": {"code": "download_unsupported_type", "media": "image/avif"}}' WHERE id=%s""", (download['id'],))
-            self.assertEqual(guard(), [])
-            (document,) = unreadable()
-            self.assertEqual(document, {'url': TOPOS, 'reason': 'download_unsupported_type'})
-            self.assertIn(TOPOS, signals.unreadable_note([document]))
-            self.assertIn('download_unsupported_type', signals.unreadable_note([document]))
+            self.assertEqual(guard(), ['original_linked_document_unreadable:download_unsupported_type'])
+            self.assertEqual(gone(), [])
             self.assertEqual(signals.unreadable_documents(db, dict(row), 'location', evidence), [], 'only photographs and lines')
+            db.rollback()
+
+    def test_a_failed_adoption_is_ours_and_holds(self):
+        from rockingest_engine.db import connect
+        from rockingest_engine import original_signals as signals
+        with connect() as db, patch('rockingest_engine.intake.schedule_next'), patch('rockingest_engine.intake.enqueue'), \
+                patch('rockingest_engine.intake.choose_pdf', side_effect=RuntimeError('synthetic adoption failure')):
+            parent, version, own_page, own_unit = self.guide(db)
+            row = db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone()
+            self.assertEqual(attachments.adopt(db, version), 0)
+            self.assertEqual(signals.absence_blockers(db, dict(row), 'line', [{'id': own_page}]),
+                             ['original_linked_document_unreadable:adoption_failed'])
+            db.rollback()
+
+    def test_a_refused_download_is_fetched_again_with_backoff(self):
+        from rockingest_engine.db import connect
+        with connect() as db, patch('rockingest_engine.intake.schedule_next'), patch('rockingest_engine.intake.enqueue'), \
+                patch('rockingest_engine.db.schedule_next'):
+            parent, version, own_page, row, child, download = self.adopted(db)
+            db.execute("""UPDATE units SET completed_at=now(),
+                receipt='{"refused": {"code": "download_unsupported_type", "media": "image/avif"}}' WHERE id=%s""", (download['id'],))
+            versions = lambda: db.execute('SELECT count(*) n FROM versions WHERE source_id=%s', (child,)).fetchone()['n']  # noqa: E731
+            self.assertEqual(attachments.refetch_unreadable(db, version), 0, 'not before the first hour')
+            db.execute("UPDATE units SET completed_at=now()-interval '2 hours' WHERE id=%s", (download['id'],))
+            self.assertEqual(attachments.refetch_unreadable(db, version), 1)
+            self.assertEqual(versions(), 2)
+            current = db.execute('SELECT id FROM versions WHERE source_id=%s AND current', (child,)).fetchone()['id']
+            self.assertIsNotNone(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='download'", (current,)).fetchone())
+            # The new version is not refused (yet): nothing more is fetched until it answers and its own backoff passes.
+            self.assertEqual(attachments.refetch_unreadable(db, version), 0)
+            self.assertEqual(versions(), 2)
             db.rollback()
 
     def test_a_capture_that_will_keep_failing_wakes_the_parent_once(self):
