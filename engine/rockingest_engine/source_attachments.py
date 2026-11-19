@@ -149,3 +149,96 @@ def _adopt_one(db, source, row, taken):
         audit(db, None, 'source.attachment_adopted', decided['child_id'],
               {'parentId': str(source['id']), 'url': row['url'], 'policy': POLICY})
     return 1
+
+
+EXTENSION = 'attachment-evidence-v1'
+UNIT_PREFIX = 'attachment:'
+
+
+def unit_key(attachment_version, key):
+    return f'{UNIT_PREFIX}{attachment_version}:{key}'
+
+
+def settled(db, parent_version_id):
+    """The parent's attachments whose current version is captured and settled, with the page that links each."""
+    return db.execute('''SELECT s.id source_id,s.display_name,v.id version_id,
+            (SELECT r.page_url FROM discovered_pdfs d JOIN pdf_referrers r ON r.pdf_id=d.id
+             WHERE d.child_id=s.id ORDER BY r.page_url LIMIT 1) referrer,
+            (SELECT d.label FROM discovered_pdfs d WHERE d.child_id=s.id ORDER BY d.url LIMIT 1) label
+        FROM versions parent JOIN sources s ON s.parent_id=parent.source_id AND s.scope=%s AND s.retired_at IS NULL
+        JOIN versions v ON v.source_id=s.id AND v.current AND v.capture_closed AND v.complete_at IS NOT NULL
+        WHERE parent.id=%s ORDER BY s.id''', (SCOPE, parent_version_id)).fetchall()
+
+
+def retire_stale(db, parent_version_id, current):
+    """Units built on an attachment version that is no longer current stop projecting their facts."""
+    stale = [row for row in db.execute('''SELECT * FROM interpretation_units WHERE version_id=%s
+        AND source_key LIKE %s AND state<>'excluded' ''', (parent_version_id, UNIT_PREFIX + '%')).fetchall()
+             if row['source_key'].split(':')[1] not in current]
+    for row in stale:
+        db.execute("UPDATE interpretation_units SET state='excluded',completed_at=coalesce(completed_at,now()) WHERE id=%s",
+                   (row['id'],))
+        if row['revision_id']:
+            # A unit's projection head decides which of its facts are current: none, once its page is superseded.
+            db.execute('''INSERT INTO interpretation_projection_heads(interpretation_id,revision_id,evidence_blob,policy,
+                    active_fact_ids,pending_fact_ids,required_targets) VALUES(%s,%s,%s,%s,'[]','[]','[]')
+                ON CONFLICT(interpretation_id) DO UPDATE SET active_fact_ids='[]',pending_fact_ids='[]',
+                    required_targets='[]',policy=excluded.policy,updated_at=now()''',
+                (row['id'], row['revision_id'], row['evidence_blob'], EXTENSION))
+        audit(db, None, 'interpretation.attachment_retired', row['id'],
+              {'sourceKey': row['source_key'], 'policy': EXTENSION})
+    return len(stale)
+
+
+def extend(db, parent_version):
+    """The parent's run also reads its settled attachments' pages: once per attachment version.
+
+    Only units built from attachment pages are added; the parent's own pages and units are never
+    re-read or reset. A completed run re-opens only when something was added."""
+    from .interpretation_evidence import RECIPE, pdf_bundles, placements, placement_index
+    from .image_variants import ownership_anchors, primary_anchor, CANDIDATES
+    from .db import canonical, digest, stable_id
+    from . import blobs
+    from psycopg.types.json import Jsonb
+    parent = str(parent_version['id'])
+    if not db.execute('SELECT 1 FROM interpretation_runs WHERE version_id=%s', (parent,)).fetchone():
+        return 0  # The parent's own manifest comes first.
+    attachments = settled(db, parent)
+    retired = retire_stale(db, parent, {str(a['version_id']) for a in attachments})
+    added = 0
+    for attachment in attachments:
+        version = str(attachment['version_id'])
+        if db.execute('SELECT 1 FROM interpretation_units WHERE version_id=%s AND source_key LIKE %s LIMIT 1',
+                      (parent, unit_key(version, '%'))).fetchone():
+            continue
+        base = db.execute('SELECT coalesce(max(ordinal),0) n FROM interpretation_units WHERE version_id=%s',
+                          (parent,)).fetchone()['n']
+        index = placement_index(db, version)
+        context = {'sourceId': str(attachment['source_id']), 'title': attachment['display_name'],
+                   'linkedFrom': attachment['referrer'], 'linkText': attachment['label']}
+        for packet in pdf_bundles(db, version):
+            packet = {**packet, 'sourceKey': unit_key(version, packet['sourceKey']), 'attachmentOf': context,
+                      'ordinal': base + packet['ordinal']}
+            identifier = stable_id(parent, RECIPE, packet['sourceKey'])
+            page_ids = placements(db, version, ownership_anchors(packet), index)
+            primary = primary_anchor(packet)
+            inserted = db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
+                VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING id''',
+                (identifier, parent, packet['sourceKey'], blobs.put(canonical(packet)), Jsonb(page_ids),
+                 packet['ordinal'])).fetchone()
+            if not inserted:
+                continue
+            added += 1
+            if primary and primary.get(CANDIDATES):
+                db.execute("UPDATE interpretation_units SET state='verifying' WHERE id=%s AND revision_id IS NULL", (identifier,))
+            for anchor in packet['anchors']:
+                db.execute('''INSERT INTO evidence_anchors(id,interpretation_id,page_id,content_sha256,kind,data)
+                    VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
+                    (anchor['id'], identifier, anchor['pageId'], digest(anchor), anchor['kind'], Jsonb(anchor)))
+        audit(db, None, 'interpretation.attachment_extended', parent,
+              {'attachmentVersion': version, 'policy': EXTENSION})
+    if added or retired:
+        db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s AND state<>'active'",
+                   (parent,))
+        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (parent,))
+    return added
