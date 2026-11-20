@@ -29,10 +29,10 @@ class SourceInferenceOrderTests(unittest.TestCase):
         identifier=add_unit(db,version,kind,uid(),{})
         return db.execute('SELECT * FROM units WHERE id=%s',(identifier,)).fetchone()
 
-    def queue(self,db,unit,status='ENQUEUED'):
+    def queue(self,db,unit,status='ENQUEUED',priority=None):
         key='unit:'+str(unit['id'])+':0'
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(key,unit['id']))
-        workflows.enqueue(db,'unit',key,[str(unit['id']),0],queue='inference')
+        workflows.enqueue(db,'unit',key,[str(unit['id']),0],queue='inference',priority=priority)
         db.execute('UPDATE dbos.workflow_status SET status=%s WHERE workflow_uuid=%s',(status,key))
 
     def test_newer_auxiliary_calls_wait_for_eligible_source_reviews(self):
@@ -154,6 +154,29 @@ class SourceInferenceOrderTests(unittest.TestCase):
                 self.assertEqual(inference_lanes.interpretation_slots(db,0),1)
                 self.queue(db,self.unit(db,version,'climb_access_verify'))
                 self.assertEqual(inference_lanes.interpretation_slots(db,0),0)
+            db.rollback()
+
+    def test_queued_direct_work_cannot_take_every_slot_from_interpretation(self):
+        # 2026-11-19 21:44 to past midnight: 14 queued outline reads and 4 maps held both slots on
+        # paper, so interpretation (only ever enqueued into a free slot) never ran.
+        _,work,_,_=self.fixture()
+        with connect() as db:
+            version=self.isolated_roots(db,(work,))[0]
+            direct=[self.unit(db,version,kind) for kind in ('climb_outline_read','climb_outline_read','map_calibration')]
+            for unit in direct:
+                self.queue(db,unit,priority=inference_lanes.DIRECT_PRIORITY)
+            stored=db.execute("SELECT DISTINCT priority FROM dbos.workflow_status WHERE workflow_uuid LIKE 'unit:%%' AND status='ENQUEUED'"
+                              " AND workflow_uuid=ANY(%s)",(['unit:'+str(u['id'])+':0' for u in direct],)).fetchall()
+            self.assertEqual([r['priority'] for r in stored],[inference_lanes.DIRECT_PRIORITY])
+            with patch.object(inference_lanes,'parser_due',return_value=False):
+                self.assertTrue(inference_lanes.direct_waiting(db))
+                self.assertEqual(inference_lanes.interpretation_slots(db,0),1,
+                                 'queued direct work holds no slot, but is left the next one')
+                db.execute("UPDATE dbos.workflow_status SET status='PENDING' WHERE workflow_uuid=%s",('unit:'+str(direct[0]['id'])+':0',))
+                self.assertFalse(inference_lanes.direct_waiting(db))
+                self.assertEqual(inference_lanes.interpretation_slots(db,0),1,'one running direct unit holds one slot')
+                self.queue(db,self.unit(db,version,'climb_access_verify'))
+                self.assertEqual(inference_lanes.interpretation_slots(db,0),0,'direct work at the default priority still holds its slot')
             db.rollback()
 
     def test_ready_maps_wait_outside_inference_then_resume_with_original_attempt(self):

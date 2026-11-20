@@ -178,13 +178,16 @@ def migrate():
         db.execute(Path(__file__).with_name('migration_062.sql').read_text())
 
 
-def enqueue(db, name: str, key: str, args: list, *, queue='control', delay=0):
-    """Publish input and DBOS execution in the caller's PostgreSQL transaction."""
+def enqueue(db, name: str, key: str, args: list, *, queue='control', delay=0, priority=None):
+    """Publish input and DBOS execution in the caller's PostgreSQL transaction.
+
+    priority: DBOS dequeues by ascending priority (default 0), then age."""
     db.execute('''SELECT dbos.enqueue_workflow(workflow_name => %s, queue_name => %s,
         workflow_id => %s, positional_args => %s::json[], application_name => %s,
         delay_until_epoch_ms => CASE WHEN %s > 0 THEN
-          (extract(epoch FROM clock_timestamp()) * 1000)::bigint + %s::bigint * 1000 ELSE NULL END)''',
-        (name, queue, key, [json.dumps(arg) for arg in args], APP, delay, delay))
+          (extract(epoch FROM clock_timestamp()) * 1000)::bigint + %s::bigint * 1000 ELSE NULL END,
+        priority => %s)''',
+        (name, queue, key, [json.dumps(arg) for arg in args], APP, delay, delay, priority))
 
 
 def add_unit(db, version_id, kind, key, data):
@@ -307,7 +310,9 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
                 if blocked(db,row):continue
             workflow_id = f"unit:{row['id']}:{row['attempt']}"
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))
-            enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue='inference' if queue=='extract' else queue)
+            from .inference_lanes import DIRECT_PRIORITY
+            enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue='inference' if queue=='extract' else queue,
+                    priority=DIRECT_PRIORITY if queue=='extract' else None)
             record_admission(db,row)
 
 
