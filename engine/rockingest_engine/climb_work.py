@@ -655,9 +655,12 @@ CONTEXT_BLOCKERS = ('sector_access_incomplete%', 'original_links_pending%', 'inp
 # requirements settle it is a fast-lane ticket (ranked first, above all of this), and
 # aging still lifts every old ticket (sidecar-e7, 2026-11-19). Order only.
 # Blockers that only name owed, requirement-backed work (LIKE patterns).
+# guide_outline_pending names the guide's shared outline requirement (guide_outline.ensure attaches it). Outside both
+# classes, a climb held only by it never reached the fast lane once that outline was verified, and waited for aging:
+# 1,171 such climbs, ticketed since 09:04, behind 1,879 tickets with their outlines verified at 08:26-13:15 (2026-11-20).
 WORK_BLOCKERS = ('pending_work:%', 'unfinished_media:%', 'unfinished_subject:%',
                  'approach_routing_pending:%', 'container_map_assessment_pending:%',
-                 'required_processing_pending', 'climb_requirements_pending')
+                 'required_processing_pending', 'climb_requirements_pending', 'guide_outline_pending')
 
 
 def prioritize_pending(db):
