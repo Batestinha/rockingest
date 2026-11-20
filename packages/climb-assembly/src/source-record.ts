@@ -54,7 +54,7 @@ export function emptySourceFields(kind:ClimbingKind,name:string):RecordFields{
  * outline, but only its source-stated measurements enter establishment evidence.
  * Media associations are attached by the climb assembler; editor corrections remain with the owner. */
 export function sourceRecordContribution(input:{key:string;sourceId:string;subjectId:string;kind:ClimbingKind;parentId:string|null;
-  rows:readonly CurrentSourceFact[];established:boolean;generated?:boolean;
+  rows:readonly CurrentSourceFact[];established:boolean;generated?:boolean;dropInapplicableCharacteristics?:boolean;
   resolveRelatedProblem?:ResolveRelatedProblem;
   display?:Pick<RecordFields['spatial'],'point'|'footprint'>&{sketch?:boolean|undefined}}):Contribution{
   const rows=[...input.rows].sort((a,b)=>a.sequence-b.sequence),active=rows.filter(r=>r.fact.operation==='upsert'&&!unsupportedSourceGuess(r));
@@ -174,6 +174,7 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
     }
   }
   fields.characteristics=[...characteristics.values()].sort((a,b)=>a.key.localeCompare(b.key));
+  if(input.dropInapplicableCharacteristics)fields.characteristics=fields.characteristics.filter(c=>climbingCharacteristicAppliesTo(c.key,fields.kind));
   assertClimbingCharacteristics(fields.kind,fields.characteristics);
   const boulderingArea=['AREA','SECTOR'].includes(input.kind)&&active.some(({fact})=>fact.field==='climbing_discipline'&&!fact.uncertain&&
     !fact.derivation.scannerDerived&&fact.derivation.origin!=='SCANNER'&&(fact.value as {disciplines:string[]}).disciplines.includes('bouldering'));

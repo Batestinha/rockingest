@@ -213,6 +213,17 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
   const kinds=new Map<string,ReturnType<typeof sourceRecordKind>>();
   for(const [id,place] of source){try{kinds.set(id,sourceRecordKind(place.subjectKind??''));}catch{/* Non-climbing observations remain internal. */}}
   const accepted=new Map(input.snapshot.records.map(s=>[s.record.id,s]));
+  // Only bouldering problems get a physical boulder; trad and sport are always on cliffs (user, 2026-11-20): a rock
+  // read as a boulder that a route or pitch climbs is a cliff (Boulder Azul, Blocos de Gulliver, Gaivota), and so is
+  // one the owner already holds as a cliff, so a problem on it later delivers the same rock. The owner refuses a
+  // route under a boulder (climb_rock_kind_mismatch).
+  const rockOf=(id:string)=>{let parent=source.get(id)?.parentId??null;const seen=new Set<string>();
+    while(parent&&!seen.has(parent)){seen.add(parent);if(['BOULDER','CLIFF'].includes(kinds.get(parent)??''))return parent;parent=source.get(parent)?.parentId??null;}
+    return null;};
+  const cliffs=new Set<string>();
+  for(const [id,kind] of kinds)if(kind==='ROUTE'||kind==='PITCH'){const rock=rockOf(id);if(rock&&kinds.get(rock)==='BOULDER')cliffs.add(rock);}
+  for(const [id,kind] of kinds)if(kind==='BOULDER'&&accepted.get(canonical(id))?.record.kind==='CLIFF')cliffs.add(id);
+  for(const id of cliffs)kinds.set(id,'CLIFF');
   const available=(subject:string,kind:string)=>{const r=accepted.get(canonical(subject))?.record;return r?.kind===kind&&r.stage!=='ARCHIVED';};
   const value=(subject:string,field:string)=>groups.get(subject)?.filter(r=>r.fact.operation==='upsert'&&r.fact.field===field).at(-1)?.fact.value;
   const replacements=(id:string)=>(accepted.get(id)?.contributions??[]).filter(c=>!c.withdrawn&&isClimbSourceContribution(c.key,input.sourceId,c.fields)&&c.key!=='rocksuite:'+input.sourceId+':'+id).map(c=>({key:c.key,revision:c.revision}));
@@ -262,6 +273,8 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       const parentSubject=subject===subjectId?(rock??sector??area??region):recordKind==='SECTOR'?area??region:recordKind==='AREA'?region:recordKind==='REGION'?null:sector??area??region;
       const claim=sourceRecordContribution({key:'rocksuite:'+input.sourceId+':'+id,sourceId:input.sourceId,subjectId:subject,
         kind:recordKind,parentId:parentSubject?canonical(parentSubject):null,rows,established:true,
+        // A rock made a cliff by the rule keeps only what applies to a cliff (a boulder's characteristics are refused).
+        dropInapplicableCharacteristics:cliffs.has(subject),
         resolveRelatedProblem:reference=>{
           const target=accepted.get(canonical(subjectFor(reference)))?.record;
           if(recordKind!=='PROBLEM'||!parentSubject||!target||target.id===id||target.kind!=='PROBLEM'||target.stage==='ARCHIVED')return undefined;

@@ -365,6 +365,27 @@ describe('producer-owned climb assembly',()=>{
   });
 });
 
+it('puts a route on a cliff even where the guide calls its rock a boulder, and leaves a problems-only boulder a boulder',()=>{
+  // Only bouldering problems get a physical boulder; trad and sport are always on cliffs (user, 2026-11-20): Boulder
+  // Azul (Cabo da Roca) is "a small overhanging boulder" whose climbs are roped crack lines.
+  const routes=fixture();
+  routes.input.rows=routes.input.rows.map(r=>r.fact.sourceSubjectId===routes.ids.climb||r.fact.sourceSubjectId===routes.ids.neighbour
+    ?{...r,fact:{...r.fact,subjectKind:'route'}}:r);
+  const route=assembleClimb({...routes.input,climbSubjectId:routes.ids.climb});
+  const rock=route.records.find(r=>['BOULDER','CLIFF'].includes(r.fields.kind))!;
+  expect(rock.fields.kind).toBe('CLIFF');
+  expect(route.records.find(r=>r.fields.kind==='ROUTE')!.fields.parentId).toBe(rock.id);
+  const problems=fixture();
+  const problem=assembleClimb({...problems.input,climbSubjectId:problems.ids.climb});
+  const boulder=problem.records.find(r=>['BOULDER','CLIFF'].includes(r.fields.kind))!;
+  expect(boulder.fields.kind).toBe('BOULDER');
+  // A rock the owner already holds as a cliff stays one for a problem delivered later, so its records agree.
+  const cliff={...newSourceRecord(boulder.id,{key:'synthetic-rock',revision:1,withdrawn:false,
+    fields:{...boulder.fields,kind:'CLIFF'},claimIds:boulder.evidenceIds}),independent:false};
+  const held=assembleClimb({...problems.input,climbSubjectId:problems.ids.climb,snapshot:{...problems.input.snapshot,records:[cliff]}});
+  expect(held.records.find(r=>r.id===boulder.id)!.fields.kind).toBe('CLIFF');
+});
+
 it('estimates written directions to a sector with no border from its parking to the sector\'s own point',()=>{
   // Dinossauros, Mexilhoeiro, Mito & Meca, São Pedro (2026-11-20): no outline footprint, so their written approaches
   // never reached a parking and their climbs waited for good. The connector is routed like any other (rules 5).
