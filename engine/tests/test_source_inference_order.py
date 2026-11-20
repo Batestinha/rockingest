@@ -1,3 +1,4 @@
+import json
 import unittest
 from unittest.mock import patch
 
@@ -252,6 +253,25 @@ class SourceInferenceOrderTests(unittest.TestCase):
                 self.assertEqual(inference_lanes.interpretation_slots(db,1),0,'one claim at a time')
                 self.queue(db,self.unit(db,version,'map_calibration'))  # DBOS default priority: queued ahead already
                 self.assertEqual(inference_lanes.interpretation_slots(db,0),0,'nothing claimed past work queued ahead')
+            db.rollback()
+
+    def test_no_ai_work_is_dispatched_while_the_host_is_paused(self):
+        # Dispatched then, it was only refused and retried: ~350 dequeues in 30 min (2026-11-20 09:20).
+        _,work,_,_=self.fixture()
+        with connect() as db:
+            version=self.isolated_roots(db,(work,))[0]
+            db.execute('UPDATE settings SET interpretation_recipe=%s,paused=false WHERE id=1',(knowledge.RECIPE,))
+            reading=self.unit(db,version,'map_calibration')
+            db.execute("UPDATE units SET input=%s WHERE id=%s",(json.dumps({'stage':'sector_access','blockedClimbs':12}),reading['id']))
+            with patch.object(inference_admission,'reason',return_value='host_capacity_paused'):
+                place_positions.dispatch_ready_calibrations(db,version,False)
+            self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s',(reading['id'],)).fetchone()['workflow_id'])
+            with patch.object(inference_admission,'reason',return_value=None):
+                place_positions.dispatch_ready_calibrations(db,version,False)
+            queued=db.execute("""SELECT w.priority FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+                WHERE u.id=%s""",(reading['id'],)).fetchone()
+            self.assertIsNotNone(queued,'dispatched once the pause ends')
+            self.assertEqual(queued['priority'],inference_lanes.direct_priority({'input':{'blockedClimbs':12}}),'with its tier')
             db.rollback()
 
     def test_ready_maps_wait_outside_inference_then_resume_with_original_attempt(self):

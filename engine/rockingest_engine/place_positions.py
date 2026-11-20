@@ -1367,7 +1367,8 @@ def dispatch_calibration(db, unit_id):
         AND u.receipt IS NULL AND u.workflow_id IS NULL AND u.retry_at IS NULL
         FOR UPDATE OF u SKIP LOCKED''', (unit_id,)).fetchone()
     model = bool(unit) and calls_a_model(unit)
-    if not unit or model and blocked(db, unit):
+    from .inference_admission import dispatch_paused
+    if not unit or model and (dispatch_paused() or blocked(db, unit)):
         return False
     if not model:
         # One such unit at a time on its worker queue, which has a single slot and no priority:

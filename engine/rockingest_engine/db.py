@@ -306,6 +306,8 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
             row=preparation(db,row,kinds)
             if not row:continue
             if queue=='extract':
+                from .inference_admission import dispatch_paused
+                if dispatch_paused():continue
                 from .source_inference_order import blocked
                 if blocked(db,row):continue
             workflow_id = f"unit:{row['id']}:{row['attempt']}"
