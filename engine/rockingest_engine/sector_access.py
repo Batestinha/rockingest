@@ -56,6 +56,18 @@ def quoted(quote, originals):
     return False
 
 
+DIRECTION_LABEL = 'a map direction label, not a walk'
+ARROWS = re.compile(r'[<>←→⟵⟶]')
+
+
+def direction_label(text):
+    """A map's arrow to a neighbouring place ("Cavaleiro Monge >", "< Vale das Acácias", "Purgatório 80m > (thick
+    vegetation)", "< P 300m"): read from a map's OCR as access, but it is no walk (Meca Surrounds, 2026-11-20: its three
+    "approaches" were such labels). An arrow, and at most six words outside brackets."""
+    bare = re.sub(r'\([^)]*\)', ' ', text or '')
+    return bool(ARROWS.search(bare)) and len(re.findall(r'\w+', bare)) <= 6 and len(bare.strip()) <= 60
+
+
 def checked(reading, originals):
     """(kept, refused): every quoted claim of a reading against this sector's own originals.
 
@@ -65,7 +77,9 @@ def checked(reading, originals):
         kept[kind] = []
         for claim in reading.get(kind) or []:
             quote = claim.get('quote') if 'quote' in claim else claim.get('evidence')
-            if quoted(quote, originals):
+            if kind == 'approaches' and direction_label(quote):
+                refused.append({'kind': kind, 'claim': claim, 'reason': DIRECTION_LABEL})
+            elif quoted(quote, originals):
                 kept[kind].append(claim)
             else:
                 refused.append({'kind': kind, 'claim': claim, 'reason': REFUSED_QUOTE})
@@ -910,6 +924,8 @@ def wanted_facts(context, reading, confirmed, held=None):
             # Tied to no listed parking in its words: the one the verifier confirmed it starts from, if exactly one.
             starts = [ref for ref in sorted(context['parkings']) if f'A{index}{ref}' in confirmed]
             parking = context['parkings'][starts[0]] if len(starts) == 1 else None
+        if direction_label(approach['quote']):
+            continue  # A map's arrow to a neighbouring place, not a walk (direction_label).
         named = [trail for trail in drawn if plain(trail['name']) and plain(trail['name']) in plain(approach['quote'])]
         if parking and any(trail['parking'] and same_parking({'name': trail['parking']}, parking) for trail in drawn):
             continue  # The map draws this walk from this parking: the trail is the approach.

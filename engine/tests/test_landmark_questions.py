@@ -158,3 +158,22 @@ class ASectorWithoutAccessLinesReadsItsAreas(unittest.TestCase):
         found, shared = self.context(own)
         shared.assert_not_called()
         self.assertEqual(len(found['said']), 1)
+
+
+class ArrowsAreNotWalks(unittest.TestCase):
+    def test_a_maps_arrow_to_a_neighbour_is_refused_as_an_approach_and_a_walk_is_kept(self):
+        for label in ('Cavaleiro Monge >', 'Blairwitch W. >', '< Vale das Acácias', 'Purgatório 80m > (thick vegetation)', '< P 300m'):
+            self.assertTrue(access.direction_label(label), label)
+        for walk in ('From the parking lot, walk for 250m on the dirt road to get to the boulders.',
+                     'Take the uphill trail and turn right after the ramp.', 'Turn left at the junction > 50 m along the wall to the boulders'):
+            self.assertFalse(access.direction_label(walk), walk)
+        lines = ['Cavaleiro Monge >', 'From the parking lot, walk for 250m on the dirt road.']
+        kept, refused = access.checked({'approaches': [{'quote': lines[0]}, {'quote': lines[1]}], 'parkings': [], 'tide': []}, lines)
+        self.assertEqual([a['quote'] for a in kept['approaches']], [lines[1]])
+        self.assertEqual([r['reason'] for r in refused], [access.DIRECTION_LABEL])
+
+    def test_a_settled_reading_no_longer_publishes_one(self):
+        ctx = context({})
+        read = reading(approaches=[{'quote': '< Vale das Acácias', 'parking': None, 'minutes': None, 'metres': None,
+                                    'steepness': None, 'safety': None}])
+        self.assertEqual([w for w in access.wanted_facts(ctx, read, set()) if w[0] == 'approach_route'], [])
