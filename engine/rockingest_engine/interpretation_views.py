@@ -48,24 +48,51 @@ def page_status(db,version_id,page_ids=None):
 
 # A source's progress is read by every open source page (polled every 5 s), the exception
 # workspace and the Sources overview's rebuilds: ten queries over the source's units, spans
-# and parser statistics each time (2026-11-09). One reading serves them all while the
-# source's preparation token is unchanged, and at most this long.
+# and parser statistics each time (2026-11-09). One reading serves them all while nothing it
+# counts has changed (progress_marker), and at most this long: its active time and throughput
+# move with the clock alone.
 PROGRESS_REUSE_SECONDS=60
 _progress_cache={}
 
+# What a source's interpretation progress counts, summarised cheaply (~0.1 s on Cabo, against ~2 s for the reading):
+# its interpretation units (activation, states, completion, blocks), their interpretation-kind work units (new,
+# pending, completed: every review, repair, finding and topo feature is committed with one), their calls,
+# findings and ready topo features. The source's preparation token was the key before; it summarises ALL of a
+# version's units, so on a guide with climb work completing every few seconds it never matched and every page
+# poll recomputed (2026-11-20). Keyed on age alone, a reading outlived the engine's own writes.
+PROGRESS_MARKER_SQL='''SELECT concat_ws('|',
+  (SELECT concat_ws('/',count(*),count(activated_at),max(activated_at),max(completed_at),max(blocked_at),max(budget_from),
+          count(technical_blocker),count(settled_revision_id)) FROM interpretation_units WHERE version_id=%(v)s),
+  (SELECT string_agg(state||':'||n,',' ORDER BY state) FROM (SELECT state,count(*) n FROM interpretation_units
+     WHERE version_id=%(v)s GROUP BY state) s),
+  (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE receipt IS NULL),max(completed_at)) FROM units
+     WHERE version_id=%(v)s AND kind=ANY(%(k)s)),
+  (SELECT concat_ws('/',count(*),max(a.created_at),max(a.finished_at)) FROM agent_attempts a JOIN units u ON u.id=a.unit_id
+     WHERE u.version_id=%(v)s AND u.kind=ANY(%(k)s)),
+  (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE f.state='open')) FROM interpretation_findings f
+     JOIN interpretation_units i ON i.id=f.interpretation_id WHERE i.version_id=%(v)s),
+  (SELECT count(*) FROM topo_features f JOIN interpretation_units i ON i.id=f.interpretation_id
+     WHERE i.version_id=%(v)s AND f.ready AND NOT f.superseded)) AS marker'''
+
+
+def progress_marker(db,version_id):
+    from .interpretation import KINDS
+    return db.execute(PROGRESS_MARKER_SQL,{'v':str(version_id),'k':list(KINDS)}).fetchone()['marker']
+
 
 def progress(db,version_id,*,schema_version=2,reuse=False):
-    """With reuse, a reading at most PROGRESS_REUSE_SECONDS old is returned: for the page polls and overview rows."""
+    """With reuse, a reading is returned while nothing it counts has changed and it is at most
+    PROGRESS_REUSE_SECONDS old: for the page polls and overview rows."""
     import copy,time
     if not reuse:return _progress(db,version_id,schema_version=schema_version)
-    # By age alone: keyed on the preparation token, the cache never hit on a guide being read (its token moves every few
-    # seconds), so every page poll recomputed Cabo's progress, 23.6 s each (2026-11-20).
     key=(str(version_id),schema_version);now=time.monotonic()
+    # Read before the reading: a write landing between the two makes the next poll recompute, never a stale hit.
+    marker=progress_marker(db,version_id)
     cached=_progress_cache.get(key)
-    if cached and now-cached[0]<PROGRESS_REUSE_SECONDS:return copy.deepcopy(cached[2])
+    if cached and cached[1]==marker and now-cached[0]<PROGRESS_REUSE_SECONDS:return copy.deepcopy(cached[2])
     result=_progress(db,version_id,schema_version=schema_version)
     if len(_progress_cache)>500:_progress_cache.clear()
-    _progress_cache[key]=(now,None,result)
+    _progress_cache[key]=(now,marker,result)
     return copy.deepcopy(result)
 
 
