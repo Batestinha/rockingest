@@ -22,7 +22,8 @@ from .retired_reviewers import lapsed
 
 WITHDRAWN = 'approval.withdrawn'
 
-# A person's answer, then a current approval of the same statement at that revision or an earlier one, made after it.
+# A person's answer, then a current approval of the same statement made after it: at that revision or an earlier one,
+# or restating the value the person answered (auto_publish.sent_back asks the same).
 CENSUS = f'''WITH answers AS MATERIALIZED (
         SELECT answered.observation_id,answered.revision,answered.payload->'value' value,answer.decision answer,
             answer.created_at answered_at,answer.id answer_id
@@ -35,7 +36,8 @@ CENSUS = f'''WITH answers AS MATERIALIZED (
         a.answer,a.answered_at,a.answer_id,a.revision answered_revision,(a.value=r.payload->'value') same_value,
         coalesce(sent.state,'') delivery_state,
         EXISTS(SELECT 1 FROM withdrawn_approvals w WHERE w.decision_id=d.id) withdrawn
-    FROM answers a JOIN source_fact_revisions r ON r.observation_id=a.observation_id AND r.revision<=a.revision
+    FROM answers a JOIN source_fact_revisions r ON r.observation_id=a.observation_id
+        AND (r.revision<=a.revision OR r.payload->'value'=a.value)
     JOIN decisions d ON d.fact_id=r.fact_id AND d.fact_sha256=r.sha256 AND d.decision='approved' AND d.created_at>a.answered_at
     JOIN decision_requests q ON q.id=d.request_id
     JOIN facts f ON f.id=d.fact_id JOIN versions v ON v.id=f.version_id JOIN sources s ON s.id=v.source_id

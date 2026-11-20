@@ -224,6 +224,19 @@ class SentBack(unittest.TestCase):
 
     def sent_back(self, db, fact, *, decision='rejected', value=None):
         """Cabo da Roca, 11-13: another fact restates the observation at a later revision, and a person rejects it."""
+        restated = self.restate(db, fact, value)
+        person, request = uid(), uid()
+        db.execute('''INSERT INTO decision_requests(id,source_id,actor_id,input_sha256,input,payload,payload_sha256,state,authorization_id)
+            VALUES(%s,(SELECT source_id FROM versions WHERE id=%s),%s,'a',%s,'{}','a','committed',%s)''',
+            (request, fact['version_id'], person, Jsonb({'kind': 'review'}), uid()))
+        # Hours before anything approves the statement again (one transaction's now() never moves).
+        db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note,created_at)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'Preserve the separate column meanings',now()-interval '3 hours')''',
+            (uid(), request, restated['id'], person, decision, restated['fact_sha256'], restated['evidence_sha256'], Jsonb(restated['value'])))
+        return restated
+
+    def restate(self, db, fact, value=None):
+        """Another fact stating the same observation, as the next revision."""
         revision = db.execute('SELECT observation_id,payload FROM source_fact_revisions WHERE id=%s',
                               (fact['delivery_revision_id'],)).fetchone()
         other = uid()
@@ -235,16 +248,7 @@ class SentBack(unittest.TestCase):
         fact_revisions.materialize(db, db.execute('SELECT * FROM facts WHERE id=%s', (other,)).fetchone(),
                                    subject_id=revision['payload']['sourceSubjectId'], observation=str(revision['observation_id']),
                                    successor=True)
-        restated = db.execute('SELECT * FROM facts WHERE id=%s', (other,)).fetchone()
-        person, request = uid(), uid()
-        db.execute('''INSERT INTO decision_requests(id,source_id,actor_id,input_sha256,input,payload,payload_sha256,state,authorization_id)
-            VALUES(%s,(SELECT source_id FROM versions WHERE id=%s),%s,'a',%s,'{}','a','committed',%s)''',
-            (request, fact['version_id'], person, Jsonb({'kind': 'review'}), uid()))
-        # Hours before anything approves the statement again (one transaction's now() never moves).
-        db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note,created_at)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'Preserve the separate column meanings',now()-interval '3 hours')''',
-            (uid(), request, other, person, decision, restated['fact_sha256'], restated['evidence_sha256'], Jsonb(restated['value'])))
-        return restated
+        return db.execute('SELECT * FROM facts WHERE id=%s', (other,)).fetchone()
 
     def predicate(self, db, fact):
         return db.execute(f"SELECT {auto_publish.sent_back('r')} answered FROM source_fact_revisions r WHERE r.id=%s",
@@ -266,6 +270,17 @@ class SentBack(unittest.TestCase):
         # Every automatic approval path asks the same question, whatever the mode.
         self.assertEqual(inspect.getsource(auto_publish.clean_facts).count("AND NOT {sent_back('r')}"), 1)
         self.assertEqual(inspect.getsource(auto_publish.reconfirmable).count("AND NOT {sent_back('r')}"), 1)
+
+    def test_restating_the_rejected_value_later_is_held_and_a_new_value_is_not(self):
+        with connect() as db:
+            version, fact, _ = self.lapsed(db)
+            self.sent_back(db, fact)
+            # label_nature, 11-13: the same name restated with its place's new kind, as a later revision.
+            again = self.restate(db, fact)
+            self.assertTrue(self.predicate(db, again), 'the very value a person rejected')
+            corrected = self.restate(db, fact, value='Bolt conditions: good; rebolted: yes')
+            self.assertFalse(self.predicate(db, corrected), 'the corrected reading the person asked for goes on')
+            db.rollback()
 
     def test_an_earlier_answer_or_a_system_one_holds_nothing(self):
         with connect() as db:

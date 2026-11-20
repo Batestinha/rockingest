@@ -58,17 +58,20 @@ def doubt(fact=''):
 
 
 def sent_back(revision='r'):
-    """SQL: a person rejected or corrected this revision's statement, at this revision or a later one.
+    """SQL: a person rejected or corrected this revision's statement, at this revision or a later one, or rejected
+    the very value this revision states again.
 
     Their answer stands until the reading they asked for arrives: no automatic approval brings the value back, in any
     mode. Cabo da Roca, 2026-11-20: protection readings a person rejected on revision 2 ("preserve the separate column
     meanings") were approved again on revision 1 once the retired reviewer's approval of revision 1 lapsed, twice on
-    11-15 and once in automatic mode. Only a person's answer counts; the climb says it waits for the correction."""
+    11-15 and once in automatic mode; names a person rejected were restated with their place's new kind and delivered
+    again (label_nature, 11-13). A later revision with another value, such as the correction, is a new reading. Only a
+    person's answer counts; the climb says it waits for the correction."""
     return f"""EXISTS(SELECT 1 FROM source_fact_revisions answered JOIN decisions answer ON answer.fact_id=answered.fact_id
         AND answer.fact_sha256=answered.sha256 AND answer.decision IN ('rejected','corrected')
         JOIN decision_requests asked ON asked.id=answer.request_id AND NOT (asked.input ? 'system')
         WHERE answered.observation_id={revision}.observation_id AND answered.id<>{revision}.id
-        AND answered.revision>={revision}.revision)"""
+        AND (answered.revision>={revision}.revision OR answered.payload->'value'={revision}.payload->'value'))"""
 
 
 def qualified_whereabouts(fact='f.'):
