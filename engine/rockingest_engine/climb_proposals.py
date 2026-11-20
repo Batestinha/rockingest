@@ -39,6 +39,10 @@ OPEN_FACTS = BLOCKER + ':facts'
 # nobody is asked, but the climb waits, saying which kind of reading holds it.
 UNVERIFIED_HELD = 'awaiting_unverified_marking'
 APPROVAL_PENDING = 'automatic_approval_pending'
+# A reading whose statement a person rejected or corrected: never approved again automatically
+# (auto_publish.sent_back); the climb waits for the corrected reading the person asked for.
+CORRECTION_PENDING = 'awaiting_correction'
+AUTOMATIC_WAITS = frozenset((UNVERIFIED_HELD, APPROVAL_PENDING, CORRECTION_PENDING))
 UNREVIEWED_RECORDS = BLOCKER + ':records'
 # Revision numbers, contribution replacements, fact lineage and the identity of the
 # independent check behind an omission are bookkeeping: they change when a neighbour
@@ -81,7 +85,7 @@ def proposed_rows(db, version_id, subjects, *, revision_ids=False):
     a new reading follows. An approval by a reviewer whose authority ended is history,
     so its fact is open again, as the automatic review also treats it. With revision_ids,
     the same selection without reading any payload (see review_rows)."""
-    from .auto_publish import doubt
+    from .auto_publish import doubt, sent_back
     from .current_publications import active_sql
     from .retired_reviewers import lapsed
     return db.execute('''WITH scoped AS MATERIALIZED (
@@ -97,7 +101,7 @@ def proposed_rows(db, version_id, subjects, *, revision_ids=False):
          r.id revision_id,r.created_at,r.observation_id,r.revision,NULL::uuid decision_id,NULL::uuid actor_id,
          f.evidence_sha256,NULL::uuid request_id,NULL::uuid authorization_id,NULL::text payload_sha256,false automatic,
          f.subject_key,f.page_id,f.id fact_id,f.field,f.value,f.uncertain,f.verification_note,
-         '''+doubt('f.')+''' doubtful,true proposed
+         '''+doubt('f.')+''' doubtful,'''+sent_back('r')+''' sent_back,true proposed
         FROM scoped f '''+(_REVISION_LOOKUP if subjects is not None or revision_ids else _REVISION_HASH)+'''
         -- A person's own reading of an observation outranks any automatic re-reading of it.
         WHERE f.recipe=%s OR NOT EXISTS(SELECT 1 FROM source_fact_revisions edited JOIN facts edit ON edit.id=edited.fact_id
@@ -196,16 +200,18 @@ def mark(candidate, rows, db=None, version_id=None):
 
 def open_codes(candidate, opened):
     """Why open readings hold a climb: a person's review, or in automatic mode an unverified reading
-    waiting for the apps' marking, or a verified one Rockingest has not approved yet (its pace)."""
+    waiting for the apps' marking, a reading a person sent back waiting for its correction, or a
+    verified one Rockingest has not approved yet (its pace)."""
     from .operation_modes import UNVERIFIED
     if candidate.get('proposalMode') != UNVERIFIED:
         return {OPEN_FACTS}
-    return {UNVERIFIED_HELD if r.get('doubtful') else APPROVAL_PENDING for r in opened}
+    return {UNVERIFIED_HELD if r.get('doubtful') else CORRECTION_PENDING if r.get('sent_back') else APPROVAL_PENDING
+            for r in opened}
 
 
 def gate(db, version, candidate):
     """Before the outbox: a source without automatic approval needs every record reviewed."""
-    if candidate.get('openRevisionIds') and not ({UNVERIFIED_HELD, APPROVAL_PENDING} & set(candidate['errors'])):
+    if candidate.get('openRevisionIds') and not (AUTOMATIC_WAITS & set(candidate['errors'])):
         candidate['errors'] = sorted({*candidate['errors'], OPEN_FACTS})
     if candidate.get('proposalMode') == 'source' and candidate.get('records'):
         missing = uncovered(db, version['source_id'], candidate['records'])
@@ -285,7 +291,7 @@ def summary(candidate, opened, owner, unreviewed):
         'openFacts': [{'factId': str(r['fact_id']), 'revisionId': str(r['revision_id']),
                        'observationId': str(r['observation_id']), 'subjectId': r['payload']['sourceSubjectId'],
                        'subjectKind': r['payload']['subjectKind'], 'field': r['field'], 'value': bounded(r['value']),
-                       'doubtful': bool(r['doubtful']), 'uncertain': bool(r['uncertain']),
+                       'doubtful': bool(r['doubtful']), 'sentBack': bool(r.get('sent_back')), 'uncertain': bool(r['uncertain']),
                        'verificationNote': r['verification_note'], 'pageId': str(r['page_id']) if r['page_id'] else None,
                        'recordIds': sorted(by_revision.get(str(r['revision_id']), ()))} for r in opened],
         'unreviewedRecordIds': list(unreviewed),
