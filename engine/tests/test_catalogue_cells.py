@@ -5,6 +5,8 @@ from unittest.mock import patch
 
 from rockingest_engine import climb_work, interpretation_publish as publication
 
+WORDS = (' # 4 Sub Sector Boulder Azul Route Name Casquinha Grade 6c Quality 4 Style Traditional Type Single Rock Type Granite '
+         'Opened by Francisco Ataíde, Paulo Roxo Date 9/5/98 Bolt Conditions Good Rebolted Yes (Cosiroc RR) # 5 Sub Sector Boulder Azul')
 ROW = ('#: 4 | Sub Sector: Boulder Azul | Route Name: Casquinha | Grade: 6c | Quality: 4 | Style: Traditional | Type: Single | '
        'Rock Type: Granite | Opened by: Francisco Ataíde, Paulo Roxo | Date: 9/5/98 | Bolt Conditions: Good | Rebolted: Yes (Cosiroc RR)')
 
@@ -19,6 +21,16 @@ class FiledWhereTheyBelong(unittest.TestCase):
         self.assertEqual(publication.catalogue_cell('protection', 'Yes (Cosiroc RR)', [ROW]), ('rebolted_by', 'Yes (Cosiroc RR)'))
         self.assertEqual(publication.catalogue_cell('protection', 'No (316L)', ['| Bolt Conditions: Good | Rebolted: No (316L) #: 9 |']),
                          ('equipment_condition', 'Rebolted: No (316L)'), 'the next row begins after it')
+
+    def test_the_same_table_rendered_as_words_is_read_the_same(self):
+        # Cabo da Roca's cited page 1747 prints the catalogue without colons or pipes.
+        self.assertEqual(publication.catalogue_cell('protection', 'Good', [WORDS]), ('equipment_condition', 'Bolt Conditions: Good'))
+        self.assertEqual(publication.catalogue_cell('protection', 'Yes (Cosiroc RR)', [WORDS]), ('rebolted_by', 'Yes (Cosiroc RR)'))
+        self.assertEqual(publication.catalogue_cell('protection', 'Goo', [WORDS]), ('protection', 'Goo'), 'a whole cell only')
+
+    def test_a_sentence_naming_the_anchors_condition_is_read_the_same(self):
+        prose = 'Condição das ancoragens: Boa. Altura da via: Aproximadamente 10 a 30 m.'
+        self.assertEqual(publication.catalogue_cell('protection', 'Boa', [prose]), ('equipment_condition', 'Condição das ancoragens: Boa'))
 
     def test_real_protection_and_other_fields_are_untouched(self):
         self.assertEqual(publication.catalogue_cell('protection', 'Cams 0.5-3 and nuts', [ROW]), ('protection', 'Cams 0.5-3 and nuts'))
