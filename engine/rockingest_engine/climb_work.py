@@ -548,6 +548,9 @@ def maintain(db):
     # Approach-classification units rules 6 left behind are closed as obsolete, once (climb_preparation).
     from .climb_preparation import maintain_obsolete_access
     guarded(db, 'obsolete_access', maintain_obsolete_access)
+    # Review loops whose next round is still queued are ended now, so their climbs say why (interpretation_budget).
+    from .interpretation_budget import maintain_review_loops
+    guarded(db, 'review_loops', maintain_review_loops)
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.
