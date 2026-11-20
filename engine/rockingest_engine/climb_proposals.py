@@ -60,6 +60,17 @@ def mode(db, version_id):
     return 'doubts' if row['automatic'] else 'source'
 
 
+# Each ready fact has exactly one delivery revision. Behind the materialized scope the planner
+# cannot see how few facts a climb has, so it hashed source_fact_revisions instead: every
+# completion's re-check on Cabo wrote 43 MB of temp (187 MB with payloads) and took 0.4-1 s under
+# the version lock, ~1 GB/min of temp in all (2026-11-20, after proposal review went on). Looked up
+# per fact, the same rows take ~90 ms and no temp. A whole guide's payload read keeps the hash join
+# (3.5 s; 6.2 s looked up one by one).
+_REVISION_LOOKUP = '''JOIN LATERAL (SELECT r.id,r.created_at,r.observation_id,r.revision,r.payload
+            FROM source_fact_revisions r WHERE r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256 OFFSET 0) r ON true'''
+_REVISION_HASH = 'JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256'
+
+
 def proposed_rows(db, version_id, subjects, *, revision_ids=False):
     """Current ready readings that no current decision covers, shaped like approved rows.
 
@@ -84,7 +95,7 @@ def proposed_rows(db, version_id, subjects, *, revision_ids=False):
          f.evidence_sha256,NULL::uuid request_id,NULL::uuid authorization_id,NULL::text payload_sha256,false automatic,
          f.subject_key,f.page_id,f.id fact_id,f.field,f.value,f.uncertain,f.verification_note,
          '''+doubt('f.')+''' doubtful,true proposed
-        FROM scoped f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
+        FROM scoped f '''+(_REVISION_LOOKUP if subjects is not None or revision_ids else _REVISION_HASH)+'''
         -- A person's own reading of an observation outranks any automatic re-reading of it.
         WHERE f.recipe=%s OR NOT EXISTS(SELECT 1 FROM source_fact_revisions edited JOIN facts edit ON edit.id=edited.fact_id
             WHERE edited.observation_id=r.observation_id AND edit.recipe=%s AND edit.id<>f.id AND NOT edit.superseded)
