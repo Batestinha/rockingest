@@ -146,6 +146,9 @@ A claim with "inheritedFrom" is access the guide states for that other place its
 a parking, or a walk from a parking. Confirm it only if the guide shows that this access also reaches THIS sector (for
 example the map or page it comes from names or holds this sector, or the walk leads to it); reject it when it reaches only
 the other place. A claim "parking_match" with "sharedFrom" asks whether the words name a parking pinned for that other place.
+A claim with "onlyParking" says the listed parking is the only parking the guide states for the area that holds this
+sector, and this sector's own words name no parking: confirm it unless a line says this sector is reached from another
+parking or place, or shows the parking is plainly somewhere else; its quote is the area's own statement of the parking.
 A parking or inherited claim may carry "pinLiesAt": what a public map finds at that pin's point (the nearest mapped place and its
 address), never the guide's words. It can show that the landmark the words name (a restaurant, a beach, a fort, a road) is
 where the pin is, or that it is somewhere else. It never confirms a claim by itself. The same holds for the landmarks listed as
@@ -294,6 +297,10 @@ def sector_context(db, version, structure, place_key, place):
         point = geometry.get('coordinates') if geometry.get('type') == 'Point' else None
         parkings.append({'name': row['subject_name'], 'point': point, 'where': raw.get('relativeLocation') or raw.get('coordinateText'),
                          'basis': 'printed', 'subject': str(row['source_subject_id'])})
+    if not any(parking.get('point') for parking in parkings):
+        # The guide states its parkings once, for the area, and its sectors say "10 minutes from parking P1" (São Pedro,
+        # Baía do Mexilhoeiro, Purgatório, 2026-11-20): with no positioned parking of its own, the area's are listed too.
+        parkings += worth_listing(said, area_parkings(db, version, structure, place['subject']))
     drawn = [{'name': row['name'], 'parking': row['parking']} for row in db.execute('''SELECT DISTINCT f.value->>'name' AS name,
         f.value->'parking'->>'name' AS parking FROM facts f WHERE f.version_id=%s AND f.subject_key=%s AND f.recipe=%s
         AND f.field='approach_route' AND NOT f.superseded AND NOT f.removed ORDER BY 1,2''',
@@ -361,20 +368,136 @@ def due(db, version, eligible_subjects=None):
         blocked = context.pop('_blocked')
         if not context['said']:
             # Nothing written for it, its sibling's page or its area: said once, visibly, never a silent skip.
-            not_stated(db, version, key, place, context, blocked)
+            if not_stated(db, version, key, place, context, blocked) and blocked:
+                from .db import stable_id
+                wake_held(db, version, structure, place['subject'], stable_id(UNIT_VERSION, 'not-stated', key,
+                          sector_key(place['subject'], {k: v for k, v in context.items() if k != 'said'})), {'notStated': True})
             continue
         unit_key = sector_key(place['subject'], {k: v for k, v in context.items() if k != 'said'} |
                               {'said': [(line['field'], line['subject'], line['text']) for line in context['said']]})
-        if db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (version['id'], unit_key)).fetchone():
+        existing = db.execute('SELECT id,receipt FROM units WHERE version_id=%s AND input_key=%s', (version['id'], unit_key)).fetchone()
+        if existing:
+            if (existing['receipt'] or {}).get('superseded'):
+                # The sector's evidence came back to this state: its reading counts again, once read.
+                db.execute('UPDATE units SET receipt=NULL,completed_at=NULL,workflow_id=NULL WHERE id=%s', (existing['id'],))
+                supersede_open(db, version, key, unit_key)
             continue
         # How many climbs wait on this sector's access, outside its key: the dispatcher reads it to queue the readings that
         # wake held climbs before direct work that wakes none (train 7, with ingestion speed's lane priority).
         owed.append((-blocked, key, {'key': unit_key, 'input': {'stage': STAGE, 'context': context, 'blockedClimbs': blocked}}))
     # Sectors whose climbs wait for their access are read first (contract session, 2026-11-19).
-    return [item for _blocked, _key, item in sorted(owed, key=lambda o: o[:2])[:MOST_PER_PASS]]
+    chosen = [(key, item) for _blocked, key, item in sorted(owed, key=lambda o: o[:2])[:MOST_PER_PASS]]
+    for key, item in chosen:
+        supersede_open(db, version, key, item['key'])
+    return [item for _key, item in chosen]
+
+
+def supersede_open(db, version, place_key, current):
+    """Close this sector's older readings not yet dispatched: their evidence is no longer the sector's."""
+    from psycopg.types.json import Jsonb
+    db.execute('''UPDATE units SET receipt=%s,completed_at=now() WHERE version_id=%s AND kind='map_calibration'
+        AND input->>'stage'=%s AND input#>>'{context,sector,key}'=%s AND receipt IS NULL AND workflow_id IS NULL
+        AND input_key<>%s''', (Jsonb({'superseded': True, 'by': current, 'policy': UNIT_VERSION}), version['id'], STAGE,
+                               place_key, current))
+
+
+def area_parkings(db, version, structure, node):
+    """Positioned parkings the sector's outline ancestors state: printed on the area (or region) itself, on a reading the
+    outline adopted as it, or on a place under either. A place under a sector is that sector's, never listed here. Each
+    says which place states it (sharedFrom 'area <name>'); 'areaLevel' marks the sector's own area."""
+    nodes, legacy = structure['nodes'], structure.get('legacy') or {}
+    chain, seen, parent = [], set(), (nodes.get(node) or {}).get('parentSubjectId')
+    while parent and parent in nodes and parent not in seen:
+        seen.add(parent)
+        chain.append(parent)
+        parent = nodes[parent].get('parentSubjectId')
+    owners = {}
+    for ancestor in chain:
+        for subject in [ancestor, *sorted(s for s, n in legacy.items() if n == ancestor)]:
+            owners.setdefault(subject, ancestor)
+    if not owners:
+        return []
+    rows = db.execute('''SELECT f.id fact,b.source_subject_id::text subject,pb.source_subject_id::text parent,f.subject_name,f.value
+        FROM facts f JOIN source_entity_bindings b ON b.entity_key=f.subject_key
+        LEFT JOIN entities e ON e.key=f.subject_key AND e.version_id=f.version_id
+        LEFT JOIN source_entity_bindings pb ON pb.entity_key=e.parent_key
+        WHERE f.version_id=%s AND f.field='spatial_observation' AND f.value->>'role'='parking'
+        AND f.ready AND NOT f.uncertain AND NOT f.superseded AND NOT f.removed
+        AND (b.source_subject_id::text=ANY(%s) OR pb.source_subject_id::text=ANY(%s)) ORDER BY f.id LIMIT 40''',
+        (version['id'], sorted(owners), sorted(owners))).fetchall()
+    found = []
+    for row in rows:
+        geometry = ((row['value'] or {}).get('normalized') or {}).get('geometry') or {}
+        ancestor = owners.get(row['subject']) or owners.get(row['parent'])
+        if geometry.get('type') != 'Point' or not ancestor:
+            continue
+        raw = row['value'].get('raw') or {}
+        entry = {'name': row['subject_name'], 'point': geometry['coordinates'],
+                 'where': raw.get('coordinateText') or raw.get('relativeLocation'), 'basis': 'printed',
+                 'subject': row['subject'], 'fact': str(row['fact']), 'sharedFrom': 'area ' + nodes[ancestor]['name'],
+                 'areaLevel': ancestor == chain[0]}
+        if not any(entry['name'] == other['name'] and same_parking(entry, other) for other in found):
+            found.append(entry)
+    return found
+
+
+# A sector line that speaks of parking or of parking the car (Portuguese, Spanish or English).
+OWN_PARKING_WORDS = re.compile(r'\b(?:estacion\w*|parque\w*|parking|park|parked|aparca\w*|car\s*park)\b')
+
+
+def only_parking(context):
+    """(ref, parking) when the area holding this sector states exactly one parking place, as the only positioned parking
+    listed, and no line of this sector's own speaks of parking; else None (contract session, 2026-11-20). Points within
+    SAME_PARKING_METRES are one place (one page printing it twice, or a café beside the lot)."""
+    if any(not line.get('shared') and OWN_PARKING_WORDS.search(plain(line['text'])) for line in context['said']):
+        return None
+    positioned = {ref: p for ref, p in context['parkings'].items() if p.get('point')}
+    area = {ref: p for ref, p in positioned.items() if p.get('areaLevel')}
+    if not area or len(area) != len(positioned):
+        return None
+    ref, first = sorted(area.items())[0]
+    return (ref, first) if all(_near(first['point'], other['point']) for other in area.values()) else None
+
+
+def worth_listing(said, area):
+    """The area's parkings, where they can settle something: this sector's own words speak of parking (and may name
+    one), or they are the area's only parking place. Else none: listing them changes the reading's key, and a sector
+    re-read with nothing to settle costs a reading for nothing (20 of 47 such sectors, 2026-11-20)."""
+    if not area:
+        return []
+    if any(not line.get('shared') and OWN_PARKING_WORDS.search(plain(line['text'])) for line in said):
+        return area
+    return area if only_parking({'said': said, 'parkings': {f'P{i}': p for i, p in enumerate(area, 1)}}) else []
 
 
 NOT_STATED = 'access.sector_not_stated'
+SETTLED_WOKE = 'access.sector_settled_woke'
+# Sectors whose held climbs one pass wakes: the first pass after a release finds every settled reading at once.
+MOST_WOKEN_PER_PASS = 5
+# Versions whose last pass reached that bound: the positions pass reads them again on its next round, not after
+# POSITIONS_RECHECK_SECONDS (a quiet source's token may not move, 2026-11-20).
+wake_more = set()
+_UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+
+
+def wake_held(db, version, structure, node, resource, details):
+    """Judge this sector's access-held climbs again, once per settled reading (resource): the number woken, None if done.
+
+    A reading whose verification confirms nothing writes no fact, and nothing else judges its climbs again, yet only a
+    climb being judged asks its sector's approach question (access_omission.settle, which waits for this reading).
+    Praia Adraga (Cabo da Roca) and mito-alentejano, 2026-11-20: their readings settled, 5 and 24 climbs stayed held,
+    and the question was never asked."""
+    from .db import audit
+    if db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (resource, SETTLED_WOKE)).fetchone():
+        return None  # Already woken for this reading.
+    from .climb_omission_evidence import sector_members
+    members = sorted(m for m in sector_members(db, version, structure, node) if _UUID.match(str(m)))
+    woken = db.execute('''UPDATE climb_work w SET generation=generation+1,updated_at=now() WHERE w.version_id=%s
+        AND w.subject_id=ANY(%s::uuid[]) AND w.state='blocked' AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) code
+            WHERE code LIKE 'sector\\_access\\_incomplete:%%') RETURNING w.id''', (version['id'], members)).fetchall()
+    woken = len(woken or ())
+    audit(db, None, SETTLED_WOKE, resource, {'sector': node, 'climbs': woken, **details, 'policy': UNIT_VERSION})
+    return woken
 
 
 def not_stated(db, version, key, place, context, blocked):
@@ -471,6 +594,11 @@ def claims(context, reading):
     for item in context.get('inherited') or []:
         found.append({'id': item['ref'], 'kind': 'inherited_applies', 'quote': item['text'], 'readFor': item['from'],
                       'inheritedFrom': item['from']})
+    only = only_parking(context) if not reading['parkings'] else None
+    if only:
+        ref, parking = only
+        found.append({'id': 'O0', 'kind': 'only_parking', 'quote': only_quote(parking), 'parking': ref,
+                      'readFor': parking['sharedFrom'], 'onlyParking': True})
     # Words read for a sibling's page or the area (shared_lines) apply to this sector only once verified.
     for kind, prefix in (('parkings', 'K'), ('approaches', 'A'), ('tide', 'T')):
         for index, claim in enumerate(reading.get(kind) or []):
@@ -479,6 +607,10 @@ def claims(context, reading):
                 found.append({'id': f'S{prefix}{index}', 'kind': 'shared_applies', 'quote': claim['quote'],
                               'readFor': line['shared'], **({'parking': claim['parking']} if claim.get('parking') else {})})
     return found
+
+
+def only_quote(parking):
+    return f"{parking['name']}: {parking.get('where') or ''}".strip(': ')[:2000]
 
 
 def shared_confirmed(context, reading, confirmed, claim_id):
@@ -524,6 +656,7 @@ def perform_verify(unit, settings):
                         **({'readFor': c['readFor']} if c.get('readFor') else {}),
                         **({'inheritedFrom': c['inheritedFrom']} if c.get('inheritedFrom') else {}),
                         **({'sharedFrom': c['sharedFrom']} if c.get('sharedFrom') else {}),
+                        **({'onlyParking': True} if c.get('onlyParking') else {}),
                         **({'nameInGuide': c['name']} if c.get('name') else {})} for c in data['claims']],
             **shown(data['context'])}
     result = provider.invoke('topo_verification', VERIFY_PROMPT + json.dumps(body, ensure_ascii=False, default=str),
@@ -542,11 +675,16 @@ def commit_verify(db, unit, result):
 
 
 def settled_reading(db, version, place_key):
-    """This sector's latest reading with its verification done, as (unit, confirmed claim ids); or None."""
+    """This sector's newest planned reading, once it and its verification are done, as (unit, confirmed claim ids); or None.
+
+    The newest planned, not the latest completed: a reading planned for an earlier state of the sector's evidence can
+    finish after the current one and would then have been applied (Boulder do Abano, 2026-11-20: one planned under
+    train 8 listed a looked-up landmark as a parking, the current one shows it as evidence). While the newest is still
+    open the sector is left as it stands."""
     read = db.execute("""SELECT id,input_key,input,receipt FROM units WHERE version_id=%s AND kind='map_calibration'
-        AND input->>'stage'=%s AND input#>>'{context,sector,key}'=%s AND receipt IS NOT NULL
-        ORDER BY completed_at DESC LIMIT 1""", (version['id'], STAGE, place_key)).fetchone()
-    if not read:
+        AND input->>'stage'=%s AND input#>>'{context,sector,key}'=%s AND NOT coalesce((receipt->>'superseded')::boolean,false)
+        ORDER BY ordinal DESC LIMIT 1""", (version['id'], STAGE, place_key)).fetchone()
+    if not read or read['receipt'] is None:
         return None
     if read['receipt']['verification'] == 'not_needed':
         return read, set()
@@ -619,6 +757,13 @@ def wanted_facts(context, reading, confirmed, held=None):
                            {'schemaVersion': 1, 'parking': _parking_value(landmark_named(context, parking, stated)),
                             'evidence': stated['quote'][:10000]},
                            _line_of(context, stated['quote'])))
+    only = only_parking(context) if 'O0' in confirmed and not reading['parkings'] else None
+    if only:
+        # The only parking the area states, verified for this sector, cited as the area's own statement of it.
+        _ref, parking = only
+        wanted.append(('served_by_parking', f"{sector}|v2|{parking['name']}",
+                       {'schemaVersion': 1, 'parking': _parking_value(parking), 'evidence': only_quote(parking)},
+                       {'fact': parking['fact'], 'inheritedFrom': parking['sharedFrom']}))
     for index, approach in enumerate(reading['approaches']):
         if not shared_confirmed(context, reading, confirmed, f'SA{index}'):
             continue  # Words read for another place that were not confirmed for this sector.
@@ -733,7 +878,8 @@ def apply(db, version, eligible_subjects=None):
     if not enabled(db, version):
         return []
     places, structure = map_access.outline_places(db, version)
-    source, written = str(version['source_id']), []
+    source, written, woke = str(version['source_id']), [], 0
+    wake_more.discard(str(version['id']))
     for key, place in sorted(places.items()):
         if place['kind'] != 'SECTOR' or eligible_subjects is not None and key not in eligible_subjects:
             continue
@@ -744,6 +890,11 @@ def apply(db, version, eligible_subjects=None):
         if not subject:
             continue
         unit, confirmed = settled
+        if woke >= MOST_WOKEN_PER_PASS:
+            wake_more.add(str(version['id']))
+        elif wake_held(db, version, structure, place['subject'], unit['id'],
+                                                    {'reading': str(unit['id']), 'confirmed': len(confirmed)}) is not None:
+            woke += 1
         context = unit['input']['context']
         keep, held, collisions = set(), [], []
         wanted = wanted_facts(context, unit['receipt']['reading'], confirmed, held)
@@ -805,8 +956,35 @@ def apply(db, version, eligible_subjects=None):
     # system's earlier approval of each stayed current and 529 climbs a day were assembled with retired access:
     # Ponta Atlântica's second "Acesso Ponta Atlântica" and "Acesso Tsunami", and four text-only approaches.
     written += repair_withdrawals(db, version)
-    deliver(db, version, delivery_pending(db, version), REASON)
+    pending = delivery_pending(db, version)
+    deliver(db, version, pending, REASON)
+    wake_withdrawn(db, version, [fact for fact in pending if fact['removed']])
     return written
+
+
+def wake_withdrawn(db, version, facts):
+    """Wake every climb whose latest assembly still cites an earlier revision of a fact just withdrawn.
+
+    A withdrawal names the reading's own subject, but a climb that reaches that reading only through the outline's
+    evidence (outline_rows) is woken neither by its own subject nor by a requirement, so it kept the retired access:
+    86 Cabo climbs on 2026-11-20, 34 of them already delivered (ingestion speed woke them by hand). Runs only after a
+    delivery that withdrew something; ~5 s on Cabo."""
+    if not facts:
+        return []
+    from .climb_assembly import request
+    earlier = [r['id'] for r in db.execute('''SELECT r.id::text AS id FROM source_fact_revisions r JOIN facts f ON f.id=r.fact_id
+        WHERE f.id=ANY(%s::uuid[]) AND r.id<>f.delivery_revision_id''', ([str(f['id']) for f in facts],)).fetchall()]
+    if not earlier:
+        return []
+    climbs = [str(r['climb_id']) for r in db.execute('''SELECT climb_id FROM (SELECT DISTINCT ON (a.climb_id) a.climb_id,
+            a.candidate->'evidenceRevisionIds' cited FROM climb_assemblies a WHERE a.version_id=%s
+            ORDER BY a.climb_id,a.created_at DESC) latest WHERE latest.cited ?| %s::text[]''', (version['id'], earlier)).fetchall()]
+    for climb in climbs:
+        request(db, version['id'], climb_id=climb)
+    if climbs:
+        from .db import audit
+        audit(db, None, 'access.withdrawal_woke_climbs', version['id'], {'climbs': len(climbs), 'facts': len(facts), 'policy': UNIT_VERSION})
+    return climbs
 
 
 MOST_REPAIRED = 200

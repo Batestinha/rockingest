@@ -233,6 +233,28 @@ def processing_gate(db, version_id, subjects, *, approval_optional=False):
     return set(subjects)<=settled_subjects(db,version_id,subjects,approval_optional=approval_optional)
 
 
+def processing_holds(db, version_id, subjects, *, approval_optional=False):
+    """The blockers of a candidate's unsettled dependencies, [] when all are settled.
+
+    A dependency only a settled reading withholds (its identity or structure was rejected) will not settle by more
+    automatic work: it says identity_unresolved:<subject>, visibly, never required_processing_pending; one a held
+    review loop holds says source_review_held:<root>."""
+    from .climb_readiness import settled_subjects
+    why={}
+    unsettled=set(subjects)-settled_subjects(db,version_id,subjects,approval_optional=approval_optional,why=why)
+    if not unsettled:return []
+    codes=set()
+    for subject in unsettled:
+        reasons=why.get(subject) or {'unknown'}
+        visible={'identity_unresolved:'+subject} if 'withheld' in reasons else set()
+        visible|={'source_review_held:'+r[5:] for r in reasons if r.startswith('held:')}
+        codes|=visible
+        # Unfinished work still says so; an unapproved fact beside a visible hold does not hide it (sidecar-f2).
+        if not visible or reasons&{'open','projection','discovery','capture','unknown'}:
+            codes.add('required_processing_pending')
+    return sorted(codes)
+
+
 def settlement_subjects(candidate):
     """Dependencies whose own source review must be settled before delivery.
 
@@ -361,9 +383,11 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
             record['publicationDate']=publication['publication_date'] if publication else None
     # A branch already blocked by assembly cannot enter the outbox. Avoid
     # repeating its full native dependency read for every pending neighbour.
-    if not candidate['errors'] and not processing_gate(db, version['id'], settlement_subjects(candidate),
-                                                       approval_optional=bool(candidate.get('proposalMode'))):
-        candidate['errors'] = sorted(set([*candidate['errors'], 'required_processing_pending']))
+    if not candidate['errors']:
+        holds = processing_holds(db, version['id'], settlement_subjects(candidate),
+                                 approval_optional=bool(candidate.get('proposalMode')))
+        if holds:
+            candidate['errors'] = sorted(set([*candidate['errors'], *holds]))
     if any(error in ('climb_location_not_established','rock_position_unresolved') for error in candidate['errors']):
         from .climb_recovery import recheck_whereabouts
         recheck_whereabouts(db,version['id'],candidate)

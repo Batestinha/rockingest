@@ -1263,10 +1263,24 @@ def deliver(db, version, facts, reason):
     if not facts:
         return None
     from .reviewed_contract import validate_envelope
-    # Older sources record no uploader; the person who approved its facts stands in.
-    actor = db.execute('''SELECT coalesce((SELECT d.actor_id FROM decisions d JOIN facts f ON f.id=d.fact_id
-        WHERE f.version_id=%s AND d.note NOT LIKE 'Automatic:%%' ORDER BY d.created_at DESC LIMIT 1),
-        (SELECT actor_id FROM sources WHERE id=%s)) AS actor''', (version['id'], version['source_id'])).fetchone()['actor']
+    # Older sources record no uploader; the person who approved its facts stands in. A reviewer whose authority ended
+    # (retired_reviewers) stands in only when no current decider and no uploader exists: Cabo da Roca's every human
+    # decision came from six retired cohort accounts and it records no uploader (2026-11-20), and its deliveries never
+    # stop for that. That case is audited once per version and actor; the real fix is a service submitter (contract).
+    stand_in = db.execute('''SELECT coalesce((SELECT d.actor_id FROM decisions d JOIN facts f ON f.id=d.fact_id
+            WHERE f.version_id=%(version)s AND d.note NOT LIKE 'Automatic:%%'
+            AND NOT EXISTS(SELECT 1 FROM retired_reviewers rr WHERE rr.user_id=d.actor_id) ORDER BY d.created_at DESC LIMIT 1),
+        (SELECT actor_id FROM sources WHERE id=%(source)s)) AS actor,
+        (SELECT d.actor_id FROM decisions d JOIN facts f ON f.id=d.fact_id
+            WHERE f.version_id=%(version)s AND d.note NOT LIKE 'Automatic:%%' ORDER BY d.created_at DESC LIMIT 1) AS newest''',
+        {'version': version['id'], 'source': version['source_id']}).fetchone()
+    actor = stand_in['actor']
+    if actor is None and stand_in.get('newest') is not None:
+        actor = stand_in['newest']
+        if not db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='facts.stand_in_retired'
+                AND details->>'actor'=%s LIMIT 1''', (version['id'], str(actor))).fetchone():
+            audit(db, None, 'facts.stand_in_retired', version['id'],
+                  {'actor': str(actor), 'reason': 'stand-in: no current decider or uploader'})
     if actor is None:
         # Nobody has uploaded or approved this source, so nothing of it has left: its current facts go when it is published.
         return None
@@ -1505,6 +1519,9 @@ def schedule(db):
             db.commit()
             # The token from before this pass: its own writes bring one more pass, which then writes nothing.
             _positions_checked[key] = (time.monotonic(), tokens.get(key), paused, human)
+            from .sector_access import wake_more
+            if key in wake_more:
+                _positions_checked.pop(key, None)  # More settled sectors to wake: read again next round.
         except Exception:
             db.rollback()
             _positions_checked.pop(key, None)

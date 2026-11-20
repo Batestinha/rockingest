@@ -235,6 +235,135 @@ def review_context(db,version,subjects):
     return bool(request)
 
 
+# A retired reviewer's approval of a value the owner already holds, restored as a system derivation (2026-11-20).
+RECONFIRM_REASON = 'reconfirmed: unchanged since an approval by a retired reviewer, already delivered'
+RECONFIRMED = 'facts.reconfirmed'
+RECONFIRM_POLICY = 'retired-reviewer-reconfirmation-v1'
+# Climbs one source's reconfirmations may wake per window (contract session, 2026-11-20): each woken climb is
+# judged again, and Cabo da Roca had at least 618 of them waiting.
+RECONFIRM_CLIMBS = 300
+RECONFIRM_WINDOW_SECONDS = 600
+_reconfirm_empty = {}
+
+
+def reconfirmable(db, version_id, source_id, limit=BATCH):
+    """Facts whose only approval lapsed with a retired reviewer, although nothing about them changed since it reached the owner.
+
+    The user's decision of 2026-11-15 (retired_reviewers) returns such a fact to this source's automatic review, and that
+    review waits until the fact's subject is settled. Cabo da Roca, 2026-11-20: 9,472 facts and at least 618 climbs
+    waited so behind 735 queued interpretation units, although the owner already held each of those exact values. For a
+    value it holds, waiting protects nothing, and its climbs' other changes (an approach withdrawn, a parking moved)
+    cannot leave.
+
+    Only the exact current revision the retired reviewer approved qualifies, and only once that approval was delivered.
+    The fact must pass the automatic checks (no doubt, a current publication, no person's edit of its statement, not
+    overtaken by a later approved revision, a structure field or a place with no doubtful fact), and nothing else decided
+    it: a rejection or a correction keeps its effect. A changed or never-delivered value still waits for settlement
+    (clean_facts). Facts whose subject's climbs wait on review come first. limit=None counts them all (the preview)."""
+    from .current_publications import active_sql
+    from .retired_reviewers import lapsed
+    from .climb_proposals import OPEN_FACTS
+    # Read from the retired reviewers' own approvals (an explicit lapsed('d')): scanning every fact of Cabo da Roca for
+    # one took 13 s (2026-11-20).
+    return db.execute(f'''WITH lapsed_only AS MATERIALIZED (
+            SELECT DISTINCT f.id FROM decisions d JOIN retired_reviewers rr ON rr.user_id=d.actor_id
+            JOIN decision_requests q ON q.id=d.request_id AND NOT (q.input ? 'system')
+            -- Its exact current revision was approved by a reviewer since retired, and that approval reached the owner.
+            JOIN deliveries sent ON sent.id=d.request_id AND sent.state='delivered'
+            JOIN facts f ON f.id=d.fact_id AND f.fact_sha256=d.fact_sha256
+            WHERE d.decision='approved' AND f.version_id=%(version)s
+            AND NOT f.superseded AND NOT f.removed AND f.ready
+            AND f.delivery_revision_id IS NOT NULL AND f.inherited_decision_id IS NULL
+            AND f.recipe<>'reviewer-edit-v1'
+            -- Nothing else decided it: no current approval, and no rejection or correction.
+            AND NOT EXISTS(SELECT 1 FROM decisions other WHERE other.fact_id=f.id AND NOT {lapsed('other')})),
+        candidates AS MATERIALIZED (
+            SELECT f.id,r.payload->>'sourceSubjectId' reconfirm_subject FROM lapsed_only u JOIN facts f ON f.id=u.id
+            JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
+            WHERE NOT {doubt('f.')} AND {active_sql()}
+            AND NOT EXISTS(SELECT 1 FROM source_fact_revisions edited JOIN facts edit ON edit.id=edited.fact_id
+                WHERE edited.observation_id=r.observation_id AND edit.recipe='reviewer-edit-v1' AND edit.id<>f.id
+                AND NOT edit.superseded)
+            AND NOT EXISTS(SELECT 1 FROM source_fact_revisions later JOIN decisions d ON d.fact_id=later.fact_id AND d.fact_sha256=later.sha256
+                AND d.decision='approved' AND NOT {lapsed('d')} WHERE later.observation_id=r.observation_id
+                AND later.id IS DISTINCT FROM (r.payload->>'previousRevisionId')::uuid AND later.revision>=r.revision)),
+        -- A place with a doubtful fact keeps its details in review (clean_facts): only these candidates' places are read.
+        flagged AS MATERIALIZED (
+            SELECT DISTINCT flagged_fact.subject_key FROM facts flagged_fact
+            WHERE flagged_fact.version_id=%(version)s
+            AND flagged_fact.subject_key IN (SELECT f.subject_key FROM candidates c JOIN facts f ON f.id=c.id)
+            AND NOT flagged_fact.superseded AND NOT flagged_fact.removed AND {doubt('flagged_fact.')}
+            AND {active_sql('flagged_fact')})
+        SELECT f.*,c.reconfirm_subject FROM candidates c JOIN facts f ON f.id=c.id
+        WHERE f.field=ANY(%(structure)s) OR f.subject_key NOT IN (SELECT subject_key FROM flagged)
+        ORDER BY EXISTS(SELECT 1 FROM climb_work w WHERE w.source_id=%(source)s
+                AND w.subject_id=c.reconfirm_subject::uuid AND w.state='blocked' AND w.blocker ? %(open)s) DESC,
+            c.reconfirm_subject,f.id
+        LIMIT %(limit)s''', {'version': version_id, 'source': source_id, 'structure': list(STRUCTURE_FIELDS),
+                               'open': OPEN_FACTS, 'limit': limit}).fetchall()
+
+
+def woken(db, version, subjects):
+    """{subject: climb work ids} that climb_work.changed wakes for these subjects: its own predicate, read only."""
+    from .climb_requirements import current_generation_sql
+    found = {}
+    if not subjects:
+        return found
+    for row in db.execute(f'''SELECT w.subject_id::text subject,w.id FROM climb_work w
+            WHERE w.source_id=%(source)s AND w.version_id=%(version)s AND w.subject_id=ANY(%(subjects)s::uuid[])
+        UNION SELECT r.input->>'subjectId',w.id FROM climb_requirements r JOIN climb_dependencies d ON d.requirement_id=r.id
+            JOIN climb_work w ON w.id=d.work_id AND w.version_id=%(version)s
+            WHERE r.version_id=%(version)s AND r.input->>'subjectId'=ANY(%(texts)s) AND left(r.kind,9)<>'omission:'
+            AND d.generation={current_generation_sql('w')}''',
+            {'source': version['source_id'], 'version': version['id'], 'subjects': sorted(subjects),
+             'texts': sorted(subjects)}).fetchall():
+        found.setdefault(row['subject'], set()).add(str(row['id']))
+    return found
+
+
+def reconfirm(db, version, *, clock=time.monotonic):
+    """One paced batch of reconfirmations for an automatic source's version: the request id, or None.
+
+    Recorded through deliver() as a system derivation ("Automatic: reconfirmed: ..."): it never lapses, it is never
+    the stand-in for a later system delivery's submitter, and the retired reviewer's own decision stays as history.
+    Whole subjects are taken while the climbs they wake fit this window's room; one subject larger than the room goes
+    alone into an empty window."""
+    key = str(version['id'])
+    # Only a source that publishes automatically: one whose every record needs a person keeps those approvals open.
+    if not db.execute("""SELECT 1 FROM sources s WHERE s.id=%s AND s.retired_at IS NULL
+            AND coalesce(s.auto_publish,s.kind='file')""", (version['source_id'],)).fetchone():
+        return None
+    empty = _reconfirm_empty.get(key)
+    if empty is not None and clock() - empty < RECONFIRM_WINDOW_SECONDS:
+        return None
+    recent = db.execute('''SELECT coalesce(sum((details->>'climbs')::int),0) n FROM audit WHERE resource_id=%s AND action=%s
+        AND created_at>now()-make_interval(secs=>%s)''', (version['id'], RECONFIRMED, RECONFIRM_WINDOW_SECONDS)).fetchone()['n']
+    room = RECONFIRM_CLIMBS - recent
+    if room <= 0:
+        return None
+    facts = reconfirmable(db, version['id'], version['source_id'])
+    if not facts:
+        _reconfirm_empty[key] = clock()
+        return None
+    groups = {}
+    for fact in facts:
+        groups.setdefault(fact['reconfirm_subject'], []).append(fact)
+    wakes = woken(db, version, [s for s in groups if s])
+    chosen, climbs, subjects = [], set(), []
+    for subject, group in groups.items():
+        extra = wakes.get(subject, set()) - climbs
+        if extra and len(climbs) + len(extra) > room and (chosen or recent):
+            continue
+        chosen += group
+        climbs |= extra
+        subjects.append(subject)
+    request = deliver(db, version, chosen, RECONFIRM_REASON) if chosen else None
+    if request:
+        audit(db, None, RECONFIRMED, version['id'], {'requestId': request, 'facts': len(chosen), 'climbs': len(climbs),
+              'subjects': len(subjects), 'subjectIds': sorted(s for s in subjects if s)[:100], 'policy': RECONFIRM_POLICY})
+    return request
+
+
 def maintain(db):
     """One settled batch per source per pass, once its last delivery has landed."""
     versions = db.execute('''SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
@@ -246,6 +375,11 @@ def maintain(db):
     tokens = version_tokens(db, [version['id'] for version in versions], reuse=True)
     for version in versions:
         key = str(version['id'])
+        # Approvals that lapsed with a retired reviewer, on values the owner holds, are restored first, at their own pace.
+        if reconfirm(db, version):
+            _checked.pop(key, None)
+            db.commit()
+            continue
         checked = _checked.get(key)
         if checked and checked[1] == tokens.get(key) and time.monotonic() - checked[0] < RECHECK_SECONDS:
             continue

@@ -1953,7 +1953,34 @@ class InterpretationPersistenceTests(unittest.TestCase):
                 settings_revision,reasoning_settings,prompt_sha256,state) VALUES(%s,%s,%s,'fact_correction',%s,
                 'anthropic','fixture',1,'{}','a',%s)''',(uid(),work_id,100+attempt,uid(),'failed'))
 
+    def settlement(self,mode):
+        from rockingest_engine import interpretation_budget as budget
+        with connect() as db:
+            budget.switch_settlement_mode(db,mode,'fixture',str(uid()))
+
+    def test_exhausted_budget_holds_until_unverified_values_are_marked(self):
+        # The user, 2026-11-20: "hold until marked". Nothing unaccepted is published; the root says it is held.
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier)
+        self.execute(str(review['id']),{'checks':[{'target':t,'status':'rejected' if t=='entity:c' else 'accepted',
+            'reason':'Checked against the original source.'} for t in review['input']['targets']],
+            'findings':[{'target':'entity:c','property':'parentId','code':'identity','evidence':['t1'],
+                'reason':'The printed parent sector is not legible in this crop.','resolution':'Inspect the source heading.'}],'dispositions':[]})
+        repair=self.next_work(identifier)
+        with connect() as db:
+            self.spend_budget(db,identifier,packet,repair['id'])
+        with patch('rockingest_engine.provider.invoke',side_effect=AssertionError('no call after the budget')):
+            self.execute(str(repair['id']),{})
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual((row['state'],row['settled_reason'],row['settled_revision_id']),
+                             ('complete','held:interpretation_budget_exhausted',None))
+            self.assertFalse(db.execute("SELECT 1 FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id "
+                "WHERE p.interpretation_id=%s AND p.target='entity:c' AND f.ready AND NOT f.superseded",(identifier,)).fetchone())
+        self.assertIsNone(self.next_work(identifier),'A held root queues no further model work.')
+
     def test_exhausted_budget_settles_for_human_review_without_another_call(self):
+        self.settlement('settle');self.addCleanup(self.settlement,'hold')
         identifier,work,packet,graph=self.fixture();self.execute(work,graph)
         review=self.next_work(identifier)
         reason='The printed parent sector is not legible in this crop.'

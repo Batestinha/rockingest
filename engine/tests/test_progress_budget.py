@@ -52,6 +52,76 @@ class ProgressBudgetTests(TestCase):
             audit(db, None, 'interpretation.review', identifier,
                   {'progress': {'advanced': advanced, 'newlyVerified': verified, 'resolved': resolved, 'regressions': regressions}})
 
+    def loop_round(self, identifier):
+        """The root's next round, with the lifetime cap at zero: a root whose rounds over all its epochs reached it."""
+        work = self.next_work(identifier)
+        with connect() as db:
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (work['id'],)).fetchone()
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()
+        with patch.object(budget, 'LIFETIME_ROUNDS', 0), patch.object(budget, 'REOPEN_ROUNDS', 0), \
+                patch('rockingest_engine.provider.invoke') as invoke:
+            result = engine.perform(unit, {'configuration': {}})
+            with connect() as db:
+                engine.commit(db, unit, version, result)
+        invoke.assert_not_called()
+        from rockingest_engine.completion_policy import settle_blocked
+        with connect() as db:
+            settle_blocked(db, version['id'])
+        return result
+
+    def mode(self, mode):
+        with connect() as db:
+            budget.switch_settlement_mode(db, mode, 'fixture', str(uid()))
+
+    def test_a_review_loop_is_held_before_its_next_paid_round_then_settled_once_marked(self):
+        identifier, _work, _packet, _graph = self.fresh()
+        published = """SELECT count(*) n FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id
+            WHERE p.interpretation_id=%s AND NOT f.superseded AND NOT f.removed"""
+        with connect() as db:
+            before = db.execute(published, (identifier,)).fetchone()['n']
+        result = self.loop_round(identifier)
+        self.assertEqual(result['reviewLoop']['reason'], 'lifetime_rounds')
+        with connect() as db:
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual((row['state'], row['settled_reason'], row['settled_revision_id']),
+                             ('complete', 'held:' + budget.LOOP_REASON, None), 'hold until marked (the default)')
+            self.assertEqual(db.execute(published, (identifier,)).fetchone()['n'], before, 'nothing more is published')
+            self.assertTrue(budget.spent_root(row))
+            self.assertTrue(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='interpretation.source_review_held'",
+                                       (identifier,)).fetchone())
+        self.assertIsNone(self.next_work(identifier), 'a held root queues no further round')
+        # Once the apps mark unverified values, switching to settle settles every held reading in the next pass.
+        self.mode('settle'); self.addCleanup(self.mode, 'hold')
+        from rockingest_engine.completion_policy import settle_blocked
+        with connect() as db:
+            settle_blocked(db, row['version_id'])
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual((row['state'], row['settled_reason'], row['settled_revision_id']),
+                             ('complete', budget.LOOP_REASON, row['revision_id']))
+
+    def test_a_settled_reading_never_publishes_what_its_identity_check_rejected(self):
+        self.mode('settle'); self.addCleanup(self.mode, 'hold')
+        identifier, _work, _packet, _graph = self.fresh()
+        review = self.next_work(identifier)
+        self.execute(str(review['id']), {'checks': [{'target': t, 'status': 'rejected' if t in ('entity:c', 'claim:grade3') else 'accepted',
+            'reason': 'Checked against the original source.'} for t in review['input']['targets']],
+            'findings': [{'target': 'entity:c', 'property': 'record', 'code': 'identity', 'evidence': ['t1'],
+                          'reason': 'Another reading gives this rock a different key.', 'resolution': 'Use the compared key.'},
+                         {'target': 'claim:grade3', 'property': 'value', 'code': 'unsupported_value', 'evidence': ['t1'],
+                          'reason': 'The grade is printed as 6c+, not 6c.', 'resolution': 'Read the grade again.'}],
+            'dispositions': []})
+        self.loop_round(identifier)
+        published = """SELECT f.* FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
+            WHERE p.interpretation_id=%s AND p.target=%s AND f.ready AND NOT f.superseded AND NOT f.removed"""
+        with connect() as db:
+            self.assertEqual(db.execute(published, (identifier, 'entity:c')).fetchall(), [], 'guarded: never published')
+            self.assertFalse(db.execute(published, (identifier, 'claim:grade3')).fetchall(),
+                             'a claim of a withheld rock goes with it')
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual(row['settled_reason'], budget.LOOP_REASON)
+            from rockingest_engine.interpretation import findings
+            self.assertIn('entity:c', {f['target'] for f in findings(db, identifier)}, 'it stays an open finding')
+
     def test_actual_graph_scope_scales_allowance_beyond_two_source_blocks(self):
         identifier, work, packet, _ = self.fresh(); self.spend(work, 16)
         deps = {'claim:'+str(i): str(i) for i in range(106)}

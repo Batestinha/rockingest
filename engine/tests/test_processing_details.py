@@ -97,6 +97,30 @@ class ProcessingDetailsTests(unittest.TestCase):
                                                 'attempt':1,'elapsedSeconds':10}])
             self.assertEqual(details['reviewTiming']['activeSeconds'],10)
 
+    def test_history_never_presents_an_unrecorded_start_as_a_measured_duration(self):
+        """2026-11-20: a unit whose start was never recorded (no call, no retained workflow row) showed its completion as
+        its start, a measured 0-second duration. Its start is now unrecorded and its place still follows its completion."""
+        source = self.source()
+        with connect() as db:
+            version = db.execute('SELECT id FROM versions WHERE source_id=%s AND current', (source['id'],)).fetchone()['id']
+            earlier, later, called = (add_unit(db, version, 'verify', uid(), {}) for _ in range(3))
+            now = datetime.now(timezone.utc)
+            for unit, finished in ((earlier, now - timedelta(minutes=30)), (later, now - timedelta(minutes=10)), (called, now - timedelta(minutes=20))):
+                db.execute("UPDATE units SET receipt='{}',completed_at=%s WHERE id=%s", (finished, unit))
+            attempt = uid()
+            db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,
+                settings_revision,reasoning_settings,prompt_sha256,state,created_at,finished_at)
+                VALUES(%s,%s,0,'verify',%s,'test','test',1,'{}',%s,'succeeded',%s,%s)''',
+                (attempt, called, uid(), 'a'*64, now - timedelta(minutes=25), now - timedelta(minutes=20)))
+            items = processing.history(db, str(source['id']))['items']
+            records = {row['id']: row for row in items}
+            for unit in (earlier, later):
+                self.assertIsNone(records[unit]['startedAt'])
+                self.assertIsNone(records[unit]['elapsedSeconds'], 'no measured duration without a recorded start')
+                self.assertIsNotNone(records[unit]['finishedAt'])
+            self.assertEqual(records[attempt]['elapsedSeconds'], 300)
+            self.assertEqual([row['id'] for row in items], [later, attempt, earlier], 'newest first, by start or else completion')
+
     def test_history_preserves_owned_referenced_and_container_page_locations(self):
         source = self.source()
         with connect() as db:

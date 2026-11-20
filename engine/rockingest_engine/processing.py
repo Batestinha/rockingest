@@ -48,13 +48,18 @@ def processed_page_count(db, version_id, stages):
 
 def details(db, source, version, progress, *, page_stages):
     now = datetime.now(timezone.utc)
+    # Each input/receipt field is read only for the units that use it: the stage of an extract (candidateBlob) or a web
+    # plan/outline (issues), the OCR note of a page's own unit, and (below) the page of a running unit. Reading them for
+    # every unit detoasted every 15-25 KB input and receipt: 23 s for Cabo's 45,888 units on each source-page load
+    # (2026-11-20). The same rows otherwise, by the same rules (timing.stage_for and the uses below). A workflow's start
+    # is looked up by its key: joined, the planner scanned all of dbos.workflow_status (859k rows, ~210 MB from disk).
     units = db.execute('''SELECT u.id,u.kind,u.attempt,u.receipt IS NOT NULL AS done,u.completed_at,
-        u.input->>'candidateBlob' AS candidate,u.input->>'pageId' AS page_id,u.input->'issues' AS issues,
-        u.receipt->'textPreparation'->'ocrPerformed' AS ocr_performed,
-        w.started_at_epoch_ms AS started_ms,
-        coalesce(u.receipt ?| array['replacedByRecipe','replacedByPhotoRecipe'],false) AS replaced
-        FROM units u LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
-        WHERE u.version_id=%s''', (version['id'],)).fetchall()
+        CASE WHEN u.kind='extract' THEN u.input->>'candidateBlob' END AS candidate,
+        CASE WHEN u.kind IN ('plan_web','outline_web') THEN u.input->'issues' END AS issues,
+        CASE WHEN owner.unit_id IS NOT NULL THEN u.receipt->'textPreparation'->'ocrPerformed' END AS ocr_performed,
+        (SELECT w.started_at_epoch_ms FROM dbos.workflow_status w WHERE w.workflow_uuid=u.workflow_id) AS started_ms
+        FROM units u LEFT JOIN (SELECT DISTINCT unit_id FROM pages WHERE version_id=%s AND container_page_id IS NULL) owner ON owner.unit_id=u.id
+        WHERE u.version_id=%s''', (version['id'], version['id'])).fetchall()
     spans = db.execute('SELECT * FROM execution_spans WHERE version_id=%s ORDER BY started_at', (version['id'],)).fetchall()
     attempts = db.execute('''SELECT a.unit_id,a.attempt,a.task,a.created_at,a.finished_at,a.state,u.kind FROM agent_attempts a
         JOIN units u ON u.id=a.unit_id WHERE u.version_id=%s''', (version['id'],)).fetchall()
@@ -129,6 +134,11 @@ def details(db, source, version, progress, *, page_stages):
         count = progress[key]
         stage(key, count['completed'], count['total'], count['total'] is not None and count['completed'] == count['total'])
     active = [s for s in spans if s['finished_at'] is None and (now-s['heartbeat_at']).total_seconds() <= timing.STALE_SECONDS]
+    if active:
+        for row in db.execute("SELECT id,input->>'pageId' AS page_id FROM units WHERE id=ANY(%s::uuid[])",
+                              (sorted({str(s['unit_id']) for s in active}),)).fetchall():
+            if str(row['id']) in by_unit:
+                by_unit[str(row['id'])]['page_id'] = row['page_id']
     page_map = {str(p['id']): p for p in pages}
     current = []
     for span in active:
@@ -158,7 +168,9 @@ HISTORY = '''WITH entries AS (
         WHEN u.kind IN ('verify','verify_web_plan','verify_web_outline','review_interpretation') THEN 'verification' WHEN u.kind='transcribe' THEN 'ocr'
         WHEN u.kind IN ('render_web','render_document','plan_web','outline_web') THEN 'conversion' WHEN u.kind IN ('extract','understand') THEN 'extraction' ELSE 'capture' END AS stage,
    coalesce(a.attempt,u.attempt) AS attempt,a.model,a.state AS agent_state,a.error_code AS agent_error,
-   coalesce(a.created_at,to_timestamp(w.started_at_epoch_ms/1000.0),u.completed_at) AS started_at,
+   -- A start is measured (the call's or its workflow's), never borrowed from the completion: that showed a measured
+   -- 0-second duration for work whose start was never recorded, or whose workflow row is no longer retained.
+   coalesce(a.created_at,to_timestamp(w.started_at_epoch_ms/1000.0)) AS started_at,
    coalesce(a.finished_at,u.completed_at) AS finished_at,
    coalesce(parent.id,p.id,owned.id) AS page_id,coalesce(rp.ordinal,parent.number,p.number,owned.number) AS page_number,
    u.input->'issues' AS issues,CASE WHEN a.attempt IS NULL OR a.attempt=u.attempt THEN u.error_code ELSE NULL END AS error_code,
@@ -195,7 +207,8 @@ def history(db, source_id, version_id=None, offset=0, category='all'):
     where = '' if category == 'all' else ' WHERE stage=%s'
     args = (version['id'], version['id'], version['id']) + ((category,) if category != 'all' else ())
     count = db.execute(HISTORY+' SELECT count(*) AS n FROM entries'+where, args).fetchone()['n']
-    rows = db.execute(HISTORY+' SELECT * FROM entries'+where+' ORDER BY started_at DESC,id DESC LIMIT 25 OFFSET %s', args+(max(0,offset),)).fetchall()
+    # Entries without a recorded start keep their place by completion, as before.
+    rows = db.execute(HISTORY+' SELECT * FROM entries'+where+' ORDER BY coalesce(started_at,finished_at) DESC,id DESC LIMIT 25 OFFSET %s', args+(max(0,offset),)).fetchall()
     return {'documentId': str(version['id']), 'items': [history_row(db, row) for row in rows], 'total': count}
 
 

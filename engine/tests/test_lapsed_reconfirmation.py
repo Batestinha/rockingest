@@ -1,0 +1,169 @@
+"""A retired reviewer's approval of a value the owner already holds is restored, paced, and only that (2026-11-20)."""
+import unittest
+from unittest.mock import patch
+
+import test_engine as fixtures
+from psycopg.types.json import Jsonb
+from rockingest_engine import auto_publish, fact_revisions
+from rockingest_engine.db import connect, uid
+
+
+class TheWakeIsPaced(unittest.TestCase):
+    """reconfirm takes whole subjects while the climbs they wake fit the window's room."""
+
+    def run_pass(self, wakes, recent=0, facts_per_subject=2):
+        facts = [{'id': f'{s}-{i}', 'reconfirm_subject': s, 'fact_sha256': 'x'} for s in wakes for i in range(facts_per_subject)]
+        delivered = {}
+
+        class Db:
+            def execute(self, sql, params=None):
+                class R:
+                    def fetchone(self):
+                        return {'n': recent} if 'sum((details' in sql else {'?column?': 1}
+                return R()
+        with patch.object(auto_publish, 'reconfirmable', return_value=facts), \
+                patch.object(auto_publish, 'woken', return_value={s: set(c) for s, c in wakes.items()}), \
+                patch.object(auto_publish, 'deliver', side_effect=lambda db, version, chosen, reason: delivered.update(
+                    facts=chosen, reason=reason) or 'request-1'), \
+                patch.object(auto_publish, 'audit') as audit:
+            auto_publish._reconfirm_empty.clear()
+            request = auto_publish.reconfirm(Db(), {'id': 'v', 'source_id': 's'})
+        return request, delivered, audit
+
+    def test_subjects_are_taken_whole_until_the_room_is_full(self):
+        wakes = {'a': [f'a{i}' for i in range(200)], 'b': [f'b{i}' for i in range(150)], 'c': ['c1'], 'd': []}
+        request, delivered, audit = self.run_pass(wakes)
+        self.assertEqual(request, 'request-1')
+        self.assertEqual({f['reconfirm_subject'] for f in delivered['facts']}, {'a', 'c', 'd'}, 'b would pass 300')
+        self.assertEqual(delivered['reason'], auto_publish.RECONFIRM_REASON)
+        self.assertEqual(audit.call_args.args[4]['climbs'], 201)
+
+    def test_a_subject_larger_than_the_room_goes_alone_into_an_empty_window(self):
+        request, delivered, _ = self.run_pass({'big': [f'x{i}' for i in range(500)], 'small': ['s1']})
+        self.assertEqual({f['reconfirm_subject'] for f in delivered['facts']}, {'big'})
+        request, delivered, _ = self.run_pass({'big': [f'x{i}' for i in range(500)]}, recent=10)
+        self.assertIsNone(request, 'not into a window already used')
+
+    def test_a_full_window_waits(self):
+        request, delivered, _ = self.run_pass({'a': ['a1']}, recent=auto_publish.RECONFIRM_CLIMBS)
+        self.assertIsNone(request)
+        self.assertEqual(delivered, {})
+
+
+class Restored(unittest.TestCase):
+    setUpClass = classmethod(lambda cls: fixtures.PersistenceTests.setUpClass.__func__(cls))
+    tearDownClass = classmethod(lambda cls: fixtures.PersistenceTests.tearDownClass.__func__(cls))
+    setUp = fixtures.PersistenceTests.setUp
+    source = fixtures.PersistenceTests.source
+    ready_fact = fixtures.PersistenceTests.ready_fact
+
+    def lapsed(self, db, *, delivered=True, same=True, uncertain=False, automatic=True, uploader=True):
+        """A ready fact approved by a since retired reviewer, its subject held by an open reading."""
+        source, base = self.ready_fact()
+        version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+        subject = fact_revisions.bind_subject(db, source['id'], {'key': base['subject_key']})
+        fact_revisions.materialize(db, base, subject_id=subject,
+                                   observation=fact_revisions.observation_id(db, source['id'], subject, base['field']))
+        fact = db.execute('SELECT * FROM facts WHERE id=%s', (base['id'],)).fetchone()
+        reviewer, request = uid(), uid()
+        db.execute('''INSERT INTO decision_requests(id,source_id,actor_id,input_sha256,input,payload,payload_sha256,state,authorization_id)
+            VALUES(%s,%s,%s,'a',%s,'{}','a','committed',%s)''', (request, source['id'], reviewer, Jsonb({'kind': 'review'}), uid()))
+        db.execute('''INSERT INTO deliveries(id,version_id,payload,payload_sha256,authorization_id,workflow_id,state)
+            VALUES(%s,%s,'{}','a',%s,'w',%s)''', (request, version['id'], uid(), 'delivered' if delivered else 'reviewed'))
+        db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note)
+            VALUES(%s,%s,%s,%s,'approved',%s,%s,%s,'')''', (uid(), request, fact['id'], reviewer,
+            fact['fact_sha256'] if same else 'b' * 64, fact['evidence_sha256'], Jsonb(fact['value'])))
+        db.execute('''INSERT INTO retired_reviewers(user_id,reason,evidence,request_id) VALUES(%s,'Retired fixture cohort','{}','fixture')''',
+                   (reviewer,))
+        root, revision = uid(), uid()
+        db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,'fixture','active') ON CONFLICT DO NOTHING", (version['id'],))
+        db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state)
+            VALUES(%s,%s,'fixture:held',%s,'[]',1,'repairing')''', (root, version['id'], 'a' * 64))
+        db.execute('''INSERT INTO interpretation_revisions(id,interpretation_id,work_id,graph_blob,validation)
+            VALUES(%s,%s,%s,%s,'[]')''', (revision, root, base['unit_id'], 'b' * 64))
+        db.execute('''INSERT INTO interpretation_publications(interpretation_id,target,dependency_sha256,fact_id,revision_id)
+            VALUES(%s,'claim:held','c',%s,%s)''', (root, fact['id'], revision))
+        db.execute('UPDATE facts SET uncertain=%s WHERE id=%s', (uncertain, fact['id']))
+        db.execute('UPDATE sources SET auto_publish=%s,actor_id=%s WHERE id=%s',
+                   (automatic, source['actor_id'] if uploader else None, source['id']))
+        auto_publish._reconfirm_empty.clear()
+        return version, db.execute('SELECT * FROM facts WHERE id=%s', (fact['id'],)).fetchone(), reviewer
+
+    def ids(self, rows):
+        return {str(r['id']) for r in rows}
+
+    def test_unchanged_delivered_and_clean_is_reconfirmed_without_waiting_for_settlement(self):
+        with connect() as db:
+            version, fact, reviewer = self.lapsed(db)
+            self.assertNotIn(str(fact['id']), self.ids(auto_publish.clean_facts(db, version['id'])), 'its subject is held')
+            self.assertIn(str(fact['id']), self.ids(auto_publish.reconfirmable(db, version['id'], version['source_id'])))
+            request = auto_publish.reconfirm(db, version)
+            self.assertTrue(request)
+            decision = db.execute('''SELECT d.*,q.input,q.payload FROM decisions d JOIN decision_requests q ON q.id=d.request_id
+                WHERE d.fact_id=%s AND d.request_id=%s''', (fact['id'], request)).fetchone()
+            self.assertTrue(decision['note'].startswith('Automatic: reconfirmed'))
+            self.assertEqual(decision['fact_sha256'], fact['fact_sha256'], 'the exact value the owner holds')
+            self.assertTrue(decision['input'].get('system'))
+            self.assertNotEqual(str(decision['actor_id']), reviewer, 'never the retired reviewer')
+            self.assertNotEqual(decision['payload']['submittedByUserId'], reviewer)
+            self.assertEqual(self.ids(auto_publish.reconfirmable(db, version['id'], version['source_id'])) & {str(fact['id'])}, set(),
+                             'a system decision never lapses')
+            self.assertTrue(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action=%s", (version['id'], auto_publish.RECONFIRMED)).fetchone())
+            db.rollback()
+
+    def test_a_changed_value_a_doubt_or_a_never_delivered_approval_stays_open(self):
+        for case in ({'same': False}, {'uncertain': True}, {'delivered': False}):
+            with connect() as db:
+                version, fact, _ = self.lapsed(db, **case)
+                self.assertNotIn(str(fact['id']), self.ids(auto_publish.reconfirmable(db, version['id'], version['source_id'])), case)
+                self.assertIsNone(auto_publish.reconfirm(db, version), case)
+                self.assertNotIn(str(fact['id']), self.ids(auto_publish.clean_facts(db, version['id'])), 'still waits for settlement')
+                db.rollback()
+
+    def test_a_source_reviewing_every_record_keeps_them_for_a_person(self):
+        with connect() as db:
+            version, fact, _ = self.lapsed(db, automatic=False)
+            self.assertIsNone(auto_publish.reconfirm(db, version))
+            self.assertFalse(db.execute("SELECT 1 FROM decisions WHERE fact_id=%s AND note LIKE 'Automatic:%%'", (fact['id'],)).fetchone())
+            db.rollback()
+
+    def test_a_later_revision_goes_the_normal_way(self):
+        with connect() as db:
+            version, fact, _ = self.lapsed(db)
+            successor = db.execute('UPDATE facts SET value=%s WHERE id=%s RETURNING *', (Jsonb('7B'), fact['id'])).fetchone()
+            subject = db.execute('SELECT source_subject_id FROM source_entity_bindings WHERE entity_key=%s', (fact['subject_key'],)).fetchone()
+            revision = db.execute('SELECT observation_id FROM source_fact_revisions WHERE id=%s', (fact['delivery_revision_id'],)).fetchone()
+            fact_revisions.materialize(db, successor, subject_id=str(subject['source_subject_id']),
+                                       observation=str(revision['observation_id']), successor=True)
+            self.assertNotIn(str(fact['id']), self.ids(auto_publish.reconfirmable(db, version['id'], version['source_id'])),
+                             'not the value the retired reviewer approved')
+            db.rollback()
+
+    def test_the_stand_in_submitter_is_never_a_retired_reviewer_while_a_current_one_exists(self):
+        with connect() as db:
+            version, fact, reviewer = self.lapsed(db)
+            request = auto_publish.reconfirm(db, version)
+            payload = db.execute('SELECT payload FROM decision_requests WHERE id=%s', (request,)).fetchone()['payload']
+            uploader = str(db.execute('SELECT actor_id FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['actor_id'])
+            self.assertEqual(payload['submittedByUserId'], uploader)
+            # The next system delivery stands in the same person: a reconfirmation ("Automatic:") is never the stand-in.
+            from rockingest_engine.place_positions import deliver
+            other = db.execute('SELECT * FROM facts WHERE id=%s', (fact['id'],)).fetchone()
+            again = deliver(db, version, [other], 'fixture next delivery')
+            self.assertEqual(db.execute('SELECT payload FROM decision_requests WHERE id=%s', (again,)).fetchone()['payload']['submittedByUserId'], uploader)
+            db.rollback()
+
+    def test_without_a_current_decider_or_uploader_the_retired_stand_in_is_kept_and_said_once(self):
+        with connect() as db:
+            version, fact, reviewer = self.lapsed(db, uploader=False)
+            request = auto_publish.reconfirm(db, version)
+            self.assertTrue(request, 'deliveries never stop for it')
+            payload = db.execute('SELECT payload FROM decision_requests WHERE id=%s', (request,)).fetchone()['payload']
+            self.assertEqual(payload['submittedByUserId'], reviewer)
+            said = db.execute("SELECT details FROM audit WHERE resource_id=%s AND action='facts.stand_in_retired'", (version['id'],)).fetchall()
+            self.assertEqual([s['details']['reason'] for s in said], ['stand-in: no current decider or uploader'])
+            db.rollback()
+
+
+if __name__ == '__main__':
+    unittest.main()
