@@ -60,7 +60,8 @@ class OnceAfterTheReadingSettles(unittest.TestCase):
 class WiredWhereReadingsSettle(unittest.TestCase):
     def test_apply_wakes_a_paced_few_sectors_and_a_newly_unstated_sector_wakes_too(self):
         apply = inspect.getsource(sector_access.apply)
-        self.assertIn('woke < MOST_WOKEN_PER_PASS and wake_held(', apply)
+        self.assertIn('if woke >= MOST_WOKEN_PER_PASS:', apply)
+        self.assertIn('elif wake_held(', apply)
         self.assertLess(apply.index('unit, confirmed = settled'), apply.index('wake_held('))
         due = inspect.getsource(sector_access.due)
         self.assertIn('if not_stated(db, version, key, place, context, blocked) and blocked:', due)

@@ -146,6 +146,9 @@ A claim with "inheritedFrom" is access the guide states for that other place its
 a parking, or a walk from a parking. Confirm it only if the guide shows that this access also reaches THIS sector (for
 example the map or page it comes from names or holds this sector, or the walk leads to it); reject it when it reaches only
 the other place. A claim "parking_match" with "sharedFrom" asks whether the words name a parking pinned for that other place.
+A claim with "onlyParking" says the listed parking is the only parking the guide states for the area that holds this
+sector, and this sector's own words name no parking: confirm it unless a line says this sector is reached from another
+parking or place, or shows the parking is plainly somewhere else; its quote is the area's own statement of the parking.
 A parking or inherited claim may carry "pinLiesAt": what a public map finds at that pin's point (the nearest mapped place and its
 address), never the guide's words. It can show that the landmark the words name (a restaurant, a beach, a fort, a road) is
 where the pin is, or that it is somewhere else. It never confirms a claim by itself. The same holds for the landmarks listed as
@@ -294,6 +297,10 @@ def sector_context(db, version, structure, place_key, place):
         point = geometry.get('coordinates') if geometry.get('type') == 'Point' else None
         parkings.append({'name': row['subject_name'], 'point': point, 'where': raw.get('relativeLocation') or raw.get('coordinateText'),
                          'basis': 'printed', 'subject': str(row['source_subject_id'])})
+    if not any(parking.get('point') for parking in parkings):
+        # The guide states its parkings once, for the area, and its sectors say "10 minutes from parking P1" (São Pedro,
+        # Baía do Mexilhoeiro, Purgatório, 2026-11-20): with no positioned parking of its own, the area's are listed too.
+        parkings += area_parkings(db, version, structure, place['subject'])
     drawn = [{'name': row['name'], 'parking': row['parking']} for row in db.execute('''SELECT DISTINCT f.value->>'name' AS name,
         f.value->'parking'->>'name' AS parking FROM facts f WHERE f.version_id=%s AND f.subject_key=%s AND f.recipe=%s
         AND f.field='approach_route' AND NOT f.superseded AND NOT f.removed ORDER BY 1,2''',
@@ -394,10 +401,71 @@ def supersede_open(db, version, place_key, current):
                                place_key, current))
 
 
+def area_parkings(db, version, structure, node):
+    """Positioned parkings the sector's outline ancestors state: printed on the area (or region) itself, on a reading the
+    outline adopted as it, or on a place under either. A place under a sector is that sector's, never listed here. Each
+    says which place states it (sharedFrom 'area <name>'); 'areaLevel' marks the sector's own area."""
+    nodes, legacy = structure['nodes'], structure.get('legacy') or {}
+    chain, seen, parent = [], set(), (nodes.get(node) or {}).get('parentSubjectId')
+    while parent and parent in nodes and parent not in seen:
+        seen.add(parent)
+        chain.append(parent)
+        parent = nodes[parent].get('parentSubjectId')
+    owners = {}
+    for ancestor in chain:
+        for subject in [ancestor, *sorted(s for s, n in legacy.items() if n == ancestor)]:
+            owners.setdefault(subject, ancestor)
+    if not owners:
+        return []
+    rows = db.execute('''SELECT f.id fact,b.source_subject_id::text subject,pb.source_subject_id::text parent,f.subject_name,f.value
+        FROM facts f JOIN source_entity_bindings b ON b.entity_key=f.subject_key
+        LEFT JOIN entities e ON e.key=f.subject_key AND e.version_id=f.version_id
+        LEFT JOIN source_entity_bindings pb ON pb.entity_key=e.parent_key
+        WHERE f.version_id=%s AND f.field='spatial_observation' AND f.value->>'role'='parking'
+        AND f.ready AND NOT f.uncertain AND NOT f.superseded AND NOT f.removed
+        AND (b.source_subject_id::text=ANY(%s) OR pb.source_subject_id::text=ANY(%s)) ORDER BY f.id LIMIT 40''',
+        (version['id'], sorted(owners), sorted(owners))).fetchall()
+    found = []
+    for row in rows:
+        geometry = ((row['value'] or {}).get('normalized') or {}).get('geometry') or {}
+        ancestor = owners.get(row['subject']) or owners.get(row['parent'])
+        if geometry.get('type') != 'Point' or not ancestor:
+            continue
+        raw = row['value'].get('raw') or {}
+        entry = {'name': row['subject_name'], 'point': geometry['coordinates'],
+                 'where': raw.get('coordinateText') or raw.get('relativeLocation'), 'basis': 'printed',
+                 'subject': row['subject'], 'fact': str(row['fact']), 'sharedFrom': 'area ' + nodes[ancestor]['name'],
+                 'areaLevel': ancestor == chain[0]}
+        if not any(entry['name'] == other['name'] and same_parking(entry, other) for other in found):
+            found.append(entry)
+    return found
+
+
+# A sector line that speaks of parking or of parking the car (Portuguese, Spanish or English).
+OWN_PARKING_WORDS = re.compile(r'\b(?:estacion\w*|parque\w*|parking|park|parked|aparca\w*|car\s*park)\b')
+
+
+def only_parking(context):
+    """(ref, parking) when the area holding this sector states exactly one parking place, as the only positioned parking
+    listed, and no line of this sector's own speaks of parking; else None (contract session, 2026-11-20). Points within
+    SAME_PARKING_METRES are one place (one page printing it twice, or a café beside the lot)."""
+    if any(not line.get('shared') and OWN_PARKING_WORDS.search(plain(line['text'])) for line in context['said']):
+        return None
+    positioned = {ref: p for ref, p in context['parkings'].items() if p.get('point')}
+    area = {ref: p for ref, p in positioned.items() if p.get('areaLevel')}
+    if not area or len(area) != len(positioned):
+        return None
+    ref, first = sorted(area.items())[0]
+    return (ref, first) if all(_near(first['point'], other['point']) for other in area.values()) else None
+
+
 NOT_STATED = 'access.sector_not_stated'
 SETTLED_WOKE = 'access.sector_settled_woke'
 # Sectors whose held climbs one pass wakes: the first pass after a release finds every settled reading at once.
 MOST_WOKEN_PER_PASS = 5
+# Versions whose last pass reached that bound: the positions pass reads them again on its next round, not after
+# POSITIONS_RECHECK_SECONDS (a quiet source's token may not move, 2026-11-20).
+wake_more = set()
 _UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 
 
@@ -515,6 +583,11 @@ def claims(context, reading):
     for item in context.get('inherited') or []:
         found.append({'id': item['ref'], 'kind': 'inherited_applies', 'quote': item['text'], 'readFor': item['from'],
                       'inheritedFrom': item['from']})
+    only = only_parking(context) if not reading['parkings'] else None
+    if only:
+        ref, parking = only
+        found.append({'id': 'O0', 'kind': 'only_parking', 'quote': only_quote(parking), 'parking': ref,
+                      'readFor': parking['sharedFrom'], 'onlyParking': True})
     # Words read for a sibling's page or the area (shared_lines) apply to this sector only once verified.
     for kind, prefix in (('parkings', 'K'), ('approaches', 'A'), ('tide', 'T')):
         for index, claim in enumerate(reading.get(kind) or []):
@@ -523,6 +596,10 @@ def claims(context, reading):
                 found.append({'id': f'S{prefix}{index}', 'kind': 'shared_applies', 'quote': claim['quote'],
                               'readFor': line['shared'], **({'parking': claim['parking']} if claim.get('parking') else {})})
     return found
+
+
+def only_quote(parking):
+    return f"{parking['name']}: {parking.get('where') or ''}".strip(': ')[:2000]
 
 
 def shared_confirmed(context, reading, confirmed, claim_id):
@@ -568,6 +645,7 @@ def perform_verify(unit, settings):
                         **({'readFor': c['readFor']} if c.get('readFor') else {}),
                         **({'inheritedFrom': c['inheritedFrom']} if c.get('inheritedFrom') else {}),
                         **({'sharedFrom': c['sharedFrom']} if c.get('sharedFrom') else {}),
+                        **({'onlyParking': True} if c.get('onlyParking') else {}),
                         **({'nameInGuide': c['name']} if c.get('name') else {})} for c in data['claims']],
             **shown(data['context'])}
     result = provider.invoke('topo_verification', VERIFY_PROMPT + json.dumps(body, ensure_ascii=False, default=str),
@@ -668,6 +746,13 @@ def wanted_facts(context, reading, confirmed, held=None):
                            {'schemaVersion': 1, 'parking': _parking_value(landmark_named(context, parking, stated)),
                             'evidence': stated['quote'][:10000]},
                            _line_of(context, stated['quote'])))
+    only = only_parking(context) if 'O0' in confirmed and not reading['parkings'] else None
+    if only:
+        # The only parking the area states, verified for this sector, cited as the area's own statement of it.
+        _ref, parking = only
+        wanted.append(('served_by_parking', f"{sector}|v2|{parking['name']}",
+                       {'schemaVersion': 1, 'parking': _parking_value(parking), 'evidence': only_quote(parking)},
+                       {'fact': parking['fact'], 'inheritedFrom': parking['sharedFrom']}))
     for index, approach in enumerate(reading['approaches']):
         if not shared_confirmed(context, reading, confirmed, f'SA{index}'):
             continue  # Words read for another place that were not confirmed for this sector.
@@ -783,6 +868,7 @@ def apply(db, version, eligible_subjects=None):
         return []
     places, structure = map_access.outline_places(db, version)
     source, written, woke = str(version['source_id']), [], 0
+    wake_more.discard(str(version['id']))
     for key, place in sorted(places.items()):
         if place['kind'] != 'SECTOR' or eligible_subjects is not None and key not in eligible_subjects:
             continue
@@ -793,7 +879,9 @@ def apply(db, version, eligible_subjects=None):
         if not subject:
             continue
         unit, confirmed = settled
-        if woke < MOST_WOKEN_PER_PASS and wake_held(db, version, structure, place['subject'], unit['id'],
+        if woke >= MOST_WOKEN_PER_PASS:
+            wake_more.add(str(version['id']))
+        elif wake_held(db, version, structure, place['subject'], unit['id'],
                                                     {'reading': str(unit['id']), 'confirmed': len(confirmed)}) is not None:
             woke += 1
         context = unit['input']['context']

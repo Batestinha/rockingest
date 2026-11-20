@@ -1519,6 +1519,9 @@ def schedule(db):
             db.commit()
             # The token from before this pass: its own writes bring one more pass, which then writes nothing.
             _positions_checked[key] = (time.monotonic(), tokens.get(key), paused, human)
+            from .sector_access import wake_more
+            if key in wake_more:
+                _positions_checked.pop(key, None)  # More settled sectors to wake: read again next round.
         except Exception:
             db.rollback()
             _positions_checked.pop(key, None)

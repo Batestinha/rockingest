@@ -1,0 +1,137 @@
+"""A sector with no parking of its own sees the parkings its guide's area states (São Pedro, Mexilhoeiro, 2026-11-20)."""
+import inspect
+import os
+import unittest
+from unittest.mock import patch
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from psycopg.types.json import Jsonb
+
+from rockingest_engine import place_positions, sector_access as access
+
+AREA_P = {'name': 'Baía do Mexilhoeiro', 'point': [-9.435589, 38.694108], 'where': '38°41\'38.8"N 9°26\'08.1"W', 'basis': 'printed',
+          'subject': 'area', 'fact': 'fact-1', 'sharedFrom': 'area Baía do Mexilhoeiro', 'areaLevel': True}
+
+
+def context(parkings, said=()):
+    return {'sector': {'key': 'sector-key', 'subject': 'node', 'name': 'Preto e Branco'},
+            'said': [{'ref': f'L{i}', 'field': 'access', 'subject': 'Preto e Branco', 'text': text, **extra}
+                     for i, (text, extra) in enumerate(said, 1)],
+            'parkings': {f'P{i}': p for i, p in enumerate(parkings, 1)}, 'trails': [], 'drawn': []}
+
+
+EMPTY = {'parkings': [], 'approaches': [], 'tide': []}
+
+
+class TheOnlyParkingOfTheArea(unittest.TestCase):
+    def test_one_area_parking_and_no_own_words_of_parking_is_the_only_parking(self):
+        ctx = context([AREA_P], said=[('Sit start with jug and exit with cracks.', {})])
+        self.assertEqual(access.only_parking(ctx), ('P1', AREA_P))
+
+    def test_one_place_printed_twice_or_beside_a_cafe_is_one_parking(self):
+        near = {**AREA_P, 'name': 'Roulote Hot Dogs', 'point': [-9.435722, 38.694056]}
+        self.assertEqual(access.only_parking(context([AREA_P, near]))[0], 'P1')
+
+    def test_distinct_area_parkings_stay_held_unless_words_pick_one(self):
+        # Vivendas guard: three coordinates that are not one place are never "the only parking".
+        far = {**AREA_P, 'name': 'Parking 2', 'point': [-9.427861, 38.754778]}
+        self.assertIsNone(access.only_parking(context([AREA_P, far])))
+
+    def test_own_words_of_parking_or_another_positioned_parking_never_inherit(self):
+        self.assertIsNone(access.only_parking(context([AREA_P], said=[('10 minutes from the parking P1.', {})])))
+        self.assertIsNone(access.only_parking(context([AREA_P], said=[('Estacionar junto à igreja.', {})])))
+        own = {'name': 'Sector lot', 'point': [-9.43, 38.69], 'basis': 'printed', 'subject': 's'}
+        self.assertIsNone(access.only_parking(context([AREA_P, own])))
+        region = {**AREA_P, 'areaLevel': False, 'sharedFrom': 'area Sintra'}
+        self.assertIsNone(access.only_parking(context([region])), 'a region parking is matched by words only')
+        # Words read for another place are not this sector's own: they do not stop the area's only parking.
+        shared = context([AREA_P], said=[('Park at the lot.', {'shared': 'page of Porco Voador'})])
+        self.assertEqual(access.only_parking(shared)[0], 'P1')
+
+    def test_it_is_a_verified_claim_and_only_a_confirmed_one_is_written(self):
+        ctx = context([AREA_P])
+        found = access.claims(ctx, EMPTY)
+        self.assertEqual([(c['id'], c['kind'], c['parking'], c['onlyParking']) for c in found], [('O0', 'only_parking', 'P1', True)])
+        self.assertIn('Baía do Mexilhoeiro', found[0]['quote'])
+        with patch('rockingest_engine.climbing_core.validate_claim'):
+            self.assertEqual(access.wanted_facts(ctx, EMPTY, set()), [])
+            wanted = access.wanted_facts(ctx, EMPTY, {'O0'})
+        self.assertEqual([(f, i) for f, i, _v, _l in wanted], [('served_by_parking', 'sector-key|v2|Baía do Mexilhoeiro')])
+        self.assertEqual(wanted[0][2]['parking']['point'], AREA_P['point'])
+        self.assertEqual(wanted[0][3], {'fact': 'fact-1', 'inheritedFrom': 'area Baía do Mexilhoeiro'}, 'cited as the area statement')
+        with_words = {'parkings': [{'quote': 'Park by the church.', 'name': 'church', 'parking': None}], 'approaches': [], 'tide': []}
+        self.assertFalse([c for c in access.claims(ctx, with_words) if c['kind'] == 'only_parking'])
+
+    def test_the_verifier_is_told_what_the_flag_means(self):
+        self.assertIn('"onlyParking"', access.VERIFY_PROMPT)
+        self.assertIn("'onlyParking': True", inspect.getsource(access.perform_verify))
+
+
+class WiredWhereTheSectorHasNoParking(unittest.TestCase):
+    def test_area_parkings_are_listed_only_without_a_positioned_parking_of_its_own(self):
+        source = inspect.getsource(access.sector_context)
+        self.assertIn("if not any(parking.get('point') for parking in parkings):", source)
+        self.assertLess(source.index('area_parkings('), source.index('for landmark in landmarks('))
+
+    def test_a_version_whose_wake_reached_the_bound_is_read_again_next_round(self):
+        self.assertIn('wake_more.add(str(version', inspect.getsource(access.apply))
+        self.assertIn('if key in wake_more:', inspect.getsource(place_positions.schedule))
+
+
+@unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
+class WhatTheAreaStates(unittest.TestCase):
+    def setUp(self):
+        import psycopg
+        from psycopg.rows import dict_row
+        url = urlsplit(os.environ['ENGINE_DATABASE_URL'])
+        self.assertIn(url.hostname, ('localhost', '127.0.0.1', 'database-test'))
+        self.assertEqual(url.path, '/rockingest_test')
+        self.db = psycopg.connect(os.environ['ENGINE_DATABASE_URL'], row_factory=dict_row)
+        self.addCleanup(self.db.close)
+        self.db.execute('''CREATE TEMP TABLE facts(id uuid,version_id uuid,subject_key text,subject_name text,field text,value jsonb,
+              ready boolean DEFAULT true,uncertain boolean DEFAULT false,superseded boolean DEFAULT false,removed boolean DEFAULT false);
+            CREATE TEMP TABLE source_entity_bindings(entity_key text,source_subject_id uuid);
+            CREATE TEMP TABLE entities(key text,version_id uuid,parent_key text);''')
+        self.version = {'id': str(uuid4())}
+        self.area, self.legacy_area, self.sector, self.region = (str(uuid4()) for _ in range(4))
+        self.structure = {'nodes': {self.region: {'kind': 'REGION', 'name': 'Sintra', 'parentSubjectId': None},
+                                    self.area: {'kind': 'AREA', 'name': 'São Pedro', 'parentSubjectId': self.region},
+                                    self.sector: {'kind': 'SECTOR', 'name': 'Blackwoods', 'parentSubjectId': self.area}},
+                          'legacy': {self.legacy_area: self.area}, 'legacyRocks': {}}
+        for subject in (self.area, self.legacy_area, self.sector, self.region):
+            self.bind(subject, None)
+
+    def bind(self, subject, parent):
+        self.db.execute('INSERT INTO source_entity_bindings VALUES(%s,%s)', ('key-' + subject, subject))
+        self.db.execute('INSERT INTO entities VALUES(%s,%s,%s)', ('key-' + subject, self.version['id'], 'key-' + parent if parent else None))
+
+    def parking(self, subject, name, point=(-9.380480, 38.790939), **flags):
+        value = {'role': 'parking', 'raw': {'coordinateText': f'{point[1]}, {point[0]}'} if point else {'relativeLocation': 'Rua da Santa Eufémia'},
+                 'normalized': {'geometry': {'type': 'Point', 'coordinates': list(point)} if point else None}}
+        self.db.execute('''INSERT INTO facts(id,version_id,subject_key,subject_name,field,value,uncertain) VALUES(%s,%s,%s,%s,'spatial_observation',%s,%s)''',
+                        (str(uuid4()), self.version['id'], 'key-' + subject, name, Jsonb(value), flags.get('uncertain', False)))
+
+    def test_the_area_and_its_places_but_never_a_sector_s_or_a_doubtful_one(self):
+        p1 = str(uuid4()); self.bind(p1, self.legacy_area)  # a place under the reading the outline adopted as the area
+        p2 = str(uuid4()); self.bind(p2, self.legacy_area)
+        mine = str(uuid4()); self.bind(mine, self.sector)
+        self.parking(p1, 'Place P1')
+        self.parking(p1, 'Place P1')  # printed twice: one parking
+        self.parking(p2, 'Place P2', point=(-9.3864, 38.785852))
+        self.parking(p2, 'Place P2', point=None)  # an address without a point is not listed
+        self.parking(mine, 'Sector lot', point=(-9.39, 38.79))
+        self.parking(self.legacy_area, 'Bairro', point=(-9.3, 38.7), uncertain=True)
+        self.parking(self.region, 'Sintra station', point=(-9.38, 38.80))
+        found = access.area_parkings(self.db, self.version, self.structure, self.sector)
+        self.assertEqual(sorted((p['name'], p['sharedFrom'], p['areaLevel']) for p in found),
+                         [('Place P1', 'area São Pedro', True), ('Place P2', 'area São Pedro', True), ('Sintra station', 'area Sintra', False)])
+        self.assertTrue(all(p['basis'] == 'printed' and p['fact'] for p in found))
+
+    def test_a_sector_outside_any_area_lists_none(self):
+        lone = {'nodes': {self.sector: {'kind': 'SECTOR', 'name': 'Lone', 'parentSubjectId': None}}, 'legacy': {}}
+        self.assertEqual(access.area_parkings(self.db, self.version, lone, self.sector), [])
+
+
+if __name__ == '__main__':
+    unittest.main()
