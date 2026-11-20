@@ -59,8 +59,9 @@ const RowTree=memo(function RowTree(props:TreeProps){
     const label=t(factFieldLabel(fact)),title=subjectTitle(subject);
     return <div key={fact.key} data-fact-key={fact.key} data-field={fact.field} className={`adaptive-fact ${props.activeFact===fact.key?'active':''} ${narrativeField(fact.field)?'narrative-fact':''} ${isSpatial(fact.value)?'spatial-fact-card':''}`}>
       <div className="adaptive-fact-label">
-        <Checkbox aria-label={t('Select {0} for {1}',label,title)} checked={selected.includes(fact.key)} disabled={!canReview||busy||!reviewable(fact)}
-          onChange={event=>onSelect([fact.key],event.target.checked)}/>
+        {/* Only a reviewer selects facts: read-only evidence (proposal review, automatic mode) shows none. */}
+        {canReview?<Checkbox aria-label={t('Select {0} for {1}',label,title)} checked={selected.includes(fact.key)} disabled={busy||!reviewable(fact)}
+          onChange={event=>onSelect([fact.key],event.target.checked)}/>:null}
         <Button type="text" className="fact-evidence-link" aria-label={t('Show evidence for {0}',`${label} · ${title}`)} onClick={()=>onFocus(subject,fact)}>{label}</Button>
       </div>
       <div onClick={event=>{event.stopPropagation();if(!(event.target as HTMLElement).closest('button,a'))onFocus(subject,fact);}}><FactText fact={fact} workspace={workspace} onReference={props.onReference}/></div>
