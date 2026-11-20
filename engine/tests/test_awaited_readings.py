@@ -42,6 +42,33 @@ class OneSlotForTheAwaitedReading(unittest.TestCase):
         self.assertIs(scheduler.choose([reading, closing], {}, finish_reviews=True, read_awaited=True), closing)
         self.assertIs(scheduler.choose([reading, closing], {}, finish_reviews=False, read_awaited=True), reading)
 
+    def test_the_document_closest_to_waking_a_climb_goes_first(self):
+        # Cabo da Roca, 2026-11-20: Praia da Ursa's climbs need 13 roots; Espinhaço's need 66, starting earlier in order.
+        espinhaco = unit('espinhaco', kind='understand', ordinal=2231, lane='advance', awaited_reading=True,
+                         awaited_rank=climb_work.reading_rank(66, 31, 2231))
+        ursa = unit('ursa', kind='understand', ordinal=2288, lane='advance', awaited_reading=True,
+                    awaited_rank=climb_work.reading_rank(13, 2, 2288))
+        self.assertIs(scheduler.choose([espinhaco, ursa], {}, read_awaited=True), ursa)
+
+    def test_more_waiting_climbs_break_a_tie_and_unscored_roots_come_last(self):
+        few = unit('few', kind='understand', ordinal=1, awaited_reading=True, awaited_rank=climb_work.reading_rank(8, 1, 1))
+        many = unit('many', kind='understand', ordinal=9, awaited_reading=True, awaited_rank=climb_work.reading_rank(8, 30, 9))
+        bare = unit('bare', kind='understand', ordinal=0, awaited_reading=True, awaited_rank=climb_work.reading_rank(None, None, 0))
+        self.assertIs(scheduler.choose([few, bare, many], {}, read_awaited=True), many)
+        self.assertIs(scheduler.choose([bare, few], {}, read_awaited=True), few)
+
+    def test_the_ranking_is_reused_briefly_per_version_set(self):
+        from unittest.mock import patch
+        clock = iter([0, 10, 31, 31])
+        scheduler._awaited.update(key=None, at=None, value=None)
+        with patch.object(climb_work, 'awaited_readings', side_effect=lambda db, versions: {('v', str(len(versions))): ()}) as read:
+            scheduler.awaited_ranks(None, ['a'], clock=lambda: next(clock))
+            scheduler.awaited_ranks(None, ['a'], clock=lambda: next(clock))
+            self.assertEqual(read.call_count, 1, 'Within AWAITED_SECONDS the ranking is reused')
+            scheduler.awaited_ranks(None, ['a'], clock=lambda: next(clock))
+            scheduler.awaited_ranks(None, ['a', 'b'], clock=lambda: next(clock))
+            self.assertEqual(read.call_count, 3, 'After it, or for other versions, it is read again')
+
     def test_without_an_awaited_reading_nothing_changes(self):
         repair = unit('repair', climb='near-done')
         other = unit('other', climb='far', blockers=5, ordinal=0)
@@ -61,7 +88,13 @@ class AwaitedReadings(unittest.TestCase):
             CREATE TEMP TABLE sources(id uuid,scope text,retired_at timestamptz);
             CREATE TEMP TABLE versions(id uuid,source_id uuid,current boolean);
             CREATE TEMP TABLE interpretation_units(id uuid,version_id uuid,source_key text,state text,ordinal bigint);
-            CREATE TEMP TABLE climb_work(id uuid,version_id uuid,state text,blocker jsonb);
+            CREATE TEMP TABLE climb_work(id uuid,version_id uuid,state text,blocker jsonb,subject_id uuid);
+            CREATE TEMP TABLE pages(id uuid,version_id uuid,url text);
+            CREATE TEMP TABLE pdf_referrers(version_id uuid,page_url text,pdf_id uuid);
+            CREATE TEMP TABLE discovered_pdfs(id uuid,decision text,child_id uuid);
+            CREATE TEMP TABLE source_entity_bindings(entity_key text,source_subject_id uuid);
+            CREATE TEMP TABLE facts(id uuid,version_id uuid,subject_key text,page_id uuid,field text,
+              superseded boolean DEFAULT false,removed boolean DEFAULT false);
         ''')
         self.parent = self.version(None)
         self.topo = self.version('attachment')
@@ -70,6 +103,7 @@ class AwaitedReadings(unittest.TestCase):
         source, version = str(uuid4()), str(uuid4())
         self.db.execute('INSERT INTO sources VALUES(%s,%s,CASE WHEN %s THEN now() END)', (source, scope, retired))
         self.db.execute('INSERT INTO versions VALUES(%s,%s,%s)', (version, source, current))
+        self.sources = {**getattr(self, 'sources', {}), version: source}
         return version
 
     def root(self, attachment, state='pending', ordinal=1, key='page:1'):
@@ -78,8 +112,24 @@ class AwaitedReadings(unittest.TestCase):
                         (identifier, self.parent, f'attachment:{attachment}:{key}', state, ordinal))
         return identifier
 
-    def held(self, *codes, state='blocked'):
-        self.db.execute('INSERT INTO climb_work VALUES(%s,%s,%s,%s)', (str(uuid4()), self.parent, state, Jsonb(list(codes))))
+    def held(self, *codes, state='blocked', reads=()):
+        subject = str(uuid4())
+        self.db.execute('INSERT INTO climb_work(id,version_id,state,blocker,subject_id) VALUES(%s,%s,%s,%s,%s)',
+                        (str(uuid4()), self.parent, state, Jsonb(list(codes)), subject))
+        self.db.execute('INSERT INTO source_entity_bindings VALUES(%s,%s)', ('key-' + subject, subject))
+        for page in reads:
+            # Where the climb is listed: its name was read on that page. A grade elsewhere does not link it.
+            self.db.execute("INSERT INTO facts(id,version_id,subject_key,page_id,field) VALUES(%s,%s,%s,%s,'name')",
+                            (str(uuid4()), self.parent, 'key-' + subject, page))
+
+    def page(self, *documents):
+        page, url = str(uuid4()), 'https://guide.example/' + str(uuid4())
+        self.db.execute('INSERT INTO pages VALUES(%s,%s,%s)', (page, self.parent, url))
+        for document in documents:
+            pdf = str(uuid4())
+            self.db.execute("INSERT INTO discovered_pdfs VALUES(%s,'adopt',%s)", (pdf, self.sources[document]))
+            self.db.execute('INSERT INTO pdf_referrers VALUES(%s,%s,%s)', (self.parent, url, pdf))
+        return page
 
     def readings(self):
         return {root for _, root in climb_work.awaited_readings(self.db, [self.parent])}
@@ -93,7 +143,7 @@ class AwaitedReadings(unittest.TestCase):
         self.assertEqual(self.readings(), set(), 'A finished climb waits on nothing')
         self.held('original_linked_document:3', 'pending_work:line')
         self.assertEqual(self.readings(), {root})
-        self.assertEqual(climb_work.awaited_readings(self.db, [str(uuid4())]), frozenset())
+        self.assertEqual(climb_work.awaited_readings(self.db, [str(uuid4())]), {})
 
     def test_only_unfinished_roots_of_a_live_current_attachment_are_awaited(self):
         self.held('original_linked_document:2')
@@ -103,6 +153,19 @@ class AwaitedReadings(unittest.TestCase):
         self.root(self.version('attachment', retired=True))
         self.root(self.version(None))
         self.assertEqual(self.readings(), {unread})
+
+    def test_the_document_that_wakes_climbs_soonest_ranks_first(self):
+        small, large, unlinked = self.topo, self.version('attachment'), self.version('attachment')
+        tail = self.root(small, ordinal=50, key='page:9')
+        for ordinal in range(3):
+            self.root(large, ordinal=ordinal, key=f'page:{ordinal}')
+        self.root(unlinked, ordinal=-1, key='page:0')
+        self.held('original_linked_document:1', reads=[self.page(small)])
+        self.held('original_linked_document:2', reads=[self.page(large, small)])
+        ranks = climb_work.awaited_readings(self.db, [self.parent])
+        order = sorted(ranks, key=ranks.get)
+        self.assertEqual(order[0][1], tail, 'One root wakes a climb: before three that wake one only with it')
+        self.assertTrue(ranks[order[-1]][0], 'A document no held climb links comes last, whatever its order')
 
     def test_awaited_roots_are_bounded(self):
         self.held('original_linked_document:2')

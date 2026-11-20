@@ -109,29 +109,67 @@ def _scheduling_rows(db, versions):
 # A climb held because its source's own linked document (its topo) is not read yet: original_signals.absence_blockers.
 AWAITED_DOCUMENT = '^original_linked_document:[0-9]+$'
 MAX_AWAITED_READINGS = 1000
+# The pages that list a climb: where its name, label and parent were read (facts_active_subject_field). All of a held
+# climb's facts on Cabo da Roca are ~80,000 rows; these are a few hundred, on the same pages.
+LISTED_FIELDS = ('name', 'source_label', 'subject_relation')
 
 
 def awaited_readings(db, versions):
-    """(version, root) of the unread attachment readings that held climbs wait on.
+    """{(version, root): rank} of the unread attachment readings that held climbs wait on.
 
     The parent reads its own attachments through interpretation roots keyed ``attachment:<version>:``
     (source_attachments.extend). Those roots carry no climb hint, so per-climb repairs outranked them on
     every pass: on 2026-11-19 Cabo had read 0 of 97 such roots in 4 h while 43+ climbs waited on them.
     Bounded: only sources with a climb currently held on an unread own document, only the current
-    version of a live attachment, only roots not yet complete. A queue preference; it grants nothing."""
+    version of a live attachment, only roots not yet complete. A queue preference; it grants nothing.
+
+    A document counts as read only when every one of its roots is, and a climb wakes only when every document its
+    pages link is read (original_signals.linked_documents). So the rank first serves the climb closest to waking: a
+    document ranks by the fewest roots any held climb near it still waits on in all (its pages link the document),
+    then by how many held climbs are near it, then by ordinal. Cabo da Roca, 2026-11-20: Praia da Ursa's 13-root PDF
+    no longer waits behind Espinhaço's 57-root one, whose climbs need 66 roots. A root of a document no held climb's
+    own page links ranks after every scored one, by ordinal."""
     if not versions:
-        return frozenset()
-    rows = db.execute('''SELECT i.version_id,i.id FROM interpretation_units i
-        JOIN versions av ON av.id::text=split_part(i.source_key,':',2) AND av.current
-        JOIN sources sa ON sa.id=av.source_id AND sa.retired_at IS NULL AND sa.scope='attachment'
-        WHERE i.version_id=ANY(%s::uuid[]) AND i.source_key LIKE 'attachment:%%'
-        AND i.state NOT IN ('complete','excluded')
-        AND EXISTS(SELECT 1 FROM climb_work w WHERE w.version_id=i.version_id
-            AND w.state NOT IN ('imported','withdrawn','superseded')
+        return {}
+    rows = db.execute('''WITH held AS MATERIALIZED (SELECT w.id work,w.version_id,w.subject_id FROM climb_work w
+            WHERE w.version_id=ANY(%(versions)s::uuid[]) AND w.state NOT IN ('imported','withdrawn','superseded')
             AND jsonb_typeof(w.blocker)='array'
-            AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) code WHERE code ~ %s))
-        ORDER BY i.ordinal LIMIT %s''', (list(versions), AWAITED_DOCUMENT, MAX_AWAITED_READINGS)).fetchall()
-    return frozenset((str(r['version_id']), str(r['id'])) for r in rows)
+            AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) code WHERE code ~ %(code)s)),
+        roots AS MATERIALIZED (SELECT i.version_id,i.id,i.ordinal,i.state,split_part(i.source_key,':',2) document
+            FROM interpretation_units i
+            JOIN versions av ON av.id::text=split_part(i.source_key,':',2) AND av.current
+            JOIN sources sa ON sa.id=av.source_id AND sa.retired_at IS NULL AND sa.scope='attachment'
+            WHERE i.version_id IN (SELECT version_id FROM held) AND i.source_key LIKE 'attachment:%%'),
+        remaining AS (SELECT version_id,document,count(*) FILTER (WHERE state NOT IN ('complete','excluded')) roots
+            FROM roots GROUP BY 1,2),
+        linked AS MATERIALIZED (SELECT DISTINCT r.version_id,cv.id::text document,p.id page_id FROM pdf_referrers r
+            JOIN pages p ON p.version_id=r.version_id AND p.url=r.page_url
+            JOIN discovered_pdfs d ON d.id=r.pdf_id AND d.decision<>'ignore'
+            JOIN versions cv ON cv.source_id=d.child_id AND cv.current
+            WHERE r.version_id IN (SELECT version_id FROM held)),
+        listed AS MATERIALIZED (SELECT DISTINCT h.work,h.version_id,f.page_id FROM held h
+            JOIN source_entity_bindings b ON b.source_subject_id=h.subject_id
+            JOIN facts f ON f.subject_key=b.entity_key AND f.field=ANY(%(listed)s) AND f.version_id=h.version_id
+                AND NOT f.superseded AND NOT f.removed),
+        near AS (SELECT DISTINCT s.work,s.version_id,l.document FROM listed s
+            JOIN linked l ON l.version_id=s.version_id AND l.page_id=s.page_id),
+        need AS (SELECT n.work,sum(m.roots) total FROM near n
+            JOIN remaining m ON m.version_id=n.version_id AND m.document=n.document GROUP BY 1),
+        score AS (SELECT n.version_id,n.document,min(d.total) closest,count(DISTINCT n.work) climbs FROM near n
+            JOIN need d ON d.work=n.work GROUP BY 1,2)
+        SELECT r.version_id,r.id,r.ordinal,s.closest,s.climbs FROM roots r
+        LEFT JOIN score s ON s.version_id=r.version_id AND s.document=r.document
+        WHERE r.state NOT IN ('complete','excluded')
+        ORDER BY s.closest NULLS LAST,s.climbs DESC NULLS LAST,r.ordinal LIMIT %(limit)s''',
+        {'versions': list(versions), 'code': AWAITED_DOCUMENT, 'limit': MAX_AWAITED_READINGS,
+         'listed': list(LISTED_FIELDS)}).fetchall()
+    return {(str(r['version_id']), str(r['id'])): reading_rank(r['closest'], r['climbs'], r['ordinal']) for r in rows}
+
+
+def reading_rank(closest, climbs, ordinal):
+    """Fewest roots to a woken climb first, then most climbs served, then source order; unscored roots last."""
+    unscored = closest is None
+    return (unscored, int(closest or 0), -int(climbs or 0), int(ordinal))
 
 
 def recovery_context_units(db, units):
