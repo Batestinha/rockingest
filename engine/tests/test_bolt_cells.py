@@ -21,6 +21,13 @@ class TheCellIsFiledByItsOwnColumn(unittest.TestCase):
         self.assertEqual(catalogue_cell('protection', 'Yes (Cosiroc RR)', [ROW]), ('rebolted_by', 'Yes (Cosiroc RR)'))
         self.assertEqual(catalogue_cell('protection', 'Friends.', [ROW], fields=bolt_cells.FIELDS), ('protection', 'Friends.'))
 
+    def test_a_cell_rendered_as_words_ends_at_the_next_column(self):
+        words = ('Opened 4/23/24 Quality 5 Single/Multipitch/Boulder Single Bolt Conditions Good Rebolted No (316L) '
+                 'Rock Type Granite # 10 Route Name Tweedledum Grade 6c+')
+        self.assertEqual(catalogue_cell('protection', 'No (316L)', [words]), ('equipment_condition', 'Rebolted: No (316L)'))
+        self.assertEqual(catalogue_cell('protection', 'Good', [words]), ('equipment_condition', 'Bolt Conditions: Good'))
+        self.assertEqual(catalogue_cell('protection', 'Granite', [words]), ('protection', 'Granite'), 'only bolt columns')
+
     def test_approved_rows_and_its_ids_only_recheck_both_leave_held_cells_out(self):
         self.assertIn('AND NOT {bolt_held}', climb_assembly._APPROVED_SQL)
         source = inspect.getsource(climb_assembly.approved_rows)

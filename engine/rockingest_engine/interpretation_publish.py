@@ -641,6 +641,12 @@ BOLT_CONDITION_LABELS = ('bolt conditions', 'bolt condition', 'bolts condition',
 REBOLTED_LABELS = ('rebolted', 'rechapado', 'rechapada', 'reequipado', 'reequipada', 're-equipado', 're-equipada')
 
 
+# The catalogue's other columns, where a cell rendered as words ends when the next column follows it (Cabo da Roca,
+# 2026-11-20: "Bolt Conditions Good Rebolted No (316L) Rock Type Granite # 10 Route Name Tweedledum").
+CATALOGUE_LABELS = ('rock type', 'route name', 'sub sector', 'grade', 'quality', 'opened by', 'opened', 'date', 'style',
+                    'type', 'single/multipitch/boulder', 'length', 'pitches', 'height')
+
+
 def catalogue_cell(field, value, texts, fields=('protection',)):
     """(field, value) for a claim: a protection claim (or, with fields, a gear or hazard claim) that is a bolt-condition
     or rebolted cell of its own evidence is filed as that, with the column's label kept in the words; anything else
@@ -648,7 +654,7 @@ def catalogue_cell(field, value, texts, fields=('protection',)):
     if field not in fields or not isinstance(value, str) or not value.strip():
         return field, value
     cell = re.escape(value.strip())
-    labels = (*BOLT_CONDITION_LABELS, *REBOLTED_LABELS)
+    labels = (*BOLT_CONDITION_LABELS, *REBOLTED_LABELS, *CATALOGUE_LABELS)
     # A cell ends at the next cell (a pipe, the next bolt column's label), the next row ("# 5"), or the text's end; a
     # catalogue may print it "Bolt Conditions: Good |" or, rendered as words, "Bolt Conditions Good Rebolted Yes".
     ends = r'(?=\s*(?:\||$|[.,;]|#\s*:?\s*\d|(?:' + '|'.join(re.escape(l) for l in labels) + r')\b))'
