@@ -1,4 +1,4 @@
-import Fastify, {LogController} from 'fastify';
+import Fastify, {LogController, type FastifyReply, type FastifyRequest} from 'fastify';
 import {config,ROCKINGEST_CANONICAL_ORIGIN} from './config.js';
 import {TopomareBrowserUpstream} from './topomareBrowser.js';
 import {registerTopomareBrowserRoutes} from './routes/topomareBrowser.js';
@@ -15,7 +15,18 @@ import {authorizeWorkspaceRequest} from './workspaceAuthorization.js';
 import {TopomareBrowserError} from './topomareBrowser.js';
 import {readFile} from 'node:fs/promises';
 
-const app=Fastify({logger:true,logController:new LogController({disableRequestLogging:true}),bodyLimit:10*1024*1024});
+// disableRequestLogging also silences Fastify's own log of a failed request, so every 500 here went unrecorded
+// (f2's /background-work 500, 2026-11-20 22:33Z). Server errors are logged again; request lines stay off.
+class ServerErrorsLogged extends LogController{
+  override defaultErrorLog(error:Error,request:FastifyRequest,reply:FastifyReply,metadata?:Record<string,unknown>):void{
+    if(reply.statusCode>=500){
+      reply.log.error({err:error,method:request.method,route:request.routeOptions?.url},error?.message);
+      return;
+    }
+    super.defaultErrorLog(error,request,reply,metadata);
+  }
+}
+const app=Fastify({logger:true,logController:new ServerErrorsLogged({disableRequestLogging:true}),bodyLimit:10*1024*1024});
 const platform=new TopomareBrowserUpstream({provider:'platform',origin:config.PLATFORM_API_ORIGIN,
   browserOrigins:[ROCKINGEST_CANONICAL_ORIGIN],timeoutMs:config.PROVIDER_TIMEOUT_MS});
 const rockdb=new TopomareBrowserUpstream({provider:'rockdb',origin:config.ROCKDB_API_ORIGIN,
