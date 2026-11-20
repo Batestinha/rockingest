@@ -212,5 +212,128 @@ class Restored(unittest.TestCase):
             db.rollback()
 
 
+class SentBack(unittest.TestCase):
+    """A person's rejection answers the whole statement: no automatic approval brings its value back (2026-11-20)."""
+    setUpClass = classmethod(lambda cls: fixtures.PersistenceTests.setUpClass.__func__(cls))
+    tearDownClass = classmethod(lambda cls: fixtures.PersistenceTests.tearDownClass.__func__(cls))
+    setUp = fixtures.PersistenceTests.setUp
+    source = fixtures.PersistenceTests.source
+    ready_fact = fixtures.PersistenceTests.ready_fact
+    lapsed = Restored.lapsed
+    ids = Restored.ids
+
+    def sent_back(self, db, fact, *, decision='rejected', value=None):
+        """Cabo da Roca, 11-13: another fact restates the observation at a later revision, and a person rejects it."""
+        revision = db.execute('SELECT observation_id,payload FROM source_fact_revisions WHERE id=%s',
+                              (fact['delivery_revision_id'],)).fetchone()
+        other = uid()
+        db.execute('''INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,subject_name,field,value,citation,
+            fact_sha256,evidence_sha256,ready,recipe) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,true,%s)''',
+            (other, fact['version_id'], fact['page_id'], fact['unit_id'], fact['subject_key'], fact['subject_kind'], fact['subject_name'],
+             fact['field'], Jsonb(fact['value'] if value is None else value), Jsonb(fact['citation']), 'd' * 32 + other[:32],
+             fact['evidence_sha256'], fact['recipe']))
+        fact_revisions.materialize(db, db.execute('SELECT * FROM facts WHERE id=%s', (other,)).fetchone(),
+                                   subject_id=revision['payload']['sourceSubjectId'], observation=str(revision['observation_id']),
+                                   successor=True)
+        restated = db.execute('SELECT * FROM facts WHERE id=%s', (other,)).fetchone()
+        person, request = uid(), uid()
+        db.execute('''INSERT INTO decision_requests(id,source_id,actor_id,input_sha256,input,payload,payload_sha256,state,authorization_id)
+            VALUES(%s,(SELECT source_id FROM versions WHERE id=%s),%s,'a',%s,'{}','a','committed',%s)''',
+            (request, fact['version_id'], person, Jsonb({'kind': 'review'}), uid()))
+        # Hours before anything approves the statement again (one transaction's now() never moves).
+        db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note,created_at)
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'Preserve the separate column meanings',now()-interval '3 hours')''',
+            (uid(), request, other, person, decision, restated['fact_sha256'], restated['evidence_sha256'], Jsonb(restated['value'])))
+        return restated
+
+    def predicate(self, db, fact):
+        return db.execute(f"SELECT {auto_publish.sent_back('r')} answered FROM source_fact_revisions r WHERE r.id=%s",
+                          (fact['delivery_revision_id'],)).fetchone()['answered']
+
+    def test_a_statement_a_person_sent_back_is_never_approved_again(self):
+        import inspect
+        for decision in ('rejected', 'corrected'):
+            with connect() as db:
+                version, fact, _ = self.lapsed(db)
+                self.assertFalse(self.predicate(db, fact))
+                self.assertIn(str(fact['id']), self.ids(auto_publish.reconfirmable(db, version['id'], version['source_id'])))
+                self.sent_back(db, fact, decision=decision)
+                self.assertTrue(self.predicate(db, fact), decision)
+                self.assertNotIn(str(fact['id']), self.ids(auto_publish.reconfirmable(db, version['id'], version['source_id'])),
+                                 'the owner holds the value, but a person answered the statement')
+                self.assertIsNone(auto_publish.reconfirm(db, version))
+                db.rollback()
+        # Every automatic approval path asks the same question, whatever the mode.
+        self.assertEqual(inspect.getsource(auto_publish.clean_facts).count("AND NOT {sent_back('r')}"), 1)
+        self.assertEqual(inspect.getsource(auto_publish.reconfirmable).count("AND NOT {sent_back('r')}"), 1)
+
+    def test_an_earlier_answer_or_a_system_one_holds_nothing(self):
+        with connect() as db:
+            version, fact, _ = self.lapsed(db)
+            restated = self.sent_back(db, fact)
+            # The person's answer was about revision 2; the corrected reading that follows it (revision 3) goes on.
+            self.assertFalse(self.predicate(db, restated), 'its own decision already answers it')
+            db.execute("UPDATE decision_requests SET input='{\"system\": \"fixture\"}' WHERE id=(SELECT request_id FROM decisions WHERE fact_id=%s)",
+                       (restated['id'],))
+            self.assertFalse(self.predicate(db, fact), 'only a person answers for the statement')
+            db.rollback()
+
+    def test_a_census_lists_and_a_withdrawal_restores_the_persons_answer(self):
+        from rockingest_engine import approval_withdrawal as withdrawal, climb_assembly
+        from rockingest_engine.place_positions import deliver
+        with connect() as db:
+            version, fact, _ = self.lapsed(db)
+            self.sent_back(db, fact)
+            # What happened on 11-15 and at 17:45:58: an automatic approval of the earlier revision, after the rejection.
+            request = deliver(db, version, [fact], 'fixture approval after a rejection')
+            revision = str(fact['delivery_revision_id'])
+            self.assertIn(revision, {str(r['revision_id']) for r in climb_assembly.approved_rows(db, version['id'], revision_ids=True)})
+            rows, by_source = withdrawal.census(db)
+            mine = [r for r in rows if str(r['fact_id']) == str(fact['id'])]
+            self.assertEqual(len(mine), 1)
+            self.assertTrue(mine[0]['automatic'] and mine[0]['same_value'] and not mine[0]['withdrawn'])
+            self.assertEqual(str(mine[0]['request_id']), request)
+            self.assertGreaterEqual(by_source[str(version['source_id'])]['automatic'], 1)
+            preview = withdrawal.withdraw(db, 'Restore the rejection', 'withdraw-fixture')
+            self.assertFalse(preview['applied'])
+            self.assertIsNone(db.execute('SELECT 1 FROM withdrawn_approvals WHERE decision_id=%s', (mine[0]['decision_id'],)).fetchone(),
+                              'a preview writes nothing')
+            with self.assertRaises(ValueError):
+                withdrawal.withdraw(db, ' ', 'withdraw-fixture', apply=True)
+            applied = withdrawal.withdraw(db, 'Restore the rejection', 'withdraw-fixture', apply=True)
+            self.assertIn(str(mine[0]['decision_id']), {w['decisionId'] for w in applied['withdrawing']})
+            kept = db.execute('SELECT * FROM withdrawn_approvals WHERE decision_id=%s', (mine[0]['decision_id'],)).fetchone()
+            self.assertEqual((kept['reason'], kept['request_id'], kept['evidence']['answer']), ('Restore the rejection', 'withdraw-fixture', 'rejected'))
+            self.assertTrue(db.execute('SELECT 1 FROM decisions WHERE id=%s', (mine[0]['decision_id'],)).fetchone(), 'never a silent delete')
+            self.assertTrue(db.execute('SELECT 1 FROM audit WHERE action=%s AND details->>%s=%s',
+                                       (withdrawal.WITHDRAWN, 'requestId', 'withdraw-fixture')).fetchone())
+            self.assertNotIn(revision, {str(r['revision_id']) for r in climb_assembly.approved_rows(db, version['id'], revision_ids=True)},
+                             'the approval is history: no climb cites it')
+            self.assertNotIn(str(fact['id']), self.ids(auto_publish.reconfirmable(db, version['id'], version['source_id'])),
+                             'and nothing approves the value again')
+            again = withdrawal.withdraw(db, 'Restore the rejection', 'withdraw-fixture-2', apply=True)
+            self.assertNotIn(str(mine[0]['decision_id']), {w['decisionId'] for w in again['withdrawing']}, 'once')
+            db.rollback()
+
+    def test_a_persons_own_approval_after_a_rejection_is_theirs_and_is_kept(self):
+        from rockingest_engine import approval_withdrawal as withdrawal
+        with connect() as db:
+            version, fact, _ = self.lapsed(db)
+            restated = self.sent_back(db, fact)
+            person, request = uid(), uid()
+            db.execute('''INSERT INTO decision_requests(id,source_id,actor_id,input_sha256,input,payload,payload_sha256,state,authorization_id)
+                VALUES(%s,%s,%s,'a',%s,'{}','a','committed',%s)''', (request, version['source_id'], person, Jsonb({'kind': 'review'}), uid()))
+            decision = uid()
+            db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note)
+                VALUES(%s,%s,%s,%s,'approved',%s,%s,%s,'')''', (decision, request, fact['id'], person, fact['fact_sha256'],
+                                                                fact['evidence_sha256'], Jsonb(fact['value'])))
+            self.assertTrue(restated)
+            rows, _ = withdrawal.census(db)
+            self.assertIn(decision, {str(r['decision_id']) for r in rows if not r['automatic']}, 'listed')
+            applied = withdrawal.withdraw(db, 'Restore the rejection', 'withdraw-fixture', apply=True)
+            self.assertNotIn(decision, {w['decisionId'] for w in applied['withdrawing']}, 'never withdrawn')
+            db.rollback()
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1382,5 +1382,7 @@
   "An unverified reading waits until RockDB and Rockdev can show it as unverified": "Uma leitura não verificada aguarda até que RockDB e Rockdev a possam mostrar como não verificada",
   "A reading Rockingest could not finish waits until RockDB and Rockdev can show it as unverified": "Uma leitura que Rockingest não conseguiu concluir aguarda até que RockDB e Rockdev a possam mostrar como não verificada",
   "Which place or rock it belongs to could not be settled": "Não foi possível determinar a que local ou rocha pertence",
-  "Its readings are being approved automatically": "As suas leituras estão a ser aprovadas automaticamente"
+  "Its readings are being approved automatically": "As suas leituras estão a ser aprovadas automaticamente",
+  "Waiting for the corrected reading a person asked for": "A aguardar a leitura corrigida que uma pessoa pediu",
+  "Waiting a moment while its source is approved automatically": "A aguardar um momento enquanto a sua fonte é aprovada automaticamente"
 }

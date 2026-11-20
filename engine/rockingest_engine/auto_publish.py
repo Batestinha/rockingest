@@ -21,6 +21,7 @@ from .place_positions import BATCH, deliver, version_tokens
 from .publication_readiness import held_subjects_cte
 from .climb_readiness import REQUIRED_FIELDS
 from .operation_modes import AUTOMATIC_REASON, approves_doubts, approves_sql, source_automatic_sql
+from .operation_modes import current as current_mode
 from .operation_modes import automatic as automatic_mode
 
 REASON = 'clean fact from a reliable source'
@@ -54,6 +55,20 @@ def doubt(fact=''):
     return f"""(NOT {fact}ready OR coalesce({fact}verification_note,'') LIKE 'Open review finding%%'
         OR (({fact}uncertain OR {alternatives}) AND NOT ({alternatives}
             AND {fact}value->'value'='null'::jsonb AND coalesce({fact}value->'alternatives','[]'::jsonb)='[]'::jsonb)))"""
+
+
+def sent_back(revision='r'):
+    """SQL: a person rejected or corrected this revision's statement, at this revision or a later one.
+
+    Their answer stands until the reading they asked for arrives: no automatic approval brings the value back, in any
+    mode. Cabo da Roca, 2026-11-20: protection readings a person rejected on revision 2 ("preserve the separate column
+    meanings") were approved again on revision 1 once the retired reviewer's approval of revision 1 lapsed, twice on
+    11-15 and once in automatic mode. Only a person's answer counts; the climb says it waits for the correction."""
+    return f"""EXISTS(SELECT 1 FROM source_fact_revisions answered JOIN decisions answer ON answer.fact_id=answered.fact_id
+        AND answer.fact_sha256=answered.sha256 AND answer.decision IN ('rejected','corrected')
+        JOIN decision_requests asked ON asked.id=answer.request_id AND NOT (asked.input ? 'system')
+        WHERE answered.observation_id={revision}.observation_id AND answered.id<>{revision}.id
+        AND answered.revision>={revision}.revision)"""
 
 
 def qualified_whereabouts(fact='f.'):
@@ -116,7 +131,9 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
             -- A later approved revision of the same statement means this one has been overtaken.
             AND NOT EXISTS(SELECT 1 FROM source_fact_revisions later JOIN decisions d ON d.fact_id=later.fact_id AND d.fact_sha256=later.sha256
                 AND d.decision='approved' AND NOT {lapsed('d')} WHERE later.observation_id=r.observation_id
-                AND later.id IS DISTINCT FROM (r.payload->>'previousRevisionId')::uuid AND later.revision>=r.revision)),
+                AND later.id IS DISTINCT FROM (r.payload->>'previousRevisionId')::uuid AND later.revision>=r.revision)
+            -- A person sent this statement back: their answer stands until the correction they asked for.
+            AND NOT {sent_back('r')}),
         current_native_roots AS MATERIALIZED (
             SELECT i.id FROM interpretation_units i WHERE i.version_id=%(version)s
             AND i.revision_id IS NOT NULL AND i.state<>'excluded'
@@ -295,7 +312,9 @@ def reconfirmable(db, version_id, source_id, limit=BATCH, only=None):
                 AND NOT edit.superseded)
             AND NOT EXISTS(SELECT 1 FROM source_fact_revisions later JOIN decisions d ON d.fact_id=later.fact_id AND d.fact_sha256=later.sha256
                 AND d.decision='approved' AND NOT {lapsed('d')} WHERE later.observation_id=r.observation_id
-                AND later.id IS DISTINCT FROM (r.payload->>'previousRevisionId')::uuid AND later.revision>=r.revision)),
+                AND later.id IS DISTINCT FROM (r.payload->>'previousRevisionId')::uuid AND later.revision>=r.revision)
+            -- A rejection or a correction keeps its effect on the whole statement, not only on the fact it named.
+            AND NOT {sent_back('r')}),
         -- A place with a doubtful fact keeps its details in review (clean_facts): only these candidates' places are read.
         flagged AS MATERIALIZED (
             SELECT DISTINCT flagged_fact.subject_key FROM facts flagged_fact
@@ -392,8 +411,11 @@ def maintain(db):
         WHERE v.current AND s.retired_at IS NULL AND ''' + approves_sql() + ''' AND v.sha256 IS NOT NULL
           AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.version_id=v.id AND d.state NOT IN ('delivered','revoked','reviewed'))
           AND NOT EXISTS(SELECT 1 FROM decision_requests q WHERE q.source_id=s.id AND q.state='prepared')''').fetchall()
-    # Read moments ago by the positions step of this same catalogue pass.
-    tokens = version_tokens(db, [version['id'] for version in versions], reuse=True)
+    # Read moments ago by the positions step of this same catalogue pass. A switch of operation mode changes what may
+    # be approved without changing any source: a source checked just before it is looked at again at once, not after
+    # RECHECK_SECONDS (2026-11-20, the switch to automatic).
+    mode = current_mode(db)
+    tokens = {key: (token, mode) for key, token in version_tokens(db, [version['id'] for version in versions], reuse=True).items()}
     for version in versions:
         key = str(version['id'])
         # Approvals that lapsed with a retired reviewer, on values the owner holds, are restored first, at their own pace.

@@ -946,6 +946,11 @@ def phase(name):
         held['last'] = now
 
 
+# auto_publish.review_context found the source's version held by its own automatic review (SKIP LOCKED).
+SOURCE_BUSY = 'climb_review_source_busy'
+SOURCE_BUSY_RETRY_SECONDS = 30
+
+
 def complete(work_id, generation):
     """Complete one climb; a slow completion logs its phases, to find what holds the lane."""
     import json, logging, time
@@ -1003,7 +1008,19 @@ def _complete(work_id, generation):
         subjects, rows = context(db, version['id'], job['subject_id'], structure, chain, reader)
         phase('context')
         from .auto_publish import review_context
-        if review_context(db,version,subjects):
+        try:
+            reviewed = review_context(db,version,subjects)
+        except ValueError as error:
+            if str(error) != SOURCE_BUSY:
+                raise
+            # The source's automatic review holds its version this moment: a wait, never a failure (sidecar-e7,
+            # 2026-11-20: shown as failed for ~30 s, b9's alarm fired). Tried again shortly; nothing is counted.
+            db.rollback()
+            db.execute('''UPDATE climb_work SET state='pending',blocker=%s,generation=greatest(generation,%s+1),
+                completed_generation=greatest(completed_generation,%s),retry_at=now()+make_interval(secs=>%s),
+                updated_at=now() WHERE id=%s''', (Jsonb([SOURCE_BUSY]),generation,generation,SOURCE_BUSY_RETRY_SECONDS,work_id))
+            return
+        if reviewed:
             db.commit()
             chain = {}
             subjects,rows=context(db,version['id'],job['subject_id'],structure,chain,reader)
