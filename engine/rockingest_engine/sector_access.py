@@ -119,6 +119,8 @@ it is, or null when the guide names a parking that is not in the list (never gue
 lookup: for a parking not in the list, a short map search for where it is, made only of words in the lines: the landmark the
 guide places it at and the place's name, for example "restaurante, Praia da Adraga". null when it is in the list, or when the
 lines name no landmark for it.
+A landmark listed as placed by a public map is where a landmark the words name (a restaurant, a fort) is, with how far each
+listed parking is from it: it can show which listed parking the words mean. It is never itself a parking.
 tide: the guide's exact words if it says this sector depends on the tide or is reached by waves, else an empty list.
 Copy quotes exactly; never paraphrase, translate or combine words that are not in the lines. Return only the structured result.
 A line "read for the page of <sector>" comes from that sibling sector's page, which also lists this sector's climbs; a line
@@ -146,7 +148,8 @@ example the map or page it comes from names or holds this sector, or the walk le
 the other place. A claim "parking_match" with "sharedFrom" asks whether the words name a parking pinned for that other place.
 A parking or inherited claim may carry "pinLiesAt": what a public map finds at that pin's point (the nearest mapped place and its
 address), never the guide's words. It can show that the landmark the words name (a restaurant, a beach, a fort, a road) is
-where the pin is, or that it is somewhere else. It never confirms a claim by itself.
+where the pin is, or that it is somewhere else. It never confirms a claim by itself. The same holds for the landmarks listed as
+placed by a public map, with each listed parking's distance from them.
 A line marked "where this sector is, in the guide's own words" is the guide placing THIS sector. When it and the words read for
 another place name the same landmark, beach or road, that can show a parking at that place also serves this sector; a walk
 reaches this sector only if the words say it leads there. Such a line never confirms a claim by itself.
@@ -303,12 +306,13 @@ def sector_context(db, version, structure, place_key, place):
     for landmark in landmarks(db, version, place_key):
         parkings.append({'name': landmark['name'], 'point': landmark['point'], 'basis': 'geocoded_landmark',
                          'where': 'looked up as ' + (landmark.get('found') or landmark['name']) + ' near this sector'})
+    near = near_landmarks(db, version, place_key)
     members_blocked = db.execute('''SELECT count(*) n FROM climb_work w WHERE w.version_id=%s AND w.subject_id=ANY(%s::uuid[])
         AND w.state<>'superseded' AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) code
             WHERE code LIKE 'sector_access_incomplete%%')''', (version['id'], sorted(members))).fetchone()['n']
     return {'sector': {'key': place_key, 'subject': place['subject'], 'name': place['name']}, 'said': said,
             'parkings': {f'P{i}': p for i, p in enumerate(parkings, 1)}, 'trails': trails, 'drawn': drawn,
-            **({'inherited': inherited} if inherited else {}), '_blocked': members_blocked}
+            **({'inherited': inherited} if inherited else {}), **({'landmarks': near} if near else {}), '_blocked': members_blocked}
 
 
 INHERITED_FIELDS = ('served_by_parking', 'approach_route')
@@ -392,7 +396,22 @@ def shown(context):
                       f"{'; ' + WHEREABOUTS_LABEL if line.get('whereabouts') else ''}): {line['text']}" for line in context['said']},
             'parkings': {ref: {'name': p['name'], 'where': p['where'], **({'of': p['sharedFrom']} if p.get('sharedFrom') else {})}
                          for ref, p in context['parkings'].items()},
-            'trails drawn on the guide\'s map (already known)': context['trails']}
+            'trails drawn on the guide\'s map (already known)': context['trails'],
+            **({LANDMARKS_SHOWN: landmarks_shown(context)} if context.get('landmarks') else {})}
+
+
+LANDMARKS_SHOWN = "landmarks the guide's words name, as a public map places them"
+
+
+def landmarks_shown(context):
+    """Each looked-up landmark with how far each listed parking with a point is from it."""
+    from .access_reading import _metres
+    shown_items = []
+    for landmark in context.get('landmarks') or []:
+        away = '; '.join(f"{ref} {p['name']} {round(_metres(landmark['point'], p['point']))} m"
+                         for ref, p in sorted(context['parkings'].items()) if p.get('point'))
+        shown_items.append(f"{landmark['query']}: {landmark['found']}" + (f" (from it: {away})" if away else ''))
+    return shown_items
 
 
 def perform(unit, settings):
@@ -986,6 +1005,29 @@ def landmarks(db, version, place_key):
     found = {}
     for row in rows:
         for item in row['receipt'].get('landmarks') or []:
-            if placeable(item):
+            # Only a search for the parking's own name can find the parking. A search for the landmark the words place it
+            # beside ("restaurante, Praia da Adraga") finds that landmark: evidence of which parking is meant (near_landmarks),
+            # never a parking itself. Adraga, 2026-11-20: offered as one, it displaced the mapped car-park pin 66 m away.
+            if placeable(item) and item.get('query', item['name']) == item['name']:
                 found.setdefault(plain(item['name']), item)
     return [found[key] for key in sorted(found)]
+
+
+NEAR_LANDMARK_METRES = 300  # A landmark found this precisely can say which listed parking is beside it.
+MOST_NEAR_LANDMARKS = 4
+
+
+def near_landmarks(db, version, place_key):
+    """[{query, found, point}]: the landmarks the reader's grounded searches found near this sector. Shown with each listed
+    parking's distance from them, so the words "the lot beside the beach restaurant" can be tied to the pin that is."""
+    rows = db.execute('''SELECT receipt FROM units WHERE version_id=%s AND kind='map_calibration' AND input->>'stage'=%s
+        AND input->>'sector'=%s AND receipt IS NOT NULL ORDER BY completed_at DESC LIMIT 3''', (version['id'], GEOCODE_STAGE, place_key)).fetchall()
+    found = {}
+    for row in rows:
+        for item in row['receipt'].get('landmarks') or []:
+            extent = item.get('horizontalUncertaintyMetres')
+            if (item.get('query') and item['query'] != item['name'] and item['status'] == 'found' and item.get('point')
+                    and extent is not None and extent <= NEAR_LANDMARK_METRES):
+                found.setdefault(plain(item['query']), {'query': item['query'], 'found': (item.get('found') or '')[:200],
+                                                        'point': item['point']})
+    return [found[key] for key in sorted(found)][:MOST_NEAR_LANDMARKS]
