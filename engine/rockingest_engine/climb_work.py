@@ -545,6 +545,9 @@ def maintain(db):
     # Projections that split one entity across two subjects are projected again, a few roots a minute (source_identity).
     from .source_identity import maintain as rekey_identities
     guarded(db, 'source_identity', rekey_identities)
+    # Approach-classification units rules 6 left behind are closed as obsolete, once (climb_preparation).
+    from .climb_preparation import maintain_obsolete_access
+    guarded(db, 'obsolete_access', maintain_obsolete_access)
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.
