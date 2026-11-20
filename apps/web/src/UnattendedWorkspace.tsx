@@ -519,7 +519,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     {error?<Alert type="error" message={error}/>:null}
     {historical?<Alert type="info" message={t("Previous source version. Its approvals remain in the history.")}/>:null}
     {automaticMode&&!historical?<Alert type="info" showIcon className="proposal-banner" message={t('Automatic mode: climbs are imported without human review')}
-      description={t('Rockingest approves every reading itself, including readings its checks could not settle, and imports each climb once its processing is finished. Uncertain readings stay marked as uncertain in the imported records. The facts below are the evidence behind them.')}/>:null}
+      description={t('Rockingest approves every reading itself, including readings its checks could not settle, and imports each climb once its processing is finished. Their doubts stay recorded here with the facts below: imported records show them only for grades and for readings the source prints as alternatives.')}/>:null}
     {proposalMode&&!historical&&!climbsView?<Alert type="info" showIcon className="proposal-banner" message={t('These facts are evidence, not decisions')}
       description={t('Each climb is reviewed as it would be imported, under Climbs to review. The facts read from this source are the evidence behind those climbs.')}/>:null}
     {data?.guidebook&&!climbsView?<div className="guidebook-navigation"><Select aria-label={t('Guidebook language')} value={data.guidebook.language??edition}

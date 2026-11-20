@@ -9,9 +9,10 @@ The user decided on 2026-11-20 that Rockingest runs in one of three modes:
   checks could not settle. A source whose automatic approval is off still needs a person for
   every climb.
 - ``automatic``: no human review. Every ready reading is approved automatically, doubtful ones
-  included; every source is processed unattended and no climb waits for a person. Uncertainty
-  stays in the records as the shared rules state it (grade ranges, possible source readings,
-  unclear-grade findings), and unfinished technical work still holds a climb.
+  included; every source is processed unattended and no climb waits for a person. A reading's
+  doubt stays on its Raw Fact and decision; the imported record shows it only where the shared
+  rules model it (grade ranges and unclear-grade findings, possible source readings, uncertain
+  positions), otherwise the value imports plain. Unfinished technical work still holds a climb.
 
 Everything that decides whether something waits for a person asks this module: automatic fact
 approval (auto_publish), the import-proposal gate (climb_proposals.mode), a source's unattended
