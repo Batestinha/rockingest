@@ -1,4 +1,4 @@
-import {sourceAccessContributions,type PlannedParkings} from '../src/source-access.js';
+import {sourceAccessContributions,type PlannedParkings,pointEntry} from '../src/source-access.js';
 import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
 import {assemble,assembleClimb,validate,validateGraph,type AssemblyInput,type Candidate} from '../src/assemble.js';
@@ -363,6 +363,29 @@ describe('producer-owned climb assembly',()=>{
     expect(unsettled.errors).toEqual(['unfinished_subject:'+f.ids.rock]);
     expect(assembleClimb({...input,pendingMediaSubjects:[reading]}).errors).toEqual(['unfinished_media:'+reading]);
   });
+});
+
+it('estimates written directions to a sector with no border from its parking to the sector\'s own point',()=>{
+  // Dinossauros, Mexilhoeiro, Mito & Meca, São Pedro (2026-11-20): no outline footprint, so their written approaches
+  // never reached a parking and their climbs waited for good. The connector is routed like any other (rules 5).
+  const f=fixture(),parking={name:'Parking P2',where:'Rua da Santa Eufémia',sourceSubjectId:randomUUID(),point:[-9.004,38] as [number,number]};
+  const claim={schemaVersion:1,name:'From P2',parking,directions:'From parking P2, take the trail uphill to the boulders.',minutes:5,metres:null,
+    steepnessStars:null,safetyStars:null,line:null,lineOrigin:null};
+  const ids=new Map<string,string>();
+  const identity=(key:string)=>{const id=ids.get(key)??randomUUID();ids.set(key,id);return id;};
+  const at=(sectorPoint:[number,number]|null)=>sourceAccessContributions({sourceId:f.input.sourceId,parentId:f.ids.area,visibility:'PUBLIC',identity,
+    parkings:new Map(),key:f.ids.sector,subjectId:f.ids.sector,sectorId:f.ids.sector,rows:[f.row('sector','approach_route',claim)],
+    sectorFootprint:null,sectorPoint});
+  const routed=at([-9,38]);
+  const segment=routed.find(r=>r.contribution.fields.kind==='PATH_SEGMENT')!;
+  expect(segment.contribution.fields.generated).toBe(true);
+  expect(segment.contribution.fields.line!.coordinates).toEqual([parking.point,[-9,38]]);
+  expect(segment.contribution.fields.pathSections).toMatchObject([{mode:'FREE',path:{classification:'ESTIMATED_CONNECTOR'}}]);
+  expect(routed.find(r=>r.contribution.fields.kind==='APPROACH')!.contribution.fields.segmentIds).toEqual([segment.id]);
+  expect(at([-9.00399,38.00001]).some(r=>r.contribution.fields.kind==='PATH_SEGMENT')).toBe(false);
+  expect(at(null).some(r=>r.contribution.fields.kind==='PATH_SEGMENT')).toBe(false);
+  expect(pointEntry([-9.004,38],[-9,38])).toEqual([[-9.004,38],[-9,38]]);
+  expect(pointEntry([-9.004,38],[-9.0039,38])).toBeUndefined();
 });
 
 it('keeps a named guide parking across sectors and estimates only between two established endpoints',()=>{

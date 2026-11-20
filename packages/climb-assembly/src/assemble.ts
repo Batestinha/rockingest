@@ -16,7 +16,7 @@ import {sourceAccessContributions} from './source-access.js';
 import {SourcePitchSequenceSchema,VariantOfClaimSchema,VARIANT_OF_FIELD} from '@batestinha/rockexplorer/climbing/source-claims';
 import {resolveSourceParents} from './source-integrity.js';
 import {sourceClimbName,sourceLocationHint} from './source-location.js';
-import {approachLength,approachMetres,joinApproachCoordinates} from '@batestinha/rockexplorer/climbing/approach-network';
+import {approachLength,approachMetres,joinApproachCoordinates,type ApproachCoordinate} from '@batestinha/rockexplorer/climbing/approach-network';
 import {approachSectorArrival,pointReachesSector} from '@batestinha/rockexplorer/map/approach-clip';
 import {assertImportedBoundaries} from '@batestinha/rockexplorer/climbing/imported-boundaries';
 
@@ -350,6 +350,9 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       const access=sourceAccessContributions({key:'climbing_ingest:'+input.sourceId+':'+sector,sourceId:input.sourceId,subjectId:sector,
         sectorId:canonical(sector),parentId:area?canonical(area):null,visibility:'PUBLIC',rows:groups.get(sector)!,
         sectorFootprint:records.find(r=>r.id===canonical(sector))?.fields.spatial.footprint??null,
+        sectorPoint:(()=>{const spatial=records.find(r=>r.id===canonical(sector))?.fields.spatial;
+          return spatial&&!spatial.footprint&&spatial.point&&(spatial.precision==='PRECISE'||spatial.precision==='APPROXIMATE')
+            ?spatial.point.coordinates as ApproachCoordinate:null;})(),
         priorParking:id=>{const state=accepted.get(id);const point=state?.corrections.spatial?.point;
           const retained=state?.record;return point?{point:point.coordinates,estimated:false,corrected:true}:retained?.spatial.point?{point:retained.spatial.point.coordinates,estimated:Boolean(retained.parkingEstimate)}:undefined;},
         identity:key=>aliases.get(key)??identity(key),parkings:new Map(),known:key=>aliases.get(key),held:heldApproaches,
