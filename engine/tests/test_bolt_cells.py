@@ -73,7 +73,10 @@ class DecidedCellsAreHeldToo(unittest.TestCase):
           CREATE TEMP TABLE versions(id uuid PRIMARY KEY,source_id uuid,current boolean);
           CREATE TEMP TABLE pages(id uuid PRIMARY KEY,text text);
           CREATE TEMP TABLE facts(id uuid PRIMARY KEY,version_id uuid,page_id uuid,field text,value jsonb,recipe text,
-            superseded boolean DEFAULT false,removed boolean DEFAULT false,created_at timestamptz DEFAULT clock_timestamp());
+            superseded boolean DEFAULT false,removed boolean DEFAULT false,created_at timestamptz DEFAULT clock_timestamp(),
+            citation jsonb);
+          CREATE TEMP TABLE interpretation_publications(fact_id uuid,interpretation_id uuid);
+          CREATE TEMP TABLE interpretation_units(id uuid PRIMARY KEY,evidence_blob text);
           CREATE TEMP TABLE decisions(id uuid PRIMARY KEY,fact_id uuid,decision text);
           CREATE TEMP TABLE audit(id bigserial,actor_id uuid,action text,resource_id uuid,details jsonb,created_at timestamptz DEFAULT now());
         ''')
