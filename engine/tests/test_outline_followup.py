@@ -83,6 +83,9 @@ class Rows:
     def fetchall(self):
         return self.rows
 
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
 
 class ImagePagesAreDescribedAndUnplacedReadingsStayOpen(unittest.TestCase):
     """Cabo da Roca, 2026-11-20: 14 of the first round's 26 unresolved readings were "page not supplied", each a picture
@@ -120,6 +123,44 @@ class ImagePagesAreDescribedAndUnplacedReadingsStayOpen(unittest.TestCase):
         applied, open_ = outline.settled_followup(patch)
         self.assertEqual([a['subjectId'] for a in applied['changedLegacy']], ['a'])
         self.assertEqual([a['subjectId'] for a in open_], ['b'], 'Left unassigned for a later round, never recorded as rejected')
+
+
+
+class AFollowUpAutoWriterCanBeStoppedInOneCommand(unittest.TestCase):
+    def switch(self, *actions):
+        class Db:
+            def execute(self, sql, params=None):
+                return Rows([{'action': actions[-1]}] if actions else [])
+        return outline.followup_apply_enabled(Db(), 'cabo')
+
+    def test_the_later_of_enabled_and_disabled_decides(self):
+        self.assertFalse(self.switch())
+        self.assertTrue(self.switch(outline.FOLLOWUP_ENABLED))
+        self.assertFalse(self.switch(outline.FOLLOWUP_ENABLED, outline.FOLLOWUP_DISABLED), 'A disable stops it at once')
+        self.assertTrue(self.switch(outline.FOLLOWUP_DISABLED, outline.FOLLOWUP_ENABLED), 'Only an explicit apply restarts it')
+
+    def test_disable_writes_its_row_and_applies_nothing(self):
+        from unittest.mock import patch
+
+        class Db:
+            def execute(self, sql, params=None):
+                return Rows([{'id': 'v', 'source_id': 'cabo'}])
+
+            def fetchone(self):
+                return None
+        audits = []
+        with patch.object(outline, 'adopted', return_value={'outline': {'nodes': []}}), \
+                patch.object(outline, 'unassigned', return_value=[]), \
+                patch.object(outline, 'pending_followup', return_value=None), \
+                patch.object(outline, 'followup_apply_enabled', return_value=True), \
+                patch.object(outline, 'apply_followup') as applied, \
+                patch.object(outline, 'audit', side_effect=lambda db, actor, action, resource, details: audits.append(action)):
+            result = outline.followup_change(Db(), 'cabo', 'request-1', disable=True)
+        self.assertEqual(audits, [outline.FOLLOWUP_DISABLED])
+        self.assertEqual((result['enabled'], result['applied'], result['disabled']), (False, False, True))
+        applied.assert_not_called()
+        with self.assertRaises(ValueError):
+            outline.followup_change(Db(), 'cabo', 'request-1', apply=True, disable=True)
 
 
 if __name__ == '__main__':

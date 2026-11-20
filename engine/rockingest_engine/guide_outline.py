@@ -857,6 +857,9 @@ def change(db, source_id, version_id, request_id, *, apply=False):
 # independently like the outline itself. It is planned again whenever that set changes.
 FOLLOWUP = 'legacy-followup'
 FOLLOWUP_ENABLED = 'guide_outline.followup_apply_enabled'
+# Stops a source's automatic follow-up apply at once, without a release; the later of the two rows decides, so only an
+# explicit --apply turns it on again (contract session, 2026-11-20: a permanent auto-writer needs an off switch).
+FOLLOWUP_DISABLED = 'guide_outline.followup_apply_disabled'
 MAX_FOLLOWUP_READINGS = 400
 
 FOLLOWUP_RULES = '''FOLLOW-UP ROUND. This guide's place outline ("outline") was already read and independently verified: it is
@@ -1138,8 +1141,10 @@ def commit_followup(db, unit, version, result):
 
 
 def followup_apply_enabled(db, source_id):
-    return bool(db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1',
-                           (str(source_id), FOLLOWUP_ENABLED)).fetchone())
+    """On once enabled, off once disabled: the later row wins."""
+    row = db.execute('SELECT action FROM audit WHERE resource_id=%s AND action=ANY(%s) ORDER BY created_at DESC LIMIT 1',
+                     (str(source_id), [FOLLOWUP_ENABLED, FOLLOWUP_DISABLED])).fetchone()
+    return bool(row and row['action'] == FOLLOWUP_ENABLED)
 
 
 def pending_followup(db, version):
@@ -1244,10 +1249,13 @@ def apply_followup(db, version, patch, read_unit_id, verify_unit_id):
     return {'readings': len(readings), 'nodes': len(patch['changedNodes']), 'wokenClimbs': len(woken)}
 
 
-def followup_change(db, source_id, request_id, *, apply=False):
-    """Preview the follow-up state of one source; with apply, switch follow-ups on and apply the pending verified one.
+def followup_change(db, source_id, request_id, *, apply=False, disable=False):
+    """Preview the follow-up state of one source; with apply, switch follow-ups on and apply the pending verified one;
+    with disable, switch them off (nothing is applied; verified rounds wait, and an explicit apply turns them on again).
 
-    Read-only unless applied. Once on, later verified follow-ups apply as they are verified."""
+    Read-only unless applied or disabled. Once on, later verified follow-ups apply as they are verified."""
+    if apply and disable:
+        raise ValueError('guide_outline_followup_apply_or_disable')
     version = db.execute('SELECT v.* FROM versions v WHERE v.source_id=%s AND v.current', (source_id,)).fetchone()
     row = adopted(db, version['id']) if version else None
     if not row:
@@ -1265,6 +1273,10 @@ def followup_change(db, source_id, request_id, *, apply=False):
         preview['verified'] = {'verifyUnitId': str(unit['id']), 'addedNodes': list(added.values()),
             'assignments': [{'subjectId': a['subjectId'], 'disposition': a['disposition'], 'place': places.get(a['nodeId']),
                              'reason': a['reason']} for a in patch['changedLegacy']]}
+    if disable:
+        if preview['enabled']:
+            audit(db, None, FOLLOWUP_DISABLED, source_id, {'requestId': request_id, 'policy': POLICY})
+        return {**preview, 'enabled': False, 'applied': False, 'disabled': True}
     if not apply:
         return {**preview, 'applied': False}
     if not preview['enabled']:
@@ -1279,9 +1291,10 @@ if __name__ == '__main__':
     parser.add_argument('--request', required=True); parser.add_argument('--apply', action='store_true')
     parser.add_argument('--followup', action='store_true',
                         help='preview the follow-up of readings made after adoption; with --apply, switch follow-ups on')
+    parser.add_argument('--disable', action='store_true', help='with --followup: switch automatic follow-up apply off')
     args = parser.parse_args()
     with connect() as db:
         if args.followup:
-            print(json.dumps(followup_change(db, args.source, args.request, apply=args.apply), default=str))
+            print(json.dumps(followup_change(db, args.source, args.request, apply=args.apply, disable=args.disable), default=str))
         else:
             print(json.dumps(change(db, args.source, args.version, args.request, apply=args.apply), default=str))
