@@ -138,6 +138,34 @@ def _plain(text):
     return re.sub(r'[^0-9a-z]+', ' ', ''.join(c for c in text if not unicodedata.combining(c)).lower()).strip()
 
 
+def node_paths(nodes):
+    """{node id: identity path}: kind and plain name from the region down, one path per node.
+
+    Peninha (2026-11-20): "Boulder I" and "Boulder I'" in sector Peninha Nova are two rocks, but plain names drop the
+    prime, so both took one path, one entity key and the same facts twice. The adoption's delivery refused the duplicate
+    revision on every try, and the outline never settled. The first node in the given order keeps its plain path, so
+    every adopted key stays as it was; a later node whose path is taken is told apart by its own id (#id). A node's
+    children follow its resolved path."""
+    by_id = {node['id']: node for node in nodes}
+    resolved, taken = {}, set()
+
+    def resolve(node, seen=()):
+        if node['id'] in resolved:
+            return resolved[node['id']]
+        parent = by_id.get(node['parentId']) if node.get('parentId') and node['parentId'] not in seen else None
+        base = resolve(parent, (*seen, node['id'])) if parent else []
+        element = node['kind'].lower() + ':' + (_plain(node['name']) or node['id'])
+        path = [*base, element]
+        if tuple(path) in taken:
+            path = [*base, element + '#' + node['id']]
+        taken.add(tuple(path))
+        resolved[node['id']] = path
+        return path
+    for node in nodes:
+        resolve(node)
+    return resolved
+
+
 def _ranges(numbers):
     numbers = sorted(set(numbers))
     out = []
@@ -574,16 +602,13 @@ def adopt(db, version, read_unit_id, verify_unit_id, proposal, input_sha, review
     from . import climb_requirements as requirements
     if adopted(db, version['id']):
         return
-    nodes = {n['id']: n for n in proposal['nodes']}
     pages = {p['number']: p for p in db.execute('SELECT id,number,url FROM pages WHERE version_id=%s', (version['id'],)).fetchall()}
     visibility = db.execute('SELECT fact_visibility FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['fact_visibility']
 
+    paths = node_paths(proposal['nodes'])
+
     def path(node):
-        parts, current = [], node
-        while current:
-            parts.append(current['kind'].lower() + ':' + (_plain(current['name']) or current['id']))
-            current = nodes.get(current['parentId']) if current['parentId'] else None
-        return list(reversed(parts))
+        return paths[node['id']]
     entities, created = {}, []
     for node in sorted(proposal['nodes'], key=lambda n: len(path(n))):
         identity = path(node)
@@ -1179,18 +1204,15 @@ def apply_followup(db, version, patch, read_unit_id, verify_unit_id):
     assigned = {a['subjectId'] for a in outline['legacy']}
     patch = {**patch, 'changedLegacy': [a for a in patch['changedLegacy'] if a['subjectId'] not in assigned]}
     patch, unsettled = settled_followup(patch)
-    nodes = {n['id']: n for n in [*outline['nodes'], *patch['changedNodes']]}
     known = {r['node_id']: {'key': r['entity_key'], 'subject': str(r['subject_id'])} for r in db.execute(
         'SELECT node_id,entity_key,subject_id FROM guide_outline_nodes WHERE version_id=%s', (version['id'],)).fetchall()}
     pages = {p['number']: p for p in db.execute('SELECT id,number,url FROM pages WHERE version_id=%s', (version['id'],)).fetchall()}
     visibility = db.execute('SELECT fact_visibility FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['fact_visibility']
 
+    paths = node_paths([*outline['nodes'], *patch['changedNodes']])
+
     def path(node):
-        parts, current = [], node
-        while current:
-            parts.append(current['kind'].lower() + ':' + (_plain(current['name']) or current['id']))
-            current = nodes.get(current['parentId']) if current['parentId'] else None
-        return list(reversed(parts))
+        return paths[node['id']]
     created = []
     for node in sorted(patch['changedNodes'], key=lambda n: len(path(n))):
         key = stable_id(version['id'], POLICY, *path(node))
