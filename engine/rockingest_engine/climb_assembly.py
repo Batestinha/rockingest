@@ -446,6 +446,30 @@ def retire_superseded(db, version_id, climb_id, keep):
         (version_id, climb_id, keep)).rowcount
 
 
+def held_roots(db, version_id, subject_id):
+    """The held source readings (completion_policy.hold_root) this climb's current open requirements name: no more
+    automatic work comes for them, so the climb says source_review_held:<root> beside whatever else it waits for.
+    One indexed read of its own requirements, not the full dependency read processing_holds does."""
+    from .climb_requirements import current_generation_sql
+    from .climb_work import held_root_sql
+    return [row['root'] for row in db.execute(f'''SELECT DISTINCT r.input->>'rootId' root FROM climb_work w
+        JOIN climb_dependencies d ON d.work_id=w.id AND d.generation={current_generation_sql('w')}
+        JOIN climb_requirements r ON r.id=d.requirement_id
+        WHERE w.version_id=%s AND w.subject_id=%s AND r.receipt IS NULL AND {held_root_sql('r')} ORDER BY 1''',
+        (version_id, subject_id)).fetchall()]
+
+
+def label_held_roots(db, version_id, candidate):
+    """A climb already blocked by assembly is not read through processing_holds again, but a held reading its
+    requirements name must still say so (b9 and ingestion speed, 2026-11-20: 452 climbs on 31 held roots, 0 said it,
+    showing unfinished_subject or required_processing_pending as if more work would come)."""
+    if any(error.startswith('source_review_held:') for error in candidate['errors']):
+        return
+    held = held_roots(db, version_id, candidate['subjectId'])
+    if held:
+        candidate['errors'] = sorted({*candidate['errors'], *('source_review_held:' + root for root in held)})
+
+
 def persist_candidate(db, version, candidate, raw_rows, owner):
     from .climb_preparation import assessment_ids
     from .climb_processing import expose_processing, pending_element, reflect_failed_work, only_work
@@ -461,6 +485,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
                                  approval_optional=bool(candidate.get('proposalMode')))
         if holds:
             candidate['errors'] = sorted(set([*candidate['errors'], *holds]))
+    else:
+        label_held_roots(db, version['id'], candidate)
     if any(error in ('climb_location_not_established','rock_position_unresolved') for error in candidate['errors']):
         from .climb_recovery import recheck_whereabouts
         recheck_whereabouts(db,version['id'],candidate)
