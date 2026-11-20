@@ -365,13 +365,30 @@ def due(db, version, eligible_subjects=None):
             continue
         unit_key = sector_key(place['subject'], {k: v for k, v in context.items() if k != 'said'} |
                               {'said': [(line['field'], line['subject'], line['text']) for line in context['said']]})
-        if db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (version['id'], unit_key)).fetchone():
+        existing = db.execute('SELECT id,receipt FROM units WHERE version_id=%s AND input_key=%s', (version['id'], unit_key)).fetchone()
+        if existing:
+            if (existing['receipt'] or {}).get('superseded'):
+                # The sector's evidence came back to this state: its reading counts again, once read.
+                db.execute('UPDATE units SET receipt=NULL,completed_at=NULL,workflow_id=NULL WHERE id=%s', (existing['id'],))
+                supersede_open(db, version, key, unit_key)
             continue
         # How many climbs wait on this sector's access, outside its key: the dispatcher reads it to queue the readings that
         # wake held climbs before direct work that wakes none (train 7, with ingestion speed's lane priority).
         owed.append((-blocked, key, {'key': unit_key, 'input': {'stage': STAGE, 'context': context, 'blockedClimbs': blocked}}))
     # Sectors whose climbs wait for their access are read first (contract session, 2026-11-19).
-    return [item for _blocked, _key, item in sorted(owed, key=lambda o: o[:2])[:MOST_PER_PASS]]
+    chosen = [(key, item) for _blocked, key, item in sorted(owed, key=lambda o: o[:2])[:MOST_PER_PASS]]
+    for key, item in chosen:
+        supersede_open(db, version, key, item['key'])
+    return [item for _key, item in chosen]
+
+
+def supersede_open(db, version, place_key, current):
+    """Close this sector's older readings not yet dispatched: their evidence is no longer the sector's."""
+    from psycopg.types.json import Jsonb
+    db.execute('''UPDATE units SET receipt=%s,completed_at=now() WHERE version_id=%s AND kind='map_calibration'
+        AND input->>'stage'=%s AND input#>>'{context,sector,key}'=%s AND receipt IS NULL AND workflow_id IS NULL
+        AND input_key<>%s''', (Jsonb({'superseded': True, 'by': current, 'policy': UNIT_VERSION}), version['id'], STAGE,
+                               place_key, current))
 
 
 NOT_STATED = 'access.sector_not_stated'
@@ -542,11 +559,16 @@ def commit_verify(db, unit, result):
 
 
 def settled_reading(db, version, place_key):
-    """This sector's latest reading with its verification done, as (unit, confirmed claim ids); or None."""
+    """This sector's newest planned reading, once it and its verification are done, as (unit, confirmed claim ids); or None.
+
+    The newest planned, not the latest completed: a reading planned for an earlier state of the sector's evidence can
+    finish after the current one and would then have been applied (Boulder do Abano, 2026-11-20: one planned under
+    train 8 listed a looked-up landmark as a parking, the current one shows it as evidence). While the newest is still
+    open the sector is left as it stands."""
     read = db.execute("""SELECT id,input_key,input,receipt FROM units WHERE version_id=%s AND kind='map_calibration'
-        AND input->>'stage'=%s AND input#>>'{context,sector,key}'=%s AND receipt IS NOT NULL
-        ORDER BY completed_at DESC LIMIT 1""", (version['id'], STAGE, place_key)).fetchone()
-    if not read:
+        AND input->>'stage'=%s AND input#>>'{context,sector,key}'=%s AND NOT coalesce((receipt->>'superseded')::boolean,false)
+        ORDER BY ordinal DESC LIMIT 1""", (version['id'], STAGE, place_key)).fetchone()
+    if not read or read['receipt'] is None:
         return None
     if read['receipt']['verification'] == 'not_needed':
         return read, set()
@@ -805,8 +827,35 @@ def apply(db, version, eligible_subjects=None):
     # system's earlier approval of each stayed current and 529 climbs a day were assembled with retired access:
     # Ponta Atlântica's second "Acesso Ponta Atlântica" and "Acesso Tsunami", and four text-only approaches.
     written += repair_withdrawals(db, version)
-    deliver(db, version, delivery_pending(db, version), REASON)
+    pending = delivery_pending(db, version)
+    deliver(db, version, pending, REASON)
+    wake_withdrawn(db, version, [fact for fact in pending if fact['removed']])
     return written
+
+
+def wake_withdrawn(db, version, facts):
+    """Wake every climb whose latest assembly still cites an earlier revision of a fact just withdrawn.
+
+    A withdrawal names the reading's own subject, but a climb that reaches that reading only through the outline's
+    evidence (outline_rows) is woken neither by its own subject nor by a requirement, so it kept the retired access:
+    86 Cabo climbs on 2026-11-20, 34 of them already delivered (ingestion speed woke them by hand). Runs only after a
+    delivery that withdrew something; ~5 s on Cabo."""
+    if not facts:
+        return []
+    from .climb_assembly import request
+    earlier = [r['id'] for r in db.execute('''SELECT r.id::text AS id FROM source_fact_revisions r JOIN facts f ON f.id=r.fact_id
+        WHERE f.id=ANY(%s::uuid[]) AND r.id<>f.delivery_revision_id''', ([str(f['id']) for f in facts],)).fetchall()]
+    if not earlier:
+        return []
+    climbs = [str(r['climb_id']) for r in db.execute('''SELECT climb_id FROM (SELECT DISTINCT ON (a.climb_id) a.climb_id,
+            a.candidate->'evidenceRevisionIds' cited FROM climb_assemblies a WHERE a.version_id=%s
+            ORDER BY a.climb_id,a.created_at DESC) latest WHERE latest.cited ?| %s::text[]''', (version['id'], earlier)).fetchall()]
+    for climb in climbs:
+        request(db, version['id'], climb_id=climb)
+    if climbs:
+        from .db import audit
+        audit(db, None, 'access.withdrawal_woke_climbs', version['id'], {'climbs': len(climbs), 'facts': len(facts), 'policy': UNIT_VERSION})
+    return climbs
 
 
 MOST_REPAIRED = 200
