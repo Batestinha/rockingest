@@ -8,6 +8,7 @@ Everything ends up on the map. A rough answer states a large uncertainty, so a g
 that only says which town it is in still appears near that town, and a person can
 correct any position in Rockdev.
 """
+import functools
 import json
 import math
 import re
@@ -99,6 +100,21 @@ def search(text, *, around=None):
     if around:
         query.update(viewbox=','.join(f'{value:.6f}' for value in around), bounded=1)
     return _fetch(urllib.request.Request(NOMINATIM + '?' + urllib.parse.urlencode(query), headers={'User-Agent': LOOKUP_AGENT}))
+
+
+NOMINATIM_REVERSE = 'https://nominatim.openstreetmap.org/reverse'
+
+
+@functools.lru_cache(maxsize=512)
+def _reverse(longitude, latitude, zoom):
+    query = {'lat': f'{latitude:.6f}', 'lon': f'{longitude:.6f}', 'format': 'jsonv2', 'zoom': zoom, 'namedetails': 0}
+    return _fetch(urllib.request.Request(NOMINATIM_REVERSE + '?' + urllib.parse.urlencode(query), headers={'User-Agent': LOOKUP_AGENT}))
+
+
+def reverse(longitude, latitude, zoom=18):
+    """The mapped place nearest a point (Nominatim reverse, building-level by default): once per point in a process, and
+    within the usage policy's one request a second (_fetch)."""
+    return _reverse(round(float(longitude), 6), round(float(latitude), 6), zoom)
 
 
 def road_nearby(name, longitude, latitude, radius=AGREEMENT_METRES):

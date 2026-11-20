@@ -1,4 +1,5 @@
 """A sector's access is read from its own evidence, and every claim must quote it."""
+import json
 import unittest
 
 from rockingest_engine import sector_access as access
@@ -629,6 +630,158 @@ class WhereaboutsAreReadFromTheirOwnFieldAndBudget(unittest.TestCase):
         self.assertEqual(seen[0][2:], (['location_description'], []), 'only the whereabouts field, no spatial roles')
         self.assertEqual([(line['text'], line['whereabouts']) for line in found], [(ABANO_WHERE, True)],
                          'a full access budget does not crowd them out; their own cap drops an overlong one')
+
+
+ADRAGA_WORDS = ('Seguir de carro até à Praia da Adraga (perto de Almoçageme) e estacionar no amplo estacionamento junto ao '
+                'restaurante da praia.')
+CAVALO_POINT = [-9.4846197, 38.8015367]
+CAVALO_KEY = '-9.484620,38.801537'
+# What Nominatim's reverse lookup returned at the Cavalo pin (2026-11-20).
+CAVALO_REVERSE = {'category': 'amenity', 'type': 'parking', 'name': '', 'lon': '-9.4847050', 'lat': '38.8009434',
+                  'display_name': 'Rua Praia da Adraga, Casa da Adraga, Praia Grande, Colares, Sintra, Lisboa, 2705-063, Portugal'}
+
+
+class AdragaSPinIsShownWhereItLies(unittest.TestCase):
+    """Cabo, 2026-11-20: Adraga's verifier refused "the large lot beside the beach restaurant" as the pin "Parking Praia
+    Cavalo": "nothing in the lines places that map pin". It could not see where the pin is. The pin lies at a car park on
+    Rua Praia da Adraga, about 90 m from Restaurante Adraga: the verifier now sees that, and still decides."""
+    def context(self):
+        return {'sector': {'key': 'adraga', 'subject': 'adraga-subject', 'name': 'Praia Adraga'},
+                'said': [{**shared('L1', ADRAGA_WORDS, 'page of Praia do Cavalo', 'cavalo-parking')}],
+                'parkings': {'P1': {'name': 'Parking Praia Cavalo', 'point': CAVALO_POINT, 'basis': 'map_pin',
+                                    'where': 'on the map the guide links to', 'sharedFrom': 'page of Praia do Cavalo'},
+                             'P2': {'name': 'Forte', 'point': [-9.3, 38.9], 'basis': 'geocoded_landmark', 'where': 'looked up as Forte'}},
+                'trails': [], 'drawn': [],
+                'inherited': [{'ref': 'I2', 'field': 'served_by_parking', 'fact': 'f2', 'from': 'page of Praia do Cavalo',
+                               'value': {'parking': {'name': 'Parking Praia Cavalo', 'point': CAVALO_POINT}},
+                               'text': 'page of Praia do Cavalo: parking “Parking Praia Cavalo”.'}]}
+
+    def reading(self, lookup='restaurante, Praia da Adraga'):
+        return {'approaches': [], 'tide': [], 'parkings': [{'parking': None, 'name': 'amplo estacionamento junto ao restaurante da praia',
+                                                             'quote': ADRAGA_WORDS, 'lookup': lookup}]}
+
+    def test_a_lookup_is_sent_only_when_its_words_are_the_guide_s(self):
+        context = self.context()
+        self.assertEqual(access.grounded_lookup(context, self.reading()['parkings'][0]), 'restaurante, Praia da Adraga')
+        self.assertIsNone(access.grounded_lookup(context, self.reading('Restaurante O Pescador, Adraga')['parkings'][0]),
+                          'a name the lines never say is never searched')
+        self.assertEqual(access.landmark_queries(context, self.reading()),
+                         [{'name': 'amplo estacionamento junto ao restaurante da praia', 'query': 'restaurante, Praia da Adraga'},
+                          {'name': 'amplo estacionamento junto ao restaurante da praia',
+                           'query': 'amplo estacionamento junto ao restaurante da praia'}])
+        self.assertEqual([q['query'] for q in access.landmark_queries(context, self.reading(None))],
+                         ['amplo estacionamento junto ao restaurante da praia'], 'as before without one')
+
+    def test_each_claim_asks_about_its_pin_and_a_looked_up_landmark_needs_none(self):
+        context = self.context()
+        claims = [{'id': 'K0P1', 'parking': 'P1'}, {'id': 'I2'}, {'id': 'K1', 'parking': 'P2'}, {'id': 'SK0'}]
+        self.assertEqual(access.claim_points(context, claims), {'K0P1': CAVALO_KEY, 'I2': CAVALO_KEY})
+
+    def commit(self, known):
+        from unittest.mock import patch
+        added, planned = [], []
+
+        class Db:
+            def execute(self, sql, params=None):
+                if "receipt->'pins'" in sql:
+                    return Rows([{'pins': [{'point': k, 'liesAt': v} for k, v in known.items()]}] if known else [])
+                return Rows([])
+        unit = {'id': 'u', 'version_id': 'v', 'input_key': 'k', 'input': {'stage': access.STAGE, 'context': self.context(),
+                                                                          'blockedClimbs': 5}}
+        with patch('rockingest_engine.db.add_unit', side_effect=lambda db, version, kind, key, data: added.append((key, data))), \
+                patch('rockingest_engine.db.audit'), \
+                patch.object(access, 'plan_landmarks', side_effect=lambda *a, **k: planned.append(k)):
+            access.commit(Db(), unit, {'reading': self.reading(), 'provider': 'p'})
+        return added, planned
+
+    def test_the_verification_waits_for_the_pin_s_geography(self):
+        added, (planned,) = self.commit({})
+        self.assertEqual(added, [], 'not verified before the map is asked')
+        self.assertEqual(planned['pins'], [CAVALO_KEY])
+        self.assertEqual(sorted(c['id'] for c in planned['verify']['claims']), ['I2', 'K0P1', 'SK0'])
+        self.assertEqual(planned['verify']['blockedClimbs'], 5)
+
+    def test_a_point_already_looked_up_is_never_looked_up_again(self):
+        added, (planned,) = self.commit({CAVALO_KEY: 'a car park'})
+        (key, data), = added
+        self.assertEqual((key, data['pinsAt']), ('k:verify', {CAVALO_KEY: 'a car park'}))
+        self.assertEqual((planned['pins'], planned['verify']), ([], None))
+
+    def test_the_lookup_reverses_each_pin_and_then_plans_the_verification(self):
+        from unittest.mock import patch
+        with patch('rockingest_engine.sketch_inference.reverse', return_value=CAVALO_REVERSE), \
+                patch('rockingest_engine.sketch_inference.search') as search:
+            result = access.perform_geocode({'input': {'around': None, 'queries': [{'name': 'n', 'query': 'q'}],
+                                                       'pins': [CAVALO_KEY]}})
+        search.assert_not_called()  # no anchor, so no free search
+        (pin,) = result['pins']
+        self.assertIn('amenity=parking: Rua Praia da Adraga, Casa da Adraga', pin['liesAt'])
+        self.assertIn('m from the pin)', pin['liesAt'])
+        added = []
+        unit = {'id': 'g', 'version_id': 'v', 'input': {'sector': 'adraga', 'verifyKey': 'k:verify', 'known': {'other': 'x'},
+                                                        'verify': {'stage': access.VERIFY_STAGE, 'claims': [{'id': 'K0P1'}]}}}
+
+        class Db:
+            def execute(self, sql, params=None):
+                return Rows([])
+        with patch('rockingest_engine.db.add_unit', side_effect=lambda db, version, kind, key, data: added.append((key, data))), \
+                patch('rockingest_engine.db.audit'):
+            access.commit_geocode(Db(), unit, result)
+        (key, data), = added
+        self.assertEqual(key, 'k:verify')
+        self.assertEqual(sorted(data['pinsAt']), [CAVALO_KEY, 'other'])
+
+    def test_a_lookup_outage_retries_and_never_verifies_without_the_geography(self):
+        from unittest.mock import patch
+        from rockingest_engine.sketch_inference import LookupUnavailable
+        with patch('rockingest_engine.sketch_inference.reverse', side_effect=OSError('timed out')):
+            with self.assertRaises(LookupUnavailable):
+                access.perform_geocode({'input': {'around': None, 'queries': [], 'pins': [CAVALO_KEY]}})
+
+    def test_the_verifier_sees_where_the_pin_lies_and_is_told_it_proves_nothing_alone(self):
+        from unittest.mock import patch
+        sent = []
+        unit = {'id': 'u', 'attempt': 0, 'input': {'context': self.context(), 'pinsAt': {CAVALO_KEY: 'parking: Rua Praia da Adraga'},
+                'claims': [{'id': 'K0P1', 'kind': 'parking_match', 'quote': ADRAGA_WORDS, 'parking': 'P1', 'name': 'amplo'},
+                           {'id': 'SK0', 'kind': 'shared_applies', 'quote': ADRAGA_WORDS, 'readFor': 'page of Praia do Cavalo'}]}}
+        with patch('rockingest_engine.provider.invoke', side_effect=lambda kind, prompt, *a, **k: sent.append(prompt) or
+                   {'output': {'checks': []}, 'provider': 'p'}):
+            access.perform_verify(unit, {})
+        body = json.loads(sent[0][len(access.VERIFY_PROMPT):])
+        claims = {c['id']: c for c in body['claims']}
+        self.assertEqual(claims['K0P1']['pinLiesAt'], 'parking: Rua Praia da Adraga')
+        self.assertNotIn('pinLiesAt', claims['SK0'])
+        self.assertIn('never confirms a claim by itself', access.VERIFY_PROMPT)
+
+    def test_a_lookup_unit_already_there_never_leaves_the_verification_unplanned(self):
+        from unittest.mock import patch
+        added = []
+
+        class Db:
+            def execute(self, sql, params=None):
+                if 'SELECT input,receipt FROM units' in sql:
+                    return Rows([{'input': {'stage': access.GEOCODE_STAGE}, 'receipt': {'pins': [{'point': CAVALO_KEY, 'liesAt': 'car park'}]}}])
+                return Rows([])
+        with patch('rockingest_engine.db.add_unit', side_effect=lambda db, version, kind, key, data: added.append((key, data))), \
+                patch.object(access, 'anchor', return_value=CAVALO_POINT):
+            access.plan_landmarks(Db(), {'version_id': 'v', 'input_key': 'k'}, self.context(), self.reading(),
+                                  pins=[CAVALO_KEY], verify={'stage': access.VERIFY_STAGE, 'claims': []}, known={})
+        self.assertEqual(added, [('k:verify', {'stage': access.VERIFY_STAGE, 'claims': [], 'pinsAt': {CAVALO_KEY: 'car park'}})])
+
+
+class APointIsLookedUpOnceAndPolitely(unittest.TestCase):
+    def test_reverse_is_cached_per_point_and_goes_through_the_rate_limited_fetch(self):
+        from unittest.mock import patch
+        from rockingest_engine import sketch_inference
+        sketch_inference._reverse.cache_clear()
+        with patch.object(sketch_inference, '_fetch', return_value=CAVALO_REVERSE) as fetch:
+            sketch_inference.reverse(-9.48461971, 38.80153671)
+            sketch_inference.reverse(-9.4846197, 38.8015367)
+        sketch_inference._reverse.cache_clear()
+        (request,), _ = fetch.call_args
+        self.assertEqual(fetch.call_count, 1)
+        self.assertEqual(request.get_header('User-agent'), sketch_inference.LOOKUP_AGENT)
+        self.assertIn('/reverse?', request.full_url)
 
 
 if __name__ == '__main__':

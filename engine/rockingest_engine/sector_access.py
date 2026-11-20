@@ -103,8 +103,9 @@ SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['approac
             'parking': {'type': ['string', 'null']}, 'quote': QUOTE, 'minutes': {'type': ['number', 'null']},
             'metres': {'type': ['number', 'null']}, 'steepness': STARS, 'safety': STARS}}},
     'parkings': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False,
-        'required': ['parking', 'name', 'quote'], 'properties': {
-            'parking': {'type': ['string', 'null']}, 'name': {'type': 'string', 'maxLength': 240}, 'quote': QUOTE}}},
+        'required': ['parking', 'name', 'quote', 'lookup'], 'properties': {
+            'parking': {'type': ['string', 'null']}, 'name': {'type': 'string', 'maxLength': 240}, 'quote': QUOTE,
+            'lookup': {'type': ['string', 'null'], 'maxLength': 160}}}},
     'tide': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False, 'required': ['quote'],
                                         'properties': {'quote': QUOTE}}}}}
 PROMPT = '''Below is what a climbing guide says about reaching ONE sector, and the parkings known for it. Keep only what the
@@ -115,6 +116,9 @@ or null if not stated or not in the list. minutes and metres only if printed. st
 safety: 1 hazardous, 2 mixed, 3 secure. Use null for steepness and safety unless the guide describes the walk that way.
 parkings: each parking the guide says serves this sector. name: as the guide calls it. parking: the ref of the listed parking
 it is, or null when the guide names a parking that is not in the list (never guess one). quote: the guide's words, exact.
+lookup: for a parking not in the list, a short map search for where it is, made only of words in the lines: the landmark the
+guide places it at and the place's name, for example "restaurante, Praia da Adraga". null when it is in the list, or when the
+lines name no landmark for it.
 tide: the guide's exact words if it says this sector depends on the tide or is reached by waves, else an empty list.
 Copy quotes exactly; never paraphrase, translate or combine words that are not in the lines. Return only the structured result.
 A line "read for the page of <sector>" comes from that sibling sector's page, which also lists this sector's climbs; a line
@@ -140,6 +144,9 @@ A claim with "inheritedFrom" is access the guide states for that other place its
 a parking, or a walk from a parking. Confirm it only if the guide shows that this access also reaches THIS sector (for
 example the map or page it comes from names or holds this sector, or the walk leads to it); reject it when it reaches only
 the other place. A claim "parking_match" with "sharedFrom" asks whether the words name a parking pinned for that other place.
+A parking or inherited claim may carry "pinLiesAt": what a public map finds at that pin's point (the nearest mapped place and its
+address), never the guide's words. It can show that the landmark the words name (a restaurant, a beach, a fort, a road) is
+where the pin is, or that it is somewhere else. It never confirms a claim by itself.
 A line marked "where this sector is, in the guide's own words" is the guide placing THIS sector. When it and the words read for
 another place name the same landmark, beach or road, that can show a parking at that place also serves this sector; a walk
 reaches this sector only if the words say it leads there. Such a line never confirms a claim by itself.
@@ -470,11 +477,16 @@ def commit(db, unit, result):
     receipt = {'reading': kept, 'refused': refused, 'claims': owed, 'verification': 'pending' if owed else 'not_needed',
                'provider': result['provider']}
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
-    if owed:
+    verify = {'stage': VERIFY_STAGE, 'context': context, 'claims': owed,
+              'blockedClimbs': int(unit['input'].get('blockedClimbs') or 0)} if owed else None
+    points = sorted(set(claim_points(context, owed).values()))
+    known = pin_geography(db, unit['version_id'], points)
+    if verify and all(point in known for point in points):
         add_unit(db, unit['version_id'], 'map_calibration', unit['input_key'] + ':verify',
-                 {'stage': VERIFY_STAGE, 'context': context, 'claims': owed,
-                  'blockedClimbs': int(unit['input'].get('blockedClimbs') or 0)})
-    plan_landmarks(db, unit, context, kept)
+                 {**verify, **({'pinsAt': known} if known else {})})
+        verify = None
+    # Otherwise the lookup unit reverse-looks-up the pins first, on the capture lane, and then plans the verification.
+    plan_landmarks(db, unit, context, kept, pins=[p for p in points if p not in known], verify=verify, known=known)
     audit(db, None, 'access.sector_read', unit['id'], {'sector': context['sector']['key'], 'refused': len(refused),
           'approaches': len(kept['approaches']), 'parkings': len(kept['parkings']), 'claims': len(owed), 'policy': UNIT_VERSION})
     return receipt
@@ -485,8 +497,11 @@ def perform_verify(unit, settings):
     from . import provider
     data = unit['input']
     parkings = data['context']['parkings']
+    lies_at = data.get('pinsAt') or {}
+    pins = claim_points(data['context'], data['claims'])
     body = {'claims': [{'id': c['id'], 'quote': c['quote'],
                         **({'parking': parkings[c['parking']]} if c.get('parking') in parkings else {}),
+                        **({'pinLiesAt': lies_at[pins[c['id']]]} if lies_at.get(pins.get(c['id'])) else {}),
                         **({'readFor': c['readFor']} if c.get('readFor') else {}),
                         **({'inheritedFrom': c['inheritedFrom']} if c.get('inheritedFrom') else {}),
                         **({'sharedFrom': c['sharedFrom']} if c.get('sharedFrom') else {}),
@@ -785,50 +800,165 @@ def anchor(db, version, context):
     return row['point'] if row else None
 
 
-def plan_landmarks(db, unit, context, reading):
-    """The parkings a sector's words name but no map or print places are looked up near it, once per reading.
+MOST_LANDMARK_QUERIES = 8
+MOST_PINS = 4
 
-    Only when the guide places the sector itself (a pin or its position): never a free search."""
+
+def _words(text):
+    return set(re.findall(r'\w{3,}', plain(text)))
+
+
+def grounded_lookup(context, stated):
+    """The reader's map search for a worded parking, kept only when every word of it is in the lines or the sector's name:
+    a search the guide's words do not support is never sent."""
+    lookup = (stated.get('lookup') or '').strip()
+    if not lookup:
+        return None
+    allowed = _words(context['sector'].get('name')) | {word for line in context['said'] for word in _words(line['text'])}
+    return lookup if _words(lookup) and _words(lookup) <= allowed else None
+
+
+def landmark_queries(context, reading):
+    """[{name, query}] for the parkings the words name but no listed one is: the reader's grounded search first (it carries
+    the landmark and the place: "restaurante, Praia da Adraga"), then the name as worded."""
+    found = []
+    for stated in reading['parkings']:
+        if stated['parking'] or not stated.get('name'):
+            continue
+        for query in dict.fromkeys(q for q in (grounded_lookup(context, stated), stated['name']) if q):
+            if not any(item['query'] == query for item in found):
+                found.append({'name': stated['name'], 'query': query})
+    return found[:MOST_LANDMARK_QUERIES]
+
+
+def point_key(point):
+    """A pin's point as a stable key: 6 decimals (about 0.1 m)."""
+    return f'{float(point[0]):.6f},{float(point[1]):.6f}'
+
+
+def claim_points(context, claims):
+    """{claim id: point key} of the map pin or stated point each claim asks about (never a looked-up landmark: its claim
+    already says what it was looked up as); at most MOST_PINS distinct points."""
+    parkings, inherited = context['parkings'], {item['ref']: item for item in context.get('inherited') or []}
+    found, points = {}, []
+    for claim in claims:
+        point = None
+        parking = parkings.get(claim.get('parking') or '')
+        if parking and parking.get('basis') != 'geocoded_landmark':
+            point = parking.get('point')
+        elif claim['id'] in inherited:
+            point = ((inherited[claim['id']].get('value') or {}).get('parking') or {}).get('point')
+        if not (isinstance(point, list) and len(point) == 2):
+            continue
+        key = point_key(point)
+        if key not in points:
+            if len(points) >= MOST_PINS:
+                continue
+            points.append(key)
+        found[claim['id']] = key
+    return found
+
+
+def pin_geography(db, version_id, points):
+    """{point key: what the map has there} already looked up for this version: a point is looked up once."""
+    if not points:
+        return {}
+    known = {}
+    for row in db.execute('''SELECT receipt->'pins' AS pins FROM units WHERE version_id=%s AND kind='map_calibration'
+            AND input->>'stage'=%s AND receipt ? 'pins' ORDER BY completed_at DESC LIMIT 50''', (version_id, GEOCODE_STAGE)).fetchall():
+        for pin in row['pins'] or []:
+            if pin.get('point') in points and pin.get('liesAt'):
+                known.setdefault(pin['point'], pin['liesAt'])
+    return known
+
+
+def plan_landmarks(db, unit, context, reading, *, pins=(), verify=None, known=None):
+    """One lookup unit per reading, on the capture lane: the parkings the words name but no map or print places, looked up
+    near the sector (only when the guide places it: a pin or its position, never a free search), and the pins its claims
+    ask about, looked up in reverse. When the pins are looked up, it plans the reading's verification once it is done."""
     from .db import add_unit
     from .place_positions import dispatch_calibration
-    worded = sorted({stated['name'] for stated in reading['parkings'] if not stated['parking'] and stated.get('name')})
-    if not worded:
-        return None
-    version = db.execute('SELECT * FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()
-    point = anchor(db, version, context)
-    if not point:
+    queries = landmark_queries(context, reading)
+    point = None
+    if queries:
+        version = db.execute('SELECT * FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()
+        point = anchor(db, version, context)
+        queries = queries if point else []
+    if not queries and not pins:
         return None
     key = unit['input_key'] + ':landmarks'
-    if db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (unit['version_id'], key)).fetchone():
+    existing = db.execute('SELECT input,receipt FROM units WHERE version_id=%s AND input_key=%s', (unit['version_id'], key)).fetchone()
+    if existing:
+        if verify and not (existing['input'] or {}).get('verify'):
+            # Never left unplanned: an earlier lookup unit of this reading does not plan it, so it is planned here with what is
+            # known.
+            geography = {**(known or {}), **{pin['point']: pin['liesAt'] for pin in (existing['receipt'] or {}).get('pins') or []}}
+            add_unit(db, unit['version_id'], 'map_calibration', unit['input_key'] + ':verify',
+                     {**verify, **({'pinsAt': geography} if geography else {})})
         return None
     return dispatch_calibration(db, add_unit(db, unit['version_id'], 'map_calibration', key, {
-        'stage': GEOCODE_STAGE, 'sector': context['sector']['key'], 'around': point, 'queries': worded[:8]}))
+        'stage': GEOCODE_STAGE, 'sector': context['sector']['key'], 'around': point, 'queries': queries,
+        **({'pins': list(pins)} if pins else {}),
+        **({'verify': verify, 'verifyKey': unit['input_key'] + ':verify', 'known': known or {}} if verify else {})}))
+
+
+def lies_at(point):
+    """What the public map has at a point, as one line: its name and kind, its address, and how far from the point."""
+    from .access_reading import _metres
+    from .sketch_inference import reverse
+    lon, lat = (float(value) for value in point.split(','))
+    found = reverse(lon, lat)
+    if not found or found.get('error'):
+        return 'no mapped place found at this point'
+    kind = f"{found.get('category') or ''}={found.get('type') or ''}".strip('=')
+    try:
+        away = round(_metres([lon, lat], [float(found['lon']), float(found['lat'])]))
+    except (KeyError, TypeError, ValueError):
+        away = None
+    named = found.get('name') or ''
+    return (f"{named + ', ' if named else ''}{kind + ': ' if kind else ''}{(found.get('display_name') or '')[:240]}"
+            f"{f' ({away} m from the pin)' if away is not None else ''}")
 
 
 def perform_geocode(unit):
-    """Look each worded parking up near the sector (no provider call; a lookup outage retries the unit)."""
+    """Look each worded parking up near the sector, and each pin a claim asks about in reverse (no provider call; a lookup
+    outage retries the unit, so a verification never runs without the geography it was planned with)."""
     from .facility_reading import classify
     from .sketch_inference import LookupUnavailable, _box, search
-    lon, lat = unit['input']['around']
-    found = []
-    for name in unit['input']['queries']:
+    found, pins = [], []
+    around = unit['input'].get('around')
+    for item in unit['input'].get('queries') or [] if around else []:
+        # Units planned before 2026-11-20 list the worded names themselves.
+        name, query = (item, item) if isinstance(item, str) else (item['name'], item['query'])
         try:
-            results = search(name, around=_box(lon, lat, LANDMARK_METRES))
+            results = search(query, around=_box(around[0], around[1], LANDMARK_METRES))
         except (OSError, ValueError) as error:
             raise LookupUnavailable(str(error)) from error
         status, point, _level, rank = classify(results)
         chosen = next((r for r in results or [] if r.get('lat') and r.get('lon')), {})
-        found.append({'name': name, 'status': status, 'point': point, 'horizontalUncertaintyMetres': extent_metres(chosen),
-                      'placeRank': rank, 'found': (chosen.get('display_name') or '')[:240]})
-    return {'landmarks': found}
+        found.append({'name': name, 'query': query, 'status': status, 'point': point,
+                      'horizontalUncertaintyMetres': extent_metres(chosen), 'placeRank': rank,
+                      'found': (chosen.get('display_name') or '')[:240]})
+    for point in unit['input'].get('pins') or []:
+        try:
+            pins.append({'point': point, 'liesAt': lies_at(point)})
+        except (OSError, ValueError) as error:
+            raise LookupUnavailable(str(error)) from error
+    return {'landmarks': found, **({'pins': pins} if pins else {})}
 
 
 def commit_geocode(db, unit, result):
     from psycopg.types.json import Jsonb
-    from .db import audit
+    from .db import add_unit, audit
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s', (Jsonb(result), unit['id']))
     audit(db, None, 'access.sector_landmarks', unit['id'], {'sector': unit['input']['sector'], 'policy': UNIT_VERSION,
-          'found': sum(item['status'] == 'found' for item in result['landmarks']), 'queries': len(result['landmarks'])})
+          'found': sum(item['status'] == 'found' for item in result['landmarks']), 'queries': len(result['landmarks']),
+          'pins': len(result.get('pins') or [])})
+    if unit['input'].get('verify'):
+        # The verification its reading owes, now with what the map has at each pin (evidence for the verifier, never a fact).
+        geography = {**(unit['input'].get('known') or {}), **{pin['point']: pin['liesAt'] for pin in result.get('pins') or []}}
+        add_unit(db, unit['version_id'], 'map_calibration', unit['input']['verifyKey'],
+                 {**unit['input']['verify'], **({'pinsAt': geography} if geography else {})})
     return result
 
 
