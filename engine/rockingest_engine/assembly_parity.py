@@ -26,6 +26,9 @@ from pathlib import Path
 
 PRESSURE = Path(os.environ.get('TOPOMARE_PRESSURE_STATE', '/run/topomare/pressure-state.json'))
 MOST_PATHS = 20
+# One read-only transaction per CHUNK climbs, each proven: a snapshot held for a whole large source (Cabo, ~1 h) would
+# hold back vacuum for every table that long.
+CHUNK = 150
 
 
 def run_bundle(bundle, value):
@@ -49,6 +52,14 @@ def differences(old, new, path='', found=None):
                 found.append(f'{path}.{key}')
             else:
                 differences(old[key], new[key], f'{path}.{key}', found)
+    elif isinstance(old, list) and isinstance(new, list) and _keyed(old) and _keyed(new):
+        # Records and other lists of identified items are compared by id, so one inserted record is one difference.
+        before, after = {i['id']: i for i in old}, {i['id']: i for i in new}
+        for key in sorted(set(before) | set(after)):
+            if key not in before or key not in after:
+                found.append(f'{path}[{key}]' + ('+' if key not in before else '-'))
+            else:
+                differences(before[key], after[key], f'{path}[{key}]', found)
     elif isinstance(old, list) and isinstance(new, list):
         if len(old) != len(new):
             found.append(f'{path}[len {len(old)}->{len(new)}]')
@@ -57,6 +68,11 @@ def differences(old, new, path='', found=None):
     elif old != new:
         found.append(path or '.')
     return found[:MOST_PATHS]
+
+
+def _keyed(items):
+    return bool(items) and all(isinstance(i, dict) and isinstance(i.get('id'), str) for i in items) and \
+        len({i['id'] for i in items}) == len(items)
 
 
 def _placement(db, version, structure, climb, chain):
@@ -180,21 +196,34 @@ def wait_for_quiet(limit=5.0, pause=30, most=3600):
         waited += pause
 
 
-def source_parity(db, version, old, new, *, sample=1.0, seed=20261120, out=None):
+def source_parity(db, version, old, new, *, sample=1.0, seed=20261120, out=None, climbs=None):
     """Both bundles over one source's climbs, in one read-only transaction. Returns its summary."""
     from . import climb_assembly as assembly
     from .source_labels import labels
+    started = time.monotonic()
     db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
     owner = assembly.snapshot(str(version['source_id']))
     label = next((s for s in labels(db) if s['sourceId'] == str(version['source_id'])), None)
-    jobs = db.execute("""SELECT w.*,a.candidate->>'dependencySha256' stored_sha FROM climb_work w LEFT JOIN climb_assemblies a ON a.id=w.assembly_id
+    from .fact_revisions import wire_digest
+    jobs = db.execute("""SELECT w.*,a.candidate->>'dependencySha256' stored_sha,a.candidate->'evidenceRevisionIds' stored_evidence,
+        a.candidate->>'mediaSha256' stored_media,a.candidate->'dependencies' stored_dependencies,w.completed_generation>=w.generation AS current
+        FROM climb_work w LEFT JOIN climb_assemblies a ON a.id=w.assembly_id
         WHERE w.version_id=%s AND w.state NOT IN ('superseded','withdrawn') ORDER BY w.id""", (version['id'],)).fetchall()
+    if climbs:
+        jobs = [j for j in jobs if str(j['id']) in climbs]
     if sample < 1.0:
         jobs = random.Random(seed).sample(jobs, max(1, round(len(jobs) * sample))) if jobs else []
     summary = {'source': version.get('display_name') or str(version['source_id']), 'versionId': str(version['id']),
                'climbs': len(jobs), 'identical': 0, 'changed': 0, 'failed': 0, 'notAssembled': {}, 'faithful': 0,
-               'unfaithful': 0, 'changedNotEligible': 0}
-    for job in jobs:
+               'unfaithful': 0, 'staleAssembly': 0, 'changedNotEligible': 0}
+    def proven():
+        if db.execute('SELECT txid_current_if_assigned() IS NULL AS clean').fetchone()['clean'] is not True:
+            raise RuntimeError('parity_wrote: this source transaction was assigned a transaction id')
+        db.rollback()
+    for index, job in enumerate(jobs):
+        if index and index % CHUNK == 0:
+            proven()
+            db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         try:
             value, why = climb_input(db, version, job, owner, label)
         except Exception as error:  # a write attempted here is refused by the read-only transaction
@@ -212,8 +241,23 @@ def source_parity(db, version, old, new, *, sample=1.0, seed=20261120, out=None)
             summary['failed'] += 1
             _emit(out, {'climb': str(job['id']), 'failed': str(error)[:300]})
             continue
-        if job['stored_sha']:
-            summary['faithful' if before.get('dependencySha256') == job['stored_sha'] else 'unfaithful'] += 1
+        # Fidelity only where the stored assembly is the climb's latest: nothing changed since it was assembled.
+        if job['stored_sha'] and not job['current']:
+            summary['staleAssembly'] += 1
+        elif job['stored_sha']:
+            # The stored dependencySha256 is the compiled digest folded with the PREPARED records
+            # (climb_assembly.persist_candidate), so it is not the bundle's output: what is compared is the input's own
+            # identity as _complete records it (evidence revisions, media) and the old bundle's dependencies.
+            dependencies = sorted(before.get('dependencies') or ())
+            evidence = sorted(str(r['fact'].get('revisionId')) for r in value['rows'] if r['fact'].get('sourceSubjectId') in set(dependencies))
+            media = wire_digest([m for m in value['photos'] if m.get('subjectId') in set(dependencies)])
+            checks = {'evidence': evidence == sorted(job['stored_evidence'] or ()), 'media': media == job['stored_media'],
+                      'dependencies': dependencies == sorted(job['stored_dependencies'] or ())}
+            summary['faithful' if all(checks.values()) else 'unfaithful'] += 1
+            if not all(checks.values()):
+                _emit(out, {'climb': str(job['id']), 'subject': str(job['subject_id']), 'unfaithful': [k for k, v in checks.items() if not v],
+                            'state': job['state'], 'media': sorted(json.dumps(m, sort_keys=True, default=str)[:400]
+                                                                   for m in value['photos'] if m.get('subjectId') in set(dependencies))})
         if json.dumps(before, sort_keys=True) == json.dumps(after, sort_keys=True):
             summary['identical'] += 1
             continue
@@ -222,10 +266,9 @@ def source_parity(db, version, old, new, *, sample=1.0, seed=20261120, out=None)
         summary['changedNotEligible'] += 0 if eligible else 1
         _emit(out, {'climb': str(job['id']), 'subject': str(job['subject_id']), 'changed': differences(before, after),
                     'connectorEligible': eligible})
-    if db.execute('SELECT txid_current_if_assigned() IS NULL AS clean').fetchone()['clean'] is not True:
-        raise RuntimeError('parity_wrote: this source transaction was assigned a transaction id')
-    db.rollback()
+    proven()
     summary['readOnlyProven'] = True
+    summary['seconds'] = round(time.monotonic() - started, 1)
     return summary
 
 
@@ -245,6 +288,7 @@ def main(argv=None):
     parser.add_argument('--source', action='append', default=[], help='a source run in full (display name); repeatable')
     parser.add_argument('--sample-rest', type=float, default=0.0, help='fraction of every other live source sampled')
     parser.add_argument('--seed', type=int, default=20261120)
+    parser.add_argument('--climb', action='append', default=[], help='only these climb_work ids (with --source)')
     args = parser.parse_args(argv)
     summaries = []
     with connect() as db:
@@ -259,12 +303,12 @@ def main(argv=None):
         wait_for_quiet()
         with connect() as db:
             summary = source_parity(db, version, args.old, args.new, sample=1.0 if full else args.sample_rest,
-                                    seed=args.seed, out=sys.stdout)
+                                    seed=args.seed, out=sys.stdout, climbs=set(args.climb) or None)
         summary['full'] = full
         summaries.append(summary)
         print(json.dumps({'summary': summary}, ensure_ascii=False), flush=True)
-    totals = {k: sum(s[k] for s in summaries) for k in ('climbs', 'identical', 'changed', 'failed', 'faithful',
-                                                       'unfaithful', 'changedNotEligible')}
+    totals = {k: sum(s[k] for s in summaries) for k in ('climbs', 'identical', 'changed', 'failed', 'faithful', 'unfaithful',
+                                                       'staleAssembly', 'changedNotEligible')}
     print(json.dumps({'totals': totals, 'sources': len(summaries)}), flush=True)
 
 

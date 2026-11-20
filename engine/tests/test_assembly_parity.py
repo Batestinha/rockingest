@@ -9,7 +9,10 @@ class WhatDiffers(unittest.TestCase):
     def test_paths_name_every_difference(self):
         old = {'records': [{'id': 'r', 'fields': {'kind': 'BOULDER', 'name': 'Boulder Azul'}}], 'errors': []}
         new = {'records': [{'id': 'r', 'fields': {'kind': 'CLIFF', 'name': 'Boulder Azul'}}], 'errors': [], 'extra': 1}
-        self.assertEqual(parity.differences(old, new), ['.extra', '.records[0].fields.kind'])
+        self.assertEqual(parity.differences(old, new), ['.extra', '.records[r].fields.kind'])
+        inserted = {'records': [{'id': 'a', 'v': 1}, {'id': 'n', 'v': 0}, {'id': 'b', 'v': 2}]}
+        self.assertEqual(parity.differences({'records': [{'id': 'a', 'v': 1}, {'id': 'b', 'v': 2}]}, inserted), ['.records[n]+'],
+                         'one inserted record is one difference')
         self.assertEqual(parity.differences(old, old), [])
         self.assertEqual(parity.differences({'a': [1, 2]}, {'a': [1]}), ['.a[len 2->1]'])
 
