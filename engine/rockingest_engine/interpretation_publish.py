@@ -548,6 +548,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
             if reference is not None:
                 value = reference
         if field=='source_attribute': field='source_'+re.sub(r'[^\w]+','_',semantics.identity(item['sourceField'])).strip('_')
+        field,value=catalogue_cell(field,value,[anchors[r].get('text') or '' for r in item['evidence'] if r in anchors])
         emit(target,entities[item['subjectId']],field,value,item['evidence'],feature=index['features'].get(item['featureId']),
              uncertain=item['uncertain'],note=item['note'],existing_observation=item.get('existingObservationId'))
     current_features=[]
@@ -618,6 +619,90 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     from .parser_feedback import observe
     observe(db,row,graph,packet,checks,blocked)
     return count
+
+
+# A catalogue's bolt columns are the bolts' state, not the protection to bring (Cabo da Roca, 2026-11-20): a row reads
+# "Style: Traditional | ... | Bolt Conditions: Good | Rebolted: Yes (Cosiroc RR)", and both cells were read as
+# protection, so the climb showed "gear: Good / Yes (Cosiroc RR)". A protection claim whose value is exactly such a cell
+# of its own evidence is the bolts' condition (information[equipment]) or their rebolting (a REBOLTED history entry
+# that keeps the cell's words); "Rebolted: No" is a condition, never a rebolting. The Style column stays the style.
+BOLT_CONDITION_LABELS = ('bolt conditions', 'bolt condition', 'bolts condition', 'estado das chapas', 'estado das plaquetes',
+                         'estado do equipamento')
+REBOLTED_LABELS = ('rebolted', 'rechapado', 'rechapada', 'reequipado', 'reequipada', 're-equipado', 're-equipada')
+
+
+def catalogue_cell(field, value, texts):
+    """(field, value) for a claim: a protection claim that is a bolt-condition or rebolted cell of its own evidence is
+    filed as that, with the column's label kept in the words; anything else unchanged."""
+    if field != 'protection' or not isinstance(value, str) or not value.strip():
+        return field, value
+    cell = re.escape(value.strip())
+    for text in texts:
+        for labels, kind in ((BOLT_CONDITION_LABELS, 'condition'), (REBOLTED_LABELS, 'rebolted')):
+            match = re.search(r'(?:^|\|)\s*(' + '|'.join(re.escape(l) for l in labels) + r')\s*:\s*' + cell + r'\s*(?:\||$|#\s*:)',
+                              text or '', re.IGNORECASE | re.MULTILINE)
+            if not match:
+                continue
+            label = match.group(1).strip()
+            if kind == 'rebolted' and re.match(r'(?i)(yes|sim)\b', value.strip()):
+                return 'rebolted_by', value.strip()
+            return 'equipment_condition', f'{label}: {value.strip()}'
+    return field, value
+
+
+CELLS_REPROJECTED = 'interpretation.catalogue_cells_reprojected'
+CELLS_DONE = 'interpretation.catalogue_cells_done'
+CELLS_PER_PASS = 3
+_cells_checked = {'at': None}
+
+
+def _cells_resource():
+    import uuid
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, 'rockingest:' + CELLS_DONE))
+
+
+def misfiled_cell_roots(db, limit=2000):
+    """Roots publishing a current protection fact that is a bolt-condition or rebolted cell of its own page, and not yet
+    re-projected for it."""
+    rows = db.execute('''SELECT p.interpretation_id,f.value#>>'{}' AS value,g.text FROM facts f
+        JOIN interpretation_publications p ON p.fact_id=f.id JOIN pages g ON g.id=f.page_id
+        JOIN versions v ON v.id=f.version_id AND v.current
+        WHERE f.field='protection' AND NOT f.superseded AND NOT f.removed AND jsonb_typeof(f.value)='string'
+        AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=p.interpretation_id AND a.action=%s)
+        ORDER BY p.interpretation_id LIMIT %s''', (CELLS_REPROJECTED, limit)).fetchall()
+    roots = []
+    for row in rows:
+        if str(row['interpretation_id']) not in roots and catalogue_cell('protection', row['value'], [row['text']])[0] != 'protection':
+            roots.append(str(row['interpretation_id']))
+    return roots
+
+
+def maintain_catalogue_cells(db, *, clock=None):
+    """From climb_work.maintain, every 10 minutes until done: re-project CELLS_PER_PASS roots whose protection facts are
+    bolt cells, so catalogue_cell files them as equipment and rebolting (their climbs are judged again by the
+    projection). Each root once; done once none is left."""
+    import time
+    from .db import audit
+    if db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (_cells_resource(), CELLS_DONE)).fetchone():
+        return []
+    now = (clock or time.monotonic)()
+    if _cells_checked['at'] is not None and now - _cells_checked['at'] < 600:
+        return []
+    _cells_checked['at'] = now
+    roots = misfiled_cell_roots(db)
+    if not roots:
+        audit(db, None, CELLS_DONE, _cells_resource(), {'policy': 'catalogue-cells-v1'})
+        return []
+    done = []
+    for identifier in roots[:CELLS_PER_PASS]:
+        row = db.execute("SELECT * FROM interpretation_units WHERE id=%s AND revision_id IS NOT NULL FOR UPDATE SKIP LOCKED",
+                         (identifier,)).fetchone()
+        if not row:
+            continue
+        reconcile(db, row, force=True)
+        audit(db, None, CELLS_REPROJECTED, row['id'], {'policy': 'catalogue-cells-v1'})
+        done.append(identifier)
+    return done
 
 
 def pending_sql():

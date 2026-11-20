@@ -552,6 +552,9 @@ def maintain(db):
     # Review loops whose next round is still queued are ended now, so their climbs say why (interpretation_budget).
     from .interpretation_budget import maintain_review_loops
     guarded(db, 'review_loops', maintain_review_loops)
+    # Catalogue bolt cells once read as protection are filed again where they belong, a few roots a pass.
+    from .interpretation_publish import maintain_catalogue_cells
+    guarded(db, 'catalogue_cells', maintain_catalogue_cells)
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.
