@@ -719,6 +719,10 @@ def synchronize_subscription_cache(connection, credential, cache_file):
     if not isinstance(value,dict):raise AgentError('agent_credential_invalid')
     if provider=='anthropic' and 'accountUuid' in credential and 'accountUuid' not in value:
         value['accountUuid']=credential['accountUuid']
+    # The client writes its cache in its own formatting, so once it has rotated, its bytes
+    # never equal the canonical form written back: compare content, or every write-back
+    # tick rewrote the same credential (every ~10 s for the rest of the renewing call, 2026-11-20).
+    if value==credential:return credential
     account=credential_account(provider,credential)
     if account!=credential_account(provider,value):raise AgentError('agent_credential_account_changed')
     if not account:return credential

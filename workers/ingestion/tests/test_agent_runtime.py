@@ -107,6 +107,12 @@ class AgentRuntimeTest(unittest.TestCase):
                 cache.write_bytes(canonical(grok('r2')))
                 basis=agent_runtime.synchronize_subscription_cache(connection,basis,cache)
                 self.assertEqual(json.loads(target.read_bytes()),grok('r2'),'a second rotation lands too')
+                # The client's own formatting of the same rotation is not a new one: nothing is rewritten.
+                cache.write_bytes(json.dumps(grok('r2'), indent=2).encode())
+                before=target.stat().st_mtime_ns
+                with patch.object(agent_runtime.os,'replace',side_effect=AssertionError('rewrote an unchanged credential')):
+                    self.assertEqual(agent_runtime.synchronize_subscription_cache(connection,basis,cache),basis)
+                self.assertEqual(target.stat().st_mtime_ns,before)
                 target.write_bytes(canonical(grok('login')))
                 cache.write_bytes(canonical(grok('r3')))
                 agent_runtime.synchronize_subscription_cache(connection,basis,cache)
