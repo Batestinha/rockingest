@@ -14,6 +14,11 @@ class BlockerClassTests(unittest.TestCase):
         self.assertTrue(matches('inputs_changed_during_completion', climb_work.CONTEXT_BLOCKERS))
         self.assertFalse(matches('inputs_changed_during_completion', climb_work.WORK_BLOCKERS))
 
+    def test_the_retired_classification_hold_is_re_judged_early(self):
+        # Rules 6: preparation no longer raises it, so a re-judge clears it.
+        self.assertTrue(matches('approach_classification_pending:a1', climb_work.CONTEXT_BLOCKERS))
+        self.assertFalse(matches('approach_classification_pending:a1', climb_work.WORK_BLOCKERS))
+
     def test_owed_work_still_ranks_after_context(self):
         for code in ('pending_work:climb_topo_verify', 'unfinished_media:p1', 'climb_requirements_pending'):
             self.assertTrue(matches(code, climb_work.WORK_BLOCKERS), code)
@@ -21,7 +26,8 @@ class BlockerClassTests(unittest.TestCase):
 
     def test_the_two_classes_never_overlap(self):
         for code in ('sector_access_incomplete:parking:s', 'original_links_pending:x', 'inputs_changed_during_completion',
-                     'pending_work:x', 'approach_routing_pending:x', 'required_processing_pending'):
+                     'pending_work:x', 'approach_routing_pending:x', 'required_processing_pending',
+                     'approach_classification_pending:x'):
             self.assertFalse(matches(code, climb_work.CONTEXT_BLOCKERS) and matches(code, climb_work.WORK_BLOCKERS), code)
 
 

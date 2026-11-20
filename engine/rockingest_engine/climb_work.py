@@ -617,13 +617,16 @@ OWNER_REFUSALS = frozenset(('climb_assembly_failed',))
 # finished its work and most likely completes when re-judged, so it goes here too, not
 # with owed work: one such Cabo climb waited 2 h for aging behind 2,511 tickets
 # (sidecar-f2, 2026-11-19).
-CONTEXT_BLOCKERS = ('sector_access_incomplete%', 'original_links_pending%', 'inputs_changed_during_completion')
+# approach_classification_pending is retired by rules 6 (train 4, 2026-11-20): the owner rates approaches and
+# preparation no longer raises it, so a climb still showing it clears when re-judged (36 held only by it).
+CONTEXT_BLOCKERS = ('sector_access_incomplete%', 'original_links_pending%', 'inputs_changed_during_completion',
+                    'approach_classification_pending:%')
 # A woken climb held only by its own owed work (WORK_BLOCKERS) mostly comes back blocked
 # when re-judged, so it goes after context-clearable and first-time climbs. Once its
 # requirements settle it is a fast-lane ticket (ranked first, above all of this), and
 # aging still lifts every old ticket (sidecar-e7, 2026-11-19). Order only.
 # Blockers that only name owed, requirement-backed work (LIKE patterns).
-WORK_BLOCKERS = ('pending_work:%', 'unfinished_media:%', 'unfinished_subject:%', 'approach_classification_pending:%',
+WORK_BLOCKERS = ('pending_work:%', 'unfinished_media:%', 'unfinished_subject:%',
                  'approach_routing_pending:%', 'container_map_assessment_pending:%',
                  'required_processing_pending', 'climb_requirements_pending')
 
