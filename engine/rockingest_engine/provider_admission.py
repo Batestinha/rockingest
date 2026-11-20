@@ -15,7 +15,7 @@ from . import connection_health
 from .account_health import available_accounts
 from .db import digest
 
-CAPACITY = 2
+from .inference_capacity import SLOTS as CAPACITY
 WAIT = 'inference_account_wait'
 # A provider that rejects a model or its settings rejects every request for
 # it. That route rests and admission moves on to the next configured route;

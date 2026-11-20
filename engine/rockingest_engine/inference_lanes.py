@@ -6,7 +6,7 @@ already ENQUEUED took every freed slot before source interpretation was
 arbitrated. While both kinds wait, each keeps one slot; an idle kind lends its
 slot to the other. Nothing here spends, refunds or reorders semantic work.
 """
-CAPACITY = 2
+from .inference_capacity import SLOTS as CAPACITY
 PARSER_KINDS = ('parser_repair', 'parser_observe', 'parser_verify_observation')
 # Climb preparation and map work enqueue themselves on the inference queue, each
 # guide's as soon as it is admissible. At DBOS's default priority, the 13+ queued

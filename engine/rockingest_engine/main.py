@@ -31,7 +31,8 @@ def main():
     DBOS.register_queue('control', worker_concurrency=3, global_concurrency=3)
     DBOS.register_queue('capture', worker_concurrency=1, global_concurrency=1)
     DBOS.register_queue('extract', worker_concurrency=1, global_concurrency=1)
-    DBOS.register_queue('inference', worker_concurrency=1, global_concurrency=2)
+    from .inference_capacity import SLOTS, worker_concurrency
+    DBOS.register_queue('inference', worker_concurrency=worker_concurrency(SLOTS), global_concurrency=SLOTS)
     DBOS.register_queue('delivery', worker_concurrency=1, global_concurrency=1)
     DBOS.register_queue(climb_execution.CONTROL,worker_concurrency=1,global_concurrency=1)
     DBOS.register_queue(climb_execution.QUEUE,worker_concurrency=1,global_concurrency=1)

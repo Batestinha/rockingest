@@ -21,6 +21,8 @@ x-inference-worker: &inference-worker
     ENGINE_EVIDENCE_DIR: /var/lib/rockingest/engine
     ENGINE_QUEUES: inference
     ENGINE_INFERENCE_ADMISSION: host-v1
+    # Native inference slots (rockingest_engine.inference_capacity); runtime.env may raise it.
+    ROCKINGEST_INFERENCE_SLOTS: "${ROCKINGEST_INFERENCE_SLOTS:-2}"
     HOME: /tmp/controller
     CODEX_CHILD_UID: "62010"
     CODEX_CHILD_GID: "62010"
@@ -187,6 +189,7 @@ services:
       ENGINE_EXECUTOR_ID: engine-control
       ENGINE_QUEUES: control,delivery
       ENGINE_INFERENCE_ADMISSION: host-v1
+      ROCKINGEST_INFERENCE_SLOTS: "${ROCKINGEST_INFERENCE_SLOTS:-2}"
       ROCKDB_APPROVED_DELIVERY_ORIGIN: "${ROCKINGEST_ROCKDB_API_ORIGIN}"
       ROCKDB_APPROVED_DELIVERY_TOKEN_FILE: /run/secrets/approved-delivery-token
       ROCKDB_SOURCE_COPY_ORIGIN: http://rockdb-media:3201

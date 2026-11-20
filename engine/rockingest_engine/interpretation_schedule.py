@@ -7,7 +7,7 @@ from .inference_admission import reason as admission_reason,AI_KINDS
 from .review_batches import preferred_review
 
 QUEUE='inference'
-CAPACITY=2
+from .inference_capacity import SLOTS as CAPACITY
 
 
 def root_family(source_key):

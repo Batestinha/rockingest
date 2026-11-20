@@ -154,6 +154,60 @@ class AgentRuntimeTest(unittest.TestCase):
         self.assertTrue(seen['parallel'],'other calls stop waiting for the renewing call')
         self.assertEqual(seen['lock'],'agent_credential_busy','the renewing call keeps its own lease')
 
+    def test_two_calls_in_one_worker_share_the_lease_across_a_renewal(self):
+        # Three slots run two calls in one worker process (2026-11-20 trial). Near expiry the second
+        # call must wait for the renewing one's exclusive lease, and run beside it once the renewal is
+        # written back; only the renewing client ever used the refresh token.
+        import threading,time,types
+        from climbing_ingest_worker import agent_runtime,codex_environment
+        child=types.SimpleNamespace(uid=62010,gid=62010,environment={})
+        def grok(refresh,seconds):
+            stamp=time.strftime('%Y-%m-%dT%H:%M:%S',time.gmtime(time.time()+seconds))+'.929143703Z'
+            return {'https://auth.x.ai::fixture':{'user_id':'u','key':'k-'+refresh,'refresh_token':refresh,'expires_at':stamp}}
+        in_call,refused,written,finished=(threading.Event() for _ in range(4))
+        seen={'clients':0}
+        with TemporaryDirectory() as temp:
+            target=Path(temp)/'credentials.json'
+            target.write_bytes(canonical(grok('r0',600)))
+            connection={'provider':'xai','access_type':'subscription','credential_file':str(target),'capabilities':{}}
+            class Running:
+                returncode=0;pid=0
+                def __init__(self,args,**_):self.cache=Path(args[args.index('--leader-socket')+1]).parent
+                def poll(self):return 0
+            def popen(args,**kwargs):
+                seen['clients']+=1;return Running(args)
+            def communicate(process,prompt,timeout,tick=None):
+                in_call.set();refused.wait(5)
+                (process.cache/'auth.json').write_bytes(canonical(grok('r1',6*3600)))  # renews in flight
+                tick();written.set();finished.wait(5)
+                return json.dumps({'stopReason':'end_turn','result':'done','modelUsage':{}}),''
+            def second():
+                in_call.wait(5)
+                try:
+                    with agent_runtime.subscription_slot(connection,timeout=0.2):seen['before']='admitted'
+                except AgentError as error:seen['before']=error.error_code
+                refused.set();written.wait(5)
+                try:
+                    with agent_runtime.subscription_slot(connection,timeout=0.2):seen['after']='admitted'
+                except AgentError as error:seen['after']=error.error_code
+                finished.set()
+            other=threading.Thread(target=second);other.start()
+            with patch.object(codex_environment,'codex_child_process_config',return_value=child), \
+                    patch.object(codex_environment,'codex_popen_kwargs',return_value={}), \
+                    patch.object(codex_environment,'require_child_uid_reaped'), \
+                    patch.object(agent_runtime,'load_credential',side_effect=lambda _:json.loads(target.read_bytes())), \
+                    patch.object(agent_runtime.os,'chown'), \
+                    patch.object(agent_runtime.subprocess,'Popen',side_effect=popen), \
+                    patch.object(agent_runtime,'bounded_communicate',side_effect=communicate):
+                text,_=agent_runtime.subscription(connection,'grok-4.7',AgentRequest('test','fixture','job',Path(temp)),None)
+            other.join(5)
+            final=json.loads(target.read_bytes())['https://auth.x.ai::fixture']['refresh_token']
+        self.assertEqual(text,'done')
+        self.assertEqual(seen['before'],'agent_credential_busy','near expiry the second call waits for the renewing one')
+        self.assertEqual(seen['after'],'admitted','after the write-back it runs beside it')
+        self.assertEqual(seen['clients'],1,'only the renewing client ran while renewal was due')
+        self.assertEqual(final,'r1')
+
     def test_native_subscription_errors_use_both_streams_and_never_disclose_credentials(self):
         secret='fixture-secret-must-never-appear'
         cases=[
