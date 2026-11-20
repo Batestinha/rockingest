@@ -1002,7 +1002,30 @@ def attempt_unit(unit_id, attempt):
 
 @DBOS.workflow(name='unit', max_recovery_attempts=None)
 def unit_workflow(unit_id: str, attempt: int):
-    return attempt_unit(unit_id, attempt)
+    result = attempt_unit(unit_id, attempt)
+    hand_over_interpretation_slot(unit_id)
+    return result
+
+
+def hand_over_interpretation_slot(unit_id):
+    """Admit the next interpretation unit while this one's inference slot is still held.
+
+    Interpretation runs on one of the two native slots, and its successor was admitted only by a later scheduling
+    pass, and the lane share gave the freed slot to any waiting direct unit: the successor waited for the next call to end.
+    On 2026-11-20 that cost a median 148 s per handover, 76 of 240 minutes, while the source's own linked documents
+    (held climbs: 165 on Cabo) waited in the interpretation queue. Admitted here (interpretation_slots handover), the
+    successor (DBOS priority 0) takes this slot as it frees, unless waiting direct work releases held climbs. A
+    scheduling pass already running elsewhere, a host pause or any failure leaves it to the next pass, as before."""
+    from .interpretation import KINDS
+    try:
+        with connect() as db:
+            row = db.execute('SELECT kind FROM units WHERE id=%s', (unit_id,)).fetchone()
+            if not row or row['kind'] not in KINDS:
+                return
+            from .interpretation_schedule import schedule
+            schedule(db, handover=True)
+    except Exception:
+        logging.getLogger(__name__).exception('interpretation slot handover failed after %s', unit_id)
 
 
 @DBOS.step(retries_allowed=True,interval_seconds=5,max_attempts=100000,backoff_rate=1)
@@ -1405,10 +1428,13 @@ def recover_jobs(db):
         FROM units u WHERE u.id=a.unit_id AND a.state='running'
         AND coalesce((SELECT r.unit_attempt_at_request FROM provider_admissions r
             WHERE r.work_id=u.id AND r.attempt=a.attempt),a.attempt)<u.attempt""")
+    # Each unit's own workflow, looked up by its key (OFFSET 0 keeps the lookup per unit): joined on a status no DBOS
+    # partial index covers, every recovery pass scanned all of dbos.workflow_status (859k rows, 259 MB, ~1.3 s) for the
+    # ~140 unfinished units that carry a workflow at all (2026-11-20; 22 ms now, the same units).
     rows = db.execute('''SELECT u.*,w.status AS recovered_workflow_status FROM units u
-        JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+        JOIN LATERAL (SELECT q.status,q.name FROM dbos.workflow_status q WHERE q.workflow_uuid=u.workflow_id OFFSET 0) w ON true
         JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
-        WHERE u.receipt IS NULL AND v.current AND s.retired_at IS NULL
+        WHERE u.receipt IS NULL AND u.workflow_id IS NOT NULL AND v.current AND s.retired_at IS NULL
         AND (w.status IN ('ERROR','CANCELLED','MAX_RECOVERY_ATTEMPTS_EXCEEDED')
              OR w.status='SUCCESS' AND w.name IN ('unit','retry'))
         AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id AND a.state='running')

@@ -480,6 +480,40 @@ wake_more = set()
 _UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
 
 
+# The climbs a sector's reading releases are its members held on their sector's access (wake_held re-judges exactly
+# these). No requirement lists the reading, so the extract count saw none: 42 queued readings holding 1-71 climbs each
+# waited at the flat direct priority behind work that released fewer (2026-11-20 16:06).
+_HELD_BY_SECTOR = '''SELECT count(*) n FROM climb_work w WHERE w.version_id=%s AND w.subject_id=ANY(%s::uuid[])
+    AND w.state='blocked' AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) code
+        WHERE code LIKE 'sector\\_access\\_incomplete:%%')'''
+_structures = {}
+STRUCTURE_REUSE_SECONDS = 60
+
+
+def reading_holds(db, unit):
+    """How many held climbs a queued sector-access reading (or its verification) releases when it settles."""
+    import time
+    from . import map_access
+    from .climb_omission_evidence import sector_members
+    node = (((unit.get('input') or {}).get('context') or {}).get('sector') or {}).get('subject')
+    if not node:
+        return 0
+    key, now = str(unit['version_id']), time.monotonic()
+    cached = _structures.get(key)
+    if not cached or now - cached[0] >= STRUCTURE_REUSE_SECONDS:
+        version = db.execute('SELECT * FROM versions WHERE id=%s', (key,)).fetchone()
+        if not version:
+            return 0
+        cached = _structures[key] = (now, version, map_access.outline_places(db, version)[1])
+        if len(_structures) > 200:
+            _structures.clear(); _structures[key] = cached
+    _, version, structure = cached
+    if structure is None:
+        return 0
+    members = sorted(m for m in sector_members(db, version, structure, node) if _UUID.match(str(m)))
+    return int(db.execute(_HELD_BY_SECTOR, (key, members)).fetchone()['n']) if members else 0
+
+
 def wake_held(db, version, structure, node, resource, details):
     """Judge this sector's access-held climbs again, once per settled reading (resource): the number woken, None if done.
 
@@ -492,6 +526,7 @@ def wake_held(db, version, structure, node, resource, details):
         return None  # Already woken for this reading.
     from .climb_omission_evidence import sector_members
     members = sorted(m for m in sector_members(db, version, structure, node) if _UUID.match(str(m)))
+    # The same climbs reading_holds counts (_HELD_BY_SECTOR).
     woken = db.execute('''UPDATE climb_work w SET generation=generation+1,updated_at=now() WHERE w.version_id=%s
         AND w.subject_id=ANY(%s::uuid[]) AND w.state='blocked' AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) code
             WHERE code LIKE 'sector\\_access\\_incomplete:%%') RETURNING w.id''', (version['id'], members)).fetchall()
