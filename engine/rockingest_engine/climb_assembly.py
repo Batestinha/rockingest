@@ -237,13 +237,22 @@ def processing_holds(db, version_id, subjects, *, approval_optional=False):
     """The blockers of a candidate's unsettled dependencies, [] when all are settled.
 
     A dependency only a settled reading withholds (its identity or structure was rejected) will not settle by more
-    automatic work: it says identity_unresolved:<subject>, visibly, never required_processing_pending."""
+    automatic work: it says identity_unresolved:<subject>, visibly, never required_processing_pending; one a held
+    review loop holds says source_review_held:<root>."""
     from .climb_readiness import settled_subjects
     why={}
     unsettled=set(subjects)-settled_subjects(db,version_id,subjects,approval_optional=approval_optional,why=why)
     if not unsettled:return []
-    withheld=sorted(s for s in unsettled if why.get(s)=={'withheld'})
-    return sorted({'identity_unresolved:'+s for s in withheld}|({'required_processing_pending'} if unsettled-set(withheld) else set()))
+    codes=set()
+    for subject in unsettled:
+        reasons=why.get(subject) or {'unknown'}
+        visible={'identity_unresolved:'+subject} if 'withheld' in reasons else set()
+        visible|={'source_review_held:'+r[5:] for r in reasons if r.startswith('held:')}
+        codes|=visible
+        # Unfinished work still says so; an unapproved fact beside a visible hold does not hide it (sidecar-f2).
+        if not visible or reasons&{'open','projection','discovery','capture','unknown'}:
+            codes.add('required_processing_pending')
+    return sorted(codes)
 
 
 def settlement_subjects(candidate):

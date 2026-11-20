@@ -94,27 +94,36 @@ class CurrentClimbReadiness(unittest.TestCase):
         self.db.execute("UPDATE interpretation_units SET state='verifying'")
         self.assertFalse(self.ready(),'A current comparison still requires its native checks')
 
-    def test_a_settled_reading_holds_only_what_it_withheld(self):
-        # A budget or review-loop settlement published the unaccepted rock as uncertain: a review question, not work
-        # (2026-11-20). What an identity check rejected was withheld, and only that keeps holding it, visibly.
+    def test_a_reading_that_could_not_finish_holds_visibly_until_marked(self):
+        # The user, 2026-11-20: "hold until marked". A reading settled at its bound holds what it did not verify, as
+        # held:<root>, and as withheld too where an identity check rejected it. Under 'settle' its uncertain records
+        # are review questions instead, and only the withheld one holds.
         self.db.execute('ALTER TABLE interpretation_units ADD COLUMN settled_revision_id uuid')
+        self.db.execute('ALTER TABLE interpretation_units ADD COLUMN settled_reason text')
         self.root_row(state='complete',revision=self.revision)
         self.db.execute('UPDATE interpretation_units SET settled_revision_id=revision_id')
         self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s)',(self.root,self.fact))
-        issues=[]
+        issues,mode=[],['hold']
+        def reasons():
+            why={}
+            self.assertNotIn(self.subject,settled_subjects(self.db,self.version,[self.subject],why=why))
+            return why[self.subject]
         with patch('rockingest_engine.interpretation.check_status',return_value=({'entity:rock':'h'},self.checks)), \
                 patch('rockingest_engine.interpretation.findings',side_effect=lambda db,identifier:list(issues)), \
-                patch('rockingest_engine.knowledge.validate',return_value=[]):
-            self.assertTrue(self.ready())
+                patch('rockingest_engine.knowledge.validate',return_value=[]), \
+                patch('rockingest_engine.interpretation_budget.settlement_mode',side_effect=lambda db:mode[0]):
+            self.assertEqual(reasons(),{'held:'+self.root},'settled before the user chose hold: held the same way')
+            mode[0]='settle'
+            self.assertTrue(self.ready(),'under settle its uncertain rock is a review question, not work')
             issues.append({'target':'entity:rock','code':'identity','property':'record','origin':'semantic',
                            'reason':'Another reading gives this rock a different key.'})
-            why={}
-            self.assertNotIn(self.subject,settled_subjects(self.db,self.version,[self.subject],why=why))
-            self.assertEqual(why[self.subject],{'withheld'})
-            self.db.execute('UPDATE interpretation_units SET settled_revision_id=NULL')
-            why={}
-            self.assertNotIn(self.subject,settled_subjects(self.db,self.version,[self.subject],why=why))
-            self.assertEqual(why[self.subject],{'open'},'a reading that has not settled holds it as work')
+            self.assertEqual(reasons(),{'withheld'})
+            mode[0]='hold'
+            self.assertEqual(reasons(),{'held:'+self.root,'withheld'})
+            self.db.execute("UPDATE interpretation_units SET settled_revision_id=NULL,settled_reason='held:interpretation_review_loop'")
+            self.assertEqual(reasons(),{'held:'+self.root,'withheld'},'a reading held at its bound')
+            self.db.execute("UPDATE interpretation_units SET state='verifying'")
+            self.assertEqual(reasons(),{'open'},'a reopened reading holds it as work')
 
     def test_live_publication_from_retired_root_keeps_its_native_checks(self):
         self.root_row(revision=self.revision)

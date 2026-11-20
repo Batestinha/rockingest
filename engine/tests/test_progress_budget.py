@@ -69,20 +69,38 @@ class ProgressBudgetTests(TestCase):
             settle_blocked(db, version['id'])
         return result
 
-    def test_a_review_loop_settles_before_its_next_paid_round(self):
+    def mode(self, mode):
+        with connect() as db:
+            budget.switch_settlement_mode(db, mode, 'fixture', str(uid()))
+
+    def test_a_review_loop_is_held_before_its_next_paid_round_then_settled_once_marked(self):
         identifier, _work, _packet, _graph = self.fresh()
+        published = """SELECT count(*) n FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id
+            WHERE p.interpretation_id=%s AND NOT f.superseded AND NOT f.removed"""
+        with connect() as db:
+            before = db.execute(published, (identifier,)).fetchone()['n']
         result = self.loop_round(identifier)
         self.assertEqual(result['reviewLoop']['reason'], 'lifetime_rounds')
         with connect() as db:
             row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
             self.assertEqual((row['state'], row['settled_reason'], row['settled_revision_id']),
-                             ('complete', budget.LOOP_REASON, row['revision_id']))
+                             ('complete', 'held:' + budget.LOOP_REASON, None), 'hold until marked (the default)')
+            self.assertEqual(db.execute(published, (identifier,)).fetchone()['n'], before, 'nothing more is published')
             self.assertTrue(budget.spent_root(row))
-            self.assertTrue(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='interpretation.settled_unverified'",
+            self.assertTrue(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='interpretation.source_review_held'",
                                        (identifier,)).fetchone())
-        self.assertIsNone(self.next_work(identifier), 'a settled root queues no further round')
+        self.assertIsNone(self.next_work(identifier), 'a held root queues no further round')
+        # Once the apps mark unverified values, switching to settle settles every held reading in the next pass.
+        self.mode('settle'); self.addCleanup(self.mode, 'hold')
+        from rockingest_engine.completion_policy import settle_blocked
+        with connect() as db:
+            settle_blocked(db, row['version_id'])
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual((row['state'], row['settled_reason'], row['settled_revision_id']),
+                             ('complete', budget.LOOP_REASON, row['revision_id']))
 
     def test_a_settled_reading_never_publishes_what_its_identity_check_rejected(self):
+        self.mode('settle'); self.addCleanup(self.mode, 'hold')
         identifier, _work, _packet, _graph = self.fresh()
         review = self.next_work(identifier)
         self.execute(str(review['id']), {'checks': [{'target': t, 'status': 'rejected' if t in ('entity:c', 'claim:grade3') else 'accepted',
