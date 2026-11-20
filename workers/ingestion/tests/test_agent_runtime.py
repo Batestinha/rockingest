@@ -78,6 +78,82 @@ class AgentRuntimeTest(unittest.TestCase):
                     'claude-opus-5-5',AgentRequest('test','fixture','job',Path(temp)),None)
             synchronize.assert_called_once()
 
+    def test_a_running_client_ticks_and_still_returns_all_output(self):
+        from climbing_ingest_worker import agent_runtime
+        ticks=[]
+        child=subprocess.Popen([sys.executable,'-c','import sys,time;sys.stdout.write(sys.stdin.read());time.sleep(2.6)'],
+            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        with patch.object(agent_runtime,'TICK_SECONDS',0.4):
+            stdout,_=bounded_communicate(child,'fixture',30,tick=lambda:ticks.append(1))
+        self.assertEqual(stdout,'fixture')
+        self.assertGreaterEqual(len(ticks),2,'ticks while the client runs')
+
+    def test_each_rotation_of_one_client_reaches_the_commissioned_file(self):
+        from climbing_ingest_worker import agent_runtime
+        def grok(refresh):
+            return {'https://auth.x.ai::fixture':{'user_id':'u','key':'k-'+refresh,'refresh_token':refresh,
+                                                    'expires_at':'2026-11-20T03:48:25.929Z'}}
+        with TemporaryDirectory() as directory:
+            target=Path(directory)/'credentials.json';cache=Path(directory)/'auth.json'
+            target.write_bytes(canonical(grok('r0')))
+            connection={'provider':'xai','credential_file':str(target)}
+            with patch.object(agent_runtime,'load_credential',side_effect=lambda _:json.loads(target.read_bytes())):
+                basis=grok('r0')
+                cache.write_bytes(canonical(basis))
+                self.assertEqual(agent_runtime.synchronize_subscription_cache(connection,basis,cache),basis,'nothing to write')
+                cache.write_bytes(canonical(grok('r1')))
+                basis=agent_runtime.synchronize_subscription_cache(connection,basis,cache)
+                self.assertEqual(json.loads(target.read_bytes()),grok('r1'))
+                cache.write_bytes(canonical(grok('r2')))
+                basis=agent_runtime.synchronize_subscription_cache(connection,basis,cache)
+                self.assertEqual(json.loads(target.read_bytes()),grok('r2'),'a second rotation lands too')
+                target.write_bytes(canonical(grok('login')))
+                cache.write_bytes(canonical(grok('r3')))
+                agent_runtime.synchronize_subscription_cache(connection,basis,cache)
+                self.assertEqual(json.loads(target.read_bytes()),grok('login'),'never overwrites a newer login')
+
+    def test_a_grok_renewal_reaches_other_calls_while_the_renewing_call_runs(self):
+        import time,types
+        from climbing_ingest_worker import agent_runtime,codex_environment
+        child=types.SimpleNamespace(uid=62010,gid=62010,environment={})
+        def grok(refresh,seconds):
+            stamp=time.strftime('%Y-%m-%dT%H:%M:%S',time.gmtime(time.time()+seconds))+'.929143703Z'
+            return {'https://auth.x.ai::fixture':{'user_id':'u','key':'k-'+refresh,'refresh_token':refresh,'expires_at':stamp}}
+        seen={}
+        with TemporaryDirectory() as temp:
+            target=Path(temp)/'credentials.json'
+            target.write_bytes(canonical(grok('r0',600)))
+            connection={'provider':'xai','access_type':'subscription','credential_file':str(target),'capabilities':{}}
+            self.assertFalse(agent_runtime.parallel_subscription(connection),'near expiry: the call holds the sign-in')
+            class Running:
+                returncode=0;pid=0
+                def __init__(self,args,**_):self.cache=Path(args[args.index('--leader-socket')+1]).parent
+                def poll(self):return 0
+            started=[]
+            def popen(args,**kwargs):
+                started.append(Running(args));return started[0]
+            def communicate(process,prompt,timeout,tick=None):
+                (process.cache/'auth.json').write_bytes(canonical(grok('r1',6*3600)))  # the client renews in flight
+                tick()
+                seen['file']=json.loads(target.read_bytes())['https://auth.x.ai::fixture']['refresh_token']
+                seen['parallel']=agent_runtime.parallel_subscription(connection)
+                try:
+                    with agent_runtime.credential_lock(target,'subscription',timeout=0):seen['lock']='free'
+                except AgentError as error:seen['lock']=error.error_code
+                return json.dumps({'stopReason':'end_turn','result':'done','modelUsage':{}}),''
+            with patch.object(codex_environment,'codex_child_process_config',return_value=child), \
+                    patch.object(codex_environment,'codex_popen_kwargs',return_value={}), \
+                    patch.object(codex_environment,'require_child_uid_reaped'), \
+                    patch.object(agent_runtime,'load_credential',side_effect=lambda _:json.loads(target.read_bytes())), \
+                    patch.object(agent_runtime.os,'chown'), \
+                    patch.object(agent_runtime.subprocess,'Popen',side_effect=popen), \
+                    patch.object(agent_runtime,'bounded_communicate',side_effect=communicate):
+                text,_=agent_runtime.subscription(connection,'grok-4.7',AgentRequest('test','fixture','job',Path(temp)),None)
+        self.assertEqual(text,'done')
+        self.assertEqual(seen['file'],'r1','the renewal is written back before the call ends')
+        self.assertTrue(seen['parallel'],'other calls stop waiting for the renewing call')
+        self.assertEqual(seen['lock'],'agent_credential_busy','the renewing call keeps its own lease')
+
     def test_native_subscription_errors_use_both_streams_and_never_disclose_credentials(self):
         secret='fixture-secret-must-never-appear'
         cases=[
@@ -235,7 +311,7 @@ class AgentRuntimeTest(unittest.TestCase):
         class Finished:
             returncode=0
             def poll(self):return 0
-        def communicate(process,prompt,timeout):
+        def communicate(process,prompt,timeout,tick=None):
             arguments=popen.call_args.args[0]
             files['prompt']=Path(arguments[arguments.index('--prompt-file')+1]).read_text()
             files['config']=(Path(popen.call_args.kwargs['env']['GROK_HOME'])/'config.toml').read_text()
