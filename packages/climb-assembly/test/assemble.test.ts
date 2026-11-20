@@ -236,6 +236,25 @@ describe('producer-owned climb assembly',()=>{
       fields:{...r.fields,stage:r.id===route.id?'ARCHIVED':r.fields.stage},claimIds:r.evidenceIds}),independent:false}));
     expect(assembleClimb({...f.input,climbSubjectId:pitchId}).errors).toEqual(['owning_route_not_imported']);
   });
+  it('holds a pitch whose route the owner holds as another kind as waiting, never as an assembly failure',()=>{
+    const f=fixture();
+    const routeId=f.ids.climb,pitchId=f.ids.neighbour;
+    f.input.rows=f.input.rows.filter(row=>row.fact.field==='name'||row.fact.field==='subject_relation');
+    for(const {fact} of f.input.rows){
+      if(fact.sourceSubjectId===routeId)fact.subjectKind='route';
+      if(fact.sourceSubjectId===pitchId){
+        fact.subjectKind='pitch';
+        if(fact.field==='subject_relation')fact.value={schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:routeId};
+      }
+    }
+    const route=assembleClimb({...f.input,climbSubjectId:routeId});
+    // The owner holds the route's identity, but as a container (an older import of that reading).
+    f.input.snapshot.records=route.records.map(r=>({...newSourceRecord(r.id,{key:'synthetic:'+r.id,revision:1,withdrawn:false,
+      fields:r.id===route.id?{...emptySourceFields('SECTOR','Older reading'),sources:r.fields.sources}:r.fields,claimIds:r.evidenceIds}),independent:false}));
+    const waiting=assembleClimb({...f.input,climbSubjectId:pitchId});
+    expect(waiting.errors).toContain('owning_route_unresolved');
+    expect(waiting.dependencies).toContain(routeId);
+  });
   it('holds a pitch whose reading reaches no route as waiting for it, never as an assembly failure',()=>{
     const f=fixture();
     const pitchId=f.ids.neighbour;

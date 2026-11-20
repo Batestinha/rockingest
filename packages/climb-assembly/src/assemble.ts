@@ -308,6 +308,15 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
         dependencySha256:sha({route:null,chain,evidence:evidenceSubjects.map(id=>[id,groups.get(id)??[]])})});
       continue;
     }
+    // The owner may hold the route's identity as something else (an older import of that reading). The core would then
+    // throw as it does for a missing route; the pitch waits instead, woken when its route is delivered as a route.
+    const heldRoute=route?accepted.get(canonical(route)):undefined;
+    if(route&&heldRoute&&heldRoute.record.stage!=='ARCHIVED'&&heldRoute.record.kind!=='ROUTE'){
+      out.push({subjectId,id:climb.id,records:[],dependencies:evidenceSubjects,missing:[],retireLegacyContext:[],
+        errors:[...new Set([...errors,'owning_route_unresolved'])],
+        dependencySha256:sha({route:canonical(route),held:heldRoute.record.kind,evidence:evidenceSubjects.map(id=>[id,groups.get(id)??[]])})});
+      continue;
+    }
     if(route&&!input.snapshot.records.some(s=>s.record.id===canonical(route)&&s.record.stage!=='ARCHIVED')){
       // Until the route is imported (again) the pitch waits for it, woken by the route's delivery. Completing its
       // hierarchy on a parent the owner does not hold only threw, which turned the wait into a failure (Cabo,
