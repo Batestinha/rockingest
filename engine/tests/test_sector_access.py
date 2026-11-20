@@ -491,6 +491,44 @@ class AroeiraKeepsBothParkingsAndStopsRewritingThem(unittest.TestCase):
         self.assertEqual(self.passes(one, 3), [1, 0, 0])
 
 
+class TheHeldClimbsTravelWithTheReadingButNotItsKey(unittest.TestCase):
+    """The dispatcher queues readings that wake held climbs first (train 7): the count rides in the input, outside the key."""
+    def due(self, blocked):
+        from unittest.mock import patch
+        context = {**CONTEXT, '_blocked': blocked}
+
+        class Db:
+            def execute(self, sql, params=None):
+                return Rows([])
+        with patch.object(access, 'enabled', return_value=True), \
+                patch('rockingest_engine.map_access.outline_places',
+                      return_value=({'sector-key': {'kind': 'SECTOR', 'subject': 'sector-subject', 'name': 'A Sector'}}, {'nodes': {}})), \
+                patch.object(access, 'sector_context', side_effect=lambda *a: dict(context)):
+            return access.due(Db(), {'id': 'v'})
+
+    def test_the_count_is_in_the_input_and_the_key_does_not_change_with_it(self):
+        (six,), (none,) = self.due(6), self.due(0)
+        self.assertEqual((six['input']['blockedClimbs'], none['input']['blockedClimbs']), (6, 0))
+        self.assertEqual(six['key'], none['key'], 'A sector is read again only when its own evidence changes')
+
+    def test_the_verification_carries_it_on(self):
+        from unittest.mock import patch
+        added = []
+
+        class Db:
+            def execute(self, sql, params=None):
+                return Rows([])
+        # An inherited item is always verified for this sector, so the reading owes a verification.
+        context = {**CONTEXT, 'inherited': [{'ref': 'I1', 'field': 'served_by_parking', 'fact': 'f9', 'from': 'page of B',
+                                             'value': {}, 'text': 'page of B: parking “B lot”.'}]}
+        unit = {'id': 'u', 'version_id': 'v', 'input_key': 'k', 'input': {'stage': access.STAGE, 'context': context, 'blockedClimbs': 4}}
+        reading = {'approaches': [], 'tide': [], 'parkings': []}
+        with patch('rockingest_engine.db.add_unit', side_effect=lambda db, version, kind, key, data: added.append(data)), \
+                patch('rockingest_engine.db.audit'), patch.object(access, 'plan_landmarks'):
+            access.commit(Db(), unit, {'reading': reading, 'provider': 'p'})
+        self.assertEqual([a['blockedClimbs'] for a in added], [4])
+
+
 class NothingWrittenIsSaidOnceNeverSkippedSilently(unittest.TestCase):
     def test_a_sector_with_no_words_anywhere_is_audited_once_per_evidence_state(self):
         from unittest.mock import patch

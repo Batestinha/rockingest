@@ -116,6 +116,29 @@ class SourceInferenceOrderTests(unittest.TestCase):
                 self.assertFalse(blocked(db,later),'once enough calls have started elsewhere, it gets its turn')
             db.rollback()
 
+    def test_a_held_guides_map_work_also_gets_a_fair_turn(self):
+        # Six guides' sector-access readings (map_calibration) never ran behind earlier guides' waiting work,
+        # while their climb work had a fair turn (2026-11-20, ~180 climbs held on them).
+        fixtures=[self.fixture()[1] for _ in range(3)]
+        with connect() as db:
+            versions=self.isolated_roots(db,fixtures);self.queue_ages(db,versions,(3,2,1))
+            db.execute('UPDATE settings SET interpretation_recipe=%s WHERE id=1',(knowledge.RECIPE,))
+            source=lambda v:db.execute('SELECT source_id FROM versions WHERE id=%s',(v,)).fetchone()['source_id']
+            for version,minutes in ((versions[0],30),(versions[1],20),(versions[2],10)):
+                db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=%s",(source(version),))
+                db.execute("""INSERT INTO audit(action,resource_id,details,created_at)
+                    VALUES('rocksuite.climb_workflow_changed',%s,'{}',now()-%s*interval '1 minute')""",(source(version),minutes))
+            for version in versions[:2]:
+                self.unit(db,version)
+            reading=self.unit(db,versions[2],'map_calibration')
+            self.assertTrue(blocked(db,reading),'held while earlier guides have waiting work and nothing in flight')
+            with patch.object(order,'FAIR_TURN_CALLS',0):
+                self.assertFalse(blocked(db,reading),'its fair turn comes like its climb work does')
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE id=%s",(source(versions[2]),))
+            with patch.object(order,'FAIR_TURN_CALLS',0):
+                self.assertTrue(blocked(db,reading),'a legacy guide keeps strict order')
+            db.rollback()
+
     def test_a_migrated_guides_attachment_takes_the_slot_its_family_leaves(self):
         fixtures=[self.fixture()[1] for _ in range(3)]
         with connect() as db:
@@ -177,6 +200,23 @@ class SourceInferenceOrderTests(unittest.TestCase):
                 self.assertEqual(inference_lanes.interpretation_slots(db,0),1,'one running direct unit holds one slot')
                 self.queue(db,self.unit(db,version,'climb_access_verify'))
                 self.assertEqual(inference_lanes.interpretation_slots(db,0),0,'direct work at the default priority still holds its slot')
+            db.rollback()
+
+    def test_direct_work_that_wakes_climbs_goes_first_yet_never_starves_interpretation(self):
+        # The 21:44 stall shape (2026-11-19): many direct units queued. Waking ones (priority 5) and the rest (10)
+        # all wait behind interpretation and hold no slot until DBOS starts them.
+        _,work,_,_=self.fixture()
+        with connect() as db:
+            version=self.isolated_roots(db,(work,))[0]
+            for kind,priority in (('map_calibration',inference_lanes.WAKING_PRIORITY),)*3+(('climb_outline_read',inference_lanes.DIRECT_PRIORITY),)*6:
+                self.queue(db,self.unit(db,version,kind),priority=priority)
+            with patch.object(inference_lanes,'parser_due',return_value=False):
+                self.assertTrue(inference_lanes.direct_waiting(db))
+                self.assertEqual(inference_lanes.interpretation_slots(db,0),1,'nine queued direct units leave interpretation a slot')
+                waking=db.execute("""SELECT w.workflow_uuid FROM dbos.workflow_status w JOIN units u ON u.workflow_id=w.workflow_uuid
+                    WHERE u.version_id=%s AND w.priority=%s LIMIT 1""",(version,inference_lanes.WAKING_PRIORITY)).fetchone()['workflow_uuid']
+                db.execute("UPDATE dbos.workflow_status SET status='PENDING' WHERE workflow_uuid=%s",(waking,))
+                self.assertEqual(inference_lanes.interpretation_slots(db,0),1,'a running waking unit holds one slot, not both')
             db.rollback()
 
     def test_ready_maps_wait_outside_inference_then_resume_with_original_attempt(self):

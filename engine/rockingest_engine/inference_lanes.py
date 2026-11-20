@@ -16,7 +16,18 @@ PARSER_KINDS = ('parser_repair', 'parser_observe', 'parser_verify_observation')
 # instead, and holds no slot until DBOS starts it; while it holds none, the others
 # leave it one (interpretation_slots).
 DIRECT_PRIORITY = 10
-_HELD = "(w.status='PENDING' OR coalesce(w.priority,0)<%s)" % DIRECT_PRIORITY
+# Direct work that wakes held climbs goes before other direct work, still behind interpretation and
+# parser work: a sector-access reading whose sector holds climbs (sector_access.due ranks them by that
+# count) waited ~2 h behind other guides' outline rounds that hold nothing (2026-11-20, ingestion quality).
+WAKING_PRIORITY = 5
+# Queued at or above this, a unit waits behind interpretation and parser work and holds no slot.
+DIRECT_FLOOR = WAKING_PRIORITY
+_HELD = "(w.status='PENDING' OR coalesce(w.priority,0)<%s)" % DIRECT_FLOOR
+
+
+def direct_priority(unit):
+    """DBOS priority of direct inference work: WAKING_PRIORITY when it wakes held climbs, else DIRECT_PRIORITY."""
+    return WAKING_PRIORITY if int((unit.get('input') or {}).get('blockedClimbs') or 0) > 0 else DIRECT_PRIORITY
 
 
 def occupancy(db):

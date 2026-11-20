@@ -97,6 +97,10 @@ def blocked(db, unit):
         busy=db.execute("SELECT count(*) n "+earlier+" AND (EXISTS("+waiting+" AND (u.kind NOT LIKE 'climb\\_%%' OR "
             +preparation_sql('u')+")) OR EXISTS("+flight+"))",(unit['version_id'],kinds,kinds)).fetchone()['n']
         return busy>=CAPACITY and not fair_turn(db, unit['version_id'])
-    return db.execute("SELECT EXISTS(SELECT 1 "+earlier+" AND EXISTS("+waiting+")"
+    held = db.execute("SELECT EXISTS(SELECT 1 "+earlier+" AND EXISTS("+waiting+")"
         +(" AND NOT EXISTS("+flight+")" if unit['kind'] in SHARED_KINDS else "")+") AS blocked",
         (unit['version_id'],kinds,*([kinds] if unit['kind'] in SHARED_KINDS else []))).fetchone()['blocked']
+    # Map work of a migrated guide gets the same fair turn as its climb work: its sector-access readings never
+    # ran while any earlier guide had waiting work and no call in flight, so ~180 climbs of six guides waited
+    # on them with 0 read (2026-11-20). A legacy guide keeps strict order.
+    return held and not (migrated and unit['kind'] in SHARED_KINDS and fair_turn(db, unit['version_id']))

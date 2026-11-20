@@ -1381,10 +1381,10 @@ def dispatch_calibration(db, unit_id):
             return False
     workflow = f"map-calibration:{unit['id']}:{unit['attempt']}"
     db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
-    from .inference_lanes import DIRECT_PRIORITY
+    from .inference_lanes import direct_priority
     enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']],
             queue='inference' if model else NO_MODEL_STAGES[unit['input']['stage']],
-            priority=DIRECT_PRIORITY if model else None)
+            priority=direct_priority(unit) if model else None)
     return True
 
 

@@ -20,6 +20,7 @@ import re
 import stat
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -779,15 +780,32 @@ def openai_renewal_lease(credential_file: str):
         yield
 
 
+# One native client per process. After every call the controller kills every process of its one child
+# UID (codex_environment.require_child_uid_reaped, a security boundary), so a second client running in
+# the same process was SIGKILLed whenever the first call ended (rc=-9; two calls per worker in the
+# 3-slot trial, 2026-11-20 05:23). A second concurrent call is refused before its client starts.
+_native_client = threading.Lock()
+
+
+@contextmanager
+def native_client_slot():
+    if not _native_client.acquire(blocking=False):
+        raise AgentError('agent_native_client_busy', retryable=True, retry_after_seconds=5)
+    try:
+        yield
+    finally:
+        _native_client.release()
+
+
 def subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                  openai_executor: Callable[..., str] | None) -> tuple[str, dict[str, Any]]:
     if connection['provider']=='openai':
-        with openai_renewal_lease(connection['credential_file']):
+        with openai_renewal_lease(connection['credential_file']), native_client_slot():
             return _subscription(connection,model,request,openai_executor)
     # Official clients rotate opaque refresh tokens. Two disposable homes may
     # not refresh the same generation concurrently. Other accounts can proceed.
     load_credential(connection['credential_file'])
-    with subscription_slot(connection):
+    with subscription_slot(connection), native_client_slot():
         return _subscription(connection,model,request,openai_executor)
 
 
