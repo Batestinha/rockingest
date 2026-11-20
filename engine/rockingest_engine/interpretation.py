@@ -1355,7 +1355,66 @@ def expanded_context(db, row, packet):
     return enriched
 
 
+HELD = 'interpretation.source_review_held'
+HELD_REOPENED = 'interpretation.settlement_reopened'
+
+
+def held_marker(db, root_id):
+    """The hold standing for this root: its latest hold audit, when no reopening came after it, the hold names the root's
+    current revision, and settlement holds (interpretation_budget.settlement_mode). Else None.
+
+    The audit, not settled_reason, is the marker: a schema trigger clears settled_reason whenever a pass moves the root
+    off 'complete' (interpretation_units_reopen_clears_settlement)."""
+    from .interpretation_budget import settlement_mode
+    if settlement_mode(db) != 'hold':
+        return None
+    row = db.execute("""SELECT a.action,a.details,i.revision_id FROM audit a JOIN interpretation_units i ON i.id=a.resource_id
+        WHERE a.resource_id=%s AND a.action=ANY(%s) ORDER BY a.created_at DESC,a.id DESC LIMIT 1""",
+        (root_id, [HELD, HELD_REOPENED])).fetchone()
+    if not row or row['action'] != HELD or (row['details'] or {}).get('revisionId') != (str(row['revision_id']) if row['revision_id'] else None):
+        return None
+    return row['details']
+
+
+def stays_held(db, row, extra):
+    """A root held after its review loop is not reviewed or repaired again by an upgrade pass or a climb asking for its
+    work (b9 and contract session, 2026-11-20: 11c's sweep held 27 roots at 15:32; within a minute claim_meanings, the
+    climbs' requirements and other completed-root passes had queued new rounds on them, so their climbs said pending, not
+    held, until the sweep held them again 40 minutes later). Only an explicit reopening (completion_policy.reopen_settled,
+    cycle 'reopen:') or a new revision releases it. A pass that already moved it off 'complete' is undone: it is complete
+    and held again, said once per cycle."""
+    if str(extra.get('cycle') or '').startswith('reopen:'):
+        return False
+    held = held_marker(db, row['id'])
+    if not held:
+        return False
+    db.execute("""UPDATE interpretation_units SET state='complete',settled_reason=%s,completed_at=coalesce(completed_at,now())
+        WHERE id=%s AND (state<>'complete' OR settled_reason IS DISTINCT FROM %s)""",
+        ('held:' + held['reason'], row['id'], 'held:' + held['reason']))
+    if not db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='interpretation.held_review_skipped' AND details->>'cycle'=%s LIMIT 1",
+                      (row['id'], str(extra.get('cycle') or ''))).fetchone():
+        audit(db, None, 'interpretation.held_review_skipped', row['id'], {'cycle': str(extra.get('cycle') or ''),
+              'reason': held['reason']})
+    return True
+
+
+def restore_held(db, limit=100):
+    """Held roots a pass moved off 'complete' without queueing anything (no open unit): complete and held again."""
+    restored = []
+    # Driven from the few open roots, each audit read by its leading resource_id (every audit index leads with it).
+    for row in db.execute("""SELECT i.id FROM interpretation_units i JOIN versions v ON v.id=i.version_id AND v.current
+            WHERE i.state IN ('verifying','diagnosing','repairing','pending') AND i.revision_id IS NOT NULL
+            AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'interpretationId'=i.id::text AND u.receipt IS NULL)
+            AND EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=i.id AND a.action=%s)
+            ORDER BY i.id LIMIT %s""", (HELD, limit)).fetchall():
+        if stays_held(db, row, {'cycle': 'restore'}):
+            restored.append(str(row['id']))
+    return restored
+
+
 def next_review(db, row, packet, graph, **extra):
+    if stays_held(db, row, extra):
+        return None
     from .source_retrieval import from_source
     packet=from_source(db,row['version_id'],packet,graph=graph,
         maximum=max(36000,sum(len(a.get('text','')) for a in packet['anchors'] if a['id'] not in packet['targets'])))
@@ -1506,6 +1565,8 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
 
 
 def queue_repair(db,row,packet,graph,**extra):
+    if stays_held(db, row, extra):
+        return None
     issues=findings(db,row['id'])
     if extra.get('reviewInstructions') and not extra.get('instructions'):
         extra['instructions']=extra['reviewInstructions']
