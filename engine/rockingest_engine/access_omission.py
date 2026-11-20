@@ -16,6 +16,7 @@ run 2.4.4. Until both hold, the question and its verification run dark and the c
 parking the source does not state is never covered here: it stays visibly held.
 """
 import json
+import uuid
 from functools import lru_cache
 from pathlib import Path
 
@@ -23,6 +24,9 @@ POLICY = 'sector-access-omission-v1'
 ELEMENT = 'approach'
 FIELD = 'approachNotStated'
 SWITCH = 'sector_access.omission_delivery'
+# Every audit index leads with resource_id (audit_resource_action_time; ~1.6M rows, 2026-11-20): the switch has its own,
+# so reading it from climb preparation is an index lookup, never a scan.
+SWITCH_RESOURCE = str(uuid.uuid5(uuid.NAMESPACE_URL, 'rockingest:' + SWITCH))
 VERDICT = 'access.sector_approach_not_stated'
 # The approach codes a verified verdict answers. A parking is never among them.
 CLEARED = ('approach', 'parking_connection', 'sector_border')
@@ -64,7 +68,8 @@ def contract_accepts():
 
 def switched_on(db):
     """The operator switch: the latest SWITCH audit row says enabled. Default off."""
-    row = db.execute('SELECT details FROM audit WHERE action=%s ORDER BY created_at DESC LIMIT 1', (SWITCH,)).fetchone()
+    row = db.execute('SELECT details FROM audit WHERE resource_id=%s AND action=%s ORDER BY created_at DESC LIMIT 1',
+                     (SWITCH_RESOURCE, SWITCH)).fetchone()
     return bool(row and (row['details'] or {}).get('enabled') is True)
 
 
@@ -115,12 +120,12 @@ def cleared(candidate, sector, entry):
 
 
 def noted(db, version, sector, node, entry, delivered):
-    """Audit each verdict once: what the source does not state, and whether it was delivered."""
+    """Audit each verdict once per delivery state, on its version (indexed), naming its assessment."""
     from .db import audit
-    if db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s AND (details->>\'delivered\')::boolean=%s LIMIT 1',
-                  (entry['assessmentId'], VERDICT, delivered)).fetchone():
+    if db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action=%s AND details->>'assessmentId'=%s
+            AND (details->>'delivered')::boolean=%s LIMIT 1''', (version['id'], VERDICT, entry['assessmentId'], delivered)).fetchone():
         return
-    audit(db, None, VERDICT, entry['assessmentId'], {'versionId': str(version['id']), 'sector': sector['id'], 'subjectId': node,
+    audit(db, None, VERDICT, version['id'], {'assessmentId': entry['assessmentId'], 'sector': sector['id'], 'subjectId': node,
           'name': sector['fields'].get('name', ''), 'reason': entry['reason'][:2000], 'delivered': delivered, 'policy': POLICY})
 
 
@@ -160,12 +165,13 @@ def settle(db, version, candidate, structure):
 
 def verdicts(db, source_id=None):
     """Read-only: every verified 'approach not stated' verdict, newest state per sector, and the gate."""
-    rows = db.execute('''SELECT DISTINCT ON (a.details->>'sector') a.resource_id,a.details,a.created_at FROM audit a
-        WHERE a.action=%s AND (%s::uuid IS NULL OR EXISTS(SELECT 1 FROM versions v WHERE v.id::text=a.details->>'versionId'
-            AND v.source_id=%s::uuid)) ORDER BY a.details->>'sector',a.created_at DESC''',
-        (VERDICT, source_id, source_id)).fetchall()
+    rows = db.execute('''SELECT DISTINCT ON (a.resource_id,a.details->>'sector') a.resource_id,a.details,a.created_at FROM audit a
+        WHERE a.resource_id=ANY(ARRAY(SELECT v.id FROM versions v WHERE v.current AND (%s::uuid IS NULL OR v.source_id=%s::uuid)))
+        AND a.action=%s ORDER BY a.resource_id,a.details->>'sector',a.created_at DESC''',
+        (source_id, source_id, VERDICT)).fetchall()
     return {'contractAccepts': contract_accepts(), 'switchedOn': switched_on(db),
-            'verdicts': [{'assessmentId': str(r['resource_id']), **{k: r['details'][k] for k in ('sector', 'name', 'delivered', 'reason')},
+            'verdicts': [{'versionId': str(r['resource_id']),
+                          **{k: r['details'][k] for k in ('assessmentId', 'sector', 'name', 'delivered', 'reason')},
                           'at': r['created_at'].isoformat()} for r in rows]}
 
 
@@ -174,7 +180,7 @@ def switch(db, enabled, by, request_id):
     from .db import audit
     if enabled and not contract_accepts():
         raise ValueError('access_omission_contract_too_old: the vendored contract does not accept ' + FIELD)
-    audit(db, None, SWITCH, request_id, {'enabled': bool(enabled), 'by': by})
+    audit(db, None, SWITCH, SWITCH_RESOURCE, {'enabled': bool(enabled), 'by': by, 'requestId': request_id})
     if enabled:
         # Every climb its verdict waited on is prepared again.
         db.execute('''UPDATE climb_work SET generation=generation+1,updated_at=now() WHERE state NOT IN ('imported','withdrawn','superseded')

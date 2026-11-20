@@ -28,12 +28,33 @@ class OnlyAKnownFieldIsEverSent(unittest.TestCase):
         self.assertFalse(omission._record_fields_know({'properties': {'approachNotStated': {}}}), 'not a record')
         self.assertFalse(omission._record_fields_know({'properties': {'container': {}}}), 'a 2.4.3 record')
 
-    def test_this_build_s_2_4_3_contract_ships_it_dark(self):
+    def test_this_build_s_2_4_4_contract_knows_it_so_only_the_switch_holds_it(self):
         omission.contract_accepts.cache_clear()
         try:
-            self.assertFalse(omission.contract_accepts(), 'the vendored 2.4.3 copy does not know approachNotStated')
+            self.assertTrue(omission.contract_accepts(), 'the 2.4.4 schema copy declares approachNotStated')
         finally:
             omission.contract_accepts.cache_clear()
+
+    def test_the_switch_is_read_by_its_own_indexed_resource(self):
+        seen = []
+
+        class Db:
+            def execute(self, sql, params=None):
+                seen.append((sql, params))
+
+                class R:
+                    def fetchone(self):
+                        return None
+                return R()
+        self.assertFalse(omission.switched_on(Db()))
+        sql, params = seen[0]
+        self.assertIn('resource_id=%s AND action=%s', sql)
+        self.assertEqual(params, (omission.SWITCH_RESOURCE, omission.SWITCH))
+        with patch.object(omission, 'contract_accepts', return_value=True), \
+                patch('rockingest_engine.db.audit') as audit:
+            omission.switch(Db(), True, 'e7', 'request-1')
+        self.assertEqual(audit.call_args.args[2:4], (omission.SWITCH, omission.SWITCH_RESOURCE))
+        self.assertEqual(audit.call_args.args[4], {'enabled': True, 'by': 'e7', 'requestId': 'request-1'})
 
     def test_the_switch_cannot_be_turned_on_for_a_contract_that_rejects_the_field(self):
         with patch.object(omission, 'contract_accepts', return_value=False), \
