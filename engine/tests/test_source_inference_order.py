@@ -179,6 +179,23 @@ class SourceInferenceOrderTests(unittest.TestCase):
                 self.assertEqual(inference_lanes.interpretation_slots(db,0),0,'direct work at the default priority still holds its slot')
             db.rollback()
 
+    def test_direct_work_that_wakes_climbs_goes_first_yet_never_starves_interpretation(self):
+        # The 21:44 stall shape (2026-11-19): many direct units queued. Waking ones (priority 5) and the rest (10)
+        # all wait behind interpretation and hold no slot until DBOS starts them.
+        _,work,_,_=self.fixture()
+        with connect() as db:
+            version=self.isolated_roots(db,(work,))[0]
+            for kind,priority in (('map_calibration',inference_lanes.WAKING_PRIORITY),)*3+(('climb_outline_read',inference_lanes.DIRECT_PRIORITY),)*6:
+                self.queue(db,self.unit(db,version,kind),priority=priority)
+            with patch.object(inference_lanes,'parser_due',return_value=False):
+                self.assertTrue(inference_lanes.direct_waiting(db))
+                self.assertEqual(inference_lanes.interpretation_slots(db,0),1,'nine queued direct units leave interpretation a slot')
+                waking=db.execute("""SELECT w.workflow_uuid FROM dbos.workflow_status w JOIN units u ON u.workflow_id=w.workflow_uuid
+                    WHERE u.version_id=%s AND w.priority=%s LIMIT 1""",(version,inference_lanes.WAKING_PRIORITY)).fetchone()['workflow_uuid']
+                db.execute("UPDATE dbos.workflow_status SET status='PENDING' WHERE workflow_uuid=%s",(waking,))
+                self.assertEqual(inference_lanes.interpretation_slots(db,0),1,'a running waking unit holds one slot, not both')
+            db.rollback()
+
     def test_ready_maps_wait_outside_inference_then_resume_with_original_attempt(self):
         _,first,_,_=self.fixture();_,second,_,_=self.fixture()
         with connect() as db:
