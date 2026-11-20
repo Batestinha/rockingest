@@ -423,6 +423,19 @@ class ParkingRoadCheckTests(unittest.TestCase):
         self.assertEqual([outside, big], before)
         self.assertEqual([c['outcome'] for c in candidate['parkingChecks']], ['OUTSIDE_NETWORK', 'UNMEASURED'])
 
+    def test_with_no_way_mapped_anywhere_near_it_is_a_network_gap_and_the_parking_is_kept(self):
+        """Serra de Sintra, 2026-11-20: the pinned network's shard there holds no way for 5 km, though P1 lies on the
+        EN247-3. Nothing mapped within the read radius is a gap in the network, not a parking in the forest."""
+        parking = self.parking(point=[-9.4195, 38.778389])
+        candidate = self.candidate(parking)
+        before = copy.deepcopy(parking)
+        (pending, revised), _ = self.check(candidate, {parking['id']: {'covered': True, 'way': None, 'road': None}})
+        self.assertEqual((pending, revised), (False, []))
+        self.assertEqual(parking, before)
+        self.assertEqual(candidate['parkingChecks'][0]['outcome'], 'NETWORK_GAP')
+        self.assertEqual(candidate['dependencySha256'], 'a'*64)
+        self.assertNotIn('traceReceipts', candidate)
+
     def test_an_unanswered_check_holds_the_climb(self):
         parking = self.parking()
         candidate = self.candidate(parking)

@@ -155,7 +155,7 @@ def check_parkings(db, version, candidate):
     """Every placed source parking checked against the pinned network, one shared owner proof per parking.
 
     Returns (pending, revised parking ids). A parking a person placed on the owner keeps its correction there; a
-    reference, an estimate (already on a road) or a parking outside the network is left as it is."""
+    reference, an estimate (already on a road), a parking outside the network or in a gap of it is left as it is."""
     pending, revised, completed, checks = False, [], [], []
     for record in candidate['records']:
         fields = record['fields']
@@ -175,6 +175,11 @@ def check_parkings(db, version, candidate):
             outcome = 'UNMEASURED' if result.get('unmeasured') else 'OUTSIDE_NETWORK'
         elif way and way['metres'] <= PARKING_WAY_METRES:
             outcome = 'ON_WAY'
+        elif not way:
+            # Not one mapped way of any kind within the read radius: the pinned network holds nothing here. That is a gap
+            # in the network, never evidence that the parking is off-road (Serra de Sintra, 2026-11-20: its shard of
+            # osm-pedestrian-252ba9f7…-v1 has no way for 5 km, though Monte Rodel's P1 lies on the EN247-3). Kept as is.
+            outcome = 'NETWORK_GAP'
         elif road:
             outcome = 'MOVED_TO_ROAD'
             spatial = fields['spatial']
