@@ -246,9 +246,14 @@ RECONFIRM_POLICY = 'retired-reviewer-reconfirmation-v1'
 RECONFIRM_CLIMBS = 300
 RECONFIRM_WINDOW_SECONDS = 600
 _reconfirm_empty = {}
+# The full list is read at most this often per version (ingestion speed, 2026-11-20: 5-9 s and 3.4 GB of buffers a
+# call on Cabo da Roca, the engine database's largest reader). Between reads, a batch is taken from it and its facts
+# are checked again by id before they are delivered, so a fact decided meanwhile is never reconfirmed.
+RECONFIRM_REREAD_SECONDS = 600
+_reconfirm_list = {}
 
 
-def reconfirmable(db, version_id, source_id, limit=BATCH):
+def reconfirmable(db, version_id, source_id, limit=BATCH, only=None):
     """Facts whose only approval lapsed with a retired reviewer, although nothing about them changed since it reached the owner.
 
     The user's decision of 2026-11-15 (retired_reviewers) returns such a fact to this source's automatic review, and that
@@ -261,19 +266,21 @@ def reconfirmable(db, version_id, source_id, limit=BATCH):
     The fact must pass the automatic checks (no doubt, a current publication, no person's edit of its statement, not
     overtaken by a later approved revision, a structure field or a place with no doubtful fact), and nothing else decided
     it: a rejection or a correction keeps its effect. A changed or never-delivered value still waits for settlement
-    (clean_facts). Facts whose subject's climbs wait on review come first. limit=None counts them all (the preview)."""
+    (clean_facts). Facts whose subject's climbs wait on review come first. limit=None counts them all (the preview); only
+    re-checks just those fact ids (reconfirm, before delivering from its list)."""
     from .current_publications import active_sql
-    from .retired_reviewers import lapsed
+    from .retired_reviewers import LAPSED_SETS, lapsed_local as lapsed
     from .climb_proposals import OPEN_FACTS
     # Read from the retired reviewers' own approvals (an explicit lapsed('d')): scanning every fact of Cabo da Roca for
     # one took 13 s (2026-11-20).
-    return db.execute(f'''WITH lapsed_only AS MATERIALIZED (
+    return db.execute(f'''WITH {LAPSED_SETS}, lapsed_only AS MATERIALIZED (
             SELECT DISTINCT f.id FROM decisions d JOIN retired_reviewers rr ON rr.user_id=d.actor_id
             JOIN decision_requests q ON q.id=d.request_id AND NOT (q.input ? 'system')
             -- Its exact current revision was approved by a reviewer since retired, and that approval reached the owner.
             JOIN deliveries sent ON sent.id=d.request_id AND sent.state='delivered'
             JOIN facts f ON f.id=d.fact_id AND f.fact_sha256=d.fact_sha256
             WHERE d.decision='approved' AND f.version_id=%(version)s
+            AND (%(only)s::uuid[] IS NULL OR f.id=ANY(%(only)s::uuid[]))
             AND NOT f.superseded AND NOT f.removed AND f.ready
             AND f.delivery_revision_id IS NOT NULL AND f.inherited_decision_id IS NULL
             AND f.recipe<>'reviewer-edit-v1'
@@ -302,7 +309,7 @@ def reconfirmable(db, version_id, source_id, limit=BATCH):
                 AND w.subject_id=c.reconfirm_subject::uuid AND w.state='blocked' AND w.blocker ? %(open)s) DESC,
             c.reconfirm_subject,f.id
         LIMIT %(limit)s''', {'version': version_id, 'source': source_id, 'structure': list(STRUCTURE_FIELDS),
-                               'open': OPEN_FACTS, 'limit': limit}).fetchall()
+                               'open': OPEN_FACTS, 'limit': limit, 'only': sorted(only) if only is not None else None}).fetchall()
 
 
 def woken(db, version, subjects):
@@ -343,10 +350,15 @@ def reconfirm(db, version, *, clock=time.monotonic):
     room = RECONFIRM_CLIMBS - recent
     if room <= 0:
         return None
-    facts = reconfirmable(db, version['id'], version['source_id'])
+    listed = _reconfirm_list.get(key)
+    fresh = not listed or clock() - listed['at'] >= RECONFIRM_REREAD_SECONDS
+    if fresh:
+        listed = _reconfirm_list[key] = {'at': clock(), 'facts': reconfirmable(db, version['id'], version['source_id'])}
+    facts = listed['facts']
     if not facts:
-        _reconfirm_empty[key] = clock()
-        return None
+        if fresh:
+            _reconfirm_empty[key] = clock()
+        return None  # Read empty, or this window's list is done: read again after RECONFIRM_REREAD_SECONDS.
     groups = {}
     for fact in facts:
         groups.setdefault(fact['reconfirm_subject'], []).append(fact)
@@ -359,6 +371,13 @@ def reconfirm(db, version, *, clock=time.monotonic):
         chosen += group
         climbs |= extra
         subjects.append(subject)
+    # Taken from the list now: checked again, and whatever no longer qualifies is left for the next read.
+    taken = set(subjects)
+    listed['facts'] = [fact for fact in facts if fact['reconfirm_subject'] not in taken]
+    if chosen:
+        current = {str(fact['id']) for fact in reconfirmable(db, version['id'], version['source_id'], limit=None,
+                                                             only=[str(fact['id']) for fact in chosen])}
+        chosen = [fact for fact in chosen if str(fact['id']) in current]
     request = deliver(db, version, chosen, RECONFIRM_REASON) if chosen else None
     if request:
         audit(db, None, RECONFIRMED, version['id'], {'requestId': request, 'facts': len(chosen), 'climbs': len(climbs),
