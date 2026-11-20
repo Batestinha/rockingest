@@ -118,6 +118,41 @@ class ProgressBudgetTests(TestCase):
             self.assertTrue(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='interpretation.source_review_held'",
                                        (identifier,)).fetchone())
 
+    def test_a_held_root_is_never_reopened_by_an_upgrade_pass_or_its_climbs(self):
+        import json as _json
+        from rockingest_engine import blobs
+        identifier, _work, _packet, _graph = self.fresh()
+        self.next_work(identifier)
+        budget._swept.update(at=None, after=None)
+        with patch.object(budget, 'LIFETIME_ROUNDS', 0), patch.object(budget, 'REOPEN_ROUNDS', 0), \
+                patch('rockingest_engine.provider.invoke'):
+            with connect() as db:
+                self.assertEqual(budget.maintain_review_loops(db, clock=lambda: 0), [identifier])
+        with connect() as db:
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            packet, graph = _json.loads(blobs.read(row["evidence_blob"])), engine.graph_for(db, row)
+            self.assertEqual(row["settled_reason"], "held:" + budget.LOOP_REASON)
+            # A pass that marks it verifying first (image review support, identity comparisons) is undone too.
+            db.execute("UPDATE interpretation_units SET state='verifying' WHERE id=%s", (identifier,))
+            self.assertIsNone(engine.next_review(db, row, packet, graph, cycle='climbing-field-meanings-v2'))
+            self.assertIsNone(engine.queue_repair(db, row, packet, graph, cycle='requirements-v1'))
+            self.assertEqual(db.execute('''SELECT count(*) n FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL''',
+                                        (identifier,)).fetchone()['n'], 0, 'no round queued')
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()['state'], 'complete')
+            self.assertTrue(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='interpretation.held_review_skipped'",
+                                       (identifier,)).fetchone())
+            self.assertEqual(db.execute('SELECT settled_reason FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()['settled_reason'],
+                             'held:' + budget.LOOP_REASON, 'held again, though the flip had cleared it')
+            # A pass that moved it off complete and queued nothing is held again by the sweep's restore.
+            db.execute("UPDATE interpretation_units SET state='verifying' WHERE id=%s", (identifier,))
+            self.assertEqual(engine.restore_held(db), [identifier])
+            self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()['state'], 'complete')
+            # An explicit reopening releases it.
+            reopened = engine.next_review(db, row, packet, graph, cycle='reopen:held:interpretation_review_loop')
+            self.assertIsNotNone(reopened)
+            # Leave no queued round for the next test's sweep.
+            db.execute("UPDATE units SET receipt='{\"test\": \"closed\"}' WHERE id=%s", (reopened,))
+
     def test_a_settled_reading_never_publishes_what_its_identity_check_rejected(self):
         self.mode('settle'); self.addCleanup(self.mode, 'hold')
         identifier, _work, _packet, _graph = self.fresh()
