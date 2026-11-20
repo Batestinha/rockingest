@@ -571,9 +571,11 @@ def wanted_facts(context, reading, confirmed, held=None):
     if reading['tide'] and shared_confirmed(context, reading, confirmed, 'ST0'):
         wanted.append(('characteristic', f'{sector}|TIDE_DEPENDENT', {'schemaVersion': 1, 'key': 'TIDE_DEPENDENT', 'valueSchemaVersion': 1,
                        'value': {}, 'evidence': reading['tide'][0]['quote'][:10000]}, _line_of(context, reading['tide'][0]['quote'])))
-    # The sibling's or area's own access, confirmed for this sector, cited as that place's fact.
+    # The sibling's or area's own access, confirmed for this sector, cited as that place's fact. Parkings first: the assembler
+    # delivers an approach's parking as a parking of the sector, so an inherited walk is written only from a parking this
+    # sector lists (confirmed here, or its own map's); a walk confirmed from a parking that was refused is HELD, visibly.
     named = {identity for _field, identity, _value, _line in wanted}
-    for item in context.get('inherited') or []:
+    for item in sorted(context.get('inherited') or [], key=lambda i: i['field'] != 'served_by_parking'):
         if item['ref'] not in confirmed:
             continue
         value = item['value']
@@ -582,6 +584,13 @@ def wanted_facts(context, reading, confirmed, held=None):
             value = {'schemaVersion': 1, 'parking': value['parking'], 'evidence': (value.get('evidence') or item['text'])[:10000]}
         else:
             identity = f"{sector}|v2|inherited|{item['fact']}"
+            start = value.get('parking')
+            listed = {plain((v.get('parking') or {}).get('name')) for f, _i, v, _l in wanted if f == 'served_by_parking'} | \
+                {plain(p.get('name')) for p in context['parkings'].values() if p.get('basis') == 'map_pin' and not p.get('sharedFrom')}
+            if start and plain(start.get('name')) not in listed:
+                held.append({'kind': 'inherited_walk_parking_unconfirmed', 'walk': value.get('name'), 'parking': start.get('name'),
+                             'from': item['from']})
+                continue
         if identity not in named:
             named.add(identity)
             wanted.append((item['field'], identity, value, {'fact': item['fact'], 'inheritedFrom': item['from']}))
