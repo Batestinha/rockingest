@@ -39,6 +39,18 @@ const KINDS:[string,string,string,string][]=[
 ];
 const kinds=`(VALUES ${KINDS.map(([kind,activity,stage,executor])=>`('${kind}','${activity}','${stage}','${executor}')`).join(',')}) AS k(kind,activity,stage,executor)`;
 
+// A listing of one view that drops finished tasks (no single task, no filter, view other than all and history) never
+// lists a succeeded unit, yet its total counts every task finished since $6: ~24,700 units on 2026-11-20, each built into
+// JSON only to be counted. Those units are counted by UNCOUNTED instead and added to the total; every task
+// listed and every other count is unchanged (the total is over the window, not the view, so view=all must agree).
+const COUNT_ONLY=`($2::text IS NULL AND $3::text IS NULL AND $4::text IS NULL AND $5='' AND $7 NOT IN('all','history'))`;
+// The same rows the unit branch below would emit for a unit with a receipt (state succeeded), and the same window.
+const UNCOUNTED=`SELECT count(*) FROM units u JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
+    LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+    WHERE ${COUNT_ONLY} AND u.receipt IS NOT NULL AND s.retired_at IS NULL
+      AND (u.completed_at IS NULL OR u.completed_at>=$6::timestamptz)
+      AND coalesce(u.completed_at,to_timestamp(w.updated_at/1000.0),v.updated_at)>=$6::timestamptz`;
+
 export function readEngineActivity(pool:Pool,query:ActivityQuery){
   return readSqlActivity(pool,'climbing-ingest',`
     SELECT 'engine' AS kind,coalesce(k.activity,'web-captures') AS activity,
@@ -68,6 +80,8 @@ export function readEngineActivity(pool:Pool,query:ActivityQuery){
       -- Planned climb work that no scheduler has admitted is not running or queued for a worker:
       -- ~22,000 such units (2026-11-19) pushed every Hub poll past its 3 s statement timeout.
       AND ($2::text IS NOT NULL OR u.receipt IS NOT NULL OR u.workflow_id IS NOT NULL OR u.kind NOT LIKE 'climb\\_%')
+      -- Succeeded units a view drops are counted, not built (UNCOUNTED).
+      AND NOT (${COUNT_ONLY} AND u.receipt IS NOT NULL)
     UNION ALL
     -- Photo cleanup writes its unit only when a page is done; while it runs, its progress row shows it.
     SELECT 'topo-repair','guide-processing',jsonb_build_object('id','topo-repair:'||p.version_id||':'||p.page,
@@ -107,5 +121,5 @@ export function readEngineActivity(pool:Pool,query:ActivityQuery){
         'created_at',j.created_at,'updated_at',j.updated_at,'started_at',j.updated_at,
         'state',CASE WHEN j.lease_until IS NOT NULL AND j.lease_until<now() THEN 'interrupted' ELSE 'running' END,
         'stage','Repairing the parser','attempts',j.attempts,'error_code',j.error_code,'executor','rockingest-automation','path','/') AS j
-    FROM parser_improvement_jobs j WHERE j.state='repairing'`,query);
+    FROM parser_improvement_jobs j WHERE j.state='repairing'`,query,UNCOUNTED);
 }

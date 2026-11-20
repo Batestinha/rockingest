@@ -10,6 +10,8 @@ export async function readSqlActivity(
   source: ActivitySource,
   projection: string,
   query: ActivityQuery,
+  // A scalar count of finished tasks the projection leaves out but the total counts (see engineActivity.ts).
+  uncounted?: string,
 ) {
   // Keep JSON projections behind planning fences: inlining every field of each
   // union branch repeatedly can exhaust planner memory before the timeout fires.
@@ -55,7 +57,7 @@ export async function readSqlActivity(
  SELECT task,(CASE WHEN $7='history' THEN '0' WHEN task->>'state' IN('blocked','failed','interrupted') THEN '0' WHEN task->>'state'='running' THEN '1' WHEN task->>'state' IN('succeeded','superseded','cancelled','progressed','deferred','skipped','expired','rolled_back') THEN '3' ELSE '2' END)||':'||
  lpad((CASE WHEN $7='history' THEN 9999999999999-floor(extract(epoch from coalesce(task->>'completedAt',task->>'updatedAt')::timestamptz)*1000) ELSE floor(extract(epoch from (task->>'createdAt')::timestamptz)*1000) END)::text,13,'0')||':'||(task->>'id') AS key FROM filtered)
  SELECT (SELECT coalesce(jsonb_agg(task ORDER BY key COLLATE "C"),'[]'::jsonb) FROM (SELECT task,key FROM keyed WHERE key COLLATE "C">$8 ORDER BY key COLLATE "C" LIMIT $9) p) AS tasks,
- jsonb_build_object('total',count(*),'running',count(*) FILTER(WHERE task->>'state'='running'),'waiting',count(*) FILTER(WHERE task->>'state' IN('waiting','retrying','paused')),'attention',count(*) FILTER(WHERE task->>'state' IN('blocked','failed','interrupted'))) AS counts FROM scoped`;
+ jsonb_build_object('total',count(*)${uncounted ? `+(${uncounted})` : ''},'running',count(*) FILTER(WHERE task->>'state'='running'),'waiting',count(*) FILTER(WHERE task->>'state' IN('waiting','retrying','paused')),'attention',count(*) FILTER(WHERE task->>'state' IN('blocked','failed','interrupted'))) AS counts FROM scoped`;
   const client = await pool.connect();
   try {
     await client.query("BEGIN READ ONLY");
