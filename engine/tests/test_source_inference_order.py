@@ -116,6 +116,29 @@ class SourceInferenceOrderTests(unittest.TestCase):
                 self.assertFalse(blocked(db,later),'once enough calls have started elsewhere, it gets its turn')
             db.rollback()
 
+    def test_a_held_guides_map_work_also_gets_a_fair_turn(self):
+        # Six guides' sector-access readings (map_calibration) never ran behind earlier guides' waiting work,
+        # while their climb work had a fair turn (2026-11-20, ~180 climbs held on them).
+        fixtures=[self.fixture()[1] for _ in range(3)]
+        with connect() as db:
+            versions=self.isolated_roots(db,fixtures);self.queue_ages(db,versions,(3,2,1))
+            db.execute('UPDATE settings SET interpretation_recipe=%s WHERE id=1',(knowledge.RECIPE,))
+            source=lambda v:db.execute('SELECT source_id FROM versions WHERE id=%s',(v,)).fetchone()['source_id']
+            for version,minutes in ((versions[0],30),(versions[1],20),(versions[2],10)):
+                db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=%s",(source(version),))
+                db.execute("""INSERT INTO audit(action,resource_id,details,created_at)
+                    VALUES('rocksuite.climb_workflow_changed',%s,'{}',now()-%s*interval '1 minute')""",(source(version),minutes))
+            for version in versions[:2]:
+                self.unit(db,version)
+            reading=self.unit(db,versions[2],'map_calibration')
+            self.assertTrue(blocked(db,reading),'held while earlier guides have waiting work and nothing in flight')
+            with patch.object(order,'FAIR_TURN_CALLS',0):
+                self.assertFalse(blocked(db,reading),'its fair turn comes like its climb work does')
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE id=%s",(source(versions[2]),))
+            with patch.object(order,'FAIR_TURN_CALLS',0):
+                self.assertTrue(blocked(db,reading),'a legacy guide keeps strict order')
+            db.rollback()
+
     def test_a_migrated_guides_attachment_takes_the_slot_its_family_leaves(self):
         fixtures=[self.fixture()[1] for _ in range(3)]
         with connect() as db:
