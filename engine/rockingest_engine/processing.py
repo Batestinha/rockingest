@@ -185,15 +185,38 @@ HISTORY = '''WITH entries AS (
  LEFT JOIN pages owned ON owned.unit_id=u.id AND NOT (u.input ? 'pageId')
  LEFT JOIN pages parent ON parent.id=coalesce(p.container_page_id,owned.container_page_id)
  LEFT JOIN review_document_pages rp ON rp.page_id=coalesce(parent.id,p.id,owned.id)
- WHERE u.version_id=%s AND (a.id IS NOT NULL OR u.completed_at IS NOT NULL OR w.started_at_epoch_ms IS NOT NULL)
+ WHERE u.version_id=%s/*units*/ AND (a.id IS NOT NULL OR u.completed_at IS NOT NULL OR w.started_at_epoch_ms IS NOT NULL)
  UNION ALL
  SELECT 'patch:'||a.id,NULL,'patch','patch',0,NULL,NULL,NULL,a.created_at,a.created_at,NULL,NULL,NULL,NULL,NULL,NULL,a.details
- FROM audit a WHERE a.action='supervision.patch' AND a.resource_id=%s
+ FROM audit a WHERE a.action='supervision.patch' AND a.resource_id=%s/*audits*/
  UNION ALL
  SELECT 'evidence:'||a.id,NULL,'evidence','correction',0,NULL,NULL,NULL,a.created_at,a.created_at,
    p.id,coalesce(rp.ordinal,p.number),NULL,NULL,NULL,NULL,a.details
  FROM audit a JOIN facts f ON f.id=a.resource_id JOIN pages p ON p.id=f.page_id
  LEFT JOIN review_document_pages rp ON rp.page_id=p.id
+ WHERE a.action='fact.evidence_reconciled' AND f.version_id=%s AND a.details->>'sharedFactId' IS NOT NULL/*audits*/
+)'''
+
+# The same entries, ids, stages and order as HISTORY, without what only a shown entry needs. Every page join there is
+# unique (pages.id, pages.unit_id, review_document_pages.page_id), so only agent attempts multiply rows, here as there.
+# It reads no unit input or receipt, and looks a workflow's start up by its key instead of scanning dbos.workflow_status.
+HISTORY_KEYS = '''WITH entries AS (
+ SELECT coalesce(a.id,u.id)::text AS id,u.id AS unit_id,
+   CASE WHEN u.kind IN ('parser_repair','parser_observe','parser_verify_observation') THEN 'parser_improvement'
+        WHEN u.kind IN ('correct','repair_interpretation','diagnose_interpretation','format_interpretation') OR a.task='fact_correction' THEN 'correction'
+        WHEN u.kind IN ('verify','verify_web_plan','verify_web_outline','review_interpretation') THEN 'verification' WHEN u.kind='transcribe' THEN 'ocr'
+        WHEN u.kind IN ('render_web','render_document','plan_web','outline_web') THEN 'conversion' WHEN u.kind IN ('extract','understand') THEN 'extraction' ELSE 'capture' END AS stage,
+   coalesce(a.created_at,to_timestamp(w.started_ms/1000.0)) AS started_at,
+   coalesce(a.finished_at,u.completed_at) AS finished_at
+ FROM units u LEFT JOIN agent_attempts a ON a.unit_id=u.id
+ LEFT JOIN LATERAL (SELECT s.started_at_epoch_ms AS started_ms FROM dbos.workflow_status s WHERE s.workflow_uuid=u.workflow_id) w ON true
+ WHERE u.version_id=%s AND (a.id IS NOT NULL OR u.completed_at IS NOT NULL OR w.started_ms IS NOT NULL)
+ UNION ALL
+ SELECT 'patch:'||a.id,NULL,'patch',a.created_at,a.created_at
+ FROM audit a WHERE a.action='supervision.patch' AND a.resource_id=%s
+ UNION ALL
+ SELECT 'evidence:'||a.id,NULL,'correction',a.created_at,a.created_at
+ FROM audit a JOIN facts f ON f.id=a.resource_id JOIN pages p ON p.id=f.page_id
  WHERE a.action='fact.evidence_reconciled' AND f.version_id=%s AND a.details->>'sharedFactId' IS NOT NULL
 )'''
 
@@ -206,9 +229,23 @@ def history(db, source_id, version_id=None, offset=0, category='all'):
     category = category if category in ('correction','verification','patch') else 'all'
     where = '' if category == 'all' else ' WHERE stage=%s'
     args = (version['id'], version['id'], version['id']) + ((category,) if category != 'all' else ())
-    count = db.execute(HISTORY+' SELECT count(*) AS n FROM entries'+where, args).fetchone()['n']
-    # Entries without a recorded start keep their place by completion, as before.
-    rows = db.execute(HISTORY+' SELECT * FROM entries'+where+' ORDER BY coalesce(started_at,finished_at) DESC,id DESC LIMIT 25 OFFSET %s', args+(max(0,offset),)).fetchall()
+    # Counted and paged on HISTORY_KEYS in one read; only the page's own entries are read in full. Both ran on HISTORY
+    # before: every unit's input and receipt, twice, to show 25 entries (Cabo: 27.6k entries, ~2.9 GB of buffers and
+    # ~21 s a request, 2026-11-20).
+    # Entries without a recorded start keep their place by completion, as before. The page carries the total; an empty
+    # page (past the end, or no entries) is counted on its own.
+    page = db.execute(HISTORY_KEYS+' SELECT id,unit_id,count(*) OVER () AS total FROM entries'+where
+                      +' ORDER BY coalesce(started_at,finished_at) DESC,id DESC LIMIT 25 OFFSET %s', args+(max(0,offset),)).fetchall()
+    count = page[0]['total'] if page else db.execute(HISTORY_KEYS+' SELECT count(*) AS n FROM entries'+where, args).fetchone()['n']
+    rows = []
+    if page:
+        units = sorted({str(r['unit_id']) for r in page if r['unit_id']})
+        audits = sorted({r['id'].split(':',1)[1] for r in page if not r['unit_id']})
+        full = (HISTORY.replace('/*units*/',' AND u.id=ANY(%s::uuid[])',1).replace('/*audits*/',' AND a.id::text=ANY(%s::text[])')
+                +' SELECT * FROM entries WHERE id=ANY(%s)')
+        found = {r['id']: r for r in db.execute(full, (version['id'], units, version['id'], audits, version['id'], audits,
+                                                       [r['id'] for r in page])).fetchall()}
+        rows = [found[r['id']] for r in page if r['id'] in found]
     return {'documentId': str(version['id']), 'items': [history_row(db, row) for row in rows], 'total': count}
 
 
