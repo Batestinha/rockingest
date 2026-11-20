@@ -3,6 +3,7 @@ import argparse
 import json
 from uuid import UUID
 
+from .operation_modes import unattended_sql
 from .db import audit, connect, digest
 from .climb_assembly import request, source_rebuild_held
 
@@ -19,7 +20,7 @@ def run(db, version, after=None, limit=50, expected=None):
         if receipt:
             return {**receipt['details'], 'replayed': True}
     source = db.execute("""SELECT v.source_id,v.sha256 FROM versions v JOIN sources s ON s.id=v.source_id
-        WHERE v.id=%s AND v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file')""",
+        WHERE v.id=%s AND v.current AND s.retired_at IS NULL AND """+unattended_sql(),
                         (version,)).fetchone()
     if not source or source_rebuild_held(db, source['source_id']):
         raise ValueError('current_released_version_required')

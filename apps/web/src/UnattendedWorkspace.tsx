@@ -1,7 +1,7 @@
 import { t } from "./i18n.js";
 import { getPreferences } from "./workspace-preferences.js";
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
-import {Alert,App,Button,Checkbox,Collapse,Drawer,Empty,Input,InputNumber,Mentions,Modal,Pagination,Progress,Select,Space,Spin,Table,Tabs,Tag,Tree,Typography,Switch} from 'antd';
+import {Alert,App,Button,Checkbox,Collapse,Drawer,Empty,Input,InputNumber,Mentions,Modal,Pagination,Progress,Segmented,Select,Space,Spin,Table,Tabs,Tag,Tree,Typography,Switch} from 'antd';
 import {ArrowLeft,BookOpen,Check,ChevronDown,ChevronLeft,ChevronRight,CornerDownRight,FilePlus2,Globe2,Plus,Search,SlidersHorizontal,Trash2} from 'lucide-react';
 import {useCallback,useEffect,useMemo,useRef,useState,type Key} from 'react';
 import type {FactWorkspace,SourceProgress,ReviewFact,SourceFactSubject as ReviewSubject,SourceDefaultsSchema,SourceOverviewV2Schema,SourceCategory} from '@topomare/rockingest-core';
@@ -196,10 +196,11 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
             <Button type="text" className="source-row-expand" aria-expanded={open_} aria-label={t('Processing details for {0}',row.displayName)} icon={open_?<ChevronDown size={16}/>:<ChevronRight size={16}/>} onClick={()=>toggle(row.sourceId)}/>
             <div className="source-row-name">{name(row)}</div>
             <div className="source-row-pages">{pages.total?<><Progress percent={pages.percent} showInfo={false} size="small" aria-label={t('{0} of {1} pages processed',pages.completed,pages.total)}/><Text type="secondary">{t('{0} / {1} pages processed',pages.completed,pages.total)}</Text>{rechecking?<Text type="secondary" className="source-row-rechecks">{t('{0} pages awaiting rechecks',rechecking)}</Text>:null}</>:null}</div>
-            <div className="source-row-pages source-row-reviewed">{status!=='reviewed'&&reviewed.total?<><Progress percent={reviewed.percent} showInfo={false} size="small" strokeColor="var(--ant-color-success,#4cac8c)" aria-label={t('{0} of {1} pages reviewed',reviewed.completed,reviewed.total)}/><Text type="secondary">{t('{0} / {1} pages reviewed',reviewed.completed,reviewed.total)}</Text></>:null}{reviewed.automatic?<Text type="secondary" className="source-row-automatic">{t(reviewed.automatic===1?'1 page approved automatically':'{0} pages approved automatically',reviewed.automatic)}</Text>:null}</div>
+            <div className="source-row-pages source-row-reviewed">{status!=='reviewed'&&reviewed.total&&!row.progress.proposals?<><Progress percent={reviewed.percent} showInfo={false} size="small" strokeColor="var(--ant-color-success,#4cac8c)" aria-label={t('{0} of {1} pages reviewed',reviewed.completed,reviewed.total)}/><Text type="secondary">{t('{0} / {1} pages reviewed',reviewed.completed,reviewed.total)}</Text></>:null}{reviewed.automatic?<Text type="secondary" className="source-row-automatic">{t(reviewed.automatic===1?'1 page approved automatically':'{0} pages approved automatically',reviewed.automatic)}</Text>:null}</div>
             <div className="source-row-state" title={health.text}>{problemTotal?<Tag color={row.progress.issues.some(issue=>issue.kind==='defect')?'red':'orange'}>
               {t(problemTotal===1?'1 processing problem':'{0} processing problems',problemTotal)}</Tag>:<Text type={health.tone==='secondary'?'secondary':health.tone} ellipsis>{health.text}</Text>}</div>
-            <div className="source-row-facts">{row.progress.facts.ready?<Text strong>{t('{0} to review',row.progress.facts.ready)}</Text>:null}</div>
+            <div className="source-row-facts">{row.progress.proposals?(row.progress.proposals.awaiting?<Text strong>{t(row.progress.proposals.awaiting===1?'1 climb to review':'{0} climbs to review',row.progress.proposals.awaiting)}</Text>:null)
+              :row.progress.facts.ready?<Text strong>{t('{0} to review',row.progress.facts.ready)}</Text>:null}</div>
             <div className="source-row-action">{open(row)}</div>
           </div>
           {open_?<div className="source-row-details">
@@ -217,6 +218,9 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
     <ProcessingHistoryDrawer source={history} onClose={()=>setHistory(undefined)}/>
   </div>;
 }
+
+const operationModes={review_all:'Every climb is reviewed by a person before it is imported',
+  review_doubts:'A person reviews climbs with readings the checks could not settle',automatic:'Automatic: no human review'};
 
 const searchable=(text:string)=>text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
 
@@ -268,14 +272,24 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const data=useMemo(()=>reviewed&&(evidence.key===evidenceKey?withEvidence(reviewed,evidence):reviewed),[reviewed,evidence,evidenceKey]);
   const historical=Boolean(version&&data?.versions.some(item=>item.documentId===version&&!item.current));
   // With proposal review on, people decide on climb import proposals; facts here are read-only evidence.
-  const proposalMode=Boolean(summary?.proposalReview);
-  const [proposalsOpen,setProposalsOpen]=useState(false);
-  const reviewable=(fact:ReviewFact)=>needsFactReview(fact)&&!historical&&!proposalMode;
+  // The engine's operation mode decides what waits for a person (engine operation_modes).
+  const operationMode=summary?.operationMode??'review_doubts';
+  const automaticMode=operationMode==='automatic';
+  // People review climb import proposals; facts here are read-only evidence. In automatic mode
+  // nobody reviews anything, so the facts are read-only evidence there too.
+  const proposalMode=Boolean(summary?.proposalReview)&&!automaticMode;
+  const evidenceOnly=proposalMode||automaticMode;
+  // The climbs to review lead; the source's pages and facts stay one click away as their evidence.
+  const [view,setView]=useState<'climbs'|'evidence'>(initialDocumentId?'evidence':'climbs');
+  const climbsView=proposalMode&&!historical&&view==='climbs';
+  const reviewable=(fact:ReviewFact)=>needsFactReview(fact)&&!historical&&!evidenceOnly;
   const groups=useMemo(()=>reviewed?reviewPageGroups(reviewed):[],[reviewed]);
   const group=groups.find(item=>item.key===pageKey)??groups.find(item=>item.subjects.some(subject=>subject.facts.length>0))??groups[0];
   const groupIndex=groups.findIndex(item=>item.key===group?.key);
-  const visible=useMemo(()=>filterReviewSubjects(group?.subjects??[],{section,information,query:q,needsReview}),[group,section,needsReview,q,information]);
-  const windowKey=JSON.stringify([group?.key,section,information,q,needsReview]);
+  // Nothing waits for a decision on a fact while proposal review is on, so no fact is hidden as decided.
+  const onlyNeedingReview=needsReview&&!evidenceOnly;
+  const visible=useMemo(()=>filterReviewSubjects(group?.subjects??[],{section,information,query:q,needsReview:onlyNeedingReview}),[group,section,onlyNeedingReview,q,information]);
+  const windowKey=JSON.stringify([group?.key,section,information,q,onlyNeedingReview]);
   // A source page shows all of its facts. Rows mount progressively while the
   // list scrolls, so an aggregated page (Cabo "welcome": 648 subjects) stays
   // responsive and loads its evidence only as it comes into view.
@@ -287,7 +301,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const moreRows=useRef<HTMLDivElement>(null);
   // Facts that use this guidebook page only as supporting evidence: collapsed below the
   // page's own facts, open by default when the page has none of its own.
-  const supportingVisible=useMemo(()=>filterReviewSubjects(group?.supporting??[],{section,information,query:q,needsReview}),[group,section,needsReview,q,information]);
+  const supportingVisible=useMemo(()=>filterReviewSubjects(group?.supporting??[],{section,information,query:q,needsReview:onlyNeedingReview}),[group,section,onlyNeedingReview,q,information]);
   const supportingTotal=supportingVisible.filter(subject=>subject.facts.length>0).length;
   const supportingFacts=supportingVisible.reduce((total,subject)=>total+subject.facts.length,0);
   const [support,setSupport]=useState<{key:string;open:boolean;count:number}>({key:'',open:false,count:ROW_BATCH});
@@ -296,7 +310,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   const supportingWindow=useMemo(()=>supportOpen&&supportingTotal?reviewSubjectWindow(supportingVisible,1,Math.max(1,supportMounted)):[],[supportOpen,supportingVisible,supportingTotal,supportMounted]);
   useEffect(()=>{const sentinel=moreRows.current,list=factList.current;if(!sentinel||!list)return;
     const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting))mountMore();},{root:list,rootMargin:'0px 0px 1200px 0px'});
-    observer.observe(sentinel);return()=>observer.disconnect();},[mountMore,mountedRows,rowTotal]);
+    observer.observe(sentinel);return()=>observer.disconnect();},[mountMore,mountedRows,rowTotal,climbsView]);
   // A focused row (for example via Next fact) is always mounted in the list behind it.
   useEffect(()=>{if(!activeRow)return;const index=visible.filter(subject=>subject.facts.length>0).findIndex(subject=>subject.key===activeRow);
     if(index>=mountedRows)setMount({key:windowKey,count:Math.ceil((index+1)/ROW_BATCH)*ROW_BATCH});},[activeRow,visible,mountedRows,windowKey]);
@@ -321,7 +335,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       firstFrame=requestAnimationFrame(()=>{list.scrollTop=desiredFactScroll.current;
         secondFrame=requestAnimationFrame(()=>{restoringFactScroll.current=false;});});};
     const observer=new ResizeObserver(restore);observer.observe(evidence);return()=>{observer.disconnect();cancelAnimationFrame(firstFrame);cancelAnimationFrame(secondFrame);restoringFactScroll.current=false;};
-  },[narrow,data?.documentId]);
+  },[narrow,data?.documentId,climbsView]);
   const pageEntries=[...group?.subjects??[],...group?.supporting??[]];
   const pageSubject=(active?pageEntries.find(subject=>subject.facts.some(fact=>fact.key===active)):undefined)??pageEntries.find(subject=>subject.key===activeRow);
   const loadedSubject=data?.subjects.find(subject=>subject.key===pageSubject?.key||subject.key===activeRow||subject.facts.some(fact=>fact.key===active));
@@ -415,7 +429,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     setExpanded(current=>new Set([...current,key]));
     requestAnimationFrame(()=>factList.current?.querySelector(`[data-row-number="${target.rowNumber}"]`)?.scrollIntoView({block:'nearest'}));
   };
-  const rowProps=data?{workspace:data,selected,activeRow:activeSubject?.key,activeFact:active,busy,canReview:access.review&&!historical&&!proposalMode,reviewable,onSelect:toggle,onFocus:focusRow,onEdit:editFact,
+  const rowProps=data?{workspace:data,evidenceOnly,selected,activeRow:activeSubject?.key,activeFact:active,busy,canReview:access.review&&!historical&&!evidenceOnly,reviewable,onSelect:toggle,onFocus:focusRow,onEdit:editFact,
     canSubmit:access.submit,onApprovePlace:(places:ReviewSubject[])=>void decide('approved',undefined,undefined,places),onReject:(_:ReviewSubject,fact:ReviewFact)=>startReject([fact.key]),
     onReference:openReference,
     expanded,onExpand:(key:string)=>setExpanded(current=>{const next=new Set(current);if(next.has(key))next.delete(key);else next.add(key);return next;})}:undefined;
@@ -429,7 +443,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   </nav>;
   const changeAutoPublish=async(enabled:boolean)=>{setBusy(true);
     try{await ingestApi.sourceAutoPublish(sourceId,enabled);await load();}catch(error){setError(errorText(error));}finally{setBusy(false);}};
-  const reviewActions=access.review&&!historical&&selected.length>0?<div className="review-actions"><Text aria-live="polite">{t(selected.length===1?'1 fact selected':'{0} facts selected',selected.length)}</Text>
+  const reviewActions=access.review&&!historical&&!evidenceOnly&&selected.length>0?<div className="review-actions"><Text aria-live="polite">{t(selected.length===1?'1 fact selected':'{0} facts selected',selected.length)}</Text>
     <Button disabled={busy||!selected.length||selected.length>500} onClick={()=>startReject(selected.map(String))}>{t('Reject selected')}</Button>
     <Button type="primary" icon={<Check size={16}/>} loading={busy} disabled={!access.submit||!selected.length} onClick={()=>void decide('approved')}>{t('Approve and submit')}</Button></div>:null;
   const evidencePane=data?<FactSourceEvidence workspace={data} pageIds={group?.pageIds??[]} subject={activeSubject} fact={activeFact} memory={evidenceMemory.current} compact={narrow} locating={missingEvidence.length>0}
@@ -461,8 +475,11 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       children.push({key:page.id,title:`${page.ordinal} · ${page.title}`,selectable:true});}
     return roots;
   },[documentPages]);
+  const feedbackHistory=data?.feedback?.length?<Collapse className="feedback-history" items={[{key:'feedback',label:t(proposalMode?'Correction requests':'Rejection feedback'),children:data.feedback.map(item=><article key={item.id}>
+        <Tag>{t(item.state==='queued'?'Queued':item.state==='repairing'?'Repairing':item.state==='verifying'?'Verifying correction':item.state==='ready_for_review'?'Ready for review':'Needs clarification')}</Tag>
+        <Paragraph>{item.prompt||t('No additional instructions')}</Paragraph>{item.summary?<Paragraph>{item.summary}</Paragraph>:null}</article>)}]}/>:null;
   return <div className="fact-workspace" ref={screen}>
-    <div className={`review-layout ${narrow?'narrow-review':''}`} ref={layout} style={narrow?{}:{gridTemplateColumns:`minmax(360px,${factWidth}fr) 12px minmax(480px,${100-factWidth}fr)`}}>
+    <div className={`review-layout ${narrow?'narrow-review':''}${climbsView?' proposal-layout':''}`} ref={layout} style={narrow||climbsView?{}:{gridTemplateColumns:`minmax(360px,${factWidth}fr) 12px minmax(480px,${100-factWidth}fr)`}}>
     <section className="review-facts-pane" aria-label={t('Review workspace')}>
     <header className="review-controls">
     <div className="review-topbar"><Button type="text" icon={<ArrowLeft size={17}/>} onClick={onBack}>{t("Sources")}</Button>
@@ -472,12 +489,15 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       {!archiveWorkspace?<WorkingNow sourceId={sourceId}/>:null}
       <Paragraph>{data?.displayName}</Paragraph><Paragraph>{t(data?.guidebook?'{0} guidebook pages':'{0} source pages',groups.length)}</Paragraph>
       <Paragraph>{t('Each subject row contains individual facts, such as a name, grade, access note or topo line.')}</Paragraph>
-      <Paragraph>{t('Imported RockSuite climbs are public. Raw Facts remain here for processing and review.')}</Paragraph>
+      <Paragraph><Text strong>{t('Operation mode')}:</Text> {t(operationModes[operationMode])}</Paragraph>
+      <Paragraph>{t(automaticMode?'Imported RockSuite climbs are public. Rockingest imports them without human review; Raw Facts remain here as their evidence.':proposalMode?'Imported RockSuite climbs are public. You review each climb before it is imported; Raw Facts remain here as its evidence.':'Imported RockSuite climbs are public. Raw Facts remain here for processing and review.')}</Paragraph>
       {data?.autoPublish!==undefined?<Space direction="vertical" className="full-width" style={{marginBottom:16}}>
-        <Space><Switch aria-label={t('Approve clean facts automatically')} checked={data.autoPublish} disabled={!access.submit||busy||historical} onChange={enabled=>void changeAutoPublish(enabled)}/><Text strong>{t('Approve clean facts automatically')}</Text></Space>
-        <Text type="secondary">{t('Clean facts pass review automatically. Rockingest assembles and delivers climbs after their required processing is complete. Flagged evidence stays here for review.')}</Text>
+        <Space><Switch aria-label={t(evidenceOnly?'Import clean climbs automatically':'Approve clean facts automatically')} checked={data.autoPublish} disabled={!access.submit||busy||historical} onChange={enabled=>void changeAutoPublish(enabled)}/><Text strong>{t(evidenceOnly?'Import clean climbs automatically':'Approve clean facts automatically')}</Text></Space>
+        {operationMode!=='review_doubts'?<Text type="warning">{t(automaticMode?'Automatic mode imports every climb without review, whatever this setting says. It applies again when only doubtful climbs are reviewed.':
+          'Every climb waits for a person in this mode, whatever this setting says. It applies again when only doubtful climbs are reviewed.')}</Text>:null}
+        <Text type="secondary">{t(proposalMode?'On: a climb whose readings pass every automatic check is imported without review, and the others wait for you. Off: every climb waits for your review.':'Clean facts pass review automatically. Rockingest assembles and delivers climbs after their required processing is complete. Flagged evidence stays here for review.')}</Text>
       </Space>:null}
-      {data?.processing?<Paragraph>{t('Background processing: {0}. You can review ready facts.',t(data.activity))}</Paragraph>:null}
+      {data?.processing?<Paragraph>{t(automaticMode?'Background processing: {0}. Climbs are imported once they are assembled.':proposalMode?'Background processing: {0}. Climbs appear for review once they are assembled.':'Background processing: {0}. You can review ready facts.',t(data.activity))}</Paragraph>:null}
       {data?.versions.length?<Select className="review-version-select" disabled={Boolean(reject)} aria-label={t("Source version")} value={version??data.documentId??undefined} style={{width:'100%',marginBottom:16}} onChange={value=>{setVersion(value);setPageKey(undefined);setActiveRow(undefined);setActive(undefined);setSelected([]);setSection('all');setInformation('all');setNeedsReview(Boolean(data.versions.find(item=>item.documentId===value)?.current));}}
         options={data.versions.map(item=>({value:item.documentId,label:`${date(item.capturedAt)}${item.current?` · ${t('Current')}`:''}`}))}/>:null}
       {!archiveWorkspace?<Button onClick={()=>{setSourceDetailsOpen(false);setCapturedOpen(true);}}>{t('Captured pages and PDF choices')}</Button>:null}
@@ -488,20 +508,21 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       <Drawer title={t('Captured content')} open={capturedOpen} onClose={()=>setCapturedOpen(false)} width="min(960px, 100vw)" destroyOnClose>
         <CapturedSource sourceId={sourceId} canChoose={access.operate}/>
       </Drawer></>:null}
-    <div className="page-heading review-heading"><div><Title level={1}>{data?.displayName??t("Source")}</Title><div className="review-status"><Text>{t(data?.guidebook?'{0} guidebook pages':'{0} source pages',groups.length)}</Text>{proposalMode?<Tag color={data?.climbs?.awaitingReview?'gold':data?.processing?'blue':'default'}>{t(data?.climbs?.awaitingReview===1?'1 climb awaits your review':'{0} climbs await your review',data?.climbs?.awaitingReview??0)}</Tag>:<Tag color={sourceCounts.readyFacts?'gold':data?.processing?'blue':'default'}>{t(sourceCounts.readyFacts===1?'1 fact to review in this source':'{0} facts to review in this source',sourceCounts.readyFacts)}</Tag>}
+    <div className="page-heading review-heading"><div><Title level={1}>{data?.displayName??t("Source")}</Title><div className="review-status"><Text>{t(data?.guidebook?'{0} guidebook pages':'{0} source pages',groups.length)}</Text>{automaticMode?null:proposalMode?<Tag color={data?.climbs?.awaitingReview?'gold':data?.processing?'blue':'default'}>{t(data?.climbs?.awaitingReview===1?'1 climb awaits your review':'{0} climbs await your review',data?.climbs?.awaitingReview??0)}</Tag>:<Tag color={sourceCounts.readyFacts?'gold':data?.processing?'blue':'default'}>{t(sourceCounts.readyFacts===1?'1 fact to review in this source':'{0} facts to review in this source',sourceCounts.readyFacts)}</Tag>}
       {data&&data.versions.length>1?<Button type="link" size="small" className="review-version-link" onClick={()=>setSourceDetailsOpen(true)}>
         {t(historical?'Previous version from {0}':'Current version from {0}',date(data.versions.find(item=>item.documentId===(version??data.documentId))?.capturedAt??null))}</Button>:null}
       {data?.processing?<Text className="background-review-status">{t('Still processing · facts are incomplete')}</Text>:null}</div>
       </div></div>
+    {proposalMode&&!historical?<Segmented className="proposal-view-switch" value={view} onChange={value=>setView(value as typeof view)} options={[
+      {value:'climbs',label:data?.climbs?.awaitingReview?t('Climbs to review ({0})',data.climbs.awaitingReview):t('Climbs to review')},
+      {value:'evidence',label:t('Source pages and facts')}]}/>:null}
     {error?<Alert type="error" message={error}/>:null}
     {historical?<Alert type="info" message={t("Previous source version. Its approvals remain in the history.")}/>:null}
-    {proposalMode&&!historical?<Alert type="info" showIcon className="proposal-banner" message={t('Climbs are reviewed as import proposals')}
-      description={<Space direction="vertical"><Text>{t('You review each climb as it would be imported. The facts below are the evidence behind those proposals.')}</Text>
-        <Button type="primary" onClick={()=>setProposalsOpen(true)}>{data?.climbs?.awaitingReview?t(data.climbs.awaitingReview===1?'Review 1 climb proposal':'Review {0} climb proposals',data.climbs.awaitingReview):t('Open climb proposals')}</Button></Space>}/>:null}
-    <Drawer title={t('Climb import proposals')} open={proposalsOpen} onClose={()=>{setProposalsOpen(false);void load();}} width="min(1100px,100vw)" destroyOnClose>
-      <ProposalReview sourceId={sourceId} access={access} onChanged={()=>void load()}/>
-    </Drawer>
-    {data?.guidebook?<div className="guidebook-navigation"><Select aria-label={t('Guidebook language')} value={data.guidebook.language??edition}
+    {automaticMode&&!historical?<Alert type="info" showIcon className="proposal-banner" message={t('Automatic mode: climbs are imported without human review')}
+      description={t('Rockingest approves every reading itself, including readings its checks could not settle, and imports each climb once its processing is finished. Uncertain readings stay marked as uncertain in the imported records. The facts below are the evidence behind them.')}/>:null}
+    {proposalMode&&!historical&&!climbsView?<Alert type="info" showIcon className="proposal-banner" message={t('These facts are evidence, not decisions')}
+      description={t('Each climb is reviewed as it would be imported, under Climbs to review. The facts read from this source are the evidence behind those climbs.')}/>:null}
+    {data?.guidebook&&!climbsView?<div className="guidebook-navigation"><Select aria-label={t('Guidebook language')} value={data.guidebook.language??edition}
       disabled={Boolean(reject)} options={data.guidebook.editions.map(item=>({value:item.language,label:item.language==='pt'?'Português':item.language==='en'?'English':item.language.toUpperCase()}))}
       onChange={value=>{setEdition(value as typeof edition);setPageKey(undefined);setSelected([]);setActive(undefined);setActiveRow(undefined);}}/>
       <Button icon={<BookOpen size={17}/>} disabled={!documentPages.length} onClick={()=>setContentsOpen(true)}>{t('Contents')}</Button>
@@ -512,19 +533,25 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       <Tree treeData={contents} defaultExpandAll selectedKeys={group?[group.key]:[]} onSelect={keys=>{if(keys[0]){changePage(String(keys[0]));setContentsOpen(false);}}}/>
     </Drawer>
     {data?.nextCheckAt?<Paragraph type="secondary">{t("Next scheduled check:")}{" "}{date(data.nextCheckAt)}</Paragraph>:null}
-    <div className="review-navigation-bar">{groups.length?pageNavigation():null}
+    {!climbsView?<><div className="review-navigation-bar">{groups.length?pageNavigation():null}
       <Button aria-expanded={filtersOpen} icon={<SlidersHorizontal size={17}/>} onClick={()=>setFiltersOpen(!filtersOpen)}>{activeFilters?t('Filters ({0})',activeFilters):t('Filters')}</Button>
       {narrow?<Button onClick={()=>setEvidenceOpen(true)}>{t('View source')}</Button>:null}</div>
       <div className="review-list-summary"><div className="review-page-counts" aria-live="polite">
-        <Text>{pageCounts.facts?t(pageCounts.readySubjects===1?'This page: 1 place to review':'This page: {0} places to review',pageCounts.readySubjects):t('This page has no extracted facts')}</Text>
+        <Text>{!pageCounts.facts?t('This page has no extracted facts'):evidenceOnly?t(pageCounts.subjects===1?'This page: 1 place':'This page: {0} places',pageCounts.subjects)
+          :t(pageCounts.readySubjects===1?'This page: 1 place to review':'This page: {0} places to review',pageCounts.readySubjects)}</Text>
         {shownCounts.facts!==pageCounts.facts?<Text type="secondary">{t('Showing {0}',factCountLabel(shownCounts.facts))}</Text>:null}
       </div><div className="review-page-actions">
-      <Checkbox className="needs-review-toggle" checked={needsReview} onChange={event=>setNeedsReview(event.target.checked)}>{t('Only facts needing review')}</Checkbox>
+      {!evidenceOnly?<Checkbox className="needs-review-toggle" checked={needsReview} onChange={event=>setNeedsReview(event.target.checked)}>{t('Only facts needing review')}</Checkbox>:null}
       {hasSecondary?<Button aria-expanded={!collapsedCount} onClick={togglePageFields}>{collapsedCount?t(collapsedCount===1?'Show 1 hidden detail':'Show {0} hidden details',collapsedCount):t('Hide extra details')}</Button>:null}
-      {access.review&&!historical&&!proposalMode?<Button onClick={()=>{toggle(selectable.slice(0,500),true);setExpanded(current=>new Set([...current,...visible.map(subject=>subject.key)]));}} disabled={busy||!selectable.length}>
+      {access.review&&!historical&&!evidenceOnly?<Button onClick={()=>{toggle(selectable.slice(0,500),true);setExpanded(current=>new Set([...current,...visible.map(subject=>subject.key)]));}} disabled={busy||!selectable.length}>
         {selectable.length>500?t('Select first 500 of {0} facts on this page',selectable.length):t(selectable.length===1?'Select 1 fact on this page':'Select all {0} facts on this page',selectable.length)}</Button>:null}</div>
-      </div>
+      </div></>:null}
     </header>
+      {climbsView?<section className="review-grid proposal-view-body" aria-label={t('Climbs to review')}><div className="review-list-content">
+        <ProposalReview sourceId={sourceId} access={access} operationMode={operationMode} onChanged={()=>void load()}/>
+        {data?.climbs?<Collapse ghost items={[{key:'imports',label:t('RockSuite climb imports'),children:<ClimbImports climbs={data.climbs}/>}]}/>:null}
+        {feedbackHistory}
+      </div></section>:
       <section className="review-grid" ref={factList} tabIndex={0} aria-label={t('Facts')}
         onScroll={event=>{if(!restoringFactScroll.current)desiredFactScroll.current=event.currentTarget.scrollTop;}}><div className="review-list-content">
       {sourceContext.length?<Collapse className="source-context" items={[{key:'source-context',label:t('Description and history'),children:<Space direction="vertical" className="full-width">
@@ -547,13 +574,11 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
           {supportingTotal>supportMounted?<div className="review-more-rows"><Button type="text" onClick={()=>setSupport({key:windowKey,open:true,count:supportMounted+ROW_BATCH})}>
             {t('Show more subjects ({0} left on this page)',supportingTotal-supportMounted)}</Button></div>:null}</>:null}
       </section>:null}
-      {data?.climbs?<Collapse ghost items={[{key:'imports',label:t('RockSuite climb imports'),children:<Space direction="vertical"><ClimbImports climbs={data.climbs} {...(proposalMode?{onReview:()=>setProposalsOpen(true)}:{})}/>{data.documentId && !archiveWorkspace && <SourceClimbLedgerPanel key={data.documentId} sourceId={sourceId} versionId={data.documentId}/>}</Space>}]} />:null}
-      {data?.feedback?.length?<Collapse className="feedback-history" items={[{key:'feedback',label:t('Rejection feedback'),children:data.feedback.map(item=><article key={item.id}>
-        <Tag>{t(item.state==='queued'?'Queued':item.state==='repairing'?'Repairing':item.state==='verifying'?'Verifying correction':item.state==='ready_for_review'?'Ready for review':'Needs clarification')}</Tag>
-        <Paragraph>{item.prompt||t('No additional instructions')}</Paragraph>{item.summary?<Paragraph>{item.summary}</Paragraph>:null}</article>)}]}/>:null}
-    </div></section>
+      {data?.climbs?<Collapse ghost items={[{key:'imports',label:t('RockSuite climb imports'),children:<Space direction="vertical"><ClimbImports climbs={data.climbs} {...(proposalMode&&!historical?{onReview:()=>setView('climbs')}:{})}/>{data.documentId && !archiveWorkspace && <SourceClimbLedgerPanel key={data.documentId} sourceId={sourceId} versionId={data.documentId}/>}</Space>}]} />:null}
+      {feedbackHistory}
+    </div></section>}
     {!evidenceOpen?reviewActions:null}</section>
-      {!narrow?<><div className="review-divider" role="separator" aria-label={t('Resize review panes')} aria-orientation="vertical" aria-valuemin={30} aria-valuemax={55} aria-valuenow={factWidth} tabIndex={0}
+      {!narrow&&!climbsView?<><div className="review-divider" role="separator" aria-label={t('Resize review panes')} aria-orientation="vertical" aria-valuemin={30} aria-valuemax={55} aria-valuenow={factWidth} tabIndex={0}
         onKeyDown={event=>{if(['ArrowLeft','ArrowRight'].includes(event.key)){event.preventDefault();setFactWidth(value=>Math.max(30,Math.min(55,value+(event.key==='ArrowLeft'?-2:2))));}}}
         onPointerDown={event=>{event.currentTarget.setPointerCapture(event.pointerId);}}
         onPointerMove={event=>{if(event.currentTarget.hasPointerCapture(event.pointerId)&&layout.current){const rect=layout.current.getBoundingClientRect();setFactWidth(Math.max(30,Math.min(55,(event.clientX-rect.left)/rect.width*100)));}}}/>{!evidenceOpen?evidencePane:<div/>}</>:null}
@@ -568,7 +593,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
       <section className={`focused-fact-panel ${detailOpen?'expanded':''}`} aria-label={t('Selected fact')}>
         <div className="focused-fact-heading"><div><strong>{activeSubject?subjectTitle(activeSubject):t('Choose a fact from the list')}</strong>
           {compactFact?<div className="focused-fact-preview">{`${t(factFieldLabel(compactFact))}: ${valueText(compactFact.value)}`}</div>:null}</div>
-          {activeSubject?<div className="focused-fact-controls">{compactFact&&access.review&&!historical?<><Checkbox aria-label={t('Select displayed fact')} checked={selected.includes(compactFact.key)} disabled={busy||!reviewable(compactFact)} onChange={event=>toggle([compactFact.key],event.target.checked)}/><Button disabled={!reviewable(compactFact)} onClick={()=>editFact(activeSubject,compactFact)}>{t('Edit')}</Button></>:null}<Button onClick={()=>setDetailOpen(!detailOpen)} aria-expanded={detailOpen}>{t(detailOpen?'Hide details':'Fact details')}</Button></div>:null}</div>
+          {activeSubject?<div className="focused-fact-controls">{compactFact&&access.review&&!historical&&!evidenceOnly?<><Checkbox aria-label={t('Select displayed fact')} checked={selected.includes(compactFact.key)} disabled={busy||!reviewable(compactFact)} onChange={event=>toggle([compactFact.key],event.target.checked)}/><Button disabled={!reviewable(compactFact)} onClick={()=>editFact(activeSubject,compactFact)}>{t('Edit')}</Button></>:null}<Button onClick={()=>setDetailOpen(!detailOpen)} aria-expanded={detailOpen}>{t(detailOpen?'Hide details':'Fact details')}</Button></div>:null}</div>
         {detailOpen&&rowProps&&activeSubject?<div className="focused-fact-details"><FactRows {...rowProps} subjects={[activeSubject]} detail/></div>:null}
         <div className="focused-row-navigation"><Button disabled={activeIndex<=0} onClick={()=>{const item=factSequence[activeIndex-1]!;focusRow(item.subject,item.fact);}}>{t('Previous fact')}</Button>
           <Button onClick={()=>setEvidenceOpen(false)}>{t('Back to facts')}</Button>

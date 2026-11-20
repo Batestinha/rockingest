@@ -179,6 +179,9 @@ export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId
   factVisibility:z.literal('PUBLIC').optional(),autoPublish:z.boolean().optional(),
   // On: people review climb import proposals, and facts are read-only evidence.
   proposalReview:z.boolean().optional(),
+  // How much waits for a person (engine operation_modes): every climb, only readings the checks
+  // could not settle, or nothing. Sent only to clients that ask for it (modes=1).
+  operationMode:z.enum(['review_all','review_doubts','automatic']).optional(),
   // A summary omits highlight locations; the reviewed page loads them as FactEvidenceDetail.
   scope:z.literal('summary').optional(),
   interpretation:z.object({progress:InterpretationProgressSchema,features:z.array(InterpretationTopoFeatureSchema)}).strict().optional(),

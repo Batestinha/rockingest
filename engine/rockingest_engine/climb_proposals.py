@@ -18,7 +18,9 @@ decisions (one Platform-authorized request); the climb then assembles again from
 approved rows only, and the outbox still refuses anything not approved. Raw Facts
 remain the evidence and citations shown with each proposal.
 
-Nothing here runs unless ``settings.proposal_review`` is on.
+Nothing here runs unless ``settings.proposal_review`` is on, and the operation mode
+(operation_modes.py) decides which climbs wait for a person: every climb in review_all,
+the cases above in review_doubts, none in automatic.
 """
 import json
 
@@ -26,6 +28,7 @@ from psycopg.types.json import Jsonb
 
 from .db import audit, stable_id
 from .fact_revisions import wire_digest
+from .operation_modes import source_automatic_sql
 
 BLOCKER = 'awaiting_human_review'
 # A reviewer's own reading of a fact, written from a proposal. Also matched by literal
@@ -49,15 +52,11 @@ def enabled(db):
 
 
 def mode(db, version_id):
-    """None when proposal review is off; 'source' when the source needs a person for
-    every record; 'doubts' when only readings the checks could not settle wait."""
-    if not enabled(db):
-        return None
-    row = db.execute('''SELECT coalesce(s.auto_publish,s.kind='file') automatic FROM versions v
-        JOIN sources s ON s.id=v.source_id WHERE v.id=%s''', (version_id,)).fetchone()
-    if not row:
-        return None
-    return 'doubts' if row['automatic'] else 'source'
+    """None when no person reviews this version's climbs (automatic mode, or proposal review
+    off); 'source' when a person reviews every record; 'doubts' when only readings the checks
+    could not settle wait. The operation mode decides (operation_modes.review_need)."""
+    from .operation_modes import review_need
+    return review_need(db, version_id)
 
 
 # Each ready fact has exactly one delivery revision. Behind the materialized scope the planner
@@ -354,7 +353,7 @@ def expire_prepared(db):
 # record, climbs whose readiness waits on an approval (an open reading), and, when
 # turning it off, climbs waiting for a proposal review.
 AFFECTED = '''v.current AND w.state NOT IN ('imported','withdrawn','superseded') AND (
-    EXISTS(SELECT 1 FROM sources s WHERE s.id=w.source_id AND NOT coalesce(s.auto_publish,s.kind='file'))
+    EXISTS(SELECT 1 FROM sources s WHERE s.id=w.source_id AND NOT ''' + source_automatic_sql() + ''')
     OR w.blocker ? 'required_processing_pending'
     OR (NOT %s AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) b(code) WHERE b.code LIKE 'awaiting\\_human\\_review%%')))'''
 

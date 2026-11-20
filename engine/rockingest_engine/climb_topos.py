@@ -15,6 +15,7 @@ from PIL import Image
 from psycopg.types.json import Jsonb
 
 from . import blobs
+from .operation_modes import unattended_sql
 from .db import add_unit, connect, enqueue
 from .fact_revisions import wire_digest
 from . import topo_cleanup_recovery as recovery
@@ -215,7 +216,7 @@ def work(model, deadline):
                         LEFT JOIN units photo_root ON photo_root.version_id=u.version_id
                             AND photo_root.kind='climb_topo_cleanup' AND photo_root.input_key=u.input->>'cleanupRootKey'
                         WHERE u.kind='climb_topo_cleanup' AND u.receipt IS NULL
-                        AND v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file')
+                        AND v.current AND s.retired_at IS NULL AND """+unattended_sql()+"""
                         AND (u.retry_at IS NULL OR u.retry_at<=now())
                         ORDER BY coalesce(parent.created_at,s.created_at),s.created_at,
                             coalesce(photo_root.ordinal,u.ordinal),u.ordinal LIMIT 1""").fetchone()

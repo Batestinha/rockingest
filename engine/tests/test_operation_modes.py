@@ -1,0 +1,169 @@
+"""Operation modes (user decision 2026-11-20): who reviews what; isolated PostgreSQL only."""
+import unittest
+from unittest.mock import patch
+
+from rockingest_engine import auto_publish, climb_assembly as assembly, climb_assessment as assessment
+from rockingest_engine import climb_proposals as proposals, climb_work as work, operation_modes as modes
+from rockingest_engine.db import connect, uid
+import test_climb_proposals as proposal_tests  # a module, so its TestCase is not collected again here
+
+
+class OperationModeTests(unittest.TestCase):
+    fixture = proposal_tests.ProposalReviewTests.fixture
+    add_fact = proposal_tests.ProposalReviewTests.add_fact
+    receive_pending_partial = proposal_tests.ProposalReviewTests.receive_pending_partial
+    open_fact = proposal_tests.ProposalReviewTests.open_fact
+    build = proposal_tests.ProposalReviewTests.build
+    omissions = proposal_tests.ProposalReviewTests.omissions
+    persist = proposal_tests.ProposalReviewTests.persist
+    offered = proposal_tests.ProposalReviewTests.offered
+    switch = proposal_tests.ProposalReviewTests.switch
+
+    @classmethod
+    def setUpClass(cls):
+        proposal_tests.ProposalReviewTests.setUpClass.__func__(cls)
+
+    @classmethod
+    def tearDownClass(cls):
+        proposal_tests.ProposalReviewTests.tearDownClass.__func__(cls)
+
+    def setUp(self):
+        self.addCleanup(self.switch, False)
+        self.addCleanup(self.mode, 'review_doubts')
+
+    def mode(self, value):
+        with connect() as db:
+            db.execute('UPDATE settings SET operation_mode=%s WHERE id=1', (value,))
+
+    def predicates(self, f):
+        with connect() as db:
+            return db.execute(f'''SELECT {modes.approves_sql()} approves,{modes.unattended_sql()} unattended
+                FROM sources s WHERE s.id=%s''', (f['source'],)).fetchone()
+
+    def doubtful(self, f, field, value):
+        """A ready reading the checks could not settle: only a person, or automatic mode, approves it."""
+        fact = self.open_fact(f, field, value, f['observation'])
+        with connect() as db:
+            db.execute('UPDATE facts SET uncertain=true WHERE id=%s', (fact['id'],))
+        return fact
+
+    def test_the_mode_decides_which_climbs_wait_for_a_person(self):
+        f = self.fixture()
+        with connect() as db:
+            self.assertEqual(modes.current(db), 'review_doubts', 'Rockingest keeps working as before until switched')
+            self.assertIsNone(proposals.mode(db, f['version']), 'With proposal review off, Raw Fact review applies')
+        self.switch(True)
+        expected = {'review_all': ('source', 'source'), 'review_doubts': ('doubts', 'source'), 'automatic': (None, None)}
+        for mode, (automatic_source, manual_source) in expected.items():
+            self.mode(mode)
+            with self.subTest(mode=mode), connect() as db:
+                db.execute('UPDATE sources SET auto_publish=NULL WHERE id=%s', (f['source'],))
+                self.assertEqual(proposals.mode(db, f['version']), automatic_source)
+                db.execute('UPDATE sources SET auto_publish=false WHERE id=%s', (f['source'],))
+                self.assertEqual(proposals.mode(db, f['version']), manual_source)
+        with connect() as db:
+            db.execute('UPDATE sources SET auto_publish=NULL WHERE id=%s', (f['source'],))
+
+    def test_approval_and_unattended_processing_follow_the_mode(self):
+        f = self.fixture()
+        cases = {('review_doubts', None): (True, True), ('review_doubts', False): (False, False),
+                 ('review_all', None): (False, True), ('review_all', False): (False, False),
+                 ('automatic', None): (True, True), ('automatic', False): (True, True)}
+        for (mode, setting), (approves, unattended) in cases.items():
+            self.mode(mode)
+            with connect() as db:
+                db.execute('UPDATE sources SET auto_publish=%s WHERE id=%s', (setting, f['source']))
+            with self.subTest(mode=mode, setting=setting):
+                row = self.predicates(f)
+                # Review all approves nothing itself, but processing is not review: it keeps running.
+                self.assertEqual((row['approves'], row['unattended']), (approves, unattended))
+        with connect() as db:
+            db.execute('UPDATE sources SET auto_publish=NULL WHERE id=%s', (f['source'],))
+
+    def test_automatic_mode_approves_doubtful_readings_and_imports_without_a_person(self):
+        f = self.fixture(named=False)
+        name = self.doubtful(f, 'name', 'Doubtful reading of the climb')
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s,auto_publish=false WHERE id=%s', (work.POLICY, f['source']))
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (f['version'],)).fetchone()
+            subjects = [f['subject']]
+            self.assertNotIn(name['id'], {r['id'] for r in auto_publish.clean_facts(db, f['version'], subjects=subjects)},
+                             'Outside automatic mode a doubtful reading waits for a person')
+            self.assertFalse(auto_publish.review_context(db, version, subjects), 'The source approves nothing itself')
+        self.switch(True)
+        self.mode('automatic')
+        with connect() as db:
+            self.assertIn(name['id'], {r['id'] for r in auto_publish.clean_facts(db, f['version'], subjects=subjects)})
+            self.assertTrue(auto_publish.review_context(db, version, subjects))
+            decided = db.execute('SELECT * FROM decisions WHERE fact_id=%s', (name['id'],)).fetchone()
+            self.assertEqual(decided['decision'], 'approved')
+            self.assertEqual(decided['note'], 'Automatic: ' + modes.AUTOMATIC_REASON, 'Told apart from clean-fact approvals')
+            request = db.execute('SELECT * FROM decision_requests WHERE id=%s', (decided['request_id'],)).fetchone()
+            self.assertEqual(request['input'], {'system': modes.AUTOMATIC_REASON}, 'No person approved it')
+            self.assertIsNone(proposals.mode(db, f['version']))
+            # Approval may chain the reading's revision; the approved one is what the climb carries.
+            approved = db.execute('SELECT delivery_revision_id FROM facts WHERE id=%s', (name['id'],)).fetchone()['delivery_revision_id']
+        version, rows, owner, candidate = self.build(f, None)
+        self.assertNotIn(proposals.OPEN_FACTS, candidate['errors'])
+        self.assertIn(str(approved), candidate['evidenceRevisionIds'])
+        with connect() as db, patch.object(assessment, 'omissions', return_value=self.omissions(f, candidate['missing'])):
+            assembly.persist_candidate(db, version, candidate, rows, owner)
+            self.assertFalse(proposals.review_held(db, f['version'], f['source'], candidate))
+            outbox = db.execute("SELECT * FROM climb_outbox WHERE version_id=%s AND climb_id=%s AND state<>'superseded'",
+                                (f['version'], candidate['id'])).fetchone()
+            self.assertEqual(db.execute('SELECT count(*) n FROM climb_proposals WHERE version_id=%s', (f['version'],)).fetchone()['n'], 0)
+        self.assertIsNotNone(outbox, 'The climb is imported without a proposal')
+        self.assertNotIn('HUMAN', {a['kind'] for a in outbox['payload']['approvals']})
+
+    def test_review_all_gates_every_climb_and_approves_nothing_itself(self):
+        f = self.fixture()
+        self.open_fact(f, 'grade', '6a')  # a clean reading review_doubts would approve unattended
+        self.switch(True)
+        self.mode('review_all')
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s', (work.POLICY, f['source']))
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (f['version'],)).fetchone()
+            self.assertFalse(auto_publish.review_context(db, version, [f['subject']]))
+            self.assertEqual(proposals.mode(db, f['version']), 'source')
+        candidate, proposal_id, outbox, _ = self.persist(f, 'source')
+        self.assertIsNone(outbox, 'Even a source approving automatically waits for a person')
+        self.assertIn(proposals.UNREVIEWED_RECORDS, candidate['errors'])
+        self.assertEqual(self.offered(proposal_id)['state'], 'awaiting_review')
+
+    def test_the_switch_previews_without_writing_and_applies_once(self):
+        f = self.fixture(named=False)
+        self.open_fact(f, 'name', 'Open reading', f['observation'])
+        self.switch(True)
+        _, proposal_id, _, _ = self.persist(f, 'doubts')
+        self.assertEqual(self.offered(proposal_id)['state'], 'awaiting_review')
+        request_id = uid()
+        with connect() as db:
+            with self.assertRaises(ValueError):
+                modes.switch(db, 'everything', 'typo', request_id)
+            with self.assertRaises(ValueError):
+                modes.switch(db, 'automatic', ' ', request_id)
+            preview = modes.switch(db, 'automatic', 'User asked for automatic mode', request_id)
+            self.assertEqual((preview['from'], preview['to'], preview['applied']), ('review_doubts', 'automatic', False))
+            self.assertGreaterEqual(preview['proposalsAwaitingReview'], 1)
+        with connect() as db:
+            self.assertEqual(modes.current(db), 'review_doubts', 'A preview writes nothing')
+            self.assertEqual(self.offered(proposal_id)['state'], 'awaiting_review')
+            applied = modes.switch(db, 'automatic', 'User asked for automatic mode', request_id, apply=True)
+        self.assertTrue(applied['applied'])
+        with connect() as db:
+            self.assertEqual(modes.current(db), 'automatic')
+            self.assertEqual(self.offered(proposal_id)['state'], 'superseded', 'Nobody reviews it any more')
+            audit = db.execute("SELECT details FROM audit WHERE action='operation_mode.switched' AND details->>'requestId'=%s",
+                               (request_id,)).fetchall()
+            self.assertEqual([(a['details']['from'], a['details']['to']) for a in audit], [('review_doubts', 'automatic')])
+            again = modes.switch(db, 'automatic', 'Again', uid(), apply=True)
+            self.assertEqual(db.execute("SELECT count(*) n FROM audit WHERE action='operation_mode.switched' AND details->>'requestId'=%s",
+                                        (again['requestId'],)).fetchone()['n'], 0, 'Switching to the current mode changes nothing')
+
+    def test_an_unknown_mode_is_refused_by_the_database(self):
+        with connect() as db, self.assertRaises(Exception):
+            db.execute("UPDATE settings SET operation_mode='human_review' WHERE id=1")
+
+
+if __name__ == '__main__':
+    unittest.main()

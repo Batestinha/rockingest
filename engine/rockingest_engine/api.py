@@ -144,29 +144,31 @@ def json_default(value):
 
 @app.get('/sources/{source_id}/facts')
 def facts(source_id: UUID, documentId: UUID | None = None, language: str | None = None, guidebook: bool = False, interpretation: str | None = None,
-          scope: str | None = None, subjects: str | None = None):
+          scope: str | None = None, subjects: str | None = None, modes: bool = False):
     detail = set(subjects.split(',')) if subjects else None
     if (scope not in (None, 'summary', 'summary-v2')) or (detail is not None and (scope or len(detail) > 1000)):
         intake.fail('invalid_workspace_scope', 400)
     with connect() as db:
         # A large source's summary takes seconds and is asked for repeatedly while
         # someone reviews it. It is the same until something about the source changes.
-        key = (source_id, documentId, language, guidebook, interpretation, scope)
+        key = (source_id, documentId, language, guidebook, interpretation, scope, modes)
         if detail is None:
             version = db.execute('SELECT id FROM versions WHERE source_id=%s AND ' + ('id=%s' if documentId else 'current'),
                                  (source_id, documentId) if documentId else (source_id,)).fetchone()
             fingerprint = version and views.source_fingerprints(db, [version['id']]).get(str(version['id']))
             if fingerprint:
-                # Turning proposal review on or off changes which review the workspace offers.
+                # Turning proposal review on or off, or changing the operation mode, changes which
+                # review the workspace offers.
                 from .climb_proposals import enabled as proposal_review
-                fingerprint = (fingerprint, proposal_review(db))
+                from .operation_modes import current as operation_mode
+                fingerprint = (fingerprint, proposal_review(db), operation_mode(db))
             cached = _workspaces.get(key)
             if cached and cached[0] == fingerprint:
                 _workspaces.move_to_end(key)
                 return Response(cached[1], media_type='application/json')
         result = views.workspace(db, source_id, documentId, language=language, guidebook=guidebook,
                                  interpretation=False if detail is not None else 'v3' if interpretation=='v3' else interpretation=='v2',
-                                 summary=scope in ('summary', 'summary-v2'), detail=detail, compact=scope == 'summary-v2')
+                                 summary=scope in ('summary', 'summary-v2'), detail=detail, compact=scope == 'summary-v2', modes=modes)
         if result is None:
             intake.fail('source_not_found', 404)
     # Serialized directly: FastAPI's encoder copies the whole workspace first.

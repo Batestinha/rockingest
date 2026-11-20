@@ -38,8 +38,9 @@ export function SourceCaptureProgress({progress:p,kind}:{progress:SourceProgress
 }
 export function SourceReviewProgress({progress:p}:{progress:SourceProgress}){
   return <div className="source-progress-stack">
-    <Text strong {...(p.facts.ready?{type:'success' as const}:{})}>{t('{0} individual facts ready for review',p.facts.ready)}</Text>
-    {p.facts.pagesWithReady!==undefined?<>
+    {p.proposals?<Text strong {...(p.proposals.awaiting?{type:'success' as const}:{})}>{t(p.proposals.awaiting===1?'1 climb to review':'{0} climbs to review',p.proposals.awaiting)}</Text>:
+      <Text strong {...(p.facts.ready?{type:'success' as const}:{})}>{t('{0} individual facts ready for review',p.facts.ready)}</Text>}
+    {p.facts.pagesWithReady!==undefined&&!p.proposals?<>
       <Text>{t('Pages with facts ready to review')}: <strong>{p.facts.pagesWithReady}</strong>
         {p.capture.totalPages!==null?` / ${p.capture.totalPages}`:null}</Text>
       <Text type="secondary">{t('A page can have reviewable facts while other content is still being processed.')}</Text>

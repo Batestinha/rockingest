@@ -13,7 +13,9 @@ type Props={workspace:FactWorkspace;subjects:SourceFactSubject[];selected:React.
   canSubmit?:boolean;onReject?:((subject:SourceFactSubject,fact:ReviewFact)=>void)|undefined;
   onReference?:((subjectKey:string)=>void)|undefined;
   onApprovePlace?:((subjects:SourceFactSubject[])=>void)|undefined;
-  expanded:Set<string>;onExpand:(key:string)=>void;detail?:boolean};
+  expanded:Set<string>;onExpand:(key:string)=>void;detail?:boolean;
+  // Proposal review on: facts are the evidence behind climb proposals, shown without review prompts.
+  evidenceOnly?:boolean};
 
 function FactText({fact,workspace,onReference}:{fact:ReviewFact;workspace:FactWorkspace;onReference?:((key:string)=>void)|undefined}){
   const [expanded,setExpanded]=useState(false),text=valueText(fact.value);
@@ -66,8 +68,8 @@ const RowTree=memo(function RowTree(props:TreeProps){
         {notableDelivery?<Tag title={t('Visibility after approval')}>{t(fieldLabel(notableDelivery.visibility.toLowerCase()))} · {t('Revision {0}',notableDelivery.revision)}</Tag>:null}
         {fact.removed?<Tag color="orange">{t('Removed')}</Tag>:null}
         {fact.automatic?<Tag title={t('Passed every automatic check, so it was published without review.')}>{t('Published automatically')}</Tag>:null}
-        {!subject.facts.every(f=>f.decision==='approved')&&(fact.decision!=='pending'||!fact.ready)?<Tag color={fact.decision==='approved'?'green':fact.decision==='corrected'?'blue':fact.decision==='rejected'?'default':'gold'}>
-          {t(!fact.ready?'Verifying':fact.decision==='approved'?'Approved':fact.decision==='rejected'?'Rejected':fact.decision==='corrected'?'Correction to review':'Needs review')}</Tag>:null}
+        {!subject.facts.every(f=>f.decision==='approved')&&(fact.decision!=='pending'||!fact.ready)?<Tag color={fact.decision==='approved'?'green':fact.decision==='corrected'?'blue':fact.decision==='rejected'||props.evidenceOnly?'default':'gold'}>
+          {t(!fact.ready?'Verifying':fact.decision==='approved'?'Approved':fact.decision==='rejected'?'Rejected':props.evidenceOnly?'Not yet approved':fact.decision==='corrected'?'Correction to review':'Needs review')}</Tag>:null}
         {canReview&&reviewable(fact)&&!fact.removed?<span className="fact-actions">
           {onReject?<Button type="text" size="small" disabled={busy} aria-label={t('Reject {0}',`${label} · ${title}`)} onClick={()=>onReject(subject,fact)}>{t('Reject')}</Button>:null}
           <Button type="text" size="small" disabled={busy} aria-label={t('Edit {0}',`${label} · ${title}`)} onClick={()=>onEdit(subject,fact)}>{t('Edit')}</Button></span>:null}
@@ -107,8 +109,8 @@ const RowTree=memo(function RowTree(props:TreeProps){
           <span><strong>{title}</strong></span></Button>
       {onApprovePlace&&canReview&&canSubmit&&approvable?<Button className="place-approve" type="primary" size="small" disabled={busy} aria-label={t('Approve {0}',title)}
         onClick={event=>{event.stopPropagation();onApprovePlace(covered);}}>{t(covered.length===2?'Approve with 1 problem':covered.length>2?'Approve with {0} problems':'Approve',covered.length-1)}</Button>:null}
-        <span className="row-number" title={t('Reference in this source: type @{0} in rejection instructions',String(subject.rowNumber))}>@{subject.rowNumber}</span>
-        <span className="row-review-count">{!subject.facts.length?t('Context only'):onApprovePlace&&canSubmit&&approvable?null:pending?t(pending===1?'1 to review':'{0} to review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('All decided')}</span>
+        <span className="row-number" title={props.evidenceOnly?t('Row {0} in this source',String(subject.rowNumber)):t('Reference in this source: type @{0} in rejection instructions',String(subject.rowNumber))}>@{subject.rowNumber}</span>
+        <span className="row-review-count">{!subject.facts.length?t('Context only'):onApprovePlace&&canSubmit&&approvable?null:pending?t(props.evidenceOnly?(pending===1?'1 not yet approved':'{0} not yet approved'):pending===1?'1 to review':'{0} to review',pending):subject.facts.some(f=>!f.ready)?t('Verifying'):subject.facts.every(f=>f.decision==='approved')?t('Approved'):t('All decided')}</span>
       </div>
       <div className="adaptive-row-context">{t(fieldLabel(subject.kind))}{subject.sourceLabel?` · ${subject.sourceLabel}`:''}</div>
       <div className="adaptive-fields">{printedOrder([...(identity&&open?[identity]:[]),...fields.primary.filter(f=>f!==identity),...(open?secondary:[])]).map(fact=>renderFact(subject,fact))}</div>
@@ -145,7 +147,7 @@ export function FactRows(props:Props){
     return {childrenByParent,roots:roots.map(root=>({root,members:members(root)}))};
   },[subjects]);
   const selectedSet=useMemo(()=>new Set(props.selected.map(String)),[props.selected]);
-  const shared=`${props.busy?1:0}${props.canReview?1:0}${props.canSubmit===false?0:1}${props.detail?1:0}${props.onApprovePlace?1:0}${props.onReject?1:0}`;
+  const shared=`${props.busy?1:0}${props.canReview?1:0}${props.canSubmit===false?0:1}${props.detail?1:0}${props.onApprovePlace?1:0}${props.onReject?1:0}${props.evidenceOnly?1:0}`;
   return <div className="adaptive-facts" role="list" aria-label={t('Fact rows')}>{tree.roots.map(({root,members})=>{
     let signature=shared;
     for(const member of members){

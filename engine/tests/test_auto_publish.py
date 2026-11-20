@@ -3,7 +3,7 @@ import unittest
 
 import test_engine as fixtures
 from psycopg.types.json import Jsonb
-from rockingest_engine import auto_publish, book_reading, fact_revisions, main, place_positions
+from rockingest_engine import auto_publish, book_reading, fact_revisions, main, operation_modes, place_positions
 from rockingest_engine.place_positions import observation
 from rockingest_engine.db import connect, uid
 
@@ -18,7 +18,9 @@ class AutoPublishRules(unittest.TestCase):
 
     def test_no_person_is_recorded_as_having_approved(self):
         self.assertTrue(auto_publish.REASON)
-        self.assertIn('coalesce(s.auto_publish,s.kind=', inspect.getsource(auto_publish.maintain))
+        # Whose facts it approves is the operation mode's decision, from the source's own setting.
+        self.assertIn('approves_sql()', inspect.getsource(auto_publish.maintain))
+        self.assertIn("coalesce({source}.auto_publish,{source}.kind='file')", inspect.getsource(operation_modes.source_automatic_sql))
 
 
 UNKNOWN = {'type': 'source_alternatives', 'value': None, 'alternatives': [], 'explanation': 'The book prints a placeholder.'}

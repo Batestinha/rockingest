@@ -8,6 +8,10 @@ parentage can progress while other details are reviewed. A book printing
 that something is unknown is a clear reading, not a doubt. Decisions say "Automatic:" and
 create no human approval. A guidebook PDF is reliable by default; a website needs turning on.
 These decisions do not deliver Raw Facts; only a valid, sealed climb may leave Rockingest.
+
+The operation mode (operation_modes.py) decides whose facts this approves: in review_doubts
+those of sources approving automatically, in review_all none, and in automatic mode every
+source's ready readings, doubtful ones included, since no person reviews them there.
 """
 import time
 
@@ -15,6 +19,7 @@ from .db import audit
 from .place_positions import BATCH, deliver, version_tokens
 from .publication_readiness import held_subjects_cte
 from .climb_readiness import REQUIRED_FIELDS
+from .operation_modes import AUTOMATIC_REASON, approves_doubts, approves_sql
 
 REASON = 'clean fact from a reliable source'
 # A source whose facts, decisions, deliveries and units are unchanged since its last check has
@@ -70,6 +75,8 @@ def settled_readings_sql(version):
 
 
 def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
+    """Facts Rockingest approves itself. In automatic mode that is every ready reading whose
+    technical work is finished: the doubts below are left to no person there."""
     from .interpretation_publish import PUBLICATION_RECIPE, READINESS_POLICY
     from .current_publications import active_sql
     from .retired_reviewers import lapsed
@@ -80,7 +87,7 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
             AND f.delivery_revision_id IS NOT NULL AND f.inherited_decision_id IS NULL
             -- A reviewer's own reading waits for that person's approval of the climb
             -- proposal showing it; it is never approved as a system derivation.
-            AND f.recipe<>'reviewer-edit-v1'
+            AND (%(everything)s OR f.recipe<>'reviewer-edit-v1')
             AND (%(subjects)s::uuid[] IS NULL OR EXISTS(SELECT 1 FROM source_entity_bindings b
                 WHERE b.entity_key=f.subject_key AND b.source_subject_id=ANY(%(subjects)s::uuid[])))
             -- Only approvals by a reviewer whose authority ended: the source's own review decides again.
@@ -88,7 +95,7 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
         candidates AS MATERIALIZED (
         SELECT f.* FROM unreviewed u JOIN facts f ON f.id=u.id
             JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
-        WHERE (NOT {doubt('f.')} OR {qualified_whereabouts()})
+        WHERE (%(everything)s OR NOT {doubt('f.')} OR {qualified_whereabouts()})
             AND {active_sql()}
             -- A person edited this observation: an automatic reading never replaces their value.
             AND NOT EXISTS(SELECT 1 FROM source_fact_revisions edited JOIN facts edit ON edit.id=edited.fact_id
@@ -120,7 +127,7 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
         settled_readings AS MATERIALIZED ({settled_readings_sql('%(version)s')})
         SELECT f.* FROM candidates f LEFT JOIN native_verified n ON n.fact_id=f.id
             LEFT JOIN settled_readings s ON s.subject_key=f.subject_key
-        WHERE (NOT {doubt('f.')} OR n.fact_id IS NOT NULL)
+        WHERE (%(everything)s OR NOT {doubt('f.')} OR n.fact_id IS NOT NULL)
             -- CASE makes the existing native exception operational: a verified
             -- candidate need not first expand the entire source's legacy holds.
             -- The fallback retains those holds for every unverified/legacy fact.
@@ -128,12 +135,18 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
                 NOT EXISTS(SELECT 1 FROM held_publication_subjects h WHERE h.subject_key=f.subject_key) END
             AND CASE WHEN f.field=ANY(%(structure)s) THEN true
                 WHEN f.field=ANY(%(climb_fields)s) AND (n.fact_id IS NOT NULL OR s.subject_key IS NOT NULL) THEN true
+                WHEN %(everything)s THEN true
                 ELSE f.subject_key NOT IN (SELECT subject_key FROM flagged) END
         ORDER BY f.id LIMIT %(limit)s''', {'version': version_id,
                                             'publication_recipe': PUBLICATION_RECIPE, 'readiness_policy': READINESS_POLICY,
                                             'structure': list(STRUCTURE_FIELDS),
                                             'climb_fields': sorted(NATIVE_CLIMB_FIELDS), 'limit': limit,
-                                            'subjects':subjects}).fetchall()
+                                            'subjects':subjects, 'everything': approves_doubts(db)}).fetchall()
+
+
+def reason(db):
+    """The note on the decisions: automatic mode's approvals are told apart from clean-fact ones."""
+    return AUTOMATIC_REASON if approves_doubts(db) else REASON
 
 
 def review_context(db,version,subjects):
@@ -146,7 +159,7 @@ def review_context(db,version,subjects):
     if not subjects:return False
     eligible=db.execute('''SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
         WHERE v.id=%s AND v.current AND s.retired_at IS NULL
-        AND s.climb_workflow='requirements-v1' AND coalesce(s.auto_publish,s.kind='file')
+        AND s.climb_workflow='requirements-v1' AND '''+approves_sql()+'''
         AND v.sha256 IS NOT NULL AND NOT (SELECT paused FROM settings WHERE id=1)
         AND NOT EXISTS(SELECT 1 FROM decision_requests q WHERE q.source_id=s.id AND q.state='prepared')
         AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.version_id=v.id AND d.state NOT IN ('delivered','revoked','reviewed'))
@@ -156,7 +169,7 @@ def review_context(db,version,subjects):
     if not db.execute('SELECT id FROM versions WHERE id=%s AND current FOR NO KEY UPDATE SKIP LOCKED',(version['id'],)).fetchone():
         raise ValueError('climb_review_source_busy')
     facts=clean_facts(db,version['id'],subjects=subjects)
-    request=deliver(db,version,facts,REASON)
+    request=deliver(db,version,facts,reason(db))
     if request:
         audit(db,None,'facts.auto_published',version['source_id'],{'requestId':request,'count':len(facts),
             'scope':'climb-context','subjectIds':sorted(subjects)})
@@ -167,7 +180,7 @@ def maintain(db):
     """One settled batch per source per pass, once its last delivery has landed."""
     versions = db.execute('''SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
         JOIN interpretation_runs r ON r.version_id=v.id
-        WHERE v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file') AND v.sha256 IS NOT NULL
+        WHERE v.current AND s.retired_at IS NULL AND ''' + approves_sql() + ''' AND v.sha256 IS NOT NULL
           AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.version_id=v.id AND d.state NOT IN ('delivered','revoked','reviewed'))
           AND NOT EXISTS(SELECT 1 FROM decision_requests q WHERE q.source_id=s.id AND q.state='prepared')''').fetchall()
     # Read moments ago by the positions step of this same catalogue pass.
@@ -179,7 +192,7 @@ def maintain(db):
             continue
         facts = clean_facts(db, version['id'])
         if facts:
-            request = deliver(db, version, facts, REASON)
+            request = deliver(db, version, facts, reason(db))
             audit(db, None, 'facts.auto_published', version['source_id'], {'requestId': request, 'count': len(facts)})
             # Its own delivery changes the token: the next pass publishes the next batch.
             _checked.pop(key, None)

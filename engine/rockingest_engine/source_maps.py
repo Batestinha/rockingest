@@ -13,6 +13,7 @@ import json
 from psycopg.types.json import Jsonb
 
 from . import blobs
+from .operation_modes import unattended_sql
 from .db import audit, connect, stable_id
 
 CONTRACT = 'rockingest.source-map.v1'
@@ -417,7 +418,7 @@ def maintain(db):
     """Plan one finished version per pass whose map readings changed since its last plan."""
     for version in db.execute("""SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
             WHERE v.current AND s.retired_at IS NULL
-            AND coalesce(s.auto_publish,s.kind='file') ORDER BY v.id""").fetchall():
+            AND """+unattended_sql()+""" ORDER BY v.id""").fetchall():
         inputs = input_digest(db, version['id'])
         if not inputs:
             continue

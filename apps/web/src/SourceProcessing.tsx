@@ -133,7 +133,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
   const blockers=interpretation?.schemaVersion===3?interpretation.stages.interpretation.blocked+interpretation.stages.reconciliation.blocked:0;
   return <>
     <div className="processing-review-summary" role="group" aria-label={t('Current processing run')}><div>
-      <Text strong>{t('{0} facts ready to review',p.facts.ready)} · {t('{0} / {1} pages processed',d.fullyProcessedPages,p.verification.total??'…')}</Text>
+      <Text strong>{p.proposals?t(p.proposals.awaiting===1?'1 climb to review':'{0} climbs to review',p.proposals.awaiting):t('{0} facts ready to review',p.facts.ready)} · {t('{0} / {1} pages processed',d.fullyProcessedPages,p.verification.total??'…')}</Text>
       {rechecking>0?<Text type="secondary" className="source-progress-line">{t('{0} pages awaiting rechecks',rechecking)}</Text>:null}
       <Text type={health.tone==='secondary'?'secondary':health.tone} className="source-progress-line">{health.text}</Text>
       {!p.automatedComplete?<Text type="secondary" className="source-progress-line">

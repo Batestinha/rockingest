@@ -8,6 +8,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
+from .operation_modes import unattended_sql
 from .db import add_unit, audit
 from .fact_revisions import wire_digest
 
@@ -25,7 +26,7 @@ def key(root):
 def recover(db, version_id, root):
     from . import climb_topos, topo_cleanup_recovery as recovery
     if not db.execute('''SELECT v.id FROM versions v JOIN sources s ON s.id=v.source_id
-        WHERE v.id=%s AND v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file')
+        WHERE v.id=%s AND v.current AND s.retired_at IS NULL AND '''+unattended_sql()+'''
         FOR NO KEY UPDATE OF v SKIP LOCKED''', (version_id,)).fetchone():
         return None
     base = db.execute('''SELECT * FROM units WHERE version_id=%s

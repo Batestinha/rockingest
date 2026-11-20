@@ -19,6 +19,7 @@ import sys
 from psycopg.types.json import Jsonb
 
 from . import blobs
+from .operation_modes import unattended_sql
 from .db import audit, connect, stable_id
 from .source_topos import display_photo
 
@@ -746,7 +747,7 @@ def next_page():
             return None
         return db.execute("""SELECT f.version_id,p.number,count(*) OVER (PARTITION BY f.version_id) AS size FROM facts f
             JOIN pages p ON p.id=f.page_id JOIN versions v ON v.id=f.version_id AND v.current JOIN sources s ON s.id=v.source_id
-            WHERE f.field='topo_line' AND NOT f.superseded AND NOT f.removed AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file')
+            WHERE f.field='topo_line' AND NOT f.superseded AND NOT f.removed AND s.retired_at IS NULL AND """+unattended_sql()+"""
               -- A page that failed is tried again a day later: the failure may be ours and fixed since (undecodable photos on Penha).
               AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.kind='topo_repair' AND u.input_key=%s||':'||p.number
                   AND (NOT u.receipt ? 'error' OR u.completed_at > now() - interval '1 day'))
@@ -814,7 +815,7 @@ def legacy_work():
     # Every traced page shows its original photo, read-only, while it waits for its turn here.
     with connect() as db:
         versions = [row['id'] for row in db.execute("""SELECT v.id FROM versions v JOIN sources s ON s.id=v.source_id
-            WHERE v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file')
+            WHERE v.current AND s.retired_at IS NULL AND """+unattended_sql()+"""
             AND EXISTS(SELECT 1 FROM facts f WHERE f.version_id=v.id AND f.field='topo_line' AND NOT f.superseded AND NOT f.removed)""").fetchall()]
     for version_id in versions:
         try:

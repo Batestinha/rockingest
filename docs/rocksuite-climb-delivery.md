@@ -131,6 +131,21 @@ The user decided on 2026-11-19 that people review **Import Proposals**, not Raw 
 - **Sending back.** A person says what is wrong. Rockingest records feedback on the proposal's open readings (or the climb's own facts) and rereads the source. The proposal stays sent back while the correction runs. If the correction finishes without changing it, the proposal is offered again with that outcome, so nothing waits on a finished correction.
 - A proposal whose content changed before the person decided is refused (`proposal_changed`) and shown again.
 
+## Operation modes (2026-11-20)
+
+The user decided on 2026-11-20 that one authority, `engine/rockingest_engine/operation_modes.py` (`settings.operation_mode`, migration 063), decides how much of Rockingest's work waits for a person. Everything that decides that asks it: automatic fact approval (`auto_publish`), the import-proposal gate (`climb_proposals.mode`, checked again at the outbox and the seal), a source's unattended processing (photo cleanup, maps, access readings) and the screens.
+
+| Mode | Who approves Raw Facts | Which climbs wait for a person | Unattended processing |
+|---|---|---|---|
+| `review_all` | People only | Every climb: each record of its import proposal | As the source's own setting says |
+| `review_doubts` (the behaviour until 2026-11-20) | Rockingest for clean facts of sources approving automatically; people for the rest | Climbs with a reading the checks could not settle, and every climb of a source whose automatic approval is off | As the source's own setting says |
+| `automatic` | Rockingest, for every ready reading, doubtful ones included (`Automatic: automatic mode, no human review`) | None | Every source |
+
+- In `automatic`, uncertainty stays in the records as the pinned shared rules state it: grade alternatives become ranges or unclear-grade findings, other alternatives become "possible source reading" information. Unfinished technical work (verification, open interpretation, map calibration, media) still holds a climb; it is not review.
+- A source's own setting (`coalesce(auto_publish, kind='file')`) applies only in `review_doubts`, and to unattended processing in both review modes.
+- Switching: `python -m rockingest_engine.operation_modes --mode MODE --reason … --request-id … [--apply]`, read-only without `--apply`; without `--mode` it prints the current mode. Applying records `operation_mode.switched` and re-judges climbs held for a person, and those of sources whose automatic approval is off. Every other climb takes the new mode on its next turn. Leaving a review mode for `automatic` supersedes the proposals awaiting review. Recorded decisions stay valid history in every direction: an approval made in `automatic` stays an approval after switching back.
+- `proposal_review` still decides what people review in the review modes: import proposals (on) or Raw Facts (off, retired).
+
 ## Durable climb completion
 
 `requirements-v1` is the producer workflow. A source entry owns a durable climb

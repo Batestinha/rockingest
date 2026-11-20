@@ -165,7 +165,7 @@ function ProposalDetailView({sourceId,proposalId,access,onDecided}:{sourceId:str
 }
 
 /** Proposals of one source, by sector, with bulk approval of a sector's listed proposals. */
-export function ProposalReview({sourceId,access,onChanged}:{sourceId:string;access:WorkspaceAccess;onChanged?:()=>void}){
+export function ProposalReview({sourceId,access,operationMode,onChanged}:{sourceId:string;access:WorkspaceAccess;operationMode?:string;onChanged?:()=>void}){
   const [state,setState]=useState<State>('awaiting_review');
   const [sector,setSector]=useState<string>();
   const [offset,setOffset]=useState(0);
@@ -197,7 +197,8 @@ export function ProposalReview({sourceId,access,onChanged}:{sourceId:string;acce
   const sectorOptions=useMemo(()=>[{value:'__all__',label:t('All sectors')},...sectors.map(item=>({value:sectorKey(item.id),
     label:`${item.name??t('Sector not yet known')} · ${t('{0} awaiting',item.awaiting)}`}))],[sectors]);
   return <Space direction="vertical" className="full-width proposal-review">
-    <Paragraph type="secondary">{list?.mode==='source'?t('This source needs a person to approve every climb before it is imported.'):
+    <Paragraph type="secondary">{operationMode==='review_all'?t('Every climb needs a person to approve it before it is imported.'):
+      list?.mode==='source'?t('This source needs a person to approve every climb before it is imported.'):
       t('Clean climbs are imported automatically. These climbs have readings the checks could not settle.')}</Paragraph>
     <Tabs activeKey={state} onChange={key=>{setState(key as State);setOffset(0);}} items={[
       {key:'awaiting_review',label:t('Awaiting review')},{key:'approved',label:t('Approved')},{key:'sent_back',label:t('Sent back')}]}/>
@@ -219,7 +220,8 @@ export function ProposalReview({sourceId,access,onChanged}:{sourceId:string;acce
             {item.openFacts?<Tag color="gold">{t(item.openFacts===1?'1 reading needs you':'{0} readings need you',item.openFacts)}</Tag>:null}
             {item.unreviewedRecords?<Tag color="gold">{t(item.unreviewedRecords===1?'1 record to review':'{0} records to review',item.unreviewedRecords)}</Tag>:null}
             {item.update?<Tag color="purple">{t('Update')}</Tag>:null}</Space></Space></Space></List.Item>}/>:
-      <Empty description={t(state==='awaiting_review'?'No climbs are waiting for your review.':'Nothing here yet.')}/>}
+      <Empty description={state==='awaiting_review'?<Space direction="vertical" size={2}><Text>{t('No climbs are waiting for your review.')}</Text>
+        <Text type="secondary">{t('A climb appears here once Rockingest has assembled it. Climbs still being prepared are listed under RockSuite climb imports.')}</Text></Space>:t('Nothing here yet.')}/>}
     {list&&list.total>PAGE?<Pagination current={offset/PAGE+1} pageSize={PAGE} total={list.total} showSizeChanger={false} onChange={page=>setOffset((page-1)*PAGE)}/>:null}
     <Drawer open={Boolean(open)} onClose={()=>setOpen(undefined)} width="min(880px,100vw)" destroyOnClose title={t('Climb import proposal')}>
       {open?<ProposalDetailView sourceId={sourceId} proposalId={open} access={access} onDecided={()=>{setOpen(undefined);onChanged?.();void load();}}/>:null}
