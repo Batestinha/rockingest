@@ -284,6 +284,20 @@ describe('producer-owned climb assembly',()=>{
     expect(pitch.records.some(r=>r.id===route.id)).toBe(false);
     expect(()=>validateGraph({payload:envelope(pitch,f.input,f.version,f.sha),snapshot:f.input.snapshot as never})).not.toThrow();
   });
+  it("shows the guide's drawing of a rock on each of its climbs, but never a photograph's pending original",()=>{
+    const f=fixture(),drawing=randomUUID(),pendingOriginal=randomUUID();
+    const topo=(id:string,processing:'READY'|'PENDING')=>({subjectId:f.ids.rock,drawing:null,media:{id,assetId:id,kind:'TOPO' as const,
+      status:'READY' as const,provider:'CATALOG' as const,sha256:f.sha,byteSize:100,mimeType:'image/png',revision:1,problemIds:[],
+      imageView:{id,role:'ORIGINAL' as const,originalSha256:f.sha,processing}}});
+    f.input.photos=[topo(drawing,'READY'),topo(pendingOriginal,'PENDING')];
+    const climbs=assemble(f.input);
+    for(const c of climbs){
+      const ids=c.records[0]!.fields.media.map(m=>m.id);
+      expect(ids).toContain(drawing);expect(ids).not.toContain(pendingOriginal);
+      expect(c.records[0]!.fields.climb?.drawings).toEqual([]);
+    }
+    expect(climbs.length).toBe(2);
+  });
   it('binds a reviewed line to its exact photo and detects later image changes',()=>{
     const f=fixture(),photo=randomUUID();f.input.photos=[{subjectId:f.ids.climb,
       media:{id:photo,assetId:photo,kind:'PHOTO',status:'READY',provider:'CATALOG',sha256:f.sha,byteSize:100,mimeType:'image/jpeg',revision:1,problemIds:[]},

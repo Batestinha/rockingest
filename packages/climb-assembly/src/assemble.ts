@@ -307,7 +307,11 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     if(!climb.fields.spatial.point&&rockRecord?.fields.spatial.point&&rockRecord.fields.spatial.precision!=='UNKNOWN')
       climb.fields.spatial={...rockRecord.fields.spatial,footprint:null};
     const ownSubjects=new Set(own.map(r=>r.fact.sourceSubjectId)),rockSubjects=new Set((rock?groups.get(rock):[])?.map(r=>r.fact.sourceSubjectId));
-    const photos=input.photos.filter(p=>ownSubjects.has(p.subjectId)||rockSubjects.has(p.subjectId)&&p.media.kind==='PHOTO').map(p=>ownSubjects.has(p.subjectId)?p:{...p,drawing:null});
+    // The rock's photographs, and the guide's drawing of the rock (a TOPO original that is final: ORIGINAL + READY), are
+    // its climbs' too: one drawing per boulder with numbered problems is the common case (032a79, 2026-11-20). A
+    // photograph's original still awaiting its cleaned version (PENDING) is not copied.
+    const illustration=(m:typeof input.photos[number]['media'])=>m.kind==='TOPO'&&m.imageView?.role==='ORIGINAL'&&m.imageView?.processing==='READY';
+    const photos=input.photos.filter(p=>ownSubjects.has(p.subjectId)||rockSubjects.has(p.subjectId)&&(p.media.kind==='PHOTO'||illustration(p.media))).map(p=>ownSubjects.has(p.subjectId)?p:{...p,drawing:null});
     climb.fields.media=[...new Map(photos.map(p=>[p.media.id,p.media])).values()];
     climb.fields.climb={schemaVersion:1,ownership:rock?'ROCK':'SECTOR',sectorId:sector?canonical(sector):null,areaId:area?canonical(area):null,regionId:region?canonical(region):null,
       rockId:rock?canonical(rock):null,routeId:route?canonical(route):null,omissions:[],drawings:photos.flatMap(p=>p.drawing?[p.drawing]:[])};

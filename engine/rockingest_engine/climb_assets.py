@@ -283,6 +283,22 @@ DRAWN_WAKE_RESOURCE = '6d1f3e2a-5b0c-5e8f-9a4d-d7a0a11c0e01'
 DRAWN_WAKE_PER_PASS = 300
 DRAWN_WAKE_EVERY_SECONDS = 600
 _drawn_checked = {'at': None, 'after': None}
+# The wake starts only once switched on (contract session, 2026-11-20): it must not overlap another wave on the same serial
+# executor. python -m rockingest_engine.climb_assets --drawn-wake on --by NAME --request ID
+DRAWN_WAKE_SWITCH = 'climbs.drawn_topos_wake_switch'
+
+
+def drawn_wake_on(db):
+    row = db.execute('SELECT details FROM audit WHERE resource_id=%s AND action=%s ORDER BY created_at DESC LIMIT 1',
+                     (DRAWN_WAKE_RESOURCE, DRAWN_WAKE_SWITCH)).fetchone()
+    return bool(row and (row['details'] or {}).get('enabled') is True)
+
+
+def switch_drawn_wake(db, enabled, by, request_id):
+    from .db import audit
+    if not by or not request_id:
+        raise ValueError('drawn_wake_switch_incomplete')
+    audit(db, None, DRAWN_WAKE_SWITCH, DRAWN_WAKE_RESOURCE, {'enabled': bool(enabled), 'by': by, 'requestId': request_id})
 
 
 def maintain_drawn_wake(db, *, clock=None):
@@ -291,6 +307,8 @@ def maintain_drawn_wake(db, *, clock=None):
     import time
     from .db import audit
     if db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (DRAWN_WAKE_RESOURCE, DRAWN_WAKE)).fetchone():
+        return 0
+    if not drawn_wake_on(db):
         return 0
     now = (clock or time.monotonic)()
     if _drawn_checked['at'] is not None and now - _drawn_checked['at'] < DRAWN_WAKE_EVERY_SECONDS:
@@ -336,14 +354,15 @@ def photos(db,version_id, *, subjects=None):
         if value.get('unavailable'):
             pending.add(value['subjectId']);continue
         kind=value['kind']
+        judged=False
         if kind=='PHOTO' and not value.get('photographEstablished'):
             check=db.execute("SELECT receipt FROM units WHERE version_id=%s AND kind='climb_photo_check' AND input_key=%s",(version_id,value['assetId'])).fetchone()
             if not check or not check['receipt'] or check['receipt']['photograph'] is None:
                 # The image is verified evidence even while its interpretation is pending.
                 pending.add(value['subjectId'])
                 append(value,'TOPO',value['assetId']);continue
-            if not check['receipt']['photograph']:kind='TOPO'
-        if kind!='PHOTO':
+            if not check['receipt']['photograph']:kind='TOPO';judged=True
+        if kind!='PHOTO' and not judged:
             # A topo the guide DRAWS (a sketch, or a picture the photo check judged not a photograph) has nothing to clean:
             # the drawing itself is the guide's original illustration, final as it is, shown read-only and never an
             # editable drawing base, like a source map; a photo topo found later replaces it (user, 2026-11-20). It is
@@ -352,6 +371,11 @@ def photos(db,version_id, *, subjects=None):
             append(value,kind,value['assetId'],processing=ILLUSTRATION_PROCESSING)
             continue
         original=append(value,kind,value['assetId'])
+        if kind!='PHOTO':
+            # Judged not a photograph by the photo check: it can be a drawing, or a whole guide PAGE carrying photographs
+            # with printed lines (spot check 2026-11-20: Serra da Freita's 7 and one of Penoita's were such pages, Cabo's 7
+            # and pdurso's 4 drawings). Not told apart, it waits, as before.
+            pending.add(value['subjectId']);continue
         if not original:continue
         if kind=='PHOTO':
             topo=topoes.get(value['assetId'])
@@ -366,3 +390,17 @@ def photos(db,version_id, *, subjects=None):
                    original=original['sha256'])
     result = [r for r in result if r['media']['kind']!='SOURCE_MAP' or r['subjectId'] not in map_pending]
     return result,sorted(pending)
+
+
+if __name__ == '__main__':
+    import argparse
+    import json
+    pass
+    parser = argparse.ArgumentParser(description='Switch the one-time wake of climbs held on drawn topos.')
+    parser.add_argument('--drawn-wake', choices=('on', 'off'), required=True)
+    parser.add_argument('--by', required=True)
+    parser.add_argument('--request', required=True)
+    args = parser.parse_args()
+    with connect() as db:
+        switch_drawn_wake(db, args.drawn_wake == 'on', args.by, args.request)
+        print(json.dumps({'drawnWake': drawn_wake_on(db)}))

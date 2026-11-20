@@ -45,9 +45,10 @@ class Drawn(unittest.TestCase):
         self.assertEqual((view['kind'], view['imageView']['role'], view['imageView']['processing']), ('TOPO', 'ORIGINAL', 'READY'))
         self.assertNotIn('preparation', view, 'it never claims a rendering proof')
 
-    def test_a_picture_the_photo_check_judged_not_a_photograph_is_the_same(self):
+    def test_a_picture_the_photo_check_judged_not_a_photograph_still_waits(self):
+        # Spot check of all 19 such images (2026-11-20): 8 were whole guide pages with photographs carrying printed lines.
         media, pending = self.photos([value('PHOTO')], photograph=False)
-        self.assertEqual((pending, media[0]['media']['kind'], media[0]['media']['imageView']['processing']), ([], 'TOPO', 'READY'))
+        self.assertEqual((pending, media[0]['media']['imageView']['processing']), (['s1'], 'PENDING'))
 
     def test_a_photograph_still_waits_for_its_cleaned_version_and_an_unchecked_picture_waits(self):
         _media, pending = self.photos([value('PHOTO')], photograph=True)
@@ -92,6 +93,9 @@ class JudgedAgainOnce(unittest.TestCase):
             self.db.execute('INSERT INTO climb_work VALUES(%s,%s,%s,%s,1,now())', (climb, self.version, 'blocked', '["unfinished_media:s1"]'))
         other = str(uuid4())
         self.db.execute('INSERT INTO climb_work VALUES(%s,%s,%s,%s,1,now())', (other, self.version, 'blocked', '["awaiting_human_review:facts"]'))
+        self.assertEqual(assets.maintain_drawn_wake(self.db, clock=lambda: 0), 0, 'off until switched on')
+        assets._drawn_checked.update(at=None, after=None)
+        assets.switch_drawn_wake(self.db, True, 'e7', 'request-1')
         with patch.object(assets, 'DRAWN_WAKE_PER_PASS', 3):
             self.assertEqual(assets.maintain_drawn_wake(self.db, clock=lambda: 0), 3)
             self.assertEqual(assets.maintain_drawn_wake(self.db, clock=lambda: 1), 0, 'paced')
