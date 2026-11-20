@@ -177,7 +177,8 @@ def awaited_readings(db, versions):
 
 def reading_rank(closest, climbs, ordinal):
     """Fewest roots per climb it helps wake first (Smith's rule: least total climb waiting), then source order; unscored
-    roots last. Cabo da Roca, 2026-11-20: Cinzentos 2/7, Espinhaço 66/142, Praia da Ursa 13/2, history 16/2."""
+    roots last. Cabo da Roca, 2026-11-20 (roots / climbs woken): Cinzentos 2/7, Espinhaço 66/14, Praia da Ursa 13/2,
+    history 16/1."""
     if closest is None or not climbs:
         return (True, 0.0, int(ordinal))
     return (False, float(closest) / int(climbs), int(ordinal))
