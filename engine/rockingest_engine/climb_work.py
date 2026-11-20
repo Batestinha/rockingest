@@ -571,13 +571,16 @@ def maintain(db):
     # Approach-classification units rules 6 left behind are closed as obsolete, once (climb_preparation).
     from .climb_preparation import maintain_obsolete_access
     guarded(db, 'obsolete_access', maintain_obsolete_access)
+    # Review loops whose next round is still queued are ended now, so their climbs say why (interpretation_budget).
+    from .interpretation_budget import maintain_review_loops
+    guarded(db, 'review_loops', maintain_review_loops)
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.
+    from .db import LIVE_WORKFLOWS
     eligible = '''WITH active AS MATERIALIZED (
-        SELECT DISTINCT split_part(workflow_uuid,':',2) work_id FROM dbos.workflow_status
-        WHERE name='complete_climb' AND status IN ('ENQUEUED','PENDING','DELAYED')
-        AND workflow_uuid LIKE 'complete-climb:%%')
+        SELECT DISTINCT split_part(workflow_uuid,':',2) work_id FROM '''+LIVE_WORKFLOWS+''' live
+        WHERE name='complete_climb' AND workflow_uuid LIKE 'complete-climb:%%')
         SELECT w.id,w.generation FROM climb_work w JOIN versions v ON v.id=w.version_id
         JOIN sources s ON s.id=w.source_id WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow=%s
         AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))

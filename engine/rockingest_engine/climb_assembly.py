@@ -56,6 +56,25 @@ class EvidenceChanged(ValueError):
         self.check=check
 
 
+def terminal_refusal(status, refusal):
+    """An owner answer that the same envelope would always get: any 422 naming its error (its rules refused this
+    content: climb_rules_refused, climb_rock_kind_mismatch from owner r260, ...), or its approach ledger's 409.
+    Retrying it is a loop of identical failures; it is held instead, until the climb's inputs change."""
+    error = (refusal or {}).get('error')
+    return bool(error) and (status == 422 or status == 409 and error == 'approach_valhalla_verification_required')
+
+
+def owner_refusal(db, delivery_id):
+    """The owner's own error code for a refused delivery, from its superseded audit, or None."""
+    row = db.execute('''SELECT details->>'detail' detail FROM audit WHERE resource_id=%s
+        AND action='rocksuite.climb_delivery.superseded' ORDER BY created_at DESC LIMIT 1''', (delivery_id,)).fetchone()
+    try:
+        error = json.loads(row['detail']).get('error') if row and row['detail'] else None
+    except (ValueError, AttributeError):
+        return None
+    return str(error)[:120] if error else None
+
+
 class CompilerFailure(ValueError):
     """The Node assembler refused the input or crashed.
 
@@ -454,11 +473,16 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         WHERE climb_assemblies.candidate IS DISTINCT FROM excluded.candidate OR climb_assemblies.state IS DISTINCT FROM excluded.state''',
         (identifier, version['id'], candidate['id'], candidate['subjectId'], candidate['dependencySha256'], Jsonb(candidate), state))
     retire_superseded(db, version['id'], candidate['id'], identifier)
-    if not candidate['errors'] and db.execute('''SELECT 1 FROM climb_outbox WHERE assembly_id=%s
-            AND state='superseded' AND error_code='climb_rules_refused' ''', (identifier,)).fetchone():
+    refused = db.execute('''SELECT id FROM climb_outbox WHERE assembly_id=%s
+            AND state='superseded' AND error_code='climb_rules_refused' ORDER BY revision DESC LIMIT 1''', (identifier,)).fetchone()
+    if not candidate['errors'] and refused:
         # Same inputs, same envelope: the owner refused it already. Hold it as a
-        # failure until a dependency changes instead of resending it each pass.
+        # failure until a dependency changes instead of resending it each pass,
+        # and say the owner's own reason (climb_rock_kind_mismatch, ...).
         candidate['errors'].append('assembly_failed:owner_rules_refused')
+        reason = owner_refusal(db, refused['id'])
+        if reason:
+            candidate['errors'].append('owner_refused:' + reason)
         db.execute('UPDATE climb_assemblies SET state=%s,candidate=%s WHERE id=%s',('failed',Jsonb(candidate),identifier))
         return
     if candidate['errors'] or db.execute('SELECT 1 FROM climb_outbox WHERE assembly_id=%s AND state<>\'superseded\'', (identifier,)).fetchone():
@@ -989,8 +1013,7 @@ def deliver_once(delivery_id, attempt):
                 raise error
             # The owner's rules (shared package 2.1.0) or its approach ledger refused the
             # assembled climb. Retrying the same envelope cannot succeed.
-            if response.status_code==422 and refusal.get('error')=='climb_rules_refused' or \
-                    response.status_code==409 and refusal.get('error')=='approach_valhalla_verification_required':
+            if terminal_refusal(response.status_code, refusal):
                 raise CompilerFailure('climb_rules_refused', json.dumps(refusal,sort_keys=True)[:DETAIL_BYTES])
             receipt=checked_json(response)
         with connect() as db:subjects=accepted(db,row,receipt)

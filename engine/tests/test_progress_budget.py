@@ -99,6 +99,25 @@ class ProgressBudgetTests(TestCase):
             self.assertEqual((row['state'], row['settled_reason'], row['settled_revision_id']),
                              ('complete', budget.LOOP_REASON, row['revision_id']))
 
+    def test_a_queued_review_loop_is_held_by_the_sweep_without_waiting_for_its_turn(self):
+        identifier, _work, _packet, _graph = self.fresh()
+        queued = self.next_work(identifier)
+        budget._swept.update(at=None, after=None)
+        with patch.object(budget, 'LIFETIME_ROUNDS', 0), patch.object(budget, 'REOPEN_ROUNDS', 0), \
+                patch('rockingest_engine.provider.invoke') as invoke:
+            with connect() as db:
+                ended = budget.maintain_review_loops(db, clock=lambda: 0)
+                again = budget.maintain_review_loops(db, clock=lambda: 1)
+        invoke.assert_not_called()
+        self.assertEqual((ended, again), ([identifier], []), 'paced')
+        with connect() as db:
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual((row['state'], row['settled_reason']), ('complete', 'held:' + budget.LOOP_REASON))
+            receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (queued['id'],)).fetchone()['receipt']
+            self.assertEqual(receipt['technicalBlocker'], budget.LOOP_REASON, 'its queued round is closed, never paid for')
+            self.assertTrue(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='interpretation.source_review_held'",
+                                       (identifier,)).fetchone())
+
     def test_a_settled_reading_never_publishes_what_its_identity_check_rejected(self):
         self.mode('settle'); self.addCleanup(self.mode, 'hold')
         identifier, _work, _packet, _graph = self.fresh()

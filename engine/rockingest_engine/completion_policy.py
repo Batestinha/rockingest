@@ -113,9 +113,21 @@ def hold_root(db, row, reason, details=None):
     finish_verified(db, {**row, 'settled_revision_id': None}, verified=False)
     db.execute('UPDATE interpretation_units SET technical_blocker=NULL,blocked_at=NULL,settled_reason=%s WHERE id=%s',
                (HELD_PREFIX + reason, row['id']))
+    woken = wake_requiring(db, row)
     audit(db, None, 'interpretation.source_review_held', row['id'],
           {'reason': reason, 'revisionId': str(row['revision_id']) if row['revision_id'] else None,
-           'acceptedCoverage': False, **(details or {})})
+           'acceptedCoverage': False, 'climbsWoken': woken, **(details or {})})
+
+
+def wake_requiring(db, row):
+    """Judge again the climbs whose current requirements name this root, so they say it is held (source_review_held)
+    instead of waiting for work that will not come. Returns how many."""
+    from .climb_requirements import current_generation_sql
+    return len(db.execute(f'''UPDATE climb_work w SET generation=generation+1,updated_at=now() WHERE w.version_id=%s
+        AND w.state NOT IN ('imported','withdrawn','superseded') AND EXISTS(SELECT 1 FROM climb_dependencies d
+            JOIN climb_requirements r ON r.id=d.requirement_id WHERE d.work_id=w.id AND d.generation={current_generation_sql('w')}
+            AND r.version_id=%s AND r.input->>'rootId'=%s) RETURNING w.id''',
+        (row['version_id'], row['version_id'], str(row['id']))).fetchall() or ())
 
 
 def settle_root(db, row, reason):
