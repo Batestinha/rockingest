@@ -2,6 +2,13 @@
 import copy
 from unittest.mock import patch
 
+
+def old_batch(work):
+    """These tests pin ranking and fairness at the first batch shape (3 known + 1 discovery + 2 aged); the shape itself
+    is tested at its own size (test_a_batch_keeps_its_ratios_and_the_oldest_their_aged_share)."""
+    from unittest.mock import patch as _patch
+    return _patch.multiple(work, KNOWN_SLOTS=3, DISCOVERY_SLOTS=1, AGED_SLOTS=2)
+
 from rockingest_engine import climb_assessment as assessment
 from rockingest_engine.db import connect, uid
 from psycopg.types.json import Jsonb
@@ -221,7 +228,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             def saved():
                 return {r['workflow_uuid']:dict(r) for r in db.execute('SELECT * FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s)',(tickets,))}
             def prioritize():
-                with patch('rockingest_engine.climb_discovery.maintain'),patch.object(work,'resume_details'):
+                with patch('rockingest_engine.climb_discovery.maintain'),patch.object(work,'resume_details'),old_batch(work):
                     work.maintain(db)
             before=saved()
             prioritize()
@@ -280,7 +287,8 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                 return {r['workflow_uuid']:dict(r) for r in db.execute('SELECT * FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s)',(tickets,))}
             before=saved()
             retained=list(db.execute('SELECT * FROM climb_work WHERE version_id=%s ORDER BY id',(f['version'],)))
-            work.prioritize_pending(db)
+            with old_batch(work):
+                work.prioritize_pending(db)
             after=saved();chosen={key for key,row in after.items() if row['priority']==1}
             self.assertEqual(chosen,{tickets[1],tickets[3],tickets[4],tickets[5]},
                              'The due retry keeps the one discovery slot; three known climbs still proceed')
@@ -291,10 +299,44 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertEqual(after[tickets[7]],before[tickets[7]])
             self.assertEqual(after[tickets[8]],before[tickets[8]])
             db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE workflow_uuid=ANY(%s)",(list(chosen),))
-            work.prioritize_pending(db)
+            with old_batch(work):
+                work.prioritize_pending(db)
             next_batch={key for key,row in saved().items() if row['priority']==1 and row['status']=='ENQUEUED'}
             self.assertEqual(next_batch,{tickets[0],tickets[6]},'Unseen discovery resumes after the retry takes its turn')
             self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',(f['version'],)).fetchone()['n'],0)
+
+    def test_a_batch_keeps_its_ratios_and_the_oldest_their_aged_share(self):
+        # 2026-11-20: batches of 3+1+2 ran out between passes and left the serial executor idle; 9+3+4 keeps the ratios.
+        from rockingest_engine import climb_work as work
+        from rockingest_engine.db import enqueue
+        f=self.fixture();fixtures=[f,*[self.fixture(f) for _ in range(22)]]
+        with connect() as db,db.transaction(force_rollback=True):
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            jobs={str(r['subject_id']):r for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            assembly=uid()
+            db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,'{}','pending')",
+                       (assembly,f['version'],uid(),f['subject'],'a'*64))
+            known,aged,discovery=[],[],[]
+            for n,fixture in enumerate(fixtures):
+                job=jobs[fixture['subject']];key=f"complete-climb:{job['id']}:1"
+                enqueue(db,'complete_climb',key,[str(job['id']),1],queue='climbs')
+                kind='known' if n<12 else 'aged' if n<18 else 'discovery'
+                {'known':known,'aged':aged,'discovery':discovery}[kind].append(key)
+                db.execute('UPDATE climb_work SET queued_generation=1,state=%s,assembly_id=%s,blocker=%s WHERE id=%s',
+                           ('blocked' if kind!='discovery' else 'pending',assembly if kind!='discovery' else None,
+                            Jsonb(['a'] if kind=='known' else ['a','b','c'] if kind=='aged' else []),job['id']))
+                # Aged tickets are older than AGED_SECONDS (oldest first); they rank last among known climbs.
+                db.execute("UPDATE dbos.workflow_status SET created_at=(extract(epoch FROM now())*1000)::bigint-%s WHERE workflow_uuid=%s",
+                           ((work.AGED_SECONDS+3600-n)*1000 if kind=='aged' else 60000-n,key))
+            work.prioritize_pending(db)  # the real batch shape
+            chosen={r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=1",
+                                                          (known+aged+discovery,))}
+            self.assertEqual(len(chosen&set(known)),work.KNOWN_SLOTS)
+            self.assertEqual(len(chosen&set(discovery)),work.DISCOVERY_SLOTS)
+            self.assertEqual(chosen&set(aged),set(aged[:work.AGED_SLOTS]),'the oldest tickets still get their aged share')
+            self.assertEqual((work.KNOWN_SLOTS,work.DISCOVERY_SLOTS,work.AGED_SLOTS),(9,3,4))
 
     def test_a_climb_whose_owed_work_is_all_satisfied_jumps_the_retained_backlog(self):
         from rockingest_engine import climb_work as work,climb_requirements as requirements
@@ -322,7 +364,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                 if index!=6:
                     requirements.finish(db,requirement['id'],'absent',receipt={'verificationId':uid()})
             db.execute("UPDATE climb_work SET generation=1 WHERE version_id=%s",(f['version'],))
-            work.prioritize_pending(db)
+            with old_batch(work): work.prioritize_pending(db)
             chosen={r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=1",(tickets,))}
             self.assertIn(tickets[4],chosen,'its last owed work is done: it may now complete')
             self.assertEqual(len(chosen),4)
@@ -360,7 +402,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                     db.execute("""INSERT INTO climb_proposals(id,source_id,version_id,work_id,climb_id,assembly_id,review_sha256,summary,state,updated_at)
                         VALUES(%s,%s,%s,%s,%s,%s,%s,'{}',%s,now()+%s::interval)""",
                                (uid(),f['source'],f['version'],job['id'],'climb-'+str(index),assembly,'d'*64,state,age))
-            work.prioritize_pending(db)
+            with old_batch(work): work.prioritize_pending(db)
             chosen={r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=1",(tickets,))}
             self.assertEqual(chosen,{tickets[6],tickets[0],tickets[1],tickets[2]},
                              'only the climb approved since it was last judged, and held by nothing else, goes first')
@@ -386,7 +428,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                            (assembly,Jsonb(['waiting']*(9 if index==6 else 1)),index,job['id']))
                 age=3*3600000 if index==6 else 60000
                 db.execute("UPDATE dbos.workflow_status SET created_at=(extract(epoch FROM now())*1000)::bigint-%s WHERE workflow_uuid=%s",(age,key))
-            work.prioritize_pending(db)
+            with old_batch(work): work.prioritize_pending(db)
             chosen={r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=1",(tickets,))}
             self.assertIn(tickets[6],chosen,'a ticket waiting for hours is re-read however many blockers it names')
             self.assertEqual(len(chosen),5)
@@ -427,7 +469,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                        (proof,f['version'],proof,Jsonb({'assetId':asset}),Jsonb(receipt)))
             def chosen():
                 db.execute("UPDATE dbos.workflow_status SET priority=100 WHERE workflow_uuid=ANY(%s)",(tickets,))
-                work.prioritize_pending(db)
+                with old_batch(work): work.prioritize_pending(db)
                 return {r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=1",(tickets,))}
             ordinary={tickets[i] for i in (0,1,2,6)}
             for case in ('unresolved','preserved','missing_preparation','wrong_hash','foreign_version','other_asset','old_verdict','optional','satisfied','obsolete_edge'):

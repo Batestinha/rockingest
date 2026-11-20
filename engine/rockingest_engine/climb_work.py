@@ -633,7 +633,13 @@ DEAD_READING = """(w.state='waiting' AND w.blocker='["source_definition_pending"
 AGED_ADMISSION_SECONDS = 1800
 # A retained completion ticket older than this also joins the next batch (AGED_SLOTS per batch).
 AGED_SECONDS = 7200
-AGED_SLOTS = 2
+# One completion runs at a time (the climbs queue is serial, ~3-5 s each); a batch is admitted per maintenance pass and
+# refilled only once its members have started. At 3 known + 1 discovery + 2 aged, a pass's batch ran out in ~30 s while
+# passes came every 45 s (p50; 92 s p90; 2-3 min after a deploy), so the executor idled: 8 completions a minute against
+# ~12, and 1,474 tickets waited 3.8 h on average (2026-11-20). The same ratios, larger, outlast a pass.
+KNOWN_SLOTS = 9
+DISCOVERY_SLOTS = 3
+AGED_SLOTS = 4
 # The owner's graph check refused a finished climb just before delivery. It follows owner
 # state Rockingest does not observe, so it retries with backoff like an assembler failure:
 # as a plain blocker, 128 Cabo climbs whose own work was done waited from 11-18 17:49 on.
@@ -668,8 +674,9 @@ def prioritize_pending(db):
 
     Dependency events already coalesce, but enqueue order cannot reflect a
     later verified photo or source correction. Use DBOS's native priority on
-    unclaimed tickets only. Three known climbs and one undiscovered climb
-    share each batch; do not refill it until its queued members have started.
+    unclaimed tickets only. Known climbs and undiscovered climbs
+    share each batch in that ratio (KNOWN_SLOTS / DISCOVERY_SLOTS, plus AGED_SLOTS of the oldest); do not refill it
+    until its queued members have started.
     Inputs, generations, delays, running work and proof gates stay unchanged.
     """
     from .climb_execution import QUEUE
@@ -768,9 +775,10 @@ def prioritize_pending(db):
         AND (w.retry_at IS NULL OR w.retry_at<=now()))
         SELECT q.workflow_uuid FROM candidates c JOIN dbos.workflow_status q USING(workflow_uuid)
         WHERE q.status='ENQUEUED' AND q.queue_name=%s AND q.priority=100
-        ORDER BY CASE WHEN c.assembly_id IS NULL THEN c.position>1 ELSE c.position>3 END,
-            c.position,c.created_at,c.id LIMIT 4 FOR UPDATE OF q SKIP LOCKED''',
-        (fresh_ids, list(CONTEXT_BLOCKERS), list(WORK_BLOCKERS), QUEUE, POLICY, QUEUE)).fetchall()
+        ORDER BY CASE WHEN c.assembly_id IS NULL THEN c.position>%s ELSE c.position>%s END,
+            c.position,c.created_at,c.id LIMIT %s FOR UPDATE OF q SKIP LOCKED''',
+        (fresh_ids, list(CONTEXT_BLOCKERS), list(WORK_BLOCKERS), QUEUE, POLICY, QUEUE,
+         DISCOVERY_SLOTS, KNOWN_SLOTS, KNOWN_SLOTS + DISCOVERY_SLOTS)).fetchall()
     # Aging: the ranked batch refills as soon as it starts, so it took every slot
     # and retained tickets waited up to 59 h (2026-11-19) for changes nobody
     # re-read. The oldest tickets past AGED_SECONDS also join every batch.
@@ -785,7 +793,7 @@ def prioritize_pending(db):
         ids=[r['workflow_uuid'] for r in [*selected,*aged]]
         db.execute("UPDATE dbos.workflow_status SET priority=1 WHERE workflow_uuid=ANY(%s) AND status='ENQUEUED' AND priority=100", (ids,))
         audit(db,None,'rocksuite.climb_completion_batch',None,
-            {'workflowIds':ids,'knownSlots':3,'discoverySlots':1,'agedSlots':len(aged),'acceptedCoverage':False})
+            {'workflowIds':ids,'knownSlots':KNOWN_SLOTS,'discoverySlots':DISCOVERY_SLOTS,'agedSlots':len(aged),'acceptedCoverage':False})
 
 
 def source_requirements(db, job, subjects, rows, settled, pending, obligations, inventory=None):
