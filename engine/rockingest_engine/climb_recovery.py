@@ -15,9 +15,11 @@ def recheck(db,identifier,targets,reason,request_id,*,climb_id=None,escalation=F
         if code not in ('recheck_work_in_progress','recheck_requires_interpretation','recheck_requires_existing_claims'):
             raise
         # A changed native graph owes fresh recovery, not an absence verdict.
-        # Retain this branch's finding without rolling back other ready climbs.
-        if not db.execute("SELECT 1 FROM audit WHERE action='rocksuite.recheck_pending' AND resource_id=%s AND details->>'code'=%s AND details->>'requestId'=%s",
-                          (identifier,code,request_id)).fetchone():
+        # Retain this branch's finding without rolling back other ready climbs. Said once per pending state (code and
+        # reason), never once per poll: every assembly pass asks again under a new request id, and a climb waiting on
+        # Espinhaço's rock identification wrote it every 1-2 min, three at a time (~100 rows/h, b9, 2026-11-20).
+        if not db.execute("SELECT 1 FROM audit WHERE action='rocksuite.recheck_pending' AND resource_id=%s AND details->>'code'=%s AND details->>'reason'=%s",
+                          (identifier,code,reason)).fetchone():
             audit(db,None,'rocksuite.recheck_pending',identifier,{'requestId':request_id,'code':code,'reason':reason})
         return None
 
