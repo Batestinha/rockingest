@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 APP = 'rockingest-engine'
-SCHEMA_VERSION = 65
+SCHEMA_VERSION = 66
 NAMESPACE = UUID('f208c794-6bf2-4cc9-a380-ae41a89c28dd')
 
 
@@ -181,7 +181,9 @@ def migrate():
             db.execute(Path(__file__).with_name('migration_063.sql').read_text())
         if not installed or installed < 64:
             db.execute(Path(__file__).with_name('migration_064.sql').read_text())
-        db.execute(Path(__file__).with_name('migration_065.sql').read_text())
+        if not installed or installed < 65:
+            db.execute(Path(__file__).with_name('migration_065.sql').read_text())
+        db.execute(Path(__file__).with_name('migration_066.sql').read_text())
 
 
 # Workflows not yet finished. DBOS's partial indexes cover ENQUEUED/PENDING and DELAYED separately; one IN over all
