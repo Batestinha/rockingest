@@ -68,10 +68,22 @@ class TheOnlyParkingOfTheArea(unittest.TestCase):
         self.assertIn("'onlyParking': True", inspect.getsource(access.perform_verify))
 
 
+class ListedOnlyWhereTheyCanSettleSomething(unittest.TestCase):
+    def test_own_words_of_parking_or_one_area_place_list_them_and_nothing_else_does(self):
+        p1, p2 = {**AREA_P, 'name': 'Place P1'}, {**AREA_P, 'name': 'Place P2', 'point': [-9.3864, 38.785852]}
+        words = [{'text': '10 minutes from the parking P1.', 'field': 'access'}]
+        self.assertEqual(access.worth_listing(words, [p1, p2]), [p1, p2], 'the words may name one')
+        self.assertEqual(access.worth_listing([], [AREA_P]), [AREA_P], 'the area\'s only parking')
+        self.assertEqual(access.worth_listing([{'text': 'Sit start.', 'field': 'description'}], [p1, p2]), [],
+                         'two places and no words: a re-read would settle nothing')
+        self.assertEqual(access.worth_listing(words, []), [])
+
+
 class WiredWhereTheSectorHasNoParking(unittest.TestCase):
     def test_area_parkings_are_listed_only_without_a_positioned_parking_of_its_own(self):
         source = inspect.getsource(access.sector_context)
         self.assertIn("if not any(parking.get('point') for parking in parkings):", source)
+        self.assertIn('parkings += worth_listing(said, area_parkings(', source)
         self.assertLess(source.index('area_parkings('), source.index('for landmark in landmarks('))
 
     def test_a_version_whose_wake_reached_the_bound_is_read_again_next_round(self):

@@ -300,7 +300,7 @@ def sector_context(db, version, structure, place_key, place):
     if not any(parking.get('point') for parking in parkings):
         # The guide states its parkings once, for the area, and its sectors say "10 minutes from parking P1" (São Pedro,
         # Baía do Mexilhoeiro, Purgatório, 2026-11-20): with no positioned parking of its own, the area's are listed too.
-        parkings += area_parkings(db, version, structure, place['subject'])
+        parkings += worth_listing(said, area_parkings(db, version, structure, place['subject']))
     drawn = [{'name': row['name'], 'parking': row['parking']} for row in db.execute('''SELECT DISTINCT f.value->>'name' AS name,
         f.value->'parking'->>'name' AS parking FROM facts f WHERE f.version_id=%s AND f.subject_key=%s AND f.recipe=%s
         AND f.field='approach_route' AND NOT f.superseded AND NOT f.removed ORDER BY 1,2''',
@@ -457,6 +457,17 @@ def only_parking(context):
         return None
     ref, first = sorted(area.items())[0]
     return (ref, first) if all(_near(first['point'], other['point']) for other in area.values()) else None
+
+
+def worth_listing(said, area):
+    """The area's parkings, where they can settle something: this sector's own words speak of parking (and may name
+    one), or they are the area's only parking place. Else none: listing them changes the reading's key, and a sector
+    re-read with nothing to settle costs a reading for nothing (20 of 47 such sectors, 2026-11-20)."""
+    if not area:
+        return []
+    if any(not line.get('shared') and OWN_PARKING_WORDS.search(plain(line['text'])) for line in said):
+        return area
+    return area if only_parking({'said': said, 'parkings': {f'P{i}': p for i, p in enumerate(area, 1)}}) else []
 
 
 NOT_STATED = 'access.sector_not_stated'
