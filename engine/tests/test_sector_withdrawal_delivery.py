@@ -110,3 +110,55 @@ class AWithdrawalWakesTheClimbsStillCitingIt(unittest.TestCase):
             def execute(self, sql, params=None):
                 raise AssertionError('no read when nothing was withdrawn')
         self.assertEqual(access.wake_withdrawn(Db(), {'id': 'v'}, []), [])
+
+
+class TheSectorsNewestReadingIsTheOneApplied(unittest.TestCase):
+    """Boulder do Abano, 2026-11-20: two open readings, one planned under train 8's context; the one completing last won."""
+    class Db:
+        def __init__(self, answers):
+            self.answers, self.seen = list(answers), []
+
+        def execute(self, sql, params=None):
+            self.seen.append((sql, params))
+            answer = self.answers.pop(0) if self.answers else None
+
+            class R:
+                def fetchone(self):
+                    return answer
+
+                def fetchall(self):
+                    return answer or []
+            return R()
+
+    def test_while_the_newest_planned_reading_is_open_nothing_is_settled(self):
+        db = self.Db([{'id': 'new', 'input_key': 'k2', 'input': {}, 'receipt': None}])
+        self.assertIsNone(access.settled_reading(db, {'id': 'v'}, 'abano'))
+        sql = db.seen[0][0]
+        self.assertIn('ORDER BY ordinal DESC', sql, 'the newest planned, not the latest completed')
+        self.assertIn("NOT coalesce((receipt->>'superseded')::boolean,false)", sql)
+
+    def test_the_newest_planned_reading_once_done_is_applied(self):
+        db = self.Db([{'id': 'new', 'input_key': 'k2', 'input': {}, 'receipt': {'verification': 'not_needed'}}])
+        read, confirmed = access.settled_reading(db, {'id': 'v'}, 'abano')
+        self.assertEqual((read['id'], confirmed), ('new', set()))
+
+    def test_planning_a_reading_supersedes_the_sector_s_older_undispatched_ones(self):
+        db = self.Db([None])
+        access.supersede_open(db, {'id': 'v'}, 'abano', 'k2')
+        sql, params = db.seen[0]
+        self.assertIn('receipt IS NULL AND workflow_id IS NULL', sql, 'never a running one')
+        self.assertIn('input_key<>%s', sql)
+        self.assertEqual(params[0].obj['superseded'], True)
+        self.assertEqual(params[-1], 'k2')
+
+    def test_a_superseded_reading_comes_back_when_its_evidence_does(self):
+        from unittest.mock import patch
+        context = {'sector': {'key': 'abano', 'subject': 's', 'name': 'Abano'}, 'said': [{'field': 'access', 'subject': 's', 'text': 'x'}],
+                   'parkings': {}, 'trails': [], 'drawn': [], '_blocked': 0}
+        db = self.Db([{'id': 'old', 'receipt': {'superseded': True}}])
+        with patch.object(access, 'enabled', return_value=True), \
+                patch('rockingest_engine.map_access.outline_places',
+                      return_value=({'abano': {'kind': 'SECTOR', 'subject': 's', 'name': 'Abano'}}, {'nodes': {}})), \
+                patch.object(access, 'sector_context', side_effect=lambda *a: dict(context)):
+            self.assertEqual(access.due(db, {'id': 'v'}), [], 'reopened, not planned again')
+        self.assertTrue(any('SET receipt=NULL' in sql for sql, _ in db.seen))
