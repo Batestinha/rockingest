@@ -376,6 +376,57 @@ def parking_refs(parkings, said):
     return listed
 
 
+def book_parkings(db, version, structure, node, said):
+    """Positioned parkings another excerpt of the same declared book prints for an area of the same name as this sector's,
+    under a label this sector's own lines print ("from park P1": "Place P1"), when this sector lists no positioned
+    parking (user, 2026-11-20: same book and same area only; source_books). [{label, name, point, sourceId, versionId,
+    fact, sharedFrom}]. Candidates only: a parking is never moved or created by this, and the owner accepts the sector's
+    reference only while that excerpt still prints it."""
+    from .source_books import siblings
+    labels = {f'P{int(n)}' for line in said if not line.get('shared') for n in PRINTED_LABEL.findall(line['text'] or '')}
+    nodes = structure.get('nodes') or {}
+    areas, parent = set(), (nodes.get(node) or {}).get('parentSubjectId')
+    while parent and parent in nodes and len(areas) < 4:
+        areas.add(plain(nodes[parent].get('name') or ''))
+        parent = nodes[parent].get('parentSubjectId')
+    if not labels or not areas:
+        return []
+    others = siblings(db, version['source_id'])
+    if not others:
+        return []
+    from . import guide_outline
+    found = []
+    for sibling in db.execute('''SELECT v.*,s.display_name FROM versions v JOIN sources s ON s.id=v.source_id AND s.retired_at IS NULL
+            WHERE v.current AND v.source_id=ANY(%s::uuid[]) ORDER BY s.display_name''', (others,)).fetchall():
+        adopted = guide_outline.adopted(db, sibling['id'])
+        if not adopted:
+            continue
+        theirs, legacy = adopted['structure'].get('nodes') or {}, adopted['structure'].get('legacy') or {}
+        # The sibling's places of the same name as one of this sector's areas or regions, and what its outline adopted as them.
+        named = {subject: n['name'] for subject, n in theirs.items()
+                 if n.get('kind') in ('AREA', 'REGION') and plain(n.get('name') or '') in areas}
+        owners = {**{subject: subject for subject in named}, **{s: a for s, a in legacy.items() if a in named}}
+        if not owners:
+            continue
+        for row in db.execute('''SELECT f.id fact,b.source_subject_id::text subject,pb.source_subject_id::text parent,f.subject_name,f.value
+                FROM facts f JOIN source_entity_bindings b ON b.entity_key=f.subject_key
+                LEFT JOIN entities e ON e.key=f.subject_key AND e.version_id=f.version_id
+                LEFT JOIN source_entity_bindings pb ON pb.entity_key=e.parent_key
+                WHERE f.version_id=%s AND f.field='spatial_observation' AND f.value->>'role'='parking'
+                AND f.ready AND NOT f.uncertain AND NOT f.superseded AND NOT f.removed
+                AND (b.source_subject_id::text=ANY(%s) OR pb.source_subject_id::text=ANY(%s)) ORDER BY f.id LIMIT 40''',
+                (sibling['id'], sorted(owners), sorted(owners))).fetchall():
+            geometry = ((row['value'] or {}).get('normalized') or {}).get('geometry') or {}
+            area = owners.get(row['subject']) or owners.get(row['parent'])
+            own = {f'P{int(n)}' for n in PRINTED_LABEL.findall(row['subject_name'] or '')}
+            if geometry.get('type') != 'Point' or not area or len(own) != 1 or not own & labels:
+                continue
+            found.append({'label': next(iter(own)), 'name': row['subject_name'], 'point': geometry['coordinates'],
+                          'sourceId': str(sibling['source_id']), 'versionId': str(sibling['id']), 'fact': str(row['fact']),
+                          'sharedFrom': f"book: {sibling['display_name']}, area {named[area]}"})
+    return found
+
+
 INHERITED_FIELDS = ('served_by_parking', 'approach_route')
 MOST_INHERITED = 12
 
