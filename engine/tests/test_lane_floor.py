@@ -26,6 +26,16 @@ class LaneFloorTests(unittest.TestCase):
             self.assertIs(schedule.choose([self.repair, self.read], {}), self.repair)
             self.assertIs(schedule.choose([self.repair, self.read], {}, starved=set()), self.repair)
 
+    def test_a_starved_lane_gets_its_turn_before_a_finishing_review(self):
+        # With one interpretation slot every finished correction renewed a closing review, which narrowed the
+        # candidates before the floor: the advance lane had no call for hours (2026-11-20).
+        closing = dict(candidate('review', 'recovery', 1), kind='review_interpretation', review_after_correction=True)
+        read = dict(self.read, kind='understand')
+        with patch('rockingest_engine.climb_work_order.choose', return_value=closing):
+            self.assertIs(schedule.choose([closing, read], {}, finish_reviews=True, starved={'advance'}), read)
+            self.assertIs(schedule.choose([closing, read], {}, finish_reviews=True), closing,
+                          'without a starved lane the finishing review keeps its allowance')
+
     def test_a_starved_lane_with_no_candidate_lends_its_turn(self):
         with patch('rockingest_engine.climb_work_order.choose', return_value=self.repair):
             self.assertIs(schedule.choose([self.repair], {}, starved={'advance'}), self.repair)

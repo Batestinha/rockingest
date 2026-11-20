@@ -102,6 +102,12 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
     if replays:return min(replays,key=lambda c:c['ordinal'])
     candidates=first_in_queue(candidates)
     from .climb_work_order import choose as ready_climb
+    if starved:
+        # A floor holds before both allowances: behind a finishing review that narrowed the candidates
+        # to closing reviews, a starved lane found nothing and the advance lane had no call from 05:28 on
+        # (2026-11-20, one interpretation slot). It still fires at most once per lane per LANE_FLOOR_SECONDS.
+        floor=[c for c in candidates if c['input'].get('lane','recovery') in starved]
+        if floor:return min(floor,key=lambda c:(c['ordinal'],str(c['id'])))
     if read_awaited and awaited_first:
         # Its turn before the finishing review (allowance_turns): with one interpretation slot the finishing review, renewed
         # by every finished correction, otherwise took every turn (Cabo, 2026-11-20: Espinhaço's reading eligible from 04:34,
@@ -124,9 +130,6 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
         awaited=[c for c in candidates if c.get('awaited_reading')]
         # The document closest to waking a held climb first (climb_work.awaited_readings ranks), then source order.
         if awaited:return min(awaited,key=lambda c:(c.get('awaited_rank') or (True,0.0,c['ordinal']),c['ordinal'],str(c['id'])))
-    if starved:
-        floor=[c for c in candidates if c['input'].get('lane','recovery') in starved]
-        if floor:return min(floor,key=lambda c:(c['ordinal'],str(c['id'])))
     focused=ready_climb(candidates,history)
     if focused:return focused
     last_served=last_served or {}
