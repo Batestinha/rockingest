@@ -1002,7 +1002,30 @@ def attempt_unit(unit_id, attempt):
 
 @DBOS.workflow(name='unit', max_recovery_attempts=None)
 def unit_workflow(unit_id: str, attempt: int):
-    return attempt_unit(unit_id, attempt)
+    result = attempt_unit(unit_id, attempt)
+    hand_over_interpretation_slot(unit_id)
+    return result
+
+
+def hand_over_interpretation_slot(unit_id):
+    """Admit the next interpretation unit while this one's inference slot is still held.
+
+    Interpretation runs on one of the two native slots, and its successor was admitted only by a later scheduling
+    pass, and the lane share gave the freed slot to any waiting direct unit: the successor waited for the next call to end.
+    On 2026-11-20 that cost a median 148 s per handover, 76 of 240 minutes, while the source's own linked documents
+    (held climbs: 165 on Cabo) waited in the interpretation queue. Admitted here (interpretation_slots handover), the
+    successor (DBOS priority 0) takes this slot as it frees, unless waiting direct work releases held climbs. A
+    scheduling pass already running elsewhere, a host pause or any failure leaves it to the next pass, as before."""
+    from .interpretation import KINDS
+    try:
+        with connect() as db:
+            row = db.execute('SELECT kind FROM units WHERE id=%s', (unit_id,)).fetchone()
+            if not row or row['kind'] not in KINDS:
+                return
+            from .interpretation_schedule import schedule
+            schedule(db, handover=True)
+    except Exception:
+        logging.getLogger(__name__).exception('interpretation slot handover failed after %s', unit_id)
 
 
 @DBOS.step(retries_allowed=True,interval_seconds=5,max_attempts=100000,backoff_rate=1)

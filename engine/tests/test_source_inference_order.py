@@ -240,6 +240,34 @@ class SourceInferenceOrderTests(unittest.TestCase):
                 self.assertEqual(inference_lanes.interpretation_slots(db,0),1,'a running waking unit holds one slot, not both')
             db.rollback()
 
+    def test_a_handover_keeps_interpretations_slot_unless_direct_work_wakes_climbs(self):
+        # 2026-11-20: an interpretation unit now admits its successor before its slot frees (hand_over_interpretation_slot).
+        # Beside running direct work the lane share already lets it; beside other work (here parser work), queued direct
+        # work that holds no climb no longer takes interpretation's slot at the handover, while direct work that wakes
+        # climbs still does, and ordinary passes are unchanged.
+        _,work,_,_=self.fixture()
+        with connect() as db:
+            version=self.isolated_roots(db,(work,))[0]
+            for _ in range(3):
+                self.queue(db,self.unit(db,version,'map_calibration'),priority=inference_lanes.DIRECT_PRIORITY)
+            with patch.object(inference_lanes,'parser_due',return_value=False):
+                running=self.unit(db,version,'climb_outline_read')
+                self.queue(db,running,status='PENDING',priority=inference_lanes.DIRECT_PRIORITY)
+                self.assertEqual(inference_lanes.interpretation_slots(db,0),1,'beside running direct work: claimed, as before')
+                self.assertEqual(inference_lanes.interpretation_slots(db,0,handover=True),1)
+                db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE workflow_uuid=%s",('unit:'+str(running['id'])+':0',))
+                db.execute("UPDATE units SET receipt='{}' WHERE id=%s",(running['id'],))
+                self.queue(db,self.unit(db,version,sorted(inference_lanes.PARSER_KINDS)[0]),status='PENDING')
+                self.assertEqual(inference_lanes.interpretation_slots(db,0),0,
+                                 'an ordinary pass still leaves the free slot to direct work that holds no climb')
+                self.assertEqual(inference_lanes.interpretation_slots(db,0,handover=True),1,
+                                 'at a handover, interpretation keeps its slot from it')
+                self.queue(db,self.unit(db,version,'climb_outline_read'),priority=inference_lanes.waking_priority(150))
+                self.assertEqual(inference_lanes.interpretation_slots(db,0,handover=True),0,
+                                 'direct work that wakes climbs takes the freed slot even at a handover')
+                self.assertEqual(inference_lanes.interpretation_slots(db,1,handover=True),0,'interpretation never holds two')
+            db.rollback()
+
     def test_interpretation_claims_the_next_slot_while_running_direct_work_fills_both(self):
         # Enqueued only into a free slot, interpretation lost each freed slot to queued direct work (2026-11-20 08:30).
         _,work,_,_=self.fixture()
