@@ -143,6 +143,12 @@ class ProgressBudgetTests(TestCase):
                                        (identifier,)).fetchone())
             self.assertEqual(db.execute('SELECT settled_reason FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()['settled_reason'],
                              'held:' + budget.LOOP_REASON, 'held again, though the flip had cleared it')
+            # Any path that queues a round goes through work(): an automatic recheck too (17:08, 2026-11-20).
+            self.assertIsNone(engine.work(db, row, 'review_interpretation', packet, targets=[], cycle='image-review'))
+            self.assertIsNone(engine.request_claim_recheck(db, identifier, [], 'RockSuite assembly found unresolved information',
+                                                           'automatic-1', technical=True))
+            self.assertEqual(db.execute('''SELECT count(*) n FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL''',
+                                        (identifier,)).fetchone()['n'], 0, 'nothing queued by an automatic recheck')
             # A pass that moved it off complete and queued nothing is held again by the sweep's restore.
             db.execute("UPDATE interpretation_units SET state='verifying' WHERE id=%s", (identifier,))
             self.assertEqual(engine.restore_held(db), [identifier])
@@ -152,6 +158,23 @@ class ProgressBudgetTests(TestCase):
             self.assertIsNotNone(reopened)
             # Leave no queued round for the next test's sweep.
             db.execute("UPDATE units SET receipt='{\"test\": \"closed\"}' WHERE id=%s", (reopened,))
+
+    def test_a_persons_recheck_releases_a_held_root(self):
+        identifier, _work, _packet, _graph = self.fresh()
+        self.next_work(identifier)
+        budget._swept.update(at=None, after=None)
+        with patch.object(budget, 'LIFETIME_ROUNDS', 0), patch.object(budget, 'REOPEN_ROUNDS', 0), \
+                patch('rockingest_engine.provider.invoke'):
+            with connect() as db:
+                self.assertEqual(budget.maintain_review_loops(db, clock=lambda: 0), [identifier])
+        with connect() as db:
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            claims = [c['id'] for c in engine.graph_for(db, row).get('claims') or []][:1]
+            self.assertTrue(claims, 'the fixture reading has a claim to recheck')
+            queued = engine.request_claim_recheck(db, identifier, ['claim:' + claims[0]], 'This boulder is drawn on page 3.', 'person-1')
+            self.assertIsNotNone(queued, 'a person asked: new work')
+            self.assertIsNone(engine.held_marker(db, identifier), 'released, said as a reopening')
+            db.execute("UPDATE units SET receipt='{\"test\": \"closed\"}' WHERE id=%s", (queued,))
 
     def test_a_settled_reading_never_publishes_what_its_identity_check_rejected(self):
         self.mode('settle'); self.addCleanup(self.mode, 'hold')
