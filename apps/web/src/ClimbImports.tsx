@@ -19,6 +19,7 @@ const waits:[(reason:string)=>boolean,string][]=[
   [r=>r.startsWith('owning_route_not_imported'),'Waiting for its route to be imported first'],
   [r=>r==='physical_rock_unresolved','Establishing which rock it is on'],
   [r=>r==='climb_location_not_established','Establishing where it is'],
+  [r=>r.startsWith('guide_outline_unverified'),"Held: the guide's places could not be verified in any review round"],
   [r=>r==='guide_outline_pending',"Waiting for the guide's places to be checked"],
   [r=>r==='source_definition_pending','Waiting for the source to define this climb'],
   [r=>r.startsWith('unfinished_media'),'A source photograph or line is still being prepared'],
