@@ -540,5 +540,96 @@ class NothingWrittenIsSaidOnceNeverSkippedSilently(unittest.TestCase):
         self.assertEqual([(a['sector'], a['blockedClimbs']) for a in audits], [('k', 3)])
 
 
+ABANO_WHERE = 'Near Forte do Guincho, you can also find some boulders'
+CINZENTOS_WAY = 'Drive and park at Forte do Guincho and follow the marked trail heading north'
+
+
+class AbanoIsReadWithItsOwnWhereabouts(unittest.TestCase):
+    """Cabo, 2026-11-20: Boulder do Abano's verifier refused Cinzentos' "park at Forte do Guincho" for Abano, having never
+    seen the guide's own words placing Abano "near Forte do Guincho" (location_description, never a reading field)."""
+    STRUCTURE = {'nodes': {'guincho': {'kind': 'AREA', 'name': 'Guincho', 'parentSubjectId': None},
+                           'abano': {'kind': 'SECTOR', 'name': 'Boulder do Abano', 'parentSubjectId': 'guincho'},
+                           'cinzentos': {'kind': 'SECTOR', 'name': 'Cinzentos', 'parentSubjectId': 'guincho'}},
+                 'legacy': {}, 'legacyRocks': {}}
+
+    def context(self, own=(), where=(ABANO_WHERE,), sibling=(CINZENTOS_WAY,)):
+        from unittest.mock import patch
+        calls = []
+
+        def lines(db, version, subjects, budget, shared=None, fields=access.TEXT_FIELDS, most=access.MOST_SAID, whereabouts=False):
+            calls.append((sorted(subjects), shared, whereabouts))
+            texts = where if whereabouts else sibling if 'cinzentos' in subjects else () if shared else own
+            found = []
+            for text in texts:
+                if access.plain(text) in budget['seen']:
+                    continue
+                budget['seen'].add(access.plain(text))
+                found.append({'subject': sorted(subjects)[0], 'field': 'location_description' if whereabouts else 'access',
+                              'text': text, 'fact': 'f', 'page': 'p', **({'shared': shared} if shared else {}),
+                              **({'whereabouts': True} if whereabouts else {})})
+            return found
+
+        class Db:
+            def execute(self, sql, params=None):
+                return Rows([{'n': 2}] if 'count(*)' in sql else [])
+        with patch.object(access, '_lines', side_effect=lines), \
+                patch.object(access, 'shared_places', return_value=(['cinzentos'], 'guincho')), \
+                patch.object(access, 'landmarks', return_value=[]), \
+                patch('rockingest_engine.climb_omission_evidence.sector_members', side_effect=lambda db, v, st, node: {node}):
+            found = access.sector_context(Db(), {'id': 'v'}, self.STRUCTURE, 'abano-key',
+                                          {'subject': 'abano', 'name': 'Boulder do Abano'})
+        return found, calls
+
+    def test_the_verifier_sees_cinzentos_parking_beside_abano_s_own_whereabouts(self):
+        context, _calls = self.context()
+        self.assertEqual([(line['text'], line.get('shared'), line.get('whereabouts')) for line in context['said']],
+                         [(CINZENTOS_WAY, 'page of Cinzentos', None), (ABANO_WHERE, None, True)])
+        lines = access.shown(context)['lines']
+        self.assertIn('read for the page of Cinzentos', lines['L1'])
+        self.assertIn(access.WHEREABOUTS_LABEL, lines['L2'])
+        self.assertNotIn('read for', lines['L2'], "Abano's own words, not another place's")
+        self.assertIn(access.WHEREABOUTS_LABEL, access.VERIFY_PROMPT)
+
+    def test_its_own_words_are_quotable_but_never_a_shared_claim(self):
+        context, _calls = self.context()
+        reading = {'parkings': [{'parking': None, 'name': 'Forte do Guincho', 'quote': 'park at Forte do Guincho'}],
+                   'approaches': [], 'tide': []}
+        kept, refused = access.checked(reading, [line['text'] for line in context['said']])
+        self.assertEqual((len(kept['parkings']), refused), (1, []))
+        self.assertEqual([c['kind'] for c in access.claims(context, kept)], ['shared_applies'],
+                         "the parking is in Cinzentos' words: verified for Abano, never assumed")
+
+    def test_whereabouts_alone_make_no_reading(self):
+        context, _calls = self.context(sibling=())
+        self.assertEqual(context['said'], [], 'nothing about reaching it: still not stated')
+
+    def test_a_sector_read_from_its_own_words_is_read_as_before(self):
+        context, calls = self.context(own=('Park by the fort.',))
+        self.assertEqual([(line['text'], line.get('whereabouts')) for line in context['said']], [('Park by the fort.', None)],
+                         'no link to verify, so no whereabouts: its key (and settled reading) are unchanged')
+        self.assertFalse(any(shared or where for _subjects, shared, where in calls), "no sibling, area or whereabouts read")
+
+    def test_words_already_shown_are_not_repeated(self):
+        context, _calls = self.context(where=(CINZENTOS_WAY, ABANO_WHERE))
+        self.assertEqual([line['text'] for line in context['said']], [CINZENTOS_WAY, ABANO_WHERE])
+
+
+class WhereaboutsAreReadFromTheirOwnFieldAndBudget(unittest.TestCase):
+    def test_lines_read_the_whereabouts_field_flag_them_and_keep_to_their_budget(self):
+        seen = []
+
+        class Db:
+            def execute(self, sql, params=None):
+                seen.append(params)
+                return Rows([{'id': 1, 'page_id': 'p', 'field': 'location_description', 'subject_name': 'Abano', 'text': ABANO_WHERE},
+                             {'id': 2, 'page_id': 'p', 'field': 'location_description', 'subject_name': 'Abano', 'text': 'x' * 3000}])
+        budget = {'size': access.MOST_SAID, 'seen': set()}
+        found = access._lines(Db(), {'id': 'v'}, {'abano'}, {'size': 0, 'seen': budget['seen']}, fields=access.WHEREABOUTS,
+                              most=access.MOST_WHEREABOUTS, whereabouts=True)
+        self.assertEqual(seen[0][2:], (['location_description'], []), 'only the whereabouts field, no spatial roles')
+        self.assertEqual([(line['text'], line['whereabouts']) for line in found], [(ABANO_WHERE, True)],
+                         'a full access budget does not crowd them out; their own cap drops an overlong one')
+
+
 if __name__ == '__main__':
     unittest.main()
