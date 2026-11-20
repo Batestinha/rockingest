@@ -1,4 +1,5 @@
 import unittest
+from unittest.mock import patch
 
 from rockingest_engine import inference_lanes as lanes
 
@@ -52,7 +53,8 @@ class TheLargestReleaseGoesFirst(unittest.TestCase):
 
     def test_other_work_counts_only_the_climbs_whose_requirements_list_it(self):
         db = self.Db(held=0)
-        self.assertEqual(lanes.extract_priority(db, {'id': 'u', 'kind': 'facility_read', 'version_id': 'v'}), lanes.DIRECT_PRIORITY)
+        with patch.object(lanes, 'lane_serves_climbs', return_value=False):  # a source with no live climbs behind it
+            self.assertEqual(lanes.extract_priority(db, {'id': 'u', 'kind': 'facility_read', 'version_id': 'v'}), lanes.DIRECT_PRIORITY)
         self.assertEqual(db.seen[0][1], ('u', False, 'v'))
         self.assertEqual(lanes.extract_priority(self.Db(held=3), {'id': 'u', 'kind': 'climb_assess', 'version_id': 'v'}), 9)
 
@@ -60,6 +62,22 @@ class TheLargestReleaseGoesFirst(unittest.TestCase):
         import inspect
         from rockingest_engine import db
         self.assertIn('priority=extract_priority(db, row)', inspect.getsource(db))
+
+
+class LaneTierTests(unittest.TestCase):
+    """A source's single queued extract unit carries its lane (2026-11-20: Cabo's lane behind one 0-climb round)."""
+
+    def test_a_unit_releasing_nothing_still_carries_a_lane_with_live_climbs(self):
+        with patch.object(lanes, 'held_climbs', return_value=0), patch.object(lanes, 'lane_serves_climbs', return_value=True):
+            self.assertEqual(lanes.extract_priority(None, {'version_id': 'v'}), lanes.waking_priority(1))
+        with patch.object(lanes, 'held_climbs', return_value=0), patch.object(lanes, 'lane_serves_climbs', return_value=False):
+            self.assertEqual(lanes.extract_priority(None, {'version_id': 'v'}), lanes.DIRECT_PRIORITY)
+
+    def test_its_own_release_still_ranks_it_and_rounds_that_release_more_stay_ahead(self):
+        with patch.object(lanes, 'held_climbs', return_value=516), patch.object(lanes, 'lane_serves_climbs', return_value=True):
+            self.assertEqual(lanes.extract_priority(None, {'version_id': 'v'}), lanes.waking_priority(516))
+        self.assertLess(lanes.waking_priority(121), lanes.waking_priority(1), 'a 121-climb round goes before a lane tier')
+
 
 if __name__ == '__main__':
     unittest.main()
