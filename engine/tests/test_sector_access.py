@@ -433,6 +433,18 @@ class AroeiraKeepsBothParkingsAndStopsRewritingThem(unittest.TestCase):
         self.assertEqual(identities[0], 'aroeira|v2|Praia da Aroeira', 'The first keeps the fact it has (14714309)')
         self.assertTrue(identities[1].startswith('aroeira|v2|Praia da Aroeira|'), identities[1])
 
+    def test_a_parking_printed_under_the_sector_s_name_is_named_as_the_guide_names_it(self):
+        wanted = access.wanted_facts(self.CONTEXT, self.READING, {'K0', 'K1'})
+        self.assertEqual([value['parking']['name'] for _f, _i, value, _l in wanted],
+                         ['posto de turismo junto ao farol', 'zona de estacionamento alternativo'])
+        self.assertEqual(wanted[0][1], 'aroeira|v2|Praia da Aroeira', 'The fact stays the same one')
+
+    def test_a_name_that_is_not_the_guide_s_words_or_a_proper_name_stays(self):
+        unquoted = {**self.READING, 'parkings': [{**self.READING['parkings'][0], 'name': 'lighthouse car park'}]}
+        self.assertEqual(access.wanted_facts(self.CONTEXT, unquoted, {'K0'})[0][2]['parking']['name'], 'Praia da Aroeira')
+        own = {**self.CONTEXT, 'parkings': {**self.CONTEXT['parkings'], 'P2': {**self.CONTEXT['parkings']['P2'], 'name': 'Parque do Farol'}}}
+        self.assertEqual(access.landmark_named(own, own['parkings']['P2'], self.READING['parkings'][0])['name'], 'Parque do Farol')
+
     def test_one_parking_stated_twice_is_one_fact(self):
         twice = {**self.READING, 'parkings': [self.READING['parkings'][0], {**self.READING['parkings'][0], 'quote': 'estacionar perto do posto de turismo'}]}
         self.assertEqual(len(access.wanted_facts(self.CONTEXT, twice, {'K0', 'K1'})), 1)
