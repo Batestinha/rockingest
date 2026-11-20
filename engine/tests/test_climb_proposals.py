@@ -70,6 +70,10 @@ class ProposalReviewTests(unittest.TestCase):
             # The approved read keeps removed facts: migration 065's index serves its subject scope.
             self.assertEqual(db.execute("SELECT pg_get_indexdef(indexrelid) d FROM pg_index WHERE indexrelid='facts_subject_current'::regclass").fetchone()['d'],
                              'CREATE INDEX facts_subject_current ON public.facts USING btree (subject_key) WHERE (NOT superseded)')
+            # Migration 066: the two other indexes built live on 2026-11-20, exactly as there.
+            for name, definition in (('decisions_request_created', 'CREATE INDEX decisions_request_created ON public.decisions USING btree (request_id) INCLUDE (created_at)'),
+                                     ('decision_requests_human', "CREATE INDEX decision_requests_human ON public.decision_requests USING btree (id) WHERE (NOT (input ? 'system'::text))")):
+                self.assertEqual(db.execute('SELECT pg_get_indexdef(%s::regclass) d', (name,)).fetchone()['d'], definition)
             self.assertIsNone(assembly.subject_scope(None)[1])
 
     def build(self, f, mode):
