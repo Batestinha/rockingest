@@ -95,9 +95,21 @@ RETIER_EVERY_SECONDS = 120
 _retiered_at = [0.0]
 
 
+SECTOR_READING_STAGES = ('sector_access', 'sector_access_verify')
+
+
+def map_priority(db, unit):
+    """DBOS priority of direct map work: a sector's access reading by the held climbs its settlement wakes
+    (sector_access.reading_holds), other map work by its input's blockedClimbs."""
+    if ((unit.get('input') or {}).get('stage')) in SECTOR_READING_STAGES:
+        from .sector_access import reading_holds
+        return waking_priority(max(int((unit.get('input') or {}).get('blockedClimbs') or 0), reading_holds(db, unit)))
+    return direct_priority(unit)
+
+
 def live_priority(db, row):
-    """The priority a queued unit would be dispatched at now: extract work by the climbs it releases, map work as dispatched."""
-    return direct_priority(row) if row['kind'] == 'map_calibration' else extract_priority(db, row)
+    """The priority a queued unit would be dispatched at now: extract work and sector readings by the climbs they release."""
+    return map_priority(db, row) if row['kind'] == 'map_calibration' else extract_priority(db, row)
 
 
 def aged_priority(priority, waited_seconds):

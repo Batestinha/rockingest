@@ -81,5 +81,29 @@ class RetierTests(unittest.TestCase):
             live.assert_not_called()
 
 
+
+class SectorReadingPriorityTests(unittest.TestCase):
+    """A sector's access reading ranks by the held climbs its settlement wakes (wake_held), not by listed requirements:
+    42 queued readings holding 1-71 climbs each waited at the flat direct priority (2026-11-20 16:06)."""
+    def test_a_sector_reading_ranks_by_the_climbs_its_settlement_wakes(self):
+        reading = {'kind': 'map_calibration', 'version_id': 'v', 'input': {'stage': 'sector_access', 'blockedClimbs': 0}}
+        with patch('rockingest_engine.sector_access.reading_holds', return_value=71) as holds:
+            self.assertEqual(lanes.map_priority(None, reading), lanes.waking_priority(71))
+            self.assertEqual(lanes.live_priority(None, reading), lanes.waking_priority(71))
+        holds.assert_called()
+        for stage in lanes.SECTOR_READING_STAGES:
+            with patch('rockingest_engine.sector_access.reading_holds', return_value=0):
+                self.assertEqual(lanes.map_priority(None, {'input': {'stage': stage, 'blockedClimbs': 600}}), lanes.WAKING_PRIORITY,
+                                 'the planned count still counts')
+
+    def test_other_map_work_keeps_its_planned_priority_and_dispatch_uses_the_same_rule(self):
+        with patch('rockingest_engine.sector_access.reading_holds') as holds:
+            self.assertEqual(lanes.map_priority(None, {'input': {'stage': 'source_map_inventory'}}), lanes.DIRECT_PRIORITY)
+        holds.assert_not_called()
+        import inspect
+        from rockingest_engine import place_positions, sector_access
+        self.assertIn('priority=map_priority(db, unit)', inspect.getsource(place_positions))
+        self.assertIn('_HELD_BY_SECTOR', inspect.getsource(sector_access.reading_holds))
+
 if __name__ == '__main__':
     unittest.main()
