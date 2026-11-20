@@ -558,6 +558,9 @@ def maintain(db):
     # Sector readings settled before a question was asked of their words get it now, verified, never re-read.
     from .sector_access import maintain_late_questions
     guarded(db, 'late_access_questions', maintain_late_questions)
+    # Climbs held on a drawn topo, no longer owed (climb_assets.photos), are judged again once.
+    from .climb_assets import maintain_drawn_wake
+    guarded(db, 'drawn_topos', maintain_drawn_wake)
     # Catalogue bolt cells once read as protection are filed again where they belong, a few roots a pass.
     from .interpretation_publish import maintain_catalogue_cells
     guarded(db, 'catalogue_cells', maintain_catalogue_cells)

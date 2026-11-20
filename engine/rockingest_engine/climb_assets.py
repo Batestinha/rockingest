@@ -272,6 +272,41 @@ def stage_pending():
                 db.execute("UPDATE climb_media_assets SET retry_at=now()+interval '5 minutes',error_code='climb_asset_staging_pending' WHERE asset_id=%s",(row['asset_id'],))
 
 
+# The guide's original illustration (a drawn topo): an ORIGINAL view that is final, not pending a cleaned version. The
+# contract (Rockexplorer 2.4.4) has no role of its own for it; TOPO + ORIGINAL + READY is what tells it apart from a
+# photograph's provisional original (PHOTO + ORIGINAL + PENDING).
+ILLUSTRATION_PROCESSING = 'READY'
+
+# Climbs held on unfinished media before drawn topos stopped being owed are judged again once, a window at a time.
+DRAWN_WAKE = 'climbs.drawn_topos_rejudged'
+DRAWN_WAKE_RESOURCE = '6d1f3e2a-5b0c-5e8f-9a4d-d7a0a11c0e01'
+DRAWN_WAKE_PER_PASS = 300
+DRAWN_WAKE_EVERY_SECONDS = 600
+_drawn_checked = {'at': None, 'after': None}
+
+
+def maintain_drawn_wake(db, *, clock=None):
+    """From climb_work.maintain: judge again, DRAWN_WAKE_PER_PASS at a time and once through, the climbs whose blocker
+    says unfinished_media, so a drawn topo no longer owed releases them; done once the last window is passed."""
+    import time
+    from .db import audit
+    if db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (DRAWN_WAKE_RESOURCE, DRAWN_WAKE)).fetchone():
+        return 0
+    now = (clock or time.monotonic)()
+    if _drawn_checked['at'] is not None and now - _drawn_checked['at'] < DRAWN_WAKE_EVERY_SECONDS:
+        return 0
+    _drawn_checked['at'] = now
+    rows = db.execute('''UPDATE climb_work SET generation=generation+1,updated_at=now() WHERE id IN (
+        SELECT w.id FROM climb_work w JOIN versions v ON v.id=w.version_id AND v.current
+        WHERE w.state NOT IN ('imported','withdrawn','superseded') AND w.blocker::text LIKE '%%unfinished\\_media%%'
+        AND (%s::uuid IS NULL OR w.id>%s::uuid) ORDER BY w.id LIMIT %s) RETURNING id''',
+        (_drawn_checked['after'], _drawn_checked['after'], DRAWN_WAKE_PER_PASS)).fetchall()
+    if len(rows) < DRAWN_WAKE_PER_PASS:
+        audit(db, None, DRAWN_WAKE, DRAWN_WAKE_RESOURCE, {'policy': 'drawn-topos-not-owed-v1'})
+    _drawn_checked['after'] = max(str(r['id']) for r in rows) if rows else None
+    return len(rows)
+
+
 def photos(db,version_id, *, subjects=None):
     result=[];pending=set()
     values=attachments(db,version_id,subjects=subjects)
@@ -308,6 +343,14 @@ def photos(db,version_id, *, subjects=None):
                 pending.add(value['subjectId'])
                 append(value,'TOPO',value['assetId']);continue
             if not check['receipt']['photograph']:kind='TOPO'
+        if kind!='PHOTO':
+            # A topo the guide DRAWS (a sketch, or a picture the photo check judged not a photograph) has nothing to clean:
+            # the drawing itself is the guide's original illustration, final as it is, shown read-only and never an
+            # editable drawing base, like a source map; a photo topo found later replaces it (user, 2026-11-20). It is
+            # not owed: before, every such subject was pending for good, and 1,220 climbs could never deliver. A
+            # photograph with printed lines still waits for its cleaned photo (user, 2026-11-09).
+            append(value,kind,value['assetId'],processing=ILLUSTRATION_PROCESSING)
+            continue
         original=append(value,kind,value['assetId'])
         if not original:continue
         if kind=='PHOTO':
@@ -321,8 +364,5 @@ def photos(db,version_id, *, subjects=None):
                 for line in topo['lines'] if line['subjectId']==value['subjectId']]
             append(value,kind,topo['assetId'],preparation=preparation,drawings=drawings,
                    original=original['sha256'])
-        else:
-            # A source sketch remains an original. It never claims native rendering proof.
-            pending.add(value['subjectId'])
     result = [r for r in result if r['media']['kind']!='SOURCE_MAP' or r['subjectId'] not in map_pending]
     return result,sorted(pending)
