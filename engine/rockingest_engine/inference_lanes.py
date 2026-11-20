@@ -25,9 +25,46 @@ DIRECT_FLOOR = WAKING_PRIORITY
 _HELD = "(w.status='PENDING' OR coalesce(w.priority,0)<%s)" % DIRECT_FLOOR
 
 
+# Direct work that releases more held climbs goes first, by tier (largest first), all still at or above DIRECT_FLOOR so a
+# queued unit holds no slot. 2026-11-20: 16 outline rounds, dispatched at the flat DIRECT_PRIORITY and then demoted as
+# holding nothing, sat behind map work that woke no one while 2,328 climbs waited on them (guide_outline_pending); the
+# one-off repair tiered them 5–8 by held climbs (ingestion speed), and this keeps doing so.
+WAKING_TIERS = ((500, WAKING_PRIORITY), (150, WAKING_PRIORITY + 1), (100, WAKING_PRIORITY + 2), (10, WAKING_PRIORITY + 3),
+                (1, WAKING_PRIORITY + 4))
+OUTLINE_KINDS = ('climb_outline_read', 'climb_outline_verify')
+
+
+def waking_priority(held):
+    """DBOS priority of direct work that releases ``held`` climbs: the first tier it reaches, else DIRECT_PRIORITY."""
+    return next((priority for least, priority in WAKING_TIERS if int(held or 0) >= least), DIRECT_PRIORITY)
+
+
+def held_climbs_sql():
+    """Each climb once: a climb waiting on its guide's outline is usually also listed by a requirement of the round."""
+    from .climb_requirements import current_generation_sql
+    return f'''SELECT count(*) AS held FROM (
+        SELECT cw.id FROM climb_requirements r JOIN climb_dependencies d ON d.requirement_id=r.id
+            JOIN climb_work cw ON cw.id=d.work_id WHERE r.work_ids @> ARRAY[%s::uuid]
+            AND cw.state NOT IN ('imported','withdrawn','superseded') AND d.generation={current_generation_sql('cw')}
+        UNION
+        SELECT w.id FROM versions v JOIN climb_work w ON w.source_id=v.source_id AND w.version_id=v.id
+            WHERE %s AND v.id=%s AND w.state='waiting' AND w.blocker @> '["guide_outline_pending"]'::jsonb) released'''
+
+
+def held_climbs(db, row):
+    """Live climbs this unit's completion can release: those whose current requirements list it (indexed on work_ids) and,
+    for an outline round, every climb waiting on its guide's outline (climb_work's source index)."""
+    return int(db.execute(held_climbs_sql(), (str(row['id']), row['kind'] in OUTLINE_KINDS, str(row['version_id']))).fetchone()['held'])
+
+
+def extract_priority(db, row):
+    """DBOS priority of a unit the extract dispatcher sends to the inference queue, by the climbs it releases."""
+    return waking_priority(held_climbs(db, row))
+
+
 def direct_priority(unit):
-    """DBOS priority of direct inference work: WAKING_PRIORITY when it wakes held climbs, else DIRECT_PRIORITY."""
-    return WAKING_PRIORITY if int((unit.get('input') or {}).get('blockedClimbs') or 0) > 0 else DIRECT_PRIORITY
+    """DBOS priority of direct map work by the held climbs it wakes (its input's blockedClimbs), tiered like extract work."""
+    return waking_priority((unit.get('input') or {}).get('blockedClimbs'))
 
 
 def occupancy(db):
