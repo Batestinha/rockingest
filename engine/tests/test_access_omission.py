@@ -1,4 +1,5 @@
 """A sector whose source states no approach: asked of the originals, verified, delivered only behind its gate."""
+import json
 import unittest
 from unittest.mock import patch
 
@@ -168,6 +169,28 @@ class TheQuestionIsTheSectorsAccess(unittest.TestCase):
         from rockingest_engine import climb_omission_evidence as original
         self.assertIn('walk to this sector', original.SHARED_SCOPES['approach'])
         self.assertIs(original.SHARED_SCOPES['location'], original.SHARED_LOCATION_SCOPE)
+
+    def test_every_page_keeps_its_image_since_a_photo_or_topo_can_draw_the_walk(self):
+        # Praia Adraga (Cabo da Roca, 2026-11-20): its 13 pictures went text only, so the answer was UNRESOLVED.
+        from rockingest_engine import climb_omission_evidence as original
+
+        class Rows(list):
+            def fetchall(self):
+                return list(self)
+
+        class Db:
+            def execute(self, sql, params=None):
+                if 'DISTINCT f.page_id' in sql:
+                    return Rows([{'page_id': 'p1'}, {'page_id': 'p2'}])
+                return Rows([{'id': 'p1', 'number': 1, 'sha256': 's1', 'image_blob': 'photo-blob', 'text': '', 'title': 'Bloco', 'url': None},
+                             {'id': 'p2', 'number': 2, 'sha256': 's2', 'image_blob': 'map-blob', 'text': '', 'title': 'Mapa', 'url': None}])
+        with patch.object(original, 'sector_members', return_value={'adraga'}), \
+                patch('rockingest_engine.sector_access.shared_places', return_value=None), \
+                patch('rockingest_engine.original_signals.annotate', side_effect=lambda db, version, pages: pages):
+            question = original.shared_approach(Db(), {'id': 'v'}, STRUCTURE, {'id': 'sector-1', 'fields': {'name': 'Praia Adraga'}}, 'adraga')
+        self.assertEqual([p['image_blob'] for p in question['pages']], ['photo-blob', 'map-blob'])
+        self.assertFalse(any(p.get('imageOmitted') for p in question['pages']))
+        self.assertNotIn('imageOmitted', json.dumps(original.manifest(question['pages'])), 'a new question, not the text-only one')
 
     def test_present_recovers_the_access_readings_not_the_grades(self):
         from rockingest_engine.climb_omission_evidence import recovery_targets

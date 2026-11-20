@@ -101,7 +101,9 @@ def shared_approach(db, version, structure, sector, node):
     It reads the full original pages, never the readings: the sector's own, its qualifying sibling's and its parent
     area's (sector_access.shared_places), so directions the readings dropped come back PRESENT instead of being
     declared missing (Praia da Ursa, 2026-11-19: what Rockingest did not find is not what the guide does not say).
-    Guide maps keep their images, since a map can draw the walk; other pictures show only their printed text."""
+    Every page keeps its image: a map, a topo or a photograph can draw the walk. Sent as text only, Praia Adraga's 13
+    pictures left its answer UNRESOLVED, "a path drawn on them is unread and absence is not established" (Cabo da Roca,
+    2026-11-20), and an absence is never accepted over originals the assessor has not seen."""
     from . import original_signals
     from .sector_access import shared_places
     members = sector_members(db, version, structure, node)
@@ -118,15 +120,8 @@ def shared_approach(db, version, structure, sector, node):
         AND '''+active_sql()+''' LIMIT 2049''', (version['id'], sorted(subjects))).fetchall()]
     if not scope or len(scope) > 2048:
         return None
-    maps = set((structure['nodes'][node].get('guideMaps') or {}).get('pageNumbers') or []) | {r['number'] for r in db.execute(
-        '''SELECT p.number FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
-        WHERE c.version_id=%s AND c.status='fitted' ''', (version['id'],)).fetchall()}
-    pages = []
-    for page in db.execute('''SELECT id,number,sha256,image_blob,text,title,url FROM pages
-            WHERE id=ANY(%s::uuid[]) ORDER BY number,id''', (sorted(scope),)).fetchall():
-        if page['image_blob'] and page['number'] not in maps:
-            page = {**page, 'image_blob': None, 'imageOmitted': page['image_blob']}
-        pages.append(page)
+    pages = list(db.execute('''SELECT id,number,sha256,image_blob,text,title,url FROM pages
+            WHERE id=ANY(%s::uuid[]) ORDER BY number,id''', (sorted(scope),)).fetchall())
     return {'elements': ['approach'], 'subjectIds': sorted(subjects), 'pages': original_signals.annotate(db, version, pages),
             'shared': {'scope': 'sector', 'id': sector['id'], 'name': sector['fields'].get('name', ''), 'subjectId': node}}
 
