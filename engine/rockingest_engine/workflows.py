@@ -1428,10 +1428,13 @@ def recover_jobs(db):
         FROM units u WHERE u.id=a.unit_id AND a.state='running'
         AND coalesce((SELECT r.unit_attempt_at_request FROM provider_admissions r
             WHERE r.work_id=u.id AND r.attempt=a.attempt),a.attempt)<u.attempt""")
+    # Each unit's own workflow, looked up by its key (OFFSET 0 keeps the lookup per unit): joined on a status no DBOS
+    # partial index covers, every recovery pass scanned all of dbos.workflow_status (859k rows, 259 MB, ~1.3 s) for the
+    # ~140 unfinished units that carry a workflow at all (2026-11-20; 22 ms now, the same units).
     rows = db.execute('''SELECT u.*,w.status AS recovered_workflow_status FROM units u
-        JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+        JOIN LATERAL (SELECT q.status,q.name FROM dbos.workflow_status q WHERE q.workflow_uuid=u.workflow_id OFFSET 0) w ON true
         JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
-        WHERE u.receipt IS NULL AND v.current AND s.retired_at IS NULL
+        WHERE u.receipt IS NULL AND u.workflow_id IS NOT NULL AND v.current AND s.retired_at IS NULL
         AND (w.status IN ('ERROR','CANCELLED','MAX_RECOVERY_ATTEMPTS_EXCEEDED')
              OR w.status='SUCCESS' AND w.name IN ('unit','retry'))
         AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id AND a.state='running')
