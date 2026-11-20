@@ -64,7 +64,8 @@ def main():
     else:
         with connect() as db:
             climb_execution.start(db)
-            prior = db.execute("SELECT 1 FROM dbos.workflow_status WHERE name='maintain' AND status IN ('ENQUEUED','PENDING','DELAYED') LIMIT 1").fetchone()
+            from .db import live_workflow
+            prior = live_workflow(db, 'maintain')
             if not prior:
                 enqueue(db, 'maintain', 'maintain:' + str(time.time_ns()), [])
         import uvicorn

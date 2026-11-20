@@ -1433,8 +1433,8 @@ def version_tokens(db, version_ids, reuse=False):
 
 
 # Every table a token reads: while none of them took a write, no token can have changed.
-TOKEN_TABLES = ('facts', 'entities', 'source_map_calibrations', 'decisions', 'source_entity_bindings',
-                'source_subject_identities', 'deliveries', 'units')
+TOKEN_TABLES = ('facts', 'entities', 'source_map_calibrations', 'decisions', 'decision_requests', 'source_entity_bindings',
+                'source_subject_identities', 'deliveries', 'units', 'interpretation_units', 'interpretation_runs')
 
 
 def _token_writes(db):
@@ -1455,7 +1455,11 @@ def _read_version_tokens(db, version_ids):
             f.inherited_decision_id,f.value::text,f.verification_note))::bigint)) FROM facts f WHERE f.version_id=v.id),
         (SELECT concat_ws('/',count(*),sum(hashtext(e::text)::bigint)) FROM entities e WHERE e.version_id=v.id),
         (SELECT concat_ws('/',count(*),sum(hashtext(c::text)::bigint)) FROM source_map_calibrations c WHERE c.version_id=v.id),
-        (SELECT concat_ws('/',count(*),max(d.created_at)) FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=v.id),
+        -- Every decision belongs to a request of its fact's source (0 exceptions on 2026-11-20), and facts are never deleted, so the
+        -- source's requests find them through indexes alone. Joined through facts, the planner read all 261k decisions and
+        -- probed a fact for each: 1.7 s and 2.4 GB of buffers per Cabo token, the largest reader in the database.
+        (SELECT concat_ws('/',count(*),sum(hashtext(d.request_id::text||d.fact_id::text))::bigint) FROM decision_requests q
+            JOIN decisions d ON d.request_id=q.id WHERE q.source_id=v.source_id),
         (SELECT concat_ws('/',count(*),sum(hashtext(b::text)::bigint)) FROM source_entity_bindings b
             JOIN entities e ON e.key=b.entity_key WHERE e.version_id=v.id),
         (SELECT count(*) FROM source_subject_identities i WHERE i.source_id=v.source_id),

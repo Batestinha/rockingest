@@ -178,6 +178,18 @@ def migrate():
         db.execute(Path(__file__).with_name('migration_062.sql').read_text())
 
 
+# Workflows not yet finished. DBOS's partial indexes cover ENQUEUED/PENDING and DELAYED separately; one IN over all
+# three implies neither, so each such read scanned every workflow ever run (dbos.workflow_status: 859k rows, ~218 MB;
+# ~10 scans and 1.9 GB a minute on 2026-11-20). Each branch here reads its own index.
+LIVE_WORKFLOWS = '''(SELECT workflow_uuid,name FROM dbos.workflow_status WHERE status IN ('ENQUEUED','PENDING')
+    UNION ALL SELECT workflow_uuid,name FROM dbos.workflow_status WHERE status='DELAYED')'''
+
+
+def live_workflow(db, name):
+    """Whether a workflow of this name is enqueued, running or delayed."""
+    return bool(db.execute(f'SELECT 1 FROM {LIVE_WORKFLOWS} w WHERE w.name=%s LIMIT 1', (name,)).fetchone())
+
+
 def enqueue(db, name: str, key: str, args: list, *, queue='control', delay=0, priority=None):
     """Publish input and DBOS execution in the caller's PostgreSQL transaction.
 
