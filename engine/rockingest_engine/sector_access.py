@@ -163,6 +163,9 @@ a parking, or a walk from a parking. Confirm it only if the guide shows that thi
 example the map or page it comes from names or holds this sector, or the walk leads to it); reject it when it reaches only
 the other place. A claim "parking_match" with "sharedFrom" asks whether the words name a parking pinned or stated for that
 other place.
+A claim with "samePlaceAs" asks whether the listed parking (positioned, often from the guide's own map) is the very place
+the guide's words call "samePlaceAs": confirm it only if the words and that parking's own name or statement name the same
+place (the same landmark, road or car park); reject it when it could be another parking near the same landmark.
 A claim with "onlyParking" says the listed parking is the only parking the guide states for the area that holds this
 sector, and this sector's own words name no parking: confirm it unless a line says this sector is reached from another
 parking or place, or shows the parking is plainly somewhere else; its quote is the area's own statement of the parking.
@@ -625,6 +628,17 @@ def same_parking(a, b):
 LANDMARK_WORD = re.compile(r'\w{4,}')
 
 
+def placed_alternatives(context, ref):
+    """Positioned listed parkings (never a looked-up landmark) named for a landmark of the listed parking `ref`, when `ref`
+    has no point of its own: at most three."""
+    worded = context['parkings'].get(ref or '')
+    if not worded or worded.get('point'):
+        return []
+    words = ' '.join(filter(None, (worded.get('name'), worded.get('where'))))
+    return [other for other, p in sorted(context['parkings'].items()) if other != ref and p.get('point')
+            and p.get('basis') != 'geocoded_landmark' and landmark_shared(p, words)][:3]
+
+
 def landmark_shared(parking, words):
     """Whether words name a landmark this parking is named or described by: a word of four letters or more of its own name
     (without the words that only say it is a parking) or of its own statement, never only a parking word."""
@@ -669,6 +683,15 @@ def claims(context, reading):
             for ref in list(dict.fromkeys(asked))[:3]:
                 found.append({'id': f'K{index}{ref}', 'kind': 'parking_match', 'quote': stated['quote'], 'name': stated['name'],
                               'parking': ref, 'sharedFrom': context['parkings'][ref]['sharedFrom']})
+    # Words tied to a listed parking the guide only words, with no point (Praia da Aroeira, 2026-11-20: "estacionar perto
+    # do posto de turismo junto ao farol" beside the linked map's pin "Parking Farol Cabo Roca"): is a positioned listed
+    # parking named for the same landmark that place? Asked per such parking; the confirmed one gives the point.
+    for kind, prefix in (('approaches', 'A'), ('parkings', 'K')):
+        for index, claim in enumerate(reading.get(kind) or []):
+            for ref in placed_alternatives(context, claim.get('parking')):
+                found.append({'id': f'{prefix}{index}{ref}', 'kind': 'approach_parking' if prefix == 'A' else 'parking_match',
+                              'quote': claim['quote'], 'parking': ref, **({'name': claim['name']} if prefix == 'K' else {}),
+                              'samePlaceAs': context['parkings'][claim['parking']]['name']})
     # A walk whose words start from a landmark a listed parking is named for, tied to no parking (Praia da Aroeira: "estacionar
     # perto do posto de turismo junto ao farol" and the listed "Parking Farol Cabo Roca"): which parking it starts from is asked.
     for index, approach in enumerate(reading['approaches']):
@@ -760,22 +783,33 @@ def late_questions(db, *, limit=LATE_PER_PASS, apply=False):
     found = []
     for row in rows:
         receipt = row['receipt']
-        if not receipt or receipt.get('verification') != 'not_needed' or not receipt.get('reading'):
+        if not receipt or not receipt.get('reading') or receipt.get('lateQuestions'):
             continue
         context = row['input']['context']
         owed = claims(context, receipt['reading'])
+        if receipt.get('verification') != 'not_needed':
+            # Already verified: only questions it was never asked, in a verification of their own (settled_reading reads
+            # both), once its first verification is done.
+            asked = {c['id'] for c in receipt.get('claims') or ()}
+            owed = [c for c in owed if c['id'] not in asked]
+            if not owed or not db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s AND receipt IS NOT NULL',
+                                          (row['version_id'], row['input_key'] + ':verify')).fetchone():
+                continue
         if not owed:
             continue
         found.append((context['sector']['key'], [c['id'] for c in owed]))
         if not apply or len(found) > limit:
             continue
+        late = receipt.get('verification') != 'not_needed'
         db.execute('UPDATE units SET receipt=%s WHERE id=%s',
-                   (Jsonb({**receipt, 'claims': owed, 'verification': 'pending', 'lateQuestions': True}), row['id']))
+                   (Jsonb({**receipt, 'claims': [*(receipt.get('claims') or []), *owed] if late else owed, 'verification': 'pending',
+                           'lateQuestions': True}), row['id']))
         verify = {'stage': VERIFY_STAGE, 'context': context, 'claims': owed, 'blockedClimbs': int(row['input'].get('blockedClimbs') or 0)}
         points = sorted(set(claim_points(context, owed).values()))
         known = pin_geography(db, row['version_id'], points)
-        if all(point in known for point in points):
-            add_unit(db, row['version_id'], 'map_calibration', row['input_key'] + ':verify', {**verify, **({'pinsAt': known} if known else {})})
+        key = row['input_key'] + (':verify-late' if late else ':verify')
+        if late or all(point in known for point in points):
+            add_unit(db, row['version_id'], 'map_calibration', key, {**verify, **({'pinsAt': known} if known else {})})
         else:
             plan_landmarks(db, row, context, receipt['reading'], pins=[p for p in points if p not in known], verify=verify, known=known)
         audit(db, None, LATE_QUESTIONS, row['id'], {'sector': context['sector']['key'], 'claims': [c['id'] for c in owed],
@@ -807,6 +841,7 @@ def perform_verify(unit, settings):
                         **({'inheritedFrom': c['inheritedFrom']} if c.get('inheritedFrom') else {}),
                         **({'sharedFrom': c['sharedFrom']} if c.get('sharedFrom') else {}),
                         **({'onlyParking': True} if c.get('onlyParking') else {}),
+                        **({'samePlaceAs': c['samePlaceAs']} if c.get('samePlaceAs') else {}),
                         **({'nameInGuide': c['name']} if c.get('name') else {})} for c in data['claims']],
             **shown(data['context'])}
     result = provider.invoke('topo_verification', VERIFY_PROMPT + json.dumps(body, ensure_ascii=False, default=str),
@@ -842,7 +877,14 @@ def settled_reading(db, version, place_key):
                        (version['id'], read['input_key'] + ':verify')).fetchone()
     if not check:
         return None
-    return read, {c['claim'] for c in check['receipt']['checks'] if c['verdict'] == 'confirmed'}
+    confirmed = {c['claim'] for c in check['receipt']['checks'] if c['verdict'] == 'confirmed'}
+    late = db.execute('SELECT receipt FROM units WHERE version_id=%s AND input_key=%s',
+                      (version['id'], read['input_key'] + ':verify-late')).fetchone()
+    if late and late['receipt'] is None:
+        return None  # Its late questions are still being verified: the sector is left as it stands.
+    if late:
+        confirmed |= {c['claim'] for c in late['receipt']['checks'] if c['verdict'] == 'confirmed'}
+    return read, confirmed
 
 
 def read_sectors(db, version):
@@ -900,6 +942,10 @@ def wanted_facts(context, reading, confirmed, held=None):
         else:
             settled = (f'K{index}' in confirmed or not any(c['id'] == f'K{index}' for c in claims(context, reading))) \
                 and shared_confirmed(context, reading, confirmed, f'SK{index}')
+        if settled and parking and not parking.get('point'):
+            same = [ref for ref in placed_alternatives(context, stated.get('parking')) if f'K{index}{ref}' in confirmed]
+            if len(same) == 1:
+                parking = context['parkings'][same[0]]  # The guide's words name a parking it places elsewhere: that one.
         if settled and mapped(context, parking):
             continue  # The guide's map states this parking already: one parking.
         if settled:
@@ -924,6 +970,10 @@ def wanted_facts(context, reading, confirmed, held=None):
             # Tied to no listed parking in its words: the one the verifier confirmed it starts from, if exactly one.
             starts = [ref for ref in sorted(context['parkings']) if f'A{index}{ref}' in confirmed]
             parking = context['parkings'][starts[0]] if len(starts) == 1 else None
+        elif parking and not parking.get('point'):
+            # Tied to a parking the guide only words: the positioned one confirmed as that place, if exactly one.
+            same = [ref for ref in placed_alternatives(context, approach.get('parking')) if f'A{index}{ref}' in confirmed]
+            parking = context['parkings'][same[0]] if len(same) == 1 else parking
         if direction_label(approach['quote']):
             continue  # A map's arrow to a neighbouring place, not a walk (direction_label).
         named = [trail for trail in drawn if plain(trail['name']) and plain(trail['name']) in plain(approach['quote'])]

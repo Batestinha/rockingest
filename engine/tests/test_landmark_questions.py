@@ -177,3 +177,82 @@ class ArrowsAreNotWalks(unittest.TestCase):
         read = reading(approaches=[{'quote': '< Vale das Acácias', 'parking': None, 'minutes': None, 'metres': None,
                                     'steepness': None, 'safety': None}])
         self.assertEqual([w for w in access.wanted_facts(ctx, read, set()) if w[0] == 'approach_route'], [])
+
+
+class AWordedParkingPlacedByTheMap(unittest.TestCase):
+    PIN = {'name': 'Parking Farol Cabo Roca', 'point': [-9.4968, 38.7818], 'basis': 'map_pin', 'where': 'on the map the guide links to'}
+    WORDED = {'name': 'posto de turismo junto ao farol', 'point': None, 'basis': 'printed',
+              'where': 'estacionar perto do posto de turismo junto ao farol.'}
+    WALK = 'estacionar perto do posto de turismo junto ao farol. ... Depois de estacionar, voltar pelo caminho asfaltado.'
+
+    def setUp(self):
+        self.ctx = {**context({'P1': self.PIN, 'P2': self.WORDED}), 'said': [{'field': 'access', 'subject': 's', 'text': self.WALK}]}
+        self.read = reading(approaches=[{'quote': self.WALK, 'parking': 'P2', 'minutes': None, 'metres': None,
+                                         'steepness': None, 'safety': None}])
+
+    def test_is_asked_whether_the_maps_parking_is_that_place(self):
+        asked = [c for c in access.claims(self.ctx, self.read) if c['id'] == 'A0P1']
+        self.assertEqual([(c['kind'], c['parking'], c['samePlaceAs']) for c in asked],
+                         [('approach_parking', 'P1', 'posto de turismo junto ao farol')])
+
+    def test_confirmed_the_walk_starts_at_the_placed_parking_and_otherwise_as_before(self):
+        routes = [v for f, _i, v, _l in access.wanted_facts(self.ctx, self.read, {'A0P1'}) if f == 'approach_route']
+        self.assertEqual(routes[0]['parking']['name'], 'Parking Farol Cabo Roca')
+        before = [v for f, _i, v, _l in access.wanted_facts(self.ctx, self.read, set()) if f == 'approach_route']
+        self.assertEqual(before[0]['parking']['name'], 'posto de turismo junto ao farol')
+
+    def test_the_verifier_is_shown_which_place_it_is_asked_about(self):
+        self.assertIn('"samePlaceAs"', access.VERIFY_PROMPT)
+        self.assertIn("'samePlaceAs': c['samePlaceAs']", inspect.getsource(access.perform_verify))
+
+
+class AlreadyVerifiedReadingsGetOnlyTheirNewQuestions(unittest.TestCase):
+    def test_a_second_verification_holds_only_what_was_never_asked(self):
+        pin, worded = AWordedParkingPlacedByTheMap.PIN, AWordedParkingPlacedByTheMap.WORDED
+        walk = AWordedParkingPlacedByTheMap.WALK
+        ctx = {**context({'P1': pin, 'P2': worded}), 'said': [{'field': 'access', 'subject': 's', 'text': walk}]}
+        read = reading(approaches=[{'quote': walk, 'parking': 'P2', 'minutes': None, 'metres': None, 'steepness': None, 'safety': None}])
+        rows = [{'id': 'u1', 'version_id': 'v', 'input_key': 'k', 'input': {'context': ctx},
+                 'receipt': {'reading': read, 'claims': [{'id': 'K0'}], 'verification': 'pending'}}]
+
+        class R(list):
+            def fetchall(self):
+                return list(self)
+
+            def fetchone(self):
+                return self[0] if self else None
+
+        class Db:
+            def execute(self, sql, params=None):
+                if 'DISTINCT ON' in sql:
+                    return R(rows)
+                if 'receipt IS NOT NULL' in sql:
+                    return R([{'one': 1}])  # its first verification is done
+                return R([])
+        with patch.object(access, 'pin_geography', side_effect=lambda db, v, points: {p: 'a car park' for p in points}), \
+                patch('rockingest_engine.db.add_unit') as add, patch('rockingest_engine.db.audit'):
+            self.assertEqual(access.late_questions(Db(), apply=True), [('endo', ['A0P1'])])
+        self.assertEqual(add.call_args.args[3], 'k:verify-late')
+        self.assertEqual([c['id'] for c in add.call_args.args[4]['claims']], ['A0P1'])
+
+    def test_the_settled_reading_waits_for_and_reads_both_verifications(self):
+        def db_with(late):
+            class R:
+                def __init__(self, row):
+                    self.row = row
+
+                def fetchone(self):
+                    return self.row
+
+            class Db:
+                def execute(self, sql, params=None):
+                    if "input->>'stage'=%s" in sql:
+                        return R({'id': 'u', 'input_key': 'k', 'input': {}, 'receipt': {'verification': 'pending'}})
+                    if params and params[1] == 'k:verify':
+                        return R({'receipt': {'checks': [{'claim': 'K0', 'verdict': 'confirmed'}]}})
+                    return R(late)
+            return Db()
+        self.assertEqual(access.settled_reading(db_with(None), {'id': 'v'}, 'key')[1], {'K0'})
+        self.assertIsNone(access.settled_reading(db_with({'receipt': None}), {'id': 'v'}, 'key'), 'waits for the late one')
+        done = {'receipt': {'checks': [{'claim': 'A0P1', 'verdict': 'confirmed'}, {'claim': 'A1P1', 'verdict': 'rejected'}]}}
+        self.assertEqual(access.settled_reading(db_with(done), {'id': 'v'}, 'key')[1], {'K0', 'A0P1'})
