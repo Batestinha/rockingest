@@ -64,6 +64,45 @@ class EngineFirstTest(unittest.TestCase):
         self.assertIn('rockingest-inference-a-1', reports[0])
         self.assertNotIn('rockingest-engine-1', reports[0], 'a healthy engine is not reported as waiting')
 
+    def test_each_worker_swaps_as_soon_as_its_own_call_ends(self):
+        """inference-b drains a long call; inference-a, idle, is replaced without waiting for it (train 4, 2026-11-20)."""
+        done, calls, started = {}, [], time.monotonic()
+
+        def compose(*args, **kwargs):
+            calls.append(args)
+            if args[-1] == 'inference-b':
+                time.sleep(0.4)  # still in its paid call
+            done[args[-1]] = time.monotonic() - started
+
+        with patch.object(deploy, 'engine_compose_arguments', return_value=['--file', 'compose.engine.yaml']), \
+                patch.object(deploy, 'compose', side_effect=compose):
+            deploy.workers_each()
+        self.assertEqual(sorted(a[-1] for a in calls), ['inference-a', 'inference-b'], 'only the workers, one swap each')
+        for args in calls:
+            for flag in ('up', '-d', '--no-deps', '--no-build'):
+                self.assertIn(flag, args)
+        self.assertLess(done['inference-a'], 0.2, 'the idle worker is replaced at once')
+        self.assertGreaterEqual(done['inference-b'], 0.4)
+
+    def test_a_failed_worker_swap_is_left_to_the_graph_reload(self):
+        calls = []
+        def compose(*args, **kwargs):
+            calls.append(args[-1])
+            if args[-1] == 'inference-a':
+                raise deploy.subprocess.CalledProcessError(1, 'docker')
+        stderr = io.StringIO()
+        with patch.object(deploy, 'engine_compose_arguments', return_value=['--file', 'compose.engine.yaml']), \
+                patch.object(deploy, 'compose', side_effect=compose), redirect_stderr(stderr):
+            deploy.workers_each()
+        self.assertEqual(sorted(calls), ['inference-a', 'inference-b'], 'the other worker still swaps')
+        self.assertIn('inference-a not replaced on its own', stderr.getvalue())
+
+    def test_without_the_engine_release_no_worker_is_swapped(self):
+        with patch.object(deploy, 'engine_compose_arguments', return_value=[]), \
+                patch.object(deploy, 'compose') as compose:
+            deploy.workers_each()
+        compose.assert_not_called()
+
     def test_a_failing_status_report_never_breaks_the_activation(self):
         def broken():
             raise OSError('docker unavailable')

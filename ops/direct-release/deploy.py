@@ -6,6 +6,7 @@ activation never deletes images or repeats completed builds.
 """
 
 import argparse
+import concurrent.futures
 import contextlib
 import fcntl
 import hashlib
@@ -266,6 +267,8 @@ def compose(*args, capture=False, timeout=None):
 ENGINE_FIRST_TIMEOUT = 300
 # Services recreated right after the engine and before the graph reload (never the workers or the database).
 SERVICES_FIRST = ("archive", "api", "web", "gateway")
+# Inference workers, each recreated on its own (workers_each).
+WORKERS = ("inference-a", "inference-b")
 # While the graph reload waits (a worker draining a paid call), say so this often.
 DRAIN_WARNING_SECONDS = 60
 
@@ -290,6 +293,29 @@ def engine_first():
     if services:
         compose("--profile", "core", "up", "-d", "--no-build", "--pull", "never", "--no-deps",
                 "--wait", "--wait-timeout", str(ENGINE_FIRST_TIMEOUT), *services)
+
+
+def workers_each():
+    """Recreate each inference worker on its own, side by side, before the graph reload.
+
+    Each worker drains its own paid call before it is replaced. The graph reload replaced
+    both together, so a worker whose call had ended stayed down until the other's drain
+    ended too: one of the two inference slots idled ~8 minutes (train 4, 2026-11-20). Here
+    each is replaced as soon as its own call ends; the reload then finds them current."""
+    if not engine_compose_arguments():
+        return
+    workers = [w for w in WORKERS if w in ENGINE_SERVICE_IMAGES]
+    if not workers:
+        return
+    with concurrent.futures.ThreadPoolExecutor(len(workers)) as pool:
+        swaps = [pool.submit(compose, "--profile", "core", "up", "-d", "--no-build", "--pull", "never", "--no-deps", w)
+                 for w in workers]
+        for worker, swap in zip(workers, swaps):
+            try:
+                swap.result()
+            except Exception as error:  # the graph reload below still replaces it
+                print(f"{worker} not replaced on its own ({type(error).__name__}); the graph reload replaces it",
+                      file=sys.stderr, flush=True)
 
 
 @contextlib.contextmanager
@@ -568,6 +594,7 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
                 atomic_text(attempt / "migration.done", "done\n")
         engine_first()
         with drain_watch():
+            workers_each()
             reload_services()
         compose("--profile", "core", "ps", "--status", "running")
         atomic_text(attempt / "active.json", json.dumps({"commit": commit, "tree": tree,
@@ -590,6 +617,7 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
         try:
             engine_first()
             with drain_watch():
+                workers_each()
                 reload_services()
         except Exception as error:
             print(f"rollback reload failed: {error}", file=sys.stderr)
