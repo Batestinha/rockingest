@@ -153,11 +153,36 @@ class ASectorWithoutAccessLinesReadsItsAreas(unittest.TestCase):
         self.assertEqual([line['field'] for line in found['said']], ['description', 'access'])
         self.assertEqual(found['said'][1]['shared'], 'area Baía')
 
+    def test_a_maps_arrow_is_not_an_access_line_of_its_own(self):
+        # Pedra Amarela, 2026-11-20: "< Indolor (70m)" kept the area's parking page out of the sector's reading.
+        own = [{'field': 'access', 'subject': 's', 'text': '< Indolor (70m)'},
+               {'field': 'description', 'subject': 's', 'text': 'Sit start on crimp and jump to lip.'}]
+        found, shared = self.context(own)
+        shared.assert_called_once()
+        self.assertEqual(found['said'][-1]['shared'], 'area Baía')
+
     def test_its_own_access_lines_are_read_alone(self):
         own = [{'field': 'access', 'subject': 's', 'text': '3 minutes from the parking.'}]
         found, shared = self.context(own)
         shared.assert_not_called()
         self.assertEqual(len(found['said']), 1)
+
+
+class TheAreasParkingsWhereItsWordsNameThem(unittest.TestCase):
+    P1 = {'name': 'Parking P1', 'point': [-9.4369, 38.7591], 'basis': 'printed', 'sharedFrom': 'area Pedra Amarela', 'areaLevel': True}
+    P2 = {'name': 'Parking P2', 'point': [-9.4367, 38.7671], 'basis': 'printed', 'sharedFrom': 'area Pedra Amarela', 'areaLevel': True}
+
+    def test_listed_when_the_areas_words_read_for_this_sector_name_them(self):
+        said = [{'field': 'description', 'subject': 's', 'text': 'Sit start on crimp and jump to lip.'},
+                {'field': 'access', 'subject': 'area', 'shared': 'area Pedra Amarela',
+                 'text': 'ACCESS TO THE BOULDERS: From P1, take the dirt road uphill for about 350m until you reach the water tank.'}]
+        self.assertEqual(access.worth_listing(said, [self.P1, self.P2]), [self.P1, self.P2])
+
+    def test_not_for_a_siblings_page_nor_without_parking_words(self):
+        sibling = [{'field': 'access', 'subject': 'x', 'shared': 'page of Boulder X', 'text': 'Park at P1 and walk 5 minutes.'}]
+        self.assertEqual(access.worth_listing(sibling, [self.P1, self.P2]), [])
+        quiet = [{'field': 'access', 'subject': 'area', 'shared': 'area Pedra Amarela', 'text': 'The boulders face north.'}]
+        self.assertEqual(access.worth_listing(quiet, [self.P1, self.P2]), [])
 
 
 class ArrowsAreNotWalks(unittest.TestCase):
