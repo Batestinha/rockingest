@@ -49,6 +49,29 @@ class ProposalReviewTests(unittest.TestCase):
                                        subject_id=f['subject'], observation=observation)
             return db.execute('SELECT * FROM facts WHERE id=%s', (fact_id,)).fetchone()
 
+    def test_a_climbs_readers_scope_by_its_subjects_exactly_as_the_whole_read_filtered(self):
+        """2026-11-20: the readers find a climb's facts from its subjects' bindings instead of every fact of the source.
+        A subject read is the whole read restricted to those subjects; a string that is not a subject's exact id
+        (upper case, not an id) matches nothing, as the text comparison it replaces did."""
+        f = self.fixture(); other = self.fixture(f)
+        self.open_fact(f, 'grade', {'system': 'font', 'value': '6A'})
+        self.open_fact(other, 'grade', {'system': 'font', 'value': '7A'})
+        def ids(rows): return sorted((str(r['revision_id']), r['payload']['sourceSubjectId']) for r in rows)
+        with connect() as db:
+            for reader in (assembly.approved_rows, proposals.proposed_rows, proposals.review_rows):
+                everything = ids(reader(db, f['version'], None))
+                for subjects in ([f['subject']], [f['subject'], other['subject']], [other['subject']]):
+                    self.assertEqual(ids(reader(db, f['version'], subjects)), [r for r in everything if r[1] in subjects],
+                                     (reader.__name__, subjects))
+                    self.assertTrue(ids(reader(db, f['version'], subjects)) or reader is assembly.approved_rows)
+                for subjects in ([f['subject'].upper()], ['not-a-subject'], []):
+                    self.assertEqual(reader(db, f['version'], subjects), [], (reader.__name__, subjects))
+            self.assertEqual(assembly.subject_scope([f['subject'].upper(), 'x', f['subject']])[1], [f['subject']])
+            # The approved read keeps removed facts: migration 065's index serves its subject scope.
+            self.assertEqual(db.execute("SELECT pg_get_indexdef(indexrelid) d FROM pg_index WHERE indexrelid='facts_subject_current'::regclass").fetchone()['d'],
+                             'CREATE INDEX facts_subject_current ON public.facts USING btree (subject_key) WHERE (NOT superseded)')
+            self.assertIsNone(assembly.subject_scope(None)[1])
+
     def build(self, f, mode):
         """The climb as complete() assembles it under proposal review, ready to persist."""
         with connect() as db:

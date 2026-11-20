@@ -192,6 +192,28 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             work.complete(str(job['id']),2)
             work.complete(str(job['id']),6)
 
+    def test_a_source_busy_with_its_automatic_review_is_a_wait_not_a_failure(self):
+        # sidecar-e7, 2026-11-20: review_context's SKIP LOCKED showed the climb failed for ~30 s and b9's alarm fired.
+        from rockingest_engine import climb_work as work,climb_assembly as assembly,auto_publish
+        f=self.fixture();_,_,owner,_=self.candidate(f)
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
+        with patch.object(assembly,'snapshot',return_value=owner),\
+             patch.object(auto_publish,'review_context',side_effect=ValueError(work.SOURCE_BUSY)):
+            work.complete(str(job['id']),job['generation'])
+        with connect() as db:
+            row=db.execute('SELECT *,retry_at>now() later FROM climb_work WHERE id=%s',(job['id'],)).fetchone()
+            self.assertEqual((row['state'],row['blocker']),('pending',[work.SOURCE_BUSY]))
+            self.assertTrue(row['later'],'tried again shortly')
+            self.assertGreater(row['generation'],row['completed_generation'],'and due again then')
+            self.assertEqual(row['attempts'],job['attempts'],'a wait is not an attempt')
+            self.assertFalse(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='rocksuite.climb_work.failed'",(job['id'],)).fetchone())
+        with patch.object(assembly,'snapshot',return_value=owner),\
+             patch.object(auto_publish,'review_context',side_effect=ValueError('another_error')),self.assertRaises(ValueError):
+            work.complete(str(job['id']),row['generation'])
+
     def test_completion_batch_finishes_known_work_without_starving_discovery(self):
         from rockingest_engine import climb_work as work
         from rockingest_engine.db import enqueue

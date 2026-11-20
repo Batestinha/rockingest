@@ -191,9 +191,19 @@ def _has_boulder_named(db, version, entity):
 
 
 def _deliver_changes(db, version, changed):
-    """An approved statement is not sent again by itself, so a change of what it describes needs its own delivery."""
+    """An approved statement is not sent again by itself, so a change of what it describes needs its own delivery.
+
+    A statement a person sent back keeps their answer: restating it with its place's new kind approves nothing
+    (auto_publish.sent_back; 11-13, names a person had rejected were delivered again this way)."""
+    from .auto_publish import sent_back
     from .place_positions import deliver
-    deliver(db, version, db.execute('SELECT * FROM facts WHERE id=ANY(%s::uuid[]) ORDER BY id', (changed,)).fetchall(), 'what the guide uses these names for')
+    facts = db.execute(f'''SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+        WHERE f.id=ANY(%s::uuid[]) AND NOT {sent_back('r')}
+        AND NOT EXISTS(SELECT 1 FROM decisions d JOIN decision_requests q ON q.id=d.request_id
+            WHERE d.fact_id=f.id AND d.decision IN ('rejected','corrected') AND NOT (q.input ? 'system')) ORDER BY f.id''',
+        (changed,)).fetchall()
+    if facts:
+        deliver(db, version, facts, 'what the guide uses these names for')
 
 
 def located_labels(db, version_id):
