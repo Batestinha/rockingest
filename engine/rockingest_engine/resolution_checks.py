@@ -5,6 +5,7 @@ from psycopg.types.json import Jsonb
 
 from . import blobs, knowledge as k
 from .db import audit, digest
+from .db import reopen_version
 
 POLICY = 'native-resolution-requires-explicit-check-v1'
 MARKER = 'resolutionCheckRecovery'
@@ -55,8 +56,7 @@ def recover(db, row, packet, graph, review, assessment, issues, *, replaced=None
     kind = db.execute('SELECT kind FROM units WHERE id=%s', (identifier,)).fetchone()['kind']
     db.execute('UPDATE interpretation_units SET state=%s,completed_at=NULL WHERE id=%s',
                ('diagnosing' if kind == 'diagnose_interpretation' else 'verifying', row['id']))
-    db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s", (row['version_id'],))
-    db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (row['version_id'],))
+    reopen_version(db, row['version_id'])
     if replaced:
         db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
             WHERE id=%s''', (Jsonb({'replacedByResolutionCheck': str(identifier), 'policy': POLICY,

@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 
 from . import blobs
 from .db import add_unit, audit, canonical, digest, stable_id
+from .db import reopen_version
 
 POLICY = 'native-full-frame-image-variants-v1'
 ALIASES = 'sourceImageProjectionAliases'
@@ -365,8 +366,7 @@ def refresh(db, version_id, *, maximum=2):
             WHERE id=ANY(%s::uuid[])""", (Jsonb(receipt), [u['id'] for u in work]))
         db.execute("""UPDATE interpretation_units SET state='verifying',completed_at=NULL
             WHERE id=ANY(%s::uuid[])""", (roots,))
-        db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s", (version_id,))
-        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
+        reopen_version(db, version_id)
         audit(db, None, 'website.image_variant_comparison_queued', version_id,
               {'policy': POLICY, 'fingerprint': pair['fingerprint'], 'workId': str(identifier),
                'roots': roots, 'sourceValuesAuthored': False, 'nativeChecksAuthored': False})

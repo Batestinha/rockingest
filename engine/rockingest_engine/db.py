@@ -190,6 +190,19 @@ def live_workflow(db, name):
     return bool(db.execute(f'SELECT 1 FROM {LIVE_WORKFLOWS} w WHERE w.name=%s LIMIT 1', (name,)).fetchone())
 
 
+def reopen_version(db, version_id, *, version=True, only_inactive=False):
+    """Reopen a version's interpretation run (and, by default, the version's completion), in the engine's one lock order.
+
+    The version row is taken first, as every source pass takes it, then the run, then the version. ~21 sites wrote the
+    run and then the version, one wrote them the other way round, and passes holding the version lock reopened too:
+    opposite orders, deadlocked at 16:43:24 on 2026-11-20 (interpretation_runs (4,45) against a version row)."""
+    db.execute('SELECT 1 FROM versions WHERE id=%s FOR NO KEY UPDATE', (version_id,))
+    db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s"
+               + (" AND state<>'active'" if only_inactive else ''), (version_id,))
+    if version:
+        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
+
+
 def enqueue(db, name: str, key: str, args: list, *, queue='control', delay=0, priority=None):
     """Publish input and DBOS execution in the caller's PostgreSQL transaction.
 

@@ -21,6 +21,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 from .db import audit
+from .db import reopen_version
 
 POLICY = 'source-attachments-v1'
 SCOPE = 'attachment'
@@ -368,9 +369,7 @@ def extend(db, parent_version):
               {'attachmentVersion': version, 'policy': EXTENSION})
     # A completed run re-opens only when there is something new for it to read.
     if added:
-        db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s AND state<>'active'",
-                   (parent,))
-        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (parent,))
+        reopen_version(db, parent, only_inactive=True)
     announce_read(db, parent, attachments)
     announce_accounted(db, parent, attachments)
     return added

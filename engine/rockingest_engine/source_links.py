@@ -14,6 +14,7 @@ from bs4 import BeautifulSoup, Tag
 
 from . import blobs
 from .db import audit, canonical, digest
+from .db import reopen_version
 
 POLICY = 'captured-source-links-v2'
 PATH_PART = re.compile(r'([\w:-]+):nth-of-type\(([1-9]\d*)\)')
@@ -279,8 +280,7 @@ def refresh(db, version_id):
             engine.save_findings(db, row, row['revision_id'], issues, 'source_links_upgrade')
             engine.next_review(db, row, updated, graph, cycle=POLICY)
             db.execute('UPDATE interpretation_units SET completed_at=NULL WHERE id=%s', (row['id'],))
-            db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s", (version_id,))
-            db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
+            reopen_version(db, version_id)
         audit(db, None, 'interpretation.source_links_checked', row['id'],
               {'policy': POLICY, 'targets': changed, 'candidateChanged': False,
                'nativeChecksChanged': False, 'originalsChanged': False, 'humanApprovalCreated': False})

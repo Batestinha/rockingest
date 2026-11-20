@@ -1,4 +1,5 @@
 """Fresh-run completion policy; retained runs keep their historical semantics."""
+from .db import reopen_version
 POLICY = 'verified-completion-v1'
 
 
@@ -19,8 +20,7 @@ def block(db, row, unit, reason, details=None):
     from .db import audit
     db.execute("""UPDATE interpretation_units SET state='blocked',technical_blocker=%s,
         blocked_at=coalesce(blocked_at,now()),completed_at=NULL WHERE id=%s""", (reason,row['id']))
-    db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s", (row['version_id'],))
-    db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (row['version_id'],))
+    reopen_version(db, row['version_id'])
     # Close this bounded execution, retaining the root's unfinished obligation.
     db.execute("""UPDATE units SET receipt=%s,completed_at=now(),retry_at=NULL,error_code=NULL
         WHERE id=%s AND receipt IS NULL""", (Jsonb({'technicalBlocker':reason,'acceptedCoverage':False}),unit['id']))
@@ -221,8 +221,7 @@ def reopen_settled(db, version_id, reasons):
               {'reason': row['settled_reason'], 'comparison': bool(comparison)})
         reopened.append(str(row['id']))
     if reopened:
-        db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s", (version_id,))
-        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
+        reopen_version(db, version_id)
     return reopened
 
 
@@ -255,8 +254,7 @@ def rerun_unresolved_comparisons(db, version_id):
         audit(db, None, 'interpretation.settlement_reopened', row['id'],
               {'reason': row['settled_reason'], 'comparison': True, 'rerun': True, 'forgottenPlans': len(forgotten)})
     if rows:
-        db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s", (version_id,))
-        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
+        reopen_version(db, version_id)
     return [str(row['id']) for row in rows]
 
 

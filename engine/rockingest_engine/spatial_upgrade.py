@@ -8,6 +8,7 @@ import json
 import re
 from . import blobs, knowledge as k
 from .db import audit
+from .db import reopen_version
 
 RECIPE='source-geographic-coverage-v1'
 CUES=re.compile(r'\b(?:GPS|EPSG|WGS\s*84|UTM|coordenadas?|coordinates?|latitude|longitude)\b|'
@@ -35,7 +36,6 @@ def refresh(db,version_id):
             save_findings(db,row,row['revision_id'],issues,'geography_upgrade')
             next_review(db,row,packet,graph,cycle=RECIPE)
             db.execute('UPDATE interpretation_units SET completed_at=NULL WHERE id=%s',(row['id'],))
-            db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
-            db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+            reopen_version(db, version_id)
         audit(db,None,'interpretation.geography_upgraded',row['id'],{'recipe':RECIPE,'reviewedAnchors':[a['id'] for a in anchors] if not native_contract else [],
             'candidateChanged':False,'humanApprovalCreated':False})

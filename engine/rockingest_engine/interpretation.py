@@ -14,6 +14,7 @@ from . import blobs, knowledge as k, interpretation_evidence as evidence
 from .db import add_unit, audit, canonical, connect, digest, stable_id
 from .semantics import obj, STRING
 from . import spatial
+from .db import reopen_version
 
 KINDS=('understand','review_interpretation','repair_interpretation','diagnose_interpretation','format_interpretation')
 LEGACY=('extract','verify','correct')
@@ -497,8 +498,7 @@ def refresh_identity_citations(db, version_id):
             db.execute(f'''UPDATE facts f SET ready=false WHERE ready AND NOT ({protected_sql()})
                 AND id IN (SELECT fact_id FROM interpretation_publications WHERE interpretation_id=%s)''',(row['id'],))
             db.execute('UPDATE topo_features SET ready=false WHERE interpretation_id=%s',(row['id'],))
-            db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
-            db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+            reopen_version(db, version_id)
             # work() renews all relationship checks whose context changed;
             # independent geometry and attribute checks retain their receipts.
             work(db,row,'review_interpretation',packet,targets=targets,cycle=IDENTITY_CITATION_POLICY)
@@ -597,8 +597,7 @@ def refresh_identity_support(db,version_id):
                         'Check source identity and physical relationships against these originals. Do not delegate '
                         'missing application context to a human, and do not reuse a key merely because its name matches. '
                         'An unavailable superseded key is not an obligation to recreate that orphan identity.')
-            db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
-            db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+            reopen_version(db, version_id)
         audit(db,None,'interpretation.identity_support_checked',row['id'],
               {'policy':IDENTITY_SUPPORT_REVIEW_POLICY,'revisionId':str(row['revision_id']),
                'sourceAnchorsAdded':sorted(added),'targets':targets,
@@ -996,8 +995,7 @@ def refresh_contract(db, version_id):
                 AND id IN (SELECT fact_id FROM interpretation_publications WHERE interpretation_id=%s
                   AND target=ANY(%s))''',(row['id'],[f['target'] for f in issues]))
             db.execute("UPDATE interpretation_units SET state=CASE WHEN state='complete' THEN 'repairing' ELSE state END,completed_at=NULL WHERE id=%s",(row['id'],))
-            db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
-            db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+            reopen_version(db, version_id)
             if not pending:
                 queue_repair(db,row,packet,graph,cycle=k.REFERENCE_POLICY+':'+str(row['revision_id']))
         audit(db,None,'interpretation.contract_validated',row['id'],
@@ -1555,8 +1553,7 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
     db.execute("""UPDATE interpretation_units SET state='verifying',completed_at=NULL,
         budget_from=CASE WHEN %s THEN budget_from ELSE now() END,settled_revision_id=NULL,
         technical_blocker=NULL,blocked_at=NULL WHERE id=%s""",(technical,identifier))
-    db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(row['version_id'],))
-    db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(row['version_id'],))
+    reopen_version(db, row['version_id'])
     audit(db,None,'interpretation.claim_recheck_requested',identifier,
           {'requestId':request_id,'workId':str(work_id),'targets':required,'reason':reason,
            'withheldFacts':[str(f['id']) for f in withheld],'candidateChanged':False,'technical':technical,
@@ -2061,7 +2058,7 @@ def apply_feedback(db,version_id):
                  feedbackId=feedback_ids[0],feedbackIds=feedback_ids,instructions=first['prompt'],cycle=feedback_ids[0])
             db.execute("""UPDATE interpretation_units SET state='repairing',completed_at=NULL,budget_from=now(),
                 technical_blocker=NULL,blocked_at=NULL,settled_revision_id=NULL WHERE id=%s""",(row['id'],))
-            db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
+            reopen_version(db, version_id, version=False)
             for feedback in feedbacks:
                 audit(db,feedback['actor_id'],'interpretation.feedback_bound',feedback['id'],
                       {'interpretationId':str(row['id']),'targets':individual_targets[str(feedback['id'])],

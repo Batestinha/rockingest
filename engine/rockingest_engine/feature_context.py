@@ -3,6 +3,7 @@ import json
 
 from . import blobs,knowledge as k,source_retrieval
 from .db import audit,canonical,digest
+from .db import reopen_version
 
 POLICY='original-symbol-context-review-v2'
 
@@ -97,8 +98,7 @@ def refresh(db,version_id):
                 db.execute('UPDATE interpretation_units SET evidence_blob=%s,completed_at=NULL WHERE id=%s',
                            (blobs.put(canonical(enriched)),row['id']))
                 next_review(db,row,enriched,graph,cycle=POLICY)
-                db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
-                db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+                reopen_version(db, version_id)
         audit(db,None,'interpretation.feature_context_checked',row['id'],
               {'policy':POLICY,'reviewedAnchors':{key:sorted(refs) for key,refs in reviewed.items()},
                'candidateChanged':False,'humanApprovalCreated':False})

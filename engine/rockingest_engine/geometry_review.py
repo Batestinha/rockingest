@@ -6,6 +6,7 @@ Old graphs, paid receipts and budgets are retained for the native reviewer.
 import json
 
 from .db import audit, canonical, digest
+from .db import reopen_version
 
 POLICY = 'labelled-source-line-comparison-v1'
 KINDS = {'route_line', 'access_path'}
@@ -71,8 +72,7 @@ def refresh(db, version_id):
             db.execute('UPDATE interpretation_units SET evidence_blob=%s WHERE id=%s',
                        (blobs.put(canonical(upgraded)), row['id']))
             engine.next_review(db, row, upgraded, graph, cycle=POLICY, instructions=GUIDANCE)
-            db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s", (version_id,))
-            db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
+            reopen_version(db, version_id)
             queued += 1
         audit(db, None, 'interpretation.geometry_review_upgraded', row['id'], {
             'policy': POLICY, 'revisionId': str(row['revision_id']), 'targets': targets,
