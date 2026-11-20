@@ -324,6 +324,77 @@ class OnlyASiblingsOwnPageIsShared(unittest.TestCase):
         self.assertNotIn('cavalo', used)
 
 
+CINZENTOS_PIN = {'name': 'Parking Cinzentos', 'point': [-9.472199, 38.740308], 'where': 'on the map the guide links to'}
+CAVALO_PIN = {'name': 'Parking Praia Cavalo', 'point': [-9.4846197, 38.8015367], 'where': 'on the map the guide links to'}
+
+
+class SiblingAccessIsInheritedOnlyOnceVerified(unittest.TestCase):
+    """Cabo da Roca, 2026-11-20: Boulder do Abano and Praia Adraga were read from a sibling's page and claimed nothing."""
+    ABANO = {'sector': {'key': 'abano', 'subject': 'fb4a697e', 'name': 'Boulder do Abano'},
+             'said': [{'ref': 'L1', 'subject': 'Cinzentos', 'field': 'access', 'fact': 'f1', 'page': 'p1', 'shared': 'page of Guincho',
+                       'text': 'Dirigir até Forte do Guincho e estacionar. Em seguida, seguir o trilho bem marcado em direção ao norte.'}],
+             'parkings': {'P1': {**CINZENTOS_PIN, 'basis': 'map_pin', 'sharedFrom': 'page of Guincho'}}, 'trails': [], 'drawn': [],
+             'inherited': [
+                 {'ref': 'I1', 'field': 'served_by_parking', 'fact': 'be878c95', 'from': 'page of Guincho',
+                  'value': {'schemaVersion': 1, 'parking': CINZENTOS_PIN, 'evidence': 'The parking pin “Parking Cinzentos” on the guide\'s linked map “sector cinzentos”.'},
+                  'text': 'page of Guincho: parking “Parking Cinzentos”.'},
+                 {'ref': 'I2', 'field': 'approach_route', 'fact': 'f07ddd32', 'from': 'page of Guincho',
+                  'value': {'schemaVersion': 1, 'name': 'Acesso Cinzentos', 'metres': None, 'minutes': None, 'parking': CINZENTOS_PIN,
+                            'directions': None, 'lineOrigin': 'linked-map', 'safetyStars': None, 'steepnessStars': None,
+                            'line': {'type': 'LineString', 'coordinates': [[-9.472199, 38.740308], [-9.4718888, 38.7409654]]}},
+                  'text': 'page of Guincho: from “Parking Cinzentos”, the walk “Acesso Cinzentos” drawn on the guide\'s map'}]}
+    NOTHING = {'approaches': [], 'parkings': [], 'tide': []}
+
+    def test_the_sibling_s_parking_and_walk_are_each_asked_for_this_sector(self):
+        asked = {c['id']: c for c in access.claims(self.ABANO, self.NOTHING)}
+        self.assertEqual(sorted(asked), ['I1', 'I2'], 'Proposed whatever the reader claimed')
+        self.assertTrue(all(c['kind'] == 'inherited_applies' and c['inheritedFrom'] == 'page of Guincho' for c in asked.values()))
+
+    def test_abano_gets_forte_do_guincho_s_parking_and_trail_once_confirmed_for_it(self):
+        wanted = access.wanted_facts(self.ABANO, self.NOTHING, {'I1', 'I2'})
+        self.assertEqual(sorted(field for field, *_ in wanted), ['approach_route', 'served_by_parking'])
+        parking = next(value for field, _i, value, _l in wanted if field == 'served_by_parking')
+        self.assertEqual(parking['parking']['point'], CINZENTOS_PIN['point'])
+        self.assertEqual({line['fact'] for *_rest, line in wanted}, {'be878c95', 'f07ddd32'}, 'Cited as the sibling\'s own facts')
+
+    def test_a_refused_inheritance_writes_nothing_and_the_sector_stays_held(self):
+        self.assertEqual(access.wanted_facts(self.ABANO, self.NOTHING, set()), [])
+        self.assertEqual([f for f, *_ in access.wanted_facts(self.ABANO, self.NOTHING, {'I1'})], ['served_by_parking'],
+                         'Only what was confirmed for this sector')
+
+    ADRAGA = {'sector': {'key': 'adraga', 'subject': 'd8bd98db', 'name': 'Praia Adraga'},
+              'said': [{'ref': 'L1', 'subject': 'Praia do Cavalo', 'field': 'access', 'fact': 'f2', 'page': 'p2',
+                        'shared': 'page of Praia do Cavalo',
+                        'text': 'Seguir de carro até à Praia da Adraga (perto de Almoçageme) e estacionar no amplo estacionamento junto ao restaurante da praia.'}],
+              'parkings': {'P1': {**CAVALO_PIN, 'basis': 'map_pin', 'sharedFrom': 'page of Praia do Cavalo'}}, 'trails': [], 'drawn': []}
+    WORDED = {'approaches': [], 'tide': [], 'parkings': [{'name': 'amplo estacionamento junto ao restaurante da praia', 'parking': None,
+              'quote': 'estacionar no amplo estacionamento junto ao restaurante da praia'}]}
+
+    def test_a_worded_parking_is_asked_against_the_sibling_s_pin(self):
+        asked = {c['id']: c for c in access.claims(self.ADRAGA, self.WORDED)}
+        self.assertEqual(asked['K0P1']['kind'], 'parking_match')
+        self.assertEqual(asked['K0P1']['sharedFrom'], 'page of Praia do Cavalo')
+        self.assertIn('SK0', asked, 'and whether the words reach this sector at all')
+
+    def test_adraga_s_beach_lot_is_the_pin_once_both_are_confirmed(self):
+        wanted = access.wanted_facts(self.ADRAGA, self.WORDED, {'K0P1', 'SK0'})
+        self.assertEqual([field for field, *_ in wanted], ['served_by_parking'], 'A placed parking; no walk, so C asks')
+        self.assertEqual(wanted[0][2]['parking']['point'], CAVALO_PIN['point'])
+        self.assertEqual(access.wanted_facts(self.ADRAGA, self.WORDED, {'SK0'}), [], 'Not the pin: the lot stays unplaced')
+        self.assertEqual(access.wanted_facts(self.ADRAGA, self.WORDED, {'K0P1'}), [], 'Not this sector\'s words: nothing')
+
+    def test_inherited_items_are_read_from_the_shared_places_own_facts(self):
+        rows = [{'id': 'be878c95', 'field': 'served_by_parking', 'source_subject_id': 'guincho',
+                 'value': self.ABANO['inherited'][0]['value']},
+                {'id': 'f07ddd32', 'field': 'approach_route', 'source_subject_id': 'guincho',
+                 'value': self.ABANO['inherited'][1]['value']}]
+        found = access.inherited_access(Script(rows), {'id': 'v'}, {'guincho': 'page of Guincho'})
+        self.assertEqual([(i['ref'], i['field'], i['fact']) for i in found],
+                         [('I1', 'approach_route', 'f07ddd32'), ('I2', 'served_by_parking', 'be878c95')])
+        self.assertIn('Acesso Cinzentos', found[0]['text'])
+        self.assertIn('Parking Cinzentos', found[1]['text'])
+
+
 class NothingWrittenIsSaidOnceNeverSkippedSilently(unittest.TestCase):
     def test_a_sector_with_no_words_anywhere_is_audited_once_per_evidence_state(self):
         from unittest.mock import patch
