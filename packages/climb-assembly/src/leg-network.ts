@@ -26,7 +26,9 @@ export function metres(a:readonly number[],b:readonly number[]){
 }
 
 /** The plan, or undefined when every leg already starts at its parking (each line is its own approach, as before). */
-export function planLegNetwork(legs:readonly NetworkLeg[],arrives?:(coordinates:readonly ApproachCoordinate[])=>boolean):LegPlan|undefined{
+export function planLegNetwork(legs:readonly NetworkLeg[],arrives?:(coordinates:readonly ApproachCoordinate[])=>boolean,
+  /** A leg the guide itself names as this sector's access: its own approach even where other walks continue from it. */
+  keep?:(leg:number)=>boolean):LegPlan|undefined{
   if(legs.length<2)return undefined;
   const atParking=legs.map(l=>Boolean(l.parking&&l.coordinates.length&&metres(l.coordinates[0]!,l.parking)<=LEG_PARKING_METRES));
   if(atParking.every(Boolean))return undefined;
@@ -120,7 +122,7 @@ export function planLegNetwork(legs:readonly NetworkLeg[],arrives?:(coordinates:
   for(const [l,target] of destinations){
     const steps=walk(target);
     const walkCoordinates=joined(steps.map(s=>s.forward?pieces[s.piece]!.coordinates:[...pieces[s.piece]!.coordinates].reverse()));
-    if(through.has(target)&&!(arrives?.(walkCoordinates)??false)){routes.set(l,{prefix:true});continue;}
+    if(through.has(target)&&!(arrives?.(walkCoordinates)??false)&&!keep?.(l)){routes.set(l,{prefix:true});continue;}
     // In a tree every walk passes a piece the same way: each piece is turned once.
     for(const s of steps)if(!s.forward)backwards.add(s.piece);
     routes.set(l,{pieces:steps.map(s=>s.piece),root:rootOf.get(target)!});
@@ -137,4 +139,16 @@ function joined(parts:readonly (readonly ApproachCoordinate[])[]){
 
 function approachMetres(c:readonly ApproachCoordinate[]){
   let total=0;for(let i=1;i<c.length;i++)total+=metres(c[i-1]!,c[i]!);return total;
+}
+
+/** Comparable place words: accents, case, spacing and punctuation never decide. */
+export function placeWords(text:string|null|undefined){
+  return (text??'').normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase('pt').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+}
+/** Whether a drawn leg's name is the guide's access to this sector ("Acesso Ponta Atlântica" for Ponta Atlântica). */
+export function namesSectorAccess(name:string|null|undefined,sectorName:string|null|undefined){
+  const sector=placeWords(sectorName);
+  if(!sector)return false;
+  const words=placeWords(name).replace(/^(acesso|access|approach|aproximacao|caminho|trilho)( (a|ao|as|aos|de|do|da|dos|das|para|to))? /u,'');
+  return words===sector;
 }

@@ -9,7 +9,7 @@ import {snapLineToSegments,type SnapCandidate} from '@batestinha/rockexplorer/cl
 import {estimatedEntry,guideSection} from '@batestinha/rockexplorer/climbing/guide-access';
 import type {ApproachSection} from '@batestinha/rockexplorer/climbing/approach-network';
 import {approachSectorArrival,clipLineAtArrival,type SectorPolygon} from '@batestinha/rockexplorer/map/approach-clip';
-import {planLegNetwork,type LegPlan} from './leg-network.js';
+import {planLegNetwork,namesSectorAccess,type LegPlan} from './leg-network.js';
 type ImportApproachRouter={route(line:ApproachCoordinate[],radius:number,ends:{start:boolean;end:boolean}):ApproachSection[]|undefined};
 
 export type ReusableSegment=SnapCandidate&{visibility:Visibility};
@@ -62,7 +62,9 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
   /** The PARKING record of a parking place the source states, for a claim that names it by its source subject. */
   subjectParking?:(subjectId:string)=>string|undefined;
   /** Drawn legs no parking reaches: held, never delivered alone (leg-network). */
-  held?:{name:string;evidenceIds:string[];reason:string}[]}){
+  held?:{name:string;evidenceIds:string[];reason:string}[];
+  /** The sector's name: a leg named as its access is its own approach (leg-network). */
+  sectorName?:string|null}){
   const result:{id:string;contribution:Contribution;aliases:string[]}[]=[];
   const candidates=input.segments??[];
   /** Approach statements already made in this call, by their exact content. */
@@ -89,7 +91,8 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
       const same=sameStatement(claim);if(seen.has(same))continue;seen.add(same);legRows.push({row,claim});}}
   const footprint=input.sectorFootprint;
   const plan:LegPlan|undefined=planLegNetwork(legRows.map(l=>({coordinates:l.claim.line!.coordinates,parking:l.claim.parking?.point??null})),
-    footprint?coordinates=>Boolean(approachSectorArrival(footprint,[...coordinates])):undefined);
+    footprint?coordinates=>Boolean(approachSectorArrival(footprint,[...coordinates])):undefined,
+    leg=>namesSectorAccess(legRows[leg]!.claim.name,input.sectorName));
   const legOf=new Map(legRows.map((l,i)=>[sameStatement(l.claim),i]));
   /** One PATH_SEGMENT per leg piece, made once and shared by every walk through it, under its own leg's statement. */
   const pieceSegments=new Map<string,string[]>();

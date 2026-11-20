@@ -1,6 +1,6 @@
 import {describe,it,expect} from 'vitest';
 import {readFileSync} from 'node:fs';
-import {planLegNetwork,metres} from '../src/leg-network.js';
+import {planLegNetwork,metres,namesSectorAccess} from '../src/leg-network.js';
 
 type Leg={name:string;line:[number,number][];parking:{name:string;point:[number,number]}};
 const legs:Leg[]=JSON.parse(readFileSync(new URL('./ponta-atlantica-legs.json',import.meta.url),'utf8'));
@@ -46,11 +46,11 @@ describe('delivered as one approach per destination, walked from the parking thr
     derivation:{origin:'SOURCE',recipe:'linked-map-access-v1',inputs:[],scannerDerived:false},
     citation:{sourceDocumentId:version,pageId:randomUUID(),pageNumber:1,sourceText:'map',imageUrl:null,locator:{},evidenceSha256:'a'.repeat(64)},
     approval:{kind:'fact_decision'}}} as never);
-  const contribute=(extra:Leg[]=[],footprint:unknown=null)=>{
+  const contribute=(extra:Leg[]=[],footprint:unknown=null,sectorName:string|null=null)=>{
     const ids=new Map<string,string>(),held:{name:string;evidenceIds:string[];reason:string}[]=[];
     const out=sourceAccessContributions({key:sector,sourceId,subjectId:sector,sectorId:sector,parentId:null,visibility:'PUBLIC',
       rows:[...legs,...extra].map(row),identity:k=>{const id=ids.get(k)??randomUUID();ids.set(k,id);return id;},parkings:new Map() as PlannedParkings,
-      sectorFootprint:footprint as never,held});
+      sectorFootprint:footprint as never,held,sectorName});
     const byId=new Map(out.map(r=>[r.id,r.contribution.fields]));
     return {out,held,byId,approaches:out.filter(r=>r.contribution.fields.kind==='APPROACH').map(r=>r.contribution.fields)};
   };
@@ -72,6 +72,17 @@ describe('delivered as one approach per destination, walked from the parking thr
     expect(new Set(segments.map(s=>s.id)).size).toBe(segments.length);
   });
 
+  it('with the sector named, its own access leg is a fourth approach ending at the guide\'s clifftop',()=>{
+    const {approaches,byId}=contribute([],null,'Ponta Atlântica');
+    expect(approaches.map(a=>a.name).sort()).toEqual(['Acesso Ponta Atlântica','Acesso Rappel Ponta Atlântica','Acesso Sul Ponta Atlântica','Acesso Tsunami']);
+    const own=approaches.find(a=>a.name==='Acesso Ponta Atlântica')!;
+    const line=joinApproachCoordinates(own.segmentIds.map(id=>joinApproachCoordinates(byId.get(id)!.pathSections!.map(s=>s.coordinates))));
+    expect(line.at(-1)).toEqual(legs[byName('Acesso Ponta Atlântica')]!.line.at(-1));
+    expect(metres(line[0]!,legs[0]!.parking.point)).toBeLessThanOrEqual(30);
+    const rappel=approaches.find(a=>a.name==='Acesso Rappel Ponta Atlântica')!;
+    expect(rappel.segmentIds.slice(0,own.segmentIds.length)).toEqual(own.segmentIds);
+  });
+
   it('a drawn leg no parking reaches is held and listed, never delivered alone',()=>{
     const stray:Leg={name:'Stray line',line:[[-9.50,38.70],[-9.501,38.701]],parking:legs[0]!.parking};
     const {approaches,held}=contribute([stray]);
@@ -88,5 +99,16 @@ describe('delivered as one approach per destination, walked from the parking thr
       const line=joinApproachCoordinates(a.segmentIds.map(id=>joinApproachCoordinates(byId.get(id)!.pathSections!.map(s=>s.coordinates))));
       expect(line.length).toBeGreaterThan(1);
     }
+  });
+});
+
+describe('the leg the guide names as this sector\'s access is its own approach (contract session, 2026-11-20)',()=>{
+  it('matches the guide\'s naming, never a numbered or other place\'s leg',()=>{
+    expect(namesSectorAccess('Acesso Ponta Atlântica','Ponta Atlântica')).toBe(true);
+    expect(namesSectorAccess('acesso ponta atlantica','Ponta Atlântica')).toBe(true);
+    expect(namesSectorAccess('Access to Ponta Atlântica','Ponta Atlântica')).toBe(true);
+    expect(namesSectorAccess('Acesso Ponta Atlantica 1','Ponta Atlântica')).toBe(false);
+    expect(namesSectorAccess('Acesso Tsunami','Ponta Atlântica')).toBe(false);
+    expect(namesSectorAccess('Acesso Ponta Atlântica',null)).toBe(false);
   });
 });

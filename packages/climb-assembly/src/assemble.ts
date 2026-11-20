@@ -352,7 +352,8 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
         sectorFootprint:records.find(r=>r.id===canonical(sector))?.fields.spatial.footprint??null,
         priorParking:id=>{const state=accepted.get(id);const point=state?.corrections.spatial?.point;
           const retained=state?.record;return point?{point:point.coordinates,estimated:false,corrected:true}:retained?.spatial.point?{point:retained.spatial.point.coordinates,estimated:Boolean(retained.parkingEstimate)}:undefined;},
-        identity:key=>aliases.get(key)??identity(key),parkings:new Map(),known:key=>aliases.get(key),held:heldApproaches});
+        identity:key=>aliases.get(key)??identity(key),parkings:new Map(),known:key=>aliases.get(key),held:heldApproaches,
+        sectorName:records.find(r=>r.id===canonical(sector))?.fields.name??null});
       for(const a of access){
         const fields=a.contribution.fields,prior=accepted.get(a.id)?.record;
         if(fields.kind==='PARKING'&&prior?.kind==='PARKING'&&prior.stage!=='ARCHIVED'){
