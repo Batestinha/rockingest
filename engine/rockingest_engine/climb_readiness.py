@@ -58,12 +58,18 @@ def required_subject_targets(graph, packet, ref):
     return required
 
 
-def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obligations=None, approval_optional=False):
+def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obligations=None, approval_optional=False, why=None):
     """Subjects whose required evidence is ready, checked and approved.
 
     ``approval_optional`` answers whether a person's approval is all that is
     missing: an import proposal is shown for review only then. Every native
     check, capture and render obligation still holds the subject.
+
+    A reading that could not finish (an exhausted budget, a review loop) is held (settlement mode 'hold', the
+    default): what it did not verify holds the subject with 'held:<root>' (source_review_held:<root>), and 'withheld'
+    too where an identity or structural finding rejected it (identity_unresolved:<subject>). Under 'settle' a reading
+    settled at its current revision published its unaccepted records as uncertain, review questions rather than work,
+    so only what it withheld holds a subject ('withheld'). ``why`` receives each held subject's reasons.
     """
     from .current_publications import active_sql, POLICY as PROJECTION_POLICY
     from .retired_reviewers import lapsed
@@ -75,6 +81,9 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obliga
         raise ValueError('climb_subject_bound')
     keys={r['entity_key']:str(r['source_subject_id']) for r in bindings}
     held=set()
+
+    def because(subject,reason):
+        if why is not None:why.setdefault(subject,set()).add(reason)
     facts=db.execute('''SELECT f.id,f.subject_key,f.page_id,f.ready,f.field,
         EXISTS(SELECT 1 FROM decisions d JOIN decision_requests q ON q.id=d.request_id
           WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256 AND d.decision='approved' AND q.state='committed'
@@ -86,7 +95,7 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obliga
         raise ValueError('climb_readiness_bound')
     for fact in facts:
         if not fact['ready'] or not (fact['approved'] or approval_optional):
-            held.add(keys[fact['subject_key']])
+            held.add(keys[fact['subject_key']]);because(keys[fact['subject_key']],'facts')
     units=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
         AND NOT EXISTS(SELECT 1 FROM interpretation_reconciliations r WHERE r.interpretation_id=i.id
           AND r.protocol=%s AND NOT(r.field=ANY(%s))) AND (
@@ -114,6 +123,11 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obliga
     # comparison cannot reopen independently checked identity or parentage.
     # Any identity recheck it requests still holds through the original source.
     from .interpretation import graph_for,check_status
+    from .interpretation_budget import held_reading,settlement_mode
+    modes=[]
+    def settling():
+        if not modes:modes.append(settlement_mode(db))
+        return modes[0]=='settle'
     from .interpretation_publish import projected_identities, verification_closure
     def pending(subject, unit, targets):
         if pending_work is not None:
@@ -134,7 +148,7 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obliga
     if len(heads)>100000:raise ValueError('climb_readiness_bound')
     for head in heads:
         subject=keys[head['subject_key']]
-        held.add(subject)
+        held.add(subject);because(subject,'projection')
         pending(subject,{'id':head['interpretation_id'],'revision_id':head['revision_id']},head['required_targets'])
     for unit in units:
         if not unit['revision_id']:
@@ -142,7 +156,7 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obliga
             # cannot be mistaken for absent photo, line or ancestry evidence.
             unknown={keys[f['subject_key']] for f in facts if str(f['page_id']) in unit['page_ids']}
             held.update(unknown)
-            for subject in unknown:pending(subject,unit,[])
+            for subject in unknown:pending(subject,unit,[]);because(subject,'discovery')
             continue
         graph=graph_for(db,unit)
         packet=json.loads(blobs.read(unit['evidence_blob']))
@@ -151,7 +165,27 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obliga
         required_by={ref:required_subject_targets(graph,packet,ref) for ref in owners}
         if not any(required_by.values()):continue
         hashes,checks=check_status(db,unit,graph,packet)
-        verified=verification_closure(graph,packet,lambda target:checks.get(target)=='accepted')
+        settled=(unit['state']=='complete' and unit.get('settled_revision_id') is not None
+                 and str(unit['settled_revision_id'])==str(unit['revision_id']))
+        # A held reading, and under 'hold' a reading settled before it, holds what it did not verify, visibly.
+        holding=held_reading(unit) or settled and not settling()
+        guarded=set()
+        if settled or holding:
+            from .interpretation import findings as open_findings
+            from .interpretation_budget import guarded_targets
+            guarded={f['target'] for f in knowledge.validate(graph,packet)}|guarded_targets(open_findings(db,unit['id']))
+        if settled and not holding:
+            # Exactly what its settled publication emitted (interpretation_publish.publish with settled notes).
+            from .interpretation import findings as open_findings
+            from .interpretation_budget import disputed as disputed_notes, guarded_targets
+            issues=open_findings(db,unit['id'])
+            notes=disputed_notes(graph,hashes,checks,issues)
+            withheld={f['target'] for f in knowledge.validate(graph,packet)}|guarded_targets(issues)
+            def usable(target,checks=checks,notes=notes,withheld=withheld):
+                return (checks.get(target)=='accepted' or target in notes) and target not in withheld and 'graph' not in withheld
+        else:
+            def usable(target,checks=checks):return checks.get(target)=='accepted'
+        verified=verification_closure(graph,packet,usable)
         for ref,required in required_by.items():
             subject=owners[ref]
             from .climb_context_work import targets as context_targets
@@ -166,15 +200,19 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obliga
                         not t.startswith(('entity:','feature:')) or t in verified),
                     'proof':{'workId':str(proofs[t]['work_id']),'dependencySha256':hashes[t]}
                         if t in proofs else None} for t in closure if t in hashes}
-            missing={target for target in required if checks.get(target)!='accepted'
+            missing={target for target in required if not usable(target)
                      or target.startswith(('entity:','feature:')) and target not in verified}
             if missing:
                 held.add(subject)
+                if holding:
+                    because(subject,'held:'+str(unit['id']))
+                    if missing&guarded:because(subject,'withheld')
+                else:because(subject,'withheld' if settled else 'open')
                 # A checked child can still be held by an unchecked physical
                 # ancestor. Expose that actual work, not only the blocked child.
                 # This is a scheduling hint; the readiness gate above is unchanged.
                 closure=context_targets(graph,packet,{'targets':sorted(missing)})
-                missing.update(t for t in closure if checks.get(t)!='accepted'
+                missing.update(t for t in closure if not usable(t)
                                or t.startswith(('entity:','feature:')) and t not in verified)
                 pending(subject,unit,missing)
     # Capture/render/extraction for these pages is a prerequisite. Native
@@ -186,4 +224,5 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obliga
         AND u.kind=ANY(%s)''',(version_id,version_id,list(keys),
         ['capture','render','render_web','extract','image_regions','map_calibration'])).fetchall()
     held.update(keys[r['subject_key']] for r in pending)
+    for r in pending:because(keys[r['subject_key']],'capture')
     return frozenset(keys.values())-held

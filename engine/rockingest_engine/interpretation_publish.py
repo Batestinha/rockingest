@@ -366,7 +366,10 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     from .interpretation_budget import settled_notes
     disputed=settled_notes(db,row,graph,deps,checks)
     if disputed is not None:
-        blocked={f['target'] for f in k.validate(graph,packet)}
+        # ...except what an identity or structural finding rejects (interpretation_budget.guarded_targets).
+        from .interpretation import findings as open_findings
+        from .interpretation_budget import guarded_targets
+        blocked={f['target'] for f in k.validate(graph,packet)}|guarded_targets(open_findings(db,row['id']))
     disputed=disputed or {}
     source=db.execute('''SELECT s.id,s.fact_visibility FROM sources s JOIN versions v ON v.source_id=s.id
         WHERE v.id=%s''',(version_id,)).fetchone()

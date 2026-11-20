@@ -101,10 +101,30 @@ def settle_blocked(db, version_id):
     return settled
 
 
+def hold_root(db, row, reason, details=None):
+    """End a source reading that cannot finish without publishing its unaccepted records (settlement mode 'hold').
+
+    It completes unverified at its current reading; what its checks accepted stays published, nothing else is added,
+    and its climbs say source_review_held:<root> (climb_readiness). Human feedback or a routing fix reopens it."""
+    from .db import audit
+    from .interpretation import finish_verified
+    from .interpretation_budget import HELD_PREFIX
+    db.execute('UPDATE interpretation_units SET settled_revision_id=NULL WHERE id=%s', (row['id'],))
+    finish_verified(db, {**row, 'settled_revision_id': None}, verified=False)
+    db.execute('UPDATE interpretation_units SET technical_blocker=NULL,blocked_at=NULL,settled_reason=%s WHERE id=%s',
+               (HELD_PREFIX + reason, row['id']))
+    audit(db, None, 'interpretation.source_review_held', row['id'],
+          {'reason': reason, 'revisionId': str(row['revision_id']) if row['revision_id'] else None,
+           'acceptedCoverage': False, **(details or {})})
+
+
 def settle_root(db, row, reason):
     from .db import audit
     from .interpretation import finish_verified
     from .interpretation_publish import reconcile as reproject
+    from .interpretation_budget import settlement_mode
+    if settlement_mode(db) == 'hold':
+        return hold_root(db, row, reason)
     published = 0
     if row['revision_id']:
         # settled_revision_id makes publication emit unaccepted records as
@@ -160,7 +180,7 @@ def reopen_settled(db, version_id, reasons):
     rows = db.execute("""SELECT i.* FROM interpretation_units i WHERE i.version_id=%s AND i.state='complete'
         AND i.settled_reason=ANY(%s)
         AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'interpretationId'=i.id::text AND u.receipt IS NULL)
-        ORDER BY i.ordinal FOR UPDATE OF i""", (version_id, list(reasons))).fetchall()
+        ORDER BY i.ordinal FOR UPDATE OF i""", (version_id, [*reasons, *('held:' + r for r in reasons)])).fetchall()
     reopened = []
     for row in rows:
         comparison = db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',

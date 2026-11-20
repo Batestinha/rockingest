@@ -4,6 +4,8 @@ Fresh work budgets use semantic review targets, not source block count. Durable
 epochs survive retries, new work IDs and deployments; only actual human feedback
 starts a new epoch. Historical completion semantics remain unchanged.
 """
+import json
+import uuid
 
 from psycopg.types.json import Jsonb
 
@@ -38,11 +40,156 @@ def spent_root(row):
 
     A technical recheck keeps the original budget, so reopening this source only
     blocks and republishes it again, changing the inputs of every comparison
-    that cites it (Cabo 2026-11-02: one root settled 37 times).
+    that cites it (Cabo 2026-11-02: one root settled 37 times). A review loop
+    settled at its current reading is spent the same way; human feedback reopens it.
     """
-    return row['technical_blocker']=='interpretation_budget_exhausted' or (
-        row['settled_reason']=='interpretation_budget_exhausted' and bool(row['settled_revision_id'])
+    if held_reading(row):
+        return True
+    return row['technical_blocker'] in SPENT or (
+        row['settled_reason'] in SPENT and bool(row['settled_revision_id'])
         and str(row['settled_revision_id'])==str(row['revision_id']))
+
+
+# Review and repair rounds that never converge (2026-11-20). Per-epoch budgets restart with each epoch, and a round
+# counts as progress whenever a repair's changed hashes are accepted again, so a root can repeat the same findings for
+# ever: Cabo da Roca's 88515cbe asked for a route-table row outside its slice and a region key the comparison rejects,
+# 66 reviews and 67 repairs over 13 epochs; the 13 roots of 10 rounds or more took 24% of a day's interpretation calls.
+LOOP_REASON = 'interpretation_review_loop'
+SPENT = ('interpretation_budget_exhausted', LOOP_REASON)
+# How a source reading that cannot finish ends (completion_policy.settle_root): an exhausted budget, a review loop, a
+# repeated recovery plan. 'settle' hands its unverified records over as uncertain; 'hold' (the user, 2026-11-20:
+# "hold until marked") publishes none of them and holds the reading visibly, because an uncertain record imports as a
+# plain value: packages/climb-assembly reads neither `uncertain` nor its note. Once the apps mark unverified values,
+# switching to 'settle' settles every held reading.
+SETTLEMENT_MODE = 'interpretation.settlement_mode'
+SETTLEMENT_MODES = ('hold', 'settle')
+# Its own audit resource, so reading the switch is an index lookup (as access_omission's switch).
+SETTLEMENT_MODE_RESOURCE = str(uuid.uuid5(uuid.NAMESPACE_URL, 'rockingest:' + SETTLEMENT_MODE))
+# A held reading's settled_reason: this prefix and the reason it could not finish.
+HELD_PREFIX = 'held:'
+LOOP_KINDS = ('review_interpretation', 'repair_interpretation', 'diagnose_interpretation')
+# The same findings raised again by this many consecutive reviews, with no fewer of them, are stagnation.
+LOOP_WINDOW = 3
+# Completed rounds a root may take over all its epochs; after it, a fresh epoch (human feedback) still gets a few.
+LIFETIME_ROUNDS = 60
+REOPEN_ROUNDS = 4
+
+
+def repeated_findings(reviews):
+    """The (target, code) findings each of the newest LOOP_WINDOW reviews raised, newest first; empty while improving."""
+    window = [{(f['target'], f['code']) for f in (review or ())} for review in reviews[:LOOP_WINDOW]]
+    if len(window) < LOOP_WINDOW or not all(window) or len(window[0]) < len(window[-1]):
+        return set()
+    return set.intersection(*window)
+
+
+def review_loop(db, row):
+    """Why this root's review and repair rounds stop before another paid call, or None.
+
+    Either its newest reviews repeat the same findings (repeated_findings), at least one of them in the current epoch
+    so new human feedback is always tried once, or it has taken LIFETIME_ROUNDS rounds over all its epochs and
+    REOPEN_ROUNDS in this one. A root that resolves findings, or raises fewer each review, continues."""
+    since = row.get('budget_from')
+    counts = db.execute('''SELECT count(*) total,count(*) FILTER (WHERE %s::timestamptz IS NULL OR u.completed_at>=%s) epoch
+        FROM units u WHERE u.input->>'interpretationId'=%s AND u.kind=ANY(%s) AND u.receipt IS NOT NULL''',
+        (since, since, str(row['id']), list(LOOP_KINDS))).fetchone()
+    reviews = db.execute('''SELECT u.completed_at,u.receipt->'assessment'->'findings' findings FROM units u
+        WHERE u.input->>'interpretationId'=%s AND u.kind='review_interpretation' AND u.receipt ? 'assessment'
+        -- A review that checked nothing and found nothing says nothing either way (88515cbe had three such).
+        AND (jsonb_array_length(coalesce(u.receipt->'assessment'->'findings','[]'::jsonb))>0
+             OR jsonb_array_length(coalesce(u.receipt->'assessment'->'checks','[]'::jsonb))>0)
+        ORDER BY u.completed_at DESC LIMIT %s''', (str(row['id']), LOOP_WINDOW)).fetchall()
+    found = {'rounds': counts['total'], 'epochRounds': counts['epoch'], 'lifetimeRounds': LIFETIME_ROUNDS}
+    repeated = repeated_findings([r['findings'] for r in reviews])
+    if repeated and (since is None or reviews[0]['completed_at'] >= since):
+        return {**found, 'reason': 'repeated_findings', 'findings': [list(f) for f in sorted(repeated)][:20]}
+    if counts['total'] >= LIFETIME_ROUNDS and counts['epoch'] >= REOPEN_ROUNDS:
+        return {**found, 'reason': 'lifetime_rounds'}
+    return None
+
+
+def settle_loop(db, row, unit, loop):
+    """End a review loop the way an exhausted budget ends: the root settles at its current reading.
+
+    Ingestion never waits for a person (user, 2026-11-01): the unverified readings are handed over as uncertain, each
+    with its open finding as the note, and become review questions. What an identity or structural finding rejects is
+    never published (guarded_targets), and climbs that need it say identity_unresolved."""
+    from . import blobs
+    from .completion_policy import enabled, block, hold_root
+    if not enabled(db, row['version_id']):
+        if settlement_mode(db) == 'hold':
+            return hold_root(db, row, LOOP_REASON)
+        return settle(db, row, unit, loop)
+    from .interpretation import check_status, findings, graph_for
+    from .interpretation_publish import publish
+    graph = graph_for(db, row); packet = json.loads(blobs.read(row['evidence_blob']))
+    deps, checks = check_status(db, row, graph, packet)
+    publish(db, row, graph, packet, checks, deps, unit['id'], {f['target'] for f in findings(db, row['id'])})
+    # Settled or held in the same maintenance pass (completion_policy.settle_blocked -> settle_root); budget recovery
+    # never reopens it.
+    block(db, row, unit, LOOP_REASON, loop)
+
+
+def settlement_mode(db):
+    """The latest switch row's mode; 'hold' until one says otherwise."""
+    row = db.execute('SELECT details FROM audit WHERE resource_id=%s AND action=%s ORDER BY created_at DESC LIMIT 1',
+                     (SETTLEMENT_MODE_RESOURCE, SETTLEMENT_MODE)).fetchone()
+    mode = (row['details'] or {}).get('mode') if row else None
+    return mode if mode in SETTLEMENT_MODES else 'hold'
+
+
+def held_reading(row):
+    """A source reading held at its bound (completion_policy.hold_root)."""
+    return row.get('state') == 'complete' and str(row.get('settled_reason') or '').startswith(HELD_PREFIX)
+
+
+def switch_settlement_mode(db, mode, by, request_id):
+    """Choose how a reading that cannot finish ends. Switching to 'settle' settles every held reading in the next
+    maintenance pass (completion_policy.settle_blocked); switching to 'hold' leaves what was settled as it is.
+    The number of held readings released."""
+    from .db import audit
+    if mode not in SETTLEMENT_MODES or not str(by or '').strip() or not str(request_id or '').strip():
+        raise ValueError('settlement_mode_request_incomplete')
+    audit(db, None, SETTLEMENT_MODE, SETTLEMENT_MODE_RESOURCE, {'mode': mode, 'by': by, 'requestId': request_id})
+    if mode != 'settle':
+        return 0
+    released = db.execute("""UPDATE interpretation_units SET state='blocked',technical_blocker=substr(settled_reason,%s),
+        blocked_at=now(),completed_at=NULL,settled_reason=NULL WHERE state='complete' AND starts_with(settled_reason,%s)
+        RETURNING id,version_id""", (len(HELD_PREFIX) + 1, HELD_PREFIX)).fetchall()
+    for version in sorted({str(r['version_id']) for r in released}):
+        db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s", (version,))
+        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version,))
+    return len(released)
+
+
+def main(argv=None):
+    import argparse
+    from .db import connect
+    parser = argparse.ArgumentParser(description='How a source reading that cannot finish ends: hold (default) or settle.')
+    parser.add_argument('--settlement-mode', choices=SETTLEMENT_MODES)
+    parser.add_argument('--by')
+    parser.add_argument('--request')
+    args = parser.parse_args(argv)
+    with connect() as db:
+        if args.settlement_mode:
+            print(json.dumps({'released': switch_settlement_mode(db, args.settlement_mode, args.by, args.request)}))
+        print(json.dumps({'mode': settlement_mode(db)}))
+
+
+# Open findings that keep a record out of a settled reading's uncertain publication: what an identity check or the
+# structure rejects is not an uncertain value but possibly another place, or no place. Cabo da Roca's 88515cbe would
+# otherwise have published its region under the key the identity comparison rejected (2026-11-20).
+IDENTITY_CODES = frozenset({'identity', 'unknown_existing_identity', 'invalid_identity', 'identity_not_in_evidence',
+                            'duplicate_existing_identity'})
+
+
+def guarded_targets(issues):
+    """Targets of open findings an identity check or the structure raised: never published uncertain.
+
+    An identity finding about a record's parent (parentId) disputes where it belongs, not which place it is: like a
+    containment finding, its record is published uncertain with the finding as its note."""
+    return {issue['target'] for issue in issues if issue['target'] != 'graph' and (issue.get('origin') == 'structural'
+            or issue.get('code') in IDENTITY_CODES and issue.get('property') != 'parentId')}
 
 
 def epoch(row):
@@ -226,6 +373,10 @@ def settle(db, row, unit, spent):
         publish(db,row,graph,packet,checks,deps,unit['id'],{f['target'] for f in findings(db,row['id'])})
         block(db,row,unit,'interpretation_budget_exhausted',spent)
         return
+    if settlement_mode(db) == 'hold':
+        from .completion_policy import hold_root
+        hold_root(db, row, 'interpretation_budget_exhausted', spent)
+        return
     db.execute('UPDATE interpretation_units SET settled_revision_id=revision_id WHERE id=%s', (row['id'],))
     row = {**row, 'settled_revision_id': row['revision_id']}
     graph = graph_for(db, row); packet = json.loads(blobs.read(row['evidence_blob']))
@@ -236,3 +387,7 @@ def settle(db, row, unit, spent):
     audit(db, None, 'interpretation.budget_settled', row['id'],
           {'workId': str(unit['id']), 'revisionId': str(row['revision_id']), **spent,
            'disputedTargets': len(notes), 'published': published, 'acceptedCoverage': False})
+
+
+if __name__ == '__main__':
+    main()
