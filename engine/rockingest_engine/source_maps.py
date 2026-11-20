@@ -365,10 +365,15 @@ def lock_version(db, version_id):
 
 
 def input_digest(db, version_id):
+    # Read through indexes (ingestion speed, 2026-11-20): source maps' units are map_calibration units (both producers
+    # read them back so), and each fact's decisions are probed by fact id. Joined by version, the planner read all
+    # 266k decisions for every current version on every maintain pass (~12 full scans a minute) and Cabo's units
+    # input of all 56k units (2.5-5.5 s a digest). Same rows, so the same digest: nothing is re-planned.
     from .source_map_figures import RECIPE
     return db.execute("""SELECT md5(concat_ws('/', %s::text, markers.sha,
             (SELECT string_agg(u.input_key||u.receipt::text,',' ORDER BY u.input_key) FROM units u
-             WHERE u.version_id=%s AND u.input->>'stage' IN ('source_map_spread','source_map_inventory') AND u.receipt IS NOT NULL),
+             WHERE u.version_id=%s AND u.kind='map_calibration'
+               AND u.input->>'stage' IN ('source_map_spread','source_map_inventory') AND u.receipt IS NOT NULL),
             (SELECT string_agg(a.details->>'planSha256',',' ORDER BY a.id) FROM audit a
              WHERE a.resource_id=%s AND a.action='source.map_spread_adopted'),
             (SELECT string_agg(c.page_id::text||coalesce(c.calibration->>'isMap','false'),',' ORDER BY c.page_id)
@@ -378,7 +383,8 @@ def input_digest(db, version_id):
             (SELECT string_agg(concat_ws(':',p.id,p.sha256,p.image_blob,p.width,p.height),',' ORDER BY p.id)
              FROM pages p WHERE p.version_id=%s),
             (SELECT string_agg(concat_ws(':',d.id,d.decision,d.fact_sha256),',' ORDER BY d.id)
-             FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s AND f.subject_kind IN ('region','area','sector')),
+             FROM facts f CROSS JOIN LATERAL (SELECT d.id,d.decision,d.fact_sha256 FROM decisions d WHERE d.fact_id=f.id OFFSET 0) d
+             WHERE f.version_id=%s AND f.subject_kind IN ('region','area','sector')),
             (SELECT string_agg(b::text,',' ORDER BY b.entity_key) FROM source_entity_bindings b
              JOIN entities e ON e.key=b.entity_key WHERE e.version_id=%s))) AS sha
              FROM (SELECT string_agg(m.id::text||m.fact_sha256||coalesce(e.parent_key,''),',' ORDER BY m.id) AS sha
