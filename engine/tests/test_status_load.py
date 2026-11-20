@@ -29,6 +29,9 @@ class AutoPublishTests(unittest.TestCase):
         # The retired-reviewer reconfirmation runs first in each source's pass; these tests are about the clean batch.
         reconfirm = patch.object(auto_publish, 'reconfirm', return_value=None)
         reconfirm.start(); self.addCleanup(reconfirm.stop)
+        # The operation mode names the decisions' note (operation_modes); these tests are about when a source is read.
+        reason = patch.object(auto_publish, 'reason', return_value=auto_publish.REASON)
+        reason.start(); self.addCleanup(reason.stop)
         auto_publish._checked.clear()
 
     def test_an_unchanged_source_is_not_read_again_until_it_changes_or_is_due(self):
