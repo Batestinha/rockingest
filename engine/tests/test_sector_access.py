@@ -362,6 +362,18 @@ class SiblingAccessIsInheritedOnlyOnceVerified(unittest.TestCase):
         self.assertEqual([f for f, *_ in access.wanted_facts(self.ABANO, self.NOTHING, {'I1'})], ['served_by_parking'],
                          'Only what was confirmed for this sector')
 
+    def test_a_walk_confirmed_from_a_refused_parking_is_held_never_written(self):
+        # The assembler delivers an approach's parking as one of the sector's parkings: a walk alone would bring the
+        # refused parking in through the back door.
+        held = []
+        self.assertEqual(access.wanted_facts(self.ABANO, self.NOTHING, {'I2'}, held), [])
+        self.assertEqual(held, [{'kind': 'inherited_walk_parking_unconfirmed', 'walk': 'Acesso Cinzentos',
+                                 'parking': 'Parking Cinzentos', 'from': 'page of Guincho'}])
+
+    def test_a_walk_from_the_sector_s_own_mapped_parking_needs_no_inherited_parking(self):
+        own = {**self.ABANO, 'parkings': {'P1': {**CINZENTOS_PIN, 'basis': 'map_pin'}}}
+        self.assertEqual([f for f, *_ in access.wanted_facts(own, self.NOTHING, {'I2'})], ['approach_route'])
+
     ADRAGA = {'sector': {'key': 'adraga', 'subject': 'd8bd98db', 'name': 'Praia Adraga'},
               'said': [{'ref': 'L1', 'subject': 'Praia do Cavalo', 'field': 'access', 'fact': 'f2', 'page': 'p2',
                         'shared': 'page of Praia do Cavalo',
