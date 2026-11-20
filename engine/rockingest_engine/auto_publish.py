@@ -352,6 +352,23 @@ def woken(db, version, subjects):
     return found
 
 
+_lapsed_versions = {'at': None, 'ids': frozenset()}
+
+
+def lapsed_versions(db, *, clock=time.monotonic):
+    """The versions with any approval by a retired reviewer on a current fact: the only ones reconfirmable() can find
+    anything in. Read once per RECONFIRM_REREAD_SECONDS for all sources (b9, 2026-11-20: reading each of ~90 automatic
+    versions every window, nearly all with nothing lapsed, unpacked every decision request's input ~9 times a minute
+    while the Hub activity panel timed out). A superset: reconfirmable() still decides each fact."""
+    now = clock()
+    if _lapsed_versions['at'] is None or now - _lapsed_versions['at'] >= RECONFIRM_REREAD_SECONDS:
+        _lapsed_versions.update(at=now, ids=frozenset(str(row['version_id']) for row in db.execute('''
+            SELECT DISTINCT f.version_id FROM retired_reviewers rr JOIN decisions d ON d.actor_id=rr.user_id
+            AND d.decision='approved' JOIN facts f ON f.id=d.fact_id AND f.fact_sha256=d.fact_sha256
+            WHERE NOT f.superseded AND NOT f.removed''').fetchall()))
+    return _lapsed_versions['ids']
+
+
 def reconfirm(db, version, *, clock=time.monotonic):
     """One paced batch of reconfirmations for an automatic source's version: the request id, or None.
 
@@ -364,6 +381,8 @@ def reconfirm(db, version, *, clock=time.monotonic):
     if not db.execute("""SELECT 1 FROM sources s WHERE s.id=%s AND s.retired_at IS NULL
             AND """+approves_sql(), (version['source_id'],)).fetchone():
         return None
+    if key not in lapsed_versions(db, clock=clock):
+        return None  # No retired reviewer's approval on any current fact of this version: nothing to reconfirm.
     empty = _reconfirm_empty.get(key)
     if empty is not None and clock() - empty < RECONFIRM_WINDOW_SECONDS:
         return None
