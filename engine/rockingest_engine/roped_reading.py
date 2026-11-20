@@ -14,6 +14,7 @@ import json
 
 from . import blobs
 from .db import audit
+from .db import reopen_version
 
 POLICY = 'roped-reading-v1'
 # Readings revised from this moment on were made with the guidance in their instructions.
@@ -93,8 +94,7 @@ def refresh(db, version_id):
             # Planned new work, as human feedback is: it starts its own allowance.
             db.execute("""UPDATE interpretation_units SET state='verifying',completed_at=NULL,budget_from=now(),
                 settled_revision_id=NULL,technical_blocker=NULL,blocked_at=NULL WHERE id=%s""", (row['id'],))
-            db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s", (version_id,))
-            db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
+            reopen_version(db, version_id)
             queued += 1
         audit(db, None, 'interpretation.roped_reading_reviewed', row['id'], {
             'policy': POLICY, 'revisionId': str(row['revision_id']), 'targets': reopened, 'workId': str(work_id) if work_id else None,

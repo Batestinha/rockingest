@@ -9,6 +9,7 @@ accepted native check for the exact same local records and original evidence.
 import json
 
 from .db import audit, canonical
+from .db import reopen_version
 
 LEGACY_POLICY = 'independent-source-support-v1'
 POLICY = 'independent-source-support-v2'
@@ -213,9 +214,7 @@ def refresh(db, version_id):
                 # the policy upgrade must never leave a false completion.
                 if not pending:
                     engine.next_review(db, row, after, graph, cycle=POLICY)
-                db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",
-                           (version_id,))
-                db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
+                reopen_version(db, version_id)
             elif not engine.findings(db, row['id']) and not engine.k.validate(graph, after):
                 waiting = db.execute('''SELECT u.* FROM units u WHERE u.input->>'interpretationId'=%s
                     AND u.receipt IS NULL ORDER BY u.ordinal FOR UPDATE''', (str(row['id']),)).fetchall()

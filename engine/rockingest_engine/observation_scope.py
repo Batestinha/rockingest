@@ -1,6 +1,7 @@
 """Keep independent source readings out of one competing revision chain."""
 from . import fact_revisions
 from .db import audit
+from .db import reopen_version
 
 POLICY='reading-scoped-identity-observations-v1'
 
@@ -77,6 +78,5 @@ def refresh(db,version_id):
                  'interpretationId':str(fact['interpretation_id']),
                  'sourceValuesChanged':False,'humanApprovalCreated':False})
     if rows:
-        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
-        db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
+        reopen_version(db, version_id)
     return len(rows)

@@ -1,5 +1,6 @@
 """Version specific field meanings without rechecking unrelated source work."""
 from .db import audit,digest
+from .db import reopen_version
 
 LEGACY_POLICY='climbing-protection-meaning-v1'
 POLICY='climbing-field-meanings-v2'
@@ -73,8 +74,7 @@ def refresh(db,version_id):
             next_review(db,row,packet,graph,scope=targets,cycle=POLICY,
                 instructions=GUIDANCE+'\nApply the supplied claimFieldMeanings to these claims. '
                 'Verify the category without rewriting supported source wording or unrelated geometry.')
-            db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
-            db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+            reopen_version(db, version_id)
             queued+=1
         audit(db,None,'interpretation.claim_meanings_reviewed',row['id'],{
             'policy':POLICY,'revisionId':str(row['revision_id']),'targets':targets,

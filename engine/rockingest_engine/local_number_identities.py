@@ -7,6 +7,7 @@ import json
 
 from . import blobs
 from .db import audit,canonical
+from .db import reopen_version
 
 POLICY='area-local-number-identities-v1'
 RETIRED='retiredAreaNumberIdentityKeys'
@@ -121,8 +122,7 @@ def refresh(db,version_id):
                 (version_id,str(row['id']),list(native.KINDS))).fetchone()
             if not pending:
                 native.next_review(db,row,packet,graph,cycle=POLICY)
-            db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
-            db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+            reopen_version(db, version_id)
         reconcile(db,row,force=True)
         audit(db,None,APPLIED,row['id'],{'policy':POLICY,'revisionId':str(row['revision_id']),
             'retiredKeys':manifest['keys'],'invalidTargets':[f['target'] for f in invalid],
