@@ -51,6 +51,19 @@ def fair_turn(db, version_id):
         (version_id, FAIR_TURN_CALLS)).fetchone()['turn']
 
 
+def admitted_at_dispatch(db, unit):
+    """Whether a queued unit already passed this gate at dispatch, so execution need not ask again.
+
+    The dispatch paths that apply the gate (db._dispatch_units for extract work, place_positions.dispatch_calibration
+    for map work) enqueue at a direct priority, at or above inference_lanes.DIRECT_FLOOR; work queued without the gate
+    (an older release, a recovery) keeps DBOS's default 0 and is still checked. Asked again at the front of the queue,
+    hours after its admission, a unit was refused because earlier guides' state had moved meanwhile, and went to the back
+    again: an Altos Picos access reading at attempt 1,472 after 18 h (2026-11-20)."""
+    from .inference_lanes import DIRECT_FLOOR
+    row = db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s', (unit.get('workflow_id'),)).fetchone()
+    return bool(row) and (row['priority'] or 0) >= DIRECT_FLOOR
+
+
 def blocked(db, unit):
     from .facility_reading import KINDS as FACILITY_KINDS, another_in_flight
     if unit['kind'] in FACILITY_KINDS and another_in_flight(db, unit):

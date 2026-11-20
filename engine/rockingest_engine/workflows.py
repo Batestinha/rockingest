@@ -869,7 +869,7 @@ def attempt_unit(unit_id, attempt):
             return {'retired': True}
     try:
         from .inference_admission import admission,Deferred,AI_KINDS
-        from .source_inference_order import blocked as source_order_blocked
+        from .source_inference_order import blocked as source_order_blocked, admitted_at_dispatch
         from .source_context import bind_cited_context
         from .interpretation_context import attach as attach_interpretation_context
         from .place_positions import calls_a_model
@@ -879,7 +879,7 @@ def attempt_unit(unit_id, attempt):
             if ai:
                 if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
                     raise Deferred('administrative_pause')
-                if source_order_blocked(db,unit):raise Deferred('inference_source_order')
+                if not admitted_at_dispatch(db,unit) and source_order_blocked(db,unit):raise Deferred('inference_source_order')
             unit = bind_cited_context(db, unit)
             unit = attach_interpretation_context(db, unit)
         from .timing import execution
