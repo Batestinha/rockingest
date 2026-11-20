@@ -4,7 +4,7 @@ set -eu
 D=/tmp/sidecar-iq-parity
 IMG=$(docker inspect rockingest-engine-1 --format '{{.Config.Image}}')
 NAME=sidecar-iq-parity-$$
-docker create --rm -i --name "$NAME" --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --memory 2g --cpus 1 \
+docker create --rm -i --name "$NAME" --user 0:0 --cap-drop ALL --cap-add DAC_OVERRIDE --memory 2g --cpus 1 --cgroup-parent topomare-work-heavy.slice --cpu-shares 128 --read-only --tmpfs /tmp:size=256m \
   --network topomare-rockingest-database-v1 \
   -e ENGINE_DATABASE_URL_FILE=/run/secrets/engine-database-url \
   -e ROCKDB_APPROVED_DELIVERY_ORIGIN=http://rockdb-api:3200 \
