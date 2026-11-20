@@ -53,6 +53,20 @@ def quoted(quote, originals):
             at = found + len(part)
         else:
             return True
+    # Or across the sector's consecutive lines, each part within one line, in their order (Monte da Cruz, 2026-11-20:
+    # "7 minutes from park A ... A - Same access as Dinossauros" joins the end of one line to the next; refusing it left
+    # the sector's reading with nothing, and its earlier access was retired).
+    lines = [plain(original) for original in originals]
+    for first in range(len(lines)):
+        index, at = first, 0
+        for part in parts:
+            while index < len(lines) and lines[index].find(part, at) < 0:
+                index, at = index + 1, 0
+            if index >= len(lines) or index > first + len(parts):
+                break
+            at = lines[index].find(part, at) + len(part)
+        else:
+            return True
     return False
 
 
@@ -850,6 +864,24 @@ def commit(db, unit, result):
 
 
 LATE_QUESTIONS = 'access.sector_late_questions'
+
+
+def recovered_quotes(context, receipt):
+    """(reading, refused): the reading with the claims refused only for their quote that the guide's lines now hold
+    (quoted reads an elision across consecutive lines, 2026-11-20), and what stays refused. The same objects when none."""
+    originals = [line['text'] for line in context['said']]
+    back, still = {}, []
+    for refusal in receipt.get('refused') or ():
+        claim, kind = refusal.get('claim') or {}, refusal.get('kind')
+        quote = claim.get('quote') if 'quote' in claim else claim.get('evidence')
+        if refusal.get('reason') == REFUSED_QUOTE and quoted(quote, originals) and not (kind == 'approaches' and direction_label(quote)):
+            back.setdefault(kind, []).append(claim)
+        else:
+            still.append(refusal)
+    if not back:
+        return receipt['reading'], receipt.get('refused') or []
+    reading = {**receipt['reading'], **{kind: [*(receipt['reading'].get(kind) or []), *claims_] for kind, claims_ in back.items()}}
+    return reading, still
 LATE_PER_PASS = 10
 LATE_EVERY_SECONDS = 600
 _late_checked = {'at': None}
@@ -872,7 +904,10 @@ def late_questions(db, *, limit=LATE_PER_PASS, apply=False):
         if not receipt or not receipt.get('reading') or receipt.get('lateQuestions'):
             continue
         context = row['input']['context']
-        owed = claims(context, receipt['reading'])
+        reading, refused = recovered_quotes(context, receipt)
+        recovered = reading is not receipt['reading']
+        owed = claims(context, reading)
+        # Recovered claims are appended: every earlier claim keeps its index, so its verdict still names it.
         if receipt.get('verification') != 'not_needed':
             # Already verified: only questions it was never asked, in a verification of their own (settled_reading reads
             # both), once its first verification is done.
@@ -881,11 +916,18 @@ def late_questions(db, *, limit=LATE_PER_PASS, apply=False):
             if not owed or not db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s AND receipt IS NOT NULL',
                                           (row['version_id'], row['input_key'] + ':verify')).fetchone():
                 continue
-        if not owed:
+        if not owed and not recovered:
             continue
-        found.append((context['sector']['key'], [c['id'] for c in owed]))
+        found.append((context['sector']['key'], [c['id'] for c in owed] or ['recovered']))
         if not apply or len(found) > limit:
             continue
+        if recovered:
+            receipt = {**receipt, 'reading': reading, 'refused': refused, 'recoveredQuotes': True}
+            if not owed:
+                db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb({**receipt, 'lateQuestions': True}), row['id']))
+                audit(db, None, LATE_QUESTIONS, row['id'], {'sector': context['sector']['key'], 'claims': [], 'recovered': True,
+                      'policy': UNIT_VERSION})
+                continue
         late = receipt.get('verification') != 'not_needed'
         db.execute('UPDATE units SET receipt=%s WHERE id=%s',
                    (Jsonb({**receipt, 'claims': [*(receipt.get('claims') or []), *owed] if late else owed, 'verification': 'pending',
@@ -1160,6 +1202,12 @@ def adopted_subjects(structure, node):
         {s for s, n in legacy_rocks.items() if n == node or n in rocks} | rocks
 
 
+# What a settled reading replaces, by the kind of its claims. Of a kind it kept nothing of but refused some, it states
+# nothing: the guide does say it, our check failed, so the earlier statements stay (Monte da Cruz and Dinossauros,
+# 2026-11-20: both readings refused every claim, and their parkings and walks were retired, leaving 101 climbs none).
+RETIRED_KINDS = {'served_by_parking': 'parkings', 'approach_route': 'approaches'}
+
+
 def apply(db, version, eligible_subjects=None):
     """Publish each sector's settled reading, and retire only THAT sector's whole-guide (v1) facts, once."""
     from psycopg.types.json import Jsonb
@@ -1229,18 +1277,34 @@ def apply(db, version, eligible_subjects=None):
         # reading wrote to the reading's own subjects, which the outline adopts as this sector (Cabo's Arribas Direitas:
         # v1 on a50b1fae, the outline sector 52396e59), so those keys are this sector's too.
         adopted = sorted(adopted_subjects(structure, place['subject']))
+        kept = unit['receipt']['reading']
+        unread = sorted(field for field, kind in RETIRED_KINDS.items() if not kept.get(kind)
+                        and any(refusal.get('kind') == kind for refusal in unit['receipt'].get('refused') or ()))
         for fact in db.execute('''SELECT f.*,r.observation_id FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
                 WHERE f.version_id=%s AND NOT f.removed AND NOT f.superseded
+                AND NOT f.field=ANY(%s)
                 AND ((f.subject_key=%s AND f.recipe=%s AND NOT f.id=ANY(%s::uuid[]))
                      OR (f.recipe=%s AND f.field=ANY(%s) AND (f.subject_key=%s OR EXISTS(SELECT 1 FROM source_entity_bindings b
                          WHERE b.entity_key=f.subject_key AND b.source_subject_id::text=ANY(%s)))))''',
-                (version['id'], key, RECIPE, sorted(keep), V1, list(V1_FIELDS), key, adopted)).fetchall():
+                (version['id'], unread, key, RECIPE, sorted(keep), V1, list(V1_FIELDS), key, adopted)).fetchall():
             db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (GONE, fact['id']))
             # The withdrawal is the fact's own observation, under its own subject: a v1 fact sits on the reading the outline
             # adopted, and a withdrawal filed under the sector was never seen by that reading's subject-scoped rows.
             own = _subject(db, fact['subject_key']) or subject
             fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': GONE}, subject_id=str(own['source_subject_id']),
                                        observation=str(fact['observation_id']), visibility='MEMBERS', successor=True, reason=GONE)
+            written.append(fact['id'])
+        # Earlier statements of a kind this reading refused, which an earlier pass retired in its name: restored.
+        for fact in db.execute('''SELECT f.*,r.observation_id FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+                WHERE f.version_id=%s AND f.removed AND NOT f.superseded AND f.verification_note=%s AND f.field=ANY(%s)
+                AND f.recipe=ANY(%s) AND (f.subject_key=%s OR EXISTS(SELECT 1 FROM source_entity_bindings b
+                    WHERE b.entity_key=f.subject_key AND b.source_subject_id::text=ANY(%s)))''',
+                (version['id'], GONE, unread, [V1, RECIPE], key, adopted)).fetchall() if unread else ():
+            db.execute('UPDATE facts SET removed=false,verification_note=NULL WHERE id=%s', (fact['id'],))
+            own = _subject(db, fact['subject_key']) or subject
+            fact_revisions.materialize(db, {**fact, 'removed': False, 'verification_note': None}, subject_id=str(own['source_subject_id']),
+                                       observation=str(fact['observation_id']), visibility='MEMBERS', successor=True,
+                                       reason='the sector reading refused, never contradicted, this statement')
             written.append(fact['id'])
     # The whole-guide reading's (v1) statements this pass withdrew are delivered here too. Only access_reading.apply
     # delivers v1 facts, and it runs in a complete source's pass, never in a branch pass: Cabo da Roca (2026-11-20)
