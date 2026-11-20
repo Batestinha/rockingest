@@ -125,6 +125,15 @@ class AVerifiedVerdictCompletesOnlyTheApproach(unittest.TestCase):
         self.assertIsNone(result)
         ask.assert_not_called()
 
+    def test_a_question_too_large_to_ask_holds_the_climb_visibly(self):
+        work = candidate()
+        with patch.object(omission, 'reading_settled', return_value=True), \
+                patch('rockingest_engine.sector_access.enabled', return_value=True), \
+                patch('rockingest_engine.climb_omission_evidence.shared_approach',
+                      side_effect=ValueError('climb_shared_location_bound')):
+            self.assertIsNone(omission.settle(object(), {'id': 'v', 'capture_closed': True}, work, STRUCTURE))
+        self.assertEqual(work['errors'], ['sector_approach_question_bound:sector-1'])
+
     def test_a_verdict_without_evidence_to_cite_is_not_sent(self):
         work = candidate()
         work['records'][1]['evidenceIds'] = []

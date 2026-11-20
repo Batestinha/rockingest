@@ -138,10 +138,15 @@ def settle(db, version, candidate, structure):
         return None  # The sector's own reading comes first: its readings may state the walk.
     from .climb_assessment import ask
     from .climb_omission_evidence import shared_approach
-    question = shared_approach(db, version, structure, sector, node)
-    if question is None:
+    try:
+        question = shared_approach(db, version, structure, sector, node)
+        entry = ask(db, version, candidate, question) if question else None
+    except ValueError as error:
+        if not str(error).endswith('_bound'):
+            raise
+        # Too many originals to ask in one question: the climb stays held, and says why, never fails its preparation.
+        candidate['errors'] = sorted({*candidate.get('errors', []), 'sector_approach_question_bound:' + sector['id']})
         return None
-    entry = ask(db, version, candidate, question)
     if entry is None:
         return None
     if not delivery_enabled(db):
