@@ -32,6 +32,29 @@ def render(page, store) -> None:
     page.visual_locations = locations
 
 
+RENDER_ATTEMPTS = 2
+
+
+class RenderFailed(Exception):
+    """The isolated renderer exited without an image."""
+
+
+def _render(root):
+    process=subprocess.Popen([sys.executable,'-m',__name__,str(root)],stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
+    try:
+        data,_=process.communicate(timeout=45)
+        if process.returncode or not data or len(data)>MAX_BYTES:
+            raise RenderFailed()
+        return data
+    except subprocess.TimeoutExpired:
+        raise ValueError('Captured HTML visual rendering timed out') from None
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid,signal.SIGKILL)
+        process.wait(timeout=10)
+
+
 def render_bytes(page) -> tuple[bytes, dict]:
     # The renderer receives only normalized captured HTML and explicitly
     # captured image blobs in private scratch. Its fetcher has no network/file
@@ -58,18 +81,16 @@ def render_bytes(page) -> tuple[bytes, dict]:
             for url in {asset.url,asset.final_url}:
                 assets[url]={'path':name,'mime':asset.media_type}
         (root/'assets.json').write_text(json.dumps(assets))
-        process=subprocess.Popen([sys.executable,'-m',__name__,str(root)],stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
-        try:
-            data,_=process.communicate(timeout=45)
-            if process.returncode or not data or len(data)>MAX_BYTES:
-                raise ValueError('Captured HTML visual rendering failed')
-        except subprocess.TimeoutExpired:
-            raise ValueError('Captured HTML visual rendering timed out') from None
-        finally:
-            if process.poll() is None:
-                os.killpg(process.pid,signal.SIGKILL)
-            process.wait(timeout=10)
+        # The same bytes render the same image: a failed render is tried once more before the page fails, so a renderer
+        # hiccup does not fail the capture (ingestion speed, 2026-11-20: intermittent in the QA container). A timeout is
+        # not tried again.
+        for attempt in range(RENDER_ATTEMPTS):
+            try:
+                data=_render(root)
+                break
+            except RenderFailed:
+                if attempt+1==RENDER_ATTEMPTS:
+                    raise ValueError('Captured HTML visual rendering failed') from None
         with Image.open(io.BytesIO(data)) as image:
             if image.format!='PNG' or image.width*image.height>20_000_000:
                 raise ValueError('Captured HTML visual rendering exceeded image bounds')
