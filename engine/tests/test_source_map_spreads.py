@@ -170,11 +170,15 @@ class SpreadImages(unittest.TestCase):
         with patch('pypdfium2.PdfDocument'), patch.object(source_maps.blobs, 'path'), \
              patch.object(source_maps, 'held', return_value=True), \
              patch.object(source_maps, 'render_map', return_value=(full, chosen['crop'])), \
-             patch.object(source_maps.blobs, 'put', return_value='blob'):
+             patch.object(source_maps.blobs, 'put', return_value='blob'), \
+             patch('rockingest_engine.climb_assembly.request') as wake:
+            # The climb wake-up reads the version's own rows (an attachment never assembles, 43bbf1b), which this
+            # catch-all fake database cannot answer: only that the map's climbs are woken is checked here.
             count = source_maps.build(db, {'id': 'version', 'source_id': 'source', 'original_blob': 'blob', 'media_type':'application/pdf'},
                                       {'S': {'kind': 'sector', 'subject': 'subject', 'maps': [chosen]}})
         full.close()
         self.assertEqual(count, 1)
+        wake.assert_called_once_with(db, 'version', subjects=['subject'])
         insert = next(call for call in db.execute.call_args_list if 'INSERT INTO source_maps' in call.args[0])
         self.assertEqual(insert.args[1][3], 8)
         self.assertEqual(insert.args[1][5].obj['maps'][0]['citation'], 'Guide, p. 27 (original guide map)')
