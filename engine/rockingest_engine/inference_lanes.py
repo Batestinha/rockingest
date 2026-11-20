@@ -77,6 +77,13 @@ def occupancy(db):
     return parser, len(rows) - parser
 
 
+def queued_ahead(db):
+    """Whether any unit waits on the inference queue below the direct priorities (it takes the next freed slot)."""
+    return bool(db.execute("""SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+        WHERE u.receipt IS NULL AND w.queue_name='inference' AND w.status='ENQUEUED'
+        AND coalesce(w.priority,0)<%s LIMIT 1""", (DIRECT_FLOOR,)).fetchone())
+
+
 def direct_waiting(db):
     """Whether direct work waits on the inference queue while none of it holds a slot."""
     from .interpretation import KINDS
@@ -134,7 +141,11 @@ def interpretation_slots(db, running, capacity=CAPACITY):
     # occupies the same queue. Include it without double-counting native roots.
     free = capacity - max(running,parser+other)
     if free <= 0:
-        return 0
+        # Interpretation holds nothing, running or queued, while running work fills every slot: queue one of its units
+        # now. At DBOS's default priority it takes the next freed slot. Enqueued only into a free slot, it lost each one
+        # to direct work already queued below it, in the same instant (2026-11-20 08:30: 2 interpretation starts in
+        # 40 min, both slots on tiered outline rounds). Not while anything is already queued ahead of direct work.
+        return 1 if running == 0 and not queued_ahead(db) else 0
     if parser == 0 and parser_due(db):
         free -= 1
     # Direct work waits behind interpretation; while it holds no slot, it gets the next one.

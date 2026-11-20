@@ -239,6 +239,21 @@ class SourceInferenceOrderTests(unittest.TestCase):
                 self.assertEqual(inference_lanes.interpretation_slots(db,0),1,'a running waking unit holds one slot, not both')
             db.rollback()
 
+    def test_interpretation_claims_the_next_slot_while_running_direct_work_fills_both(self):
+        # Enqueued only into a free slot, interpretation lost each freed slot to queued direct work (2026-11-20 08:30).
+        _,work,_,_=self.fixture()
+        with connect() as db:
+            version=self.isolated_roots(db,(work,))[0]
+            for kind in ('climb_outline_read','climb_outline_verify'):
+                self.queue(db,self.unit(db,version,kind),status='PENDING',priority=inference_lanes.WAKING_PRIORITY)
+            self.queue(db,self.unit(db,version,'climb_outline_read'),priority=inference_lanes.WAKING_PRIORITY)
+            with patch.object(inference_lanes,'parser_due',return_value=False):
+                self.assertEqual(inference_lanes.interpretation_slots(db,0),1,'one unit claims the next freed slot')
+                self.assertEqual(inference_lanes.interpretation_slots(db,1),0,'one claim at a time')
+                self.queue(db,self.unit(db,version,'map_calibration'))  # DBOS default priority: queued ahead already
+                self.assertEqual(inference_lanes.interpretation_slots(db,0),0,'nothing claimed past work queued ahead')
+            db.rollback()
+
     def test_ready_maps_wait_outside_inference_then_resume_with_original_attempt(self):
         _,first,_,_=self.fixture();_,second,_,_=self.fixture()
         with connect() as db:
