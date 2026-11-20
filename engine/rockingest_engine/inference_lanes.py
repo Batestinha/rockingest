@@ -97,10 +97,12 @@ def queued_ahead(db):
         AND coalesce(w.priority,0)<%s LIMIT 1""", (DIRECT_FLOOR,)).fetchone())
 
 
-def direct_waiting(db):
-    """Whether direct work waits on the inference queue while none of it holds a slot."""
+def direct_waiting(db, holding=False):
+    """Whether direct work waits on the inference queue while none of it holds a slot. With ``holding``, only direct work
+    that releases held climbs (a waking tier, below DIRECT_PRIORITY) counts."""
     from .interpretation import KINDS
-    return db.execute('''SELECT count(*) FILTER (WHERE NOT ''' + _HELD + ''')>0
+    tier = (' AND coalesce(w.priority,0)<%d' % DIRECT_PRIORITY) if holding else ''
+    return db.execute('''SELECT count(*) FILTER (WHERE NOT ''' + _HELD + tier + ''')>0
             AND count(*) FILTER (WHERE ''' + _HELD + ''')=0 AS waiting
         FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
         WHERE u.receipt IS NULL AND w.queue_name='inference' AND w.status IN ('ENQUEUED','PENDING')
@@ -147,8 +149,13 @@ def parser_may_start(db):
     return parser == 0 or not interpretation_waiting(db)
 
 
-def interpretation_slots(db, running, capacity=CAPACITY):
-    """Free slots for source interpretation, keeping one for waiting parser work."""
+def interpretation_slots(db, running, capacity=CAPACITY, handover=False):
+    """Free slots for source interpretation, keeping one for waiting parser work.
+
+    ``handover``: asked by an interpretation unit as it finishes, about the slot it is about to free. That slot goes to
+    waiting direct work only when that work releases held climbs; direct work that holds none waits for the next one
+    (2026-11-20: 128 of 150 queued direct units held no climb, while every handover gave them interpretation's slot
+    and the next reading waited a median 148 s, with 165 Cabo climbs on its linked documents)."""
     parser, other = occupancy(db)
     # Map and climb-preparation work has no interpretation root, but still
     # occupies the same queue. Include it without double-counting native roots.
@@ -162,4 +169,4 @@ def interpretation_slots(db, running, capacity=CAPACITY):
     if parser == 0 and parser_due(db):
         free -= 1
     # Direct work waits behind interpretation; while it holds no slot, it gets the next one.
-    return free - 1 if free > 0 and direct_waiting(db) else free
+    return free - 1 if free > 0 and direct_waiting(db, holding=handover) else free
