@@ -76,5 +76,92 @@ class TheMaintenancePassChecksAtMostEveryTenMinutes(unittest.TestCase):
         self.assertEqual(calls, ['v1', 'v2'])
 
 
+class Rows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchall(self):
+        return self.rows
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+
+class ImagePagesAreDescribedAndUnplacedReadingsStayOpen(unittest.TestCase):
+    """Cabo da Roca, 2026-11-20: 14 of the first round's 26 unresolved readings were "page not supplied", each a picture
+    of a sector page (page 1872, /sectores/ponta-do-assobio)."""
+    PAGES = [{'id': 'p1871', 'number': 1871, 'url': 'https://www.cabodaroca.pt/sectores/ponta-do-assobio',
+              'title': 'Ponta do Assobio', 'text': 'Ponta do Assobio. Vias...', 'has_image': False},
+             {'id': 'p1872', 'number': 1872, 'url': 'https://www.cabodaroca.pt/sectores/ponta-do-assobio',
+              'title': 'Ponta do Assobio', 'text': '', 'has_image': True},
+             {'id': 'p1999', 'number': 1999, 'url': 'https://static.wixstatic.com/media/x.jpg', 'title': '', 'text': '',
+              'has_image': True}]
+
+    def db(self):
+        pages = self.PAGES
+
+        class Db:
+            def execute(self, sql, params=None):
+                if 'FROM pages' in sql:
+                    return Rows(pages)
+                return Rows([{'page_id': 'p1872', 'field': 'subject_relation', 'value': {'relation': 'parent'}},
+                             {'page_id': 'p1871', 'field': 'name', 'value': 'Unnamed cliff'}])
+        return Db()
+
+    def test_a_reading_s_picture_pages_are_described_by_the_page_they_come_from(self):
+        row = {'outline': {'nodes': []}}
+        reading = {'key': 'k', 'source_subject_id': 'b7108438', 'kind': 'cliff', 'name': 'Unnamed cliff'}
+        data = outline.followup_input(self.db(), {'id': 'v'}, row, [reading])
+        self.assertEqual([t['pageNumber'] for t in data['textPages']], [1871])
+        self.assertEqual(data['imageDocuments'], [{'title': 'Ponta do Assobio', 'pages': '1872', 'count': 1,
+                                                   'documents': ['https://www.cabodaroca.pt/sectores/ponta-do-assobio']}])
+
+    def test_an_unresolved_follow_up_reading_is_not_settled(self):
+        patch = {'changedNodes': [], 'removedNodeIds': [],
+                 'changedLegacy': [{'subjectId': 'a', 'disposition': 'SAME_PLACE', 'nodeId': 'cova-estreita'},
+                                   {'subjectId': 'b', 'disposition': 'UNRESOLVED', 'nodeId': None}]}
+        applied, open_ = outline.settled_followup(patch)
+        self.assertEqual([a['subjectId'] for a in applied['changedLegacy']], ['a'])
+        self.assertEqual([a['subjectId'] for a in open_], ['b'], 'Left unassigned for a later round, never recorded as rejected')
+
+
+
+class AFollowUpAutoWriterCanBeStoppedInOneCommand(unittest.TestCase):
+    def switch(self, *actions):
+        class Db:
+            def execute(self, sql, params=None):
+                return Rows([{'action': actions[-1]}] if actions else [])
+        return outline.followup_apply_enabled(Db(), 'cabo')
+
+    def test_the_later_of_enabled_and_disabled_decides(self):
+        self.assertFalse(self.switch())
+        self.assertTrue(self.switch(outline.FOLLOWUP_ENABLED))
+        self.assertFalse(self.switch(outline.FOLLOWUP_ENABLED, outline.FOLLOWUP_DISABLED), 'A disable stops it at once')
+        self.assertTrue(self.switch(outline.FOLLOWUP_DISABLED, outline.FOLLOWUP_ENABLED), 'Only an explicit apply restarts it')
+
+    def test_disable_writes_its_row_and_applies_nothing(self):
+        from unittest.mock import patch
+
+        class Db:
+            def execute(self, sql, params=None):
+                return Rows([{'id': 'v', 'source_id': 'cabo'}])
+
+            def fetchone(self):
+                return None
+        audits = []
+        with patch.object(outline, 'adopted', return_value={'outline': {'nodes': []}}), \
+                patch.object(outline, 'unassigned', return_value=[]), \
+                patch.object(outline, 'pending_followup', return_value=None), \
+                patch.object(outline, 'followup_apply_enabled', return_value=True), \
+                patch.object(outline, 'apply_followup') as applied, \
+                patch.object(outline, 'audit', side_effect=lambda db, actor, action, resource, details: audits.append(action)):
+            result = outline.followup_change(Db(), 'cabo', 'request-1', disable=True)
+        self.assertEqual(audits, [outline.FOLLOWUP_DISABLED])
+        self.assertEqual((result['enabled'], result['applied'], result['disabled']), (False, False, True))
+        applied.assert_not_called()
+        with self.assertRaises(ValueError):
+            outline.followup_change(Db(), 'cabo', 'request-1', apply=True, disable=True)
+
+
 if __name__ == '__main__':
     unittest.main()
