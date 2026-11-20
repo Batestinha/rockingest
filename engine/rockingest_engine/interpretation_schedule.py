@@ -232,10 +232,22 @@ def awaited_goes_first(turns):
     return 'awaited' not in turns or turns['awaited']<=turns.get('closing',float('-inf'))
 
 
+TURN_RECENT='1 hour'
+
+
 def record_turn(db,allowance,unit):
+    """One turn per unit attempt. A unit waiting for a provider account (inference_account_wait) is admitted again every
+    15-45 s at the same attempt: counted each time, three waiting readings recorded a turn a minute and always looked
+    like the latest, so the finishing review always went first (Cabo, 2026-11-20 09:05-09:08)."""
     from .db import audit
-    audit(db,None,ALLOWANCE_TURN+'.'+allowance,_allowance_resource(),{'unitId':str(unit['id']),
+    action=ALLOWANCE_TURN+'.'+allowance
+    if db.execute(f'''SELECT 1 FROM audit WHERE resource_id=%s AND action=%s AND created_at>now()-interval '{TURN_RECENT}'
+            AND details->>'unitId'=%s AND details->>'attempt'=%s LIMIT 1''',
+            (_allowance_resource(),action,str(unit['id']),str(unit.get('attempt',0)))).fetchone():
+        return False
+    audit(db,None,action,_allowance_resource(),{'unitId':str(unit['id']),'attempt':int(unit.get('attempt',0) or 0),
           'versionId':str(unit['version_id']),'kind':unit['kind']})
+    return True
 
 
 def awaited_ranks(db,versions,*,clock=None):

@@ -73,6 +73,28 @@ class OneSlotForTheAwaitedReading(unittest.TestCase):
         self.assertEqual(sorted(params[1] for _, params in seen),
                          [scheduler.ALLOWANCE_TURN + '.awaited', scheduler.ALLOWANCE_TURN + '.closing'])
 
+    def test_a_unit_waiting_for_its_account_is_one_turn_not_one_per_readmission(self):
+        written, seen = [], []
+
+        class Db:
+            def execute(self, sql, params=None):
+                seen.append((sql, params))
+                recorded = any(p[2:] == params[2:] for p in written) if params and len(params) == 4 else False
+
+                class R:
+                    def fetchone(self):
+                        return {'?column?': 1} if recorded else None
+                return R()
+        from unittest.mock import patch
+        unit = {'id': 'u1', 'version_id': 'v', 'kind': 'understand', 'attempt': 3}
+        with patch('rockingest_engine.db.audit', side_effect=lambda db, actor, action, resource, details:
+                   written.append((resource, action, details['unitId'], str(details['attempt'])))):
+            self.assertTrue(scheduler.record_turn(Db(), 'awaited', unit))
+            self.assertFalse(scheduler.record_turn(Db(), 'awaited', unit), 'readmitted at the same attempt')
+            self.assertTrue(scheduler.record_turn(Db(), 'awaited', {**unit, 'attempt': 4}), 'a new attempt is a new turn')
+        self.assertEqual(len(written), 2)
+        self.assertIn("created_at>now()-interval", seen[0][0], 'bounded to recent turns on the indexed resource')
+
     def test_the_fewest_roots_per_climb_woken_go_first(self):
         # Cabo da Roca, 2026-11-20: Espinhaço's 66 roots wake 14 climbs (4.7 each), Praia da Ursa's 13 wake 2 (6.5 each).
         espinhaco = unit('espinhaco', kind='understand', ordinal=2231, lane='advance', awaited_reading=True,
