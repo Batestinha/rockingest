@@ -1275,7 +1275,7 @@ def deliver(db, version, facts, reason):
             WHERE f.version_id=%(version)s AND d.note NOT LIKE 'Automatic:%%' ORDER BY d.created_at DESC LIMIT 1) AS newest''',
         {'version': version['id'], 'source': version['source_id']}).fetchone()
     actor = stand_in['actor']
-    if actor is None and stand_in['newest'] is not None:
+    if actor is None and stand_in.get('newest') is not None:
         actor = stand_in['newest']
         if not db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='facts.stand_in_retired'
                 AND details->>'actor'=%s LIMIT 1''', (version['id'], str(actor))).fetchone():
