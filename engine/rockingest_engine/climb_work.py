@@ -607,7 +607,7 @@ def maintain(db):
         JOIN sources s ON s.id=w.source_id WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow=%s
         AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
         AND w.generation>w.queued_generation AND w.state NOT IN ('running','superseded')
-        AND NOT {dead}
+        AND NOT {dead} AND NOT '''+HELD_SOURCE+'''
         AND NOT EXISTS(SELECT 1 FROM active a WHERE a.work_id=w.id::text)
         AND (w.retry_at IS NULL OR w.retry_at<=now()) {aged}
         ORDER BY {order} LIMIT %s FOR UPDATE OF w SKIP LOCKED'''
@@ -651,6 +651,10 @@ DEAD_READING = """(w.state='waiting' AND w.blocker='["source_definition_pending"
     SELECT 1 FROM source_entity_bindings rb JOIN facts rf ON rf.subject_key=rb.entity_key
     AND NOT rf.superseded AND NOT rf.removed WHERE rb.source_subject_id=w.subject_id
     AND rf.version_id::text=w.version_id::text))"""
+# A source an operator holds (source_rebuild) completes no climb until its release, which requests every current
+# version again. Ticketed anyway, each woken climb ran once per change while held only to return at the hold: Cabo da
+# Roca, read on while held on 2026-11-20, took 363 completions in an hour at ~9 s each, ~60% of the serial lane.
+HELD_SOURCE = """EXISTS(SELECT 1 FROM climb_source_rebuilds hold WHERE hold.source_id=w.source_id AND hold.released_at IS NULL)"""
 # A woken climb untouched this long is also admitted, one per pass, whatever its blockers.
 AGED_ADMISSION_SECONDS = 1800
 # A retained completion ticket older than this also joins the next batch (AGED_SLOTS per batch).
@@ -726,7 +730,8 @@ def prioritize_pending(db):
         WHERE q.queue_name=%s AND q.name='complete_climb' AND q.status='ENQUEUED'
         AND q.workflow_uuid LIKE 'complete-climb:%%' AND v.current AND s.retired_at IS NULL
         AND s.climb_workflow=%s
-        AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))'''
+        AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
+        AND NOT '''+HELD_SOURCE
     # Normalize retained default-priority tickets once. A repeated idle tick
     # writes nothing, and an admitted batch keeps its priority until consumed.
     db.execute('''UPDATE dbos.workflow_status q SET priority=100 WHERE q.workflow_uuid IN (
@@ -1022,6 +1027,13 @@ def _complete(work_id, generation):
     from . import climb_assembly as assembly, climb_assets as assets
     from .climb_readiness import settled_subjects, pending_climb_work
     with connect() as db:
+        # A held source's climb returns before taking its row lock, which a wake of the source can hold for seconds; a
+        # ticket admitted before the hold still runs once (admission tickets none while held: HELD_SOURCE).
+        held = db.execute('SELECT source_id FROM climb_work WHERE id=%s', (work_id,)).fetchone()
+        if held and assembly.source_rebuild_held(db, held['source_id']):
+            db.execute("""UPDATE climb_work SET state='waiting' WHERE id IN (SELECT id FROM climb_work WHERE id=%s
+                AND state<>'waiting' FOR UPDATE SKIP LOCKED)""", (work_id,))
+            return
         job = db.execute('SELECT * FROM climb_work WHERE id=%s FOR UPDATE', (work_id,)).fetchone()
         if not job or job['completed_generation']>=generation or not enabled(db, job['version_id']):
             return
