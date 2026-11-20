@@ -793,7 +793,10 @@ def apply(db, version, eligible_subjects=None):
                          WHERE b.entity_key=f.subject_key AND b.source_subject_id::text=ANY(%s)))))''',
                 (version['id'], key, RECIPE, sorted(keep), V1, list(V1_FIELDS), key, adopted)).fetchall():
             db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (GONE, fact['id']))
-            fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': GONE}, subject_id=str(subject['source_subject_id']),
+            # The withdrawal is the fact's own observation, under its own subject: a v1 fact sits on the reading the outline
+            # adopted, and a withdrawal filed under the sector was never seen by that reading's subject-scoped rows.
+            own = _subject(db, fact['subject_key']) or subject
+            fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': GONE}, subject_id=str(own['source_subject_id']),
                                        observation=str(fact['observation_id']), visibility='MEMBERS', successor=True, reason=GONE)
             written.append(fact['id'])
     # The whole-guide reading's (v1) statements this pass withdrew are delivered here too. Only access_reading.apply
@@ -801,8 +804,40 @@ def apply(db, version, eligible_subjects=None):
     # kept 147 such withdrawals undelivered (74 approaches, 63 parkings, 10 characteristics on 45 sectors), so the
     # system's earlier approval of each stayed current and 529 climbs a day were assembled with retired access:
     # Ponta Atlântica's second "Acesso Ponta Atlântica" and "Acesso Tsunami", and four text-only approaches.
+    written += repair_withdrawals(db, version)
     deliver(db, version, delivery_pending(db, version), REASON)
     return written
+
+
+MOST_REPAIRED = 200
+
+
+def repair_withdrawals(db, version):
+    """Withdrawals filed under the sector instead of the fact's own subject, filed again under its own.
+
+    Until 2026-11-20 a sector's reading withdrew the whole-guide (v1) facts on the readings the outline adopted with a
+    revision whose sourceSubjectId was the SECTOR. Rows are read per subject, so the reading still showed its earlier
+    approved upsert, and every climb kept the retired access even after the withdrawal was approved (Cabo da Roca: 147,
+    all of them; Ponta Atlântica's six records). Each is materialized again under its own subject; the pass delivers it."""
+    from . import fact_revisions
+    from .access_reading import RECIPE as V1
+    from .place_positions import _subject
+    fixed = []
+    for fact in db.execute('''SELECT f.*,r.observation_id FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id
+            JOIN source_entity_bindings b ON b.entity_key=f.subject_key
+            WHERE f.version_id=%s AND f.removed AND NOT f.superseded AND f.recipe=ANY(%s) AND f.verification_note=%s
+            AND r.payload->>'operation'='retract' AND r.payload->>'sourceSubjectId'<>b.source_subject_id::text
+            ORDER BY f.id LIMIT %s''', (version['id'], [V1, RECIPE], GONE, MOST_REPAIRED)).fetchall():
+        own = _subject(db, fact['subject_key'])
+        if not own:
+            continue
+        fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': GONE}, subject_id=str(own['source_subject_id']),
+                                   observation=str(fact['observation_id']), visibility='MEMBERS', successor=True, reason=GONE)
+        fixed.append(fact['id'])
+    if fixed:
+        from .db import audit
+        audit(db, None, 'access.withdrawals_refiled', version['id'], {'facts': len(fixed), 'policy': UNIT_VERSION})
+    return fixed
 
 
 def delivery_pending(db, version):
