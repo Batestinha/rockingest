@@ -317,13 +317,40 @@ def sector_context(db, version, structure, place_key, place):
     members_blocked = db.execute('''SELECT count(*) n FROM climb_work w WHERE w.version_id=%s AND w.subject_id=ANY(%s::uuid[])
         AND w.state<>'superseded' AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) code
             WHERE code LIKE 'sector_access_incomplete%%')''', (version['id'], sorted(members))).fetchone()['n']
-    listed = {f'P{i}': p for i, p in enumerate(parkings, 1)}
+    listed = parking_refs(parkings, said)
     # Part of the reading's key: a sector the only-parking claim now applies to is read again, once (2026-11-20).
     only = only_parking({'said': said, 'parkings': listed})
     return {'sector': {'key': place_key, 'subject': place['subject'], 'name': place['name']}, 'said': said,
             'parkings': listed, 'trails': trails, 'drawn': drawn,
             **({'inherited': inherited} if inherited else {}), **({'landmarks': near} if near else {}),
             **({'onlyParking': only[0]} if only else {}), '_blocked': members_blocked}
+
+
+# A guide's own parking label: "From parking P1", "Place P2", "park P 1".
+PRINTED_LABEL = re.compile(r'\bP\s?(\d{1,2})\b')
+
+
+def parking_refs(parkings, said):
+    """{ref: parking} for a sector reading. A guide that labels its own parkings must never see a ref of that form on
+    another parking (São Pedro, 2026-11-20: listed as P1 = "Place P2" and P2 = "Place P1", beside the guide's "From
+    parking P1, take Rua Serpa Pinto", so the reader tied no approach to either). Where any line or parking name prints
+    such a label, a parking whose name carries exactly one label is listed under it, and every other under K<n>.
+    Otherwise P<n> as before, so no other sector's reading key changes."""
+    texts = [line['text'] for line in said] + [parking.get('name') or '' for parking in parkings]
+    if not any(PRINTED_LABEL.search(text or '') for text in texts):
+        return {f'P{i}': parking for i, parking in enumerate(parkings, 1)}
+    labels = []
+    for parking in parkings:
+        found = {f'P{int(number)}' for number in PRINTED_LABEL.findall(parking.get('name') or '')}
+        labels.append(next(iter(found)) if len(found) == 1 else None)
+    listed, others = {}, 0
+    for parking, label in zip(parkings, labels):
+        if label and labels.count(label) == 1:
+            listed[label] = parking
+        else:
+            others += 1
+            listed[f'K{others}'] = parking
+    return listed
 
 
 INHERITED_FIELDS = ('served_by_parking', 'approach_route')
