@@ -471,6 +471,9 @@ def perform(unit, settings):
     if unit['input'].get('stage') == 'label_nature':
         from .label_nature import perform as read_labels
         return read_labels(unit, settings)
+    if unit['input'].get('stage') == 'coordinate_check':
+        from .printed_coordinates import perform as check_coordinate
+        return check_coordinate(unit, settings)
     if unit['input'].get('stage') == 'linked_map':
         from .linked_maps import perform as read_linked_map
         return read_linked_map(unit, settings)
@@ -530,6 +533,9 @@ def commit(db, unit, result):
     if unit['input'].get('stage') == 'label_nature':
         from .label_nature import commit as commit_labels
         return commit_labels(db, unit, result)
+    if unit['input'].get('stage') == 'coordinate_check':
+        from .printed_coordinates import commit as commit_coordinate
+        return commit_coordinate(db, unit, result)
     if unit['input'].get('stage') == 'linked_map':
         from .linked_maps import commit as commit_linked_map
         return commit_linked_map(db, unit, result)
@@ -1540,12 +1546,15 @@ def _schedule_settled_version(db, version, paused):
     # Original map ownership is independent of positioning every climb. A
     # connected climb needs its guide maps before the whole source can finish.
     _schedule_map_inventory(db,version,paused)
-    from . import map_access
-    for wanted in [] if paused else [linked_maps.due(db, version['id']), *map_access.due(db, version['id'])]:
+    from . import map_access, printed_coordinates
+    for wanted in [] if paused else [linked_maps.due(db, version['id']), *map_access.due(db, version['id']),
+                                     *printed_coordinates.due(db, version['id'])]:
         if wanted:
             unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
             dispatch_calibration(db, unit)
     dispatch_ready_calibrations(db, version['id'], paused)
+    # A coordinate its cited page does not print is never a position (printed_coordinates).
+    printed_coordinates.apply(db, version)
     # Include any calibration just scheduled by this pass before selecting facts.
     eligible = settled_subjects(db, version['id'])
     if not eligible:
@@ -1626,10 +1635,13 @@ def _schedule_version(db, version, paused):
     from . import linked_maps, source_integrity
     source_integrity.repair(db, version)
     from . import map_access
-    for wanted in [] if paused else [linked_maps.due(db, version['id']), *map_access.due(db, version['id'])]:
+    from . import printed_coordinates
+    for wanted in [] if paused else [linked_maps.due(db, version['id']), *map_access.due(db, version['id']),
+                                     *printed_coordinates.due(db, version['id'])]:
         if wanted:
             unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
             dispatch_calibration(db, unit)
+    printed_coordinates.apply(db, version)
     # Bare decimal pairs the source's own paired forms let us read, before access is read from the parking points.
     from . import coordinate_axes
     coordinate_axes.apply(db, version)
