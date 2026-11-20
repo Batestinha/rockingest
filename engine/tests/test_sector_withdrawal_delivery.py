@@ -76,3 +76,37 @@ class MisfiledWithdrawalsAreFiledAgainUnderTheirOwnSubject(unittest.TestCase):
     def test_the_withdrawal_itself_now_uses_the_fact_s_own_subject(self):
         import inspect
         self.assertIn("own = _subject(db, fact['subject_key']) or subject", inspect.getsource(access.apply))
+
+
+class AWithdrawalWakesTheClimbsStillCitingIt(unittest.TestCase):
+    """Cabo, 2026-11-20: 86 climbs reached the withdrawn readings only through the outline's evidence and were never
+    woken, so 34 stayed delivered with the retired access."""
+    def test_climbs_whose_latest_assembly_cites_an_earlier_revision_are_requested_again(self):
+        from unittest.mock import patch
+        seen = []
+
+        class Rows(list):
+            def fetchall(self):
+                return list(self)
+
+        class Db:
+            def execute(self, sql, params=None):
+                seen.append((sql, params))
+                if 'source_fact_revisions' in sql:
+                    return Rows([{'id': 'rev-1'}, {'id': 'rev-2'}])
+                return Rows([{'climb_id': 'climb-a'}, {'climb_id': 'climb-b'}])
+        requested = []
+        with patch('rockingest_engine.climb_assembly.request', side_effect=lambda db, version, climb_id=None: requested.append(climb_id)), \
+                patch('rockingest_engine.db.audit') as audit:
+            woke = access.wake_withdrawn(Db(), {'id': 'v'}, [{'id': 'f1', 'removed': True}])
+        self.assertEqual((woke, requested), (['climb-a', 'climb-b'], ['climb-a', 'climb-b']))
+        self.assertIn('r.id<>f.delivery_revision_id', seen[0][0], 'only revisions before the withdrawal')
+        self.assertIn("cited ?| %s::text[]", seen[1][0])
+        self.assertEqual(seen[1][1], ('v', ['rev-1', 'rev-2']))
+        audit.assert_called_once()
+
+    def test_nothing_withdrawn_reads_nothing(self):
+        class Db:
+            def execute(self, sql, params=None):
+                raise AssertionError('no read when nothing was withdrawn')
+        self.assertEqual(access.wake_withdrawn(Db(), {'id': 'v'}, []), [])

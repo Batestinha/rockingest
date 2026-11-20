@@ -805,8 +805,35 @@ def apply(db, version, eligible_subjects=None):
     # system's earlier approval of each stayed current and 529 climbs a day were assembled with retired access:
     # Ponta Atlântica's second "Acesso Ponta Atlântica" and "Acesso Tsunami", and four text-only approaches.
     written += repair_withdrawals(db, version)
-    deliver(db, version, delivery_pending(db, version), REASON)
+    pending = delivery_pending(db, version)
+    deliver(db, version, pending, REASON)
+    wake_withdrawn(db, version, [fact for fact in pending if fact['removed']])
     return written
+
+
+def wake_withdrawn(db, version, facts):
+    """Wake every climb whose latest assembly still cites an earlier revision of a fact just withdrawn.
+
+    A withdrawal names the reading's own subject, but a climb that reaches that reading only through the outline's
+    evidence (outline_rows) is woken neither by its own subject nor by a requirement, so it kept the retired access:
+    86 Cabo climbs on 2026-11-20, 34 of them already delivered (ingestion speed woke them by hand). Runs only after a
+    delivery that withdrew something; ~5 s on Cabo."""
+    if not facts:
+        return []
+    from .climb_assembly import request
+    earlier = [r['id'] for r in db.execute('''SELECT r.id::text AS id FROM source_fact_revisions r JOIN facts f ON f.id=r.fact_id
+        WHERE f.id=ANY(%s::uuid[]) AND r.id<>f.delivery_revision_id''', ([str(f['id']) for f in facts],)).fetchall()]
+    if not earlier:
+        return []
+    climbs = [str(r['climb_id']) for r in db.execute('''SELECT climb_id FROM (SELECT DISTINCT ON (a.climb_id) a.climb_id,
+            a.candidate->'evidenceRevisionIds' cited FROM climb_assemblies a WHERE a.version_id=%s
+            ORDER BY a.climb_id,a.created_at DESC) latest WHERE latest.cited ?| %s::text[]''', (version['id'], earlier)).fetchall()]
+    for climb in climbs:
+        request(db, version['id'], climb_id=climb)
+    if climbs:
+        from .db import audit
+        audit(db, None, 'access.withdrawal_woke_climbs', version['id'], {'climbs': len(climbs), 'facts': len(facts), 'policy': UNIT_VERSION})
+    return climbs
 
 
 MOST_REPAIRED = 200
