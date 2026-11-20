@@ -329,6 +329,78 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             ordered=db.execute("SELECT details FROM audit WHERE action='rocksuite.climb_completion_batch' ORDER BY id DESC LIMIT 1").fetchone()
             self.assertIsNotNone(ordered)
 
+    def media_source(self,db,climbs):
+        """A requirements source whose climbs all wait on one photo's preparation; its extract slot holds a queued read."""
+        from rockingest_engine import climb_work as work,climb_requirements as requirements
+        from rockingest_engine.db import enqueue,add_unit
+        f=self.fixture();fixtures=[f,*[self.fixture(f) for _ in range(climbs-1)]]
+        db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+        db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+        work.discover(db,f['version'])
+        asset=uid()
+        photo=requirements.require(db,f['version'],'photo:'+asset,'photo-preparation',{'assetId':asset})
+        for job in db.execute('SELECT id FROM climb_work WHERE version_id=%s',(f['version'],)).fetchall():
+            requirements.attach(db,job['id'],1,[photo])
+        db.execute("UPDATE climb_work SET generation=1,queued_generation=1,completed_generation=1,state='blocked' WHERE version_id=%s",(f['version'],))
+        busy=add_unit(db,f['version'],'facility_read','busy-'+uid(),{})
+        key=f'unit:{busy}:0';db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(key,busy))
+        enqueue(db,'unit',key,[str(busy),0],queue='inference',priority=9)
+        return f,asset,busy
+
+    def queued(self,db,unit):
+        return db.execute("""SELECT w.priority,w.status FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+            WHERE u.id=%s""",(unit,)).fetchone()
+
+    def test_a_photo_check_or_topo_verification_runs_beside_a_busy_extract_lane_at_the_tier_of_its_climbs(self):
+        # 2026-11-20: every source's one extract slot was held by a queued inventory read in the saturated inference lane,
+        # so 1,302 topo verifications (0.8 min each) waited from 11-19 22:20. Media takes its own slot, tiered by its climbs.
+        from rockingest_engine import db as engine_db,inference_lanes as lanes
+        from rockingest_engine.db import add_unit
+        with connect() as db,db.transaction(force_rollback=True), \
+                patch('rockingest_engine.source_inference_order.blocked',return_value=False), \
+                patch('rockingest_engine.inference_admission.dispatch_paused',return_value=False):
+            f,asset,busy=self.media_source(db,12)
+            verify=add_unit(db,f['version'],'climb_topo_verify','verify-'+uid(),{'assetId':asset})
+            idle=add_unit(db,f['version'],'climb_topo_verify','idle-'+uid(),{'assetId':asset})  # admissible: same photo
+            engine_db.dispatch_units(db,f['version'],v2=True,ordering=False)
+            queued=self.queued(db,verify)
+            self.assertEqual(queued['status'],'ENQUEUED','it goes beside the queued read')
+            self.assertEqual(queued['priority'],lanes.waking_priority(12),'the tier of the 12 climbs its photo holds')
+            self.assertLess(queued['priority'],lanes.map_priority(db,{'kind':'map_calibration','input':{}}),
+                            'ahead of map calibration that wakes nobody')
+            self.assertEqual(lanes.live_priority(db,{'id':verify,'kind':'climb_topo_verify','version_id':f['version'],'input':{}}),
+                             queued['priority'],'re-tiering keeps the media tier')
+            engine_db.dispatch_units(db,f['version'],v2=True,ordering=False)
+            self.assertIsNone(self.queued(db,idle),'one media unit of a source in flight')
+            # The extract lane is not held by media: once its read is done, its next unit goes beside the verification.
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s",(busy,))
+            db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE workflow_uuid=%s",(f'unit:{busy}:0',))
+            following=add_unit(db,f['version'],'facility_read','following-'+uid(),{})
+            engine_db.dispatch_units(db,f['version'],v2=True,ordering=False)
+            self.assertEqual(self.queued(db,following)['status'],'ENQUEUED')
+            self.assertEqual(self.queued(db,verify)['status'],'ENQUEUED')
+
+    def test_media_that_releases_no_climb_queues_only_within_the_tier_free_allowance(self):
+        from rockingest_engine import db as engine_db,inference_lanes as lanes
+        from rockingest_engine.db import add_unit
+        with connect() as db,db.transaction(force_rollback=True), \
+                patch('rockingest_engine.source_inference_order.blocked',return_value=False), \
+                patch('rockingest_engine.inference_admission.dispatch_paused',return_value=False):
+            already=db.execute("""SELECT count(*) n FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+                WHERE u.kind=ANY(%s) AND u.receipt IS NULL AND w.status='ENQUEUED' AND w.priority>%s""",
+                (list(lanes.MEDIA_KINDS),lanes.LAST_WAKING_TIER)).fetchone()['n']
+            with patch.object(lanes,'MEDIA_TIER_FREE',already+1):
+                first,_,_=self.media_source(db,2);second,_,_=self.media_source(db,2)
+                # Legacy sources: the requirement boundary admits their photos, and no climb waits on these.
+                db.execute("UPDATE sources SET climb_workflow='legacy' WHERE id=ANY(%s::uuid[])",([first['source'],second['source']],))
+                one=add_unit(db,first['version'],'climb_photo_check',uid(),{'assetId':uid()})
+                two=add_unit(db,second['version'],'climb_photo_check',uid(),{'assetId':uid()})
+                self.assertIsNotNone(engine_db._dispatch_media(db,first['version'],list(lanes.MEDIA_KINDS)))
+                self.assertEqual(self.queued(db,one)['priority'],lanes.DIRECT_PRIORITY,'tier-free')
+                self.assertIsNone(engine_db._dispatch_media(db,second['version'],list(lanes.MEDIA_KINDS)),
+                                  'the allowance is full: a photo no climb waits on does not queue')
+                self.assertIsNone(self.queued(db,two))
+
     def test_a_climb_approved_after_its_last_judgement_jumps_the_retained_backlog(self):
         from rockingest_engine import climb_work as work
         from rockingest_engine.db import enqueue

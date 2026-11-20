@@ -107,9 +107,52 @@ def map_priority(db, unit):
     return direct_priority(unit)
 
 
+# A source's photo checks and topo verifications take their own slot beside its extract lane (db._dispatch_media).
+# In that lane they never ran: every source's one extract slot was held by a QUEUED inventory read in the saturated
+# inference lane, so 1,302 verifications (0.8 min each) and 58 photo checks waited from 11-19 22:20 and 11-16 22:28
+# (2026-11-20, sidecar-e7). Each is tiered by the climbs its photo holds; one that holds none is tier-free, and at
+# most MEDIA_TIER_FREE of those wait in the queue at once.
+MEDIA_KINDS = ('climb_topo_verify', 'climb_photo_check')
+MEDIA_TIER_FREE = 2
+LAST_WAKING_TIER = WAKING_TIERS[-1][1]
+
+
+def media_climbs(db, row):
+    """Live climbs a photo check or topo verification can release: those whose current requirements list the unit, or
+    whose photo-preparation requirement names its photo (those list no unit; preparation_sql admits them the same way)."""
+    from .climb_requirements import current_generation_sql
+    unit = db.execute("SELECT version_id,kind,input_key,input->>'assetId' AS asset FROM units WHERE id=%s",
+                      (str(row['id']),)).fetchone()
+    if not unit:
+        return 0
+    asset = unit['asset'] or (unit['input_key'] if unit['kind'] == 'climb_photo_check' else None)
+    live = f"""JOIN climb_dependencies d ON d.requirement_id=r.id JOIN climb_work cw ON cw.id=d.work_id
+        WHERE d.blocking AND d.generation={current_generation_sql('cw')}
+        AND cw.state NOT IN ('imported','withdrawn','superseded')
+        AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL)"""
+    return int(db.execute(f"""SELECT count(*) AS held FROM (
+        SELECT cw.id FROM climb_requirements r {live} AND r.work_ids @> ARRAY[%s::uuid]
+        UNION
+        SELECT cw.id FROM climb_requirements r {live} AND r.version_id=%s AND r.kind='photo-preparation'
+            AND r.input->>'assetId'=%s) released""",
+        (str(row['id']), str(unit['version_id']), asset)).fetchone()['held'])
+
+
+def media_priority(db, row):
+    """DBOS priority of a photo check or topo verification: the tier of the climbs it releases, else tier-free."""
+    return waking_priority(media_climbs(db, row))
+
+
+def tier_free(priority):
+    return priority is None or priority > LAST_WAKING_TIER
+
+
 def live_priority(db, row):
-    """The priority a queued unit would be dispatched at now: extract work and sector readings by the climbs they release."""
-    return map_priority(db, row) if row['kind'] == 'map_calibration' else extract_priority(db, row)
+    """The priority a queued unit would be dispatched at now: extract work, media and sector readings by the climbs they
+    release."""
+    if row['kind'] == 'map_calibration':
+        return map_priority(db, row)
+    return media_priority(db, row) if row['kind'] in MEDIA_KINDS else extract_priority(db, row)
 
 
 def aged_priority(priority, waited_seconds):
