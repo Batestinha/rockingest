@@ -1,0 +1,125 @@
+"""A worded parking or walk start that names a listed parking's landmark is put to the verifier (Endomorfismo, 2026-11-20)."""
+import inspect
+import unittest
+from unittest.mock import patch
+
+from rockingest_engine import climb_work, sector_access as access
+
+AREA_PARKING = {'name': 'Baía do Mexilhoeiro', 'point': [-9.4356, 38.6941], 'basis': 'printed',
+                'where': '38°41\'38.8"N 9°26\'08.1"W', 'sharedFrom': 'area Baía do Mexilhoeiro', 'areaLevel': True}
+LINE = 'Av. Rei Humberto II de Itália, with parking P beside Roulote Hot Dogs and stairs down the cliffs to the boulders.'
+
+
+def context(parkings):
+    return {'sector': {'key': 'endo', 'subject': 's', 'name': 'Endomorfismo'}, 'said': [{'field': 'access', 'subject': 's', 'text': LINE}],
+            'parkings': parkings}
+
+
+def reading(parkings=(), approaches=()):
+    return {'parkings': list(parkings), 'approaches': list(approaches), 'tide': []}
+
+
+class TheAreasPrintedParkingIsAsked(unittest.TestCase):
+    def test_the_areas_only_printed_parking_is_put_beside_an_unmatched_worded_one(self):
+        stated = {'name': 'P', 'quote': LINE, 'lookup': 'Roulote Hot Dogs, Av. Rei Humberto II de Itália', 'parking': None}
+        found = access.claims(context({'P1': AREA_PARKING}), reading([stated]))
+        self.assertEqual([(c['id'], c['kind'], c['parking'], c['sharedFrom']) for c in found],
+                         [('K0P1', 'parking_match', 'P1', 'area Baía do Mexilhoeiro')])
+
+    def test_of_several_only_those_sharing_a_landmark_word_and_never_one_already_tied(self):
+        stated = {'name': 'P', 'quote': 'park beside the chapel', 'lookup': None, 'parking': None}
+        parkings = {'P1': {**AREA_PARKING, 'name': 'Parking Chapel of Santa Eufémia'}, 'P2': {**AREA_PARKING, 'name': 'Praça Dom Fernando'}}
+        self.assertEqual([c['parking'] for c in access.claims(context(parkings), reading([stated]))], ['P1'])
+        tied = {**stated, 'parking': 'P2'}
+        self.assertNotIn('K0P1', [c['id'] for c in access.claims(context(parkings), reading([tied]))])
+
+    def test_a_confirmed_question_writes_that_parking_for_the_sector(self):
+        stated = {'name': 'P', 'quote': LINE, 'lookup': None, 'parking': None}
+        ctx, read = context({'P1': AREA_PARKING}), reading([stated])
+        written = access.wanted_facts(ctx, read, {'K0P1'})
+        self.assertEqual([(field, value['parking']['name']) for field, _identity, value, _line in written if field == 'served_by_parking'],
+                         [('served_by_parking', 'Baía do Mexilhoeiro')])
+        self.assertFalse([w for w in access.wanted_facts(ctx, read, set()) if w[0] == 'served_by_parking'], 'unconfirmed: nothing')
+
+
+class AWalkStartingAtALandmark(unittest.TestCase):
+    FAROL = {'name': 'Parking Farol Cabo Roca', 'point': [-9.498, 38.781], 'basis': 'map_pin', 'where': 'on the map the guide links to'}
+    WALK = 'Estacionar perto do posto de turismo junto ao farol. Depois de estacionar, voltar pelo caminho asfaltado.'
+
+    def approach(self, parking=None):
+        return {'quote': self.WALK, 'parking': parking, 'minutes': None, 'metres': None, 'steepness': None, 'safety': None}
+
+    def test_which_parking_it_starts_from_is_asked_and_the_confirmed_one_is_kept(self):
+        ctx = {**context({'P1': self.FAROL}), 'said': [{'field': 'access', 'subject': 's', 'text': self.WALK}]}
+        read = reading(approaches=[self.approach()])
+        self.assertEqual([(c['id'], c['kind']) for c in access.claims(ctx, read)], [('A0P1', 'approach_parking')])
+        routes = [v for f, _i, v, _l in access.wanted_facts(ctx, read, {'A0P1'}) if f == 'approach_route']
+        self.assertEqual(routes[0]['parking']['name'], 'Parking Farol Cabo Roca')
+        unconfirmed = [v for f, _i, v, _l in access.wanted_facts(ctx, read, set()) if f == 'approach_route']
+        self.assertIsNone(unconfirmed[0]['parking'], 'kept without a parking, as before')
+
+    def test_a_walk_naming_no_listed_parkings_landmark_asks_nothing(self):
+        ctx = context({'P1': self.FAROL})
+        read = reading(approaches=[{**self.approach(), 'quote': 'Walk down the stairs to the boulders.'}])
+        self.assertEqual(access.claims(ctx, read), [])
+
+
+class LookupsHaveAPlaceToLookAround(unittest.TestCase):
+    def test_a_sector_without_a_point_looks_around_its_printed_parking(self):
+        class Db:
+            def execute(self, sql, params=None):
+                class R:
+                    def fetchone(self):
+                        return None
+                return R()
+        self.assertEqual(access.anchor(Db(), {'id': 'v'}, context({'P1': AREA_PARKING})), AREA_PARKING['point'])
+        self.assertIsNone(access.anchor(Db(), {'id': 'v'}, context({})))
+
+
+class SettledReadingsGetTheirLateQuestions(unittest.TestCase):
+    def rows(self, verification='not_needed'):
+        stated = {'name': 'P', 'quote': LINE, 'lookup': None, 'parking': None}
+        return [{'id': 'u1', 'version_id': 'v', 'input_key': 'k', 'input': {'context': context({'P1': AREA_PARKING}), 'blockedClimbs': 38},
+                 'receipt': {'reading': reading([stated]), 'claims': [], 'verification': verification}}]
+
+    def db(self, rows, writes):
+        class R(list):
+            def fetchall(self):
+                return list(self)
+
+            def fetchone(self):
+                return self[0] if self else None
+
+        class Db:
+            def execute(self, sql, params=None):
+                writes.append(sql)
+                return R(rows if 'DISTINCT ON' in sql else [])
+        return Db()
+
+    def test_planned_once_as_a_readings_own_verification_without_a_new_reading(self):
+        writes = []
+        # Its pin is looked up already, so the verification is planned at once (as a reading's own commit does).
+        with patch.object(access, 'pin_geography', side_effect=lambda db, v, points: {p: 'a car park' for p in points}), \
+                patch('rockingest_engine.db.add_unit') as add, \
+                patch('rockingest_engine.db.audit') as audit:
+            self.assertEqual(access.late_questions(self.db(self.rows(), writes)), [('endo', ['K0P1'])], 'a count writes nothing')
+            add.assert_not_called()
+            found = access.late_questions(self.db(self.rows(), writes), apply=True)
+        self.assertEqual(found, [('endo', ['K0P1'])])
+        self.assertEqual(add.call_args.args[3], 'k:verify')
+        self.assertEqual([c['id'] for c in add.call_args.args[4]['claims']], ['K0P1'])
+        self.assertEqual(audit.call_args.args[2], access.LATE_QUESTIONS)
+        self.assertTrue(any('UPDATE units SET receipt' in sql for sql in writes))
+
+    def test_a_verified_or_unread_reading_is_left_alone(self):
+        writes = []
+        with patch('rockingest_engine.db.add_unit') as add:
+            self.assertEqual(access.late_questions(self.db(self.rows('pending'), writes), apply=True), [])
+        add.assert_not_called()
+
+    def test_maintenance_runs_the_pass(self):
+        self.assertIn("guarded(db, 'late_access_questions', maintain_late_questions)", inspect.getsource(climb_work.maintain))
+
+
+if __name__ == '__main__':
+    unittest.main()

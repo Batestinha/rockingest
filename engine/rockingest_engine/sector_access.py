@@ -145,7 +145,8 @@ or the path serves both); reject it when they describe reaching only the other p
 A claim with "inheritedFrom" is access the guide states for that other place itself (its own reading or the map it links):
 a parking, or a walk from a parking. Confirm it only if the guide shows that this access also reaches THIS sector (for
 example the map or page it comes from names or holds this sector, or the walk leads to it); reject it when it reaches only
-the other place. A claim "parking_match" with "sharedFrom" asks whether the words name a parking pinned for that other place.
+the other place. A claim "parking_match" with "sharedFrom" asks whether the words name a parking pinned or stated for that
+other place.
 A claim with "onlyParking" says the listed parking is the only parking the guide states for the area that holds this
 sector, and this sector's own words name no parking: confirm it unless a line says this sector is reached from another
 parking or place, or shows the parking is plainly somewhere else; its quote is the area's own statement of the parking.
@@ -602,6 +603,17 @@ def same_parking(a, b):
     return bool(core_a and core_a == core_b) or _near(a.get('point'), b.get('point'))
 
 
+LANDMARK_WORD = re.compile(r'\w{4,}')
+
+
+def landmark_shared(parking, words):
+    """Whether words name a landmark this parking is named or described by: a word of four letters or more of its own name
+    (without the words that only say it is a parking) or of its own statement, never only a parking word."""
+    own = set(LANDMARK_WORD.findall(parking_core(parking.get('name')))) | \
+        set(LANDMARK_WORD.findall(parking_core(parking.get('where') or '')))
+    return bool(own & set(LANDMARK_WORD.findall(plain(words or ''))))
+
+
 def _names(parking):
     """How a quote can name this parking: its full name, or its own name without the parking words."""
     names = [plain(parking.get('name') or ''), parking_core(parking.get('name'))]
@@ -626,11 +638,27 @@ def claims(context, reading):
     # A parking named in words no listed one was tied to, beside parkings pinned for the sibling or area: one question per
     # pin (at most three), each verified. Adraga: "the beach restaurant's lot" is the pin "Parking Praia Cavalo".
     pins = [ref for ref, p in sorted(context['parkings'].items()) if p.get('sharedFrom') and p.get('basis') == 'map_pin'][:3]
+    # And the area's printed parkings (Endomorfismo, 2026-11-20: "parking P beside Roulote Hot Dogs" and the area's one
+    # printed parking "park the car nearby the hot dog stand" were never put side by side): the area's only printed
+    # parking, or one whose own name or words share a landmark word with the stated words. Asked, never decided.
+    printed = [ref for ref, p in sorted(context['parkings'].items()) if p.get('basis') == 'printed'
+               and str(p.get('sharedFrom') or '').startswith('area ') and p.get('point')]
     for index, stated in enumerate(reading['parkings']):
         if not stated.get('parking'):
-            for ref in pins:
+            words = ' '.join(filter(None, (stated.get('quote'), stated.get('name'), stated.get('lookup'))))
+            asked = [*pins, *(ref for ref in printed if len(printed) == 1 or landmark_shared(context['parkings'][ref], words))]
+            for ref in list(dict.fromkeys(asked))[:3]:
                 found.append({'id': f'K{index}{ref}', 'kind': 'parking_match', 'quote': stated['quote'], 'name': stated['name'],
                               'parking': ref, 'sharedFrom': context['parkings'][ref]['sharedFrom']})
+    # A walk whose words start from a landmark a listed parking is named for, tied to no parking (Praia da Aroeira: "estacionar
+    # perto do posto de turismo junto ao farol" and the listed "Parking Farol Cabo Roca"): which parking it starts from is asked.
+    for index, approach in enumerate(reading['approaches']):
+        if approach.get('parking'):
+            continue
+        asked = [ref for ref, p in sorted(context['parkings'].items()) if p.get('point') and p.get('basis') != 'geocoded_landmark'
+                 and landmark_shared(p, approach['quote'])][:3]
+        for ref in asked:
+            found.append({'id': f'A{index}{ref}', 'kind': 'approach_parking', 'quote': approach['quote'], 'parking': ref})
     for item in context.get('inherited') or []:
         found.append({'id': item['ref'], 'kind': 'inherited_applies', 'quote': item['text'], 'readFor': item['from'],
                       'inheritedFrom': item['from']})
@@ -691,6 +719,59 @@ def commit(db, unit, result):
     audit(db, None, 'access.sector_read', unit['id'], {'sector': context['sector']['key'], 'refused': len(refused),
           'approaches': len(kept['approaches']), 'parkings': len(kept['parkings']), 'claims': len(owed), 'policy': UNIT_VERSION})
     return receipt
+
+
+LATE_QUESTIONS = 'access.sector_late_questions'
+LATE_PER_PASS = 10
+LATE_EVERY_SECONDS = 600
+_late_checked = {'at': None}
+
+
+def late_questions(db, *, limit=LATE_PER_PASS, apply=False):
+    """Sectors whose newest reading finished needing no verification, but whose reading the current questions (claims)
+    now ask about (Endomorfismo, 2026-11-20: its reading's "parking P beside Roulote Hot Dogs" and the area's printed
+    parking were never put to the verifier). Their verification is planned as a reading's own would be, without reading
+    the sector again. Returns [(sector key, questions)]; with apply, plans at most `limit`."""
+    from psycopg.types.json import Jsonb
+    from .db import add_unit, audit
+    rows = db.execute("""SELECT DISTINCT ON (u.version_id, u.input#>>'{context,sector,key}') u.* FROM units u
+        JOIN versions v ON v.id=u.version_id AND v.current WHERE u.kind='map_calibration' AND u.input->>'stage'=%s
+        AND NOT coalesce((u.receipt->>'superseded')::boolean,false)
+        ORDER BY u.version_id, u.input#>>'{context,sector,key}', u.ordinal DESC""", (STAGE,)).fetchall()
+    found = []
+    for row in rows:
+        receipt = row['receipt']
+        if not receipt or receipt.get('verification') != 'not_needed' or not receipt.get('reading'):
+            continue
+        context = row['input']['context']
+        owed = claims(context, receipt['reading'])
+        if not owed:
+            continue
+        found.append((context['sector']['key'], [c['id'] for c in owed]))
+        if not apply or len(found) > limit:
+            continue
+        db.execute('UPDATE units SET receipt=%s WHERE id=%s',
+                   (Jsonb({**receipt, 'claims': owed, 'verification': 'pending', 'lateQuestions': True}), row['id']))
+        verify = {'stage': VERIFY_STAGE, 'context': context, 'claims': owed, 'blockedClimbs': int(row['input'].get('blockedClimbs') or 0)}
+        points = sorted(set(claim_points(context, owed).values()))
+        known = pin_geography(db, row['version_id'], points)
+        if all(point in known for point in points):
+            add_unit(db, row['version_id'], 'map_calibration', row['input_key'] + ':verify', {**verify, **({'pinsAt': known} if known else {})})
+        else:
+            plan_landmarks(db, row, context, receipt['reading'], pins=[p for p in points if p not in known], verify=verify, known=known)
+        audit(db, None, LATE_QUESTIONS, row['id'], {'sector': context['sector']['key'], 'claims': [c['id'] for c in owed],
+              'policy': UNIT_VERSION})
+    return found[:limit] if apply else found
+
+
+def maintain_late_questions(db, *, clock=None):
+    """From climb_work.maintain, every LATE_EVERY_SECONDS: plan the late questions of at most LATE_PER_PASS sectors."""
+    import time
+    now = (clock or time.monotonic)()
+    if _late_checked['at'] is not None and now - _late_checked['at'] < LATE_EVERY_SECONDS:
+        return []
+    _late_checked['at'] = now
+    return late_questions(db, apply=True)
 
 
 def perform_verify(unit, settings):
@@ -820,6 +901,10 @@ def wanted_facts(context, reading, confirmed, held=None):
         parking = context['parkings'].get(approach['parking'] or '')
         if parking and any(c['id'] == f'A{index}' for c in claims(context, reading)) and f'A{index}' not in confirmed:
             parking = None  # Which parking the words start from was not confirmed: the walk is kept without it.
+        if not parking and not approach.get('parking'):
+            # Tied to no listed parking in its words: the one the verifier confirmed it starts from, if exactly one.
+            starts = [ref for ref in sorted(context['parkings']) if f'A{index}{ref}' in confirmed]
+            parking = context['parkings'][starts[0]] if len(starts) == 1 else None
         named = [trail for trail in drawn if plain(trail['name']) and plain(trail['name']) in plain(approach['quote'])]
         if parking and any(trail['parking'] and same_parking({'name': trail['parking']}, parking) for trail in drawn):
             continue  # The map draws this walk from this parking: the trail is the approach.
@@ -1090,7 +1175,14 @@ def anchor(db, version, context):
     row = db.execute('''SELECT f.value->'normalized'->'geometry'->'coordinates' AS point FROM facts f
         WHERE f.version_id=%s AND f.subject_key=%s AND f.field='spatial_observation' AND NOT f.superseded AND NOT f.removed
         AND f.value->'normalized'->'geometry'->>'type'='Point' ORDER BY f.id LIMIT 1''', (version['id'], context['sector']['key'])).fetchone()
-    return row['point'] if row else None
+    if row:
+        return row['point']
+    # Else a parking the guide prints for it or its area (Endomorfismo, 2026-11-20: its lookup of "Roulote Hot Dogs" was
+    # dropped for want of any point to look around).
+    for parking in context['parkings'].values():
+        if parking.get('basis') == 'printed' and parking.get('point'):
+            return parking['point']
+    return None
 
 
 MOST_LANDMARK_QUERIES = 8

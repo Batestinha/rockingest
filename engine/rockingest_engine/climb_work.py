@@ -555,6 +555,9 @@ def maintain(db):
     # Climbs of a held outline judged before it was held say so (guide_outline.held).
     from .guide_outline import maintain_held as maintain_held_outlines
     guarded(db, 'outline_held', maintain_held_outlines)
+    # Sector readings settled before a question was asked of their words get it now, verified, never re-read.
+    from .sector_access import maintain_late_questions
+    guarded(db, 'late_access_questions', maintain_late_questions)
     # Catalogue bolt cells once read as protection are filed again where they belong, a few roots a pass.
     from .interpretation_publish import maintain_catalogue_cells
     guarded(db, 'catalogue_cells', maintain_catalogue_cells)
