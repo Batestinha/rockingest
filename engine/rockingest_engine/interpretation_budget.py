@@ -156,6 +156,9 @@ def maintain_review_loops(db, *, clock=None):
         AND (%s::uuid IS NULL OR i.id>%s::uuid) ORDER BY i.id,u.ordinal LIMIT %s''',
         (list(LOOP_KINDS), _swept['after'], _swept['after'], SWEEP_WINDOW)).fetchall()
     _swept['after'] = str(rows[-1]['id']) if len(rows) >= SWEEP_WINDOW else None
+    # Held roots a completed-root pass moved off 'complete' without queueing anything are held again first.
+    from .interpretation import restore_held
+    restore_held(db)
     ended = []
     for row in rows:
         if len(ended) >= MOST_HELD_PER_SWEEP:
