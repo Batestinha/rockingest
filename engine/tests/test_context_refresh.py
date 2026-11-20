@@ -16,8 +16,9 @@ LAST = {'revision_id': 'r7', 'receipt': {'complete': True}}
 
 
 class TheOwnerHoldsItAlready(unittest.TestCase):
-    def holds(self, checked=None, head=HEAD, last=LAST, release=(), retire=False):
-        return assembly.owner_holds([(PRIOR, 3, 'h1', False)] if checked is None else checked, head, last, list(release), retire)
+    def holds(self, checked=None, head=HEAD, last=LAST, release=(), retire=False, added=()):
+        return assembly.owner_holds([(PRIOR, 3, 'h1', False)] if checked is None else checked, head, last, list(release), retire,
+                                    list(added))
 
     def test_same_content_at_the_accepted_revision_is_no_delivery(self):
         self.assertTrue(self.holds())
@@ -29,6 +30,10 @@ class TheOwnerHoldsItAlready(unittest.TestCase):
     def test_a_record_no_longer_sent_is_released_by_the_ordinary_rules(self):
         self.assertFalse(self.holds(release=['rock']))
         self.assertFalse(self.holds(retire=True))
+
+    def test_a_record_a_sibling_delivered_but_this_climbs_head_does_not_list_is_delivered(self):
+        # The owner holds the parking at this revision from the sibling's delivery; this climb does not reference it yet.
+        self.assertFalse(self.holds(added=['parking']))
 
     def test_a_new_record_an_unaccepted_revision_or_a_reference_is_delivered(self):
         self.assertFalse(self.holds([(None, 1, 'h1', False)]), 'never sent')
@@ -48,9 +53,10 @@ class TheOwnerHoldsItAlready(unittest.TestCase):
 class TheNoOpIsRecordedAndTheClimbStaysImported(unittest.TestCase):
     def test_checked_before_any_revision_or_envelope_and_returns_before_queueing(self):
         source = inspect.getsource(assembly.persist_candidate)
-        noop = source.index('if owner_holds(checked, head, last, release')
+        noop = source.index("if owner_holds(checked, head, last, release, candidate['retireLegacyContext'], added)")
         self.assertLess(noop, source.index("revision = int(head['revision']) + 1 if head else 1"))
         self.assertLess(noop, source.index('queue(db, version, payload, owner)'))
+        self.assertIn("- set(head['context_ids'] if head else []) - {candidate['id']})", source[:noop])
         block = source[noop:source.index("revision = int(head['revision']) + 1 if head else 1")]
         self.assertIn('audit(db, None, UNCHANGED, identifier', block)
         self.assertIn('return', block)

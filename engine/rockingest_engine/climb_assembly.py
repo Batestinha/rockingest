@@ -369,14 +369,16 @@ def cached_snapshot(source_id, *, db=None, clock=time.monotonic):
 UNCHANGED = 'rocksuite.climb_delivery.unchanged'
 
 
-def owner_holds(checked, head, last, release, retire):
+def owner_holds(checked, head, last, release, retire, added=()):
     """Whether the owner already holds exactly what this assembly would send for its climb, so a delivery would change
     nothing there (sidecar-e7, 2026-11-20: a lapsed approval reconfirmed with the same value, a context refresh): every
     record's content is what was last sent and the owner accepted that very revision; no record is new or a reference;
     none is released or retired; and the owner's head is this source's latest complete UPSERT. Provenance alone (which
     approvals, assessments) is not a change to the owner. A removed value changes a record's content, and a record no
-    longer sent is released: both go out by the ordinary rules. checked: [(prior, revision, content sha256, reference)]."""
-    if not checked or release or retire or not head or head.get('operation') != 'UPSERT' or not last:
+    longer sent is released: both go out by the ordinary rules. A record the owner holds from a sibling climb but this
+    climb's head does not list is new to this climb (added): delivered. checked: [(prior, revision, content sha256,
+    reference)]."""
+    if not checked or release or retire or added or not head or head.get('operation') != 'UPSERT' or not last:
         return False
     if not (last.get('receipt') or {}).get('complete') or str(last.get('revision_id')) != str(head.get('revision_id')):
         return False
@@ -537,7 +539,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     release = sorted(set(head['context_ids'] if head else []) - {r['id'] for r in records})
     last = db.execute('''SELECT payload->>'revisionId' revision_id,receipt FROM climb_outbox WHERE source_id=%s AND climb_id=%s
         AND state='delivered' ORDER BY revision DESC LIMIT 1''', (version['source_id'], candidate['id'])).fetchone() if head else None
-    if owner_holds(checked, head, last, release, candidate['retireLegacyContext']):
+    added = sorted({r['id'] for r in records} - set(head['context_ids'] if head else []) - {candidate['id']})
+    if owner_holds(checked, head, last, release, candidate['retireLegacyContext'], added):
         # Nothing would change at the owner: no envelope, no revision, one recorded no-op (climb_work: imported).
         candidate['deliveryUnchanged'] = {'revisionId': str(head['revision_id']), 'revision': int(head['revision'])}
         db.execute('UPDATE climb_assemblies SET candidate=%s WHERE id=%s', (Jsonb(candidate), identifier))
