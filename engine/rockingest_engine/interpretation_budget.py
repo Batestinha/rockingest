@@ -38,11 +38,80 @@ def spent_root(row):
 
     A technical recheck keeps the original budget, so reopening this source only
     blocks and republishes it again, changing the inputs of every comparison
-    that cites it (Cabo 2026-11-02: one root settled 37 times).
+    that cites it (Cabo 2026-11-02: one root settled 37 times). A root parked as a
+    review loop is spent while it stays parked; human feedback reopens it.
     """
+    if row.get('settled_reason')==LOOP_REASON and row.get('state')=='complete':
+        return True
     return row['technical_blocker']=='interpretation_budget_exhausted' or (
         row['settled_reason']=='interpretation_budget_exhausted' and bool(row['settled_revision_id'])
         and str(row['settled_revision_id'])==str(row['revision_id']))
+
+
+# Review and repair rounds that never converge (2026-11-20). Per-epoch budgets restart with each epoch, and a round
+# counts as progress whenever a repair's changed hashes are accepted again, so a root can repeat the same findings for
+# ever: Cabo da Roca's 88515cbe asked for a route-table row outside its slice and a region key the comparison rejects,
+# 66 reviews and 67 repairs over 13 epochs; the 13 roots of 10 rounds or more took 24% of a day's interpretation calls.
+LOOP_REASON = 'interpretation_review_loop'
+LOOP_KINDS = ('review_interpretation', 'repair_interpretation', 'diagnose_interpretation')
+# The same findings raised again by this many consecutive reviews, with no fewer of them, are stagnation.
+LOOP_WINDOW = 3
+# Completed rounds a root may take over all its epochs; after it, a fresh epoch (human feedback) still gets a few.
+LIFETIME_ROUNDS = 60
+REOPEN_ROUNDS = 4
+
+
+def repeated_findings(reviews):
+    """The (target, code) findings each of the newest LOOP_WINDOW reviews raised, newest first; empty while improving."""
+    window = [{(f['target'], f['code']) for f in (review or ())} for review in reviews[:LOOP_WINDOW]]
+    if len(window) < LOOP_WINDOW or not all(window) or len(window[0]) < len(window[-1]):
+        return set()
+    return set.intersection(*window)
+
+
+def review_loop(db, row):
+    """Why this root's review and repair rounds stop before another paid call, or None.
+
+    Either its newest reviews repeat the same findings (repeated_findings), at least one of them in the current epoch
+    so new human feedback is always tried once, or it has taken LIFETIME_ROUNDS rounds over all its epochs and
+    REOPEN_ROUNDS in this one. A root that resolves findings, or raises fewer each review, continues."""
+    since = row.get('budget_from')
+    counts = db.execute('''SELECT count(*) total,count(*) FILTER (WHERE %s::timestamptz IS NULL OR u.completed_at>=%s) epoch
+        FROM units u WHERE u.input->>'interpretationId'=%s AND u.kind=ANY(%s) AND u.receipt IS NOT NULL''',
+        (since, since, str(row['id']), list(LOOP_KINDS))).fetchone()
+    reviews = db.execute('''SELECT u.completed_at,u.receipt->'assessment'->'findings' findings FROM units u
+        WHERE u.input->>'interpretationId'=%s AND u.kind='review_interpretation' AND u.receipt ? 'assessment'
+        -- A review that checked nothing and found nothing says nothing either way (88515cbe had three such).
+        AND (jsonb_array_length(coalesce(u.receipt->'assessment'->'findings','[]'::jsonb))>0
+             OR jsonb_array_length(coalesce(u.receipt->'assessment'->'checks','[]'::jsonb))>0)
+        ORDER BY u.completed_at DESC LIMIT %s''', (str(row['id']), LOOP_WINDOW)).fetchall()
+    found = {'rounds': counts['total'], 'epochRounds': counts['epoch'], 'lifetimeRounds': LIFETIME_ROUNDS}
+    repeated = repeated_findings([r['findings'] for r in reviews])
+    if repeated and (since is None or reviews[0]['completed_at'] >= since):
+        return {**found, 'reason': 'repeated_findings', 'findings': [list(f) for f in sorted(repeated)][:20]}
+    if counts['total'] >= LIFETIME_ROUNDS and counts['epoch'] >= REOPEN_ROUNDS:
+        return {**found, 'reason': 'lifetime_rounds'}
+    return None
+
+
+def park_loop(db, row, unit, loop):
+    """Stop a review loop: the root completes unverified at its current reading, and publishes only what its checks
+    accepted. Unlike a budget settlement, its unaccepted records are NOT published as uncertain: Cabo da Roca's three
+    loops holding Tweedledum would have published 966 unaccepted records as uncertain, each a doubt for a person (2026-11-20). Its open findings stay open,
+    and its subjects stop waiting on work that would not finish. Human feedback reopens it (review_loop then allows
+    REOPEN_ROUNDS); a climb's technical recheck does not (spent_root)."""
+    from psycopg.types.json import Jsonb
+    from .db import audit
+    from .interpretation import finish_verified
+    db.execute("""UPDATE units SET receipt=%s,completed_at=now(),retry_at=NULL,error_code=NULL
+        WHERE id=%s AND receipt IS NULL""", (Jsonb({'reviewLoop': loop, 'acceptedCoverage': False}), unit['id']))
+    db.execute('UPDATE interpretation_units SET settled_revision_id=NULL WHERE id=%s', (row['id'],))
+    finish_verified(db, {**row, 'settled_revision_id': None}, verified=False)
+    db.execute('UPDATE interpretation_units SET technical_blocker=NULL,blocked_at=NULL,settled_reason=%s WHERE id=%s',
+               (LOOP_REASON, row['id']))
+    audit(db, None, 'interpretation.review_loop_parked', row['id'],
+          {**loop, 'workId': str(unit['id']), 'revisionId': str(row['revision_id']) if row['revision_id'] else None,
+           'acceptedCoverage': False, 'humanInputRequired': False})
 
 
 def epoch(row):

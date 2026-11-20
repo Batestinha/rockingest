@@ -52,6 +52,35 @@ class ProgressBudgetTests(TestCase):
             audit(db, None, 'interpretation.review', identifier,
                   {'progress': {'advanced': advanced, 'newlyVerified': verified, 'resolved': resolved, 'regressions': regressions}})
 
+    def test_a_review_loop_parks_before_its_next_paid_round_and_keeps_its_publication(self):
+        identifier, _work, _packet, _graph = self.fresh()
+        review = self.next_work(identifier)
+        published = """SELECT count(*) n FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id
+            WHERE p.interpretation_id=%s AND NOT f.superseded AND NOT f.removed"""
+        with connect() as db:
+            unit = db.execute('SELECT * FROM units WHERE id=%s', (review['id'],)).fetchone()
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()
+            before = db.execute(published, (identifier,)).fetchone()['n']
+        # The cap at zero stands for a root whose rounds over all its epochs reached it.
+        with patch.object(budget, 'LIFETIME_ROUNDS', 0), patch.object(budget, 'REOPEN_ROUNDS', 0), \
+                patch('rockingest_engine.provider.invoke') as invoke:
+            result = engine.perform(unit, {'configuration': {}})
+            with connect() as db:
+                engine.commit(db, unit, version, result)
+        invoke.assert_not_called()
+        self.assertEqual(result['reviewLoop']['reason'], 'lifetime_rounds')
+        with connect() as db:
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual((row['state'], row['settled_reason'], row['settled_revision_id']), ('complete', budget.LOOP_REASON, None))
+            self.assertEqual(db.execute(published, (identifier,)).fetchone()['n'], before)
+            self.assertEqual(db.execute('SELECT receipt FROM units WHERE id=%s', (unit['id'],)).fetchone()['receipt']['reviewLoop']['reason'],
+                             'lifetime_rounds')
+            self.assertTrue(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='interpretation.review_loop_parked'",
+                                       (identifier,)).fetchone())
+            self.assertTrue(budget.spent_root(row))
+            self.assertFalse(db.execute('SELECT 1 FROM units WHERE input->>%s=%s AND receipt IS NULL',
+                                        ('interpretationId', identifier)).fetchone(), 'no further round is queued')
+
     def test_actual_graph_scope_scales_allowance_beyond_two_source_blocks(self):
         identifier, work, packet, _ = self.fresh(); self.spend(work, 16)
         deps = {'claim:'+str(i): str(i) for i in range(106)}

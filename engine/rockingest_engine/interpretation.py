@@ -1113,7 +1113,11 @@ def perform(unit, settings):
         # when an unchanged candidate retains every accepted record check.
         return {'retainedCheckCompletion':True}
     if (fresh or kind!='understand' and row['revision_id']) and not has_retained_response(str(unit['id']),unit['attempt']):
-        from .interpretation_budget import exhausted
+        from .interpretation_budget import exhausted, review_loop, LOOP_KINDS
+        if kind in LOOP_KINDS:
+            # A round that would repeat a review loop is not paid for (interpretation_budget.review_loop).
+            with connect() as db:loop=review_loop(db,row)
+            if loop:return {'reviewLoop':loop,'newAgentResponse':False,'acceptedCoverage':False}
         with connect() as db:spent=exhausted(db,row,packet,unit=unit,graph=graph)
         if spent:return {'budgetSettled':spent,'newAgentResponse':False,'acceptedCoverage':False}
     visible_packet,prompt_graph,prompt_scope=prompt_view(packet,graph,data)
@@ -1641,6 +1645,10 @@ def commit(db,unit,version,result):
     # A later revision cannot accidentally receive an earlier patch/check.
     if (str(row['revision_id']) if row['revision_id'] else None)!=data['revisionId']:
         raise ValueError('interpretation_commit_stale_revision')
+    if result.get('reviewLoop'):
+        from .interpretation_budget import park_loop
+        park_loop(db,row,unit,result['reviewLoop'])
+        return
     if result.get('budgetSettled'):
         from .interpretation_budget import settle
         settle(db,row,unit,result['budgetSettled'])
