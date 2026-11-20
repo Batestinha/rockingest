@@ -169,6 +169,39 @@ def maintain(db):
         db.execute('UPDATE climb_assembly_requests SET queued_generation=%s WHERE version_id=%s', (row['generation'], row['version_id']))
 
 
+# A climb's open readings (climb_proposals.proposed_rows) are found from its subjects' bindings, not from every fact of
+# the source: context() reads one ancestry level at a time (~5 reads per climb), and each read scanned all ~60.5k facts
+# of Cabo da Roca, then filtered them by binding (a text comparison its index cannot serve). Proven identical on live
+# data, 11.4 s -> 1.7 s over 59 Cabo reads (2026-11-20). The approved read keeps removed facts, which no index by
+# subject covers yet: scoped this way it was 3.7x slower, so it keeps its whole-version scope for now.
+# Two statement texts, not "%s IS NULL OR ...": a statement psycopg has prepared runs a generic plan that cannot drop
+# the unused branch.
+SUBJECT_SCOPE = {
+    None: "AND %s::text[] IS NULL AND %s::uuid[] IS NULL",
+    'subjects': """AND %s::text[] IS NOT NULL AND f.subject_key IN (SELECT b.entity_key FROM source_entity_bindings b
+             WHERE b.source_subject_id=ANY(%s::uuid[]))""",
+}
+
+
+def subject_scope(subjects):
+    """The scope clause and its subject ids for SUBJECT_SCOPE: every fact (None), or the facts bound to these subjects.
+
+    Only canonical ids are kept: the text comparison it replaces matched a binding only when a subject was its exact
+    lowercase text, so other strings (never a binding) still match nothing."""
+    if subjects is None:
+        return SUBJECT_SCOPE[None], None
+    import uuid
+    ids = []
+    for subject in subjects:
+        try:
+            canonical = str(uuid.UUID(str(subject)))
+        except ValueError:
+            continue
+        if canonical == str(subject):
+            ids.append(canonical)
+    return SUBJECT_SCOPE['subjects'], ids
+
+
 _APPROVED_SQL = '''WITH scoped_facts AS MATERIALIZED (
          SELECT f.id,f.subject_key,f.page_id FROM facts f WHERE f.version_id=%s AND NOT f.superseded
          AND (%s::text[] IS NULL OR EXISTS(SELECT 1 FROM source_entity_bindings b

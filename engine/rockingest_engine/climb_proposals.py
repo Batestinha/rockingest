@@ -86,13 +86,14 @@ def proposed_rows(db, version_id, subjects, *, revision_ids=False):
     so its fact is open again, as the automatic review also treats it. With revision_ids,
     the same selection without reading any payload (see review_rows)."""
     from .auto_publish import doubt, sent_back
+    from .climb_assembly import subject_scope
     from .current_publications import active_sql
     from .retired_reviewers import lapsed
+    scope, ids = subject_scope(subjects)  # from the subjects' bindings (climb_assembly.SUBJECT_SCOPE)
     return db.execute('''WITH scoped AS MATERIALIZED (
          SELECT f.* FROM facts f WHERE f.version_id=%s AND NOT f.superseded AND NOT f.removed AND f.ready
          AND f.delivery_revision_id IS NOT NULL AND f.inherited_decision_id IS NULL
-         AND (%s::text[] IS NULL OR EXISTS(SELECT 1 FROM source_entity_bindings b
-             WHERE b.entity_key=f.subject_key AND b.source_subject_id::text=ANY(%s::text[])))
+         '''+scope+'''
          AND '''+active_sql()+'''
          AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND NOT '''+lapsed('d')+'''))
         SELECT DISTINCT ON (r.observation_id)
@@ -107,7 +108,7 @@ def proposed_rows(db, version_id, subjects, *, revision_ids=False):
         WHERE f.recipe=%s OR NOT EXISTS(SELECT 1 FROM source_fact_revisions edited JOIN facts edit ON edit.id=edited.fact_id
             WHERE edited.observation_id=r.observation_id AND edit.recipe=%s AND edit.id<>f.id AND NOT edit.superseded)
         ORDER BY r.observation_id,(f.recipe=%s) DESC,r.revision DESC,r.created_at DESC''',
-        (version_id, subjects, subjects, REVIEWER_RECIPE, REVIEWER_RECIPE, REVIEWER_RECIPE)).fetchall()
+        (version_id, subjects, ids, REVIEWER_RECIPE, REVIEWER_RECIPE, REVIEWER_RECIPE)).fetchall()
 
 
 def review_rows(db, version_id, subjects=None, *, revision_ids=False):
