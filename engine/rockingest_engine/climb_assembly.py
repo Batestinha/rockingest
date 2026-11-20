@@ -472,7 +472,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         'sourceId': str(version['source_id']), 'sourceDocumentId': str(version['id']), 'sourceSha256': version['sha256'],
         'climbId': candidate['id'], 'revision': revision, 'revisionId': stable_id(delivery_id, 'revision'),
         'previousRevisionId': head['revision_id'] if head else None, 'operation': 'UPSERT',
-        'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 5, 'dependencySha256': candidate['dependencySha256'],
+        'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 6, 'dependencySha256': candidate['dependencySha256'],
                      'completedAt': datetime.now(timezone.utc).isoformat(),
                      'assessmentIds': sorted(set(assessment_ids(records)) | {r['assessmentId'] for r in [*candidate.get('approachRouting', []),*candidate.get('traceReceipts', [])]})},
         'records': records, 'approvals': sorted(approvals.values(), key=lambda r: r['requestId']),

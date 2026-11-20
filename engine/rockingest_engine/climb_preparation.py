@@ -98,65 +98,12 @@ def prepare(db, version, candidate, rows):
             context['access'] = {k: v for k, v in candidate['access'].items() if k not in ('sectorId', 'distances', 'routing')}
         fields['container'] = context
     access_gate(candidate)
-    approaches = [r for r in records if r['fields']['kind'] == 'APPROACH']
-    # Ratings describe the walk the climb will carry, so they wait until its geometry is settled.
-    unsettled = any(e.startswith('approach_routing_pending:') for e in candidate['errors'])
-    generated = {r['id'] for r in records if r['fields']['kind'] == 'PATH_SEGMENT' and r['fields'].get('generated')}
-    for record in approaches:
-        if unsettled:
-            candidate['errors'].append('approach_classification_pending:'+record['id'])
-            continue
-        facts = [r['payload'] for r in rows if str(r['revision_id']) in record['evidenceIds']]
-        # A connector Rockingest added, routed or estimated, is a stretch the guide's text does not describe.
-        # Short alignment joins inside a compared guide stretch are not (user decision 2026-11-19).
-        routing = {'unassessedContinuation': True} if set(record['fields']['segmentIds']) & generated else None
-        key = wire_digest([record['id'], record['evidenceIds'], facts, routing, 'approach-classification-v2'])
-        data = {'approachId': record['id'], 'evidenceIds': record['evidenceIds'], 'facts': facts,
-                'routing': routing, 'dependencySha256': key}
-        work_id=add_unit(db, version['id'], 'climb_access_assess', key, data)
-        checked = db.execute("SELECT id,receipt FROM units WHERE version_id=%s AND kind='climb_access_verify' AND input_key=%s",
-                             (version['id'], key)).fetchone()
-        from .climb_requirements import unit as requirement
-        requirement(db,version['id'],candidate,'approach:'+record['id'],'approach-classification',data,
-            [work_id,*([checked['id']] if checked else [])],
-            {'verificationId':str(checked['id']),'result':checked['receipt']}
-                if checked and checked['receipt'] and checked['receipt'].get('verified') else None)
-        if not checked or not checked['receipt'] or not checked['receipt'].get('verified'):
-            candidate['errors'].append('approach_classification_pending:'+record['id'])
-            continue
-        result = checked['receipt']
-        measured = candidate['access']['distances'][record['id']]
-        metres = measured['metres']
-        record['fields']['approachClassification'] = {'schemaVersion': 1, 'owner': 'ROCKINGEST',
-            'recipe': 'approach-classification-v1', 'assessmentId': str(checked['id']),
-            'distance': {**measured, 'stars': None if metres is None else 3 if metres <= 500 else 2 if metres <= 2000 else 1,
-                         'evidenceIds': record['evidenceIds']},
-            'steepness': result['steepness'], 'exposure': result['exposure']}
-        # The historic star value remains a presentation adapter for the same
-        # delivered classification, not a fresh reader-side interpretation.
-        stars = {'GENTLE': 3, 'MODERATE': 2, 'STEEP': 1}.get(result['steepness']['rating'])
-        record['fields']['characteristics'] = [c for c in record['fields']['characteristics'] if c['key'] != 'APPROACH_STEEPNESS']
-        if stars:
-            record['fields']['characteristics'].append({'key': 'APPROACH_STEEPNESS', 'valueSchemaVersion': 1, 'value': {'stars': stars}})
-    classified = [r for r in approaches if 'approachClassification' in r['fields']]
-    if classified:
-        rank_approaches(classified)
-
-
-def rank_approaches(approaches):
-    """Conservative, explicit ordering; uncertainty is never a safety claim."""
-    def key(record):
-        c = record['fields']['approachClassification']
-        return ({'LOW': 0, 'MODERATE': 1, 'HIGH': 2, 'UNKNOWN': 3}[c['exposure']['rating']],
-                {'GENTLE': 0, 'MODERATE': 1, 'STEEP': 2, 'UNKNOWN': 3}[c['steepness']['rating']],
-                c['distance']['metres'] if c['distance']['metres'] is not None else float('inf'), record['id'])
-    ids = sorted(r['id'] for r in approaches)
-    uncertain = any(c['distance']['metres'] is None or c['steepness']['rating'] == 'UNKNOWN' or c['exposure']['rating'] == 'UNKNOWN'
-                    for c in (r['fields']['approachClassification'] for r in approaches))
-    for rank, record in enumerate(sorted(approaches, key=key), 1):
-        record['fields']['approachClassification']['preference'] = {'policy': 'exposure-steepness-distance-v1',
-            'candidateIds': ids, 'rank': rank, 'preferred': rank == 1, 'uncertain': uncertain}
-        record['fields']['approachPreference'] = {'preferred': rank == 1, 'tier': rank, 'revision': 1}
+    # Rules 6 (2026-11-19): the owner derives every approach's distance, steepness, exposure and each sector's preferred
+    # approach from the delivered walk and the terrain (user: "all approaches need to have their steepness, distance and
+    # exposure calculated automatically and a prefered approach should be calculated as well"). Rockingest no longer
+    # rates or ranks approaches: its AI rating was mostly UNKNOWN, and its fixed ranking chose Praia da Aroeira's walk to
+    # the Espigão cliff by 18 m ("the prefered approach being used completely errouneously"). A climb no longer waits
+    # for that rating either.
 
 
 def assessment_ids(records):

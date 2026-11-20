@@ -18,6 +18,8 @@ GENERATIONS = (
     ('location-attribution-v1', None, ('original_location_signal',)),
     # Parking road check (climb_approach_routing.PARKING_CHECK_RECIPE): every delivered parking with a position.
     ('parking-road-check-v1', '$.records[*] ? (@.fields.kind == "PARKING" && @.fields.spatial.point != null)', ()),
+    # Rules 6: approaches are delivered without Rockingest's rating and ranking, and no climb waits for that rating.
+    ('rules6-producer-v1', '$.records[*] ? (@.fields.kind == "APPROACH")', ('approach_classification_pending',)),
 )
 VERSIONS_PER_TICK = 2
 
