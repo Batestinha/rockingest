@@ -115,9 +115,19 @@ def blocked(db, unit):
     flight="""SELECT 1 FROM units f JOIN dbos.workflow_status fw ON fw.workflow_uuid=f.workflow_id
         WHERE f.version_id=v.id AND f.receipt IS NULL AND f.kind=ANY(%s) AND fw.status IN ('ENQUEUED','PENDING')"""
     if migrated and unit['kind'] not in SHARED_KINDS:
+        # The answer depends on the version alone (earlier guides' admissible work and this guide's fair turn), and a
+        # dispatch pass enqueues only this version's work. The extract lane and the media slot both ask it in one pass:
+        # ~2-3 s each on the requirement boundary (2026-11-20), so a pass asks it once (climb_work.scheduling_scope).
+        from .climb_work import _SCHEDULING_SCOPE
+        memo=_SCHEDULING_SCOPE.get();key=('source-order-busy',str(unit['version_id']))
+        if memo is not None and key in memo:
+            return memo[key]
         busy=db.execute("SELECT count(*) n "+earlier+" AND (EXISTS("+waiting+" AND (u.kind NOT LIKE 'climb\\_%%' OR "
             +preparation_sql('u')+")) OR EXISTS("+flight+"))",(unit['version_id'],kinds,kinds)).fetchone()['n']
-        return busy>=CAPACITY and not fair_turn(db, unit['version_id'])
+        result=busy>=CAPACITY and not fair_turn(db, unit['version_id'])
+        if memo is not None:
+            memo[key]=result
+        return result
     held = db.execute("SELECT EXISTS(SELECT 1 "+earlier+" AND EXISTS("+waiting+")"
         +(" AND NOT EXISTS("+flight+")" if unit['kind'] in SHARED_KINDS else "")+") AS blocked",
         (unit['version_id'],kinds,*([kinds] if unit['kind'] in SHARED_KINDS else []))).fetchone()['blocked']
