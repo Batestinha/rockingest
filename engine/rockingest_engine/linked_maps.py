@@ -298,6 +298,7 @@ def subject_spellings(row):
 
 def subjects_by_name(db, version_id):
     rows = db.execute("""SELECT DISTINCT e.key,e.kind,e.parent_key,n.value#>>'{}' AS name,p.kind AS parent_kind,
+        EXISTS(SELECT 1 FROM guide_outline_nodes g WHERE g.entity_key=e.key) AS outline_node,
         ARRAY(SELECT DISTINCT pn.value#>>'{}' FROM facts pn WHERE pn.version_id=e.version_id
             AND pn.subject_key=e.parent_key AND pn.field='name' AND jsonb_typeof(pn.value)='string'
             AND NOT pn.superseded AND NOT pn.removed) AS parent_names
@@ -313,6 +314,17 @@ def subjects_by_name(db, version_id):
 
 def _one(found):
     return next(iter(found.values())) if found and len(found) == 1 else None
+
+
+def _sector(found):
+    """The one sector a name means. Penoita (2026-11-20): every sector exists twice, as the reading that named it and as
+    the adopted outline's place for it, so its map's "Anti social" meant two sectors and positioned none. One outline
+    place among them is that sector; two outline places sharing the name still say nothing."""
+    one = _one(found)
+    if one or not found:
+        return one
+    outline = [row for row in found.values() if row.get('outline_node')]
+    return outline[0] if len(outline) == 1 else None
 
 
 def sector_scopes(markers, names):
@@ -332,7 +344,7 @@ def resolve(marker, names, scopes=None, eligible_subjects=None):
     unless the map tags the marker with a sector and only one of them is in that sector."""
     found = names.get(climb_name(marker['name']), {})
     if marker['kind'] == 'sector':
-        sector = _one(found.get('sector'))
+        sector = _sector(found.get('sector'))
         return sector['key'] if sector else None
     tag = TAG.search(marker['name'] or '')
     scope = scopes.get(tag[1].upper()) if tag and scopes else None
@@ -357,7 +369,7 @@ def resolve(marker, names, scopes=None, eligible_subjects=None):
     # identify the particular rock that happens to contain that route.
     if climb and climb['parent_kind'] in ROCK_KINDS and not any(found.get(kind) for kind in PLACE_KINDS):
         return climb['parent_key']
-    sector = _one(found.get('sector'))
+    sector = _sector(found.get('sector'))
     return sector['key'] if sector else None
 
 

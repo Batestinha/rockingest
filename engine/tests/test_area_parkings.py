@@ -61,7 +61,32 @@ class TheOnlyParkingOfTheArea(unittest.TestCase):
         self.assertEqual(wanted[0][2]['parking']['point'], AREA_P['point'])
         self.assertEqual(wanted[0][3], {'fact': 'fact-1', 'inheritedFrom': 'area Baía do Mexilhoeiro'}, 'cited as the area statement')
         with_words = {'parkings': [{'quote': 'Park by the church.', 'name': 'church', 'parking': None}], 'approaches': [], 'tide': []}
-        self.assertFalse([c for c in access.claims(ctx, with_words) if c['kind'] == 'only_parking'])
+        own = context([AREA_P], said=[('Park by the church.', {})])
+        self.assertFalse([c for c in access.claims(own, with_words) if c['kind'] == 'only_parking'])
+
+    def test_a_sector_with_no_lines_of_its_own_inherits_its_sibling_page_s_single_pin(self):
+        # Praia da Ursa Norte (Cabo da Roca): every line is read for the page of Praia da Ursa, which pins one parking.
+        pin = {'name': 'Parking Farol Cabo Roca', 'point': [-9.4987, 38.7804], 'basis': 'map_pin', 'sharedFrom': 'page of Praia da Ursa'}
+        page = context([pin], said=[('Partindo de Cascais ou Sintra, estacionar perto do posto de turismo junto ao farol.',
+                                     {'shared': 'page of Praia da Ursa'})])
+        self.assertEqual(access.only_parking(page), ('P1', pin))
+        reading = {'parkings': [{'quote': 'estacionar perto do posto de turismo junto ao farol', 'name': 'farol', 'parking': 'P1'}],
+                   'approaches': [], 'tide': []}
+        self.assertTrue(access.inheriting(page, reading), 'its only parking words are the page\'s')
+        self.assertIn('O0', [c['id'] for c in access.claims(page, reading)])
+        own = context([pin], said=[('Ursa Norte: subir pela falésia.', {})])
+        self.assertIsNone(access.only_parking(own), 'an access line of its own: matched by words only')
+        placed = context([pin], said=[('x', {'shared': 'page of Praia da Ursa'}), ('along the northern part of the beach', {'whereabouts': True})])
+        self.assertEqual(access.only_parking(placed)[0], 'P1', 'where the guide places it is not an access line')
+        parked = context([pin], said=[('x', {'shared': 'page of Praia da Ursa'}), ('beside the car park', {'whereabouts': True})])
+        self.assertIsNone(access.only_parking(parked), 'unless it speaks of parking')
+        lookup = context([pin, {'name': 'Forte do Guincho', 'point': [-9.47, 38.73], 'basis': 'geocoded_landmark'}],
+                         said=[('x', {'shared': 'page of Praia da Ursa'})])
+        self.assertEqual(access.only_parking(lookup)[0], 'P1', 'a looked-up landmark is not a parking the guide states')
+        two = context([pin, {**pin, 'name': 'Other lot', 'point': [-9.49, 38.79]}], said=[('x', {'shared': 'page of Praia da Ursa'})])
+        self.assertIsNone(access.only_parking(two), 'the page pins two places')
+        printed = context([{**pin, 'basis': 'printed'}], said=[('x', {'shared': 'page of Praia da Ursa'})])
+        self.assertIsNone(access.only_parking(printed), 'a pin, not a printed parking of the sibling')
 
     def test_the_verifier_is_told_what_the_flag_means(self):
         self.assertIn('"onlyParking"', access.VERIFY_PROMPT)
@@ -85,6 +110,10 @@ class WiredWhereTheSectorHasNoParking(unittest.TestCase):
         self.assertIn("if not any(parking.get('point') for parking in parkings):", source)
         self.assertIn('parkings += worth_listing(said, area_parkings(', source)
         self.assertLess(source.index('area_parkings('), source.index('for landmark in landmarks('))
+
+    def test_a_sector_the_claim_now_applies_to_is_read_again_once(self):
+        source = inspect.getsource(access.sector_context)
+        self.assertIn("**({'onlyParking': only[0]} if only else {})", source, 'in the context, so in the reading key')
 
     def test_a_version_whose_wake_reached_the_bound_is_read_again_next_round(self):
         self.assertIn('wake_more.add(str(version', inspect.getsource(access.apply))

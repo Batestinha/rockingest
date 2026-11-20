@@ -190,7 +190,9 @@ def test_qr_decoding_runs_while_the_ai_lane_is_paused(self):
                         {'stage': source_qr.STAGE, 'chunk': 0, 'images': []})
         model = add_unit(db, f['version'], 'map_calibration', 'access-reading-v1:paused-test',
                          {'stage': 'access_reading', 'context': {'sectors': {}, 'parkings': {}, 'climbs': {}, 'said': ''}})
-        db.execute('UPDATE settings SET paused=true WHERE id=1')
+        # The administrative pause is the settings row's; this fixture has none until a test saves one, and a missing
+        # row would fail the gate's read (a TypeError), never prove the pause.
+        db.execute("""INSERT INTO settings(id,configuration,paused) VALUES(1,'{}',true) ON CONFLICT(id) DO UPDATE SET paused=true""")
     try:
         # No AI gate (pause, source order, host admission) holds QR decoding back on the capture worker.
         with patch('rockingest_engine.inference_admission.admission', side_effect=AssertionError('no host admission')):

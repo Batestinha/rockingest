@@ -348,8 +348,11 @@ class SiblingAccessIsInheritedOnlyOnceVerified(unittest.TestCase):
 
     def test_the_sibling_s_parking_and_walk_are_each_asked_for_this_sector(self):
         asked = {c['id']: c for c in access.claims(self.ABANO, self.NOTHING)}
-        self.assertEqual(sorted(asked), ['I1', 'I2'], 'Proposed whatever the reader claimed')
-        self.assertTrue(all(c['kind'] == 'inherited_applies' and c['inheritedFrom'] == 'page of Guincho' for c in asked.values()))
+        # With no lines of its own, the page's single pin is also asked as its only parking (2026-11-20).
+        self.assertEqual(sorted(asked), ['I1', 'I2', 'O0'], 'Proposed whatever the reader claimed')
+        self.assertTrue(all(c['kind'] == 'inherited_applies' and c['inheritedFrom'] == 'page of Guincho'
+                            for ref, c in asked.items() if ref != 'O0'))
+        self.assertEqual((asked['O0']['kind'], asked['O0']['readFor']), ('only_parking', 'page of Guincho'))
 
     def test_abano_gets_forte_do_guincho_s_parking_and_trail_once_confirmed_for_it(self):
         wanted = access.wanted_facts(self.ABANO, self.NOTHING, {'I1', 'I2'})
@@ -698,7 +701,7 @@ class AdragaSPinIsShownWhereItLies(unittest.TestCase):
         added, (planned,) = self.commit({})
         self.assertEqual(added, [], 'not verified before the map is asked')
         self.assertEqual(planned['pins'], [CAVALO_KEY])
-        self.assertEqual(sorted(c['id'] for c in planned['verify']['claims']), ['I2', 'K0P1', 'SK0'])
+        self.assertEqual(sorted(c['id'] for c in planned['verify']['claims']), ['I2', 'K0P1', 'O0', 'SK0'])
         self.assertEqual(planned['verify']['blockedClimbs'], 5)
 
     def test_a_point_already_looked_up_is_never_looked_up_again(self):

@@ -1,7 +1,7 @@
 import {ApproachClaimSchema,ServedByParkingClaimSchema,type ParkingClaimSchema} from '@batestinha/rockexplorer/climbing/source-claims';
 import type {Visibility} from '@batestinha/rockexplorer/climbing/model';
 import type {Contribution,RecordState} from '@batestinha/rockexplorer/climbing/record-state';
-import {DEFAULT_APPROACH_SNAP_RADIUS_METRES,joinApproachCoordinates,type ApproachCoordinate} from '@batestinha/rockexplorer/climbing/approach-network';
+import {DEFAULT_APPROACH_SNAP_RADIUS_METRES,approachMetres,joinApproachCoordinates,type ApproachCoordinate} from '@batestinha/rockexplorer/climbing/approach-network';
 import type {z} from 'zod';
 import {emptySourceFields,type CurrentSourceFact} from './source-record.js';
 import {canonicalHash} from './canonical-hash.js';
@@ -47,6 +47,13 @@ export function reusablePathSegments(states:ReadonlyMap<string,RecordState>):Reu
  * is one PARKING serving all of them, as the editor models it (many-to-many). */
 export type PlannedParkings=Map<string,{id:string;contribution:Contribution}>;
 const plain=(text:string|null)=>(text??'').normalize('NFC').replace(/\s+/gu,' ').trim().toLocaleLowerCase('pt');
+/** Written directions to a sector with no border: from the parking to the sector's own point, unless the parking is at it. */
+export function pointEntry(start:ApproachCoordinate,point:ApproachCoordinate):ApproachCoordinate[]|undefined{
+  return approachMetres(start,point)>SECTOR_POINT_REACHED_METRES?[start,point]:undefined;
+}
+/** A parking this close to the sector's point is at the sector: no walk to estimate. */
+export const SECTOR_POINT_REACHED_METRES=20;
+
 /** The same parking in one source: the same name, the same description of where it is and the same printed point. */
 export const sourceParkingKey=(sourceId:string,claim:z.infer<typeof ParkingClaimSchema>)=>
   'source_access:'+canonicalHash(claim.sourceSubjectId?[sourceId,'parking-subject',claim.sourceSubjectId]:[sourceId,'parking',plain(claim.name),plain(claim.where),claim.point??null]);
@@ -55,6 +62,9 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
   /** Source-supported border. The delivered approach ends at its first arrival;
    * the immutable Raw Fact retains the original line inside the sector. */
   sectorFootprint?:SectorPolygon|null;
+  /** Without a border: the sector's own positioned point (PRECISE or APPROXIMATE, never a sketch-placed one). Written
+   * directions are then estimated from their parking to it and routed like any connector (contract session, 2026-11-20). */
+  sectorPoint?:ApproachCoordinate|null;
   priorParking?:(id:string)=>{point:ApproachCoordinate;estimated:boolean;corrected?:boolean}|undefined;
   segments?:readonly ReusableSegment[];snapRadiusMetres?:number;network?:ImportApproachRouter;
   /** Shared across the sectors of one projection; without it each statement keeps its own parking (older callers). */
@@ -226,8 +236,8 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
           return put(role,segment);
         });
       }
-      if(!claim.line&&claim.directions?.trim()&&boundParking&&input.sectorFootprint){
-        const line=estimatedEntry(boundParking,input.sectorFootprint);
+      if(!claim.line&&claim.directions?.trim()&&boundParking&&(input.sectorFootprint||input.sectorPoint)){
+        const line=input.sectorFootprint?estimatedEntry(boundParking,input.sectorFootprint):pointEntry(boundParking,input.sectorPoint!);
         if(line){const segment=fields('PATH_SEGMENT',claim.name??'Approach segment');
           segment.generated=true;segment.line={type:'LineString',coordinates:line};
           segment.pathSections=[guideSection(line,input.identity(key('segment')),basis,true)];

@@ -490,6 +490,76 @@ def requirement(db, version):
                                 {'policy': POLICY, 'sourceDocumentId': str(version['id'])}, work_ids=work)
 
 
+UNVERIFIED = 'guide_outline_unverified'
+
+
+def held(db, version_id):
+    """'guide_outline_unverified:<version>' when the outline's reading spent its rounds without one being verified and
+    no round is open: nothing is being read, so its climbs are held, never "pending" (contract session, 2026-11-20:
+    Blairwitch Woods, 91 climbs). None while a round is open or the outline was never held."""
+    row = db.execute('''SELECT 1 FROM climb_requirements r WHERE r.version_id=%s AND r.kind=%s AND r.state='blocked'
+        AND r.reason=%s AND r.receipt IS NULL AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=r.version_id
+            AND u.kind=ANY(%s) AND u.receipt IS NULL) LIMIT 1''', (version_id, REQUIREMENT, UNVERIFIED, list(KINDS))).fetchone()
+    return f'{UNVERIFIED}:{version_id}' if row else None
+
+
+RETRIED = 'guide_outline.retried'
+
+
+def round_key(data, number):
+    """A round's unit key: <inputSha>:<round>, and <inputSha>:r<n>:<round> in an operator's n-th retry, whose rounds would
+    otherwise be the spent ones."""
+    return data['inputSha256'] + (f":r{data['retry']}" if data.get('retry') else '') + ':' + str(number)
+
+
+def _retried(data):
+    return {'retry': data['retry']} if data.get('retry') else {}
+
+
+def retry(db, version, by, request_id):
+    """An operator's fresh reading of a held outline (worth it only when the reading or its prompt improved): round 0
+    again over the guide's current inputs, audited, at most MAX_ROUNDS more rounds. Its climbs say pending again. Refused
+    unless the outline is held (spent, none open)."""
+    if not held(db, version['id']):
+        raise ValueError('guide_outline_not_held')
+    number = 1 + db.execute('SELECT count(*) n FROM audit WHERE resource_id=%s AND action=%s',
+                            (version['id'], RETRIED)).fetchone()['n']
+    data = inputs(db, version)
+    key = wire_digest(data)
+    previous = db.execute('''SELECT input->>'inputSha256' sha FROM units WHERE version_id=%s AND kind=%s
+        ORDER BY ordinal DESC LIMIT 1''', (version['id'], READ)).fetchone()
+    unit = add_unit(db, version['id'], READ, round_key({'inputSha256': key, 'retry': number}, 0),
+                    {'policy': POLICY, 'round': 0, 'outlineInput': data, 'inputSha256': key, 'retry': number})
+    audit(db, None, RETRIED, version['id'], {'by': by, 'requestId': request_id, 'retry': number, 'inputSha256': key,
+          'inputChanged': bool(previous and previous['sha'] != key)})
+    db.execute('''UPDATE climb_work SET generation=generation+1,updated_at=now() WHERE version_id=%s
+        AND state NOT IN ('imported','withdrawn','superseded') AND blocker @> %s::jsonb''',
+        (version['id'], json.dumps([f"{UNVERIFIED}:{version['id']}"])))
+    return unit
+
+
+HELD_EVERY_SECONDS = 600
+HELD_PER_PASS = 500
+_held_checked = {'at': None}
+
+
+def maintain_held(db, *, clock=None):
+    """From climb_work.maintain: climbs still saying guide_outline_pending of an outline that is held (judged before
+    their outline was) are judged again, at most HELD_PER_PASS a pass, so they say it is held. Self-limiting: once judged
+    they no longer say pending. Returns how many."""
+    import time
+    now = (clock or time.monotonic)()
+    if _held_checked['at'] is not None and now - _held_checked['at'] < HELD_EVERY_SECONDS:
+        return 0
+    _held_checked['at'] = now
+    return len(db.execute('''UPDATE climb_work SET generation=generation+1,updated_at=now() WHERE id IN (
+        SELECT w.id FROM climb_work w JOIN climb_requirements r ON r.version_id=w.version_id AND r.kind=%s AND r.state='blocked'
+            AND r.reason=%s AND r.receipt IS NULL
+        WHERE w.state='waiting' AND w.blocker @> '["guide_outline_pending"]'::jsonb AND w.completed_generation>=w.generation
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=w.version_id AND u.kind=ANY(%s) AND u.receipt IS NULL)
+        LIMIT %s) RETURNING id''', (REQUIREMENT, UNVERIFIED, list(KINDS), HELD_PER_PASS)).fetchall() or ())
+
+
 def ensure(db, version, candidate=None):
     """Return the adopted structure, or plan the outline and attach its requirement."""
     from . import climb_requirements as requirements
@@ -530,7 +600,7 @@ def commit(db, unit, result):
                                                                'structuralErrors': errors[:50]})
         if not errors:
             add_unit(db, unit['version_id'], VERIFY, str(unit['id']), {**{k: data[k] for k in ('policy', 'round', 'outlineInput', 'inputSha256')},
-                'readUnitId': str(unit['id']), 'proposal': proposal, 'structuralErrors': []})
+                **_retried(data), 'readUnitId': str(unit['id']), 'proposal': proposal, 'structuralErrors': []})
         elif data['round'] + 1 < MAX_ROUNDS:
             # A proposal failing deterministic rules goes straight to correction;
             # no independent review is bought for a result that cannot be adopted.
@@ -538,8 +608,8 @@ def commit(db, unit, result):
             # review's correction and the review then rejected the rule's fix again (Penoita, 2026-11-20: rounds 0-4
             # alternated between "a SECTOR must be inside an AREA" and "that AREA is the region itself").
             answered = [f for f in data.get('findings') or [] if f.get('correction') != 'Satisfy this rule.']
-            add_unit(db, unit['version_id'], READ, data['inputSha256'] + ':' + str(data['round'] + 1),
-                     {'policy': POLICY, 'round': data['round'] + 1, 'outlineInput': data['outlineInput'],
+            add_unit(db, unit['version_id'], READ, round_key(data, data['round'] + 1),
+                     {'policy': POLICY, 'round': data['round'] + 1, 'outlineInput': data['outlineInput'], **_retried(data),
                       'inputSha256': data['inputSha256'], 'previous': proposal,
                       'findings': [*({'target': 'outline', 'problem': e, 'correction': 'Satisfy this rule.'} for e in errors),
                                    *answered]})
@@ -569,8 +639,8 @@ def commit(db, unit, result):
         elif data['round'] + 1 < MAX_ROUNDS:
             findings = [*({'target': 'outline', 'problem': e, 'correction': 'Satisfy this rule.'} for e in errors),
                         *findings]
-            add_unit(db, unit['version_id'], READ, data['inputSha256'] + ':' + str(data['round'] + 1),
-                     {'policy': POLICY, 'round': data['round'] + 1, 'outlineInput': data['outlineInput'],
+            add_unit(db, unit['version_id'], READ, round_key(data, data['round'] + 1),
+                     {'policy': POLICY, 'round': data['round'] + 1, 'outlineInput': data['outlineInput'], **_retried(data),
                       'inputSha256': data['inputSha256'], 'previous': data['proposal'], 'findings': findings})
         else:
             row = requirement(db, version)
@@ -1319,12 +1389,21 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description='Opt a source into the verified guide outline (read-only unless --apply).')
     parser.add_argument('--source', required=True); parser.add_argument('--version', required=True)
     parser.add_argument('--request', required=True); parser.add_argument('--apply', action='store_true')
+    parser.add_argument('--retry', action='store_true', help='read a held (unverified) outline afresh; with --apply')
+    parser.add_argument('--by')
     parser.add_argument('--followup', action='store_true',
                         help='preview the follow-up of readings made after adoption; with --apply, switch follow-ups on')
     parser.add_argument('--disable', action='store_true', help='with --followup: switch automatic follow-up apply off')
     args = parser.parse_args()
     with connect() as db:
-        if args.followup:
+        if args.retry:
+            # An operator's fresh reading of a held outline (retry): --apply writes it, otherwise it only says whether it is held.
+            version = db.execute('SELECT * FROM versions WHERE source_id=%s AND id=%s AND current', (args.source, args.version)).fetchone()
+            preview = {'requestId': args.request, 'versionId': args.version, 'held': bool(version and held(db, version['id']))}
+            if args.apply:
+                preview['readUnitId'] = str(retry(db, version, args.by or 'operator', args.request))
+            print(json.dumps(preview, default=str))
+        elif args.followup:
             print(json.dumps(followup_change(db, args.source, args.request, apply=args.apply, disable=args.disable), default=str))
         else:
             print(json.dumps(change(db, args.source, args.version, args.request, apply=args.apply), default=str))

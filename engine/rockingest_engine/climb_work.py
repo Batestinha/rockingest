@@ -569,14 +569,24 @@ def maintain(db):
     from .source_identity import maintain as rekey_identities
     guarded(db, 'source_identity', rekey_identities)
     # Approach-classification units rules 6 left behind are closed as obsolete, once (climb_preparation).
-    from .climb_preparation import maintain_obsolete_access
+    from .climb_preparation import maintain_obsolete_access, maintain_stale_questions
     guarded(db, 'obsolete_access', maintain_obsolete_access)
+    guarded(db, 'stale_questions', maintain_stale_questions)
     # Review loops whose next round is still queued are ended now, so their climbs say why (interpretation_budget).
     from .interpretation_budget import maintain_review_loops
     guarded(db, 'review_loops', maintain_review_loops)
     # Queued direct and extract units take their live tier, aged, so none waits behind work that releases fewer climbs.
     from .inference_lanes import retier_queued
     guarded(db, 'inference_retier', retier_queued)
+    # Climbs of a held outline judged before it was held say so (guide_outline.held).
+    from .guide_outline import maintain_held as maintain_held_outlines
+    guarded(db, 'outline_held', maintain_held_outlines)
+    # Sector readings settled before a question was asked of their words get it now, verified, never re-read.
+    from .sector_access import maintain_late_questions
+    guarded(db, 'late_access_questions', maintain_late_questions)
+    # Catalogue bolt cells once read as protection are filed again where they belong, a few roots a pass.
+    from .interpretation_publish import maintain_catalogue_cells
+    guarded(db, 'catalogue_cells', maintain_catalogue_cells)
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.
@@ -1019,9 +1029,12 @@ def _complete(work_id, generation):
         if guide_outline.enabled(db, version['id']):
             structure = guide_outline.ensure(db, version, {'_workId': work_id, '_generation': generation})
             if structure is None:
-                # The shared outline requirement wakes this climb when it is verified.
-                db.execute('''UPDATE climb_work SET state='waiting',blocker='["guide_outline_pending"]',
-                    completed_generation=greatest(completed_generation,%s),updated_at=now() WHERE id=%s''',(generation,work_id))
+                # The shared outline requirement wakes this climb when it is verified. An outline whose reading spent its
+                # rounds unverified is held, and says so: nothing is being read for it.
+                outline_held = guide_outline.held(db, version['id'])
+                db.execute('''UPDATE climb_work SET state=%s,blocker=%s,
+                    completed_generation=greatest(completed_generation,%s),updated_at=now() WHERE id=%s''',
+                    ('blocked' if outline_held else 'waiting', Jsonb([outline_held or 'guide_outline_pending']), generation, work_id))
                 return
             db.commit()
         chain = {}

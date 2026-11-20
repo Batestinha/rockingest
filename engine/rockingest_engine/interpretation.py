@@ -340,7 +340,10 @@ def findings(db, identifier):
         WHERE interpretation_id=%s AND state='open' ORDER BY target,property,code''',(identifier,)).fetchall()]
 
 
-def work(db, row, kind, packet, *, _prepared_handoff=None, _native_inspection=None, **extra):
+def work(db, row, kind, packet, *, _prepared_handoff=None, _native_inspection=None, _release_held=False, **extra):
+    # Every round of a root is queued here: a held root gets none unless this is its release (stays_held).
+    if kind!='understand' and not _release_held and row.get('id') and stays_held(db, row, extra):
+        return None
     from .field_reconciliation import is_packet,queue
     if is_packet(packet):return queue(db,row,kind,packet,**extra)
     from .climb_context_work import scoped as scoped_climb, active as climb_context_active
@@ -1386,9 +1389,13 @@ def stays_held(db, row, extra):
     held = held_marker(db, row['id'])
     if not held:
         return False
-    db.execute("""UPDATE interpretation_units SET state='complete',settled_reason=%s,completed_at=coalesce(completed_at,now())
-        WHERE id=%s AND (state<>'complete' OR settled_reason IS DISTINCT FROM %s)""",
-        ('held:' + held['reason'], row['id'], 'held:' + held['reason']))
+    restored = db.execute("""UPDATE interpretation_units SET state='complete',settled_reason=%s,completed_at=coalesce(completed_at,now())
+        WHERE id=%s AND (state<>'complete' OR settled_reason IS DISTINCT FROM %s) RETURNING id,version_id""",
+        ('held:' + held['reason'], row['id'], 'held:' + held['reason'])).fetchone()
+    if restored:
+        # Its climbs went back to waiting for its work when it was moved: they are judged again, so they say it is held.
+        from .completion_policy import wake_requiring
+        wake_requiring(db, restored)
     if not db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='interpretation.held_review_skipped' AND details->>'cycle'=%s LIMIT 1",
                       (row['id'], str(extra.get('cycle') or ''))).fetchone():
         audit(db, None, 'interpretation.held_review_skipped', row['id'], {'cycle': str(extra.get('cycle') or ''),
@@ -1480,6 +1487,13 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
     prior=db.execute("""SELECT details FROM audit WHERE action='interpretation.claim_recheck_requested'
         AND resource_id=%s AND details->>'requestId'=%s ORDER BY id LIMIT 1""",(identifier,request_id)).fetchone()
     if prior: return prior['details']['workId']
+    # A held root (its review loop bounded, stays_held) is not rechecked automatically: an assembly's finding asks the same
+    # spent loop again (17:08, 2026-11-20: two held roots reopened so). A person's recheck is new work: it releases it.
+    if technical and stays_held(db, row, {'cycle': str(request_id)}):
+        return None
+    release=not technical and held_marker(db, identifier) is not None
+    if release:
+        audit(db, None, HELD_REOPENED, identifier, {'reason': 'recheck requested by a person', 'requestId': str(request_id)})
     pending=db.execute("""SELECT u.*,EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id) attempted
         FROM units u WHERE input->>'interpretationId'=%s AND receipt IS NULL FOR UPDATE OF u""",
         (str(identifier),)).fetchall()
@@ -1542,7 +1556,7 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
         # Answered on the person's chosen escalation route (topo_cleanup_recovery.escalation_route), never the ordinary one.
         context['escalationTask']='topo_escalation'
     work_id=work(db,row,'review_interpretation',packet,targets=required,findings=findings(db,identifier),
-                 instructions=instructions,cycle=request_id,**context)
+                 instructions=instructions,cycle=request_id,_release_held=release,**context)
     for previous in pending:
         db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
             WHERE id=%s AND receipt IS NULL''',(Jsonb({'replacedByClimbRecovery':str(work_id),

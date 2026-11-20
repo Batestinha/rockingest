@@ -84,6 +84,12 @@ class SubjectReadiness(unittest.TestCase):
 
 
 class SettledMapEvidence(unittest.TestCase):
+    def setUp(self):
+        # The printed-coordinate check (printed_coordinates) is planned in the same pass; these tests are about the maps.
+        for name in ('due', 'apply'):
+            patcher = patch(f'rockingest_engine.printed_coordinates.{name}', return_value=[])
+            patcher.start(); self.addCleanup(patcher.stop)
+
     def test_unsettled_route_name_cannot_supply_its_parents_position(self):
         names={'climb': {'route': {'route': {'key':'route','parent_key':'cliff','parent_kind':'cliff'}}}}
         marker={'name':'Climb','kind':'place'}

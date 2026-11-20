@@ -309,3 +309,23 @@ class SectorTags(unittest.TestCase):
         self.assertIsNone(maps.resolve(self.MARKERS[4], self.NAMES, scopes))
         self.assertEqual(maps.resolve(self.MARKERS[5], self.NAMES, scopes), 'b9')
         self.assertTrue(maps.believable(self.MARKERS, self.NAMES))
+
+
+class OneSectorTwoEntities(unittest.TestCase):
+    """Penoita (2026-11-20): each sector is both the reading that named it and the outline's place for it."""
+
+    def names(self, *rows):
+        names = {}
+        for key, outline in rows:
+            names.setdefault('antisocial', {}).setdefault('sector', {})[key] = {'key': key, 'kind': 'sector', 'parent_key': None,
+                                                                              'outline_node': outline, 'parent_kind': None}
+        return names
+
+    def test_the_outline_place_is_the_sector_a_map_marker_positions(self):
+        from rockingest_engine import linked_maps
+        marker = {'name': 'Anti social', 'kind': 'place', 'point': [-8.0, 40.0]}
+        with patch.object(linked_maps, 'climb_name', return_value='antisocial'):
+            self.assertEqual(linked_maps.resolve(marker, self.names(('reading', False), ('outline', True))), 'outline')
+            self.assertIsNone(linked_maps.resolve(marker, self.names(('a', True), ('b', True))), 'two outline places: says nothing')
+            self.assertIsNone(linked_maps.resolve(marker, self.names(('a', False), ('b', False))), 'two readings: says nothing')
+            self.assertEqual(linked_maps.resolve(marker, self.names(('only', False))), 'only')

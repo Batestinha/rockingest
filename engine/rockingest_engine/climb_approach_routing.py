@@ -306,6 +306,48 @@ def route_connectors(db, version, candidate, skip=frozenset()):
     return pending, withheld, routed
 
 
+# A walk routed for written directions to a sector with no border must agree with what the guide says of it (contract
+# session, 2026-11-20): a stated distance D within [0.5 D, 2 D] (guides round, and often understate), a stated time of M
+# minutes within [25 M, 100 M] metres (1.5 to 6 km/h, a steep path to a brisk flat walk).
+DISTANCE_BAND = (0.5, 2.0)
+METRES_PER_MINUTE = (25, 100)
+
+
+def _length(coordinates):
+    import math
+    return sum(math.hypot((b[0] - a[0]) * 111320 * math.cos(math.radians((a[1] + b[1]) / 2)), (b[1] - a[1]) * 110540)
+               for a, b in zip(coordinates, coordinates[1:]))
+
+
+def disagreeing_walks(candidate):
+    """(approach id, its segment ids, what was measured) for each routed written-directions walk to a sector with no
+    border whose length contradicts the distance or time its words state. A walk the guide draws, or one ending at a
+    border, is measured by the owner's own comparisons instead."""
+    access = candidate.get('access') or {}
+    records = {r['id']: r for r in candidate.get('records', [])}
+    sector = records.get(access.get('sectorId'))
+    if not sector or ((sector['fields'].get('spatial') or {}).get('footprint')):
+        return []
+    found = []
+    for approach in records.values():
+        fields = approach['fields']
+        if fields['kind'] != 'APPROACH' or fields.get('sectorId') != sector['id']:
+            continue
+        stated = fields.get('sourceAccess') or {}
+        segments = [records[s] for s in fields.get('segmentIds') or () if s in records]
+        if stated.get('originalLine') or not segments or not all(
+                s['fields'].get('generated') and s['fields'].get('traceComparisons') for s in segments):
+            continue
+        length = sum(_length((s['fields'].get('line') or {}).get('coordinates') or []) for s in segments)
+        metres, minutes = stated.get('metres'), stated.get('minutes')
+        wrong = (metres and not DISTANCE_BAND[0] * metres <= length <= DISTANCE_BAND[1] * metres) or \
+                (minutes and not METRES_PER_MINUTE[0] * minutes <= length <= METRES_PER_MINUTE[1] * minutes)
+        if wrong:
+            found.append((approach['id'], [s['id'] for s in segments],
+                          {'routedMetres': round(length), 'statedMetres': metres, 'statedMinutes': minutes}))
+    return found
+
+
 def withhold(candidate, withheld):
     """An approach that uses a withheld segment keeps only its written directions. The withheld segments,
     and those only such an approach used, leave the candidate. Returns the approach ids changed."""
@@ -352,6 +394,11 @@ def prepare(db, version, candidate):
     if routing:
         return
     withheld |= gaps
+    for approach, segments, measured in disagreeing_walks(candidate):
+        # The routed walk contradicts the guide's own distance or time: a visible finding, never delivered geometry.
+        withheld |= set(segments)
+        candidate['errors'] = sorted({*candidate['errors'], 'approach_route_disagrees:' + approach})
+        candidate.setdefault('approachDisagreements', []).append({'approachId': approach, **measured})
     # A segment neither compared nor routed is never delivered as geometry.
     withheld |= {r['id'] for r in candidate['records'] if r['fields']['kind'] == 'PATH_SEGMENT'
                  and 'referenceRevision' not in r and not r['fields'].get('traceComparisons')}
