@@ -1,8 +1,9 @@
 import {Alert,Button,Collapse,Drawer,Empty,Pagination,Progress,Select,Spin,Tag,Typography} from 'antd';
 import {Check,Clock3,History,LoaderCircle,RefreshCw} from 'lucide-react';
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {useEffect,useMemo,useState} from 'react';
 import type {ProcessingChanges,ProcessingDetails,ProcessingHistory,SourceProgress} from '@topomare/rockingest-core';
 import {ingestApi} from './api.js';
+import {latestReading} from './latestReading.js';
 import {t} from './i18n.js';
 import {getPreferences} from './workspace-preferences.js';
 import {SourceCaptureProgress,SourceReviewProgress,SourceActivityProgress,progressAge} from './SourceProgress.js';
@@ -133,7 +134,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
   const blockers=interpretation?.schemaVersion===3?interpretation.stages.interpretation.blocked+interpretation.stages.reconciliation.blocked:0;
   return <>
     <div className="processing-review-summary" role="group" aria-label={t('Current processing run')}><div>
-      <Text strong>{t('{0} facts ready to review',p.facts.ready)} · {t('{0} / {1} pages processed',d.fullyProcessedPages,p.verification.total??'…')}</Text>
+      <Text strong>{p.proposals?t(p.proposals.awaiting===1?'1 climb to review':'{0} climbs to review',p.proposals.awaiting):t('{0} facts ready to review',p.facts.ready)} · {t('{0} / {1} pages processed',d.fullyProcessedPages,p.verification.total??'…')}</Text>
       {rechecking>0?<Text type="secondary" className="source-progress-line">{t('{0} pages awaiting rechecks',rechecking)}</Text>:null}
       <Text type={health.tone==='secondary'?'secondary':health.tone} className="source-progress-line">{health.text}</Text>
       {!p.automatedComplete?<Text type="secondary" className="source-progress-line">
@@ -237,20 +238,18 @@ function ChangeList({sourceId,id}:{sourceId:string;id:string}){
 
 export function ProcessingHistoryDrawer({source,onClose}:{source:{sourceId:string;documentId:string;displayName:string}|undefined;onClose:()=>void}){
   const [data,setData]=useState<ProcessingHistory>(),[error,setError]=useState<string>(),[offset,setOffset]=useState(0),[category,setCategory]=useState('all');
-  const generation=useRef(0);
-  const load=useCallback(async()=>{if(!source)return;const attempt=++generation.current;
-    try{const next=await ingestApi.processingHistory(source.sourceId,source.documentId,offset,category);if(attempt===generation.current){setData(next);setError(undefined);}}
-    catch(err){if(attempt===generation.current)setError(err instanceof Error?err.message:String(err));}
-  },[source,offset,category]);
-  useEffect(()=>{setData(undefined);void load();const interval=setInterval(()=>{if(document.visibilityState==='visible')void load();},15000);
-    return()=>{generation.current++;clearInterval(interval);};},[load]);
+  // One reading at a time: on a large guide one reading outlasts the 15 s poll (latestReading).
+  const reader=useMemo(()=>source?latestReading(()=>ingestApi.processingHistory(source.sourceId,source.documentId,offset,category),
+    next=>{setData(next);setError(undefined);},err=>setError(err instanceof Error?err.message:String(err))):undefined,[source,offset,category]);
+  useEffect(()=>{setData(undefined);reader?.request();const interval=setInterval(()=>{if(document.visibilityState==='visible')reader?.poll();},15000);
+    return()=>{reader?.cancel();clearInterval(interval);};},[reader]);
   useEffect(()=>{setOffset(0);setCategory('all');},[source?.sourceId]);
   return <Drawer open={Boolean(source)} onClose={onClose} title={t('Processing history')} width="min(860px, 100vw)" className="processing-history-drawer" destroyOnHidden>
     <Paragraph strong>{source?.displayName}</Paragraph>
     <Paragraph type="secondary">{t('Actual processing attempts, source corrections and deployed software changes. Human review is separate.')}</Paragraph>
     <div className="processing-history-controls"><Select aria-label={t('History category')} value={category} onChange={value=>{setCategory(value);setOffset(0);}}
       options={[{value:'all',label:t('All processing')},{value:'verification',label:t('AI verification')},{value:'correction',label:t('Corrections')},{value:'patch',label:t('Software changes')}]}/>
-      <Button icon={<RefreshCw size={16}/>} onClick={()=>void load()}>{t('Refresh')}</Button></div>
+      <Button icon={<RefreshCw size={16}/>} onClick={()=>reader?.request()}>{t('Refresh')}</Button></div>
     {error?<Alert type="error" message={error}/>:null}
     {!data&&!error?<Spin aria-label={t('Loading history')}/>:null}
     {data&&!data.items.length?<Empty description={t('No recorded activity in this category.')}/>:null}

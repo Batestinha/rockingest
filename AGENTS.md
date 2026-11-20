@@ -49,7 +49,12 @@ from source changes or tests alone.
   `docs/CAPTURE_AND_DOCUMENT_REVIEW.md`. After source addition, humans review,
   correct, approve, or send back climb Import Proposals (with `proposal_review`
   on; extracted facts otherwise); the application owns technical processing and
-  recovery until a proposal is ready for review.
+  recovery until a proposal is ready for review. The operation mode
+  (`operation_modes.py`, user decision 2026-11-20) decides how much waits for a
+  person: every climb, only unsettled readings, or nothing in `automatic` mode,
+  where Rockingest approves every verified reading itself and holds unverified
+  ones (and their climbs) until the apps can mark them. Ask that module; never
+  decide review or approval from a source's `auto_publish` setting directly.
 - Required manual start, advance, retry, repair, or resume actions are product
   gaps, not acceptable prerequisites for source reviewers. Automation must also
   resume technical work caused by review feedback and process new monitored

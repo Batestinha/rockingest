@@ -24,10 +24,19 @@ class BlockerClassTests(unittest.TestCase):
             self.assertTrue(matches(code, climb_work.WORK_BLOCKERS), code)
             self.assertFalse(matches(code, climb_work.CONTEXT_BLOCKERS), code)
 
+    def test_a_climb_waiting_on_its_guide_outline_is_owed_work(self):
+        # 2026-11-20: outside both classes, 1,171 climbs whose guide outline was verified hours earlier never reached
+        # the fast lane (all blocking requirements satisfied, blockers only owed work) and waited for aging.
+        self.assertTrue(matches('guide_outline_pending', climb_work.WORK_BLOCKERS))
+        self.assertFalse(matches('guide_outline_pending', climb_work.CONTEXT_BLOCKERS))
+        import inspect
+        # The outline wait writes guide_outline_pending as its blocker unless the outline is held (fc911d4 names the hold instead).
+        self.assertRegex(inspect.getsource(climb_work), r"Jsonb\(\[[^\]]*'guide_outline_pending'\]\)", 'the code the outline wait writes')
+
     def test_the_two_classes_never_overlap(self):
         for code in ('sector_access_incomplete:parking:s', 'original_links_pending:x', 'inputs_changed_during_completion',
                      'pending_work:x', 'approach_routing_pending:x', 'required_processing_pending',
-                     'approach_classification_pending:x'):
+                     'approach_classification_pending:x', 'guide_outline_pending'):
             self.assertFalse(matches(code, climb_work.CONTEXT_BLOCKERS) and matches(code, climb_work.WORK_BLOCKERS), code)
 
 

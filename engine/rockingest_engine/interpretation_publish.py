@@ -355,7 +355,16 @@ def verification_closure(graph,packet,accepted):
     return ready
 
 
+def reprojection_inputs(deps,checks,blocked):
+    """The digest of what one re-projection reads beyond its revision and evidence: dependencies, check statuses and
+    blocked targets. Two passes with the same digest project the same thing."""
+    from .fact_revisions import wire_digest
+    return wire_digest({'deps':{str(k):v for k,v in (deps or {}).items()},'checks':{str(k):v for k,v in (checks or {}).items()},
+                        'blocked':sorted(str(b) for b in (blocked or ()))})
+
+
 def publish(db,row,graph,packet,checks,deps,work_id,blocked):
+    inputs=reprojection_inputs(deps,checks,blocked)
     version_id=row['version_id'];index=k.index_graph(graph)
     strict_blocked=set(blocked)
     from .field_reconciliation import is_packet
@@ -614,7 +623,7 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         request(db,version_id,unit_id=work_id)
     audit(db,None,'interpretation.projection_updated',row['id'],
           {'recipe':PUBLICATION_RECIPE,'revisionId':str(row['revision_id']),'workId':str(work_id),
-           'readinessPolicy':READINESS_POLICY,'evidenceSha256':row['evidence_blob'],
+           'readinessPolicy':READINESS_POLICY,'evidenceSha256':row['evidence_blob'],'inputsSha256':inputs,
            'meaning':'Reproject existing native checks; no source interpretation or human decision changed.'})
     from .parser_feedback import observe
     observe(db,row,graph,packet,checks,blocked)
@@ -733,6 +742,9 @@ def reconcile(db,row,*,force=False):
     from .interpretation import graph_for,check_status,findings
     import json
 
+    # One re-projection per interpretation at a time: a second pass waits here, then sees the first one's marker.
+    # Before 2026-11-20 two passes 0-10 s apart both re-projected the same revision with identical inputs (fd45a327).
+    db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',('reproject:'+str(row['id']),))
     current=db.execute('SELECT i.* FROM interpretation_units i WHERE i.id=%s AND ('+
                        '%s OR ('+pending_sql()+'))',
                        (row['id'],force,PUBLICATION_RECIPE,READINESS_POLICY)).fetchone()
@@ -747,6 +759,13 @@ def reconcile(db,row,*,force=False):
         reviewed=db.execute('SELECT work_id FROM interpretation_revisions WHERE id=%s',
                             (current['revision_id'],)).fetchone()
     blocked={f['target'] for f in findings(db,current['id'])}|{f['target'] for f in k.validate(graph,packet)}
+    # A forced pass whose inputs did not change since the last projection of this revision projects nothing new.
+    if db.execute('''SELECT 1 FROM audit a WHERE a.resource_id=%s AND a.action='interpretation.projection_updated'
+            AND a.details->>'recipe'=%s AND a.details->>'revisionId'=%s AND a.details->>'readinessPolicy'=%s
+            AND a.details->>'evidenceSha256'=%s AND a.details->>'inputsSha256'=%s LIMIT 1''',
+            (current['id'],PUBLICATION_RECIPE,str(current['revision_id']),READINESS_POLICY,current['evidence_blob'],
+             reprojection_inputs(deps,checks,blocked))).fetchone():
+        return
     publish(db,current,graph,packet,checks,deps,reviewed['work_id'],blocked)
 
 

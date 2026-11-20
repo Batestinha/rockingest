@@ -682,7 +682,7 @@ export const ingestApi = {
   processingHistory:(sourceId:string,documentId:string,offset=0,category='all')=>requestJson(`${WORKSPACE}/sources/${sourceId}/processing-history?${queryString({documentId,offset,category})}`,ProcessingHistorySchema),
   processingChanges:(sourceId:string,entryId:string)=>requestJson(`${WORKSPACE}/sources/${sourceId}/processing-history/${entryId}`,ProcessingChangesSchema),
   sourceClimbLedger:(id:string,documentId:string,sector:string|undefined,offset:number,signal:AbortSignal)=>requestJson(`${WORKSPACE}/sources/${id}/climb-ledger?${queryString({documentId,sector,offset})}`,SourceClimbLedgerSchema,{signal}),
-  sourceFacts:(id:string,documentId?:string,language?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId,language,guidebook:1,scope:'summary-v2'})}`,FactWorkspaceSchema),
+  sourceFacts:(id:string,documentId?:string,language?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId,language,guidebook:1,scope:'summary-v2',modes:1})}`,FactWorkspaceSchema),
   sourceFactEvidence:(id:string,subjectKeys:string[],documentId?:string,language?:string)=>requestJson(`${WORKSPACE}/sources/${id}/facts?${queryString({documentId,language,guidebook:1,subjects:subjectKeys.join(',')})}`,FactEvidenceDetailSchema),
   sourceAutoPublish:(id:string,enabled:boolean)=>mutationJson('PUT',`${WORKSPACE}/sources/${id}/auto-publish`,z.object({enabled:z.boolean()}).strict(),{enabled}),
 

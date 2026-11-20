@@ -4,6 +4,7 @@ The source-wide request is discovery only. A climb owns its assembly transaction
 and shared source/media requirements wake only their current consumers.
 """
 import contextvars
+import logging
 from contextlib import contextmanager
 
 from dbos import DBOS
@@ -72,37 +73,55 @@ def scheduling_rows(db, versions):
     return [dict(row) for row in rows]
 
 
+# Scheduling hints only order admission; a pass never stops for them. Past JOB_BOUND climbs (the least recently
+# progressed first) the rest go unhinted for that pass, logged once per process.
+JOB_BOUND = 10000
+_bounded_logged = set()
+
+
+def _log_bounded(code, versions, count):
+    if code not in _bounded_logged:
+        _bounded_logged.add(code)
+        logging.getLogger(__name__).warning('%s: %d rows for %d versions; scheduling from the bounded subset', code, count, len(versions))
+
+
 def _scheduling_rows(db, versions):
     jobs=db.execute('''SELECT w.id,w.version_id,w.climb_id,w.subject_id,w.state,w.blocker,w.neighbourhood
         FROM climb_work w JOIN sources s ON s.id=w.source_id WHERE w.version_id=ANY(%s::uuid[])
         AND s.climb_workflow=%s AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
-        AND w.state NOT IN ('imported','withdrawn','superseded') LIMIT 10001''',(versions,POLICY)).fetchall()
-    if len(jobs)>10000:raise ValueError('climb_scheduling_bound')
-    # Only the fields read below: whole inputs moved ~260 MB per Cabo dispatch pass.
-    deps=db.execute(f'''SELECT d.work_id,d.blocking,r.kind,CASE WHEN left(r.kind,9)='omission:' THEN '{{}}'::jsonb ELSE
-            jsonb_strip_nulls(jsonb_build_object('rootId',r.input->'rootId','assetId',r.input->'assetId',
-            'subjectId',r.input->'subjectId','target',r.input->'target')) END input,r.state,r.receipt IS NOT NULL proven,i.revision_id
-        FROM climb_dependencies d JOIN climb_work w ON w.id=d.work_id
-        JOIN climb_requirements r ON r.id=d.requirement_id
-        LEFT JOIN interpretation_units i ON i.id::text=(CASE WHEN left(r.kind,9)='omission:' THEN NULL ELSE r.input->>'rootId' END)
-        WHERE w.id=ANY(%s::uuid[]) AND d.generation={requirements.current_generation_sql()}
-        LIMIT 100001''',([j['id'] for j in jobs],)).fetchall()
-    if len(deps)>100000:raise ValueError('climb_scheduling_requirement_bound')
+        AND w.state NOT IN ('imported','withdrawn','superseded') ORDER BY w.last_progress_at NULLS FIRST,w.id LIMIT %s''',
+        (versions,POLICY,JOB_BOUND+1)).fetchall()
+    if len(jobs)>JOB_BOUND:
+        _log_bounded('climb_scheduling_bound',versions,len(jobs));jobs=jobs[:JOB_BOUND]
+    # Per climb, only what the hints use: counted and gathered in SQL. One row per current dependency reached 115,711 on
+    # 2026-11-20 14:46 and climb_scheduling_requirement_bound then stopped every dispatch pass. Whole inputs had moved
+    # ~260 MB per Cabo pass before that.
+    sums={str(r['work_id']):r for r in db.execute(f'''SELECT d.work_id,
+            count(*) FILTER (WHERE d.blocking AND (NOT (coalesce(r.state,'')=ANY(%s)) OR r.receipt IS NULL)) pending,
+            coalesce(jsonb_agg(r.input->'subjectId') FILTER (WHERE left(r.kind,9)<>'omission:'
+                AND jsonb_typeof(r.input->'subjectId') IS NOT NULL AND r.input->'subjectId' NOT IN ('null'::jsonb,'""'::jsonb,'false'::jsonb,'0'::jsonb,'[]'::jsonb,'{{}}'::jsonb)),'[]') subjects
+        FROM climb_dependencies d JOIN climb_work w ON w.id=d.work_id JOIN climb_requirements r ON r.id=d.requirement_id
+        WHERE d.work_id=ANY(%s::uuid[]) AND d.generation={requirements.current_generation_sql()}
+        GROUP BY d.work_id''',(sorted(requirements.SATISFIED),[j['id'] for j in jobs])).fetchall()}
+    native=db.execute(f'''SELECT d.work_id,r.input->>'rootId' root,coalesce(min(i.revision_id::text),'None') revision,
+            jsonb_agg(r.input->'target') targets
+        FROM climb_dependencies d JOIN climb_work w ON w.id=d.work_id JOIN climb_requirements r ON r.id=d.requirement_id
+        LEFT JOIN interpretation_units i ON i.id::text=r.input->>'rootId'
+        WHERE d.work_id=ANY(%s::uuid[]) AND d.generation={requirements.current_generation_sql()}
+        AND r.kind='native' AND r.state IS DISTINCT FROM 'verified' GROUP BY 1,2''',([j['id'] for j in jobs],)).fetchall()
     indexed={str(j['id']):{'version_id':j['version_id'],'climb_id':j['climb_id'] or str(j['id']),
         'state':j['state'],'dependencies':[str(j['subject_id'])],'errors':j['blocker'] or ['required_work_pending'],
         'required_work':{},'pending_requirements':0,
         'neighbourhood':j['neighbourhood'],'point':j['neighbourhood'].get('point')} for j in jobs}
-    for dep in deps:
-        info=indexed[str(dep['work_id'])]; data=dep['input']
+    for key,row in sums.items():
+        info=indexed[key]
         # An error such as omission_assessment_pending can hide dozens of
         # independent evidence slices. Each current blocking proof still costs
         # work; optional owner references and retained history do not.
-        if dep['blocking'] and (dep['state'] not in requirements.SATISFIED or not dep['proven']):
-            info['pending_requirements'] += 1
-        if data.get('subjectId'):info['dependencies'].append(data['subjectId'])
-        if dep['kind']=='native' and dep['state']!='verified':
-            root=info['required_work'].setdefault(data['rootId'],{'revisionId':str(dep['revision_id']),'targets':[]})
-            root['targets'].append(data['target'])
+        info['pending_requirements']=row['pending']
+        info['dependencies'].extend(row['subjects'])
+    for row in native:
+        indexed[str(row['work_id'])]['required_work'][row['root']]={'revisionId':row['revision'],'targets':row['targets']}
     return list(indexed.values())
 
 
@@ -242,29 +261,33 @@ def eligible_units(db, units, readings=frozenset()):
         FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=ANY(%s::uuid[]) AND s.climb_workflow=%s''',
         (versions,POLICY))}
     if not modes:return units
-    rows=db.execute(f'''SELECT w.version_id,CASE WHEN left(r.kind,9)='omission:' THEN '{{}}'::jsonb ELSE
-            jsonb_strip_nulls(jsonb_build_object('rootId',r.input->'rootId','assetId',r.input->'assetId',
-            'subjectId',r.input->'subjectId','target',r.input->'target')) END input,r.work_ids,r.state,r.receipt IS NOT NULL proven
+    # Only these three sets are used, so they are formed in SQL. One row per current dependency reached 115,711 on
+    # 2026-11-20 14:46 (Cabo alone 62,368) and every scheduling pass then raised climb_scheduling_requirement_bound: no
+    # interpretation was admitted and waiting units ended as errors. The same sets were 409 roots, 265 assets and 5,856
+    # work ids. One read of the dependencies (MATERIALIZED), never a bound that stops scheduling.
+    rows=db.execute(f'''WITH req AS MATERIALIZED (SELECT w.version_id,r.kind,r.input,r.work_ids,r.state,r.receipt IS NOT NULL proven
         FROM climb_work w JOIN sources s ON s.id=w.source_id
         JOIN climb_dependencies d ON d.work_id=w.id AND d.generation={requirements.current_generation_sql()}
         JOIN climb_requirements r ON r.id=d.requirement_id WHERE w.version_id=ANY(%s::uuid[])
-        AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects)) LIMIT 100001''',(list(modes),)).fetchall()
-    if len(rows)>100000:raise ValueError('climb_scheduling_requirement_bound')
+        AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects)))
+        SELECT 'root' t,version_id::text v,input->>'rootId' k FROM req
+            WHERE left(kind,9)<>'omission:' AND coalesce(input->>'rootId','')<>''
+        UNION SELECT 'asset',version_id::text,input->>'assetId' FROM req
+            WHERE left(kind,9)<>'omission:' AND coalesce(input->>'assetId','')<>''
+            AND (NOT (coalesce(state,'')=ANY(%s)) OR NOT proven)
+        UNION SELECT 'work',NULL,id::text FROM req,unnest(work_ids) id''',(list(modes),sorted(requirements.SATISFIED))).fetchall()
     roots=set();assets=set();work=set()
     claimed={str(r['root_id']) for r in db.execute('''SELECT DISTINCT o.root_id FROM climb_work_origins o
         JOIN climb_work w ON w.id=o.work_id WHERE w.version_id=ANY(%s::uuid[])
         AND NOT EXISTS(SELECT 1 FROM interpretation_reconciliations r WHERE r.interpretation_id=o.root_id
             AND r.protocol='native-field-reconciliation-v1')''',(list(modes),))}
     for row in rows:
-        version=str(row['version_id']); data=row['input']
-        if data.get('rootId'):roots.add((version,data['rootId']))
-        # A retained asset reference is not unfinished image work. Otherwise
-        # a verified shared photo keeps every old subset review runnable, even
-        # after all its current consumers already hold the native clean proof.
+        # A retained asset reference is not unfinished image work (the asset filter above): otherwise a verified shared
+        # photo keeps every old subset review runnable, even after all its current consumers hold the native clean proof.
         # Explicit unit bindings and any unresolved consumer still admit work.
-        if data.get('assetId') and (row['state'] not in requirements.SATISFIED or not row['proven']):
-            assets.add((version,data['assetId']))
-        work.update(str(i) for i in row['work_ids'])
+        if row['t']=='root':roots.add((row['v'],row['k']))
+        elif row['t']=='asset':assets.add((row['v'],row['k']))
+        else:work.add(row['k'])
     recovery=recovery_context_units(db,[u for u in units if str(u['version_id']) in modes])
     from .climb_inventory_coverage import admitted as inventory_admitted
     coverage=inventory_admitted(db,[u for u in units if str(u['version_id']) in modes])
@@ -552,6 +575,9 @@ def maintain(db):
     # Review loops whose next round is still queued are ended now, so their climbs say why (interpretation_budget).
     from .interpretation_budget import maintain_review_loops
     guarded(db, 'review_loops', maintain_review_loops)
+    # Queued direct and extract units take their live tier, aged, so none waits behind work that releases fewer climbs.
+    from .inference_lanes import retier_queued
+    guarded(db, 'inference_retier', retier_queued)
     # Climbs of a held outline judged before it was held say so (guide_outline.held).
     from .guide_outline import maintain_held as maintain_held_outlines
     guarded(db, 'outline_held', maintain_held_outlines)
@@ -567,10 +593,10 @@ def maintain(db):
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.
+    from .db import LIVE_WORKFLOWS
     eligible = '''WITH active AS MATERIALIZED (
-        SELECT DISTINCT split_part(workflow_uuid,':',2) work_id FROM dbos.workflow_status
-        WHERE name='complete_climb' AND status IN ('ENQUEUED','PENDING','DELAYED')
-        AND workflow_uuid LIKE 'complete-climb:%%')
+        SELECT DISTINCT split_part(workflow_uuid,':',2) work_id FROM '''+LIVE_WORKFLOWS+''' live
+        WHERE name='complete_climb' AND workflow_uuid LIKE 'complete-climb:%%')
         SELECT w.id,w.generation FROM climb_work w JOIN versions v ON v.id=w.version_id
         JOIN sources s ON s.id=w.source_id WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow=%s
         AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
@@ -623,7 +649,13 @@ DEAD_READING = """(w.state='waiting' AND w.blocker='["source_definition_pending"
 AGED_ADMISSION_SECONDS = 1800
 # A retained completion ticket older than this also joins the next batch (AGED_SLOTS per batch).
 AGED_SECONDS = 7200
-AGED_SLOTS = 2
+# One completion runs at a time (the climbs queue is serial, ~3-5 s each); a batch is admitted per maintenance pass and
+# refilled only once its members have started. At 3 known + 1 discovery + 2 aged, a pass's batch ran out in ~30 s while
+# passes came every 45 s (p50; 92 s p90; 2-3 min after a deploy), so the executor idled: 8 completions a minute against
+# ~12, and 1,474 tickets waited 3.8 h on average (2026-11-20). The same ratios, larger, outlast a pass.
+KNOWN_SLOTS = 9
+DISCOVERY_SLOTS = 3
+AGED_SLOTS = 4
 # The owner's graph check refused a finished climb just before delivery. It follows owner
 # state Rockingest does not observe, so it retries with backoff like an assembler failure:
 # as a plain blocker, 128 Cabo climbs whose own work was done waited from 11-18 17:49 on.
@@ -645,9 +677,26 @@ CONTEXT_BLOCKERS = ('sector_access_incomplete%', 'original_links_pending%', 'inp
 # requirements settle it is a fast-lane ticket (ranked first, above all of this), and
 # aging still lifts every old ticket (sidecar-e7, 2026-11-19). Order only.
 # Blockers that only name owed, requirement-backed work (LIKE patterns).
+# guide_outline_pending names the guide's shared outline requirement (guide_outline.ensure attaches it). Outside both
+# classes, a climb held only by it never reached the fast lane once that outline was verified, and waited for aging:
+# 1,171 such climbs, ticketed since 09:04, behind 1,879 tickets with their outlines verified at 08:26-13:15 (2026-11-20).
 WORK_BLOCKERS = ('pending_work:%', 'unfinished_media:%', 'unfinished_subject:%',
                  'approach_routing_pending:%', 'container_map_assessment_pending:%',
-                 'required_processing_pending', 'climb_requirements_pending')
+                 'required_processing_pending', 'climb_requirements_pending', 'guide_outline_pending')
+
+
+def held_root_sql(requirement='r'):
+    """SQL: a native requirement whose source reading is held (completion_policy.hold_root).
+
+    The root is complete and gets no more automatic work: its climbs need only a cheap judgement that relabels them
+    source_review_held:<root>. Woken by the hold, they waited behind the retained backlog (generation 112 against
+    98 completed, 2026-11-20), so none showed as held. For admission order only: assembly judges the hold itself."""
+    from .interpretation_budget import HELD_PREFIX
+    return f"""({requirement}.kind='native' AND EXISTS(SELECT 1 FROM interpretation_units held_root
+        WHERE held_root.id=CASE WHEN {requirement}.input->>'rootId' ~ '^[0-9a-f-]{{36}}$'
+            THEN ({requirement}.input->>'rootId')::uuid END
+        AND held_root.version_id={requirement}.version_id AND held_root.state='complete'
+        AND left(held_root.settled_reason,{len(HELD_PREFIX)})='{HELD_PREFIX}'))"""
 
 
 def prioritize_pending(db):
@@ -655,8 +704,9 @@ def prioritize_pending(db):
 
     Dependency events already coalesce, but enqueue order cannot reflect a
     later verified photo or source correction. Use DBOS's native priority on
-    unclaimed tickets only. Three known climbs and one undiscovered climb
-    share each batch; do not refill it until its queued members have started.
+    unclaimed tickets only. Known climbs and undiscovered climbs
+    share each batch in that ratio (KNOWN_SLOTS / DISCOVERY_SLOTS, plus AGED_SLOTS of the oldest); do not refill it
+    until its queued members have started.
     Inputs, generations, delays, running work and proof gates stay unchanged.
     """
     from .climb_execution import QUEUE
@@ -706,7 +756,8 @@ def prioritize_pending(db):
         (QUEUE,POLICY)).fetchall()
     fresh_ids=[r['workflow_uuid'] for r in fresh_media]
     # A climb that last waited only on owed work, all of whose requirements are
-    # now satisfied, may now be complete. Behind the retained FIFO backlog (600
+    # now satisfied (or name a source reading that is held: no more work comes for it,
+    # the climb only needs judging again to say source_review_held), may now be complete. Behind the retained FIFO backlog (600
     # tickets, ~6 h on 2026-11-19) nothing noticed that for hours. Admission
     # hint only: assembly still checks every proof and error itself.
     unblocked=db.execute(f'''SELECT q.workflow_uuid '''+scope+f''' AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
@@ -715,7 +766,7 @@ def prioritize_pending(db):
             WHERE d.work_id=w.id AND d.generation={requirements.current_generation_sql()} AND d.blocking)
         AND NOT EXISTS(SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
             WHERE d.work_id=w.id AND d.generation={requirements.current_generation_sql()} AND d.blocking
-            AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL))
+            AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL) AND NOT {held_root_sql('r')})
         AND jsonb_array_length(w.blocker)>0 AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) e(code)
             WHERE NOT (e.code LIKE ANY(%s)))
         LIMIT 64''',(QUEUE,POLICY,list(WORK_BLOCKERS))).fetchall()
@@ -755,9 +806,10 @@ def prioritize_pending(db):
         AND (w.retry_at IS NULL OR w.retry_at<=now()))
         SELECT q.workflow_uuid FROM candidates c JOIN dbos.workflow_status q USING(workflow_uuid)
         WHERE q.status='ENQUEUED' AND q.queue_name=%s AND q.priority=100
-        ORDER BY CASE WHEN c.assembly_id IS NULL THEN c.position>1 ELSE c.position>3 END,
-            c.position,c.created_at,c.id LIMIT 4 FOR UPDATE OF q SKIP LOCKED''',
-        (fresh_ids, list(CONTEXT_BLOCKERS), list(WORK_BLOCKERS), QUEUE, POLICY, QUEUE)).fetchall()
+        ORDER BY CASE WHEN c.assembly_id IS NULL THEN c.position>%s ELSE c.position>%s END,
+            c.position,c.created_at,c.id LIMIT %s FOR UPDATE OF q SKIP LOCKED''',
+        (fresh_ids, list(CONTEXT_BLOCKERS), list(WORK_BLOCKERS), QUEUE, POLICY, QUEUE,
+         DISCOVERY_SLOTS, KNOWN_SLOTS, KNOWN_SLOTS + DISCOVERY_SLOTS)).fetchall()
     # Aging: the ranked batch refills as soon as it starts, so it took every slot
     # and retained tickets waited up to 59 h (2026-11-19) for changes nobody
     # re-read. The oldest tickets past AGED_SECONDS also join every batch.
@@ -772,7 +824,7 @@ def prioritize_pending(db):
         ids=[r['workflow_uuid'] for r in [*selected,*aged]]
         db.execute("UPDATE dbos.workflow_status SET priority=1 WHERE workflow_uuid=ANY(%s) AND status='ENQUEUED' AND priority=100", (ids,))
         audit(db,None,'rocksuite.climb_completion_batch',None,
-            {'workflowIds':ids,'knownSlots':3,'discoverySlots':1,'agedSlots':len(aged),'acceptedCoverage':False})
+            {'workflowIds':ids,'knownSlots':KNOWN_SLOTS,'discoverySlots':DISCOVERY_SLOTS,'agedSlots':len(aged),'acceptedCoverage':False})
 
 
 def source_requirements(db, job, subjects, rows, settled, pending, obligations, inventory=None):

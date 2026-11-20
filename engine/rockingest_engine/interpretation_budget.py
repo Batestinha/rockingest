@@ -8,6 +8,7 @@ import json
 import uuid
 
 from psycopg.types.json import Jsonb
+from .db import reopen_version
 
 BASE = 16
 PER_TEN_TARGETS = 2
@@ -205,8 +206,7 @@ def switch_settlement_mode(db, mode, by, request_id):
         blocked_at=now(),completed_at=NULL,settled_reason=NULL WHERE state='complete' AND starts_with(settled_reason,%s)
         RETURNING id,version_id""", (len(HELD_PREFIX) + 1, HELD_PREFIX)).fetchall()
     for version in sorted({str(r['version_id']) for r in released}):
-        db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s", (version,))
-        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version,))
+        reopen_version(db, version)
     return len(released)
 
 

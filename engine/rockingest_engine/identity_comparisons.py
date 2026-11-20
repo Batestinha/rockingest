@@ -9,6 +9,7 @@ import json
 from . import blobs,knowledge as k,current_definitions
 from .db import audit,digest
 from .semantics import identity,normalize
+from .db import reopen_version
 
 POLICY='competing-source-identities-v1'
 REFERENCE_BINDING_POLICY='compared-identity-uses-selected-key-v1'
@@ -389,8 +390,7 @@ def refresh(db,version_id):
                     'Earlier publication is only stable key/reference ordering, not greater source authority. '
                     'Preserve compatible alternative views and genuine source distinctions; repair only '
                     'source-supported identities and relationships.')
-        db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
-        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+        reopen_version(db, version_id)
         for target,(comparisons,signature) in pending.items():
             audit(db,None,'interpretation.identity_comparison_queued',row['id'],{
                 'policy':POLICY,'signature':signature,'target':target,'comparisons':comparisons,

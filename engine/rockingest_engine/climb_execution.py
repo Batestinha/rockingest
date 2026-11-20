@@ -3,7 +3,7 @@ import logging
 import time
 
 from dbos import DBOS
-from .db import connect,enqueue,stable_id,audit
+from .db import connect,enqueue,stable_id,audit,live_workflow
 
 QUEUE='climbs'
 CONTROL='climb-control'
@@ -31,8 +31,7 @@ def start(db):
         if moved:audit(db,None,'rocksuite.climb_queue_migrated',None,
             {'queue':queue,'workflowIds':[r['workflow_uuid'] for r in moved],'inputsChanged':False})
     migrate_routing(db)
-    if not db.execute('''SELECT 1 FROM dbos.workflow_status WHERE name=%s
-        AND status IN ('ENQUEUED','PENDING','DELAYED') LIMIT 1''',(NAME,)).fetchone():
+    if not live_workflow(db,NAME):
         enqueue(db,NAME,NAME+':'+str(time.time_ns()),[],queue=CONTROL)
 
 
@@ -124,7 +123,7 @@ def tick():
                 logging.getLogger(__name__).warning('climb %s deferred: %s',name,type(error).__name__)
         with connect() as db:
             if (db.execute("SELECT 1 FROM climb_media_assets WHERE receipt IS NULL AND (retry_at IS NULL OR retry_at<=now()) LIMIT 1").fetchone()
-                and not db.execute("SELECT 1 FROM dbos.workflow_status WHERE name='stage_climb_assets' AND status IN ('ENQUEUED','PENDING','DELAYED') LIMIT 1").fetchone()):
+                and not live_workflow(db,'stage_climb_assets')):
                 enqueue(db,'stage_climb_assets','stage-climb-assets:'+stable_id(DBOS.workflow_id),[],queue=MEDIA)
     with connect() as db:
         enqueue(db,NAME,NAME+':'+stable_id(DBOS.workflow_id),[],queue=CONTROL,delay=60 if paused else 15)

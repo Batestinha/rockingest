@@ -551,3 +551,8 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 .proposal-edit{padding:10px;border-radius:6px;background:var(--workspace-f8fafc)}
 .proposal-actions{display:flex;justify-content:flex-end;gap:12px;flex-wrap:wrap;position:sticky;bottom:0;padding:12px 0;background:var(--workspace-ffffff);border-top:1px solid var(--workspace-e5e9ee)}
 @media(max-width:600px){.proposal-fields{grid-template-columns:minmax(0,1fr)}.proposal-actions .ant-btn{flex:1 1 auto}}
+/* Proposal review: the climbs to review fill the page; the source pages and facts are their evidence. */
+.fact-workspace .review-layout.proposal-layout{grid-template-columns:minmax(0,1fr)}
+.proposal-view-switch{margin:0 0 12px;align-self:flex-start;max-width:100%}
+.proposal-view-switch .ant-segmented-item-label{white-space:normal}
+.proposal-view-body .proposal-review{max-width:1100px}

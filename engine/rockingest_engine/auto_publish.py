@@ -8,13 +8,20 @@ parentage can progress while other details are reviewed. A book printing
 that something is unknown is a clear reading, not a doubt. Decisions say "Automatic:" and
 create no human approval. A guidebook PDF is reliable by default; a website needs turning on.
 These decisions do not deliver Raw Facts; only a valid, sealed climb may leave Rockingest.
+
+The operation mode (operation_modes.py) decides whose facts this approves: in review_doubts
+those of sources approving automatically, in review_all none, and in automatic mode every
+source's ready readings, doubtful ones included, since no person reviews them there.
 """
+import collections
 import time
 
 from .db import audit
 from .place_positions import BATCH, deliver, version_tokens
 from .publication_readiness import held_subjects_cte
 from .climb_readiness import REQUIRED_FIELDS
+from .operation_modes import AUTOMATIC_REASON, approves_doubts, approves_sql, source_automatic_sql
+from .operation_modes import automatic as automatic_mode
 
 REASON = 'clean fact from a reliable source'
 # A source whose facts, decisions, deliveries and units are unchanged since its last check has
@@ -22,6 +29,15 @@ REASON = 'clean fact from a reliable source'
 # long (2026-11-09: every finished source was re-read every minute whenever any source wrote).
 RECHECK_SECONDS = 1800
 _checked = {}
+# Automatic mode approves readings no review mode would, and each approval wakes the climbs
+# reading those subjects. Those approvals are paced so the woken backlog and the version lock
+# keep up (ingestion speed, 2026-11-20: ~4.7k climbs already woken): at most WAKE_BUDGET woken
+# climbs per WAKE_WINDOW seconds, the longest-waiting first. Approvals a review mode would make
+# anyway are never paced.
+WAKE_BUDGET = 300
+WAKE_WINDOW = 600
+PACE_RETRY_SECONDS = 60
+_woken = collections.deque()
 # What everything else hangs from. A flag on another field of a place never holds these back.
 STRUCTURE_FIELDS = ('name', 'source_name', 'source_label', 'subject_relation', 'map_position', 'spatial_observation')
 # Media and whereabouts are prerequisites, not optional details of a doubtful
@@ -70,6 +86,9 @@ def settled_readings_sql(version):
 
 
 def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
+    """Facts Rockingest approves itself. In automatic mode that is every verified ready reading of
+    every source, whatever holds a person's review would add; an unverified one only once the apps
+    can mark it (operation_modes.DOUBTS_MARKED). Technical holds apply in every mode."""
     from .interpretation_publish import PUBLICATION_RECIPE, READINESS_POLICY
     from .current_publications import active_sql
     from .retired_reviewers import lapsed
@@ -80,7 +99,7 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
             AND f.delivery_revision_id IS NOT NULL AND f.inherited_decision_id IS NULL
             -- A reviewer's own reading waits for that person's approval of the climb
             -- proposal showing it; it is never approved as a system derivation.
-            AND f.recipe<>'reviewer-edit-v1'
+            AND (%(automatic)s OR f.recipe<>'reviewer-edit-v1')
             AND (%(subjects)s::uuid[] IS NULL OR EXISTS(SELECT 1 FROM source_entity_bindings b
                 WHERE b.entity_key=f.subject_key AND b.source_subject_id=ANY(%(subjects)s::uuid[])))
             -- Only approvals by a reviewer whose authority ended: the source's own review decides again.
@@ -88,7 +107,7 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
         candidates AS MATERIALIZED (
         SELECT f.* FROM unreviewed u JOIN facts f ON f.id=u.id
             JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
-        WHERE (NOT {doubt('f.')} OR {qualified_whereabouts()})
+        WHERE (%(doubts)s OR NOT {doubt('f.')} OR {qualified_whereabouts()})
             AND {active_sql()}
             -- A person edited this observation: an automatic reading never replaces their value.
             AND NOT EXISTS(SELECT 1 FROM source_fact_revisions edited JOIN facts edit ON edit.id=edited.fact_id
@@ -118,9 +137,13 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
         -- verified sector inventory matched as one climb, has its identity question
         -- answered: pending native re-reviews no longer hold its clear facts.
         settled_readings AS MATERIALIZED ({settled_readings_sql('%(version)s')})
-        SELECT f.* FROM candidates f LEFT JOIN native_verified n ON n.fact_id=f.id
+        -- ordinary: what review_doubts would approve too; automatic mode paces only the rest.
+        SELECT f.*,(NOT %(automatic)s OR ((SELECT {source_automatic_sql()} FROM versions v JOIN sources s ON s.id=v.source_id
+                WHERE v.id=%(version)s) AND f.recipe<>'reviewer-edit-v1' AND NOT {doubt('f.')}
+                AND (f.field=ANY(%(structure)s) OR f.subject_key NOT IN (SELECT subject_key FROM flagged)))) ordinary
+            FROM candidates f LEFT JOIN native_verified n ON n.fact_id=f.id
             LEFT JOIN settled_readings s ON s.subject_key=f.subject_key
-        WHERE (NOT {doubt('f.')} OR n.fact_id IS NOT NULL)
+        WHERE (%(doubts)s OR NOT {doubt('f.')} OR n.fact_id IS NOT NULL)
             -- CASE makes the existing native exception operational: a verified
             -- candidate need not first expand the entire source's legacy holds.
             -- The fallback retains those holds for every unverified/legacy fact.
@@ -128,12 +151,63 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
                 NOT EXISTS(SELECT 1 FROM held_publication_subjects h WHERE h.subject_key=f.subject_key) END
             AND CASE WHEN f.field=ANY(%(structure)s) THEN true
                 WHEN f.field=ANY(%(climb_fields)s) AND (n.fact_id IS NOT NULL OR s.subject_key IS NOT NULL) THEN true
+                WHEN %(automatic)s THEN true
                 ELSE f.subject_key NOT IN (SELECT subject_key FROM flagged) END
-        ORDER BY f.id LIMIT %(limit)s''', {'version': version_id,
+        ORDER BY ordinary DESC,f.id LIMIT %(limit)s''', {'version': version_id,
                                             'publication_recipe': PUBLICATION_RECIPE, 'readiness_policy': READINESS_POLICY,
                                             'structure': list(STRUCTURE_FIELDS),
                                             'climb_fields': sorted(NATIVE_CLIMB_FIELDS), 'limit': limit,
-                                            'subjects':subjects}).fetchall()
+                                            'subjects':subjects, 'doubts': approves_doubts(db), 'automatic': automatic_mode(db)}).fetchall()
+
+
+def _wakes(db, version_id, facts):
+    """Per subject key: the climbs approving its facts wakes (as climb_work.changed does) and the
+    longest any of them has waited."""
+    from .climb_requirements import current_generation_sql
+    keys = sorted({f['subject_key'] for f in facts})
+    return {r['entity_key']: r for r in db.execute(f'''SELECT b.entity_key,count(DISTINCT w.id) climbs,min(w.updated_at) waiting
+        FROM source_entity_bindings b JOIN climb_work w ON w.version_id=%s AND (w.subject_id::text=b.source_subject_id::text OR EXISTS(
+            SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
+            WHERE d.work_id=w.id AND d.generation={current_generation_sql()} AND left(r.kind,9)<>'omission:'
+            AND r.input->>'subjectId'=b.source_subject_id::text))
+        WHERE b.entity_key=ANY(%s) GROUP BY b.entity_key''', (version_id, keys)).fetchall()}
+
+
+def paced(db, version_id, facts):
+    """The facts to approve now: every ordinary one, and automatic mode's others within the pace.
+
+    A subject waking no climb always goes. The first subject of a window goes even when it
+    alone wakes more than the budget, so no subject waits forever."""
+    extra = [f for f in facts if not f.get('ordinary', True)]
+    if not extra:
+        return facts
+    chosen = [f for f in facts if f.get('ordinary', True)]
+    now = time.monotonic()
+    while _woken and now - _woken[0][0] > WAKE_WINDOW:
+        _woken.popleft()
+    spent = sum(n for _, n in _woken)
+    if spent >= WAKE_BUDGET:
+        return chosen
+    wakes = _wakes(db, version_id, extra)
+    by_key = collections.defaultdict(list)
+    for fact in extra:
+        by_key[fact['subject_key']].append(fact)
+    order = sorted(by_key, key=lambda k: (k in wakes, wakes[k]['waiting'].timestamp() if k in wakes and wakes[k]['waiting'] else 0, k))
+    woken = 0
+    for key in order:
+        climbs = wakes[key]['climbs'] if key in wakes else 0
+        if climbs and spent + woken + climbs > WAKE_BUDGET and (spent or woken):
+            continue
+        chosen += by_key[key]
+        woken += climbs
+    if woken:
+        _woken.append((now, woken))
+    return chosen
+
+
+def reason(db):
+    """The note on the decisions: automatic mode's approvals are told apart from clean-fact ones."""
+    return AUTOMATIC_REASON if automatic_mode(db) else REASON
 
 
 def review_context(db,version,subjects):
@@ -146,7 +220,7 @@ def review_context(db,version,subjects):
     if not subjects:return False
     eligible=db.execute('''SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
         WHERE v.id=%s AND v.current AND s.retired_at IS NULL
-        AND s.climb_workflow='requirements-v1' AND coalesce(s.auto_publish,s.kind='file')
+        AND s.climb_workflow='requirements-v1' AND '''+approves_sql()+'''
         AND v.sha256 IS NOT NULL AND NOT (SELECT paused FROM settings WHERE id=1)
         AND NOT EXISTS(SELECT 1 FROM decision_requests q WHERE q.source_id=s.id AND q.state='prepared')
         AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.version_id=v.id AND d.state NOT IN ('delivered','revoked','reviewed'))
@@ -155,8 +229,8 @@ def review_context(db,version,subjects):
     if not eligible or not clean_facts(db,version['id'],limit=1,subjects=subjects):return False
     if not db.execute('SELECT id FROM versions WHERE id=%s AND current FOR NO KEY UPDATE SKIP LOCKED',(version['id'],)).fetchone():
         raise ValueError('climb_review_source_busy')
-    facts=clean_facts(db,version['id'],subjects=subjects)
-    request=deliver(db,version,facts,REASON)
+    facts=paced(db,version['id'],clean_facts(db,version['id'],subjects=subjects))
+    request=deliver(db,version,facts,reason(db))
     if request:
         audit(db,None,'facts.auto_published',version['source_id'],{'requestId':request,'count':len(facts),
             'scope':'climb-context','subjectIds':sorted(subjects)})
@@ -266,7 +340,7 @@ def reconfirm(db, version, *, clock=time.monotonic):
     key = str(version['id'])
     # Only a source that publishes automatically: one whose every record needs a person keeps those approvals open.
     if not db.execute("""SELECT 1 FROM sources s WHERE s.id=%s AND s.retired_at IS NULL
-            AND coalesce(s.auto_publish,s.kind='file')""", (version['source_id'],)).fetchone():
+            AND """+approves_sql(), (version['source_id'],)).fetchone():
         return None
     empty = _reconfirm_empty.get(key)
     if empty is not None and clock() - empty < RECONFIRM_WINDOW_SECONDS:
@@ -315,7 +389,7 @@ def maintain(db):
     """One settled batch per source per pass, once its last delivery has landed."""
     versions = db.execute('''SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
         JOIN interpretation_runs r ON r.version_id=v.id
-        WHERE v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file') AND v.sha256 IS NOT NULL
+        WHERE v.current AND s.retired_at IS NULL AND ''' + approves_sql() + ''' AND v.sha256 IS NOT NULL
           AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.version_id=v.id AND d.state NOT IN ('delivered','revoked','reviewed'))
           AND NOT EXISTS(SELECT 1 FROM decision_requests q WHERE q.source_id=s.id AND q.state='prepared')''').fetchall()
     # Read moments ago by the positions step of this same catalogue pass.
@@ -330,9 +404,14 @@ def maintain(db):
         checked = _checked.get(key)
         if checked and checked[1] == tokens.get(key) and time.monotonic() - checked[0] < RECHECK_SECONDS:
             continue
-        facts = clean_facts(db, version['id'])
+        found = clean_facts(db, version['id'])
+        facts = paced(db, version['id'], found)
+        if found and not facts:
+            # Held back by automatic mode's pace: looked at again within a minute, not every pass.
+            _checked[key] = (time.monotonic() - RECHECK_SECONDS + PACE_RETRY_SECONDS, tokens.get(key))
+            continue
         if facts:
-            request = deliver(db, version, facts, REASON)
+            request = deliver(db, version, facts, reason(db))
             audit(db, None, 'facts.auto_published', version['source_id'], {'requestId': request, 'count': len(facts)})
             # Its own delivery changes the token: the next pass publishes the next batch.
             _checked.pop(key, None)

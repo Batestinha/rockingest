@@ -3,6 +3,7 @@ import json
 
 from . import blobs,image_sources
 from .db import audit,canonical
+from .db import reopen_version
 
 POLICY='native-original-image-review-proof-v1'
 
@@ -34,8 +35,7 @@ def refresh(db,version_id):
             pending=db.execute("SELECT 1 FROM units WHERE input->>'rootId'=%s AND receipt IS NULL LIMIT 1",
                                (str(row['id']),)).fetchone()
             if not pending:engine.next_review(db,row,packet,graph,cycle=POLICY)
-            db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s",(version_id,))
-            db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s',(version_id,))
+            reopen_version(db, version_id)
         audit(db,None,'interpretation.original_image_review_checked',row['id'],{
             'policy':POLICY,'revisionId':str(row['revision_id']),
             'evidenceBlob':blobs.put(canonical(packet)),'targets':sorted(missing),

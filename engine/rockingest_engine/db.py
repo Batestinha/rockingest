@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 APP = 'rockingest-engine'
-SCHEMA_VERSION = 62
+SCHEMA_VERSION = 63
 NAMESPACE = UUID('f208c794-6bf2-4cc9-a380-ae41a89c28dd')
 
 
@@ -175,7 +175,34 @@ def migrate():
             db.execute(Path(__file__).with_name('migration_060.sql').read_text())
         if not installed or installed < 61:
             db.execute(Path(__file__).with_name('migration_061.sql').read_text())
-        db.execute(Path(__file__).with_name('migration_062.sql').read_text())
+        if not installed or installed < 62:
+            db.execute(Path(__file__).with_name('migration_062.sql').read_text())
+        db.execute(Path(__file__).with_name('migration_063.sql').read_text())
+
+
+# Workflows not yet finished. DBOS's partial indexes cover ENQUEUED/PENDING and DELAYED separately; one IN over all
+# three implies neither, so each such read scanned every workflow ever run (dbos.workflow_status: 859k rows, ~218 MB;
+# ~10 scans and 1.9 GB a minute on 2026-11-20). Each branch here reads its own index.
+LIVE_WORKFLOWS = '''(SELECT workflow_uuid,name FROM dbos.workflow_status WHERE status IN ('ENQUEUED','PENDING')
+    UNION ALL SELECT workflow_uuid,name FROM dbos.workflow_status WHERE status='DELAYED')'''
+
+
+def live_workflow(db, name):
+    """Whether a workflow of this name is enqueued, running or delayed."""
+    return bool(db.execute(f'SELECT 1 FROM {LIVE_WORKFLOWS} w WHERE w.name=%s LIMIT 1', (name,)).fetchone())
+
+
+def reopen_version(db, version_id, *, version=True, only_inactive=False):
+    """Reopen a version's interpretation run (and, by default, the version's completion), in the engine's one lock order.
+
+    The version row is taken first, as every source pass takes it, then the run, then the version. ~21 sites wrote the
+    run and then the version, one wrote them the other way round, and passes holding the version lock reopened too:
+    opposite orders, deadlocked at 16:43:24 on 2026-11-20 (interpretation_runs (4,45) against a version row)."""
+    db.execute('SELECT 1 FROM versions WHERE id=%s FOR NO KEY UPDATE', (version_id,))
+    db.execute("UPDATE interpretation_runs SET state='active',completed_at=NULL WHERE version_id=%s"
+               + (" AND state<>'active'" if only_inactive else ''), (version_id,))
+    if version:
+        db.execute('UPDATE versions SET complete_at=NULL WHERE id=%s', (version_id,))
 
 
 def enqueue(db, name: str, key: str, args: list, *, queue='control', delay=0, priority=None):
@@ -259,6 +286,13 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
         if climbs_only:kinds=[k for k in kinds if k.startswith('climb_')]
         if v2 and queue=='extract': kinds=[k for k in kinds if k not in ('extract','correct','verify')]
         if ordering:kinds=[kind for kind in kinds if kind not in ('extract','correct','verify','transcribe')]
+        if queue=='extract':
+            # Photo checks and topo verifications have their own slot beside the extract lane (inference_lanes.MEDIA_KINDS).
+            from .inference_lanes import MEDIA_KINDS
+            media=[kind for kind in kinds if kind in MEDIA_KINDS]
+            kinds=[kind for kind in kinds if kind not in MEDIA_KINDS]
+            if media:
+                _dispatch_media(db,version_id,media)
         if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
                          WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
                          AND w.status IN ('ENQUEUED','PENDING') LIMIT 1''',
@@ -316,6 +350,40 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
             enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue='inference' if queue=='extract' else queue,
                     priority=extract_priority(db, row) if queue=='extract' else None)
             record_admission(db,row)
+
+
+def _dispatch_media(db,version_id,kinds):
+    """One photo check or topo verification of a source in flight, beside its extract lane, at the tier of the climbs it
+    releases. Ranking, the requirement boundary, the pause and source order apply exactly as in the extract lane; a unit
+    that releases no climb waits only while fewer than MEDIA_TIER_FREE such units are queued in all."""
+    if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+                     WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
+                     AND w.status IN ('ENQUEUED','PENDING') LIMIT 1''',(version_id,kinds)).fetchone():
+        return None
+    first=db.execute('''SELECT id,attempt,kind,version_id,ordinal FROM units WHERE version_id=%s AND kind=ANY(%s)
+        AND receipt IS NULL AND workflow_id IS NULL AND (retry_at IS NULL OR retry_at<=now())
+        ORDER BY ordinal LIMIT 1''',(version_id,kinds)).fetchone()
+    if not first:
+        return None
+    from .climb_work_order import preparation,record_admission
+    row=preparation(db,first,kinds)
+    if not row:
+        return None
+    from .inference_admission import dispatch_paused
+    from .source_inference_order import blocked
+    if dispatch_paused() or blocked(db,row):
+        return None
+    from .inference_lanes import MEDIA_KINDS,MEDIA_TIER_FREE,LAST_WAKING_TIER,media_priority,tier_free
+    priority=media_priority(db,row)
+    if tier_free(priority) and db.execute('''SELECT count(*) AS n FROM units u JOIN dbos.workflow_status w
+            ON w.workflow_uuid=u.workflow_id WHERE u.kind=ANY(%s) AND u.receipt IS NULL AND w.status='ENQUEUED'
+            AND w.priority>%s''',(list(MEDIA_KINDS),LAST_WAKING_TIER)).fetchone()['n']>=MEDIA_TIER_FREE:
+        return None
+    workflow_id=f"unit:{row['id']}:{row['attempt']}"
+    db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(workflow_id,row['id']))
+    enqueue(db,'unit',workflow_id,[str(row['id']),row['attempt']],queue='inference',priority=priority)
+    record_admission(db,row)
+    return workflow_id
 
 
 def schedule_next(db, version_id):

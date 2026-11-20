@@ -131,6 +131,22 @@ The user decided on 2026-11-19 that people review **Import Proposals**, not Raw 
 - **Sending back.** A person says what is wrong. Rockingest records feedback on the proposal's open readings (or the climb's own facts) and rereads the source. The proposal stays sent back while the correction runs. If the correction finishes without changing it, the proposal is offered again with that outcome, so nothing waits on a finished correction.
 - A proposal whose content changed before the person decided is refused (`proposal_changed`) and shown again.
 
+## Operation modes (2026-11-20)
+
+The user decided on 2026-11-20 that one authority, `engine/rockingest_engine/operation_modes.py` (`settings.operation_mode`, migration 063), decides how much of Rockingest's work waits for a person. Everything that decides that asks it: automatic fact approval (`auto_publish`), the import-proposal gate (`climb_proposals.mode`, checked again at the outbox and the seal), a source's unattended processing (photo cleanup, maps, access readings) and the screens.
+
+| Mode | Who approves Raw Facts | Which climbs wait for a person | Unattended processing |
+|---|---|---|---|
+| `review_all` | People only | Every climb: each record of its import proposal | As the source's own setting says |
+| `review_doubts` (the behaviour until 2026-11-20) | Rockingest for clean facts of sources approving automatically; people for the rest | Climbs with a reading the checks could not settle, and every climb of a source whose automatic approval is off | As the source's own setting says |
+| `automatic` | Rockingest, for every verified ready reading (`Automatic: automatic mode, no human review`); unverified ones are held | None for a person; a climb with an unverified reading waits (`awaiting_unverified_marking`) | Every source |
+
+- In `automatic`, a reading the checks could not verify (`auto_publish.doubt`) is held: the pinned shared rules carry a doubt only for grade alternatives and findings, printed alternatives and uncertain positions, so any other unverified reading would import as a plain value. The user decided on 2026-11-20 to hold such readings until Rockexplorer's owner, RockDB and Rockdev can show a value as unverified (`operation_modes.DOUBTS_MARKED`). Until then the whole climb depending on one waits with `awaiting_unverified_marking`; a verified reading not yet approved (the pace below) says `automatic_approval_pending`. Once marking exists, turning DOUBTS_MARKED on lets them flow automatically with it; re-judge the held climbs then. Unfinished technical work (verification, open interpretation, identity withheld by a settled reading, map calibration, media) still holds a climb; it is not review.
+- Automatic mode paces the approvals no review mode would make (`auto_publish.paced`): at most 300 woken climbs per 10 minutes, the longest-waiting first, so the woken backlog and the version lock keep up. A subject that wakes no climb always goes; approvals a review mode would make anyway are never paced. The switch's preview lists, per source, the readings to approve and the climbs they wake.
+- A source's own setting (`coalesce(auto_publish, kind='file')`) applies only in `review_doubts`, and to unattended processing in both review modes.
+- Switching: `python -m rockingest_engine.operation_modes --mode MODE --reason … --request-id … [--apply]`, read-only without `--apply`; without `--mode` it prints the current mode. Applying records `operation_mode.switched` and re-judges climbs held for a person, and those of sources whose automatic approval is off. Every other climb takes the new mode on its next turn. Leaving a review mode for `automatic` supersedes the proposals awaiting review. Recorded decisions stay valid history in every direction: an approval made in `automatic` stays an approval after switching back.
+- `proposal_review` still decides what people review in the review modes: import proposals (on) or Raw Facts (off, retired).
+
 ## Durable climb completion
 
 `requirements-v1` is the producer workflow. A source entry owns a durable climb

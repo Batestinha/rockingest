@@ -264,7 +264,7 @@ def awaited_ranks(db,versions,*,clock=None):
     return value
 
 
-def schedule(db):
+def schedule(db, handover=False):
     if not db.execute("SELECT pg_try_advisory_xact_lock(hashtext('rockingest-understanding-admission')) AS acquired").fetchone()['acquired']: return
     if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']: return
     from .inference_admission import dispatch_paused
@@ -284,7 +284,7 @@ def schedule(db):
               for root in row['input'].get('imageVariantRoots',[row['root']])}
     # Parser learning shares these slots; keep one for it while it waits.
     from .inference_lanes import interpretation_slots
-    slots=interpretation_slots(db,len(running),CAPACITY)
+    slots=interpretation_slots(db,len(running),CAPACITY,handover=handover)
     if slots<=0:return
     admit_first_in_queue(db)
     candidates=db.execute('''WITH image_comparisons AS MATERIALIZED (

@@ -18,7 +18,9 @@ decisions (one Platform-authorized request); the climb then assembles again from
 approved rows only, and the outbox still refuses anything not approved. Raw Facts
 remain the evidence and citations shown with each proposal.
 
-Nothing here runs unless ``settings.proposal_review`` is on.
+Nothing here runs unless ``settings.proposal_review`` is on, and the operation mode
+(operation_modes.py) decides which climbs wait for a person: every climb in review_all,
+the cases above in review_doubts, none in automatic.
 """
 import json
 
@@ -26,12 +28,17 @@ from psycopg.types.json import Jsonb
 
 from .db import audit, stable_id
 from .fact_revisions import wire_digest
+from .operation_modes import source_automatic_sql
 
 BLOCKER = 'awaiting_human_review'
 # A reviewer's own reading of a fact, written from a proposal. Also matched by literal
 # in interpretation_publish.protected_sql, workflows and auto_publish.clean_facts.
 REVIEWER_RECIPE = 'reviewer-edit-v1'
 OPEN_FACTS = BLOCKER + ':facts'
+# Automatic mode while the apps cannot mark a value as unverified (operation_modes.UNVERIFIED):
+# nobody is asked, but the climb waits, saying which kind of reading holds it.
+UNVERIFIED_HELD = 'awaiting_unverified_marking'
+APPROVAL_PENDING = 'automatic_approval_pending'
 UNREVIEWED_RECORDS = BLOCKER + ':records'
 # Revision numbers, contribution replacements, fact lineage and the identity of the
 # independent check behind an omission are bookkeeping: they change when a neighbour
@@ -49,15 +56,11 @@ def enabled(db):
 
 
 def mode(db, version_id):
-    """None when proposal review is off; 'source' when the source needs a person for
-    every record; 'doubts' when only readings the checks could not settle wait."""
-    if not enabled(db):
-        return None
-    row = db.execute('''SELECT coalesce(s.auto_publish,s.kind='file') automatic FROM versions v
-        JOIN sources s ON s.id=v.source_id WHERE v.id=%s''', (version_id,)).fetchone()
-    if not row:
-        return None
-    return 'doubts' if row['automatic'] else 'source'
+    """None when no person reviews this version's climbs (automatic mode, or proposal review
+    off); 'source' when a person reviews every record; 'doubts' when only readings the checks
+    could not settle wait. The operation mode decides (operation_modes.review_need)."""
+    from .operation_modes import review_need
+    return review_need(db, version_id)
 
 
 # Each ready fact has exactly one delivery revision. Behind the materialized scope the planner
@@ -185,15 +188,24 @@ def mark(candidate, rows, db=None, version_id=None):
     opened = open_rows(candidate, rows)
     candidate['openRevisionIds'] = sorted(str(r['revision_id']) for r in opened)
     if opened:
-        candidate['errors'] = sorted({*candidate['errors'], OPEN_FACTS})
+        candidate['errors'] = sorted({*candidate['errors'], *open_codes(candidate, opened)})
         if db is not None and held(db, version_id, {r['subject_key'] for r in opened}):
             candidate['errors'] = sorted({*candidate['errors'], 'required_processing_pending'})
     return opened
 
 
+def open_codes(candidate, opened):
+    """Why open readings hold a climb: a person's review, or in automatic mode an unverified reading
+    waiting for the apps' marking, or a verified one Rockingest has not approved yet (its pace)."""
+    from .operation_modes import UNVERIFIED
+    if candidate.get('proposalMode') != UNVERIFIED:
+        return {OPEN_FACTS}
+    return {UNVERIFIED_HELD if r.get('doubtful') else APPROVAL_PENDING for r in opened}
+
+
 def gate(db, version, candidate):
     """Before the outbox: a source without automatic approval needs every record reviewed."""
-    if candidate.get('openRevisionIds'):
+    if candidate.get('openRevisionIds') and not ({UNVERIFIED_HELD, APPROVAL_PENDING} & set(candidate['errors'])):
         candidate['errors'] = sorted({*candidate['errors'], OPEN_FACTS})
     if candidate.get('proposalMode') == 'source' and candidate.get('records'):
         missing = uncovered(db, version['source_id'], candidate['records'])
@@ -354,7 +366,7 @@ def expire_prepared(db):
 # record, climbs whose readiness waits on an approval (an open reading), and, when
 # turning it off, climbs waiting for a proposal review.
 AFFECTED = '''v.current AND w.state NOT IN ('imported','withdrawn','superseded') AND (
-    EXISTS(SELECT 1 FROM sources s WHERE s.id=w.source_id AND NOT coalesce(s.auto_publish,s.kind='file'))
+    EXISTS(SELECT 1 FROM sources s WHERE s.id=w.source_id AND NOT ''' + source_automatic_sql() + ''')
     OR w.blocker ? 'required_processing_pending'
     OR (NOT %s AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) b(code) WHERE b.code LIKE 'awaiting\\_human\\_review%%')))'''
 

@@ -15,6 +15,7 @@ from PIL import Image
 from psycopg.types.json import Jsonb
 
 from . import blobs
+from .operation_modes import unattended_sql
 from .db import add_unit, connect, enqueue
 from .fact_revisions import wire_digest
 from . import topo_cleanup_recovery as recovery
@@ -194,6 +195,9 @@ def original_pdf_photo(original):
         finally: page.close()
 
 
+PASS_LIMIT = 16  # versions one selection may pass over before the run ends
+
+
 def work(model, deadline):
     """Native timer lane; no provider call or long transaction while inpainting."""
     from .topo_repair import RepairYielded
@@ -204,23 +208,38 @@ def work(model, deadline):
         lock.autocommit = True
         if not lock.execute("SELECT pg_try_advisory_lock(hashtextextended('climb-topo-cleanup',0)) held").fetchone()['held']: return
         try:
+            # Versions whose cleanups preparation() admitted none of in this run (see below).
+            passed = []
             while time.monotonic() < deadline:
                 with connect() as db:
                     if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']: return
-                    # Match interpretation admission: finish the oldest source
-                    # family first, including files discovered by that source.
-                    # Assembly timing must not reorder sources' image work.
-                    unit = db.execute("""SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id
-                        JOIN sources s ON s.id=v.source_id LEFT JOIN sources parent ON parent.id=s.parent_id
-                        LEFT JOIN units photo_root ON photo_root.version_id=u.version_id
-                            AND photo_root.kind='climb_topo_cleanup' AND photo_root.input_key=u.input->>'cleanupRootKey'
-                        WHERE u.kind='climb_topo_cleanup' AND u.receipt IS NULL
-                        AND v.current AND s.retired_at IS NULL AND coalesce(s.auto_publish,s.kind='file')
-                        AND (u.retry_at IS NULL OR u.retry_at<=now())
-                        ORDER BY coalesce(parent.created_at,s.created_at),s.created_at,
-                            coalesce(photo_root.ordinal,u.ordinal),u.ordinal LIMIT 1""").fetchone()
+                    from .climb_work import preparation_sql
                     from .climb_work_order import preparation,record_admission
-                    unit = preparation(db, unit, ['climb_topo_cleanup'])
+                    unit = None
+                    for _ in range(PASS_LIMIT):
+                        # Match interpretation admission: finish the oldest source
+                        # family first, including files discovered by that source.
+                        # Assembly timing must not reorder sources' image work.
+                        # The requirement boundary applies before LIMIT: the lane
+                        # picks one unit and preparation() ranks only that unit's
+                        # version, so a version whose cleanups no requirement needs
+                        # stopped the whole lane (Cabo's last 4, 2026-11-20 12:49:
+                        # nothing ran for any source, 953 cleanups waiting).
+                        first = db.execute("""SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id
+                            JOIN sources s ON s.id=v.source_id LEFT JOIN sources parent ON parent.id=s.parent_id
+                            LEFT JOIN units photo_root ON photo_root.version_id=u.version_id
+                                AND photo_root.kind='climb_topo_cleanup' AND photo_root.input_key=u.input->>'cleanupRootKey'
+                            WHERE u.kind='climb_topo_cleanup' AND u.receipt IS NULL
+                            AND v.current AND s.retired_at IS NULL AND """+unattended_sql()+"""
+                            AND (u.retry_at IS NULL OR u.retry_at<=now())
+                            AND NOT (u.version_id=ANY(%s::uuid[])) AND """+preparation_sql('u')+"""
+                            ORDER BY coalesce(parent.created_at,s.created_at),s.created_at,
+                                coalesce(photo_root.ordinal,u.ordinal),u.ordinal LIMIT 1""", (passed,)).fetchone()
+                        if not first: break
+                        unit = preparation(db, first, ['climb_topo_cleanup'])
+                        if unit: break
+                        # Nothing admissible there after all: the next source's photos go on.
+                        passed.append(str(first['version_id']))
                     if unit:
                         record_admission(db, unit)
                 if not unit: return
