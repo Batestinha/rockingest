@@ -582,6 +582,7 @@ def wanted_facts(context, reading, confirmed, held=None):
     if reading['tide'] and shared_confirmed(context, reading, confirmed, 'ST0'):
         wanted.append(('characteristic', f'{sector}|TIDE_DEPENDENT', {'schemaVersion': 1, 'key': 'TIDE_DEPENDENT', 'valueSchemaVersion': 1,
                        'value': {}, 'evidence': reading['tide'][0]['quote'][:10000]}, _line_of(context, reading['tide'][0]['quote'])))
+    wanted = _distinct(wanted)
     # The sibling's or area's own access, confirmed for this sector, cited as that place's fact. Parkings first: the assembler
     # delivers an approach's parking as a parking of the sector, so an inherited walk is written only from a parking this
     # sector lists (confirmed here, or its own map's); a walk confirmed from a parking that was refused is HELD, visibly.
@@ -608,6 +609,33 @@ def wanted_facts(context, reading, confirmed, held=None):
     for field, _identity, value, _line in wanted:
         validate_claim('sector', field, value)
     return [item for item in wanted if item[3]]
+
+
+def _place(field, value):
+    """What a written statement is about: the parking itself (name, where, point), or a walk (its words and parking)."""
+    parking = value.get('parking') or {}
+    spot = (plain(parking.get('name')), plain(parking.get('where')), json.dumps(parking.get('point')))
+    return spot if field == 'served_by_parking' else (plain(value.get('directions')), *spot)
+
+
+def _distinct(wanted):
+    """One identity per place. Praia da Aroeira (Cabo da Roca, 2026-11-20): the guide states two parkings, at the lighthouse's
+    tourist office and a kilometre before it, and both were printed under the sector's name, so both took the identity
+    "…|v2|Praia da Aroeira". apply() then wrote one over the other on every pass (441 revisions, ~95 an hour) and only the
+    second was ever delivered. The first in the reading's order keeps the plain identity, so existing facts keep theirs; a
+    different place with the same identity takes a digest of where it is; the same place stated twice is one fact."""
+    seen, result = {}, []
+    for field, identity, value, line in wanted:
+        place = _place(field, value)
+        if identity in seen:
+            if seen[identity] == place:
+                continue
+            identity = identity + '|' + hashlib.sha256(json.dumps(place, ensure_ascii=False).encode()).hexdigest()[:8]
+            if identity in seen:
+                continue
+        seen[identity] = place
+        result.append((field, identity, value, line))
+    return result
 
 
 def adopted_subjects(structure, node):
@@ -641,7 +669,7 @@ def apply(db, version, eligible_subjects=None):
             continue
         unit, confirmed = settled
         context = unit['input']['context']
-        keep, held = set(), []
+        keep, held, collisions = set(), [], []
         wanted = wanted_facts(context, unit['receipt']['reading'], confirmed, held)
         if held and not db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='access.sector_held' LIMIT 1''',
                                    (unit['id'],)).fetchone():
@@ -652,6 +680,10 @@ def apply(db, version, eligible_subjects=None):
             if not cited:
                 continue
             identifier = stable_id(version['id'], key, RECIPE, field, identity)
+            if str(identifier) in keep:
+                # Never one fact written twice in a pass: that was the Aroeira loop (_distinct). Skipped, and said once.
+                collisions.append(identity)
+                continue
             keep.add(str(identifier))
             observation = fact_revisions.observation_id(db, source, str(subject['source_subject_id']), f'sector-access:{field}:{identity}')
             found = db.execute('SELECT * FROM facts WHERE id=%s', (identifier,)).fetchone()
@@ -669,6 +701,11 @@ def apply(db, version, eligible_subjects=None):
                 fact_revisions.materialize(db, found, subject_id=str(subject['source_subject_id']), observation=str(observation),
                                            visibility='MEMBERS', successor=True)
                 written.append(identifier)
+        if collisions and not db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='access.sector_identity_collision'
+                LIMIT 1''', (unit['id'],)).fetchone():
+            from .db import audit
+            audit(db, None, 'access.sector_identity_collision', unit['id'], {'sector': key, 'identities': collisions[:20],
+                  'policy': UNIT_VERSION})
         # This sector's earlier statements: its own stale v2 facts, and the whole-guide reading's (v1) for it. The v1
         # reading wrote to the reading's own subjects, which the outline adopts as this sector (Cabo's Arribas Direitas:
         # v1 on a50b1fae, the outline sector 52396e59), so those keys are this sector's too.

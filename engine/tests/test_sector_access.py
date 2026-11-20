@@ -407,6 +407,78 @@ class SiblingAccessIsInheritedOnlyOnceVerified(unittest.TestCase):
         self.assertIn('Parking Cinzentos', found[1]['text'])
 
 
+class AroeiraKeepsBothParkingsAndStopsRewritingThem(unittest.TestCase):
+    """Cabo da Roca, 2026-11-20: both of Praia da Aroeira's parkings were printed under the sector's name. Their shared
+    identity made apply() write one over the other on every pass (fact 14714309: 441 revisions, ~95 an hour)."""
+    CONTEXT = {'sector': {'key': 'aroeira', 'subject': 'a3948562', 'name': 'Praia da Aroeira'},
+               'said': [{'ref': 'L1', 'subject': 'Praia da Aroeira', 'field': 'access', 'fact': 'f1', 'page': 'p1',
+                         'text': 'estacionar perto do posto de turismo junto ao farol. A zona de estacionamento alternativo, cerca '
+                                 'de um quilómetro antes do farol, perto da placa “Praia da Ursa”, é propensa a assaltos.'}],
+               'parkings': {'P1': {'name': 'Parking Farol Cabo Roca', 'point': [-9.4967643, 38.781799],
+                                   'where': 'on the map the guide links to', 'basis': 'map_pin'},
+                            'P2': {'name': 'Praia da Aroeira', 'point': None, 'basis': 'printed',
+                                   'where': 'estacionar perto do posto de turismo junto ao farol.'},
+                            'P3': {'name': 'Praia da Aroeira', 'point': None, 'basis': 'printed',
+                                   'where': 'estacionar cerca de um quilómetro antes do farol, perto de uma placa'}},
+               'trails': [], 'drawn': []}
+    READING = {'approaches': [], 'tide': [], 'parkings': [
+        {'name': 'posto de turismo junto ao farol', 'parking': 'P2', 'quote': 'estacionar perto do posto de turismo junto ao farol.'},
+        {'name': 'zona de estacionamento alternativo', 'parking': 'P3',
+         'quote': 'A zona de estacionamento alternativo, cerca de um quilómetro antes do farol, perto da placa “Praia da Ursa”'}]}
+
+    def test_two_parkings_under_one_name_are_two_facts_the_first_keeping_its_identity(self):
+        wanted = access.wanted_facts(self.CONTEXT, self.READING, {'K0', 'K1'})
+        identities = [identity for _f, identity, *_rest in wanted]
+        self.assertEqual(len(identities), 2)
+        self.assertEqual(identities[0], 'aroeira|v2|Praia da Aroeira', 'The first keeps the fact it has (14714309)')
+        self.assertTrue(identities[1].startswith('aroeira|v2|Praia da Aroeira|'), identities[1])
+
+    def test_one_parking_stated_twice_is_one_fact(self):
+        twice = {**self.READING, 'parkings': [self.READING['parkings'][0], {**self.READING['parkings'][0], 'quote': 'estacionar perto do posto de turismo'}]}
+        self.assertEqual(len(access.wanted_facts(self.CONTEXT, twice, {'K0', 'K1'})), 1)
+
+    def passes(self, reading, count=2):
+        from unittest.mock import patch
+        store, revisions = {}, []
+
+        class Db:
+            def execute(self, sql, params=None):
+                if sql.startswith('SELECT citation'):
+                    return Rows([{'citation': {}, 'evidence_sha256': 'e', 'page_id': 'p1'}])
+                if sql.startswith('SELECT * FROM facts WHERE id='):
+                    row = store.get(str(params[0]))
+                    return Rows([dict(row)] if row else [])
+                if sql.lstrip().startswith('INSERT INTO facts'):
+                    store[str(params[0])] = {'id': str(params[0]), 'value': params[8].obj, 'removed': False}
+                elif sql.startswith('UPDATE facts SET value'):
+                    store[str(params[1])].update(value=params[0].obj, removed=False)
+                return Rows([])
+        unit = {'id': 'u1', 'input': {'context': self.CONTEXT}, 'receipt': {'reading': reading}}
+        place = {'kind': 'SECTOR', 'subject': 'a3948562', 'name': 'Praia da Aroeira'}
+        with patch.object(access, 'enabled', return_value=True), \
+                patch('rockingest_engine.map_access.outline_places', return_value=({'aroeira': place}, {'nodes': {}, 'legacy': {}})), \
+                patch('rockingest_engine.place_positions._approved', return_value=True), \
+                patch('rockingest_engine.place_positions._subject', return_value={'source_subject_id': 'a3948562', 'kind': 'sector', 'name': 'Praia da Aroeira'}), \
+                patch('rockingest_engine.place_positions.deliver'), \
+                patch.object(access, 'settled_reading', return_value=(unit, {'K0', 'K1'})), \
+                patch('rockingest_engine.fact_revisions.observation_id', return_value='obs'), \
+                patch('rockingest_engine.fact_revisions.materialize', side_effect=lambda *a, **k: revisions.append(a[1]['id'])), \
+                patch('rockingest_engine.db.audit'):
+            counts = []
+            for _ in range(count):
+                before = len(revisions)
+                access.apply(Db(), {'id': 'v', 'source_id': 's'})
+                counts.append(len(revisions) - before)
+        return counts
+
+    def test_a_second_pass_writes_no_revision(self):
+        self.assertEqual(self.passes(self.READING), [2, 0], 'Two parkings once, then nothing: the loop is gone')
+
+    def test_an_unchanged_reading_re_applied_writes_nothing(self):
+        one = {**self.READING, 'parkings': self.READING['parkings'][:1]}
+        self.assertEqual(self.passes(one, 3), [1, 0, 0])
+
+
 class NothingWrittenIsSaidOnceNeverSkippedSilently(unittest.TestCase):
     def test_a_sector_with_no_words_anywhere_is_audited_once_per_evidence_state(self):
         from unittest.mock import patch
