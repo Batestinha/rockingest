@@ -57,3 +57,17 @@ it('shows a bookkeeping fact that a check questioned',()=>{
   expect(renderToStaticMarkup(<FactRows workspace={workspace} subjects={[subject]} selected={[]} busy={false} canReview reviewable={()=>true} onSelect={()=>{}}
     onFocus={()=>{}} onEdit={()=>{}} expanded={new Set()} onExpand={()=>{}}/>)).toContain('data-field="source_label"');
 });
+
+it('names a climbing discipline instead of showing its data keys',()=>{
+  const subject={key:'s',rowNumber:1,name:'Sadhu Guru',kind:'problem',section:'S',parentKey:null,
+    facts:[{key:'s/d',field:'climbing_discipline',value:{disciplines:['bouldering']},decision:'approved',ready:true,citation:{pageId:'page',sourceText:'',locator:{}}}]} as unknown as SourceFactSubject;
+  const workspace={sourceId:'source',subjects:[subject],pages:[],columns:[]} as unknown as FactWorkspace;
+  const render=()=>renderToStaticMarkup(<FactRows workspace={workspace} subjects={[subject]} selected={[]} busy={false} canReview={false} reviewable={()=>false}
+    onSelect={()=>{}} onFocus={()=>{}} onEdit={()=>{}} expanded={new Set()} onExpand={()=>{}}/>);
+  publishPreferences({language:'en',theme:'light'});
+  expect(render()).toContain('>Bouldering</div>');
+  expect(render()).not.toContain('Disciplines');
+  publishPreferences({language:'pt',theme:'light'});
+  expect(render()).toContain('>Bloco</div>');
+  publishPreferences({language:'en',theme:'light'});
+});

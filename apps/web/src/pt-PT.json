@@ -1386,5 +1386,11 @@
   "Which place or rock it belongs to could not be settled": "Não foi possível determinar a que local ou rocha pertence",
   "Its readings are being approved automatically": "As suas leituras estão a ser aprovadas automaticamente",
   "Waiting for the corrected reading a person asked for": "A aguardar a leitura corrigida que uma pessoa pediu",
-  "Waiting a moment while its source is approved automatically": "A aguardar um momento enquanto a sua fonte é aprovada automaticamente"
+  "Waiting a moment while its source is approved automatically": "A aguardar um momento enquanto a sua fonte é aprovada automaticamente",
+  "Bouldering": "Bloco",
+  "Sport climbing": "Escalada desportiva",
+  "Traditional climbing": "Escalada tradicional",
+  "Multi-pitch": "Vias de vários largos",
+  "Ice climbing": "Escalada em gelo",
+  "Mixed climbing": "Escalada mista"
 }

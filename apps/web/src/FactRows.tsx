@@ -17,10 +17,17 @@ type Props={workspace:FactWorkspace;subjects:SourceFactSubject[];selected:React.
   // Proposal review on: facts are the evidence behind climb proposals, shown without review prompts.
   evidenceOnly?:boolean};
 
+// The disciplines of rockdb-reviewed ClimbingDisciplineFactV1, named as a climber says them.
+const DISCIPLINES={bouldering:'Bouldering',sport:'Sport climbing',trad:'Traditional climbing',multipitch:'Multi-pitch',ice:'Ice climbing',mixed:'Mixed climbing'};
+
 function FactText({fact,workspace,onReference}:{fact:ReviewFact;workspace:FactWorkspace;onReference?:((key:string)=>void)|undefined}){
   const [expanded,setExpanded]=useState(false),text=valueText(fact.value);
   const record=fact.value&&typeof fact.value==='object'&&!Array.isArray(fact.value)?fact.value as Record<string,unknown>:undefined;
   if(isSpatial(fact.value))return <SpatialFact value={fact.value}/>;
+  // {disciplines:['bouldering']} read as "Disciplines bouldering"; a reader wants the discipline itself.
+  const disciplines=fact.field==='climbing_discipline'?record?.disciplines:undefined;
+  if(Array.isArray(disciplines)&&disciplines.length&&disciplines.every(item=>typeof item==='string'&&Object.hasOwn(DISCIPLINES,item)))
+    return <div className="fact-readable-value">{(disciplines as (keyof typeof DISCIPLINES)[]).map(item=>t(DISCIPLINES[item])).join(', ')}</div>;
   if(record?.contract==='source.subject-relation.v1'){
     const linked=workspace.subjects.find(subject=>subject.sourceSubjectId===record.targetSourceSubjectId);
     return linked?<Button type="link" onClick={event=>{event.stopPropagation();onReference?.(linked.key);}}>{subjectTitle(linked)}</Button>:<Typography.Text>{t('Related source subject')}</Typography.Text>;

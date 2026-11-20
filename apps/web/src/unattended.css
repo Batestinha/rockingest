@@ -456,7 +456,11 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 .fact-repeats summary{cursor:pointer;color:var(--review-muted,#52636c)}
 /* One line per short fact, so a place reads as a card rather than a form. */
 .adaptive-fields{grid-template-columns:minmax(0,1fr);gap:2px}
-.adaptive-fact:not(.narrative-fact):not(.spatial-fact-card){display:grid;grid-template-columns:minmax(84px,max-content) minmax(0,1fr) auto;align-items:center;column-gap:10px}
+.adaptive-fact:not(.narrative-fact):not(.spatial-fact-card){display:grid;grid-template-columns:minmax(84px,max-content) minmax(min(16ch,100%),1fr) auto;align-items:center;column-gap:10px}
+/* An auto column grows to its tags' full width before a 1fr column gets any space, so in a ~600px desktop pane a long label
+   plus three tags left the value one letter wide (11-20, Capuchos "Disciplina de escalada"). A narrow row gives the tags their own line. */
+@container fact-row (max-width:720px){.adaptive-fact:not(.narrative-fact):not(.spatial-fact-card){grid-template-columns:minmax(72px,max-content) minmax(0,1fr)}
+  .adaptive-fact:not(.narrative-fact):not(.spatial-fact-card)>.fact-state{grid-column:1/-1;justify-content:flex-end}}
 .adaptive-fact:not(.narrative-fact):not(.spatial-fact-card)>:nth-child(n+4){grid-column:1/-1}
 .adaptive-fact:not(.narrative-fact):not(.spatial-fact-card)>.fact-state{margin-top:0}
 .adaptive-fact .fact-actions .ant-btn{color:var(--review-muted,#52636c);padding-inline:4px}
