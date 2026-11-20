@@ -925,7 +925,12 @@ def _complete(work_id, generation):
         # One interpretation entity read as two source subjects (source_identity). The OLD side is a duplicate: held
         # before anything is planned for it. The NEW side keeps its own work moving, but carries the split as an error,
         # so it is never delivered without the attributes left on the old one.
-        from .source_identity import split_of, code as split_code
+        from .source_identity import split_of, code as split_code, retired_reading
+        if retired_reading(db, version['id'], job['subject_id']):
+            # Its interpretation no longer reads it; derivations of that reading define no climb (source_identity).
+            db.execute('''UPDATE climb_work SET state='waiting',blocker='["source_definition_pending"]',
+                completed_generation=greatest(completed_generation,%s),updated_at=now() WHERE id=%s''',(generation,work_id))
+            return
         split = split_of(db, version['id'], job['subject_id'])
         if split and split[0] == str(job['subject_id']):
             db.execute('''UPDATE climb_work SET state='waiting',blocker=%s,
