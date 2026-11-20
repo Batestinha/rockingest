@@ -747,7 +747,16 @@ def claims(context, reading):
         if approach.get('parking'):
             continue
         asked = [ref for ref, p in sorted(context['parkings'].items()) if p.get('point') and p.get('basis') != 'geocoded_landmark'
-                 and landmark_shared(p, approach['quote'])][:3]
+                 and landmark_shared(p, approach['quote'])]
+        # And the parkings asked about a parking the guide states in the same line (Bikini and Endomorfismo, 2026-11-20:
+        # "Av. Rei Humberto II de Itália, with parking P beside Roulote Hot Dogs and stairs down the cliffs to the boulders").
+        line = _line_of(context, approach['quote'])
+        for stated in reading['parkings']:
+            if line and _line_of(context, stated['quote']) is line:
+                asked += [stated['parking']] if stated.get('parking') in context['parkings'] else \
+                    [ref for ref, p in sorted(context['parkings'].items()) if p.get('point') and p.get('basis') == 'printed'
+                     and str(p.get('sharedFrom') or '').startswith('area ')]
+        asked = [ref for ref in dict.fromkeys(asked) if (context['parkings'].get(ref) or {}).get('point')][:3]
         for ref in asked:
             found.append({'id': f'A{index}{ref}', 'kind': 'approach_parking', 'quote': approach['quote'], 'parking': ref})
     for item in context.get('inherited') or []:
