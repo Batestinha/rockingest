@@ -296,7 +296,9 @@ def sector_context(db, version, structure, place_key, place):
     members = sector_members(db, version, structure, place['subject'])
     budget = {'size': 0, 'seen': set()}
     said, shared = _lines(db, version, members, budget), {}
-    if not any(line['field'] in OWN_ACCESS_FIELDS for line in said):
+    # A map's arrow to a neighbour ("< Indolor (70m)") is no access line of the sector's own: Pedra Amarela, 2026-11-20, its
+    # one such label kept the area's page "PARKING ACCESS … P1 … P2 … ACCESS TO THE BOULDERS" out of 75 climbs' reading.
+    if not any(line['field'] in OWN_ACCESS_FIELDS and not direction_label(line['text']) for line in said):
         # Nothing of its own about reaching it, though descriptions or hazards may be (Preto e Branco, Baía do Mexilhoeiro,
         # 2026-11-20: its problems' descriptions kept the area's "stairs down the cliffs" out of its reading).
         more, shared = shared_lines(db, version, structure, place, members, budget)
@@ -621,6 +623,13 @@ def worth_listing(said, area):
     if not area:
         return []
     if any(not line.get('shared') and OWN_PARKING_WORDS.search(plain(line['text'])) for line in said):
+        return area
+    # Or the area's own words, read for this sector, name its parkings (Pedra Amarela, 2026-11-20: "From P1, take the dirt
+    # road uphill … From P2, pass the gate"): listed so those words can be tied to them, each confirmed for this sector.
+    labels = {f'P{int(n)}' for p in area for n in PRINTED_LABEL.findall(p.get('name') or '')}
+    def names_one(text):
+        return OWN_PARKING_WORDS.search(plain(text)) or labels & {f'P{int(n)}' for n in PRINTED_LABEL.findall(text or '')}
+    if any(str(line.get('shared') or '').startswith('area ') and names_one(line['text']) for line in said):
         return area
     return area if only_parking({'said': said, 'parkings': {f'P{i}': p for i, p in enumerate(area, 1)}}) else []
 

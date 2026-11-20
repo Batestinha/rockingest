@@ -17,6 +17,11 @@ def engine_progress(db,version_id):
     return snapshot(db,version_id)
 
 
+# These tests are about settle mode (a reading that cannot finish publishes its unaccepted records as uncertain). Since
+# df4484a (2026-11-20) the default is hold ('held:<reason>', nothing published as uncertain), so they say which mode.
+SETTLE = patch('rockingest_engine.interpretation_budget.settlement_mode', new=lambda db: 'settle')
+
+
 class FieldReconciliationTests(unittest.TestCase):
     setUpClass=classmethod(lambda cls: fixtures.InterpretationPersistenceTests.setUpClass.__func__(cls))
     tearDownClass=classmethod(lambda cls: fixtures.InterpretationPersistenceTests.tearDownClass.__func__(cls))
@@ -505,6 +510,7 @@ class FieldReconciliationTests(unittest.TestCase):
         return db.execute("""SELECT id,value FROM facts WHERE version_id=%s AND field='grade' AND ready
             AND NOT superseded AND NOT removed ORDER BY id""",(version,)).fetchall()
 
+    @SETTLE
     def test_republished_readings_reuse_the_checked_comparison_without_a_model_call(self):
         row,comparison=self.resolved_comparison();version=row['version_id']
         with connect() as db:
@@ -748,6 +754,7 @@ class FieldReconciliationTests(unittest.TestCase):
             self.assertIsNone(db.execute('SELECT receipt FROM units WHERE id=%s',(work,)).fetchone()['receipt'])
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(old['id'],)).fetchone()['state'],'repairing')
 
+    @SETTLE
     def test_budget_exhaustion_settles_automatically_with_unverified_facts_marked(self):
         # Production 2026-10-26..11-01: one exhausted Cabo root stayed blocked
         # and held 38 comparisons; ingestion must never wait for manual input.
@@ -772,6 +779,20 @@ class FieldReconciliationTests(unittest.TestCase):
             self.assertTrue(engine.completion(db,row['version_id']))
             stage=engine_progress(db,row['version_id'])['stages']['interpretation']
             self.assertEqual((stage['settled'],stage['outstanding'],stage['blocked']),(1,0,0))
+
+    def test_under_the_default_an_exhausted_reading_is_held_and_publishes_nothing_uncertain(self):
+        identifier,work,packet,graph=self.fixture();self.execute(work,graph)
+        review=self.next_work(identifier)
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            db.execute('UPDATE interpretation_runs SET behavior_revision=%s WHERE version_id=%s',(POLICY,row['version_id']))
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(row['version_id'],)).fetchone()
+            engine.commit(db,review,version,{'budgetSettled':{'calls':16,'budget':16}})
+            settle_blocked(db,row['version_id'])
+            after=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
+            self.assertEqual(after['settled_reason'],'held:interpretation_budget_exhausted')
+            self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE version_id=%s AND uncertain AND ready AND NOT superseded',
+                                        (row['version_id'],)).fetchone()['n'],0)
 
     def test_reopening_a_settled_root_clears_its_settlement(self):
         identifier,work,packet,graph=self.fixture();self.execute(work,graph)
@@ -902,6 +923,7 @@ class FieldReconciliationTests(unittest.TestCase):
         with connect() as db:
             self.assertEqual(db.execute('SELECT technical_blocker FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()['technical_blocker'],'repeated_recovery_plan')
 
+    @SETTLE
     def test_malformed_response_is_retained_and_format_attempts_are_bounded(self):
         row,_=self.comparison();work=self.next_work(str(row['id']))
         with patch('rockingest_engine.field_reconciliation_work.contract.proposal_graph',side_effect=AssertionError('not a valid proposal')):
@@ -1006,6 +1028,7 @@ class FieldReconciliationTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT status FROM interpretation_reconciliations WHERE interpretation_id=%s',(row['id'],)).fetchone()['status'],'unresolved')
             self.assertFalse(contract.prepare(db,row['version_id']))
 
+    @SETTLE
     def test_model_rejection_settles_a_source_root_like_an_exhausted_allowance(self):
         # Production 2026-11-01: OpenAI stopped serving the routed model to the
         # subscription (model_not_found); every call failed and work waited hourly.
@@ -1071,6 +1094,7 @@ class FieldReconciliationTests(unittest.TestCase):
             self.assertFalse(db.execute('SELECT bool_or(ready) r FROM facts WHERE id=ANY(%s::uuid[])',(list(comparison['input_fact_ids']),)).fetchone()['r'])
             self.assertEqual(reopen_settled(db,row['version_id'],['agent_model_unavailable']),[])
 
+    @SETTLE
     def test_a_sign_in_or_routing_change_reopens_work_settled_for_lack_of_a_route(self):
         identifier,work,packet,graph=self.fixture();self.execute(work,graph)
         review=self.next_work(identifier)

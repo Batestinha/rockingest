@@ -110,7 +110,7 @@ def _decision(db, version, structure, climb, chain, settled):
     return {'sector': sector, 'verificationId': decided[1]}
 
 
-def climb_input(db, version, job, owner, label):
+def climb_input(db, version, job, owner, label, *, media_hook=None):
     """(the assembleClimb input, None) for one climb, read-only as _complete builds it; or (None, why not)."""
     from . import climb_assembly as assembly, climb_proposals as proposals, guide_outline
     from .climb_readiness import settled_subjects
@@ -159,6 +159,8 @@ def climb_input(db, version, job, owner, label):
         return None, 'no_current_definition'
     rows = sorted([*rows, *evidence_rows], key=lambda r: (r['created_at'], str(r['revision_id'])))
     climb_media, pending_media = media(db, version, sorted(set(subjects) | set(evidence)), structure, evidence=evidence)
+    if media_hook is not None:
+        media_hook(sorted(set(subjects) | set(evidence)), structure, evidence)
     raw = [{'sequence': i + 1, 'receivedAt': r['created_at'].isoformat(), 'fact': {
         **r['payload'], 'approval': {'kind': 'system_derivation' if r['automatic'] else 'fact_decision'}}} for i, r in enumerate(rows)]
     return {'climbSubjectId': str(job['subject_id']), 'sourceId': str(version['source_id']), 'rows': raw, 'snapshot': owner,
@@ -196,8 +198,20 @@ def wait_for_quiet(limit=5.0, pause=30, most=3600):
         waited += pause
 
 
-def source_parity(db, version, old, new, *, sample=1.0, seed=20261120, out=None, climbs=None):
-    """Both bundles over one source's climbs, in one read-only transaction. Returns its summary."""
+def candidate_assets(path):
+    """A candidate release's climb_assets module, loaded beside the live one inside the live package, so its photos()
+    builds the candidate input with the live engine for everything else (train 15: drawn topos are listed READY)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('rockingest_engine.climb_assets_candidate', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def source_parity(db, version, old, new, *, sample=1.0, seed=20261120, out=None, climbs=None, assets=None):
+    """Both bundles over one source's climbs, in one read-only transaction. Returns its summary. With assets (a
+    candidate climb_assets module), the new bundle reads the input that module's photos() builds, the old bundle the
+    live one's; fidelity is judged on the live input only."""
     from . import climb_assembly as assembly
     from .source_labels import labels
     started = time.monotonic()
@@ -215,7 +229,7 @@ def source_parity(db, version, old, new, *, sample=1.0, seed=20261120, out=None,
         jobs = random.Random(seed).sample(jobs, max(1, round(len(jobs) * sample))) if jobs else []
     summary = {'source': version.get('display_name') or str(version['source_id']), 'versionId': str(version['id']),
                'climbs': len(jobs), 'identical': 0, 'changed': 0, 'failed': 0, 'notAssembled': {}, 'faithful': 0,
-               'unfaithful': 0, 'staleAssembly': 0, 'changedNotEligible': 0}
+               'unfaithful': 0, 'staleAssembly': 0, 'changedNotEligible': 0, 'inputChanged': 0}
     def proven():
         if db.execute('SELECT txid_current_if_assigned() IS NULL AS clean').fetchone()['clean'] is not True:
             raise RuntimeError('parity_wrote: this source transaction was assigned a transaction id')
@@ -224,8 +238,9 @@ def source_parity(db, version, old, new, *, sample=1.0, seed=20261120, out=None,
         if index and index % CHUNK == 0:
             proven()
             db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        calls = []
         try:
-            value, why = climb_input(db, version, job, owner, label)
+            value, why = climb_input(db, version, job, owner, label, media_hook=lambda *a: calls.append(a))
         except Exception as error:  # a write attempted here is refused by the read-only transaction
             summary['failed'] += 1
             _emit(out, {'climb': str(job['id']), 'failed': 'input: ' + str(error)[:300]})
@@ -235,8 +250,28 @@ def source_parity(db, version, old, new, *, sample=1.0, seed=20261120, out=None,
         if value is None:
             summary['notAssembled'][why] = summary['notAssembled'].get(why, 0) + 1
             continue
+        candidate = value
+        if assets is not None and calls:
+            # Only the media differ: the same media() call with the candidate's photos(), on the same snapshot.
+            from unittest.mock import patch
+            from . import climb_assets as live_assets
+            from .climb_work import media
+            subjects, structure, evidence = calls[-1]
+            try:
+                with patch.object(live_assets, 'photos', assets.photos):
+                    photos, pending = media(db, version, subjects, structure, evidence=evidence)
+            except Exception as error:
+                summary['failed'] += 1
+                _emit(out, {'climb': str(job['id']), 'failed': 'candidate media: ' + str(error)[:300]})
+                db.rollback()
+                db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+                continue
+            candidate = {**value, 'photos': photos, 'pendingMediaSubjects': pending}
+            if json.dumps([photos, pending], sort_keys=True, default=str) != json.dumps(
+                    [value['photos'], value['pendingMediaSubjects']], sort_keys=True, default=str):
+                summary['inputChanged'] += 1
         try:
-            before, after = run_bundle(old, value), run_bundle(new, value)
+            before, after = run_bundle(old, value), run_bundle(new, candidate)
         except Exception as error:
             summary['failed'] += 1
             _emit(out, {'climb': str(job['id']), 'failed': str(error)[:300]})
@@ -290,6 +325,8 @@ def main(argv=None):
     parser.add_argument('--seed', type=int, default=20261120)
     parser.add_argument('--climb', action='append', default=[], help='only these climb_work ids (with --source)')
     parser.add_argument('--skip', action='append', default=[], help='a source already compared (display name); repeatable')
+    parser.add_argument('--new-assets', help="a candidate release's climb_assets.py: the new bundle reads its input")
+    parser.add_argument('--sample', action='append', default=[], help='NAME=FRACTION: this source at its own fraction; repeatable')
     args = parser.parse_args(argv)
     summaries = []
     with connect() as db:
@@ -297,21 +334,25 @@ def main(argv=None):
         versions = db.execute("""SELECT v.*,s.display_name FROM versions v JOIN sources s ON s.id=v.source_id
             WHERE v.current AND s.retired_at IS NULL ORDER BY s.display_name""").fetchall()
         db.rollback()
+    assets = candidate_assets(args.new_assets) if args.new_assets else None
+    fractions = {name: float(fraction) for name, fraction in (item.rsplit('=', 1) for item in args.sample)}
     for version in versions:
         if version['display_name'] in args.skip:
             continue
-        full = version['display_name'] in args.source
-        if not full and not args.sample_rest:
+        own = fractions.get(version['display_name'])
+        full = version['display_name'] in args.source and own is None
+        if not full and not own and not args.sample_rest:
             continue
         wait_for_quiet()
         with connect() as db:
-            summary = source_parity(db, version, args.old, args.new, sample=1.0 if full else args.sample_rest,
-                                    seed=args.seed, out=sys.stdout, climbs=set(args.climb) or None)
+            summary = source_parity(db, version, args.old, args.new, sample=1.0 if full else own or args.sample_rest,
+                                    seed=args.seed, out=sys.stdout, climbs=set(args.climb) or None,
+                                    assets=assets)
         summary['full'] = full
         summaries.append(summary)
         print(json.dumps({'summary': summary}, ensure_ascii=False), flush=True)
     totals = {k: sum(s[k] for s in summaries) for k in ('climbs', 'identical', 'changed', 'failed', 'faithful', 'unfaithful',
-                                                       'staleAssembly', 'changedNotEligible')}
+                                                       'staleAssembly', 'changedNotEligible', 'inputChanged')}
     print(json.dumps({'totals': totals, 'sources': len(summaries)}), flush=True)
 
 
