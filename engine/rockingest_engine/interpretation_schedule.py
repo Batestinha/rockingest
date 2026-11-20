@@ -116,7 +116,8 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
         # hint, so the climb preference below always found a cheaper repair and never read it (Cabo,
         # 2026-11-19: 0 of 97 attachment roots in 4 h). Like the finishing review, at most one slot.
         awaited=[c for c in candidates if c.get('awaited_reading')]
-        if awaited:return min(awaited,key=lambda c:(c['ordinal'],str(c['id'])))
+        # The document closest to waking a held climb first (climb_work.awaited_readings ranks), then source order.
+        if awaited:return min(awaited,key=lambda c:(c.get('awaited_rank') or (True,0.0,c['ordinal']),c['ordinal'],str(c['id'])))
     if starved:
         floor=[c for c in candidates if c['input'].get('lane','recovery') in starved]
         if floor:return min(floor,key=lambda c:(c['ordinal'],str(c['id'])))
@@ -188,6 +189,24 @@ def admit_first_in_queue(db):
         logging.getLogger(__name__).exception('admit_first_in_queue failed for %s',row['version_id'])
 
 
+AWAITED_SECONDS=30
+_awaited={'key':None,'at':None,'value':None}
+
+
+def awaited_ranks(db,versions,*,clock=None):
+    """climb_work.awaited_readings, reused for AWAITED_SECONDS per version set. Its ranks change only as roots finish
+    (minutes); the query is ~90 ms on Cabo da Roca (2026-11-20) and this pass runs every dispatch tick. A root that
+    finished meanwhile is no candidate, so a cached rank never admits finished work."""
+    import time
+    from .climb_work import awaited_readings
+    now=(clock or time.monotonic)();key=frozenset(versions)
+    if _awaited['key']==key and _awaited['at'] is not None and now-_awaited['at']<AWAITED_SECONDS:
+        return _awaited['value']
+    value=awaited_readings(db,sorted(key))
+    _awaited.update(key=key,at=now,value=value)
+    return value
+
+
 def schedule(db):
     if not db.execute("SELECT pg_try_advisory_xact_lock(hashtext('rockingest-understanding-admission')) AS acquired").fetchone()['acquired']: return
     if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']: return
@@ -231,11 +250,13 @@ def schedule(db):
             AND c.roots ? (u.input->>'rootId'))
         AND (u.retry_at IS NULL OR u.retry_at<=now()) ORDER BY u.ordinal
         FOR UPDATE OF u SKIP LOCKED''',(list(KINDS),)).fetchall()
-    from .climb_work import awaited_readings, eligible_units
-    readings=awaited_readings(db,sorted({str(c['version_id']) for c in candidates}))
+    from .climb_work import eligible_units
+    readings=awaited_ranks(db,sorted({str(c["version_id"]) for c in candidates}))
     candidates=eligible_units(db,candidates,readings=readings)
     for candidate in candidates:
-        candidate['awaited_reading']=(str(candidate['version_id']),candidate['input'].get('rootId')) in readings
+        key=(str(candidate['version_id']),candidate['input'].get('rootId'))
+        candidate['awaited_reading']=key in readings
+        candidate['awaited_rank']=readings.get(key) if isinstance(readings,dict) else None
     # One awaited reading at a time: a running one holds the allowance.
     reading_occupied=any((str(r['version_id']),r['root']) in readings for r in running)
     starved=starved_lanes(db,candidates)
