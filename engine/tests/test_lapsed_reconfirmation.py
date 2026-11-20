@@ -27,6 +27,7 @@ class TheWakeIsPaced(unittest.TestCase):
                     facts=chosen, reason=reason) or 'request-1'), \
                 patch.object(auto_publish, 'audit') as audit:
             auto_publish._reconfirm_empty.clear()
+            auto_publish._reconfirm_list.clear()
             request = auto_publish.reconfirm(Db(), {'id': 'v', 'source_id': 's'})
         return request, delivered, audit
 
@@ -48,6 +49,51 @@ class TheWakeIsPaced(unittest.TestCase):
         request, delivered, _ = self.run_pass({'a': ['a1']}, recent=auto_publish.RECONFIRM_CLIMBS)
         self.assertIsNone(request)
         self.assertEqual(delivered, {})
+
+
+class TheListIsReadOnceAWindow(unittest.TestCase):
+    """ingestion speed, 2026-11-20: the full read cost 5-9 s and 3.4 GB of buffers a call on Cabo da Roca."""
+
+    def passes(self, clocks, still_current=None):
+        facts = [{'id': f'{s}-0', 'reconfirm_subject': s, 'fact_sha256': 'x'} for s in ('a', 'b', 'c')]
+        reads, delivered = [], []
+
+        def reconfirmable(db, version_id, source_id, limit=None, only=None):
+            reads.append(only)
+            if only is None:
+                return list(facts)
+            return [f for f in facts if f['id'] in only and (still_current is None or f['id'] in still_current)]
+
+        class Db:
+            def execute(self, sql, params=None):
+                class R:
+                    def fetchone(self):
+                        return {'n': 0} if 'sum((details' in sql else {'?column?': 1}
+                return R()
+        auto_publish._reconfirm_empty.clear()
+        auto_publish._reconfirm_list.clear()
+        with patch.object(auto_publish, 'reconfirmable', side_effect=reconfirmable), \
+                patch.object(auto_publish, 'woken', return_value={'a': {'w' + str(i) for i in range(200)},
+                                                                  'b': {'x' + str(i) for i in range(200)}, 'c': {'y'}}), \
+                patch.object(auto_publish, 'deliver', side_effect=lambda db, version, chosen, reason: delivered.append(
+                    [f['id'] for f in chosen]) or 'request'), patch.object(auto_publish, 'audit'):
+            for at in clocks:
+                auto_publish.reconfirm(Db(), {'id': 'v', 'source_id': 's'}, clock=lambda: at)
+        return reads, delivered
+
+    def test_batches_come_from_one_read_and_each_is_checked_again_before_it_leaves(self):
+        reads, delivered = self.passes([0, 1, 2])
+        self.assertEqual([r is None for r in reads].count(True), 1, 'one full read in the window, even once it is done')
+        self.assertEqual(delivered, [['a-0', 'c-0'], ['b-0']], 'whole subjects within the room, then the rest')
+        self.assertEqual(sorted(sorted(r) for r in reads if r is not None), [['a-0', 'c-0'], ['b-0']])
+
+    def test_a_fact_decided_since_the_read_is_not_reconfirmed(self):
+        _reads, delivered = self.passes([0], still_current={'c-0'})
+        self.assertEqual(delivered, [['c-0']])
+
+    def test_the_list_is_read_again_after_its_window(self):
+        reads, _delivered = self.passes([0, auto_publish.RECONFIRM_REREAD_SECONDS + 1])
+        self.assertEqual([r is None for r in reads].count(True), 2)
 
 
 class Restored(unittest.TestCase):
@@ -87,6 +133,7 @@ class Restored(unittest.TestCase):
         db.execute('UPDATE sources SET auto_publish=%s,actor_id=%s WHERE id=%s',
                    (automatic, source['actor_id'] if uploader else None, source['id']))
         auto_publish._reconfirm_empty.clear()
+        auto_publish._reconfirm_list.clear()
         return version, db.execute('SELECT * FROM facts WHERE id=%s', (fact['id'],)).fetchone(), reviewer
 
     def ids(self, rows):
