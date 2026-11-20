@@ -57,7 +57,8 @@ def metrics(db,version_id):
     queue_times=db.execute('''SELECT coalesce(avg(greatest(0,extract(epoch FROM(s.started_at-u.eligible_at)))),0) AS mean,
         coalesce(max(greatest(0,extract(epoch FROM(s.started_at-u.eligible_at)))),0) AS maximum
         FROM execution_spans s JOIN units u ON u.id=s.unit_id WHERE s.version_id=%s
-        AND s.started_at>now()-interval '60 minutes' AND u.input ? 'interpretationId' ''',(version_id,)).fetchone()
+        AND s.started_at>now()-interval '60 minutes'
+        AND u.kind IN ('understand','review_interpretation','repair_interpretation','diagnose_interpretation','format_interpretation')''',(version_id,)).fetchone()
     return {'windows':windows,'activeSeconds60':{row['stage']:max(0,int(row['seconds'])) for row in active},
         'queuedUnits':pending['n'],'oldestQueuedSeconds':max(0,int(pending['oldest_seconds'])),
         'waitReason':waiting if pending['n'] else None,'workersAvailable':workers,
