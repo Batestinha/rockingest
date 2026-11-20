@@ -14,6 +14,10 @@ const requirements={'native':'Source interpretation checks','source-evidence':'S
 // What a climb waits for, in words people use; the first matching rule wins.
 const waits:[(reason:string)=>boolean,string][]=[
   [r=>r.startsWith('awaiting_human_review'),'Waiting for your review of its import proposal'],
+  [r=>r.startsWith('awaiting_unverified_marking'),'An unverified reading waits until RockDB and Rockdev can show it as unverified'],
+  [r=>r.startsWith('source_review_held'),'A reading Rockingest could not finish waits until RockDB and Rockdev can show it as unverified'],
+  [r=>r.startsWith('identity_unresolved'),'Which place or rock it belongs to could not be settled'],
+  [r=>r.startsWith('automatic_approval_pending'),'Its readings are being approved automatically'],
   [r=>r.startsWith('human_relationship_conflict')||r.startsWith('source_parent'),'Source relationships need reconciliation'],
   [r=>r.startsWith('sector_access_incomplete'),"Waiting until its sector's parking and approach are established"],
   [r=>r.startsWith('owning_route_not_imported'),'Waiting for its route to be imported first'],

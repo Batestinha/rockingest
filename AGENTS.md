@@ -52,7 +52,8 @@ from source changes or tests alone.
   recovery until a proposal is ready for review. The operation mode
   (`operation_modes.py`, user decision 2026-11-20) decides how much waits for a
   person: every climb, only unsettled readings, or nothing in `automatic` mode,
-  where Rockingest approves every ready reading itself. Ask that module; never
+  where Rockingest approves every verified reading itself and holds unverified
+  ones (and their climbs) until the apps can mark them. Ask that module; never
   decide review or approval from a source's `auto_publish` setting directly.
 - Required manual start, advance, retry, repair, or resume actions are product
   gaps, not acceptable prerequisites for source reviewers. Automation must also

@@ -35,6 +35,10 @@ BLOCKER = 'awaiting_human_review'
 # in interpretation_publish.protected_sql, workflows and auto_publish.clean_facts.
 REVIEWER_RECIPE = 'reviewer-edit-v1'
 OPEN_FACTS = BLOCKER + ':facts'
+# Automatic mode while the apps cannot mark a value as unverified (operation_modes.UNVERIFIED):
+# nobody is asked, but the climb waits, saying which kind of reading holds it.
+UNVERIFIED_HELD = 'awaiting_unverified_marking'
+APPROVAL_PENDING = 'automatic_approval_pending'
 UNREVIEWED_RECORDS = BLOCKER + ':records'
 # Revision numbers, contribution replacements, fact lineage and the identity of the
 # independent check behind an omission are bookkeeping: they change when a neighbour
@@ -184,15 +188,24 @@ def mark(candidate, rows, db=None, version_id=None):
     opened = open_rows(candidate, rows)
     candidate['openRevisionIds'] = sorted(str(r['revision_id']) for r in opened)
     if opened:
-        candidate['errors'] = sorted({*candidate['errors'], OPEN_FACTS})
+        candidate['errors'] = sorted({*candidate['errors'], *open_codes(candidate, opened)})
         if db is not None and held(db, version_id, {r['subject_key'] for r in opened}):
             candidate['errors'] = sorted({*candidate['errors'], 'required_processing_pending'})
     return opened
 
 
+def open_codes(candidate, opened):
+    """Why open readings hold a climb: a person's review, or in automatic mode an unverified reading
+    waiting for the apps' marking, or a verified one Rockingest has not approved yet (its pace)."""
+    from .operation_modes import UNVERIFIED
+    if candidate.get('proposalMode') != UNVERIFIED:
+        return {OPEN_FACTS}
+    return {UNVERIFIED_HELD if r.get('doubtful') else APPROVAL_PENDING for r in opened}
+
+
 def gate(db, version, candidate):
     """Before the outbox: a source without automatic approval needs every record reviewed."""
-    if candidate.get('openRevisionIds'):
+    if candidate.get('openRevisionIds') and not ({UNVERIFIED_HELD, APPROVAL_PENDING} & set(candidate['errors'])):
         candidate['errors'] = sorted({*candidate['errors'], OPEN_FACTS})
     if candidate.get('proposalMode') == 'source' and candidate.get('records'):
         missing = uncovered(db, version['source_id'], candidate['records'])

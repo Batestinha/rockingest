@@ -21,6 +21,7 @@ from .place_positions import BATCH, deliver, version_tokens
 from .publication_readiness import held_subjects_cte
 from .climb_readiness import REQUIRED_FIELDS
 from .operation_modes import AUTOMATIC_REASON, approves_doubts, approves_sql, source_automatic_sql
+from .operation_modes import automatic as automatic_mode
 
 REASON = 'clean fact from a reliable source'
 # A source whose facts, decisions, deliveries and units are unchanged since its last check has
@@ -85,8 +86,9 @@ def settled_readings_sql(version):
 
 
 def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
-    """Facts Rockingest approves itself. In automatic mode that is every ready reading whose
-    technical work is finished: the doubts below are left to no person there."""
+    """Facts Rockingest approves itself. In automatic mode that is every verified ready reading of
+    every source, whatever holds a person's review would add; an unverified one only once the apps
+    can mark it (operation_modes.DOUBTS_MARKED). Technical holds apply in every mode."""
     from .interpretation_publish import PUBLICATION_RECIPE, READINESS_POLICY
     from .current_publications import active_sql
     from .retired_reviewers import lapsed
@@ -97,7 +99,7 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
             AND f.delivery_revision_id IS NOT NULL AND f.inherited_decision_id IS NULL
             -- A reviewer's own reading waits for that person's approval of the climb
             -- proposal showing it; it is never approved as a system derivation.
-            AND (%(everything)s OR f.recipe<>'reviewer-edit-v1')
+            AND (%(automatic)s OR f.recipe<>'reviewer-edit-v1')
             AND (%(subjects)s::uuid[] IS NULL OR EXISTS(SELECT 1 FROM source_entity_bindings b
                 WHERE b.entity_key=f.subject_key AND b.source_subject_id=ANY(%(subjects)s::uuid[])))
             -- Only approvals by a reviewer whose authority ended: the source's own review decides again.
@@ -105,7 +107,7 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
         candidates AS MATERIALIZED (
         SELECT f.* FROM unreviewed u JOIN facts f ON f.id=u.id
             JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
-        WHERE (%(everything)s OR NOT {doubt('f.')} OR {qualified_whereabouts()})
+        WHERE (%(doubts)s OR NOT {doubt('f.')} OR {qualified_whereabouts()})
             AND {active_sql()}
             -- A person edited this observation: an automatic reading never replaces their value.
             AND NOT EXISTS(SELECT 1 FROM source_fact_revisions edited JOIN facts edit ON edit.id=edited.fact_id
@@ -136,12 +138,12 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
         -- answered: pending native re-reviews no longer hold its clear facts.
         settled_readings AS MATERIALIZED ({settled_readings_sql('%(version)s')})
         -- ordinary: what review_doubts would approve too; automatic mode paces only the rest.
-        SELECT f.*,(NOT %(everything)s OR ((SELECT {source_automatic_sql()} FROM versions v JOIN sources s ON s.id=v.source_id
+        SELECT f.*,(NOT %(automatic)s OR ((SELECT {source_automatic_sql()} FROM versions v JOIN sources s ON s.id=v.source_id
                 WHERE v.id=%(version)s) AND f.recipe<>'reviewer-edit-v1' AND NOT {doubt('f.')}
                 AND (f.field=ANY(%(structure)s) OR f.subject_key NOT IN (SELECT subject_key FROM flagged)))) ordinary
             FROM candidates f LEFT JOIN native_verified n ON n.fact_id=f.id
             LEFT JOIN settled_readings s ON s.subject_key=f.subject_key
-        WHERE (%(everything)s OR NOT {doubt('f.')} OR n.fact_id IS NOT NULL)
+        WHERE (%(doubts)s OR NOT {doubt('f.')} OR n.fact_id IS NOT NULL)
             -- CASE makes the existing native exception operational: a verified
             -- candidate need not first expand the entire source's legacy holds.
             -- The fallback retains those holds for every unverified/legacy fact.
@@ -149,13 +151,13 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
                 NOT EXISTS(SELECT 1 FROM held_publication_subjects h WHERE h.subject_key=f.subject_key) END
             AND CASE WHEN f.field=ANY(%(structure)s) THEN true
                 WHEN f.field=ANY(%(climb_fields)s) AND (n.fact_id IS NOT NULL OR s.subject_key IS NOT NULL) THEN true
-                WHEN %(everything)s THEN true
+                WHEN %(automatic)s THEN true
                 ELSE f.subject_key NOT IN (SELECT subject_key FROM flagged) END
         ORDER BY ordinary DESC,f.id LIMIT %(limit)s''', {'version': version_id,
                                             'publication_recipe': PUBLICATION_RECIPE, 'readiness_policy': READINESS_POLICY,
                                             'structure': list(STRUCTURE_FIELDS),
                                             'climb_fields': sorted(NATIVE_CLIMB_FIELDS), 'limit': limit,
-                                            'subjects':subjects, 'everything': approves_doubts(db)}).fetchall()
+                                            'subjects':subjects, 'doubts': approves_doubts(db), 'automatic': automatic_mode(db)}).fetchall()
 
 
 def _wakes(db, version_id, facts):
@@ -205,7 +207,7 @@ def paced(db, version_id, facts):
 
 def reason(db):
     """The note on the decisions: automatic mode's approvals are told apart from clean-fact ones."""
-    return AUTOMATIC_REASON if approves_doubts(db) else REASON
+    return AUTOMATIC_REASON if automatic_mode(db) else REASON
 
 
 def review_context(db,version,subjects):
@@ -331,7 +333,7 @@ def reconfirm(db, version, *, clock=time.monotonic):
     key = str(version['id'])
     # Only a source that publishes automatically: one whose every record needs a person keeps those approvals open.
     if not db.execute("""SELECT 1 FROM sources s WHERE s.id=%s AND s.retired_at IS NULL
-            AND coalesce(s.auto_publish,s.kind='file')""", (version['source_id'],)).fetchone():
+            AND """+approves_sql(), (version['source_id'],)).fetchone():
         return None
     empty = _reconfirm_empty.get(key)
     if empty is not None and clock() - empty < RECONFIRM_WINDOW_SECONDS:

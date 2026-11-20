@@ -8,11 +8,13 @@ The user decided on 2026-11-20 that Rockingest runs in one of three modes:
   imports its clean climbs unattended, and a person reviews only the climbs with a reading the
   checks could not settle. A source whose automatic approval is off still needs a person for
   every climb.
-- ``automatic``: no human review. Every ready reading is approved automatically, doubtful ones
-  included; every source is processed unattended and no climb waits for a person. A reading's
-  doubt stays on its Raw Fact and decision; the imported record shows it only where the shared
-  rules model it (grade ranges and unclear-grade findings, possible source readings, uncertain
-  positions), otherwise the value imports plain. Unfinished technical work still holds a climb.
+- ``automatic``: no human review. Every source is processed unattended and every verified
+  reading is approved automatically; no climb waits for a person. A reading the checks could not
+  verify is held until Rockexplorer's owner and both apps can show a value as unverified (user,
+  2026-11-20: "hold until marked"): the imported record would otherwise carry it as a plain value.
+  The whole climb depending on it waits, saying why (``awaiting_unverified_marking``). Once
+  DOUBTS_MARKED is true, such readings flow automatically too, with the marking. Unfinished
+  technical work still holds a climb.
 
 Everything that decides whether something waits for a person asks this module: automatic fact
 approval (auto_publish), the import-proposal gate (climb_proposals.mode), a source's unattended
@@ -29,6 +31,12 @@ DEFAULT = 'review_doubts'
 # distinguishable from the clean-fact approvals of the review modes.
 AUTOMATIC_REASON = 'automatic mode, no human review'
 _MODE = '(SELECT operation_mode FROM settings WHERE id=1)'
+# Whether the owner, RockDB and Rockdev can show a value as unverified. Until they can, automatic
+# mode holds unverified readings and the climbs depending on them (user, 2026-11-20).
+DOUBTS_MARKED = False
+# review_need's answer in automatic mode while DOUBTS_MARKED is false: no person reviews anything,
+# but a climb with an unverified reading waits (climb_proposals.mark).
+UNVERIFIED = 'unverified'
 
 
 def current(db):
@@ -54,21 +62,27 @@ def approves_sql(source='s'):
             f"ELSE {source_automatic_sql(source)} END)")
 
 
-def approves_doubts(db):
-    """Readings the checks could not settle are approved too: only in automatic mode."""
+def automatic(db):
     return current(db) == 'automatic'
+
+
+def approves_doubts(db):
+    """Readings the checks could not verify are approved too: only in automatic mode, and only once
+    the apps can mark them as unverified."""
+    return DOUBTS_MARKED and automatic(db)
 
 
 def review_need(db, version_id):
     """What a person must review before this version's climbs are imported.
 
-    None: nothing (automatic mode, or proposal review off, where Raw Fact review applies);
-    'source': every record of every climb; 'doubts': only readings the checks could not settle."""
+    None: nothing (automatic mode once unverified values can be marked, or proposal review off,
+    where Raw Fact review applies); 'source': every record of every climb; 'doubts': only readings
+    the checks could not settle; UNVERIFIED: nobody, but a climb with an unverified reading waits."""
     from .climb_proposals import enabled as proposal_review
-    if not proposal_review(db):
-        return None
     mode = current(db)
     if mode == 'automatic':
+        return None if DOUBTS_MARKED else UNVERIFIED
+    if not proposal_review(db):
         return None
     if mode == 'review_all':
         return 'source'
@@ -97,16 +111,20 @@ AFFECTED = '''v.current AND w.state NOT IN ('imported','withdrawn','superseded')
 
 def automatic_preview(db):
     """Read-only, per source: the undecided ready readings automatic mode would approve (an upper
-    bound: technical holds still apply) and the distinct climbs those approvals would wake."""
+    bound: technical holds still apply), those it holds as unverified until the apps can mark them,
+    and the distinct climbs the approvals would wake."""
+    from .auto_publish import doubt
     from .climb_requirements import current_generation_sql
+    held = 'false' if DOUBTS_MARKED else doubt('f.')
     return db.execute(f'''WITH undecided AS MATERIALIZED (
-            SELECT f.version_id,f.subject_key,count(*) n FROM facts f JOIN versions v ON v.id=f.version_id AND v.current
+            SELECT f.version_id,f.subject_key,count(*) FILTER (WHERE NOT {held}) n,count(*) FILTER (WHERE {held}) unverified
+            FROM facts f JOIN versions v ON v.id=f.version_id AND v.current
             JOIN sources s ON s.id=v.source_id AND s.retired_at IS NULL
             WHERE NOT f.superseded AND NOT f.removed AND f.ready AND f.delivery_revision_id IS NOT NULL
             AND f.inherited_decision_id IS NULL AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)
             GROUP BY 1,2),
         subjects AS MATERIALIZED (SELECT DISTINCT u.version_id,b.source_subject_id::text subject
-            FROM undecided u JOIN source_entity_bindings b ON b.entity_key=u.subject_key),
+            FROM undecided u JOIN source_entity_bindings b ON b.entity_key=u.subject_key WHERE u.n>0),
         woken AS MATERIALIZED (
             SELECT w.version_id,w.id FROM subjects x JOIN climb_work w ON w.version_id=x.version_id AND w.subject_id::text=x.subject
             UNION SELECT w.version_id,w.id FROM subjects x
@@ -115,6 +133,7 @@ def automatic_preview(db):
             JOIN climb_work w ON w.id=d.work_id AND w.version_id=x.version_id AND d.generation={current_generation_sql()})
         SELECT s.id source_id,s.display_name,{source_automatic_sql()} automatic_approval,
             (SELECT sum(n) FROM undecided u WHERE u.version_id=v.id)::int readings,
+            (SELECT sum(unverified) FROM undecided u WHERE u.version_id=v.id)::int unverified_held,
             (SELECT count(*) FROM woken k WHERE k.version_id=v.id)::int climbs
         FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
             AND EXISTS(SELECT 1 FROM undecided u WHERE u.version_id=v.id)

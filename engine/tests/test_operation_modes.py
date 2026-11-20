@@ -55,7 +55,8 @@ class OperationModeTests(unittest.TestCase):
             self.assertEqual(modes.current(db), 'review_doubts', 'Rockingest keeps working as before until switched')
             self.assertIsNone(proposals.mode(db, f['version']), 'With proposal review off, Raw Fact review applies')
         self.switch(True)
-        expected = {'review_all': ('source', 'source'), 'review_doubts': ('doubts', 'source'), 'automatic': (None, None)}
+        expected = {'review_all': ('source', 'source'), 'review_doubts': ('doubts', 'source'),
+                    'automatic': (modes.UNVERIFIED, modes.UNVERIFIED)}
         for mode, (automatic_source, manual_source) in expected.items():
             self.mode(mode)
             with self.subTest(mode=mode), connect() as db:
@@ -82,51 +83,67 @@ class OperationModeTests(unittest.TestCase):
         with connect() as db:
             db.execute('UPDATE sources SET auto_publish=NULL WHERE id=%s', (f['source'],))
 
-    def test_automatic_mode_approves_doubtful_readings_and_imports_without_a_person(self):
+    def test_automatic_mode_approves_verified_readings_and_holds_unverified_ones_until_marked(self):
         f = self.fixture(named=False)
-        name = self.doubtful(f, 'name', 'Doubtful reading of the climb')
+        name = self.doubtful(f, 'name', 'Unverified reading of the climb')
+        grade = self.open_fact(f, 'grade', '6a')  # verified, but its source approves nothing itself
         with connect() as db:
             db.execute('UPDATE sources SET climb_workflow=%s,auto_publish=false WHERE id=%s', (work.POLICY, f['source']))
             version = db.execute('SELECT * FROM versions WHERE id=%s', (f['version'],)).fetchone()
             subjects = [f['subject']]
-            self.assertNotIn(name['id'], {r['id'] for r in auto_publish.clean_facts(db, f['version'], subjects=subjects)},
-                             'Outside automatic mode a doubtful reading waits for a person')
             self.assertFalse(auto_publish.review_context(db, version, subjects), 'The source approves nothing itself')
         self.switch(True)
         self.mode('automatic')
         with connect() as db:
-            self.assertIn(name['id'], {r['id'] for r in auto_publish.clean_facts(db, f['version'], subjects=subjects)})
+            self.assertEqual(proposals.mode(db, f['version']), modes.UNVERIFIED)
+            found = {r['id'] for r in auto_publish.clean_facts(db, f['version'], subjects=subjects)}
+            self.assertIn(grade['id'], found, 'Every source is approved automatically')
+            self.assertNotIn(name['id'], found, 'An unverified reading waits until the apps can mark it')
             self.assertTrue(auto_publish.review_context(db, version, subjects))
-            decided = db.execute('SELECT * FROM decisions WHERE fact_id=%s', (name['id'],)).fetchone()
-            self.assertEqual(decided['decision'], 'approved')
+            decided = db.execute('SELECT * FROM decisions WHERE fact_id=%s', (grade['id'],)).fetchone()
             self.assertEqual(decided['note'], 'Automatic: ' + modes.AUTOMATIC_REASON, 'Told apart from clean-fact approvals')
             request = db.execute('SELECT * FROM decision_requests WHERE id=%s', (decided['request_id'],)).fetchone()
             self.assertEqual(request['input'], {'system': modes.AUTOMATIC_REASON}, 'No person approved it')
-            self.assertIsNone(proposals.mode(db, f['version']))
-            # Approval may chain the reading's revision; the approved one is what the climb carries.
-            approved = db.execute('SELECT delivery_revision_id FROM facts WHERE id=%s', (name['id'],)).fetchone()['delivery_revision_id']
-        version, rows, owner, candidate = self.build(f, None)
-        self.assertNotIn(proposals.OPEN_FACTS, candidate['errors'])
-        self.assertIn(str(approved), candidate['evidenceRevisionIds'])
+            self.assertEqual(db.execute('SELECT count(*) n FROM decisions WHERE fact_id=%s', (name['id'],)).fetchone()['n'], 0)
+        version, rows, owner, candidate = self.build(f, modes.UNVERIFIED)
+        self.assertIn(proposals.UNVERIFIED_HELD, candidate['errors'], 'The whole climb waits, saying why')
+        self.assertNotIn(proposals.OPEN_FACTS, candidate['errors'], 'Nobody is asked to review it')
         with connect() as db, patch.object(assessment, 'omissions', return_value=self.omissions(f, candidate['missing'])):
             assembly.persist_candidate(db, version, candidate, rows, owner)
-            self.assertFalse(proposals.review_held(db, f['version'], f['source'], candidate))
-            outbox = db.execute("SELECT * FROM climb_outbox WHERE version_id=%s AND climb_id=%s AND state<>'superseded'",
-                                (f['version'], candidate['id'])).fetchone()
-            self.assertEqual(db.execute('SELECT count(*) n FROM climb_proposals WHERE version_id=%s', (f['version'],)).fetchone()['n'], 0)
-        self.assertIsNotNone(outbox, 'The climb is imported without a proposal')
-        self.assertNotIn('HUMAN', {a['kind'] for a in outbox['payload']['approvals']})
+            self.assertNotIn(proposals.OPEN_FACTS, candidate['errors'])
+            self.assertTrue(proposals.review_held(db, f['version'], f['source'], candidate))
+            self.assertIsNone(db.execute("SELECT 1 FROM climb_outbox WHERE version_id=%s AND climb_id=%s AND state<>'superseded'",
+                                         (f['version'], candidate['id'])).fetchone(), 'Nothing unverified leaves as a plain value')
+        # Once the owner and both apps can show a value as unverified, it flows automatically too.
+        with patch.object(modes, 'DOUBTS_MARKED', True):
+            with connect() as db:
+                self.assertIsNone(proposals.mode(db, f['version']))
+                self.assertIn(name['id'], {r['id'] for r in auto_publish.clean_facts(db, f['version'], subjects=subjects)})
+                self.assertTrue(auto_publish.review_context(db, version, subjects))
+                approved = db.execute('SELECT delivery_revision_id FROM facts WHERE id=%s', (name['id'],)).fetchone()['delivery_revision_id']
+            version, rows, owner, candidate = self.build(f, None)
+            self.assertFalse({proposals.OPEN_FACTS, proposals.UNVERIFIED_HELD} & set(candidate['errors']))
+            self.assertIn(str(approved), candidate['evidenceRevisionIds'])
+            with connect() as db, patch.object(assessment, 'omissions', return_value=self.omissions(f, candidate['missing'])):
+                assembly.persist_candidate(db, version, candidate, rows, owner)
+                self.assertFalse(proposals.review_held(db, f['version'], f['source'], candidate))
+                outbox = db.execute("SELECT * FROM climb_outbox WHERE version_id=%s AND climb_id=%s AND state<>'superseded'",
+                                    (f['version'], candidate['id'])).fetchone()
+                self.assertEqual(db.execute('SELECT count(*) n FROM climb_proposals WHERE version_id=%s', (f['version'],)).fetchone()['n'], 0)
+            self.assertIsNotNone(outbox, 'The climb is imported without a proposal')
+            self.assertNotIn('HUMAN', {a['kind'] for a in outbox['payload']['approvals']})
 
     def test_automatic_mode_paces_only_what_no_review_mode_would_approve(self):
         f = self.fixture(named=False)
-        name = self.doubtful(f, 'name', 'Paced reading')
+        grade = self.open_fact(f, 'grade', '6b')
         with connect() as db:
             self.assertTrue(all(x['ordinary'] for x in auto_publish.clean_facts(db, f['version'], subjects=[f['subject']])),
                             'Nothing is paced outside automatic mode')
+            db.execute('UPDATE sources SET auto_publish=false WHERE id=%s', (f['source'],))
         self.mode('automatic')
         with connect() as db:
             found = auto_publish.clean_facts(db, f['version'], subjects=[f['subject']])
-            self.assertEqual([x['id'] for x in found if not x['ordinary']], [name['id']])
+            self.assertEqual([x['id'] for x in found if not x['ordinary']], [grade['id']], 'Only automatic mode would approve it')
             ordinary = [x for x in found if x['ordinary']]
             spent = collections.deque([(time.monotonic(), auto_publish.WAKE_BUDGET)])
             with patch.object(auto_publish, '_woken', spent):
@@ -134,7 +151,10 @@ class OperationModeTests(unittest.TestCase):
             with patch.object(auto_publish, '_woken', collections.deque()):
                 self.assertEqual(sorted(x['id'] for x in auto_publish.paced(db, f['version'], found)), sorted(x['id'] for x in found))
             preview = modes.switch(db, 'automatic', 'Preview', uid())
-            self.assertIn(f['source'], {r['source_id'] for r in preview['bySource']})
+            mine = [r for r in preview['bySource'] if r['source_id'] == f['source']]
+            self.assertEqual(len(mine), 1)
+            self.assertGreaterEqual(mine[0]['readings'], 1)
+            db.execute('UPDATE sources SET auto_publish=NULL WHERE id=%s', (f['source'],))
 
     def test_review_all_gates_every_climb_and_approves_nothing_itself(self):
         f = self.fixture()
