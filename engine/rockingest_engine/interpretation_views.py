@@ -58,15 +58,28 @@ def progress(db,version_id,*,schema_version=2,reuse=False):
     """With reuse, a reading at most PROGRESS_REUSE_SECONDS old is returned: for the page polls and overview rows."""
     import copy,time
     if not reuse:return _progress(db,version_id,schema_version=schema_version)
-    from .db import preparation_token
-    token=preparation_token(db,version_id)
+    # By age alone: keyed on the preparation token, the cache never hit on a guide being read (its token moves every few
+    # seconds), so every page poll recomputed Cabo's progress, 23.6 s each (2026-11-20).
     key=(str(version_id),schema_version);now=time.monotonic()
     cached=_progress_cache.get(key)
-    if cached and cached[1]==token and now-cached[0]<PROGRESS_REUSE_SECONDS:return copy.deepcopy(cached[2])
+    if cached and now-cached[0]<PROGRESS_REUSE_SECONDS:return copy.deepcopy(cached[2])
     result=_progress(db,version_id,schema_version=schema_version)
     if len(_progress_cache)>500:_progress_cache.clear()
-    _progress_cache[key]=(now,token,result)
+    _progress_cache[key]=(now,None,result)
     return copy.deepcopy(result)
+
+
+from .interpretation import KINDS as INTERPRETATION_KINDS
+# Interpretation work is found by its kind, never by probing each unit's input for an 'interpretationId' key: that probe
+# detoasted every unit's 15-25 KB input, and with the spans fetched to Python to merge, one Cabo progress read took 6.5-7.4 s
+# and ~2.2 GB of buffer traffic per page poll (2026-11-20; ~60% of one DB core while a page was open). The same 11,042 units,
+# and the same seconds as timing.active_seconds (union of overlapping intervals, a stale heartbeat ends a span), in ~0.1 s.
+ACTIVE_SECONDS_SQL='''SELECT coalesce(extract(epoch FROM sum(upper(r)-lower(r))),0)::bigint seconds FROM unnest((
+    SELECT range_agg(tstzrange(s.started_at, greatest(s.started_at, least(
+        coalesce(s.finished_at, CASE WHEN clock_timestamp()-s.heartbeat_at<=make_interval(secs=>%s) THEN clock_timestamp() ELSE s.heartbeat_at END),
+        clock_timestamp())), '[]'))
+    FROM execution_spans s JOIN units u ON u.id=s.unit_id
+    WHERE s.version_id=%s AND u.kind=ANY(%s) AND s.outcome IS DISTINCT FROM 'waiting')) r'''
 
 
 def _progress(db,version_id,*,schema_version=2):
@@ -81,12 +94,11 @@ def _progress(db,version_id,*,schema_version=2):
         count(*) FILTER(WHERE u.kind='review_interpretation') AS reviews,
         count(*) FILTER(WHERE u.kind IN ('repair_interpretation','diagnose_interpretation','format_interpretation')) AS corrections
         FROM agent_attempts a JOIN units u ON u.id=a.unit_id
-        WHERE u.version_id=%s AND u.input ? 'interpretationId' ''',(version_id,)).fetchone()
+        WHERE u.version_id=%s AND u.kind=ANY(%s)''',(version_id,list(INTERPRETATION_KINDS))).fetchone()
     first=db.execute('''SELECT count(*) AS total,count(*) FILTER(WHERE details->>'complete'='true') AS accepted
         FROM (SELECT DISTINCT ON(a.resource_id) a.details FROM audit a JOIN interpretation_units i ON i.id=a.resource_id
               WHERE a.action='interpretation.review' AND i.version_id=%s AND i.state<>'excluded' ORDER BY a.resource_id,a.id) reviews''',(version_id,)).fetchone()
-    spans=db.execute('''SELECT s.* FROM execution_spans s JOIN units u ON u.id=s.unit_id
-        WHERE s.version_id=%s AND u.input ? 'interpretationId' ''',(version_id,)).fetchall()
+    active=db.execute(ACTIVE_SECONDS_SQL,(timing.STALE_SECONDS,version_id,list(INTERPRETATION_KINDS))).fetchone()['seconds']
     features=db.execute('''SELECT count(*) FILTER(WHERE f.kind<>'topo_reference') n,
         count(DISTINCT f.image_sha256) FILTER(WHERE f.kind='topo_reference') references
         FROM topo_features f JOIN interpretation_units i ON i.id=f.interpretation_id
@@ -94,7 +106,7 @@ def _progress(db,version_id,*,schema_version=2):
     from .throughput import metrics
     result={'schemaVersion':schema_version,'units':units,'findings':findings,'independentReviews':calls['reviews'],'throughput':metrics(db,version_id),
         'corrections':calls['corrections'],'providerCalls':{'paid':calls['paid'],'reused':calls['reused'],'invalidFormat':calls['invalid_format']},
-        'firstPass':first,'activeSeconds':timing.active_seconds(spans,datetime.now(timezone.utc)),
+        'firstPass':first,'activeSeconds':max(0,int(active)),
         'readyFeatures':features['n'],'referenceImages':features['references']}
     if schema_version==3:
         from .interpretation_progress import snapshot
