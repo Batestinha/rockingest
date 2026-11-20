@@ -28,6 +28,19 @@ def lapsed(decision='d'):
             f"WHERE rr.user_id={decision}.actor_id AND NOT (lapsed_request.input ? 'system')))")
 
 
+# The same, for a query that names the retired reviewers and the people's requests once (lapsed_sets): the EXISTS
+# join above re-read each decision's request input per row, 1.4 GB a call on Cabo da Roca (ingestion speed,
+# 2026-11-20). Identical: retired user ids and request ids are never NULL, and coalesce keeps a NULL actor not lapsed.
+LAPSED_SETS = '''lapsed_retired AS MATERIALIZED (SELECT user_id FROM retired_reviewers),
+        lapsed_human AS MATERIALIZED (SELECT id FROM decision_requests WHERE NOT (input ? 'system'))'''
+
+
+def lapsed_local(decision='d'):
+    """SQL: lapsed(decision), for a query WITH LAPSED_SETS."""
+    return (f"({decision}.decision='approved' AND coalesce({decision}.actor_id IN (SELECT user_id FROM lapsed_retired),false) "
+            f"AND coalesce({decision}.request_id IN (SELECT id FROM lapsed_human),false))")
+
+
 def change(db, users, reason, evidence, request_id, *, apply=False):
     """Register retired reviewers; read-only unless apply."""
     users = sorted({str(u) for u in users})
