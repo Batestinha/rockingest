@@ -208,6 +208,27 @@ def candidate_assets(path):
     return module
 
 
+PACE = {'file': None, 'pause': 0.0, 'chunk': None}
+
+
+def paced(clock=time.sleep, read=None):
+    """While the host's pace file says PAUSE (b9's pace.sh: Hub activity timeouts, database reads, protected I/O),
+    wait; called only between transactions, so no snapshot is held while waiting (2026-11-20: a 150-climb snapshot
+    on Cabo starved the Hub activity panel). Returns the seconds waited."""
+    path, waited = PACE['file'], 0
+    if not path:
+        return 0
+    def state():
+        try:
+            return (read or (lambda p: open(p).read()))(path).strip().upper()
+        except OSError:
+            return 'PAUSE'  # No signal is no permission.
+    while not state().startswith('GO'):
+        clock(120)
+        waited += 120
+    return waited
+
+
 def source_parity(db, version, old, new, *, sample=1.0, seed=20261120, out=None, climbs=None, assets=None):
     """Both bundles over one source's climbs, in one read-only transaction. Returns its summary. With assets (a
     candidate climb_assets module), the new bundle reads the input that module's photos() builds, the old bundle the
@@ -234,10 +255,14 @@ def source_parity(db, version, old, new, *, sample=1.0, seed=20261120, out=None,
         if db.execute('SELECT txid_current_if_assigned() IS NULL AS clean').fetchone()['clean'] is not True:
             raise RuntimeError('parity_wrote: this source transaction was assigned a transaction id')
         db.rollback()
+    chunk = PACE['chunk'] or CHUNK
     for index, job in enumerate(jobs):
-        if index and index % CHUNK == 0:
+        if index and index % chunk == 0:
             proven()
+            paced()
             db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        if PACE['pause']:
+            time.sleep(PACE['pause'])
         calls = []
         try:
             value, why = climb_input(db, version, job, owner, label, media_hook=lambda *a: calls.append(a))
@@ -327,6 +352,9 @@ def main(argv=None):
     parser.add_argument('--skip', action='append', default=[], help='a source already compared (display name); repeatable')
     parser.add_argument('--new-assets', help="a candidate release's climb_assets.py: the new bundle reads its input")
     parser.add_argument('--sample', action='append', default=[], help='NAME=FRACTION: this source at its own fraction; repeatable')
+    parser.add_argument('--chunk', type=int, help='climbs per read-only transaction (default %d)' % CHUNK)
+    parser.add_argument('--pause', type=float, default=0.0, help='seconds between climbs')
+    parser.add_argument('--pace-file', help='a file the host writes GO or PAUSE into; read between transactions')
     args = parser.parse_args(argv)
     summaries = []
     with connect() as db:
@@ -335,6 +363,7 @@ def main(argv=None):
             WHERE v.current AND s.retired_at IS NULL ORDER BY s.display_name""").fetchall()
         db.rollback()
     assets = candidate_assets(args.new_assets) if args.new_assets else None
+    PACE.update(file=args.pace_file, pause=args.pause, chunk=args.chunk)
     fractions = {name: float(fraction) for name, fraction in (item.rsplit('=', 1) for item in args.sample)}
     for version in versions:
         if version['display_name'] in args.skip:
@@ -344,6 +373,7 @@ def main(argv=None):
         if not full and not own and not args.sample_rest:
             continue
         wait_for_quiet()
+        paced()
         with connect() as db:
             summary = source_parity(db, version, args.old, args.new, sample=1.0 if full else own or args.sample_rest,
                                     seed=args.seed, out=sys.stdout, climbs=set(args.climb) or None,

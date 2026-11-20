@@ -44,5 +44,35 @@ class ReadOnlyByConstruction(unittest.TestCase):
             self.assertNotIn(planner, builder, planner)
 
 
+
+class PacedByTheHostsSignal(unittest.TestCase):
+    def setUp(self):
+        from rockingest_engine import assembly_parity as parity
+        self.parity = parity
+        self.addCleanup(parity.PACE.update, file=None, pause=0.0, chunk=None)
+
+    def test_waits_while_the_signal_says_pause_and_goes_on_go(self):
+        states, slept = iter(['PAUSE hub timeouts 2', 'PAUSE reads 9800', 'GO']), []
+        self.parity.PACE.update(file='/run/pace')
+        self.assertEqual(self.parity.paced(clock=slept.append, read=lambda p: next(states)), 240)
+        self.assertEqual(slept, [120, 120])
+
+    def test_no_signal_file_configured_never_waits_and_an_unreadable_one_is_a_pause(self):
+        self.assertEqual(self.parity.paced(clock=lambda s: self.fail('waited')), 0)
+        self.parity.PACE.update(file='/run/pace')
+        reads = iter([OSError('gone'), 'GO'])
+        def read(path):
+            item = next(reads)
+            if isinstance(item, Exception):
+                raise item
+            return item
+        self.assertEqual(self.parity.paced(clock=lambda s: None, read=read), 120)
+
+    def test_the_wait_is_between_transactions_only(self):
+        import inspect
+        source = inspect.getsource(self.parity.source_parity)
+        self.assertLess(source.index('proven()\n            paced()'), source.index("db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')\n        if PACE"))
+
+
 if __name__ == '__main__':
     unittest.main()
