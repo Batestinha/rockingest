@@ -1011,7 +1011,9 @@ def complete(work_id, generation):
         _PHASES.reset(token)
         total = time.monotonic() - started
         if total >= SLOW_COMPLETION_SECONDS:
-            logging.getLogger(__name__).info('slow climb completion %s', json.dumps(
+            # Logged under dbos.rockingest: this engine emits INFO only there, and under this module's own name the
+            # phases were never written (2026-11-20).
+            logging.getLogger('dbos.rockingest.complete').info('slow climb completion %s', json.dumps(
                 {'workId': str(work_id), 'milliseconds': round(total * 1000), 'phases': held['phases']}))
 
 
@@ -1214,7 +1216,7 @@ def _complete(work_id, generation):
         if review_mode:
             candidate['proposalMode'] = review_mode
             proposals.mark(candidate, rows, db, version['id'])
-        assembly.persist_candidate(db, version, candidate, rows, owner)
+        assembly.persist_candidate(db, version, candidate, rows, owner, owner_fresh=False)  # a shared snapshot
         phase('persist')
         identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], assembly.RECIPE)
         outbox = db.execute("SELECT state,receipt FROM climb_outbox WHERE assembly_id=%s AND state<>'superseded' ORDER BY revision DESC LIMIT 1", (identifier,)).fetchone()

@@ -63,6 +63,24 @@ class TheNoOpIsRecordedAndTheClimbStaysImported(unittest.TestCase):
         self.assertNotIn('INSERT INTO climb_outbox', block)
         self.assertNotIn('climb_record_revisions', block)
 
+    def test_a_skip_decided_from_a_shared_snapshot_is_checked_against_a_fresh_one(self):
+        # 2026-11-20: the completion's snapshot is shared for SNAPSHOT_TTL_SECONDS (600 s); a skip must not rest on it.
+        source = inspect.getsource(assembly.persist_candidate)
+        noop = source.index("if owner_holds(checked, head, last, release, candidate['retireLegacyContext'], added)")
+        block = source[noop:source.index("revision = int(head['revision']) + 1 if head else 1")]
+        self.assertLess(block.index('snapshot(str(version'), block.index('audit(db, None, UNCHANGED'))
+        self.assertIn('owner_view(fresh, candidate) != owner_view(owner, candidate)', block)
+        self.assertIn('owner_fresh=True', block)
+        self.assertIn('owner_fresh=False', inspect.getsource(climb_work._complete), 'a completion says its snapshot is shared')
+        owner = {'heads': [HEAD], 'records': [{'record': {'id': 'area'}, 'revision': 3}]}
+        candidate = {'id': 'c', 'records': [{'id': 'area'}]}
+        self.assertEqual(assembly.owner_view(owner, candidate), (HEAD, [{'record': {'id': 'area'}, 'revision': 3}]))
+        moved = {'heads': [{**HEAD, 'revision': 8}], 'records': owner['records']}
+        self.assertNotEqual(assembly.owner_view(moved, candidate), assembly.owner_view(owner, candidate))
+
+    def test_slow_completions_log_their_phases_where_the_engine_writes_info(self):
+        self.assertIn("logging.getLogger('dbos.rockingest.complete')", inspect.getsource(climb_work.complete))
+
     def test_completion_reads_it_as_imported(self):
         source = inspect.getsource(climb_work._complete)
         self.assertIn("'imported' if candidate.get('deliveryUnchanged') else 'ready'", source)

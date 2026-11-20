@@ -372,7 +372,10 @@ def snapshot(source_id):
 # withdrew or had refused for that source changed (the outbox marker). Delivery, seal and
 # withdrawal still read it fresh, and the owner re-verifies every delivery, so a stale
 # snapshot can at worst cost a refusal, which changes the marker.
-SNAPSHOT_TTL_SECONDS = 60
+# 600 s (2026-11-20): at 60 s a source's snapshot was fetched again every minute, ~2 s at the owner each, ~15% of the
+# serial completion executor while the owner's state did not change for hours. A skip decided from it is checked fresh
+# (persist_candidate), so a stale snapshot never withholds a delivery.
+SNAPSHOT_TTL_SECONDS = 600
 _SNAPSHOTS = {}
 _SNAPSHOT_LOCK = threading.Lock()
 
@@ -470,7 +473,14 @@ def label_held_roots(db, version_id, candidate):
         candidate['errors'] = sorted({*candidate['errors'], *('source_review_held:' + root for root in held)})
 
 
-def persist_candidate(db, version, candidate, raw_rows, owner):
+def owner_view(owner, candidate):
+    """What the owner holds of this climb: its head and the records this candidate would send, as the owner has them."""
+    ids = sorted({r['id'] for r in candidate['records']})
+    return (next((h for h in owner['heads'] if h['climb_id'] == candidate['id']), None),
+            [next((s for s in owner['records'] if s['record']['id'] == i), None) for i in ids])
+
+
+def persist_candidate(db, version, candidate, raw_rows, owner, *, owner_fresh=True):
     from .climb_preparation import assessment_ids
     from .climb_processing import expose_processing, pending_element, reflect_failed_work, only_work
     publication=db.execute('''SELECT coalesce(v.publication_date,CASE WHEN v.number=1 THEN s.publication_date END) publication_date
@@ -601,6 +611,13 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         AND state='delivered' ORDER BY revision DESC LIMIT 1''', (version['source_id'], candidate['id'])).fetchone() if head else None
     added = sorted({r['id'] for r in records} - set(head['context_ids'] if head else []) - {candidate['id']})
     if owner_holds(checked, head, last, release, candidate['retireLegacyContext'], added):
+        # A completion's snapshot may be shared for SNAPSHOT_TTL_SECONDS (cached_snapshot; it says owner_fresh=False).
+        # Nothing is skipped on a stale one: unless the owner holds the same of this climb now, it is judged again on the
+        # fresh snapshot.
+        if not owner_fresh:
+            fresh = snapshot(str(version['source_id']))
+            if owner_view(fresh, candidate) != owner_view(owner, candidate):
+                return persist_candidate(db, version, candidate, raw_rows, fresh, owner_fresh=True)
         # Nothing would change at the owner: no envelope, no revision, one recorded no-op (climb_work: imported).
         candidate['deliveryUnchanged'] = {'revisionId': str(head['revision_id']), 'revision': int(head['revision'])}
         db.execute('UPDATE climb_assemblies SET candidate=%s WHERE id=%s', (Jsonb(candidate), identifier))
