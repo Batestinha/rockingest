@@ -9,6 +9,7 @@ import {EvidenceReviewError} from './evidenceReviewStore.js';
 import {pool,closeDb} from './db.js';
 import {startActivityProvider} from './activity-provider-runtime.js';
 import {readEngineActivity} from './engineActivity.js';
+import {ReusedReading} from './reusedReading.js';
 import {ActivityQuerySchema} from './activity-contract.js';
 import {authorizeWorkspaceRequest} from './workspaceAuthorization.js';
 import {TopomareBrowserError} from './topomareBrowser.js';
@@ -25,7 +26,8 @@ await registerTopomareBrowserRoutes(app,{platform,rockdb},async()=>null);
 // doing (the Hub provider's own tasks) and whether the host is slowing background work while people use the apps.
 // One reading serves every open tab for BACKGROUND_WORK_REUSE_MS; pages poll it only while visible.
 const BACKGROUND_WORK_REUSE_MS=10_000;
-let backgroundWork:{at:number;body:unknown}|undefined;
+// Concurrent callers share the read in flight (RockDB's page asks twice at once); a failed read is never reused.
+const backgroundWork=new ReusedReading<unknown>(BACKGROUND_WORK_REUSE_MS);
 app.get('/api/workspace/v1/background-work',async(request,reply)=>{
   try{await authorizeWorkspaceRequest(platform,request.headers,{permission:'read',mutation:false});}
   catch(error){
@@ -33,7 +35,7 @@ app.get('/api/workspace/v1/background-work',async(request,reply)=>{
     throw error;
   }
   reply.header('cache-control','no-store');
-  if(backgroundWork&&Date.now()-backgroundWork.at<BACKGROUND_WORK_REUSE_MS)return backgroundWork.body;
+  return backgroundWork.read(async()=>{
   const page=await readEngineActivity(pool,ActivityQuerySchema.parse({view:'active',limit:50}));
   let interactive:{state:string;since:string|null;backgroundCpuQuotaPercent:number|null}={state:'unknown',since:null,backgroundCpuQuotaPercent:null};
   try{
@@ -41,9 +43,8 @@ app.get('/api/workspace/v1/background-work',async(request,reply)=>{
     interactive={state:host.state==='interactive'||host.state==='idle'?host.state:'unknown',since:typeof host.since==='string'?host.since:null,
       backgroundCpuQuotaPercent:typeof host.backgroundCpuQuotaPercent==='number'?host.backgroundCpuQuotaPercent:null};
   }catch{/* Not mounted: the throttle state is simply unknown. */}
-  const body={schemaVersion:'topomare.background-work.v1',observedAt:new Date().toISOString(),interactive,tasks:page.tasks,counts:page.counts};
-  backgroundWork={at:Date.now(),body};
-  return body;
+  return {schemaVersion:'topomare.background-work.v1',observedAt:new Date().toISOString(),interactive,tasks:page.tasks,counts:page.counts};
+  });
 });
 await registerEngineFacade(app,platform,engine,process.env.ARCHIVE_ORIGIN??'http://archive:4100');
 app.get('/health',async(_,reply)=>{
