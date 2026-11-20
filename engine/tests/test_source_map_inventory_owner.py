@@ -114,6 +114,25 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
         unit = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
         figures.commit(db, unit, {'reading': reading, 'provider': {'fixture': True}})
 
+    def test_the_digest_reads_through_indexes_and_still_sees_a_sectors_decision(self):
+        # 2026-11-20: joined by version, every digest read all 266k decisions (and, on a large guide, every unit's input).
+        import inspect
+        from psycopg.types.json import Jsonb
+        from rockingest_engine.db import uid
+        text = inspect.getsource(source_maps.input_digest)
+        self.assertIn("u.kind='map_calibration'", text)
+        self.assertIn('CROSS JOIN LATERAL (SELECT d.id,d.decision,d.fact_sha256 FROM decisions d WHERE d.fact_id=f.id OFFSET 0) d', text)
+        with connect() as db:
+            fact = db.execute("""SELECT * FROM facts WHERE version_id=%s AND subject_kind IN ('region','area','sector')
+                ORDER BY id LIMIT 1""", (self.version,)).fetchone()
+            self.assertIsNotNone(fact)
+            before = source_maps.input_digest(db, self.version)
+            db.execute('''INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
+                VALUES(%s,%s,%s,%s,'approved',%s,%s,%s)''', (uid(), uid(), fact['id'], uid(), fact['fact_sha256'],
+                fact['evidence_sha256'], Jsonb(fact['value'])))
+            self.assertNotEqual(source_maps.input_digest(db, self.version), before, 'a decision on a sector fact is an input')
+            db.rollback()
+
     def test_verified_spread_replaces_both_halves_and_wrong_owners_while_unread_maps_survive(self):
         with connect() as db:
             version = db.execute('SELECT * FROM versions WHERE id=%s', (self.version,)).fetchone()
