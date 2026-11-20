@@ -43,7 +43,7 @@ class DecidedCellsAreHeldToo(unittest.TestCase):
           CREATE TEMP TABLE versions(id uuid PRIMARY KEY,source_id uuid,current boolean);
           CREATE TEMP TABLE pages(id uuid PRIMARY KEY,text text);
           CREATE TEMP TABLE facts(id uuid PRIMARY KEY,version_id uuid,page_id uuid,field text,value jsonb,recipe text,
-            superseded boolean DEFAULT false,removed boolean DEFAULT false);
+            superseded boolean DEFAULT false,removed boolean DEFAULT false,created_at timestamptz DEFAULT clock_timestamp());
           CREATE TEMP TABLE decisions(id uuid PRIMARY KEY,fact_id uuid,decision text);
           CREATE TEMP TABLE audit(id bigserial,actor_id uuid,action text,resource_id uuid,details jsonb,created_at timestamptz DEFAULT now());
         ''')
@@ -86,8 +86,23 @@ class DecidedCellsAreHeldToo(unittest.TestCase):
         self.db.execute('UPDATE facts SET superseded=true WHERE id=%s', (old,))
         self.assertEqual(bolt_cells.hold(self.db)['facts'], 0)
 
+    def test_the_pass_reads_only_facts_newer_than_the_last_it_read(self):
+        bolt_cells._checked.update(at=None, since=None)
+        self.fact('protection', 'Good')
+        self.assertEqual(bolt_cells.maintain(self.db, clock=lambda: 0), 1, 'the first pass reads everything')
+        since = bolt_cells._checked['since']
+        self.assertIsNotNone(since)
+        # An older cell the watermark has passed is not read again (a full pass follows an engine start).
+        old = self.fact('protection', 'No (316L)')
+        self.db.execute("UPDATE facts SET created_at=%s - interval '1 hour' WHERE id=%s", (since, old))
+        newer = self.fact('protection', 'Yes (Cosiroc RR)')
+        self.db.execute("UPDATE facts SET created_at=%s + interval '1 minute' WHERE id=%s", (since, newer))
+        self.assertEqual(bolt_cells.maintain(self.db, clock=lambda: bolt_cells.EVERY_SECONDS), 1)
+        self.assertIn(newer, self.held())
+        self.assertNotIn(old, self.held())
+
     def test_the_pass_is_paced(self):
-        bolt_cells._checked['at'] = None
+        bolt_cells._checked.update(at=None, since=None)
         self.fact('protection', 'Good')
         self.assertEqual(bolt_cells.maintain(self.db, clock=lambda: 0), 1)
         self.fact('protection', 'No (316L)')

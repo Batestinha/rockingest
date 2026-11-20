@@ -20,7 +20,7 @@ HELD = 'facts.bolt_cell_held'
 FIELDS = ('protection', 'gear', 'hazard')
 POLICY = 'bolt-cells-held-v1'
 EVERY_SECONDS = 600
-_checked = {'at': None}
+_checked = {'at': None, 'since': None}
 
 
 def held_sql(alias='f'):
@@ -29,16 +29,20 @@ def held_sql(alias='f'):
             f"WHERE held_cell.resource_id={alias}.id AND held_cell.action='{HELD}'))")
 
 
-def candidates(db, *, source=None):
+def candidates(db, *, source=None, since=None, seen=None):
     """Current protection/gear/hazard string facts of current versions whose own page prints them as a bolt-condition
-    or rebolted cell, not yet held: [{fact, version, source, field, value, filedAs}]."""
+    or rebolted cell, not yet held: [{fact, version, source, field, value, filedAs}]. With since, only facts created
+    after it; seen['newest'] receives the newest created_at read (the next pass's since)."""
     from .interpretation_publish import catalogue_cell
-    rows = db.execute(f'''SELECT f.id,f.version_id,f.page_id,f.field,f.value#>>'{{}}' AS value,s.display_name source
+    rows = db.execute('''SELECT f.id,f.version_id,f.page_id,f.field,f.value#>>'{}' AS value,s.display_name source,f.created_at
         FROM facts f JOIN versions v ON v.id=f.version_id AND v.current JOIN sources s ON s.id=v.source_id AND s.retired_at IS NULL
         WHERE f.field IN ('protection','gear','hazard') AND NOT f.superseded AND NOT f.removed AND jsonb_typeof(f.value)='string'
         AND f.recipe<>'reviewer-edit-v1' AND f.page_id IS NOT NULL AND (%s::text IS NULL OR s.display_name=%s)
+        AND (%s::timestamptz IS NULL OR f.created_at>%s)
         AND NOT EXISTS(SELECT 1 FROM audit held_cell WHERE held_cell.resource_id=f.id AND held_cell.action=%s)
-        ORDER BY f.id''', (source, source, HELD)).fetchall()
+        ORDER BY f.id''', (source, source, since, since, HELD)).fetchall()
+    if seen is not None and rows:
+        seen['newest'] = max(r['created_at'] for r in rows)
     texts = {}
     pages = sorted({str(r['page_id']) for r in rows})
     for start in range(0, len(pages), 200):
@@ -53,10 +57,10 @@ def candidates(db, *, source=None):
     return found
 
 
-def hold(db, *, apply=False, source=None, by=None, request_id=None):
+def hold(db, *, apply=False, source=None, by=None, request_id=None, since=None, seen=None):
     """Preview (or, with apply, mark) every candidate. Returns the counts and the facts."""
     from .db import audit
-    found = candidates(db, source=source)
+    found = candidates(db, source=source, since=since, seen=seen)
     if apply:
         if not by or not request_id:
             raise ValueError('bolt_cells_hold_incomplete')
@@ -72,12 +76,18 @@ def hold(db, *, apply=False, source=None, by=None, request_id=None):
 
 
 def maintain(db, *, clock=None):
-    """From climb_work.maintain: mark newly found bolt cells, every EVERY_SECONDS, so a later misfiling is held too."""
+    """From climb_work.maintain: mark newly found bolt cells, every EVERY_SECONDS, so a later misfiling is held too.
+    Incremental (sidecar-e7, 2026-11-20: never a recurring full scan): one full pass after the engine starts, then only
+    facts created since the newest one already read."""
     now = (clock or time.monotonic)()
     if _checked['at'] is not None and now - _checked['at'] < EVERY_SECONDS:
         return 0
     _checked['at'] = now
-    return hold(db, apply=True, by='bolt_cells.maintain', request_id=POLICY)['facts']
+    seen = {}
+    held = hold(db, apply=True, by='bolt_cells.maintain', request_id=POLICY, since=_checked['since'], seen=seen)['facts']
+    if seen.get('newest'):
+        _checked['since'] = seen['newest']
+    return held
 
 
 def main(argv=None):
@@ -93,7 +103,9 @@ def main(argv=None):
     with connect() as db:
         if not args.apply:
             db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        started = time.monotonic()
         result = hold(db, apply=args.apply, source=args.source, by=args.by, request_id=args.request)
+        result['seconds'] = round(time.monotonic() - started, 2)
         if args.apply:
             db.commit()
         else:
