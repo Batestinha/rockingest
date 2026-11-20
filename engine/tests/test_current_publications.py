@@ -42,11 +42,11 @@ class ProjectionHeads(unittest.TestCase):
         self.row={'id':self.root,'revision_id':str(uuid4()),'evidence_blob':'source'}
         self.coverage={'coverage:source'}
 
-    def fact(self,target='entity:rock',field='subject_relation',value=None,published=True):
+    def fact(self,target='entity:rock',field='subject_relation',value=None,published=True,key=None):
         identifier,revision,observation,request=[str(uuid4()) for _ in range(4)]
         value=value or {'relation':'parent','targetSourceSubjectId':str(uuid4())}
         self.db.execute('INSERT INTO facts(id,version_id,subject_key,page_id,field,value) VALUES(%s,%s,%s,%s,%s,%s)',
-                        (identifier,self.version,self.subject,str(uuid4()),field,Jsonb(value)))
+                        (identifier,self.version,key or self.subject,str(uuid4()),field,Jsonb(value)))
         if published:self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s,%s)',(self.root,target,identifier))
         payload={'sourceSubjectId':self.subject,'field':field,'value':value,'citation':{'sourceText':'Synthetic evidence','locator':{}}}
         self.db.execute("INSERT INTO source_fact_revisions(id,fact_id,observation_id,revision,payload,sha256) VALUES(%s,%s,%s,1,%s,'approved')",
@@ -101,6 +101,38 @@ class ProjectionHeads(unittest.TestCase):
         for blocked in [{'graph'},{'feature:photo'},{'coverage:source'}]:
             self.advance(blocked=blocked)
             self.assertIn(photo,self.active())
+
+    def rekey(self,emitted,identities):
+        deps={'entity:largo':'relation','claim:grau':'same','claim:comprimento':'same','coverage:source':'coverage'}
+        checks={'entity:largo':'accepted','coverage:source':'accepted'}
+        return current.advance(self.db,self.row,set(emitted),{'entity:largo'},deps,checks,set(),self.coverage,
+                               identities=identities)
+
+    def test_a_re_keyed_entity_does_not_keep_its_unchecked_claims_on_the_old_subject(self):
+        # Cabo da Roca root 98f02c7d, pitch largo-superior (2026-11-20): grade and height verified for the old subject,
+        # the parent relation re-read for the new one; this revision checked neither claim.
+        new_key=str(uuid4())
+        grade=self.fact('claim:grau','grade','6a');height=self.fact('claim:comprimento','height','25 m')
+        self.fact('entity:largo')
+        relation=self.fact('entity:largo',key=new_key)
+        retired=self.rekey([relation],{'entity:largo':new_key,'claim:grau':new_key,'claim:comprimento':new_key})
+        self.assertEqual(self.active(),{relation},'Nothing of largo-superior stays on its old subject')
+        self.assertNotIn(grade,self.active());self.assertNotIn(height,self.active())
+        self.assertEqual(self.head()['pending_fact_ids'],[relation],'The current subject is held')
+        self.assertTrue({'claim:grau','claim:comprimento'}<=set(self.head()['required_targets']),
+                        'until its grade and height are checked for the identity it now has')
+        self.assertIn(self.subject,retired,'The old subject is re-assembled, with nothing of the entity left')
+
+    def test_without_a_projected_current_identity_the_old_claims_stay(self):
+        grade=self.fact('claim:grau','grade','6a')
+        self.rekey([],{'claim:grau':str(uuid4())})
+        self.assertIn(grade,self.active(),'Nothing replaces them yet: assembly holds the split instead')
+
+    def test_an_unchanged_identity_keeps_carrying_its_unchecked_claims(self):
+        grade=self.fact('claim:grau','grade','6a');relation=self.fact('entity:largo')
+        self.rekey([relation],{'entity:largo':self.subject,'claim:grau':self.subject})
+        self.assertEqual(self.active(),{grade,relation})
+        self.assertEqual(self.head()['pending_fact_ids'],[])
 
     def test_other_reading_and_independent_human_fact_are_untouched(self):
         old=self.fact();human=self.fact(published=False)

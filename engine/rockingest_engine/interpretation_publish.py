@@ -597,8 +597,13 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
                 and (not item['featureId'] or 'feature:'+item['featureId'] in strict_closure)):
             strict_targets.add(target)
     from .current_publications import advance
+    # The subject key each target's entity has in this revision: a verified fact of an earlier key is not carried on
+    # its old subject (current_publications.advance).
+    identities={'entity:'+ref:projections[ref]['key'] for ref in index['entities'] if projections.get(ref)}
+    identities.update({'claim:'+c['id']:projections[c['subjectId']]['key'] for c in index['claims'].values()
+                       if projections.get(c['subjectId'])})
     retired_subjects=advance(db,row,{str(identifier) for identifier in emitted_ids},strict_targets,deps,checks,strict_blocked,
-            {'coverage:'+anchor for anchor in packet['targets']})
+            {'coverage:'+anchor for anchor in packet['targets']},identities=identities)
     if not field_scope:refresh_parent_projections(db,version_id,[*(item['key'] for item in entities.values()),*retired_subjects])
     if retired_subjects:
         from .climb_assembly import request

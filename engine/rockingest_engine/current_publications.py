@@ -28,8 +28,16 @@ def required_fact(row):
         isinstance(row['value'], dict) and row['value'].get('relation') == 'parent')
 
 
-def advance(db, row, emitted, strict_targets, dependencies, checks, blocked, coverage_targets):
-    """Advance only the derived view; no fact, approval or check is changed."""
+def advance(db, row, emitted, strict_targets, dependencies, checks, blocked, coverage_targets, identities=None):
+    """Advance only the derived view; no fact, approval or check is changed.
+
+    ``identities`` maps a target to the subject key its entity has in this revision. An unchecked target keeps its
+    last verified fact only while that fact is still this entity's: after a re-read gives the entity a new key, the old
+    fact is not carried on the old subject. The target is required again, and the entity's current subject is held on
+    it (a fact of the current key marks it pending), so the claim is checked for the identity it now has. Cabo da Roca,
+    root 98f02c7d (2026-11-20): pitch largo-superior's grade, height and description stayed active on its old subject
+    while its parent relation moved to the new one. The old pitch assembled without a parent, and the new one would
+    have been delivered without them."""
     previous = db.execute('SELECT * FROM interpretation_projection_heads WHERE interpretation_id=%s',
                           (row['id'],)).fetchone()
     saved = db.execute('''SELECT DISTINCT p.target,f.id,f.subject_key,f.field,f.value
@@ -42,6 +50,8 @@ def advance(db, row, emitted, strict_targets, dependencies, checks, blocked, cov
     waiting = set()
     missing = {target for target in coverage_targets if checks.get(target) != 'accepted' or target in blocked}
     complete = bool(coverage_targets) and 'graph' not in blocked and not missing
+    identities = identities or {}
+    rekeyed = {}
     for fact in saved:
         identifier = str(fact['id'])
         if identifier not in old or identifier in emitted:
@@ -49,12 +59,25 @@ def advance(db, row, emitted, strict_targets, dependencies, checks, blocked, cov
         target = fact['target']
         if target in strict_targets or (target not in dependencies and complete and target not in blocked):
             continue
+        current = identities.get(target)
+        if current and str(fact['subject_key']) != str(current):
+            rekeyed.setdefault(str(current), {})[identifier] = target
+            continue
         active.add(identifier)
         if target not in dependencies and required_fact(fact):
             waiting.add(identifier)
+    again = set()
+    for key, stale in rekeyed.items():
+        marker = sorted(str(f['id']) for f in saved if str(f['id']) in active and str(f['subject_key']) == key)
+        if not marker:
+            # Nothing of the current identity is projected yet: the old facts stay, and assembly holds the split.
+            active.update(stale)
+            continue
+        waiting.add(marker[0])
+        again.update(stale.values())
     # Missing targets of a removed observation need an actual reviewed reading,
     # including source coverage. They are not an absence assessment.
-    required = sorted(missing | ({'graph'} if 'graph' in blocked else set()) |
+    required = sorted(missing | ({'graph'} if 'graph' in blocked else set()) | again |
                       {f['target'] for f in saved if str(f['id']) in waiting and f['target'] in blocked}) if waiting else []
     value = (str(row['revision_id']), row['evidence_blob'], POLICY,
              sorted(active), sorted(waiting), required)
