@@ -255,6 +255,8 @@ def awaited_ranks(db,versions,*,clock=None):
 def schedule(db):
     if not db.execute("SELECT pg_try_advisory_xact_lock(hashtext('rockingest-understanding-admission')) AS acquired").fetchone()['acquired']: return
     if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']: return
+    from .inference_admission import dispatch_paused
+    if dispatch_paused(): return  # enqueued now, it would only be refused and retried
     if admission_reason():return
     # Let an existing queued/running inference finish before selecting its
     # successor. DBOS owns execution and its global concurrency limit.

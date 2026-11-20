@@ -58,6 +58,17 @@ def decision(summary,now=None,own_pressure=_READ):
         return 'host_storage_emergency'
     return None
 
+# Host states during which no AI work is put on the inference queue at all. A unit queued then was dequeued, refused,
+# retried and dispatched again: ~350 dequeues in 30 min instead of ~15 while a person used the apps (2026-11-20 09:20),
+# load at exactly the wrong time, and each re-dispatch lost the unit's place. Only positive pause states: an unreadable
+# or stale summary, or one container's own CPU, never stops dispatch (execution still checks those).
+DISPATCH_PAUSE_CODES=('host_capacity_paused','host_io_pressure','host_maintenance','host_io_emergency','host_storage_emergency')
+
+def dispatch_paused():
+    """The pause reason while dispatching AI work must wait, else None."""
+    code=reason()
+    return code if code in DISPATCH_PAUSE_CODES else None
+
 def reason():
     if os.environ.get('ENGINE_INFERENCE_ADMISSION')!='host-v1':return None
     try:
