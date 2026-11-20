@@ -63,16 +63,30 @@ def declared_pending(candidate, element):
     return False
 
 
+# A unit's code that says its work waits its turn (capacity, an account, a worker's recovery), not that it failed
+# (ingestion speed, 2026-11-20: 110 climbs said required_work_failed while every one only waited:
+# inference_account_wait 60, worker_recovery 16, host_capacity_paused 5).
+WAIT_PREFIXES = ('host_', 'inference_')
+
+
+def waiting_codes():
+    from climbing_ingest_worker.agent_runtime import WAITING_CODES
+    return sorted({*WAITING_CODES, 'administrative_pause', 'provider_rate_limited', 'provider_account_unavailable',
+                   'worker_recovery'})
+
+
 def reflect_failed_work(db, candidate):
-    """A failed requirement blocks the climb and stays visible as a failure, never as absence."""
+    """A failed requirement blocks the climb and stays visible as a failure, never as absence. Work that only waits its
+    turn is not a failure: the climb shows it pending."""
     if not candidate.get('_workId') or not candidate.get('records'):
         return
     failures = db.execute('''SELECT r.id,r.kind FROM climb_dependencies d
         JOIN climb_requirements r ON r.id=d.requirement_id
         WHERE d.work_id=%s AND d.generation=%s AND d.blocking
           AND r.state NOT IN ('verified','absent') AND
-          (r.state='failed' OR EXISTS(SELECT 1 FROM units u WHERE u.id=ANY(r.work_ids) AND u.error_code IS NOT NULL AND u.completed_at IS NULL))
-        ORDER BY r.id LIMIT 513''', (candidate['_workId'], candidate['_generation'])).fetchall()
+          (r.state='failed' OR EXISTS(SELECT 1 FROM units u WHERE u.id=ANY(r.work_ids) AND u.error_code IS NOT NULL AND u.completed_at IS NULL
+            AND NOT (u.error_code=ANY(%s) OR starts_with(u.error_code,%s) OR starts_with(u.error_code,%s))))
+        ORDER BY r.id LIMIT 513''', (candidate['_workId'], candidate['_generation'], waiting_codes(), *WAIT_PREFIXES)).fetchall()
     if len(failures) > 512:
         raise ValueError('climb_processing_bound')
     if failures:
