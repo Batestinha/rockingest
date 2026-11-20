@@ -1276,13 +1276,16 @@ def deliver(db, version, facts, reason):
     stand_in = db.execute('''SELECT coalesce((SELECT d.actor_id FROM decisions d JOIN facts f ON f.id=d.fact_id
             WHERE f.version_id=%(version)s AND d.note NOT LIKE 'Automatic:%%'
             AND NOT EXISTS(SELECT 1 FROM retired_reviewers rr WHERE rr.user_id=d.actor_id) ORDER BY d.created_at DESC LIMIT 1),
-        (SELECT actor_id FROM sources WHERE id=%(source)s)) AS actor,
-        (SELECT d.actor_id FROM decisions d JOIN facts f ON f.id=d.fact_id
-            WHERE f.version_id=%(version)s AND d.note NOT LIKE 'Automatic:%%' ORDER BY d.created_at DESC LIMIT 1) AS newest''',
+        (SELECT actor_id FROM sources WHERE id=%(source)s)) AS actor''',
         {'version': version['id'], 'source': version['source_id']}).fetchone()
     actor = stand_in['actor']
-    if actor is None and stand_in.get('newest') is not None:
-        actor = stand_in['newest']
+    # The newest decider, retired or not, is read only when no current one or uploader exists (a second scan of the
+    # version's decisions on every automatic delivery otherwise, ingestion speed 2026-11-20).
+    newest = db.execute('''SELECT d.actor_id FROM decisions d JOIN facts f ON f.id=d.fact_id
+            WHERE f.version_id=%s AND d.note NOT LIKE 'Automatic:%%' ORDER BY d.created_at DESC LIMIT 1''',
+        (version['id'],)).fetchone() if actor is None else None
+    if actor is None and newest and newest.get('actor_id') is not None:
+        actor = newest['actor_id']
         if not db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='facts.stand_in_retired'
                 AND details->>'actor'=%s LIMIT 1''', (version['id'], str(actor))).fetchone():
             audit(db, None, 'facts.stand_in_retired', version['id'],
