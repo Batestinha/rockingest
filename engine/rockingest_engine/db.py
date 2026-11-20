@@ -310,9 +310,9 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
                 if blocked(db,row):continue
             workflow_id = f"unit:{row['id']}:{row['attempt']}"
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))
-            from .inference_lanes import DIRECT_PRIORITY
+            from .inference_lanes import extract_priority
             enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue='inference' if queue=='extract' else queue,
-                    priority=DIRECT_PRIORITY if queue=='extract' else None)
+                    priority=extract_priority(db, row) if queue=='extract' else None)
             record_admission(db,row)
 
 
