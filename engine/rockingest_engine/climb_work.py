@@ -574,6 +574,9 @@ def maintain(db):
     # Review loops whose next round is still queued are ended now, so their climbs say why (interpretation_budget).
     from .interpretation_budget import maintain_review_loops
     guarded(db, 'review_loops', maintain_review_loops)
+    # Queued direct and extract units take their live tier, aged, so none waits behind work that releases fewer climbs.
+    from .inference_lanes import retier_queued
+    guarded(db, 'inference_retier', retier_queued)
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.

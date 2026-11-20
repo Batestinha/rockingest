@@ -65,8 +65,10 @@ class HandoverSlotTests(unittest.TestCase):
     def test_the_holding_filter_is_the_waking_tiers(self):
         import inspect
         from rockingest_engine import inference_lanes as lanes
-        self.assertIn('coalesce(w.priority,0)<%d', inspect.getsource(lanes.direct_waiting))
-        self.assertLess(lanes.WAKING_TIERS[-1][1], lanes.DIRECT_PRIORITY, 'every waking tier sorts below DIRECT_PRIORITY')
+        self.assertIn('coalesce(w.priority,0)<=%d', inspect.getsource(lanes.direct_waiting))
+        self.assertIn('WAKING_TIERS[-1][1]', inspect.getsource(lanes.direct_waiting), 'aged idle work is not a waking tier')
+        self.assertLess(lanes.WAKING_TIERS[-1][1], lanes.AGED_FLOOR)
+        self.assertLess(lanes.AGED_FLOOR, lanes.DIRECT_PRIORITY)
 
 
 if __name__ == '__main__':

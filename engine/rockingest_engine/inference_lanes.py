@@ -15,7 +15,9 @@ PARSER_KINDS = ('parser_repair', 'parser_observe', 'parser_verify_observation')
 # At this lower priority, a queued one waits behind interpretation and parser work
 # instead, and holds no slot until DBOS starts it; while it holds none, the others
 # leave it one (interpretation_slots).
-DIRECT_PRIORITY = 10
+# Direct work that releases no held climb. 11, not 10: aged such work (AGED_FLOOR, 10) then sorts between it and the last
+# waking tier (9), so waiting longer moves it ahead of newer idle work, never ahead of work that releases climbs.
+DIRECT_PRIORITY = 11
 # Direct work that wakes held climbs goes before other direct work, still behind interpretation and
 # parser work: a sector-access reading whose sector holds climbs (sector_access.due ranks them by that
 # count) waited ~2 h behind other guides' outline rounds that hold nothing (2026-11-20, ingestion quality).
@@ -80,6 +82,56 @@ def direct_priority(unit):
     return waking_priority((unit.get('input') or {}).get('blockedClimbs'))
 
 
+# A queued direct or extract unit keeps the DBOS priority it was given at dispatch. Cabo's outline read, holding 1,730
+# climbs, was dispatched at the flat DIRECT_PRIORITY at 10:30, minutes before computed tiers, and waited behind every
+# tiered unit until 15:57 (2026-11-20). Maintenance lifts a queued unit to its live tier, and ages a queued unit that
+# releases nothing to AGED_FLOOR after AGING_SECONDS: ahead of newer idle work, never ahead of any work that releases a
+# held climb (aged into the waking tiers, 101 idle readings would have jumped every unit releasing 1-149 climbs, or with
+# them FIFO at tier 9, 17 such units would have waited ~14 h: previews, 2026-11-20 16:05), and never below DIRECT_FLOOR.
+AGING_SECONDS = 1800
+AGED_FLOOR = DIRECT_PRIORITY - 1
+RETIER_BATCH = 200
+RETIER_EVERY_SECONDS = 120
+_retiered_at = [0.0]
+
+
+def live_priority(db, row):
+    """The priority a queued unit would be dispatched at now: extract work by the climbs it releases, map work as dispatched."""
+    return direct_priority(row) if row['kind'] == 'map_calibration' else extract_priority(db, row)
+
+
+def aged_priority(priority, waited_seconds):
+    """One tier per AGING_SECONDS queued, never past AGED_FLOOR (and never raising a unit already above it)."""
+    return priority if priority <= AGED_FLOOR else max(AGED_FLOOR, priority - int(max(0, waited_seconds) // AGING_SECONDS))
+
+
+def retier_queued(db, now=None):
+    """Lift queued direct and extract units to their live tier, aged. Promotion only; bounded; audited per pass."""
+    import time
+    from .db import audit
+    clock = time.monotonic()
+    if clock - _retiered_at[0] < RETIER_EVERY_SECONDS:
+        return []
+    _retiered_at[0] = clock
+    rows = db.execute('''SELECT u.id,u.kind,u.version_id,u.input,w.workflow_uuid,w.priority,
+            extract(epoch FROM coalesce(%s,clock_timestamp()))-w.created_at/1000.0 AS waited
+        FROM dbos.workflow_status w JOIN units u ON u.workflow_id=w.workflow_uuid
+        WHERE w.queue_name='inference' AND w.status='ENQUEUED' AND w.priority>=%s AND u.receipt IS NULL
+        ORDER BY w.created_at LIMIT %s FOR UPDATE OF w SKIP LOCKED''', (now, DIRECT_FLOOR, RETIER_BATCH)).fetchall()
+    changed = []
+    for row in rows:
+        # Aged from its live tier, not from a priority an earlier pass already aged: one tier per AGING_SECONDS in all.
+        target = min(row['priority'], aged_priority(live_priority(db, row), float(row['waited'])))
+        if target < row['priority']:
+            db.execute("UPDATE dbos.workflow_status SET priority=%s WHERE workflow_uuid=%s AND status='ENQUEUED'",
+                       (target, row['workflow_uuid']))
+            changed.append({'workflowId': row['workflow_uuid'], 'kind': row['kind'], 'from': row['priority'], 'to': target,
+                            'waitedSeconds': int(row['waited'])})
+    if changed:
+        audit(db, None, 'rocksuite.inference_priority_retiered', None, {'units': changed, 'acceptedCoverage': False})
+    return changed
+
+
 def occupancy(db):
     """Parser and other units holding an inference slot: running, or queued ahead of direct work."""
     rows = db.execute('''SELECT u.kind FROM units u
@@ -99,9 +151,9 @@ def queued_ahead(db):
 
 def direct_waiting(db, holding=False):
     """Whether direct work waits on the inference queue while none of it holds a slot. With ``holding``, only direct work
-    that releases held climbs (a waking tier, below DIRECT_PRIORITY) counts."""
+    that releases held climbs (a waking tier; aged idle work at AGED_FLOOR is not one) counts."""
     from .interpretation import KINDS
-    tier = (' AND coalesce(w.priority,0)<%d' % DIRECT_PRIORITY) if holding else ''
+    tier = (' AND coalesce(w.priority,0)<=%d' % WAKING_TIERS[-1][1]) if holding else ''
     return db.execute('''SELECT count(*) FILTER (WHERE NOT ''' + _HELD + tier + ''')>0
             AND count(*) FILTER (WHERE ''' + _HELD + ''')=0 AS waiting
         FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
