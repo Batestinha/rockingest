@@ -8,16 +8,35 @@ slot to the other. Nothing here spends, refunds or reorders semantic work.
 """
 CAPACITY = 2
 PARSER_KINDS = ('parser_repair', 'parser_observe', 'parser_verify_observation')
+# Climb preparation and map work enqueue themselves on the inference queue, each
+# guide's as soon as it is admissible. At DBOS's default priority, the 13+ queued
+# ones held both slots on paper: interpretation, which is only enqueued into a
+# free slot, had none from 21:44 to past midnight (2026-11-19, ingestion quality).
+# At this lower priority, a queued one waits behind interpretation and parser work
+# instead, and holds no slot until DBOS starts it; while it holds none, the others
+# leave it one (interpretation_slots).
+DIRECT_PRIORITY = 10
+_HELD = "(w.status='PENDING' OR coalesce(w.priority,0)<%s)" % DIRECT_PRIORITY
 
 
 def occupancy(db):
-    """Parser and other units queued or running on the inference queue."""
+    """Parser and other units holding an inference slot: running, or queued ahead of direct work."""
     rows = db.execute('''SELECT u.kind FROM units u
         JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
         WHERE u.receipt IS NULL AND w.queue_name='inference'
-        AND w.status IN ('ENQUEUED','PENDING')''').fetchall()
+        AND w.status IN ('ENQUEUED','PENDING') AND ''' + _HELD).fetchall()
     parser = sum(r['kind'] in PARSER_KINDS for r in rows)
     return parser, len(rows) - parser
+
+
+def direct_waiting(db):
+    """Whether direct work waits on the inference queue while none of it holds a slot."""
+    from .interpretation import KINDS
+    return db.execute('''SELECT count(*) FILTER (WHERE NOT ''' + _HELD + ''')>0
+            AND count(*) FILTER (WHERE ''' + _HELD + ''')=0 AS waiting
+        FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+        WHERE u.receipt IS NULL AND w.queue_name='inference' AND w.status IN ('ENQUEUED','PENDING')
+        AND NOT (u.kind=ANY(%s))''', (list(KINDS) + list(PARSER_KINDS),)).fetchone()['waiting']
 
 
 def interpretation_waiting(db):
@@ -68,4 +87,7 @@ def interpretation_slots(db, running, capacity=CAPACITY):
     free = capacity - max(running,parser+other)
     if free <= 0:
         return 0
-    return free - 1 if parser == 0 and parser_due(db) else free
+    if parser == 0 and parser_due(db):
+        free -= 1
+    # Direct work waits behind interpretation; while it holds no slot, it gets the next one.
+    return free - 1 if free > 0 and direct_waiting(db) else free
