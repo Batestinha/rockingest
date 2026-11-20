@@ -792,9 +792,14 @@ def prioritize_pending(db):
     # slot; an empty blocker list on unseen work is not a reason to postpone
     # recovery until the entire source has been discovered. Backoff, the
     # three-known/one-discovery split and proof checks still apply.
+    # A fresh (fast-lane) ticket takes a known slot even if its climb was never assembled: a climb that waited only
+    # on its guide's verified outline has no assembly yet, and ranked among first-time climbs it got the
+    # DISCOVERY_SLOTS alone (430 such climbs at 3 a pass, ~6 h, their media and access work not even planned,
+    # 2026-11-20). First-time climbs keep their own slots.
     selected=db.execute('''WITH candidates AS (
         SELECT q.workflow_uuid,q.created_at,w.id,w.assembly_id,
-            row_number() OVER (PARTITION BY w.assembly_id IS NULL ORDER BY
+            (w.assembly_id IS NULL AND NOT q.workflow_uuid=ANY(%s::text[])) discovery,
+            row_number() OVER (PARTITION BY w.assembly_id IS NULL AND NOT q.workflow_uuid=ANY(%s::text[]) ORDER BY
                 CASE WHEN q.workflow_uuid=ANY(%s::text[]) THEN 0 ELSE 1 END,
                 CASE WHEN w.state IN ('imported','ready','queued') OR (w.state='failed' AND (w.assembly_id IS NULL OR EXISTS(
                     SELECT 1 FROM climb_assemblies a WHERE a.id=w.assembly_id AND a.state='ready'))) THEN 0 ELSE 1 END,
@@ -809,9 +814,9 @@ def prioritize_pending(db):
         AND (w.retry_at IS NULL OR w.retry_at<=now()))
         SELECT q.workflow_uuid FROM candidates c JOIN dbos.workflow_status q USING(workflow_uuid)
         WHERE q.status='ENQUEUED' AND q.queue_name=%s AND q.priority=100
-        ORDER BY CASE WHEN c.assembly_id IS NULL THEN c.position>%s ELSE c.position>%s END,
+        ORDER BY CASE WHEN c.discovery THEN c.position>%s ELSE c.position>%s END,
             c.position,c.created_at,c.id LIMIT %s FOR UPDATE OF q SKIP LOCKED''',
-        (fresh_ids, list(CONTEXT_BLOCKERS), list(WORK_BLOCKERS), QUEUE, POLICY, QUEUE,
+        (fresh_ids, fresh_ids, fresh_ids, list(CONTEXT_BLOCKERS), list(WORK_BLOCKERS), QUEUE, POLICY, QUEUE,
          DISCOVERY_SLOTS, KNOWN_SLOTS, KNOWN_SLOTS + DISCOVERY_SLOTS)).fetchall()
     # Aging: the ranked batch refills as soon as it starts, so it took every slot
     # and retained tickets waited up to 59 h (2026-11-19) for changes nobody
@@ -975,7 +980,8 @@ def owner_references(db,job,rows,owner):
 
 _PHASES = contextvars.ContextVar('climb_completion_phases', default=None)
 # Completions slower than this log where their time went (one line each).
-SLOW_COMPLETION_SECONDS = 30
+# Phases are logged from 5 s: at 30 s nothing was logged while Cabo's completions took ~10-12 s each (2026-11-20).
+SLOW_COMPLETION_SECONDS = 5
 
 
 def phase(name):

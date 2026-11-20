@@ -507,6 +507,44 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertNotIn(tickets[6],chosen,'other owed work still blocks it')
             self.assertEqual(len(chosen),4)
 
+    def test_a_fresh_climb_never_assembled_takes_a_known_slot(self):
+        # 2026-11-20: 430 climbs waiting only on their guide's verified outline had no assembly, so they ranked among
+        # first-time climbs: with the known slots full of assembled climbs they got the discovery slots alone, 3 a pass.
+        from rockingest_engine import climb_work as work,climb_requirements as requirements
+        from rockingest_engine.db import enqueue
+        f=self.fixture();fixtures=[f,*[self.fixture(f) for _ in range(10)]]
+        with connect() as db,db.transaction(force_rollback=True):
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            jobs={str(r['subject_id']):r for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            outline=requirements.require(db,f['version'],'guide','guide-outline',{'n':1})
+            requirements.finish(db,outline['id'],'verified',receipt={'verificationId':uid()})
+            assembly=uid()
+            db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,'{}','pending')",
+                       (assembly,f['version'],uid(),f['subject'],'a'*64))
+            tickets=[]
+            for index,fixture in enumerate(fixtures):
+                job=jobs[fixture['subject']];key=f"complete-climb:{job['id']}:1";tickets.append(key)
+                enqueue(db,'complete_climb',key,[str(job['id']),1],queue='climbs')
+                kind='fresh' if index<4 else 'assembled' if index<7 else 'first'
+                # fresh: waited only on the verified outline (owed work, all satisfied), never assembled;
+                # assembled: known climbs waiting on owed work no requirement lists; first: first-time climbs.
+                db.execute("""UPDATE climb_work SET queued_generation=1,completed_generation=1,generation=1,assembly_id=%s,
+                    state=%s,blocker=%s WHERE id=%s""",(assembly if kind=='assembled' else None,
+                    {'fresh':'waiting','assembled':'blocked','first':'pending'}[kind],
+                    Jsonb({'fresh':['guide_outline_pending'],'assembled':['pending_work:line'],'first':[]}[kind]),job['id']))
+                if kind=='fresh':
+                    requirements.attach(db,job['id'],1,[outline])
+                # The others are older: by age alone they would go first.
+                db.execute("UPDATE dbos.workflow_status SET created_at=(extract(epoch FROM now())*1000)::bigint-%s WHERE workflow_uuid=%s",
+                           ((60+index)*1000 if kind=='fresh' else (600+index)*1000,key))
+            with old_batch(work): work.prioritize_pending(db)
+            chosen={r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=1",(tickets,))}
+            self.assertEqual(len(chosen&set(tickets[:4])),3,'fresh climbs take the known slots, assembled or not')
+            self.assertEqual(len(chosen&set(tickets[7:])),1,'first-time climbs keep their discovery slot')
+            self.assertEqual(len(chosen),4)
+
     def test_a_climb_approved_after_its_last_judgement_jumps_the_retained_backlog(self):
         from rockingest_engine import climb_work as work
         from rockingest_engine.db import enqueue
