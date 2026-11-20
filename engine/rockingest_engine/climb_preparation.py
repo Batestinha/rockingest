@@ -45,6 +45,9 @@ def prepare(db, version, candidate, rows):
     records = candidate['records']
     from .climb_work import outline_structure
     outline = outline_structure(db, version)
+    # A sector whose source states no approach: its verified verdict, where delivery is enabled (access_omission).
+    from .access_omission import settle as settle_not_stated
+    settle_not_stated(db, version, candidate, outline)
     for record in records:
         fields = record['fields']
         if fields['kind'] not in ('SECTOR', 'AREA', 'REGION'):

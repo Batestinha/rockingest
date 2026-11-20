@@ -37,6 +37,8 @@ POSITION_KINDS = frozenset(('pin', 'earth_view', 'view'))
 ACCESS_KINDS = frozenset(('directions', 'track_file'))
 # Elements an absence of which an original's map links can contradict.
 LOCATION_ELEMENTS = frozenset(('location',))
+# A sector's approach (access_omission): its original's links, and the maps they lead to, can draw the walk.
+ACCESS_ELEMENTS = frozenset(('approach',))
 # Elements an unread linked document of the source itself (an attachment's topo) can hold.
 PICTURE_ELEMENTS = frozenset(('photograph', 'line'))
 MOST_MARKERS, MOST_LINES = 200, 100
@@ -669,7 +671,7 @@ def absence_blockers(db, version, element, evidence, identity=None, climb=None):
                 ['original_linked_document_unreadable:' + code for code in ours] +
                 (['original_linked_document_unbound:%d' % owed] if owed else []) +
                 (['original_linked_document_unbound_parked:%d' % parked] if parked else []))
-    if element not in LOCATION_ELEMENTS or not needs_links(db, version):
+    if element not in LOCATION_ELEMENTS | ACCESS_ELEMENTS or not needs_links(db, version):
         return []
     found = index(db, version)
     if found is None or any(link['kind'] == 'my_map' and 'mapRead' in link and link['mapRead'] is None

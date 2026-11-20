@@ -164,25 +164,16 @@ def _lines(db, version, subjects, budget, shared=None):
     return said
 
 
-def shared_lines(db, version, structure, place, members, budget):
-    """When a sector's own readings say nothing about reaching it: its sibling's page, and its area.
-
-    The outline often makes a sub-sector its own sector while the guide lists its climbs in a sibling sector's
-    page, whose "how to get there" was read for that sibling: Praia Adraga's boulders in Praia do Cavalo's route
-    table, Boulder do Abano in Cinzentos's (Cabo da Roca, 2026-11-19). Neither was ever read, so both waited for
-    good. A page counts only when it reads exactly ONE other outline sector and that sector is a sibling under
-    the same parent; a page listing several sectors (a guide-wide boulder list) never does. The parent area's own
-    words count too. Each line says whose words they are, and the verifier confirms each claim quoting one also
-    describes reaching THIS sector (claims: shared_applies)."""
+def shared_places(db, version, structure, me, members):
+    """(siblings, parent) whose words also describe reaching sector ``me``: each sibling under the same parent whose
+    page is one of ``members``'s pages and reads exactly ONE other outline sector, and the parent area; or None."""
     from collections import defaultdict
-    from .climb_omission_evidence import sector_members
     from .guide_outline import LEGACY_KINDS
     from .map_access import _outline_sector
-    nodes, legacy = structure['nodes'], structure.get('legacy') or {}
-    me = place['subject']
+    nodes = structure['nodes']
     parent = (nodes.get(me) or {}).get('parentSubjectId')
     if not parent or parent not in nodes:
-        return []
+        return None
     pages = [row['page_id'] for row in db.execute('''SELECT DISTINCT f.page_id FROM facts f
         JOIN source_entity_bindings b ON b.entity_key=f.subject_key WHERE f.version_id=%s AND b.source_subject_id=ANY(%s::uuid[])
         AND f.page_id IS NOT NULL AND NOT f.superseded AND NOT f.removed LIMIT 200''', (version['id'], sorted(members))).fetchall()]
@@ -196,6 +187,26 @@ def shared_lines(db, version, structure, place, members, budget):
             read[str(row['page_id'])].add(sector)
     siblings = sorted({next(iter(sectors)) for sectors in read.values()
                        if len(sectors) == 1 and nodes[next(iter(sectors))].get('parentSubjectId') == parent})
+    return siblings, parent
+
+
+def shared_lines(db, version, structure, place, members, budget):
+    """When a sector's own readings say nothing about reaching it: its sibling's page, and its area.
+
+    The outline often makes a sub-sector its own sector while the guide lists its climbs in a sibling sector's
+    page, whose "how to get there" was read for that sibling: Praia Adraga's boulders in Praia do Cavalo's route
+    table, Boulder do Abano in Cinzentos's (Cabo da Roca, 2026-11-19). Neither was ever read, so both waited for
+    good. A page counts only when it reads exactly ONE other outline sector and that sector is a sibling under
+    the same parent; a page listing several sectors (a guide-wide boulder list) never does. The parent area's own
+    words count too. Each line says whose words they are, and the verifier confirms each claim quoting one also
+    describes reaching THIS sector (claims: shared_applies)."""
+    from .climb_omission_evidence import sector_members
+    nodes, legacy = structure['nodes'], structure.get('legacy') or {}
+    places = shared_places(db, version, structure, place['subject'], members)
+    if not places:
+        # A sector with no parent area has no sibling or area to share: nothing said, never a failed pass.
+        return [], {}
+    siblings, parent = places
     said, used = [], {}
     for sibling in siblings:
         label = 'page of ' + (nodes[sibling].get('name') or 'another sector')

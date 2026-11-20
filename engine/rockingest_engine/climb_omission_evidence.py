@@ -30,6 +30,8 @@ def recovery_targets(graph,elements,published):
         elif element=='photograph':fields.update(('rock_photo','topo_reference'));features.update(('rock_photo','topo_reference'))
         elif element=='line':fields.update(('topo_line','topo_reference'));features.update(('route_line','topo_reference'))
         elif element=='guidebook_map':fields.add('spatial_observation');features.update(('map_figure','map_marker'))
+        elif element=='approach':fields.update(('access','access_description','approach','approach_description','source_access',
+            'source_landing','source_info','description','hazard','approach_route','served_by_parking','spatial_observation'))
     selected={t for t in published if t.startswith('entity:')}
     selected.update('claim:'+c['id'] for c in graph['claims'] if c['field'] in fields and 'claim:'+c['id'] in published)
     selected.update('feature:'+f['id'] for f in graph['features'] if f['kind'] in features and 'feature:'+f['id'] in published)
@@ -81,6 +83,55 @@ SHARED_LOCATION_SCOPE = ('Shared SECTOR question: decide whether the supplied or
     'UNRESOLVED when this slice cannot establish it. Originals marked imageOmitted are photographs or topos: they show '
     'where a line runs on its rock, not a geographic position, so only their printed text is part of this question. '
     'Guide maps keep their images. Assess this complete slice; other slices in scopeManifest are assessed separately.')
+
+
+SHARED_APPROACH_SCOPE = ('Shared SECTOR access question: decide whether the supplied originals state how to walk to this '
+    'sector: written directions, a path or trail, a walking time or distance from a parking, road or landmark, a map or '
+    'linked map that draws the walk, or words saying its rocks stand right by the parking. A parking, a road or the '
+    'sector\'s position alone is not an approach. Words written for another sector count only where they also describe '
+    'reaching this one. PRESENT: name the page and say exactly where the directions are, so the source interpretation '
+    'can recover them. ABSENT: no supplied original states any way to walk to this sector; cite every page you '
+    'inspected. UNRESOLVED when this slice cannot establish it (illegible, cut off, or the directions are on a page not '
+    'supplied: name it). Assess this complete slice; other slices in scopeManifest are assessed separately.')
+
+
+def shared_approach(db, version, structure, sector, node):
+    """One approach question shared by every climb of an outline sector (access_omission), or None.
+
+    It reads the full original pages, never the readings: the sector's own, its qualifying sibling's and its parent
+    area's (sector_access.shared_places), so directions the readings dropped come back PRESENT instead of being
+    declared missing (Praia da Ursa, 2026-11-19: what Rockingest did not find is not what the guide does not say).
+    Guide maps keep their images, since a map can draw the walk; other pictures show only their printed text."""
+    from . import original_signals
+    from .sector_access import shared_places
+    members = sector_members(db, version, structure, node)
+    subjects = set(members)
+    places = shared_places(db, version, structure, node, members)
+    if places:
+        siblings, parent = places
+        for sibling in siblings:
+            subjects |= sector_members(db, version, structure, sibling)
+        subjects |= {parent} | {s for s, n in structure['legacy'].items() if n == parent}
+    scope = [str(r['page_id']) for r in db.execute('''SELECT DISTINCT f.page_id FROM facts f
+        JOIN source_entity_bindings b ON b.entity_key=f.subject_key WHERE f.version_id=%s
+        AND b.source_subject_id=ANY(%s::uuid[]) AND f.page_id IS NOT NULL AND NOT f.superseded AND NOT f.removed
+        AND '''+active_sql()+''' LIMIT 2049''', (version['id'], sorted(subjects))).fetchall()]
+    if not scope or len(scope) > 2048:
+        return None
+    maps = set((structure['nodes'][node].get('guideMaps') or {}).get('pageNumbers') or []) | {r['number'] for r in db.execute(
+        '''SELECT p.number FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id
+        WHERE c.version_id=%s AND c.status='fitted' ''', (version['id'],)).fetchall()}
+    pages = []
+    for page in db.execute('''SELECT id,number,sha256,image_blob,text,title,url FROM pages
+            WHERE id=ANY(%s::uuid[]) ORDER BY number,id''', (sorted(scope),)).fetchall():
+        if page['image_blob'] and page['number'] not in maps:
+            page = {**page, 'image_blob': None, 'imageOmitted': page['image_blob']}
+        pages.append(page)
+    return {'elements': ['approach'], 'subjectIds': sorted(subjects), 'pages': original_signals.annotate(db, version, pages),
+            'shared': {'scope': 'sector', 'id': sector['id'], 'name': sector['fields'].get('name', ''), 'subjectId': node}}
+
+
+SHARED_SCOPES = {'location': SHARED_LOCATION_SCOPE, 'approach': SHARED_APPROACH_SCOPE}
 
 
 def sector_members(db, version, structure, node):

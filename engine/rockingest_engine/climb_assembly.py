@@ -474,7 +474,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         'previousRevisionId': head['revision_id'] if head else None, 'operation': 'UPSERT',
         'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 6, 'dependencySha256': candidate['dependencySha256'],
                      'completedAt': datetime.now(timezone.utc).isoformat(),
-                     'assessmentIds': sorted(set(assessment_ids(records)) | {r['assessmentId'] for r in [*candidate.get('approachRouting', []),*candidate.get('traceReceipts', [])]})},
+                     'assessmentIds': sorted(set(assessment_ids(records)) | {r['assessmentId'] for r in [*candidate.get('approachRouting', []),*candidate.get('traceReceipts', []),*candidate.get('accessOmissions', [])]})},
         'records': records, 'approvals': sorted(approvals.values(), key=lambda r: r['requestId']),
         'sources': [{'sourceDocumentId': str(r['id']), 'sha256': r['sha256']} for r in source_rows],
         'releaseContextIds': sorted(set(head['context_ids'] if head else []) - {r['id'] for r in records}),

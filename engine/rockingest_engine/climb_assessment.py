@@ -185,7 +185,7 @@ def ask(db, version, candidate, question, *, plan=True):
             'dependencySha256': dependency, 'subjectIds': question['subjectIds'],
             'climb': identity, 'elements': [element], 'evidence': evidence, 'images': images,
             'scopeManifest': basis['originals'], 'sourceCaptureClosed': True,
-            'assessmentScope': original.SHARED_LOCATION_SCOPE if shared else
+            'assessmentScope': original.SHARED_SCOPES.get(element, original.SHARED_LOCATION_SCOPE) if shared else
                 'Assess this question against this complete original evidence slice. '
                 'Other slices in scopeManifest are assessed separately. Identify any additional original '
                 'needed outside that manifest. Uninspected or unreadable evidence is UNRESOLVED, not ABSENT.'}
