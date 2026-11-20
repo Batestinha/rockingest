@@ -19,6 +19,7 @@ import hashlib
 import json
 import re
 import unicodedata
+import uuid
 
 RECIPE = 'rockexplorer-access-v2'
 STAGE = 'sector_access'
@@ -338,6 +339,12 @@ def sector_context(db, version, structure, place_key, place):
         # The guide states its parkings once, for the area, and its sectors say "10 minutes from parking P1" (São Pedro,
         # Baía do Mexilhoeiro, Purgatório, 2026-11-20): with no positioned parking of its own, the area's are listed too.
         parkings += worth_listing(said, area_parkings(db, version, structure, place['subject']))
+    if not any(parking.get('point') for parking in parkings) and book_parkings_on(db):
+        # Nor its area's: the parkings another excerpt of the same declared book prints for this area, under the label
+        # this sector's lines print (Serra de Sintra "from park P1", 2026-11-20). Asked of the verifier, never decided.
+        parkings += [{'name': b['name'], 'point': b['point'], 'where': b['sharedFrom'], 'basis': 'book', 'label': b['label'],
+                      'sharedFrom': b['sharedFrom'], 'book': {'sourceId': b['sourceId'], 'versionId': b['versionId'], 'fact': b['fact']}}
+                     for b in book_parkings(db, version, structure, place['subject'], said)]
     drawn = [{'name': row['name'], 'parking': row['parking']} for row in db.execute('''SELECT DISTINCT f.value->>'name' AS name,
         f.value->'parking'->>'name' AS parking FROM facts f WHERE f.version_id=%s AND f.subject_key=%s AND f.recipe=%s
         AND f.field='approach_route' AND NOT f.superseded AND NOT f.removed ORDER BY 1,2''',
@@ -388,6 +395,26 @@ def parking_refs(parkings, said):
             others += 1
             listed[f'K{others}'] = parking
     return listed
+
+
+# Off until a person switches it on (sidecar-e7, 2026-11-20): a parking another excerpt of the same declared book prints is
+# asked for a sector only then, and delivered only as that excerpt's parking serving this sector (owner 2.6.6 served-by),
+# never as a parking of this source. python -m rockingest_engine.sector_access --book-parkings on --by NAME --request ID
+BOOK_SWITCH = 'sources.book_parkings_switch'
+BOOK_RESOURCE = str(uuid.uuid5(uuid.NAMESPACE_URL, 'rockingest:' + BOOK_SWITCH))
+
+
+def book_parkings_on(db):
+    row = db.execute('SELECT details FROM audit WHERE resource_id=%s AND action=%s ORDER BY created_at DESC,id DESC LIMIT 1',
+                     (BOOK_RESOURCE, BOOK_SWITCH)).fetchone()
+    return bool(row and ((row.get('details') if hasattr(row, 'get') else None) or {}).get('enabled') is True)
+
+
+def switch_book_parkings(db, enabled, by, request_id):
+    from .db import audit
+    if not by or not request_id:
+        raise ValueError('book_parkings_switch_incomplete')
+    audit(db, None, BOOK_SWITCH, BOOK_RESOURCE, {'enabled': bool(enabled), 'by': by, 'requestId': request_id})
 
 
 def book_parkings(db, version, structure, node, said):
@@ -780,6 +807,10 @@ def claims(context, reading):
         if not stated.get('parking'):
             words = ' '.join(filter(None, (stated.get('quote'), stated.get('name'), stated.get('lookup'))))
             asked = [*pins, *(ref for ref in printed if len(printed) == 1 or landmark_shared(context['parkings'][ref], words))]
+            # A declared book's parking under the very label these words print ("park P1": that excerpt's "Place P1").
+            said_labels = {f'P{int(n)}' for n in PRINTED_LABEL.findall(words)}
+            asked += [ref for ref, p in sorted(context['parkings'].items()) if p.get('basis') == 'book' and p.get('point')
+                      and p.get('label') in said_labels]
             for ref in list(dict.fromkeys(asked))[:3]:
                 found.append({'id': f'K{index}{ref}', 'kind': 'parking_match', 'quote': stated['quote'], 'name': stated['name'],
                               'parking': ref, 'sharedFrom': context['parkings'][ref]['sharedFrom']})
@@ -1085,6 +1116,10 @@ def wanted_facts(context, reading, confirmed, held=None):
                 parking = context['parkings'][same[0]]  # The guide's words name a parking it places elsewhere: that one.
         if settled and mapped(context, parking):
             continue  # The guide's map states this parking already: one parking.
+        if settled and parking.get('basis') == 'book':
+            # Another excerpt's parking: never a parking of this source. Held until it is delivered as serving this sector.
+            held.append({'kind': 'book_parking', 'quote': stated['quote'], 'parking': parking['name'], 'book': parking['book']})
+            continue
         if settled:
             wanted.append(('served_by_parking', f"{sector}|v2|{parking['name']}",
                            {'schemaVersion': 1, 'parking': _parking_value(landmark_named(context, parking, stated)),
@@ -1113,6 +1148,10 @@ def wanted_facts(context, reading, confirmed, held=None):
             parking = context['parkings'][same[0]] if len(same) == 1 else parking
         if direction_label(approach['quote']):
             continue  # A map's arrow to a neighbouring place, not a walk (direction_label).
+        if parking and parking.get('basis') == 'book':
+            # A walk from another excerpt's parking: kept, as before, without a parking of this source; the start is held.
+            held.append({'kind': 'book_parking_start', 'quote': approach['quote'], 'parking': parking['name'], 'book': parking['book']})
+            parking = None
         named = [trail for trail in drawn if plain(trail['name']) and plain(trail['name']) in plain(approach['quote'])]
         if parking and any(trail['parking'] and same_parking({'name': trail['parking']}, parking) for trail in drawn):
             continue  # The map draws this walk from this parking: the trail is the approach.
@@ -1627,3 +1666,22 @@ def near_landmarks(db, version, place_key):
                 found.setdefault(plain(item['query']), {'query': item['query'], 'found': (item.get('found') or '')[:200],
                                                         'point': item['point']})
     return [found[key] for key in sorted(found)][:MOST_NEAR_LANDMARKS]
+
+
+def main(argv=None):
+    import argparse
+    from .db import connect
+    parser = argparse.ArgumentParser(description='Sector access switches')
+    parser.add_argument('--book-parkings', choices=('on', 'off'), help="ask a declared book's parkings for its sectors")
+    parser.add_argument('--by')
+    parser.add_argument('--request')
+    args = parser.parse_args(argv)
+    with connect() as db:
+        if args.book_parkings:
+            switch_book_parkings(db, args.book_parkings == 'on', args.by, args.request)
+            db.commit()
+        print(json.dumps({'bookParkings': book_parkings_on(db)}))
+
+
+if __name__ == '__main__':
+    main()
