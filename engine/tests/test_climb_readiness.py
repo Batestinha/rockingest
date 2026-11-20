@@ -30,6 +30,7 @@ class CurrentClimbReadiness(unittest.TestCase):
             CREATE TEMP TABLE decisions(fact_id uuid,fact_sha256 text,decision text,request_id uuid,actor_id uuid);
             CREATE TEMP TABLE decision_requests(id uuid,state text,input jsonb DEFAULT '{}');
             CREATE TEMP TABLE deliveries(id uuid,state text);
+            CREATE TEMP TABLE retired_reviewers(user_id uuid);
             CREATE TEMP TABLE interpretation_units(id uuid,version_id uuid,state text,revision_id uuid,evidence_blob text,page_ids jsonb);
             CREATE TEMP TABLE interpretation_publications(interpretation_id uuid,fact_id uuid);
             CREATE TEMP TABLE interpretation_projection_heads(interpretation_id uuid PRIMARY KEY,
@@ -92,6 +93,28 @@ class CurrentClimbReadiness(unittest.TestCase):
         self.assertTrue(self.ready())
         self.db.execute("UPDATE interpretation_units SET state='verifying'")
         self.assertFalse(self.ready(),'A current comparison still requires its native checks')
+
+    def test_a_settled_reading_holds_only_what_it_withheld(self):
+        # A budget or review-loop settlement published the unaccepted rock as uncertain: a review question, not work
+        # (2026-11-20). What an identity check rejected was withheld, and only that keeps holding it, visibly.
+        self.db.execute('ALTER TABLE interpretation_units ADD COLUMN settled_revision_id uuid')
+        self.root_row(state='complete',revision=self.revision)
+        self.db.execute('UPDATE interpretation_units SET settled_revision_id=revision_id')
+        self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s)',(self.root,self.fact))
+        issues=[]
+        with patch('rockingest_engine.interpretation.check_status',return_value=({'entity:rock':'h'},self.checks)), \
+                patch('rockingest_engine.interpretation.findings',side_effect=lambda db,identifier:list(issues)), \
+                patch('rockingest_engine.knowledge.validate',return_value=[]):
+            self.assertTrue(self.ready())
+            issues.append({'target':'entity:rock','code':'identity','property':'record','origin':'semantic',
+                           'reason':'Another reading gives this rock a different key.'})
+            why={}
+            self.assertNotIn(self.subject,settled_subjects(self.db,self.version,[self.subject],why=why))
+            self.assertEqual(why[self.subject],{'withheld'})
+            self.db.execute('UPDATE interpretation_units SET settled_revision_id=NULL')
+            why={}
+            self.assertNotIn(self.subject,settled_subjects(self.db,self.version,[self.subject],why=why))
+            self.assertEqual(why[self.subject],{'open'},'a reading that has not settled holds it as work')
 
     def test_live_publication_from_retired_root_keeps_its_native_checks(self):
         self.root_row(revision=self.revision)

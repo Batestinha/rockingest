@@ -38,13 +38,11 @@ def spent_root(row):
 
     A technical recheck keeps the original budget, so reopening this source only
     blocks and republishes it again, changing the inputs of every comparison
-    that cites it (Cabo 2026-11-02: one root settled 37 times). A root parked as a
-    review loop is spent while it stays parked; human feedback reopens it.
+    that cites it (Cabo 2026-11-02: one root settled 37 times). A review loop
+    settled at its current reading is spent the same way; human feedback reopens it.
     """
-    if row.get('settled_reason')==LOOP_REASON and row.get('state')=='complete':
-        return True
-    return row['technical_blocker']=='interpretation_budget_exhausted' or (
-        row['settled_reason']=='interpretation_budget_exhausted' and bool(row['settled_revision_id'])
+    return row['technical_blocker'] in SPENT or (
+        row['settled_reason'] in SPENT and bool(row['settled_revision_id'])
         and str(row['settled_revision_id'])==str(row['revision_id']))
 
 
@@ -53,6 +51,7 @@ def spent_root(row):
 # ever: Cabo da Roca's 88515cbe asked for a route-table row outside its slice and a region key the comparison rejects,
 # 66 reviews and 67 repairs over 13 epochs; the 13 roots of 10 rounds or more took 24% of a day's interpretation calls.
 LOOP_REASON = 'interpretation_review_loop'
+SPENT = ('interpretation_budget_exhausted', LOOP_REASON)
 LOOP_KINDS = ('review_interpretation', 'repair_interpretation', 'diagnose_interpretation')
 # The same findings raised again by this many consecutive reviews, with no fewer of them, are stagnation.
 LOOP_WINDOW = 3
@@ -94,24 +93,40 @@ def review_loop(db, row):
     return None
 
 
-def park_loop(db, row, unit, loop):
-    """Stop a review loop: the root completes unverified at its current reading, and publishes only what its checks
-    accepted. Unlike a budget settlement, its unaccepted records are NOT published as uncertain: Cabo da Roca's three
-    loops holding Tweedledum would have published 966 unaccepted records as uncertain, each a doubt for a person (2026-11-20). Its open findings stay open,
-    and its subjects stop waiting on work that would not finish. Human feedback reopens it (review_loop then allows
-    REOPEN_ROUNDS); a climb's technical recheck does not (spent_root)."""
-    from psycopg.types.json import Jsonb
-    from .db import audit
-    from .interpretation import finish_verified
-    db.execute("""UPDATE units SET receipt=%s,completed_at=now(),retry_at=NULL,error_code=NULL
-        WHERE id=%s AND receipt IS NULL""", (Jsonb({'reviewLoop': loop, 'acceptedCoverage': False}), unit['id']))
-    db.execute('UPDATE interpretation_units SET settled_revision_id=NULL WHERE id=%s', (row['id'],))
-    finish_verified(db, {**row, 'settled_revision_id': None}, verified=False)
-    db.execute('UPDATE interpretation_units SET technical_blocker=NULL,blocked_at=NULL,settled_reason=%s WHERE id=%s',
-               (LOOP_REASON, row['id']))
-    audit(db, None, 'interpretation.review_loop_parked', row['id'],
-          {**loop, 'workId': str(unit['id']), 'revisionId': str(row['revision_id']) if row['revision_id'] else None,
-           'acceptedCoverage': False, 'humanInputRequired': False})
+def settle_loop(db, row, unit, loop):
+    """End a review loop the way an exhausted budget ends: the root settles at its current reading.
+
+    Ingestion never waits for a person (user, 2026-11-01): the unverified readings are handed over as uncertain, each
+    with its open finding as the note, and become review questions. What an identity or structural finding rejects is
+    never published (guarded_targets), and climbs that need it say identity_unresolved."""
+    import json
+    from . import blobs
+    from .completion_policy import enabled, block
+    if not enabled(db, row['version_id']):
+        return settle(db, row, unit, loop)
+    from .interpretation import check_status, findings, graph_for
+    from .interpretation_publish import publish
+    graph = graph_for(db, row); packet = json.loads(blobs.read(row['evidence_blob']))
+    deps, checks = check_status(db, row, graph, packet)
+    publish(db, row, graph, packet, checks, deps, unit['id'], {f['target'] for f in findings(db, row['id'])})
+    # Settled in the same maintenance pass (completion_policy.settle_blocked); budget recovery never reopens it.
+    block(db, row, unit, LOOP_REASON, loop)
+
+
+# Open findings that keep a record out of a settled reading's uncertain publication: what an identity check or the
+# structure rejects is not an uncertain value but possibly another place, or no place. Cabo da Roca's 88515cbe would
+# otherwise have published its region under the key the identity comparison rejected (2026-11-20).
+IDENTITY_CODES = frozenset({'identity', 'unknown_existing_identity', 'invalid_identity', 'identity_not_in_evidence',
+                            'duplicate_existing_identity'})
+
+
+def guarded_targets(issues):
+    """Targets of open findings an identity check or the structure raised: never published uncertain.
+
+    An identity finding about a record's parent (parentId) disputes where it belongs, not which place it is: like a
+    containment finding, its record is published uncertain with the finding as its note."""
+    return {issue['target'] for issue in issues if issue['target'] != 'graph' and (issue.get('origin') == 'structural'
+            or issue.get('code') in IDENTITY_CODES and issue.get('property') != 'parentId')}
 
 
 def epoch(row):

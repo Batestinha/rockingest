@@ -1,4 +1,4 @@
-"""A review and repair loop stops before another paid round, across epochs, and keeps what was verified (2026-11-20)."""
+"""A review and repair loop stops before another paid round, across epochs, and settles without publishing identity rejections (2026-11-20)."""
 import datetime
 import inspect
 import unittest
@@ -88,42 +88,69 @@ class TheLoopStopsAcrossEpochs(unittest.TestCase):
         self.assertIsNone(budget.review_loop(db, ROOT))
 
 
-class ParkingKeepsWhatWasVerified(unittest.TestCase):
-    def park(self):
-        writes = []
+class TheBoundSettlesLikeAnExhaustedBudget(unittest.TestCase):
+    loop = {'reason': 'lifetime_rounds', 'rounds': 146, 'epochRounds': 24, 'lifetimeRounds': 60}
 
-        class Db:
-            def execute(self, sql, params=None):
-                writes.append((sql, params))
-        loop = {'reason': 'lifetime_rounds', 'rounds': 146, 'epochRounds': 24, 'lifetimeRounds': 60}
-        with patch('rockingest_engine.interpretation.finish_verified') as finish, \
-                patch('rockingest_engine.interpretation_publish.publish') as publish, \
-                patch('rockingest_engine.interpretation_publish.reconcile') as reproject, \
-                patch('rockingest_engine.db.audit') as audit:
-            budget.park_loop(Db(), ROOT, {'id': 'unit-7'}, loop)
-        return writes, finish, publish, reproject, audit
+    def settle(self, enabled):
+        with patch('rockingest_engine.completion_policy.enabled', return_value=enabled), \
+                patch('rockingest_engine.completion_policy.block') as block, \
+                patch.object(budget, 'settle') as legacy, \
+                patch('rockingest_engine.interpretation.graph_for', return_value={}), \
+                patch('rockingest_engine.interpretation.check_status', return_value=({'entity:a': 'h'}, {})), \
+                patch('rockingest_engine.interpretation.findings', return_value=[{'target': 'entity:a'}]), \
+                patch('rockingest_engine.blobs.read', return_value=b'{}'), \
+                patch('rockingest_engine.interpretation_publish.publish') as publish:
+            budget.settle_loop(object(), {**ROOT, 'version_id': 'v', 'evidence_blob': 'e'}, {'id': 'unit-7'}, self.loop)
+        return block, legacy, publish
 
-    def test_it_completes_unverified_without_publishing_its_unaccepted_records(self):
-        writes, finish, publish, reproject, audit = self.park()
-        publish.assert_not_called()
-        reproject.assert_not_called()
-        self.assertEqual(finish.call_args.kwargs, {'verified': False})
-        self.assertIsNone(finish.call_args.args[1]['settled_revision_id'], 'a settled revision would publish them uncertain')
-        sql = ' '.join(s for s, _ in writes)
-        self.assertIn('settled_revision_id=NULL', sql)
-        self.assertNotIn('settled_revision_id=revision_id', sql)
-        self.assertEqual(writes[-1][1], (budget.LOOP_REASON, 'root-1'))
-        self.assertEqual(audit.call_args.args[2:4], ('interpretation.review_loop_parked', 'root-1'))
-        self.assertEqual(audit.call_args.args[4]['reason'], 'lifetime_rounds')
+    def test_it_blocks_for_settlement_with_its_own_reason(self):
+        block, legacy, publish = self.settle(True)
+        legacy.assert_not_called()
+        self.assertEqual(publish.call_args.args[-1], {'entity:a'}, 'the current reading, its findings still blocking')
+        self.assertEqual(block.call_args.args[3:], (budget.LOOP_REASON, self.loop))
 
-    def test_a_parked_root_is_spent_until_feedback_reopens_it(self):
-        parked = {**ROOT, 'state': 'complete', 'settled_reason': budget.LOOP_REASON}
-        self.assertTrue(budget.spent_root(parked), 'a climb does not request it again')
-        self.assertFalse(budget.spent_root({**parked, 'state': 'verifying'}), 'reopened by feedback')
+    def test_a_retained_run_settles_the_legacy_way(self):
+        block, legacy, _publish = self.settle(False)
+        block.assert_not_called()
+        self.assertEqual(legacy.call_args.args[3], self.loop)
+
+    def test_a_settled_loop_is_spent_until_its_reading_changes(self):
+        self.assertTrue(budget.spent_root({**ROOT, 'technical_blocker': budget.LOOP_REASON}))
+        settled = {**ROOT, 'state': 'complete', 'settled_reason': budget.LOOP_REASON, 'settled_revision_id': 'rev-9'}
+        self.assertTrue(budget.spent_root(settled), 'a climb does not request it again')
+        self.assertFalse(budget.spent_root({**settled, 'settled_revision_id': None}), 'reopened by feedback')
         self.assertFalse(budget.spent_root(ROOT))
 
     def test_a_budget_settlement_still_publishes_as_before(self):
         self.assertIn("block(db,row,unit,'interpretation_budget_exhausted',spent)", inspect.getsource(budget.settle))
+
+
+class IdentityRejectionsAreNeverPublishedUncertain(unittest.TestCase):
+    def test_identity_and_structural_rejections_are_guarded_and_disputes_of_detail_are_not(self):
+        issues = [{'target': 'entity:roca', 'code': 'identity', 'property': 'record', 'origin': 'semantic'},
+                  {'target': 'entity:dup', 'code': 'duplicate_existing_identity', 'property': 'existingKey', 'origin': 'structural'},
+                  {'target': 'entity:r1', 'code': 'invalid_containment', 'property': 'parentId', 'origin': 'structural'},
+                  {'target': 'entity:c', 'code': 'identity', 'property': 'parentId', 'origin': 'semantic'},
+                  {'target': 'entity:r32', 'code': 'containment', 'property': 'parentId', 'origin': 'semantic'},
+                  {'target': 'claim:c1', 'code': 'unsupported_value', 'property': 'value', 'origin': 'semantic'},
+                  {'target': 'graph', 'code': 'identity', 'property': 'record', 'origin': 'semantic'}]
+        self.assertEqual(budget.guarded_targets(issues), {'entity:roca', 'entity:dup', 'entity:r1'})
+
+    def test_a_settled_publication_withholds_guarded_records(self):
+        source = inspect.getsource(__import__('rockingest_engine.interpretation_publish', fromlist=['publish']).publish)
+        self.assertIn('|guarded_targets(open_findings(db,row[\'id\']))', source)
+
+    def test_a_climb_held_only_by_withheld_records_says_identity_unresolved(self):
+        from rockingest_engine import climb_assembly
+
+        def settled(db, version, subjects, *, approval_optional=False, why=None):
+            why.update({'s-roca': {'withheld'}, 's-busy': {'open'}, 's-both': {'withheld', 'capture'}})
+            return frozenset({'s-done'})
+        with patch('rockingest_engine.climb_readiness.settled_subjects', side_effect=settled):
+            self.assertEqual(climb_assembly.processing_holds(object(), 'v', ['s-done', 's-roca']), ['identity_unresolved:s-roca'])
+            self.assertEqual(climb_assembly.processing_holds(object(), 'v', ['s-roca', 's-busy', 's-both']),
+                             ['identity_unresolved:s-roca', 'required_processing_pending'])
+            self.assertEqual(climb_assembly.processing_holds(object(), 'v', ['s-done']), [])
 
 
 class EveryPaidRoundAsksFirst(unittest.TestCase):
@@ -131,7 +158,7 @@ class EveryPaidRoundAsksFirst(unittest.TestCase):
         source = inspect.getsource(interpretation)
         ask = source.index('with connect() as db:loop=review_loop(db,row)')
         self.assertLess(ask, source.index('with connect() as db:spent=exhausted(db,row,packet,unit=unit,graph=graph)'))
-        self.assertLess(source.index("park_loop(db,row,unit,result['reviewLoop'])"), source.index("settle(db,row,unit,result['budgetSettled'])"))
+        self.assertLess(source.index("settle_loop(db,row,unit,result['reviewLoop'])"), source.index("settle(db,row,unit,result['budgetSettled'])"))
         self.assertEqual(set(budget.LOOP_KINDS), {'review_interpretation', 'repair_interpretation', 'diagnose_interpretation'})
 
 

@@ -1646,8 +1646,8 @@ def commit(db,unit,version,result):
     if (str(row['revision_id']) if row['revision_id'] else None)!=data['revisionId']:
         raise ValueError('interpretation_commit_stale_revision')
     if result.get('reviewLoop'):
-        from .interpretation_budget import park_loop
-        park_loop(db,row,unit,result['reviewLoop'])
+        from .interpretation_budget import settle_loop
+        settle_loop(db,row,unit,result['reviewLoop'])
         return
     if result.get('budgetSettled'):
         from .interpretation_budget import settle
