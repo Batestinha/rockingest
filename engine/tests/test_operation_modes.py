@@ -1,4 +1,6 @@
 """Operation modes (user decision 2026-11-20): who reviews what; isolated PostgreSQL only."""
+import collections
+import time
 import unittest
 from unittest.mock import patch
 
@@ -114,6 +116,25 @@ class OperationModeTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) n FROM climb_proposals WHERE version_id=%s', (f['version'],)).fetchone()['n'], 0)
         self.assertIsNotNone(outbox, 'The climb is imported without a proposal')
         self.assertNotIn('HUMAN', {a['kind'] for a in outbox['payload']['approvals']})
+
+    def test_automatic_mode_paces_only_what_no_review_mode_would_approve(self):
+        f = self.fixture(named=False)
+        name = self.doubtful(f, 'name', 'Paced reading')
+        with connect() as db:
+            self.assertTrue(all(x['ordinary'] for x in auto_publish.clean_facts(db, f['version'], subjects=[f['subject']])),
+                            'Nothing is paced outside automatic mode')
+        self.mode('automatic')
+        with connect() as db:
+            found = auto_publish.clean_facts(db, f['version'], subjects=[f['subject']])
+            self.assertEqual([x['id'] for x in found if not x['ordinary']], [name['id']])
+            ordinary = [x for x in found if x['ordinary']]
+            spent = collections.deque([(time.monotonic(), auto_publish.WAKE_BUDGET)])
+            with patch.object(auto_publish, '_woken', spent):
+                self.assertEqual(auto_publish.paced(db, f['version'], found), ordinary, 'A spent budget holds the rest back')
+            with patch.object(auto_publish, '_woken', collections.deque()):
+                self.assertEqual(sorted(x['id'] for x in auto_publish.paced(db, f['version'], found)), sorted(x['id'] for x in found))
+            preview = modes.switch(db, 'automatic', 'Preview', uid())
+            self.assertIn(f['source'], {r['source_id'] for r in preview['bySource']})
 
     def test_review_all_gates_every_climb_and_approves_nothing_itself(self):
         f = self.fixture()

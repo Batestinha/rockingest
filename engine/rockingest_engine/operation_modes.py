@@ -94,6 +94,32 @@ AFFECTED = '''v.current AND w.state NOT IN ('imported','withdrawn','superseded')
     OR EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) b(code) WHERE b.code LIKE 'awaiting\\_human\\_review%%'))'''
 
 
+def automatic_preview(db):
+    """Read-only, per source: the undecided ready readings automatic mode would approve (an upper
+    bound: technical holds still apply) and the distinct climbs those approvals would wake."""
+    from .climb_requirements import current_generation_sql
+    return db.execute(f'''WITH undecided AS MATERIALIZED (
+            SELECT f.version_id,f.subject_key,count(*) n FROM facts f JOIN versions v ON v.id=f.version_id AND v.current
+            JOIN sources s ON s.id=v.source_id AND s.retired_at IS NULL
+            WHERE NOT f.superseded AND NOT f.removed AND f.ready AND f.delivery_revision_id IS NOT NULL
+            AND f.inherited_decision_id IS NULL AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id)
+            GROUP BY 1,2),
+        subjects AS MATERIALIZED (SELECT DISTINCT u.version_id,b.source_subject_id::text subject
+            FROM undecided u JOIN source_entity_bindings b ON b.entity_key=u.subject_key),
+        woken AS MATERIALIZED (
+            SELECT w.version_id,w.id FROM subjects x JOIN climb_work w ON w.version_id=x.version_id AND w.subject_id::text=x.subject
+            UNION SELECT w.version_id,w.id FROM subjects x
+            JOIN climb_requirements r ON r.input->>'subjectId'=x.subject AND left(r.kind,9)<>'omission:'
+            JOIN climb_dependencies d ON d.requirement_id=r.id
+            JOIN climb_work w ON w.id=d.work_id AND w.version_id=x.version_id AND d.generation={current_generation_sql()})
+        SELECT s.id source_id,s.display_name,{source_automatic_sql()} automatic_approval,
+            (SELECT sum(n) FROM undecided u WHERE u.version_id=v.id)::int readings,
+            (SELECT count(*) FROM woken k WHERE k.version_id=v.id)::int climbs
+        FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
+            AND EXISTS(SELECT 1 FROM undecided u WHERE u.version_id=v.id)
+        ORDER BY climbs DESC,readings DESC''').fetchall()
+
+
 def switch(db, target, reason, request_id, *, apply=False):
     """Change the operation mode; read-only unless apply.
 
@@ -118,6 +144,9 @@ def switch(db, target, reason, request_id, *, apply=False):
     result = {'requestId': request_id, 'from': previous, 'to': target, 'reason': reason, 'applied': apply,
               'climbsToReassemble': climbs, 'proposalsAwaitingReview': proposals,
               'sourcesWithAutomaticApprovalOff': held_sources, 'undecidedReadyFacts': undecided}
+    if target == 'automatic' and not apply:
+        # What the pace (auto_publish.WAKE_BUDGET) spreads out: readings and the climbs they wake.
+        result['bySource'] = [{**r, 'source_id': str(r['source_id'])} for r in automatic_preview(db)]
     if apply and previous != target:
         db.execute('UPDATE settings SET operation_mode=%s,updated_at=now() WHERE id=1', (target,))
         db.execute('''UPDATE climb_work w SET generation=generation+1,updated_at=now() FROM versions v
