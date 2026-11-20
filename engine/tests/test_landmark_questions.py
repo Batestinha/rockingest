@@ -256,3 +256,22 @@ class AlreadyVerifiedReadingsGetOnlyTheirNewQuestions(unittest.TestCase):
         self.assertIsNone(access.settled_reading(db_with({'receipt': None}), {'id': 'v'}, 'key'), 'waits for the late one')
         done = {'receipt': {'checks': [{'claim': 'A0P1', 'verdict': 'confirmed'}, {'claim': 'A1P1', 'verdict': 'rejected'}]}}
         self.assertEqual(access.settled_reading(db_with(done), {'id': 'v'}, 'key')[1], {'K0', 'A0P1'})
+
+
+class AWalkInTheSameLineAsItsParking(unittest.TestCase):
+    def test_the_walk_is_asked_about_the_parking_its_own_line_names(self):
+        walk = {'quote': LINE, 'parking': None, 'minutes': None, 'metres': None, 'steepness': None, 'safety': None}
+        stated = {'name': 'P', 'quote': LINE, 'lookup': None, 'parking': None}
+        found = {c['id']: c for c in access.claims(context({'P1': AREA_PARKING}), reading([stated], [walk]))}
+        self.assertIn('K0P1', found, 'the parking is asked')
+        self.assertEqual((found['A0P1']['kind'], found['A0P1']['parking']), ('approach_parking', 'P1'), 'and the walk from it')
+        routes = [v for f, _i, v, _l in access.wanted_facts(context({'P1': AREA_PARKING}), reading([stated], [walk]), {'K0P1', 'A0P1'})
+                  if f == 'approach_route']
+        self.assertEqual(routes[0]['parking']['name'], 'Baía do Mexilhoeiro')
+
+    def test_a_walk_in_another_line_is_not(self):
+        walk = {'quote': 'Walk down the stairs to the boulders.', 'parking': None, 'minutes': None, 'metres': None, 'steepness': None, 'safety': None}
+        stated = {'name': 'P', 'quote': LINE, 'lookup': None, 'parking': None}
+        ctx = {**context({'P1': AREA_PARKING}), 'said': [{'field': 'access', 'subject': 's', 'text': LINE},
+                                                          {'field': 'access', 'subject': 's', 'text': walk['quote']}]}
+        self.assertNotIn('A0P1', [c['id'] for c in access.claims(ctx, reading([stated], [walk]))])
