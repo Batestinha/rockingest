@@ -124,11 +124,10 @@ def awaited_readings(db, versions):
     version of a live attachment, only roots not yet complete. A queue preference; it grants nothing.
 
     A document counts as read only when every one of its roots is, and a climb wakes only when every document its
-    pages link is read (original_signals.linked_documents). So the rank first serves the climb closest to waking: a
-    document ranks by the fewest roots any held climb near it still waits on in all (its pages link the document),
-    then by how many held climbs are near it, then by ordinal. Cabo da Roca, 2026-11-20: Praia da Ursa's 13-root PDF
-    no longer waits behind Espinhaço's 57-root one, whose climbs need 66 roots. A root of a document no held climb's
-    own page links ranks after every scored one, by ordinal."""
+    slices link is read (original_signals.linked_documents). A held climb is near a document when it, its rock or its
+    sector was listed on a page that links it (its slices hold those pages). A document ranks by the fewest roots any
+    held climb near it still waits on in all, per held climb that then wakes (reading_rank), then by ordinal. A root of a
+    document no held climb is near ranks after every scored one, by ordinal."""
     if not versions:
         return {}
     rows = db.execute('''WITH held AS MATERIALIZED (SELECT w.id work,w.version_id,w.subject_id FROM climb_work w
@@ -147,16 +146,26 @@ def awaited_readings(db, versions):
             JOIN discovered_pdfs d ON d.id=r.pdf_id AND d.decision<>'ignore'
             JOIN versions cv ON cv.source_id=d.child_id AND cv.current
             WHERE r.version_id IN (SELECT version_id FROM held)),
-        listed AS MATERIALIZED (SELECT DISTINCT h.work,h.version_id,f.page_id FROM held h
-            JOIN source_entity_bindings b ON b.source_subject_id=h.subject_id
-            JOIN facts f ON f.subject_key=b.entity_key AND f.field=ANY(%(listed)s) AND f.version_id=h.version_id
+        parents AS MATERIALIZED (SELECT DISTINCT h.work,h.version_id,(f.value->>'targetSourceSubjectId')::uuid subject
+            FROM held h JOIN source_entity_bindings b ON b.source_subject_id=h.subject_id
+            JOIN facts f ON f.subject_key=b.entity_key AND f.field='subject_relation' AND f.version_id=h.version_id
+                AND f.value->>'relation'='parent' AND f.value ? 'targetSourceSubjectId' AND NOT f.superseded AND NOT f.removed),
+        grandparents AS MATERIALIZED (SELECT DISTINCT p.work,p.version_id,(f.value->>'targetSourceSubjectId')::uuid subject
+            FROM parents p JOIN source_entity_bindings b ON b.source_subject_id=p.subject
+            JOIN facts f ON f.subject_key=b.entity_key AND f.field='subject_relation' AND f.version_id=p.version_id
+                AND f.value->>'relation'='parent' AND f.value ? 'targetSourceSubjectId' AND NOT f.superseded AND NOT f.removed),
+        chain AS (SELECT work,version_id,subject_id subject FROM held UNION SELECT * FROM parents UNION SELECT * FROM grandparents),
+        listed AS MATERIALIZED (SELECT DISTINCT c.work,c.version_id,f.page_id FROM chain c
+            JOIN source_entity_bindings b ON b.source_subject_id=c.subject
+            JOIN facts f ON f.subject_key=b.entity_key AND f.field=ANY(%(listed)s) AND f.version_id=c.version_id
                 AND NOT f.superseded AND NOT f.removed),
         near AS (SELECT DISTINCT s.work,s.version_id,l.document FROM listed s
             JOIN linked l ON l.version_id=s.version_id AND l.page_id=s.page_id),
         need AS (SELECT n.work,sum(m.roots) total FROM near n
             JOIN remaining m ON m.version_id=n.version_id AND m.document=n.document GROUP BY 1),
-        score AS (SELECT n.version_id,n.document,min(d.total) closest,count(DISTINCT n.work) climbs FROM near n
-            JOIN need d ON d.work=n.work GROUP BY 1,2)
+        score AS (SELECT version_id,document,min(total) closest,count(DISTINCT work) climbs FROM (
+            SELECT n.version_id,n.document,n.work,d.total,min(d.total) OVER (PARTITION BY n.version_id,n.document) least
+            FROM near n JOIN need d ON d.work=n.work) x WHERE total=least GROUP BY 1,2)
         SELECT r.version_id,r.id,r.ordinal,s.closest,s.climbs FROM roots r
         LEFT JOIN score s ON s.version_id=r.version_id AND s.document=r.document
         WHERE r.state NOT IN ('complete','excluded')
@@ -167,9 +176,11 @@ def awaited_readings(db, versions):
 
 
 def reading_rank(closest, climbs, ordinal):
-    """Fewest roots to a woken climb first, then most climbs served, then source order; unscored roots last."""
-    unscored = closest is None
-    return (unscored, int(closest or 0), -int(climbs or 0), int(ordinal))
+    """Fewest roots per climb it helps wake first (Smith's rule: least total climb waiting), then source order; unscored
+    roots last. Cabo da Roca, 2026-11-20: Cinzentos 2/7, Espinhaço 66/142, Praia da Ursa 13/2, history 16/2."""
+    if closest is None or not climbs:
+        return (True, 0.0, int(ordinal))
+    return (False, float(closest) / int(climbs), int(ordinal))
 
 
 def recovery_context_units(db, units):

@@ -42,13 +42,15 @@ class OneSlotForTheAwaitedReading(unittest.TestCase):
         self.assertIs(scheduler.choose([reading, closing], {}, finish_reviews=True, read_awaited=True), closing)
         self.assertIs(scheduler.choose([reading, closing], {}, finish_reviews=False, read_awaited=True), reading)
 
-    def test_the_document_closest_to_waking_a_climb_goes_first(self):
-        # Cabo da Roca, 2026-11-20: Praia da Ursa's climbs need 13 roots; Espinhaço's need 66, starting earlier in order.
+    def test_the_fewest_roots_per_climb_woken_go_first(self):
+        # Cabo da Roca, 2026-11-20: Espinhaço's 66 roots wake 14 climbs (4.7 each), Praia da Ursa's 13 wake 2 (6.5 each).
         espinhaco = unit('espinhaco', kind='understand', ordinal=2231, lane='advance', awaited_reading=True,
-                         awaited_rank=climb_work.reading_rank(66, 31, 2231))
+                         awaited_rank=climb_work.reading_rank(66, 14, 2231))
         ursa = unit('ursa', kind='understand', ordinal=2288, lane='advance', awaited_reading=True,
                     awaited_rank=climb_work.reading_rank(13, 2, 2288))
-        self.assertIs(scheduler.choose([espinhaco, ursa], {}, read_awaited=True), ursa)
+        self.assertIs(scheduler.choose([ursa, espinhaco], {}, read_awaited=True), espinhaco)
+        fewer = {**espinhaco, 'awaited_rank': climb_work.reading_rank(66, 5, 2231)}
+        self.assertIs(scheduler.choose([fewer, ursa], {}, read_awaited=True), ursa, 'Not when they wake only 5 (13.2 each)')
 
     def test_more_waiting_climbs_break_a_tie_and_unscored_roots_come_last(self):
         few = unit('few', kind='understand', ordinal=1, awaited_reading=True, awaited_rank=climb_work.reading_rank(8, 1, 1))
@@ -93,7 +95,7 @@ class AwaitedReadings(unittest.TestCase):
             CREATE TEMP TABLE pdf_referrers(version_id uuid,page_url text,pdf_id uuid);
             CREATE TEMP TABLE discovered_pdfs(id uuid,decision text,child_id uuid);
             CREATE TEMP TABLE source_entity_bindings(entity_key text,source_subject_id uuid);
-            CREATE TEMP TABLE facts(id uuid,version_id uuid,subject_key text,page_id uuid,field text,
+            CREATE TEMP TABLE facts(id uuid,version_id uuid,subject_key text,page_id uuid,field text,value jsonb,
               superseded boolean DEFAULT false,removed boolean DEFAULT false);
         ''')
         self.parent = self.version(None)
@@ -166,6 +168,25 @@ class AwaitedReadings(unittest.TestCase):
         order = sorted(ranks, key=ranks.get)
         self.assertEqual(order[0][1], tail, 'One root wakes a climb: before three that wake one only with it')
         self.assertTrue(ranks[order[-1]][0], 'A document no held climb links comes last, whatever its order')
+
+    def test_a_climb_listed_under_its_rock_waits_on_what_the_sector_page_links(self):
+        # Most Espinhaço climbs are read on their rock's page, not the sector page; their photo and line slices still
+        # hold the sector page, which links the documents (original_signals.absence_blockers).
+        document = self.topo
+        self.root(document)
+        sector_page, rock_page = self.page(document), self.page()
+        rock = str(uuid4())
+        self.db.execute('INSERT INTO source_entity_bindings VALUES(%s,%s)', ('key-' + rock, rock))
+        self.db.execute("INSERT INTO facts(id,version_id,subject_key,page_id,field) VALUES(%s,%s,%s,%s,'name')",
+                        (str(uuid4()), self.parent, 'key-' + rock, sector_page))
+        self.held('original_linked_document:1', reads=[rock_page])
+        climb = self.db.execute('SELECT subject_id FROM climb_work ORDER BY ctid DESC LIMIT 1').fetchone()['subject_id']
+        self.db.execute('''INSERT INTO facts(id,version_id,subject_key,page_id,field,value)
+            VALUES(%s,%s,%s,%s,'subject_relation',%s)''', (str(uuid4()), self.parent, 'key-' + str(climb), rock_page,
+                                                           Jsonb({'relation': 'parent', 'targetSourceSubjectId': rock})))
+        (rank,) = climb_work.awaited_readings(self.db, [self.parent]).values()
+        self.assertFalse(rank[0], 'Scored: its sector page links the document')
+        self.assertEqual(rank[1], 1.0, 'One root wakes one climb')
 
     def test_awaited_roots_are_bounded(self):
         self.held('original_linked_document:2')

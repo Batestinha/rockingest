@@ -117,7 +117,7 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
         # 2026-11-19: 0 of 97 attachment roots in 4 h). Like the finishing review, at most one slot.
         awaited=[c for c in candidates if c.get('awaited_reading')]
         # The document closest to waking a held climb first (climb_work.awaited_readings ranks), then source order.
-        if awaited:return min(awaited,key=lambda c:(c.get('awaited_rank') or (True,0,0,c['ordinal']),c['ordinal'],str(c['id'])))
+        if awaited:return min(awaited,key=lambda c:(c.get('awaited_rank') or (True,0.0,c['ordinal']),c['ordinal'],str(c['id'])))
     if starved:
         floor=[c for c in candidates if c['input'].get('lane','recovery') in starved]
         if floor:return min(floor,key=lambda c:(c['ordinal'],str(c['id'])))
