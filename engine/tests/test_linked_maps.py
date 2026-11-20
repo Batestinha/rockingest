@@ -203,12 +203,16 @@ class MatchingMarkers(unittest.TestCase):
         self.assertEqual(maps.resolve({'name': 'Bloco do Abano', 'kind': 'place'}, names), 'b')
         self.assertIsNone(maps.resolve({'name': 'Bloco Dreams', 'kind': 'place'}, names))
 
-    def test_cliffs_and_low_cliffs_can_be_identified_directly_or_by_their_routes(self):
-        for kind in ('cliff', 'low_cliff'):
-            names = {'wall': {kind: {'c': rock('c', kind)}},
-                     'line': {'route': {'r': rock('r', 'route', 'c', kind)}}}
-            self.assertEqual(maps.resolve({'name': 'Wall', 'kind': 'place'}, names), 'c')
-            self.assertEqual(maps.resolve({'name': 'Line 6a+', 'kind': 'place'}, names), 'c')
+    def test_cliffs_can_be_identified_directly_or_by_their_routes(self):
+        # LOW_CLIFF is a retired kind (e419153, 2026-11-14): never emitted, retained facts decode it as BOULDER
+        # (climbing_core), and no current entity carries it (0 on 2026-11-20). A cliff, and a boulder, are the rocks.
+        for kind in maps.ROCK_KINDS:
+            with self.subTest(kind=kind):
+                names = {'wall': {kind: {'c': rock('c', kind)}},
+                         'line': {'route': {'r': rock('r', 'route', 'c', kind)}}}
+                self.assertEqual(maps.resolve({'name': 'Wall', 'kind': 'place'}, names), 'c')
+                self.assertEqual(maps.resolve({'name': 'Line 6a+', 'kind': 'place'}, names), 'c')
+        self.assertNotIn('low_cliff', maps.ROCK_KINDS)
 
     def test_a_broader_place_name_cannot_locate_a_child_rock_through_a_route(self):
         for kind in ('area', 'place', 'region'):
