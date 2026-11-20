@@ -596,6 +596,9 @@ def maintain(db):
     # Bolt-condition and rebolted cells read as protection, gear or hazard are held from climbs (bolt_cells).
     from .bolt_cells import maintain as hold_bolt_cells
     guarded(db, 'bolt_cells', hold_bolt_cells)
+    # Climbs still saying required_work_failed though their work now only waits or is queued again (climb_processing).
+    from .climb_processing import maintain_recovered as recover_failed_labels
+    guarded(db, 'failed_work_recovered', recover_failed_labels)
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.

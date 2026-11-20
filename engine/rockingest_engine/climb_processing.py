@@ -66,7 +66,7 @@ def declared_pending(candidate, element):
 # A unit's code that says its work waits its turn (capacity, an account, a worker's recovery), not that it failed
 # (ingestion speed, 2026-11-20: 110 climbs said required_work_failed while every one only waited:
 # inference_account_wait 60, worker_recovery 16, host_capacity_paused 5).
-WAIT_PREFIXES = ('host_', 'inference_')
+WAIT_PREFIXES = ('host_', 'inference_', 'worker_')
 
 
 def waiting_codes():
@@ -75,20 +75,74 @@ def waiting_codes():
                    'worker_recovery'})
 
 
+# A timed-out unit that will run again (a queued, running or delayed workflow, or a retry time) only waits, for its first
+# RETRY_WAIT_ATTEMPTS attempts: Altos Picos' inventory read timed out and was queued again while its climbs said
+# required_work_failed (ingestion quality, 2026-11-20). Bounded, so a unit failing the same way in a backoff loop reads as
+# failed again, never as waiting for good; other codes stay failures until a bounded, visible retry wait exists.
+RETRY_WAIT_CODES = ('agent_timeout',)
+RETRY_WAIT_ATTEMPTS = 3
+RETRYING = f"""(u.error_code IN ({','.join("'" + code + "'" for code in RETRY_WAIT_CODES)}) AND u.attempt<={RETRY_WAIT_ATTEMPTS}
+    AND (u.retry_at IS NOT NULL OR EXISTS(SELECT 1 FROM dbos.workflow_status retry
+        WHERE retry.workflow_uuid=u.workflow_id AND retry.status IN ('ENQUEUED','PENDING','DELAYED'))))"""
+
+
+def _literal(text):
+    return "'" + str(text).replace("'", "''").replace('%', '%%') + "'"
+
+
+def failing_sql(requirement='r'):
+    """SQL (for a query with parameters): the requirement failed, or a unit of it stopped on an error that is no wait and
+    that nothing will run again."""
+    waiting = ','.join(_literal(code) for code in waiting_codes())
+    prefixes = ' OR '.join(f'starts_with(u.error_code,{_literal(prefix)})' for prefix in WAIT_PREFIXES)
+    return f"""({requirement}.state='failed' OR EXISTS(SELECT 1 FROM units u WHERE u.id=ANY({requirement}.work_ids)
+        AND u.error_code IS NOT NULL AND u.completed_at IS NULL
+        AND NOT (u.error_code IN ({waiting}) OR {prefixes}) AND NOT {RETRYING}))"""
+
+
 def reflect_failed_work(db, candidate):
     """A failed requirement blocks the climb and stays visible as a failure, never as absence. Work that only waits its
     turn is not a failure: the climb shows it pending."""
     if not candidate.get('_workId') or not candidate.get('records'):
         return
-    failures = db.execute('''SELECT r.id,r.kind FROM climb_dependencies d
+    failures = db.execute(f'''SELECT r.id,r.kind FROM climb_dependencies d
         JOIN climb_requirements r ON r.id=d.requirement_id
         WHERE d.work_id=%s AND d.generation=%s AND d.blocking
-          AND r.state NOT IN ('verified','absent') AND
-          (r.state='failed' OR EXISTS(SELECT 1 FROM units u WHERE u.id=ANY(r.work_ids) AND u.error_code IS NOT NULL AND u.completed_at IS NULL
-            AND NOT (u.error_code=ANY(%s) OR starts_with(u.error_code,%s) OR starts_with(u.error_code,%s))))
-        ORDER BY r.id LIMIT 513''', (candidate['_workId'], candidate['_generation'], waiting_codes(), *WAIT_PREFIXES)).fetchall()
+          AND r.state NOT IN ('verified','absent') AND {failing_sql('r')}
+        ORDER BY r.id LIMIT 513''', (candidate['_workId'], candidate['_generation'])).fetchall()
     if len(failures) > 512:
         raise ValueError('climb_processing_bound')
     if failures:
         candidate['errors'] = sorted({*candidate['errors'], *('required_work_failed:' + f['kind'] for f in failures)})
         candidate['failedWork'] = [{'requirementId': str(f['id']), 'kind': f['kind']} for f in failures]
+
+
+RECOVERED = 'rocksuite.climb_work.failed_work_recovered'
+RECOVERED_PER_PASS = 25
+RECOVERED_EVERY_SECONDS = 300
+_recovered_checked = {'at': None}
+
+
+def maintain_recovered(db, *, clock=None):
+    """From climb_work.maintain: a climb judged while its work failed says required_work_failed until it is judged again,
+    and nothing wakes it when that work is queued again or turns out only to wait (12 climbs for 9 h, 2026-11-20). Those
+    whose current requirements no longer fail are judged again, RECOVERED_PER_PASS a pass, oldest first. Self-limiting:
+    judged, they no longer say it (or it is true again), and a climb already woken waits for its own completion."""
+    import time
+    from .climb_requirements import current_generation_sql
+    from .db import audit
+    now = (clock or time.monotonic)()
+    if _recovered_checked['at'] is not None and now - _recovered_checked['at'] < RECOVERED_EVERY_SECONDS:
+        return 0
+    _recovered_checked['at'] = now
+    rows = db.execute(f'''UPDATE climb_work SET generation=generation+1,updated_at=now() WHERE id IN (
+        SELECT w.id FROM climb_work w JOIN versions v ON v.id=w.version_id AND v.current
+        WHERE w.state NOT IN ('imported','withdrawn','superseded','running') AND w.completed_generation>=w.generation
+          AND w.blocker::text LIKE '%%required\\_work\\_failed:%%'
+          AND NOT EXISTS(SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
+              WHERE d.work_id=w.id AND d.generation={current_generation_sql('w')} AND d.blocking
+              AND r.state NOT IN ('verified','absent') AND {failing_sql('r')})
+        ORDER BY w.updated_at,w.id LIMIT %s FOR UPDATE OF w SKIP LOCKED) RETURNING id''', (RECOVERED_PER_PASS,)).fetchall()
+    if rows:
+        audit(db, None, RECOVERED, None, {'climbs': sorted(str(r['id']) for r in rows), 'policy': 'failed-work-recovered-v1'})
+    return len(rows)
