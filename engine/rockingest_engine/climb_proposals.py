@@ -89,13 +89,16 @@ def proposed_rows(db, version_id, subjects, *, revision_ids=False):
     from .climb_assembly import subject_scope
     from .current_publications import active_sql
     from .retired_reviewers import lapsed
+    from .bolt_cells import held_sql
     scope, ids = subject_scope(subjects)  # from the subjects' bindings (climb_assembly.SUBJECT_SCOPE)
     return db.execute('''WITH scoped AS MATERIALIZED (
          SELECT f.* FROM facts f WHERE f.version_id=%s AND NOT f.superseded AND NOT f.removed AND f.ready
          AND f.delivery_revision_id IS NOT NULL AND f.inherited_decision_id IS NULL
          '''+scope+'''
          AND '''+active_sql()+'''
-         AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND NOT '''+lapsed('d')+'''))
+         AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND NOT '''+lapsed('d')+''')
+         -- A held bolt cell is no open reading either (bolt_cells): its approval lapsed, but it is still no gear.
+         AND NOT '''+held_sql('f')+''')
         SELECT DISTINCT ON (r.observation_id)
          '''+('NULL::jsonb' if revision_ids else
              """jsonb_set(jsonb_set(r.payload,'{citation,sourceText}','""'::jsonb),'{citation,locator}','{}'::jsonb)""")+''' payload,

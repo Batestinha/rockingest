@@ -653,7 +653,8 @@ def catalogue_cell(field, value, texts, fields=('protection',)):
     unchanged."""
     if field not in fields or not isinstance(value, str) or not value.strip():
         return field, value
-    cell = re.escape(value.strip())
+    # The reading may end the cell with punctuation the catalogue does not print ("No bolts." for "No bolts").
+    cell = re.escape(value.strip().rstrip('.;,').strip())
     labels = (*BOLT_CONDITION_LABELS, *REBOLTED_LABELS, *CATALOGUE_LABELS)
     # A cell ends at the next cell (a pipe, the next bolt column's label), the next row ("# 5"), or the text's end; a
     # catalogue may print it "Bolt Conditions: Good |" or, rendered as words, "Bolt Conditions Good Rebolted Yes".
