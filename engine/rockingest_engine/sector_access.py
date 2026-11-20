@@ -796,11 +796,22 @@ def apply(db, version, eligible_subjects=None):
             fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': GONE}, subject_id=str(subject['source_subject_id']),
                                        observation=str(fact['observation_id']), visibility='MEMBERS', successor=True, reason=GONE)
             written.append(fact['id'])
-    pending = db.execute("""SELECT f.* FROM facts f WHERE f.version_id=%s AND f.recipe=%s AND f.ready AND NOT f.superseded
-        AND f.delivery_revision_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256)
-        ORDER BY f.id LIMIT 200""", (version['id'], RECIPE)).fetchall()
-    deliver(db, version, pending, REASON)
+    # The whole-guide reading's (v1) statements this pass withdrew are delivered here too. Only access_reading.apply
+    # delivers v1 facts, and it runs in a complete source's pass, never in a branch pass: Cabo da Roca (2026-11-20)
+    # kept 147 such withdrawals undelivered (74 approaches, 63 parkings, 10 characteristics on 45 sectors), so the
+    # system's earlier approval of each stayed current and 529 climbs a day were assembled with retired access:
+    # Ponta Atlântica's second "Acesso Ponta Atlântica" and "Acesso Tsunami", and four text-only approaches.
+    deliver(db, version, delivery_pending(db, version), REASON)
     return written
+
+
+def delivery_pending(db, version):
+    """This reading's facts awaiting their automatic decision, with the whole-guide statements it withdrew (see apply)."""
+    from .access_reading import RECIPE as V1
+    return db.execute("""SELECT f.* FROM facts f WHERE f.version_id=%s AND f.ready AND NOT f.superseded
+        AND (f.recipe=%s OR (f.recipe=%s AND f.removed AND f.verification_note=%s))
+        AND f.delivery_revision_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256)
+        ORDER BY f.id LIMIT 200""", (version['id'], RECIPE, V1, GONE)).fetchall()
 
 
 GEOCODE_STAGE = 'sector_access_geocode'
