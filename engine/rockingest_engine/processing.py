@@ -158,7 +158,9 @@ HISTORY = '''WITH entries AS (
         WHEN u.kind IN ('verify','verify_web_plan','verify_web_outline','review_interpretation') THEN 'verification' WHEN u.kind='transcribe' THEN 'ocr'
         WHEN u.kind IN ('render_web','render_document','plan_web','outline_web') THEN 'conversion' WHEN u.kind IN ('extract','understand') THEN 'extraction' ELSE 'capture' END AS stage,
    coalesce(a.attempt,u.attempt) AS attempt,a.model,a.state AS agent_state,a.error_code AS agent_error,
-   coalesce(a.created_at,to_timestamp(w.started_at_epoch_ms/1000.0),u.completed_at) AS started_at,
+   -- A start is measured (the call's or its workflow's), never borrowed from the completion: that showed a measured
+   -- 0-second duration for work whose start was never recorded, or whose workflow row is no longer retained.
+   coalesce(a.created_at,to_timestamp(w.started_at_epoch_ms/1000.0)) AS started_at,
    coalesce(a.finished_at,u.completed_at) AS finished_at,
    coalesce(parent.id,p.id,owned.id) AS page_id,coalesce(rp.ordinal,parent.number,p.number,owned.number) AS page_number,
    u.input->'issues' AS issues,CASE WHEN a.attempt IS NULL OR a.attempt=u.attempt THEN u.error_code ELSE NULL END AS error_code,
@@ -195,7 +197,8 @@ def history(db, source_id, version_id=None, offset=0, category='all'):
     where = '' if category == 'all' else ' WHERE stage=%s'
     args = (version['id'], version['id'], version['id']) + ((category,) if category != 'all' else ())
     count = db.execute(HISTORY+' SELECT count(*) AS n FROM entries'+where, args).fetchone()['n']
-    rows = db.execute(HISTORY+' SELECT * FROM entries'+where+' ORDER BY started_at DESC,id DESC LIMIT 25 OFFSET %s', args+(max(0,offset),)).fetchall()
+    # Entries without a recorded start keep their place by completion, as before.
+    rows = db.execute(HISTORY+' SELECT * FROM entries'+where+' ORDER BY coalesce(started_at,finished_at) DESC,id DESC LIMIT 25 OFFSET %s', args+(max(0,offset),)).fetchall()
     return {'documentId': str(version['id']), 'items': [history_row(db, row) for row in rows], 'total': count}
 
 
