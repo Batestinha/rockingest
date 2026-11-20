@@ -172,6 +172,59 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                              'once a fact of it is current again it is due at once')
             db.rollback()
 
+    def test_a_held_source_tickets_no_climb_until_its_release(self):
+        # Cabo da Roca, held for a correction on 2026-11-20 and read on: its woken climbs took ~60% of the serial lane
+        # only to return at the hold.
+        from rockingest_engine import climb_work as work
+        from rockingest_engine.source_rebuild import change
+        held=self.fixture();free=self.fixture()
+        with connect() as db:
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=ANY(%s::uuid[])',(work.POLICY,[held['source'],free['source']]))
+            for climb in (held,free):
+                work.discover(db,climb['version'])
+                db.execute("""UPDATE climb_work SET state='waiting',blocker='[]',generation=5,queued_generation=4,
+                    completed_generation=4 WHERE version_id=%s""",(climb['version'],))
+            request_id=uid()
+            change(db,'hold',held['source'],request_id,None,'Explicit operator source rebuild')
+            queued=lambda climb:[r['queued_generation'] for r in db.execute(
+                'SELECT queued_generation FROM climb_work WHERE version_id=%s',(climb['version'],))]
+            with patch('rockingest_engine.climb_discovery.maintain'),patch.object(work,'resume_details'):
+                work.maintain(db)
+            self.assertTrue(queued(free) and set(queued(free))=={5},'a source not held is admitted')
+            self.assertEqual(set(queued(held)),{4},'a held source gets no ticket')
+            self.assertEqual(db.execute("""SELECT count(*) n FROM dbos.workflow_status q JOIN climb_work w
+                ON q.workflow_uuid LIKE 'complete-climb:'||w.id||':%%' WHERE w.version_id=%s""",(held['version'],)).fetchone()['n'],0)
+            change(db,'release',held['source'],request_id,None,'Explicit operator source rebuild')
+            with patch('rockingest_engine.climb_discovery.maintain'),patch.object(work,'resume_details'):
+                work.maintain(db)
+            self.assertTrue(all(q>=5 for q in queued(held)),'released, its woken climbs are admitted')
+            db.rollback()
+
+    def test_a_held_completion_returns_without_waiting_for_its_climbs_row(self):
+        # A wake of a held source can hold its climbs' rows for seconds; a ticket admitted before the hold returns at once.
+        import threading
+        from rockingest_engine import climb_work as work
+        from rockingest_engine.source_rebuild import change
+        f=self.fixture()
+        with connect() as db:
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            job=db.execute('SELECT * FROM climb_work WHERE version_id=%s ORDER BY id LIMIT 1',(f['version'],)).fetchone()
+            db.execute("UPDATE climb_work SET state='queued',generation=5,queued_generation=5 WHERE id=%s",(job['id'],))
+            change(db,'hold',f['source'],uid(),None,'Explicit operator source rebuild')
+        done=threading.Event()
+        with connect() as waking:
+            waking.execute('SELECT id FROM climb_work WHERE id=%s FOR UPDATE',(job['id'],))
+            thread=threading.Thread(target=lambda:(work._complete(job['id'],5),done.set()))
+            thread.start();thread.join(10)
+            self.assertTrue(done.is_set(),'a held completion does not wait for the row a wake holds')
+        thread.join(30)
+        with connect() as db:
+            row=db.execute('SELECT completed_generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()
+            self.assertLess(row['completed_generation'],5,'nothing completed while held')
+
     def test_queued_completion_consumes_latest_generation_and_old_invocations_do_no_work(self):
         from rockingest_engine import climb_work as work,climb_assembly as assembly
         f=self.fixture();_,_,owner,_=self.candidate(f)
