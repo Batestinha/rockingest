@@ -871,6 +871,9 @@ none is assigned yet. Return ONLY a patch:
 - removedNodeIds: always empty.
 A reading's pages that are pictures with no text of their own are listed in guide.imageDocuments, each with the guide page it
 was captured from: a reading made only from such a picture is on that page's place when the page is one place's own page.
+An unnamed reading placed only by the place its page is titled for is SAME_PLACE with that place when the guide describes it
+as one rock or distinguishes no rock inside it. When the guide describes several rocks in that place, it is neither
+SAME_PLACE nor INSIDE: leave it UNRESOLVED, so it is asked again with its picture.
 '''
 FOLLOWUP_CORRECT = '''Your previous follow-up patch (previousPatch) received findings (findingsToCorrect). Return the COMPLETE corrected
 follow-up patch, not a patch of it.
@@ -878,8 +881,9 @@ follow-up patch, not a patch of it.
 FOLLOWUP_VERIFY = '''FOLLOW-UP ROUND. The outline ("outline") is settled by an earlier independent review: do not report it. Verify ONLY
 the follow-up patch: (1) each assignment in patch.changedLegacy of a reading in guide.legacyPlaces, by the reader rules;
 (2) each node in patch.changedNodes: the guide names it, uses it as a container of climbing or one physical rock, the outline
-lacks it, and its kind, parent and cited evidence are right. Report each problem with target "legacy:<subjectId>" or
-"node:<id>" only.
+lacks it, and its kind, parent and cited evidence are right. An unnamed reading placed only by its page's title is SAME_PLACE
+only where the guide describes that place as one rock or distinguishes none inside it; where it describes several rocks there,
+report it (it must stay UNRESOLVED). Report each problem with target "legacy:<subjectId>" or "node:<id>" only.
 '''
 
 
