@@ -76,5 +76,51 @@ class TheMaintenancePassChecksAtMostEveryTenMinutes(unittest.TestCase):
         self.assertEqual(calls, ['v1', 'v2'])
 
 
+class Rows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchall(self):
+        return self.rows
+
+
+class ImagePagesAreDescribedAndUnplacedReadingsStayOpen(unittest.TestCase):
+    """Cabo da Roca, 2026-11-20: 14 of the first round's 26 unresolved readings were "page not supplied", each a picture
+    of a sector page (page 1872, /sectores/ponta-do-assobio)."""
+    PAGES = [{'id': 'p1871', 'number': 1871, 'url': 'https://www.cabodaroca.pt/sectores/ponta-do-assobio',
+              'title': 'Ponta do Assobio', 'text': 'Ponta do Assobio. Vias...', 'has_image': False},
+             {'id': 'p1872', 'number': 1872, 'url': 'https://www.cabodaroca.pt/sectores/ponta-do-assobio',
+              'title': 'Ponta do Assobio', 'text': '', 'has_image': True},
+             {'id': 'p1999', 'number': 1999, 'url': 'https://static.wixstatic.com/media/x.jpg', 'title': '', 'text': '',
+              'has_image': True}]
+
+    def db(self):
+        pages = self.PAGES
+
+        class Db:
+            def execute(self, sql, params=None):
+                if 'FROM pages' in sql:
+                    return Rows(pages)
+                return Rows([{'page_id': 'p1872', 'field': 'subject_relation', 'value': {'relation': 'parent'}},
+                             {'page_id': 'p1871', 'field': 'name', 'value': 'Unnamed cliff'}])
+        return Db()
+
+    def test_a_reading_s_picture_pages_are_described_by_the_page_they_come_from(self):
+        row = {'outline': {'nodes': []}}
+        reading = {'key': 'k', 'source_subject_id': 'b7108438', 'kind': 'cliff', 'name': 'Unnamed cliff'}
+        data = outline.followup_input(self.db(), {'id': 'v'}, row, [reading])
+        self.assertEqual([t['pageNumber'] for t in data['textPages']], [1871])
+        self.assertEqual(data['imageDocuments'], [{'title': 'Ponta do Assobio', 'pages': '1872', 'count': 1,
+                                                   'documents': ['https://www.cabodaroca.pt/sectores/ponta-do-assobio']}])
+
+    def test_an_unresolved_follow_up_reading_is_not_settled(self):
+        patch = {'changedNodes': [], 'removedNodeIds': [],
+                 'changedLegacy': [{'subjectId': 'a', 'disposition': 'SAME_PLACE', 'nodeId': 'cova-estreita'},
+                                   {'subjectId': 'b', 'disposition': 'UNRESOLVED', 'nodeId': None}]}
+        applied, open_ = outline.settled_followup(patch)
+        self.assertEqual([a['subjectId'] for a in applied['changedLegacy']], ['a'])
+        self.assertEqual([a['subjectId'] for a in open_], ['b'], 'Left unassigned for a later round, never recorded as rejected')
+
+
 if __name__ == '__main__':
     unittest.main()

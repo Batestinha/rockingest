@@ -869,6 +869,8 @@ none is assigned yet. Return ONLY a patch:
   that the outline lacks. Never repeat or change an outline node; new ids must not be outline ids. Cite pages of
   guide.textPages; for an added REGION, AREA or SECTOR, guideMaps is UNRESOLVED unless a supplied page shows its map.
 - removedNodeIds: always empty.
+A reading's pages that are pictures with no text of their own are listed in guide.imageDocuments, each with the guide page it
+was captured from: a reading made only from such a picture is on that page's place when the page is one place's own page.
 '''
 FOLLOWUP_CORRECT = '''Your previous follow-up patch (previousPatch) received findings (findingsToCorrect). Return the COMPLETE corrected
 follow-up patch, not a patch of it.
@@ -896,8 +898,8 @@ def unassigned(db, version, row):
 
 def followup_input(db, version, row, readings):
     """The outline, the unassigned readings in adoption's legacyPlaces shape, and the pages they were read on."""
-    pages = db.execute('SELECT id,number,url,title,text FROM pages WHERE version_id=%s ORDER BY number,id',
-                       (version['id'],)).fetchall()
+    pages = db.execute('''SELECT id,number,url,title,text,image_blob IS NOT NULL has_image FROM pages
+        WHERE version_id=%s ORDER BY number,id''', (version['id'],)).fetchall()
     numbers = {str(p['id']): p['number'] for p in pages}
     places, wanted = [], set()
     for reading in readings:
@@ -909,17 +911,28 @@ def followup_input(db, version, row, readings):
                           and isinstance(f['value'], dict) and f['value'].get('relation') == 'parent'} - {None})
         places.append({'subjectId': str(reading['source_subject_id']), 'kind': reading['kind'], 'name': reading['name'],
                        'pages': _ranges(seen)[:400], 'parentSubjectIds': parents[:12], 'facts': len(facts)})
-    texts = []
+    texts, groups = [], {}
     for page in pages:
-        if page['number'] in wanted and (page['text'] or '').strip():
+        if page['number'] not in wanted:
+            continue
+        if (page['text'] or '').strip():
             text = page['text']
             body = text if len(text) <= TEXT_PAGE_FULL else text[:TEXT_PAGE_HEAD]
             texts.append({'pageNumber': page['number'], 'url': page['url'], 'title': page['title'],
                           'textLength': len(text), 'truncated': len(body) < len(text), 'text': body})
+        elif page['has_image']:
+            # A reading made from a picture (a topo of a cliff) was read on an image original with no text of its own.
+            # As in adoption, the picture is described by the guide page it was captured from: Cabo da Roca, 2026-11-20,
+            # 14 of the first round's 26 unresolved readings were "page not supplied", every one an image of a sector page.
+            url = None if not page['url'] or IMAGE_URL.search(page['url']) else page['url']
+            group = groups.setdefault((page['title'] or '', url), [])
+            group.append(page['number'])
+    documents = [{'title': title or None, 'pages': _ranges(numbers_), 'count': len(numbers_), **({'documents': [url]} if url else {})}
+                 for (title, url), numbers_ in sorted(groups.items(), key=lambda item: min(item[1]))]
     outline = [{'id': n['id'], 'kind': n['kind'], 'name': n['name'], 'aliases': n.get('aliases') or [],
                 'parentId': n['parentId']} for n in row['outline']['nodes']]
     data = {'policy': POLICY, 'mode': FOLLOWUP, 'sourceDocumentId': str(version['id']), 'pageCount': len(pages),
-            'pageNumbers': _ranges([p['number'] for p in pages]), 'textPages': texts, 'imageDocuments': [],
+            'pageNumbers': _ranges([p['number'] for p in pages]), 'textPages': texts, 'imageDocuments': documents,
             'legacyPlaces': places, 'outline': outline,
             'mapInventory': {'inspectedCandidatePages': 0, 'results': [],
                              'note': 'Not supplied in a follow-up round; the outline already assessed its maps.'}}
@@ -1138,6 +1151,15 @@ def pending_followup(db, version):
     return (unit, unit['receipt']['adoptablePatch']) if unit else None
 
 
+def settled_followup(patch):
+    """(the patch to apply, its UNRESOLVED assignments). A follow-up does not settle a reading it could not place: unlike
+    adoption it is not recorded as unresolved for good, but stays unassigned, so a later round with more of the guide (a
+    new page, a reading, its pictures) asks again. A round's key is its outline and reading set, so the same question is
+    never asked twice."""
+    unsettled = [a for a in patch['changedLegacy'] if a['disposition'] == 'UNRESOLVED']
+    return {**patch, 'changedLegacy': [a for a in patch['changedLegacy'] if a['disposition'] != 'UNRESOLVED']}, unsettled
+
+
 def apply_followup(db, version, patch, read_unit_id, verify_unit_id):
     """Add the verified follow-up to the adopted outline: new nodes as outline places, each new reading's assignment
     in the structure, and the climbs whose assembly cites one of those readings woken to assemble again. Additive:
@@ -1147,6 +1169,7 @@ def apply_followup(db, version, patch, read_unit_id, verify_unit_id):
     structure, outline = row['structure'], row['outline']
     assigned = {a['subjectId'] for a in outline['legacy']}
     patch = {**patch, 'changedLegacy': [a for a in patch['changedLegacy'] if a['subjectId'] not in assigned]}
+    patch, unsettled = settled_followup(patch)
     nodes = {n['id']: n for n in [*outline['nodes'], *patch['changedNodes']]}
     known = {r['node_id']: {'key': r['entity_key'], 'subject': str(r['subject_id'])} for r in db.execute(
         'SELECT node_id,entity_key,subject_id FROM guide_outline_nodes WHERE version_id=%s', (version['id'],)).fetchall()}
@@ -1193,10 +1216,9 @@ def apply_followup(db, version, patch, read_unit_id, verify_unit_id):
         else:
             structure['legacy'][assignment['subjectId']] = known[assignment['nodeId']]['subject'] \
                 if assignment['disposition'] == 'SAME_PLACE' else None
-        if assignment['disposition'] == 'UNRESOLVED':
-            structure['unresolved'] = sorted({*structure.get('unresolved', []), assignment['subjectId']})
     structure['followups'] = [*structure.get('followups', []), {'verificationId': str(verify_unit_id),
-                              'readings': len(patch['changedLegacy']), 'nodes': len(patch['changedNodes'])}]
+                              'readings': len(patch['changedLegacy']), 'nodes': len(patch['changedNodes']),
+                              'unresolved': sorted(a['subjectId'] for a in unsettled)}]
     outline = {**outline, 'nodes': [*outline['nodes'], *patch['changedNodes']],
                'legacy': [*outline['legacy'], *patch['changedLegacy']]}
     db.execute('UPDATE guide_outlines SET outline=%s,structure=%s WHERE version_id=%s',
