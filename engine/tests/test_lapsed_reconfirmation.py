@@ -22,6 +22,7 @@ class TheWakeIsPaced(unittest.TestCase):
                         return {'n': recent} if 'sum((details' in sql else {'?column?': 1}
                 return R()
         with patch.object(auto_publish, 'reconfirmable', return_value=facts), \
+                patch.object(auto_publish, 'lapsed_versions', return_value=frozenset({'v'})), \
                 patch.object(auto_publish, 'woken', return_value={s: set(c) for s, c in wakes.items()}), \
                 patch.object(auto_publish, 'deliver', side_effect=lambda db, version, chosen, reason: delivered.update(
                     facts=chosen, reason=reason) or 'request-1'), \
@@ -73,6 +74,7 @@ class TheListIsReadOnceAWindow(unittest.TestCase):
         auto_publish._reconfirm_empty.clear()
         auto_publish._reconfirm_list.clear()
         with patch.object(auto_publish, 'reconfirmable', side_effect=reconfirmable), \
+                patch.object(auto_publish, 'lapsed_versions', return_value=frozenset({'v'})), \
                 patch.object(auto_publish, 'woken', return_value={'a': {'w' + str(i) for i in range(200)},
                                                                   'b': {'x' + str(i) for i in range(200)}, 'c': {'y'}}), \
                 patch.object(auto_publish, 'deliver', side_effect=lambda db, version, chosen, reason: delivered.append(
@@ -96,10 +98,51 @@ class TheListIsReadOnceAWindow(unittest.TestCase):
         self.assertEqual([r is None for r in reads].count(True), 2)
 
 
+class OnlyVersionsWithALapsedApproval(unittest.TestCase):
+    """b9, 2026-11-20: ~90 automatic versions, nearly all with nothing lapsed, were each read every window."""
+
+    def setUp(self):
+        auto_publish._lapsed_versions.update(at=None, ids=frozenset())
+        auto_publish._reconfirm_empty.clear()
+        auto_publish._reconfirm_list.clear()
+
+    def db(self, versions, seen):
+        class Rows(list):
+            def fetchall(self):
+                return list(self)
+
+            def fetchone(self):
+                return {'n': 0}
+
+        class Db:
+            def execute(self, sql, params=None):
+                if 'FROM retired_reviewers rr JOIN decisions' in sql:
+                    seen.append(sql)
+                    return Rows({'version_id': v} for v in versions)
+                return Rows([{'?column?': 1}])
+        return Db()
+
+    def test_a_version_with_nothing_lapsed_is_never_read(self):
+        seen = []
+        with patch.object(auto_publish, 'reconfirmable', side_effect=AssertionError('read a version with nothing lapsed')):
+            self.assertIsNone(auto_publish.reconfirm(self.db(['other'], seen), {'id': 'v', 'source_id': 's'}, clock=lambda: 0))
+
+    def test_the_set_is_read_once_a_window_for_every_source(self):
+        seen = []
+        db = self.db(['v1'], seen)
+        with patch.object(auto_publish, 'reconfirmable', return_value=[]):
+            for version, at in (('v1', 0), ('v2', 1), ('v3', 2), ('v1', auto_publish.RECONFIRM_REREAD_SECONDS + 3)):
+                auto_publish.reconfirm(db, {'id': version, 'source_id': 's'}, clock=lambda at=at: at)
+        self.assertEqual(len(seen), 2, 'once, and again after its window')
+
+
 class Restored(unittest.TestCase):
     setUpClass = classmethod(lambda cls: fixtures.PersistenceTests.setUpClass.__func__(cls))
     tearDownClass = classmethod(lambda cls: fixtures.PersistenceTests.tearDownClass.__func__(cls))
-    setUp = fixtures.PersistenceTests.setUp
+    def setUp(self):
+        # The versions with a lapsed approval are cached for a window (auto_publish.lapsed_versions); each fixture is new.
+        auto_publish._lapsed_versions.update(at=None, ids=frozenset())
+        fixtures.PersistenceTests.setUp(self)
     source = fixtures.PersistenceTests.source
     ready_fact = fixtures.PersistenceTests.ready_fact
 
@@ -216,7 +259,10 @@ class SentBack(unittest.TestCase):
     """A person's rejection answers the whole statement: no automatic approval brings its value back (2026-11-20)."""
     setUpClass = classmethod(lambda cls: fixtures.PersistenceTests.setUpClass.__func__(cls))
     tearDownClass = classmethod(lambda cls: fixtures.PersistenceTests.tearDownClass.__func__(cls))
-    setUp = fixtures.PersistenceTests.setUp
+    def setUp(self):
+        # The versions with a lapsed approval are cached for a window (auto_publish.lapsed_versions); each fixture is new.
+        auto_publish._lapsed_versions.update(at=None, ids=frozenset())
+        fixtures.PersistenceTests.setUp(self)
     source = fixtures.PersistenceTests.source
     ready_fact = fixtures.PersistenceTests.ready_fact
     lapsed = Restored.lapsed
