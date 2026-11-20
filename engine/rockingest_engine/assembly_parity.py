@@ -289,6 +289,7 @@ def main(argv=None):
     parser.add_argument('--sample-rest', type=float, default=0.0, help='fraction of every other live source sampled')
     parser.add_argument('--seed', type=int, default=20261120)
     parser.add_argument('--climb', action='append', default=[], help='only these climb_work ids (with --source)')
+    parser.add_argument('--skip', action='append', default=[], help='a source already compared (display name); repeatable')
     args = parser.parse_args(argv)
     summaries = []
     with connect() as db:
@@ -297,6 +298,8 @@ def main(argv=None):
             WHERE v.current AND s.retired_at IS NULL ORDER BY s.display_name""").fetchall()
         db.rollback()
     for version in versions:
+        if version['display_name'] in args.skip:
+            continue
         full = version['display_name'] in args.source
         if not full and not args.sample_rest:
             continue
