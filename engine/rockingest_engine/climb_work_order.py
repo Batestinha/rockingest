@@ -29,6 +29,7 @@ def preparation(db, first, kinds):
     if not first or not first['kind'].startswith('climb_'):
         return first
     from .climb_work import preparation_sql
+    from .climb_requirements import current_generation_sql
     # A photo's bounded cleanup/review/localization chain keeps its original
     # queue position. Otherwise every new follow-up falls outside this window
     # again (Cabo, 2026-11-16: a finished cleanup's review behind 1,033 jobs).
@@ -37,11 +38,23 @@ def preparation(db, first, kinds):
     # it, so none was asked for a day. A lone kind still fills the whole window.
     # The boundary runs once, as before, in a fenced set of ids; ranking over the
     # whole candidate select (a window function there) took ~30 s on Cabo.
-    rows = db.execute('''WITH eligible AS MATERIALIZED (
-        SELECT u.id,u.kind,u.ordinal,
+    # A shared SECTOR question (its approach or its position) is one question for every climb of its sector, listed by each
+    # one's requirement. Asked by ordinal it waited behind thousands of single-climb questions: Adraga's approach question
+    # held all 7 of its climbs, blocked on nothing else, behind ~5,000 older ones (Cabo, 2026-11-20). Found from the
+    # requirements' ids, never from the 15-25 KB inputs; ~0.3 s on Cabo.
+    rows = db.execute('''WITH shared AS MATERIALIZED (
+        SELECT x.id,max((cr.kind='omission:approach')::int) access,count(DISTINCT cw.id) climbs
+        FROM climb_requirements cr CROSS JOIN LATERAL unnest(cr.work_ids) x(id)
+        JOIN climb_dependencies cd ON cd.requirement_id=cr.id JOIN climb_work cw ON cw.id=cd.work_id
+        WHERE cr.version_id=%s AND cr.kind IN ('omission:approach','omission:location')
+        AND cw.state NOT IN ('imported','withdrawn','superseded') AND cd.generation='''+current_generation_sql('cw')+'''
+        GROUP BY x.id HAVING count(DISTINCT cw.id)>=2),
+      eligible AS MATERIALIZED (
+        SELECT u.id,u.kind,u.ordinal,s.access,s.climbs,
           CASE WHEN u.kind IN ('climb_outline_read','climb_outline_verify') THEN 0
             WHEN u.kind IN ('climb_inventory_read','climb_inventory_verify') THEN 1
             WHEN u.kind='climb_topo_verify' AND u.input#>>'{topoVerification,stage}' IN ('review','ink_join') THEN 2
+            WHEN s.id IS NOT NULL THEN 2
             ELSE 3 END stage_rank,
           -- Only photo work has a cleanup root; other inputs (omission evidence,
           -- 15-25 KB each) are not opened to look for one: that join read every
@@ -51,12 +64,12 @@ def preparation(db, first, kinds):
             AND photo_root.kind='climb_topo_cleanup' AND photo_root.input_key=u.input->>'cleanupRootKey'
             AND photo_root.input->>'assetId'=u.input->>'assetId' AND photo_root.receipt IS NOT NULL LIMIT 1) END,
             u.ordinal) chain_ordinal
-        FROM units u
+        FROM units u LEFT JOIN shared s ON s.id=u.id
         WHERE u.version_id=%s AND u.kind=ANY(%s) AND u.receipt IS NULL
         AND u.workflow_id IS NULL AND (u.retry_at IS NULL OR u.retry_at<=now())
         AND '''+preparation_sql()+'''),
       picked AS (SELECT * FROM (SELECT e.*,row_number() OVER (PARTITION BY e.kind,e.stage_rank<3
-            ORDER BY e.chain_ordinal,e.ordinal) kind_rank FROM eligible e) ranked
+            ORDER BY e.access DESC NULLS LAST,e.climbs DESC NULLS LAST,e.chain_ordinal,e.ordinal) kind_rank FROM eligible e) ranked
         ORDER BY kind_rank,stage_rank,chain_ordinal,ordinal LIMIT 256)
       SELECT u.id,u.version_id,u.kind,u.ordinal,u.attempt,
         jsonb_build_object('subjectIds',coalesce(u.input->'subjectIds','[]'::jsonb),
@@ -66,7 +79,7 @@ def preparation(db, first, kinds):
             'planId',u.input#>'{topoVerification,planId}'),
           'climb',jsonb_build_object('id',u.input#>'{climb,id}','kind',u.input#>'{climb,kind}')) input
       FROM picked p JOIN units u ON u.id=p.id ORDER BY p.stage_rank,p.chain_ordinal,p.ordinal''',
-        (first['version_id'], [kind for kind in kinds if kind.startswith('climb_')])).fetchall()
+        (first['version_id'], first['version_id'], [kind for kind in kinds if kind.startswith('climb_')])).fetchall()
     # The fenced candidate set above already applied the requirement boundary
     # (preparation_sql): admitted work ids, unfinished photo assets and sector
     # inventory coverage, exactly what eligible_units() would re-check here from

@@ -604,3 +604,29 @@ class ClimbWorkPersistenceTests(unittest.TestCase):
         actual=scheduler.served_history(self.db,[candidate])[(self.version,self.root)]
         self.assertEqual(actual['seconds'],22)
         self.assertTrue(actual['advanced'])
+
+
+class SharedSectorQuestionsEnterTheWindow(unittest.TestCase):
+    """Cabo, 2026-11-20: Adraga's approach question held all 7 of its climbs, blocked on nothing else, but waited behind
+    ~5,000 older single-climb questions; the window took the lowest ordinals of each kind."""
+    def test_a_question_listed_by_several_climbs_of_its_sector_ranks_beside_the_whole_photo_reviews(self):
+        from rockingest_engine import climb_work_order as order
+        seen = []
+
+        class Db:
+            def execute(self, sql, params=None):
+                seen.append((sql, params))
+
+                class R:
+                    def fetchall(self):
+                        return []
+                return R()
+        first = {'id': 'u', 'kind': 'climb_assess', 'version_id': 'v'}
+        self.assertIsNone(order.preparation(Db(), first, ['climb_assess', 'climb_verify_absence']))
+        sql, params = seen[0]
+        self.assertIn("cr.kind IN ('omission:approach','omission:location')", sql, 'sector-scoped elements only')
+        self.assertIn('HAVING count(DISTINCT cw.id)>=2', sql, 'listed by several climbs: a shared question')
+        self.assertIn('WHEN s.id IS NOT NULL THEN 2', sql)
+        self.assertIn('ORDER BY e.access DESC NULLS LAST,e.climbs DESC NULLS LAST', sql, 'access first, then the climbs it holds')
+        self.assertNotIn("input->>'assessmentScope'", sql, 'never read from the 15-25 KB inputs')
+        self.assertEqual(params[:2], ('v', 'v'))

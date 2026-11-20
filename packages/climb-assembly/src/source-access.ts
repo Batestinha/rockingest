@@ -9,6 +9,7 @@ import {snapLineToSegments,type SnapCandidate} from '@batestinha/rockexplorer/cl
 import {estimatedEntry,guideSection} from '@batestinha/rockexplorer/climbing/guide-access';
 import type {ApproachSection} from '@batestinha/rockexplorer/climbing/approach-network';
 import {approachSectorArrival,clipLineAtArrival,type SectorPolygon} from '@batestinha/rockexplorer/map/approach-clip';
+import {planLegNetwork,namesSectorAccess,type LegPlan} from './leg-network.js';
 type ImportApproachRouter={route(line:ApproachCoordinate[],radius:number,ends:{start:boolean;end:boolean}):ApproachSection[]|undefined};
 
 export type ReusableSegment=SnapCandidate&{visibility:Visibility};
@@ -59,7 +60,11 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
   /** Shared across the sectors of one projection; without it each statement keeps its own parking (older callers). */
   parkings?:PlannedParkings;known?:(key:string)=>string|undefined;
   /** The PARKING record of a parking place the source states, for a claim that names it by its source subject. */
-  subjectParking?:(subjectId:string)=>string|undefined}){
+  subjectParking?:(subjectId:string)=>string|undefined;
+  /** Drawn legs no parking reaches: held, never delivered alone (leg-network). */
+  held?:{name:string;evidenceIds:string[];reason:string}[];
+  /** The sector's name: a leg named as its access is its own approach (leg-network). */
+  sectorName?:string|null}){
   const result:{id:string;contribution:Contribution;aliases:string[]}[]=[];
   const candidates=input.segments??[];
   /** Approach statements already made in this call, by their exact content. */
@@ -72,6 +77,44 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
     if(!sections||!sections.some(s=>s.mode==='FOLLOW'))return undefined;
     const coordinates=joinApproachCoordinates(sections.map(s=>s.coordinates));
     return coordinates.length<=65_536?{sections,coordinates}:undefined;
+  };
+  const sameStatement=(claim:z.infer<typeof ApproachClaimSchema>)=>canonicalHash([plain(claim.name??null),plain(claim.directions??null),
+    claim.minutes??null,claim.metres??null,claim.lineOrigin??null,claim.line?.coordinates??null,claim.parking?[plain(claim.parking.name),
+    plain(claim.parking.where??null),claim.parking.point??null,claim.parking.sourceSubjectId??null]:null,claim.steepnessStars??null,claim.safetyStars??null]);
+  // The guide's drawn legs of this sector, read as one network (leg-network): once per statement.
+  const legRows:{row:typeof input.rows[number];claim:z.infer<typeof ApproachClaimSchema>}[]=[];
+  {const seen=new Set<string>();
+    for(const row of input.rows){
+      if(row.fact.operation!=='upsert'||row.fact.field!=='approach_route')continue;
+      const claim=ApproachClaimSchema.parse(row.fact.value);
+      if(!claim.line||claim.line.coordinates.length<2)continue;
+      const same=sameStatement(claim);if(seen.has(same))continue;seen.add(same);legRows.push({row,claim});}}
+  const footprint=input.sectorFootprint;
+  const plan:LegPlan|undefined=planLegNetwork(legRows.map(l=>({coordinates:l.claim.line!.coordinates,parking:l.claim.parking?.point??null})),
+    footprint?coordinates=>Boolean(approachSectorArrival(footprint,[...coordinates])):undefined,
+    leg=>namesSectorAccess(legRows[leg]!.claim.name,input.sectorName));
+  const legOf=new Map(legRows.map((l,i)=>[sameStatement(l.claim),i]));
+  /** One PATH_SEGMENT per leg piece, made once and shared by every walk through it, under its own leg's statement. */
+  const pieceSegments=new Map<string,string[]>();
+  const pieceSegment=(index:number,coordinates?:ApproachCoordinate[],suffix=''):string[]=>{
+    const piece=plan!.pieces[index]!,leg=legRows[piece.leg]!,legFact=leg.row.fact;
+    const whole=Math.min(piece.from,piece.to)===0&&Math.max(piece.from,piece.to)===leg.claim.line!.coordinates.length-1;
+    const role=(whole?'segment':`segment:piece:${Math.min(piece.from,piece.to)}-${Math.max(piece.from,piece.to)}`)+suffix;
+    const known=pieceSegments.get(role+':'+legFact.observationId);if(known)return known;
+    const line=coordinates??piece.coordinates;
+    const chunks=line.length<=512?[line]:Array.from({length:Math.ceil((line.length-1)/511)},(_,i)=>line.slice(i*511,i*511+512));
+    const basis={sourceId:input.sourceId,edition:legFact.citation.sourceDocumentId,recordedAt:leg.row.receivedAt,evidenceId:legFact.revisionId};
+    const ids=chunks.map((chunk,i)=>{
+      const chunkRole=i?`${role}:${i}`:role,alias='source_access:'+canonicalHash([input.key,legFact.observationId,chunkRole]),id=input.identity(alias);
+      const segment={...emptySourceFields('PATH_SEGMENT',leg.claim.name??'Approach segment'),visibility:'PUBLIC' as const,
+        stage:'DEVELOPMENT_ADVANCED' as const,sources:[{sourceId:input.sourceId,subjectId:input.subjectId}]};
+      segment.line={type:'LineString',coordinates:chunk};
+      segment.pathSections=[guideSection(chunk,input.identity(alias),basis)];
+      result.push({id,contribution:{key:alias,revision:leg.row.sequence,withdrawn:false,fields:segment,claimIds:[legFact.revisionId]},aliases:[alias]});
+      return id;
+    });
+    pieceSegments.set(role+':'+legFact.observationId,ids);
+    return ids;
   };
   for(const {fact,sequence,receivedAt} of input.rows){
     if(fact.operation!=='upsert'||!['served_by_parking','approach_route'].includes(fact.field))continue;
@@ -123,9 +166,7 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
       const claim=ApproachClaimSchema.parse(fact.value);
       // The same statement read twice (on another page, or by another reading of the same place) is one
       // approach: the same name, directions, times, line, parking and ratings. Similar statements stay distinct.
-      const same=canonicalHash([plain(claim.name??null),plain(claim.directions??null),claim.minutes??null,claim.metres??null,
-        claim.lineOrigin??null,claim.line?.coordinates??null,claim.parking?[plain(claim.parking.name),plain(claim.parking.where??null),
-        claim.parking.point??null,claim.parking.sourceSubjectId??null]:null,claim.steepnessStars??null,claim.safetyStars??null]);
+      const same=sameStatement(claim);
       const stated=statements.get(same);
       if(stated){
         const c=stated.contribution;
@@ -133,14 +174,40 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
         c.revision=Math.max(c.revision,sequence);
         continue;
       }
+      const leg=plan&&claim.line?legOf.get(same):undefined,walk=leg!==undefined?plan!.routes.get(leg):undefined;
+      if(walk&&'held' in walk){
+        input.held?.push({name:claim.name??'Approach',evidenceIds:[fact.revisionId],reason:'drawn_leg_not_connected_to_a_parking'});
+        continue;
+      }
+      // A leg every walk only passes through on its way on is a shared segment, not an approach of its own.
+      if(walk&&'prefix' in walk)continue;
       const value=fields('APPROACH',claim.name??'Approach');
       value.parentId=input.parentId;value.sectorId=input.sectorId;value.description=claim.directions??'';
       value.sourceAccess={minutes:claim.minutes,metres:claim.metres,lineOrigin:claim.lineOrigin,...(claim.line?{originalLine:claim.line.coordinates}:{})};
-      value.parkingId=claim.parking?parking(claim.parking,claim.line?.coordinates[0]):null;
+      // A walk through the network starts at its first leg's parking.
+      const rootClaim=walk&&'pieces' in walk?legRows[walk.root]!.claim:claim;
+      value.parkingId=rootClaim.parking?parking(rootClaim.parking,rootClaim.line?.coordinates[0]):null;
       const basis={sourceId:input.sourceId,edition:fact.citation.sourceDocumentId,recordedAt:receivedAt,evidenceId:fact.revisionId};
       value.sourceAccess.guideEvidence=basis;
       const boundParking=value.parkingId?input.priorParking?.(value.parkingId)?.point??claim.parking?.point??undefined:undefined;
-      if(claim.line){
+      if(walk&&'pieces' in walk){
+        // The walk from the parking through the shared leg pieces, ending at its first arrival in the sector.
+        const pieces=walk.pieces.map(i=>({i,coordinates:plan!.pieces[i]!.coordinates}));
+        const segmentIds:string[]=[];
+        let travelled:ApproachCoordinate[]=[];
+        for(const {i,coordinates} of pieces){
+          const through=travelled.length?[...travelled,...coordinates.slice(1)]:[...coordinates];
+          const arrival=footprint?approachSectorArrival(footprint,through):undefined;
+          if(arrival){
+            const clipped=clipLineAtArrival(through,arrival.coordinate).coordinates.slice(Math.max(travelled.length-1,0));
+            segmentIds.push(...pieceSegment(i,clipped.length>1?clipped:coordinates,':arrival:'+canonicalHash([fact.observationId])));
+            break;
+          }
+          segmentIds.push(...pieceSegment(i));travelled=through;
+        }
+        value.segmentIds=segmentIds;
+      }
+      else if(claim.line){
         let made=0;
         const arrival=input.sectorFootprint?approachSectorArrival(input.sectorFootprint,claim.line.coordinates):undefined;
         const line=arrival?clipLineAtArrival(claim.line.coordinates,arrival.coordinate).coordinates:claim.line.coordinates;

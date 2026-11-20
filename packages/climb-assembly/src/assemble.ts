@@ -29,7 +29,9 @@ export type Candidate={subjectId:string;id:string;records:{id:string;referenceRe
   access?:ReturnType<typeof accessPreparation>;
   dependencies:string[];missing:ReturnType<typeof missingClimbElements>;errors:string[];dependencySha256:string;
   /** Dependencies that contribute only evidence the verified guide outline assigned to a place (guide-outline-v1). */
-  outlineSubjects?:string[]};
+  outlineSubjects?:string[];
+  /** Drawn approach legs no parking reaches: held and listed, never delivered alone (leg-network). */
+  heldApproaches?:{name:string;evidenceIds:string[];reason:string}[]};
 
 const SnapshotSchema=z.object({sourceId:z.string().uuid(),aliases:z.array(z.tuple([z.string(),z.string()])).max(250000),
   boundaryRecords:z.array(ClimbingRecordSchema).max(50000),
@@ -343,13 +345,15 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       if(!available(main,'PROBLEM'))errors.push('variant_identity_pending');
       else climb.fields.variantOfId=canonical(main);
     }
+    const heldApproaches:{name:string;evidenceIds:string[];reason:string}[]=[];
     if(sector){
       const access=sourceAccessContributions({key:'climbing_ingest:'+input.sourceId+':'+sector,sourceId:input.sourceId,subjectId:sector,
         sectorId:canonical(sector),parentId:area?canonical(area):null,visibility:'PUBLIC',rows:groups.get(sector)!,
         sectorFootprint:records.find(r=>r.id===canonical(sector))?.fields.spatial.footprint??null,
         priorParking:id=>{const state=accepted.get(id);const point=state?.corrections.spatial?.point;
           const retained=state?.record;return point?{point:point.coordinates,estimated:false,corrected:true}:retained?.spatial.point?{point:retained.spatial.point.coordinates,estimated:Boolean(retained.parkingEstimate)}:undefined;},
-        identity:key=>aliases.get(key)??identity(key),parkings:new Map(),known:key=>aliases.get(key)});
+        identity:key=>aliases.get(key)??identity(key),parkings:new Map(),known:key=>aliases.get(key),held:heldApproaches,
+        sectorName:records.find(r=>r.id===canonical(sector))?.fields.name??null});
       for(const a of access){
         const fields=a.contribution.fields,prior=accepted.get(a.id)?.record;
         if(fields.kind==='PARKING'&&prior?.kind==='PARKING'&&prior.stage!=='ARCHIVED'){
@@ -415,7 +419,8 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     const dependencySha256=sha({records,access,dependencies:evidenceSubjects.map(id=>({id,ready:settled.has(id),revisions:input.rows.filter(r=>r.fact.sourceSubjectId===id).map(r=>r.fact.revisionId)})),photos,retireLegacyContext:legacy.filter(r=>!records.some(record=>record.id===r.id))});
     const outlineSubjects=evidenceSubjects.filter(outlineSourced).sort();
     out.push({subjectId,id:climb.id,records,...(access?{access}:{}),dependencies:evidenceSubjects,missing,errors:[...new Set(errors)],dependencySha256,
-      retireLegacyContext:legacy.filter(r=>!records.some(record=>record.id===r.id)),...(outlineSubjects.length?{outlineSubjects}:{})});
+      retireLegacyContext:legacy.filter(r=>!records.some(record=>record.id===r.id)),...(outlineSubjects.length?{outlineSubjects}:{}),
+      ...(heldApproaches.length?{heldApproaches}:{})});
     }catch(error){out.push({subjectId,id:canonical(subjectId),records:[],dependencies:[subjectId],missing:[],retireLegacyContext:[],
       errors:['assembly_failed:'+(error instanceof Error?error.message:'invalid evidence').slice(0,200)],dependencySha256:sha(groups.get(subjectId))});}
   }
