@@ -3,15 +3,18 @@
 Provider admission, the inference lanes, interpretation scheduling, the source-order gate and the
 DBOS inference queue each held their own copy of 2; they must agree, or one of them admits work the
 others think has no slot. ROCKINGEST_INFERENCE_SLOTS (runtime.env, passed by compose.engine.yaml)
-sets it; the default stays 2. A trial of 3 slots within the two inference workers (2026-11-20) is an
-env flip, and so is its revert. Bounded, so a typo can never lift the limit.
+sets it; the default stays 2, and it can only lower it (see MAXIMUM). Bounded, so a typo can never lift the limit.
 """
 import os
 
 DEFAULT = 2
-MAXIMUM = 4
 # The two inference worker services (inference-a, inference-b) share the slots.
 WORKERS = 2
+# One call per worker at most. After every call a worker kills every process of its one child UID
+# (codex_environment.require_child_uid_reaped, a security boundary), so a second call in the same
+# worker had its client SIGKILLed whenever the first finished (rc=-9, the 3-slot trial, 2026-11-20
+# 05:23). More slots need more worker containers, or a child UID per concurrent call.
+MAXIMUM = WORKERS
 
 
 def slots(environ=None):

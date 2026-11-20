@@ -214,6 +214,48 @@ class AgentRuntimeTest(unittest.TestCase):
         self.assertEqual(seen['clients'],1,'only the renewing client ran while renewal was due')
         self.assertEqual(final,'r1')
 
+    @unittest.skipUnless(os.geteuid() == 0, 'the real child-UID reaper needs root, as the inference workers run')
+    def test_a_second_client_in_one_worker_is_refused_never_killed(self):
+        # The child-UID reaper runs for real here (not patched): with two clients in one process, the first
+        # call's cleanup SIGKILLed the second's client (3-slot trial, 2026-11-20 05:23). The second must be
+        # refused before its client starts.
+        import threading,time,types
+        from climbing_ingest_worker import agent_runtime,codex_environment
+        child=types.SimpleNamespace(uid=62010,gid=62010,environment={})
+        stamp=time.strftime('%Y-%m-%dT%H:%M:%S',time.gmtime(time.time()+6*3600))+'.929143703Z'
+        credential={'https://auth.x.ai::fixture':{'user_id':'u','key':'k','refresh_token':'r','expires_at':stamp}}
+        in_call,refused=threading.Event(),threading.Event()
+        started,seen=[],{}
+        class Running:
+            returncode=0;pid=0
+            def poll(self):return 0
+        def popen(args,**kwargs):
+            started.append(threading.current_thread().name);return Running()
+        def communicate(process,prompt,timeout,tick=None):
+            in_call.set();refused.wait(5)
+            return json.dumps({'stopReason':'end_turn','result':'done','modelUsage':{}}),''
+        with TemporaryDirectory() as temp:
+            target=Path(temp)/'credentials.json';target.write_bytes(canonical(credential))
+            connection={'provider':'xai','access_type':'subscription','credential_file':str(target),'capabilities':{}}
+            def call(name):
+                try:
+                    seen[name]=agent_runtime.subscription(connection,'grok-4.7',AgentRequest('test','fixture','job',Path(temp)),None)[0]
+                except AgentError as error:
+                    seen[name]=error.error_code
+            def second():
+                in_call.wait(5);call('second');refused.set()
+            with patch.object(codex_environment,'codex_child_process_config',return_value=child), \
+                    patch.object(codex_environment,'codex_popen_kwargs',return_value={}), \
+                    patch.object(agent_runtime,'load_credential',side_effect=lambda _:json.loads(target.read_bytes())), \
+                    patch.object(agent_runtime.os,'chown'), \
+                    patch.object(agent_runtime.subprocess,'Popen',side_effect=popen), \
+                    patch.object(agent_runtime,'bounded_communicate',side_effect=communicate):
+                other=threading.Thread(target=second,name='second');other.start()
+                call('first');other.join(5)
+        self.assertEqual(seen['first'],'done')
+        self.assertEqual(seen['second'],'agent_native_client_busy','refused, so no second client exists to be killed')
+        self.assertEqual(started,['MainThread'],'only the first call started a client')
+
     def test_native_subscription_errors_use_both_streams_and_never_disclose_credentials(self):
         secret='fixture-secret-must-never-appear'
         cases=[
