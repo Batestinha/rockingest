@@ -59,6 +59,30 @@ class SourceInferenceOrderTests(unittest.TestCase):
             self.assertFalse(blocked(db,later))
             db.rollback()
 
+    def test_one_dispatch_pass_asks_a_guides_source_order_once(self):
+        # 2026-11-20: the extract lane and the media slot each asked it for the same guide in one pass, ~2-3 s apiece.
+        from rockingest_engine.climb_work import scheduling_scope
+        fixtures=[self.fixture()[1] for _ in range(4)]
+        with connect() as db:
+            versions=self.isolated_roots(db,fixtures);self.queue_ages(db,versions,(4,3,2,1))
+            db.execute('UPDATE settings SET interpretation_recipe=%s WHERE id=1',(knowledge.RECIPE,))
+            for version in versions:
+                db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=(SELECT source_id FROM versions WHERE id=%s)",(version,))
+            verify=self.unit(db,versions[2]);assess=self.unit(db,versions[2],'climb_assess')
+            counted=[]
+            class Counting:
+                def __init__(self,db):self.db=db
+                def execute(self,query,*args,**kwargs):
+                    if 'SELECT count(*) n' in str(query):counted.append(query)
+                    return self.db.execute(query,*args,**kwargs)
+            alone=blocked(Counting(db),verify)
+            with scheduling_scope():
+                self.assertEqual(blocked(Counting(db),verify),alone)
+                self.assertEqual(blocked(Counting(db),assess),alone,'one guide, one answer in a pass')
+            self.assertEqual(blocked(Counting(db),verify),alone)
+            self.assertEqual(len(counted),3,'asked once in the pass, and each time outside one')
+            db.rollback()
+
     def test_migrated_guides_go_first_in_migration_order_and_legacy_last(self):
         fixtures=[self.fixture()[1] for _ in range(4)]
         with connect() as db:
