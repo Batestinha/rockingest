@@ -1,0 +1,132 @@
+"""One interpretation entity read as two source subjects holds its climbs; a finished handoff never does."""
+import os
+import unittest
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from rockingest_engine import source_identity as identity
+
+OLD, NEW, OTHER = 'f6c6f691-bcee-5201-b433-facc3773e41e', '7f2939e6-b6b5-513a-86f4-5c053f58b8e3', 'a0000000-0000-5000-a000-000000000001'
+
+
+class Rows:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def fetchall(self):
+        return self.rows
+
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
+
+class Fake:
+    """Answers PAIRS_SQL with ``pairs`` and LIVE_SQL with ``live[subject]``."""
+    def __init__(self, pairs, live):
+        self.pairs, self.live, self.asked = pairs, live, []
+
+    def execute(self, sql, params=None):
+        if 'WITH mine AS' in sql:
+            return Rows(self.pairs)
+        self.asked.append(params[1])
+        return Rows([{'live': self.live.get(params[1], False)}])
+
+
+class WhichSideIsOld(unittest.TestCase):
+    def test_the_side_whose_relation_is_no_longer_current_is_old(self):
+        self.assertEqual(identity.pair(OLD, NEW, False, True, False), (OLD, NEW))
+        self.assertEqual(identity.pair(NEW, OLD, True, False, True), (OLD, NEW))
+
+    def test_with_both_current_the_newer_relation_is_new(self):
+        self.assertEqual(identity.pair(NEW, OLD, True, True, True), (OLD, NEW))
+        self.assertEqual(identity.pair(OLD, NEW, True, True, False), (OLD, NEW))
+
+    def test_neither_current_is_no_pair(self):
+        self.assertIsNone(identity.pair(OLD, NEW, False, False, True))
+
+    def test_the_hold_names_both_subjects(self):
+        self.assertEqual(identity.code((OLD, NEW)), f'source_identity_split:{OLD}→{NEW}')
+
+
+class LargoSuperiorIsHeldOnBothSides(unittest.TestCase):
+    """Cabo da Roca, root 98f02c7d entity:largo-superior (2026-11-20), as the live rows read."""
+    def test_the_old_pitch_with_its_grade_and_no_parent_is_held(self):
+        db = Fake([{'other': NEW, 'mine_active': False, 'other_active': True, 'mine_newer': False,
+                    'target': 'entity:largo-superior'}], {OLD: True})
+        self.assertEqual(identity.split_of(db, 'v', OLD), (OLD, NEW))
+
+    def test_the_new_pitch_with_only_its_parent_is_held(self):
+        db = Fake([{'other': OLD, 'mine_active': True, 'other_active': False, 'mine_newer': True,
+                    'target': 'entity:largo-superior'}], {OLD: True})
+        self.assertEqual(identity.split_of(db, 'v', NEW), (OLD, NEW))
+        self.assertEqual(db.asked, [OLD], 'whether the OLD side is still read decides')
+
+    def test_a_finished_handoff_is_never_held(self):
+        db = Fake([{'other': OLD, 'mine_active': True, 'other_active': False, 'mine_newer': True,
+                    'target': 'entity:largo-superior'}], {OLD: False})
+        self.assertIsNone(identity.split_of(db, 'v', NEW))
+
+    def test_a_subject_alone_on_its_entity_is_never_held(self):
+        self.assertIsNone(identity.split_of(Fake([], {}), 'v', OTHER))
+
+
+@unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
+class SplitsAreFoundInTheProjection(unittest.TestCase):
+    def setUp(self):
+        import psycopg
+        from psycopg.rows import dict_row
+        url = urlsplit(os.environ['ENGINE_DATABASE_URL'])
+        self.assertIn(url.hostname, ('localhost', '127.0.0.1', 'database-test'))
+        self.assertEqual(url.path, '/rockingest_test')
+        self.db = psycopg.connect(os.environ['ENGINE_DATABASE_URL'], row_factory=dict_row)
+        self.addCleanup(self.db.close)
+        self.db.execute("SET statement_timeout='5s'")
+        self.db.execute('''
+          CREATE TEMP TABLE facts(id uuid PRIMARY KEY,version_id uuid,subject_key text,field text,
+            superseded boolean DEFAULT false,removed boolean DEFAULT false,created_at timestamptz);
+          CREATE TEMP TABLE source_entity_bindings(entity_key text,source_subject_id uuid);
+          CREATE TEMP TABLE interpretation_publications(interpretation_id uuid,target text,fact_id uuid);
+          CREATE TEMP TABLE interpretation_projection_heads(interpretation_id uuid PRIMARY KEY,
+            revision_id uuid,evidence_blob text,policy text,active_fact_ids jsonb,pending_fact_ids jsonb,
+            required_targets jsonb,updated_at timestamptz DEFAULT now());
+        ''')
+        self.version, self.root = str(uuid4()), str(uuid4())
+        self.active = []
+        for subject in (OLD, NEW, OTHER):
+            self.db.execute('INSERT INTO source_entity_bindings VALUES(%s,%s)', ('key-' + subject, subject))
+
+    def fact(self, subject, field, target, *, active, at):
+        identifier = str(uuid4())
+        self.db.execute("INSERT INTO facts(id,version_id,subject_key,field,created_at) VALUES(%s,%s,%s,%s,%s::timestamptz)",
+                        (identifier, self.version, 'key-' + subject, field, at))
+        self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s,%s)', (self.root, target, identifier))
+        if active:
+            self.active.append(identifier)
+        return identifier
+
+    def head(self):
+        from psycopg.types.json import Jsonb
+        self.db.execute("INSERT INTO interpretation_projection_heads VALUES(%s,%s,'fixture','fixture',%s,'[]','[]')",
+                        (self.root, str(uuid4()), Jsonb(self.active)))
+
+    def largo_superior(self, old_attributes_active=True):
+        for field, claim in (('description', 'claim:terreno'), ('grade', 'claim:grau'), ('height', 'claim:comprimento')):
+            self.fact(OLD, field, claim, active=old_attributes_active, at='2026-11-13T04:51Z')
+        self.fact(OLD, 'subject_relation', 'entity:largo-superior', active=False, at='2026-11-13T04:51Z')
+        self.fact(NEW, 'subject_relation', 'entity:largo-superior', active=True, at='2026-11-17T11:52Z')
+        self.fact(OTHER, 'subject_relation', 'entity:largo-inferior', active=True, at='2026-11-17T11:52Z')
+        self.head()
+
+    def test_both_sides_of_largo_superior_are_held_and_its_neighbour_is_not(self):
+        self.largo_superior()
+        self.assertEqual(identity.split_of(self.db, self.version, OLD), (OLD, NEW))
+        self.assertEqual(identity.split_of(self.db, self.version, NEW), (OLD, NEW))
+        self.assertIsNone(identity.split_of(self.db, self.version, OTHER))
+
+    def test_once_the_old_subject_has_nothing_current_the_new_one_assembles(self):
+        self.largo_superior(old_attributes_active=False)
+        self.assertIsNone(identity.split_of(self.db, self.version, NEW))
+
+
+if __name__ == '__main__':
+    unittest.main()
