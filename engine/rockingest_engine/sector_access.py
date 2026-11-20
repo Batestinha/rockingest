@@ -335,7 +335,9 @@ def due(db, version, eligible_subjects=None):
                               {'said': [(line['field'], line['subject'], line['text']) for line in context['said']]})
         if db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (version['id'], unit_key)).fetchone():
             continue
-        owed.append((-blocked, key, {'key': unit_key, 'input': {'stage': STAGE, 'context': context}}))
+        # How many climbs wait on this sector's access, outside its key: the dispatcher reads it to queue the readings that
+        # wake held climbs before direct work that wakes none (train 7, with ingestion speed's lane priority).
+        owed.append((-blocked, key, {'key': unit_key, 'input': {'stage': STAGE, 'context': context, 'blockedClimbs': blocked}}))
     # Sectors whose climbs wait for their access are read first (contract session, 2026-11-19).
     return [item for _blocked, _key, item in sorted(owed, key=lambda o: o[:2])[:MOST_PER_PASS]]
 
@@ -449,7 +451,8 @@ def commit(db, unit, result):
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
     if owed:
         add_unit(db, unit['version_id'], 'map_calibration', unit['input_key'] + ':verify',
-                 {'stage': VERIFY_STAGE, 'context': context, 'claims': owed})
+                 {'stage': VERIFY_STAGE, 'context': context, 'claims': owed,
+                  'blockedClimbs': int(unit['input'].get('blockedClimbs') or 0)})
     plan_landmarks(db, unit, context, kept)
     audit(db, None, 'access.sector_read', unit['id'], {'sector': context['sector']['key'], 'refused': len(refused),
           'approaches': len(kept['approaches']), 'parkings': len(kept['parkings']), 'claims': len(owed), 'policy': UNIT_VERSION})
