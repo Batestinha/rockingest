@@ -398,7 +398,8 @@ def wake_held(db, version, structure, node, resource, details):
     members = sorted(m for m in sector_members(db, version, structure, node) if _UUID.match(str(m)))
     woken = db.execute('''UPDATE climb_work w SET generation=generation+1,updated_at=now() WHERE w.version_id=%s
         AND w.subject_id=ANY(%s::uuid[]) AND w.state='blocked' AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) code
-            WHERE code LIKE 'sector\\_access\\_incomplete:%%')''', (version['id'], members)).rowcount
+            WHERE code LIKE 'sector\\_access\\_incomplete:%%') RETURNING w.id''', (version['id'], members)).fetchall()
+    woken = len(woken or ())
     audit(db, None, SETTLED_WOKE, resource, {'sector': node, 'climbs': woken, **details, 'policy': UNIT_VERSION})
     return woken
 
