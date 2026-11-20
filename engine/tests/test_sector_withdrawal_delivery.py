@@ -41,3 +41,38 @@ class WithdrawnWholeGuideAccessIsDelivered(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MisfiledWithdrawalsAreFiledAgainUnderTheirOwnSubject(unittest.TestCase):
+    """Cabo da Roca, 2026-11-20: every withdrawal a sector reading made of the adopted readings' v1 facts was filed under
+    the sector's subject, so the readings' subject-scoped rows kept the approved upsert and the retired access."""
+    def test_each_is_materialized_again_under_its_own_subject_and_audited(self):
+        from unittest.mock import patch
+        seen = []
+
+        class Rows(list):
+            def fetchall(self):
+                return list(self)
+
+        class Db:
+            def execute(self, sql, params=None):
+                seen.append((sql, params))
+                return Rows([{'id': 'f1', 'subject_key': 'reading-key', 'observation_id': 'o1', 'removed': True,
+                              'verification_note': access.GONE}])
+        made = []
+        with patch('rockingest_engine.place_positions._subject', return_value={'source_subject_id': 'reading-subject'}), \
+                patch('rockingest_engine.fact_revisions.materialize', side_effect=lambda db, fact, **k: made.append(k)), \
+                patch('rockingest_engine.db.audit') as audit:
+            self.assertEqual(access.repair_withdrawals(Db(), {'id': 'v'}), ['f1'])
+        self.assertEqual(made[0]['subject_id'], 'reading-subject')
+        self.assertTrue(made[0]['successor'])
+        self.assertEqual(made[0]['reason'], access.GONE)
+        sql, params = seen[0]
+        self.assertIn("r.payload->>'sourceSubjectId'<>b.source_subject_id::text", sql, 'only withdrawals filed elsewhere')
+        self.assertIn("r.payload->>'operation'='retract'", sql)
+        self.assertEqual(params[1], [access_reading.RECIPE, access.RECIPE])
+        audit.assert_called_once()
+
+    def test_the_withdrawal_itself_now_uses_the_fact_s_own_subject(self):
+        import inspect
+        self.assertIn("own = _subject(db, fact['subject_key']) or subject", inspect.getsource(access.apply))
