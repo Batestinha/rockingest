@@ -187,6 +187,45 @@ class SplitsAreFoundInTheProjection(unittest.TestCase):
         self.assertEqual(called.call_count, 2)
 
 
+class ARetiredReadingDefinesNoClimb(SplitsAreFoundInTheProjection):
+    """Cabo da Roca pitch 27718fd4, root 694212c4 (2026-11-20): every fact it published is inactive; grade_system is left."""
+    def recipe(self, fact, recipe):
+        self.db.execute('UPDATE facts SET recipe=%s WHERE id=%s', (recipe, fact))
+
+    def setUp(self):
+        super().setUp()
+        self.db.execute("ALTER TABLE facts ADD COLUMN recipe text DEFAULT 'source-understanding-v3'")
+
+    def test_only_a_derivation_of_a_retired_reading_left_is_no_definition(self):
+        self.fact(OLD, 'grade', 'claim:grau', active=False, at='2026-11-13T00:50Z')
+        self.fact(OLD, 'subject_relation', 'entity:l1', active=False, at='2026-11-13T00:50Z')
+        self.fact(OLD, 'grade_system', None, active=False, at='2026-11-13T14:47Z', published=False)
+        self.head()
+        self.assertTrue(identity.retired_reading(self.db, self.version, OLD))
+
+    def test_a_current_reading_or_another_recipe_s_statement_still_defines_it(self):
+        self.fact(OLD, 'grade', 'claim:grau', active=True, at='2026-11-13T00:50Z')
+        self.fact(OLD, 'grade_system', None, active=False, at='2026-11-13T14:47Z', published=False)
+        self.head()
+        self.assertFalse(identity.retired_reading(self.db, self.version, OLD), 'Its reading is current')
+        self.fact(NEW, 'grade', 'claim:grau-novo', active=False, at='2026-11-13T00:50Z')
+        inventory = self.fact(NEW, 'name', None, active=False, at='2026-11-18T10:00Z', published=False)
+        self.recipe(inventory, 'climb-inventory-v1')
+        self.assertFalse(identity.retired_reading(self.db, self.version, NEW), 'A sector inventory still reads it')
+
+    def test_a_subject_no_interpretation_ever_published_is_not_retired(self):
+        self.fact(OTHER, 'grade_system', None, active=False, at='2026-11-13T14:47Z', published=False)
+        self.head()
+        self.assertFalse(identity.retired_reading(self.db, self.version, OTHER))
+
+    # The inherited split tests run once, in their own class.
+    test_both_sides_of_largo_superior_are_held_and_its_neighbour_is_not = None
+    test_once_the_old_subject_has_nothing_current_the_new_one_assembles = None
+    test_a_derivation_left_on_the_old_subject_holds_only_the_old_one = None
+    test_each_split_root_is_projected_again_once_then_the_version_is_done = None
+    test_a_root_that_cannot_be_projected_is_recorded_once_and_the_pass_moves_on = None
+
+
 class AFailingMaintenanceStepNeverTakesAdmission(unittest.TestCase):
     def test_climbs_are_still_admitted_when_refresh_and_re_key_fail(self):
         from contextlib import contextmanager

@@ -46,6 +46,26 @@ PUBLISHED_SQL = '''SELECT EXISTS(SELECT 1 FROM source_entity_bindings b JOIN fac
     WHERE f.version_id=%s AND b.source_subject_id=%s AND NOT f.superseded AND NOT f.removed) AS live'''
 
 
+# A reading the interpretation that read it no longer projects: every fact it published there is inactive, and only
+# statements derived from that reading are left (roped_grades writes grade_system under the reading's recipe, with no
+# publication of its own). Cabo da Roca pitch 27718fd4 (2026-11-20) assembled from its grade_system alone, parentless,
+# and waited for a route for good. It is no climb definition: it waits as one (source_definition_pending).
+RETIRED_SQL = '''SELECT coalesce(bool_or(published) AND NOT bool_or(active) AND bool_or(NOT published AND recipe=%(recipe)s)
+        AND NOT bool_or(NOT published AND recipe<>%(recipe)s), false) AS retired
+    FROM (SELECT f.recipe,EXISTS(SELECT 1 FROM interpretation_publications cp WHERE cp.fact_id=f.id) published,
+            EXISTS(SELECT 1 FROM interpretation_publications cp LEFT JOIN interpretation_projection_heads ch
+                ON ch.interpretation_id=cp.interpretation_id
+                WHERE cp.fact_id=f.id AND (ch.interpretation_id IS NULL OR ch.active_fact_ids ? f.id::text)) active
+        FROM source_entity_bindings b JOIN facts f ON f.subject_key=b.entity_key
+        WHERE f.version_id=%(version)s AND b.source_subject_id=%(subject)s AND NOT f.superseded AND NOT f.removed) mine'''
+
+
+def retired_reading(db, version_id, subject):
+    """Whether only derivations of a reading its interpretation no longer projects keep this subject current."""
+    from .knowledge import RECIPE
+    return bool(db.execute(RETIRED_SQL, {'version': str(version_id), 'subject': str(subject), 'recipe': RECIPE}).fetchone()['retired'])
+
+
 def pair(subject, other, mine_active, other_active, mine_newer):
     """(old, new) for one shared entity target, or None when neither side's relation is current."""
     if mine_active and other_active:
