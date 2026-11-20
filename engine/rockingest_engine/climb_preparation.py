@@ -183,3 +183,85 @@ def commit(db, unit, result):
             recheck_attachment(db, unit['version_id'], revision, 'Approach classification needs source correction: '+json.dumps(result, ensure_ascii=False))
     request(db, unit['version_id'],unit_id=unit['id'])
     enqueue(db, 'advance_source', 'approach-assessment:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])
+
+
+# Rules 6 (train 4, 88db160): the owner computes every approach's steepness, exposure and preference, and no climb waits
+# for Rockingest's approach classification any more. The units that classification planned before (163 live on
+# 2026-11-20, 9 of them administratively paused since 11-14) were never needed again; they looked like owed work.
+# Each is closed once, as obsolete, while no current requirement lists it. Nothing is delivered or decided.
+OBSOLETE_ACCESS = 'obsolete-approach-classification-v1'
+ACCESS_KINDS = ('climb_access_assess', 'climb_access_verify')
+OBSOLETE_REASON = 'Approach classification is the owner\'s under rules 6; no current climb requires this unit.'
+RETIRED = 'climb.access_units_retired'
+RETIRED_DONE = 'climb.access_units_retired_done'
+RETIRE_BATCH = 1000
+
+
+def _unrequired_access_sql():
+    """Open classification units, less those a requirement at its climb's current generation still lists (a climb not yet
+    judged again under rules 6 keeps its older edges; its units close at a later pass). The required set is read once,
+    over requirements naming these units only."""
+    from .climb_requirements import current_generation_sql
+    return f'''WITH open AS MATERIALIZED (SELECT u.id,u.version_id,u.kind FROM units u JOIN versions v ON v.id=u.version_id AND v.current
+            WHERE u.kind=ANY(%s) AND u.receipt IS NULL AND u.workflow_id IS NULL),
+        required AS MATERIALIZED (SELECT DISTINCT listed.id FROM climb_requirements r
+            CROSS JOIN LATERAL unnest(r.work_ids) listed(id)
+            JOIN climb_dependencies d ON d.requirement_id=r.id JOIN climb_work cw ON cw.id=d.work_id
+            WHERE r.work_ids && ARRAY(SELECT id FROM open) AND d.generation={current_generation_sql('cw')})
+        SELECT o.id,o.version_id,o.kind FROM open o WHERE o.id NOT IN (SELECT id FROM required)
+        ORDER BY o.version_id,o.id LIMIT %s'''
+
+
+def obsolete_access(db, *, apply=False):
+    """{version: {kind: count}} of unadmitted classification units no current requirement lists; with apply, closed as
+    obsolete (receipt {obsolete: 'rules6'}) and audited once per version. Idempotent: a closed unit has a receipt."""
+    from collections import defaultdict
+    rows = db.execute(_unrequired_access_sql(), (list(ACCESS_KINDS), RETIRE_BATCH)).fetchall()
+    counts = defaultdict(lambda: defaultdict(int))
+    for row in rows:
+        counts[str(row['version_id'])][row['kind']] += 1
+    if apply and rows:
+        db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
+            WHERE id=ANY(%s::uuid[]) AND receipt IS NULL AND workflow_id IS NULL''',
+            (Jsonb({'obsolete': 'rules6', 'reason': OBSOLETE_REASON, 'policy': OBSOLETE_ACCESS}), [str(r['id']) for r in rows]))
+        from .db import audit
+        for version, kinds in counts.items():
+            audit(db, None, RETIRED, version, {'units': dict(kinds), 'policy': OBSOLETE_ACCESS, 'reason': OBSOLETE_REASON})
+    return {version: dict(kinds) for version, kinds in counts.items()}
+
+
+def _retire_resource():
+    import uuid
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, 'rockingest:' + OBSOLETE_ACCESS))
+
+
+RETIRE_EVERY_SECONDS = 600
+_retire_checked = {'at': None}
+
+
+def maintain_obsolete_access(db, *, clock=None):
+    """From climb_work.maintain, at most every RETIRE_EVERY_SECONDS: close the obsolete classification units. Once no
+    classification unit is open on a current version at all, it is done and never looks again."""
+    import time
+    if db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (_retire_resource(), RETIRED_DONE)).fetchone():
+        return {}
+    now = (clock or time.monotonic)()
+    if _retire_checked['at'] is not None and now - _retire_checked['at'] < RETIRE_EVERY_SECONDS:
+        return {}
+    _retire_checked['at'] = now
+    closed = obsolete_access(db, apply=True)
+    if not db.execute('''SELECT 1 FROM units u JOIN versions v ON v.id=u.version_id AND v.current
+            WHERE u.kind=ANY(%s) AND u.receipt IS NULL LIMIT 1''', (list(ACCESS_KINDS),)).fetchone():
+        from .db import audit
+        audit(db, None, RETIRED_DONE, _retire_resource(), {'policy': OBSOLETE_ACCESS})
+    return closed
+
+
+if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser(description='Count (or, with --apply, close) obsolete approach-classification units.')
+    parser.add_argument('--obsolete-access', action='store_true', required=True)
+    parser.add_argument('--apply', action='store_true')
+    args = parser.parse_args()
+    with connect() as db:
+        print(json.dumps(obsolete_access(db, apply=args.apply), indent=2))
