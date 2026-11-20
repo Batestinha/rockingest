@@ -30,7 +30,8 @@ class BlockerClassTests(unittest.TestCase):
         self.assertTrue(matches('guide_outline_pending', climb_work.WORK_BLOCKERS))
         self.assertFalse(matches('guide_outline_pending', climb_work.CONTEXT_BLOCKERS))
         import inspect
-        self.assertIn("blocker='[\"guide_outline_pending\"]'", inspect.getsource(climb_work), 'the code the outline wait writes')
+        # The outline wait writes guide_outline_pending as its blocker unless the outline is held (fc911d4 names the hold instead).
+        self.assertRegex(inspect.getsource(climb_work), r"Jsonb\(\[[^\]]*'guide_outline_pending'\]\)", 'the code the outline wait writes')
 
     def test_the_two_classes_never_overlap(self):
         for code in ('sector_access_incomplete:parking:s', 'original_links_pending:x', 'inputs_changed_during_completion',
