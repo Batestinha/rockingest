@@ -163,5 +163,35 @@ class AFollowUpAutoWriterCanBeStoppedInOneCommand(unittest.TestCase):
             outline.followup_change(Db(), 'cabo', 'request-1', apply=True, disable=True)
 
 
+
+class EveryOutlineNodeHasItsOwnIdentity(unittest.TestCase):
+    """Peninha (2026-11-20): "Boulder I" and "Boulder I'" are two rocks of sector Peninha Nova; plain names dropped the
+    prime, gave both one entity key, and the adoption's delivery refused the duplicate revision on every try."""
+    NODES = [{'id': 'peninha', 'kind': 'REGION', 'name': 'Peninha', 'parentId': None},
+             {'id': 'peninha-area', 'kind': 'AREA', 'name': 'Peninha', 'parentId': 'peninha'},
+             {'id': 'peninha-nova', 'kind': 'SECTOR', 'name': 'Peninha Nova', 'parentId': 'peninha-area'},
+             {'id': 'peninha-nova-boulder-i', 'kind': 'BOULDER', 'name': 'Boulder I', 'parentId': 'peninha-nova'},
+             {'id': 'peninha-nova-boulder-i-prime', 'kind': 'BOULDER', 'name': "Boulder I'", 'parentId': 'peninha-nova'}]
+
+    def test_two_rocks_whose_plain_names_meet_keep_two_identities(self):
+        paths = outline.node_paths(self.NODES)
+        self.assertEqual(len({tuple(p) for p in paths.values()}), len(self.NODES))
+        self.assertEqual(paths['peninha-nova-boulder-i'][-1], 'boulder:boulder i', 'The first keeps its plain path')
+        self.assertEqual(paths['peninha-nova-boulder-i-prime'][-1], 'boulder:boulder i#peninha-nova-boulder-i-prime')
+
+    def test_an_outline_without_a_collision_keeps_every_key_it_has(self):
+        paths = outline.node_paths(self.NODES[:4])
+        self.assertEqual(paths['peninha-nova-boulder-i'],
+                         ['region:peninha', 'area:peninha', 'sector:peninha nova', 'boulder:boulder i'])
+
+    def test_a_follow_up_node_colliding_with_the_outline_is_told_apart_and_so_are_its_children(self):
+        added = [{'id': 'new-i', 'kind': 'BOULDER', 'name': 'Boulder  I', 'parentId': 'peninha-nova'},
+                 {'id': 'new-i-face', 'kind': 'CLIFF', 'name': 'Face', 'parentId': 'new-i'}]
+        paths = outline.node_paths([*self.NODES[:4], *added])
+        self.assertEqual(paths['peninha-nova-boulder-i'][-1], 'boulder:boulder i', 'The settled node is unchanged')
+        self.assertEqual(paths['new-i'][-1], 'boulder:boulder i#new-i')
+        self.assertEqual(paths['new-i-face'][-2:], ['boulder:boulder i#new-i', 'cliff:face'])
+
+
 if __name__ == '__main__':
     unittest.main()
