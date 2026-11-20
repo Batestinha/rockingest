@@ -48,13 +48,53 @@ def candidates(db, *, source=None, since=None, seen=None):
     for start in range(0, len(pages), 200):
         for page in db.execute('SELECT id::text id,text FROM pages WHERE id=ANY(%s::uuid[])', (pages[start:start + 200],)).fetchall():
             texts[page['id']] = page['text'] or ''
-    found = []
+    found, unmatched = [], []
     for row in rows:
         field, value = catalogue_cell(row['field'], row['value'], [texts.get(str(row['page_id']), '')], fields=FIELDS)
         if field != row['field']:
-            found.append({'fact': str(row['id']), 'version': str(row['version_id']), 'source': row['source'],
-                          'field': row['field'], 'value': row['value'], 'filedAs': field, 'filedValue': value})
+            found.append(_item(row, field, value))
+        else:
+            unmatched.append(row)
+    # A page rendered as words can run a cell into the next row's name ("Rebolted No (316L) Tweedledee (7a)"): the
+    # claim's own anchor in its reading's evidence keeps the row's cells ("… | Rebolted: No (316L)"). One packet per root.
+    anchors = anchor_texts(db, [str(r['id']) for r in unmatched]) if unmatched else {}
+    for row in unmatched:
+        text = anchors.get(str(row['id']))
+        if text:
+            field, value = catalogue_cell(row['field'], row['value'], [text], fields=FIELDS)
+            if field != row['field']:
+                found.append(_item(row, field, value))
     return found
+
+
+def _item(row, field, value):
+    return {'fact': str(row['id']), 'version': str(row['version_id']), 'source': row['source'], 'field': row['field'],
+            'value': row['value'], 'filedAs': field, 'filedValue': value}
+
+
+def anchor_texts(db, fact_ids):
+    """{fact id: the text of the evidence anchor its citation names}, from each publishing reading's packet."""
+    from . import blobs
+    by_root = collections.defaultdict(list)
+    for row in db.execute('''SELECT p.fact_id::text fact,p.interpretation_id::text root,
+            coalesce(f.citation#>>'{locator,anchorId}',f.citation->>'anchorId') anchor
+            FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id WHERE p.fact_id=ANY(%s::uuid[])''',
+            (fact_ids,)).fetchall():
+        if row['anchor']:
+            by_root[row['root']].append(row)
+    texts = {}
+    for root, items in by_root.items():
+        unit = db.execute('SELECT evidence_blob FROM interpretation_units WHERE id=%s', (root,)).fetchone()
+        if not unit or not unit['evidence_blob']:
+            continue
+        try:
+            packet = json.loads(blobs.read(unit['evidence_blob']))
+        except (OSError, ValueError):
+            continue
+        anchors = {a.get('id'): a.get('text') or '' for a in packet.get('anchors') or []}
+        for item in items:
+            texts[item['fact']] = anchors.get(item['anchor'], '')
+    return texts
 
 
 def hold(db, *, apply=False, source=None, by=None, request_id=None, since=None, seen=None):

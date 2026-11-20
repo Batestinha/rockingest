@@ -28,6 +28,29 @@ class TheCellIsFiledByItsOwnColumn(unittest.TestCase):
         self.assertEqual(catalogue_cell('protection', 'Good', [words]), ('equipment_condition', 'Bolt Conditions: Good'))
         self.assertEqual(catalogue_cell('protection', 'Granite', [words]), ('protection', 'Granite'), 'only bolt columns')
 
+    def test_a_readings_trailing_punctuation_does_not_hide_the_cell(self):
+        self.assertEqual(catalogue_cell('protection', 'No bolts.', ['Style Sport Bolt Conditions No bolts Rebolted No']),
+                         ('equipment_condition', 'Bolt Conditions: No bolts.'))
+
+    def test_open_readings_leave_held_cells_out_too(self):
+        from rockingest_engine import climb_proposals
+        self.assertIn("AND NOT '''+held_sql('f')+'''", inspect.getsource(climb_proposals.proposed_rows))
+
+    def test_a_cell_the_page_runs_into_the_next_name_is_read_from_its_anchor(self):
+        from unittest.mock import patch
+        class Rows(list):
+            def fetchall(self):
+                return list(self)
+        class Db:
+            def execute(self, sql, params=None):
+                if 'FROM facts f JOIN versions v' in sql:
+                    return Rows([{'id': 'f1', 'version_id': 'v', 'page_id': 'p', 'field': 'protection', 'value': 'No (316L)',
+                                  'source': 'Cabo da Roca', 'created_at': 1}])
+                return Rows([{'id': 'p', 'text': 'Bolt Conditions Good Rebolted No (316L) Tweedledee (7a) e Tweedledum'}])
+        with patch.object(bolt_cells, 'anchor_texts', return_value={'f1': '#: 11 | Style: Traditional | Bolt Conditions: Good | Rebolted: No (316L)'}):
+            found = bolt_cells.candidates(Db())
+        self.assertEqual([(i['fact'], i['filedAs'], i['filedValue']) for i in found], [('f1', 'equipment_condition', 'Rebolted: No (316L)')])
+
     def test_approved_rows_and_its_ids_only_recheck_both_leave_held_cells_out(self):
         self.assertIn('AND NOT {bolt_held}', climb_assembly._APPROVED_SQL)
         source = inspect.getsource(climb_assembly.approved_rows)
@@ -50,7 +73,10 @@ class DecidedCellsAreHeldToo(unittest.TestCase):
           CREATE TEMP TABLE versions(id uuid PRIMARY KEY,source_id uuid,current boolean);
           CREATE TEMP TABLE pages(id uuid PRIMARY KEY,text text);
           CREATE TEMP TABLE facts(id uuid PRIMARY KEY,version_id uuid,page_id uuid,field text,value jsonb,recipe text,
-            superseded boolean DEFAULT false,removed boolean DEFAULT false,created_at timestamptz DEFAULT clock_timestamp());
+            superseded boolean DEFAULT false,removed boolean DEFAULT false,created_at timestamptz DEFAULT clock_timestamp(),
+            citation jsonb);
+          CREATE TEMP TABLE interpretation_publications(fact_id uuid,interpretation_id uuid);
+          CREATE TEMP TABLE interpretation_units(id uuid PRIMARY KEY,evidence_blob text);
           CREATE TEMP TABLE decisions(id uuid PRIMARY KEY,fact_id uuid,decision text);
           CREATE TEMP TABLE audit(id bigserial,actor_id uuid,action text,resource_id uuid,details jsonb,created_at timestamptz DEFAULT now());
         ''')
