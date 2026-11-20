@@ -93,7 +93,7 @@ def starved_lanes(db, candidates):
 
 
 def choose(candidates, costs, last_served=None, *, finish_reviews=False,
-           groups=None,occupied_families=(),history=None,read_awaited=False,starved=()):
+           groups=None,occupied_families=(),history=None,read_awaited=False,starved=(),awaited_first=False):
     if not candidates: return None
     # Finish a retained paid response after a technical commit failure before
     # another full root rotation. Only its first replay qualifies; another
@@ -102,6 +102,12 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
     if replays:return min(replays,key=lambda c:c['ordinal'])
     candidates=first_in_queue(candidates)
     from .climb_work_order import choose as ready_climb
+    if read_awaited and awaited_first:
+        # Its turn before the finishing review (allowance_turns): with one interpretation slot the finishing review, renewed
+        # by every finished correction, otherwise took every turn (Cabo, 2026-11-20: Espinhaço's reading eligible from 04:34,
+        # no turn by 06:40 while recovery reviews ran).
+        awaited=[c for c in candidates if c.get('awaited_reading')]
+        if awaited:return min(awaited,key=lambda c:(c.get('awaited_rank') or (True,0.0,c['ordinal']),c['ordinal'],str(c['id'])))
     if finish_reviews:
         closing=[c for c in candidates if c['kind']=='review_interpretation'
                  and (c.get('review_after_correction') or c.get('review_after_partial'))]
@@ -191,6 +197,42 @@ def admit_first_in_queue(db):
 
 AWAITED_SECONDS=30
 _awaited={'key':None,'at':None,'value':None}
+
+
+# The two bounded allowances (one awaited reading, one finishing review) alternate when both have work: whichever had its turn
+# less recently goes first. Each admission is recorded once on a fixed resource (indexed lookup), so a restart or a root that
+# finishes never resets the order.
+ALLOWANCE_TURN='interpretation.allowance_turn'
+ALLOWANCE_RESOURCE=None
+
+
+def _allowance_resource():
+    global ALLOWANCE_RESOURCE
+    if ALLOWANCE_RESOURCE is None:
+        import uuid
+        ALLOWANCE_RESOURCE=str(uuid.uuid5(uuid.NAMESPACE_URL,'rockingest:'+ALLOWANCE_TURN))
+    return ALLOWANCE_RESOURCE
+
+
+def allowance_turns(db):
+    """{'awaited': epoch, 'closing': epoch}: when each allowance last admitted a unit (absent: never)."""
+    turns={}
+    for allowance in ('awaited','closing'):
+        row=db.execute("""SELECT extract(epoch FROM created_at) AS at FROM audit WHERE resource_id=%s AND action=%s
+            ORDER BY created_at DESC LIMIT 1""",(_allowance_resource(),ALLOWANCE_TURN+'.'+allowance)).fetchone()
+        if row:turns[allowance]=float(row['at'])
+    return turns
+
+
+def awaited_goes_first(turns):
+    """The awaited reading precedes the finishing review when it had its turn less recently (or never)."""
+    return 'awaited' not in turns or turns['awaited']<=turns.get('closing',float('-inf'))
+
+
+def record_turn(db,allowance,unit):
+    from .db import audit
+    audit(db,None,ALLOWANCE_TURN+'.'+allowance,_allowance_resource(),{'unitId':str(unit['id']),
+          'versionId':str(unit['version_id']),'kind':unit['kind']})
 
 
 def awaited_ranks(db,versions,*,clock=None):
@@ -298,13 +340,14 @@ def schedule(db):
         costs[(str(row['version_id']),row['root'],row['lane'] or 'recovery')]=float(row['seconds'])
         groups[(str(row['version_id']),row['root'])]=root_family(row['root_source_key'])
     occupied_families={(str(r['version_id']),groups[(str(r['version_id']),r['input']['rootId'])]) for r in running}
+    awaited_first=bool(readings) and awaited_goes_first(allowance_turns(db))
     deferred_versions=set();reserved=0
     while reserved<slots:
         eligible=[c for c in candidates if c['input']['rootId'] not in occupied
                   and str(c['version_id']) not in deferred_versions]
         selected=choose(eligible,costs,last_served,finish_reviews=not review_occupied,
                         groups=groups,occupied_families=occupied_families,history=history,
-                        read_awaited=not reading_occupied,starved=starved)
+                        read_awaited=not reading_occupied,starved=starved,awaited_first=awaited_first)
         if not selected:break
         closing_review=selected.get('review_after_correction',False) or selected.get('review_after_partial',False)
         awaited=selected.get('awaited_reading',False)
@@ -335,6 +378,10 @@ def schedule(db):
         from .climb_work_order import record_admission
         record_admission(db,selected)
         occupied.update(selected['input'].get('imageVariantRoots',[selected['input']['rootId']]))
+        if awaited and not reading_occupied:
+            record_turn(db,'awaited',selected);awaited_first=False
+        elif closing_review and not review_occupied:
+            record_turn(db,'closing',selected);awaited_first=True
         review_occupied=review_occupied or closing_review
         reading_occupied=reading_occupied or awaited
         starved=starved-{selected['input'].get('lane','recovery')}  # one floor turn per lane per pass

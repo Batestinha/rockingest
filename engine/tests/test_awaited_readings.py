@@ -42,6 +42,37 @@ class OneSlotForTheAwaitedReading(unittest.TestCase):
         self.assertIs(scheduler.choose([reading, closing], {}, finish_reviews=True, read_awaited=True), closing)
         self.assertIs(scheduler.choose([reading, closing], {}, finish_reviews=False, read_awaited=True), reading)
 
+    def test_the_two_allowances_take_turns(self):
+        # Cabo, 2026-11-20: with one interpretation slot, a finishing review was always available, so Espinhaço's awaited
+        # reading (eligible from 04:34) never had a turn. Whichever allowance had its turn less recently goes first.
+        closing = unit('closing', kind='review_interpretation', climb='one', review_after_correction=True)
+        reading = unit('topo', kind='understand', lane='advance', awaited_reading=True)
+        self.assertIs(scheduler.choose([reading, closing], {}, finish_reviews=True, read_awaited=True, awaited_first=True), reading)
+        self.assertIs(scheduler.choose([closing], {}, finish_reviews=True, read_awaited=True, awaited_first=True), closing,
+                      'nothing awaited: the finishing review as before')
+        self.assertIs(scheduler.choose([reading, closing], {}, finish_reviews=True, read_awaited=False, awaited_first=True), closing,
+                      'a running reading still holds its allowance')
+        self.assertTrue(scheduler.awaited_goes_first({}), 'never had a turn')
+        self.assertTrue(scheduler.awaited_goes_first({'awaited': 10.0, 'closing': 20.0}))
+        self.assertFalse(scheduler.awaited_goes_first({'awaited': 30.0, 'closing': 20.0}))
+        self.assertFalse(scheduler.awaited_goes_first({'awaited': 30.0}), 'no finishing review waits on it')
+
+    def test_each_turn_is_read_by_its_own_indexed_action(self):
+        seen = []
+
+        class Db:
+            def execute(self, sql, params=None):
+                seen.append((sql, params))
+
+                class R:
+                    def fetchone(self):
+                        return {'at': 5.0} if params[1].endswith('.closing') else None
+                return R()
+        self.assertEqual(scheduler.allowance_turns(Db()), {'closing': 5.0})
+        self.assertTrue(all('resource_id=%s AND action=%s' in sql for sql, _ in seen))
+        self.assertEqual(sorted(params[1] for _, params in seen),
+                         [scheduler.ALLOWANCE_TURN + '.awaited', scheduler.ALLOWANCE_TURN + '.closing'])
+
     def test_the_fewest_roots_per_climb_woken_go_first(self):
         # Cabo da Roca, 2026-11-20: Espinhaço's 66 roots wake 14 climbs (4.7 each), Praia da Ursa's 13 wake 2 (6.5 each).
         espinhaco = unit('espinhaco', kind='understand', ordinal=2231, lane='advance', awaited_reading=True,
