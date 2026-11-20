@@ -464,10 +464,17 @@ def native_api(connection: dict[str, Any], model: str, request: AgentRequest) ->
     raise AgentError("agent_provider_unsupported")
 
 
-def bounded_communicate(process: subprocess.Popen, prompt: str, timeout: int) -> tuple[str, str]:
-    """Drain both pipes while writing stdin; enforce the limit before buffering."""
+# Seconds between a running client's ticks (bounded_communicate's tick callback).
+TICK_SECONDS = 10
+
+
+def bounded_communicate(process: subprocess.Popen, prompt: str, timeout: int, tick: Callable[[], None] | None = None) -> tuple[str, str]:
+    """Drain both pipes while writing stdin; enforce the limit before buffering.
+
+    tick, when given, runs about every TICK_SECONDS while the client runs."""
     assert process.stdin and process.stdout and process.stderr
     started=time.monotonic();output={'stdout':bytearray(),'stderr':bytearray()};pending=memoryview(prompt.encode())
+    ticked=started
     with selectors.DefaultSelector() as selector:
         for stream,label in ((process.stdin,'stdin'),(process.stdout,'stdout'),(process.stderr,'stderr')):
             os.set_blocking(stream.fileno(),False)
@@ -475,6 +482,8 @@ def bounded_communicate(process: subprocess.Popen, prompt: str, timeout: int) ->
         while selector.get_map():
             if time.monotonic()-started>=timeout:
                 raise AgentError('agent_timeout',retryable=True)
+            if tick and time.monotonic()-ticked>=TICK_SECONDS:
+                ticked=time.monotonic();tick()
             for key,_ in selector.select(min(1,max(.01,timeout-(time.monotonic()-started)))):
                 if key.data=='stdin':
                     try:written=os.write(key.fileobj.fileno(),pending[:65536])
@@ -698,19 +707,23 @@ def subscription_slot(connection, timeout=5):
 
 
 def synchronize_subscription_cache(connection, credential, cache_file):
-    """Keep rotations even after failed inference; never overwrite a newer login."""
+    """Keep rotations even after failed inference; never overwrite a newer login.
+
+    Returns the credential the commissioned file now holds from this client: the
+    rotation it wrote, or credential when there was nothing to write. A later
+    write-back of the same client passes that value, so a second rotation lands too."""
     provider=connection['provider'];target=Path(connection['credential_file'])
     refreshed=cache_file.read_bytes()
-    if refreshed==canonical(credential):return
+    if refreshed==canonical(credential):return credential
     value=strict_json(refreshed.decode())
     if not isinstance(value,dict):raise AgentError('agent_credential_invalid')
     if provider=='anthropic' and 'accountUuid' in credential and 'accountUuid' not in value:
         value['accountUuid']=credential['accountUuid']
     account=credential_account(provider,credential)
     if account!=credential_account(provider,value):raise AgentError('agent_credential_account_changed')
-    if not account:return
+    if not account:return credential
     with credential_lock(target,'credential-write'):
-        if load_credential(str(target))!=credential:return
+        if load_credential(str(target))!=credential:return credential
         temporary=target.with_name(target.name+'.'+str(uuid4())+'.tmp')
         try:
             fd=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o400)
@@ -721,6 +734,7 @@ def synchronize_subscription_cache(connection, credential, cache_file):
             try:os.fsync(directory_fd)
             finally:os.close(directory_fd)
         finally:temporary.unlink(missing_ok=True)
+    return value
 
 
 # Seconds before access-token expiry from which an OpenAI client may renew.
@@ -903,12 +917,30 @@ def _subscription(connection: dict[str, Any], model: str, request: AgentRequest,
         # child-owned directory without DAC override, only read it.
         os.chown(home, child.uid, child.gid)
         process = None
+        # What the commissioned file holds from this client: the credential it was
+        # given, then each rotation written back.
+        written = [credential]
+        def write_back():
+            written[0] = synchronize_subscription_cache(connection, written[0], cache_file)
+        tick = None
+        if provider == "xai":
+            # Grok renews in flight when its token expires during a call. Until the
+            # renewal reaches the commissioned file, every other call on the sign-in
+            # waits (renewal is exclusive); written back only at the end, a call that
+            # ran on for 18 more minutes held all Grok work (2026-11-19, 21:48-22:06).
+            # Once the file holds the renewed token, other calls run beside this one.
+            def tick():
+                try:
+                    write_back()
+                except Exception:
+                    pass  # e.g. the client is mid-write: the next tick or the final write-back retries
         try:
             process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, start_new_session=True, cwd=request.cwd,
                 **{**codex_popen_kwargs(child), "env": env})
             started=time.monotonic()
-            stdout, stderr = bounded_communicate(process,prompt,request.timeout_seconds)
+            stdout, stderr = (bounded_communicate(process,prompt,request.timeout_seconds,tick=tick) if tick
+                              else bounded_communicate(process,prompt,request.timeout_seconds))
             elapsed=time.monotonic()-started
             if process.returncode:
                 failure=subscription_failure(stdout,stderr)
@@ -955,7 +987,7 @@ def _subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                     pass
                 process.wait(timeout=10)
             require_child_uid_reaped(child)
-            if process:synchronize_subscription_cache(connection,credential,cache_file)
+            if process:write_back()
 
 
 def reported_usage(raw: Any) -> dict[str, int]:
