@@ -74,9 +74,15 @@ class TheNoOpIsRecordedAndTheClimbStaysImported(unittest.TestCase):
         self.assertIn('owner_fresh=False', inspect.getsource(climb_work._complete), 'a completion says its snapshot is shared')
         owner = {'heads': [HEAD], 'records': [{'record': {'id': 'area'}, 'revision': 3}]}
         candidate = {'id': 'c', 'records': [{'id': 'area'}]}
-        self.assertEqual(assembly.owner_view(owner, candidate), (HEAD, [{'record': {'id': 'area'}, 'revision': 3}]))
+        self.assertEqual(assembly.owner_view(owner, candidate), (HEAD, [{'record': {'id': 'area'}, 'revision': 3}], []))
         moved = {'heads': [{**HEAD, 'revision': 8}], 'records': owner['records']}
         self.assertNotEqual(assembly.owner_view(moved, candidate), assembly.owner_view(owner, candidate))
+        # A merge at the owner re-points one of our record ids (or the climb): the view changes; unrelated aliases do not.
+        aliased = {**owner, 'aliases': [['area', 'canonical-1'], ['src:other', 'x']]}
+        merged = {**owner, 'aliases': [['area', 'canonical-2'], ['src:other', 'x']]}
+        self.assertNotEqual(assembly.owner_view(merged, candidate), assembly.owner_view(aliased, candidate))
+        self.assertEqual(assembly.owner_view({**aliased, 'aliases': [['area', 'canonical-1'], ['src:other', 'y']]}, candidate),
+                         assembly.owner_view(aliased, candidate))
 
     def test_slow_completions_log_their_phases_where_the_engine_writes_info(self):
         self.assertIn("logging.getLogger('dbos.rockingest.complete')", inspect.getsource(climb_work.complete))

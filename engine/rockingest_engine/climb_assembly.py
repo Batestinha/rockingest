@@ -474,10 +474,13 @@ def label_held_roots(db, version_id, candidate):
 
 
 def owner_view(owner, candidate):
-    """What the owner holds of this climb: its head and the records this candidate would send, as the owner has them."""
+    """What the owner holds of this climb: its head, the records this candidate would send as the owner has them, and the
+    owner's aliases for those records and the climb (a merge at the owner re-points them: ingestion quality, 2026-11-20)."""
     ids = sorted({r['id'] for r in candidate['records']})
+    names = {*ids, candidate['id']}
     return (next((h for h in owner['heads'] if h['climb_id'] == candidate['id']), None),
-            [next((s for s in owner['records'] if s['record']['id'] == i), None) for i in ids])
+            [next((s for s in owner['records'] if s['record']['id'] == i), None) for i in ids],
+            sorted(tuple(a) for a in owner.get('aliases') or () if str(a[0]).split(':')[-1] in names))
 
 
 def persist_candidate(db, version, candidate, raw_rows, owner, *, owner_fresh=True):
