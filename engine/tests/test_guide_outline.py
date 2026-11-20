@@ -29,6 +29,45 @@ def _fixture_containers(f, node_ids=('region', 'area', 'sector')):
             for kind, node in zip(('region', 'area', 'sector'), node_ids)]
 
 
+class ARuleFixNeverUndoesTheReview(unittest.TestCase):
+    """Penoita, 2026-11-20: round 0 put the sectors under the region ("a SECTOR must be inside a AREA"); round 1 added an
+    AREA "Zona de Escalada"; the review: that AREA is the region itself; round 3 removed it and failed the rule again. Each
+    correction saw only one side. A round failing the rules now carries the review findings it was answering."""
+    def commit(self, findings, errors):
+        added = []
+
+        class Db:
+            def execute(self, sql, params=None):
+                class R:
+                    def fetchone(self):
+                        return {'id': 'v', 'source_id': 's'}
+                return R()
+        read = {'id': 'u3', 'version_id': 'v', 'kind': outline.READ, 'input': {
+            'policy': outline.POLICY, 'round': 3, 'outlineInput': {'legacyPlaces': []}, 'inputSha256': 'sha',
+            'previous': {'nodes': [], 'legacy': [], 'summary': ''}, 'findings': findings}}
+        with patch.object(outline, 'add_unit', side_effect=lambda db, v, kind, key, data: added.append((kind, key, data))), \
+                patch.object(outline, 'audit'), patch.object(outline, 'requirement'), \
+                patch.object(outline, 'merge', return_value={'nodes': [], 'legacy': [], 'summary': ''}), \
+                patch.object(outline, 'structural_errors', return_value=errors), \
+                patch('rockingest_engine.climb_assembly.request'):
+            outline.commit(Db(), read, {'changedNodes': [], 'removedNodeIds': [], 'changedLegacy': [], 'summary': '', 'provider': {}})
+        return added
+
+    def test_the_next_round_must_satisfy_the_rule_and_the_review_together(self):
+        review = {'target': 'node:zona', 'problem': 'That AREA is the region itself.', 'correction': 'Do not add it.',
+                  'resolution': 'CORRECT'}
+        old_rule = {'target': 'outline', 'problem': 'node:x: old rule', 'correction': 'Satisfy this rule.'}
+        ((kind, key, data),) = self.commit([old_rule, review], ['node:anti-social: a SECTOR must be inside a AREA'])
+        self.assertEqual((kind, key), (outline.READ, 'sha:4'))
+        self.assertEqual([f['problem'] for f in data['findings']],
+                         ['node:anti-social: a SECTOR must be inside a AREA', 'That AREA is the region itself.'],
+                         'the new rule errors, then the review it was answering; a rule error it fixed is not repeated')
+
+    def test_the_rules_state_the_one_area_levels(self):
+        self.assertIn('ONE climbing area', outline.RULES)
+        self.assertIn('never invent a different name for the AREA', outline.RULES)
+
+
 class GuideOutlineRulesTests(unittest.TestCase):
     def test_correction_patch_replaces_adds_and_removes_without_touching_the_rest(self):
         previous = {'nodes': [_node('r', 'REGION', None), _node('a', 'AREA', 'r'), _node('s', 'SECTOR', 'a'), _node('x', 'SECTOR', 'a')],

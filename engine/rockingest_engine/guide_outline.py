@@ -61,6 +61,9 @@ Rules (standing decisions of the RockSuite owner):
   document titles such as "Area / Sector", and the guide's own map inventory. Cite exact page numbers and short quotes.
 - Translate the guide's nesting generally, never by special case. A REGION is the whole place the guide describes.
   An AREA holds sectors. A SECTOR holds rocks and their climbs. A BOULDER or CLIFF is one physical rock.
+- A guide that describes ONE climbing area, its sectors directly inside the whole place, gives that place both levels:
+  the REGION and its one AREA, each under the guide's own name for the place (for example REGION "Penha" holding AREA
+  "Penha"). That is the levels, not a duplicate or an invented place; never invent a different name for the AREA.
 - A named group inside a guide sector that itself holds several rocks (a boulder field, a set of walls) becomes its own
   SECTOR beside that guide sector, in the same AREA: "sector X fits into sector Y" means X fits inside the area of Y.
 - Only when a guide group holds several SECTORS (a four-level guide: area > group > sectors) does that group become an
@@ -531,10 +534,15 @@ def commit(db, unit, result):
         elif data['round'] + 1 < MAX_ROUNDS:
             # A proposal failing deterministic rules goes straight to correction;
             # no independent review is bought for a result that cannot be adopted.
+            # The review findings this round was answering stay in the next one: answering only the rule undid the
+            # review's correction and the review then rejected the rule's fix again (Penoita, 2026-11-20: rounds 0-4
+            # alternated between "a SECTOR must be inside an AREA" and "that AREA is the region itself").
+            answered = [f for f in data.get('findings') or [] if f.get('correction') != 'Satisfy this rule.']
             add_unit(db, unit['version_id'], READ, data['inputSha256'] + ':' + str(data['round'] + 1),
                      {'policy': POLICY, 'round': data['round'] + 1, 'outlineInput': data['outlineInput'],
                       'inputSha256': data['inputSha256'], 'previous': proposal,
-                      'findings': [{'target': 'outline', 'problem': e, 'correction': 'Satisfy this rule.'} for e in errors]})
+                      'findings': [*({'target': 'outline', 'problem': e, 'correction': 'Satisfy this rule.'} for e in errors),
+                                   *answered]})
         else:
             requirements.finish(db, requirement(db, version)['id'], 'blocked', reason='guide_outline_unverified')
     else:
