@@ -13,6 +13,8 @@ Until the projection keeps one subject per entity, a climb whose own subject is 
 never held. Only relation publications (``entity:`` targets) name the entity, so an entity with no relation fact is not
 seen here.
 """
+import logging
+
 SPLIT = 'source_identity_split'
 
 # The subject's relation publications, by (root, entity target), against the other subjects published there.
@@ -86,6 +88,9 @@ def code(found):
 # Projections that already split an entity before advance() kept one subject per entity: each such root of a current
 # version is projected again once per revision (interpretation_publish.reconcile), a few per pass.
 REKEYED = 'interpretation.identity_rekeyed'
+# A root that cannot be projected again is recorded once per revision and passed over: it never stalls the versions after
+# it, and never rolls back the completion pass it runs in (contract session's review, 2026-11-20).
+FAILED = 'interpretation.identity_rekey_failed'
 DONE = 'identity-rekey-v1'
 ROOTS_PER_PASS = 2
 PASS_SECONDS = 60
@@ -99,7 +104,7 @@ SPLIT_ROOTS_SQL = '''WITH pub AS MATERIALIZED (SELECT cp.interpretation_id root,
   rel AS (SELECT root,target,subject,bool_or(active) active FROM pub WHERE target LIKE 'entity:%%' GROUP BY 1,2,3)
 SELECT DISTINCT o.root FROM rel o JOIN rel n ON n.root=o.root AND n.target=o.target AND n.subject<>o.subject AND n.active
 WHERE EXISTS(SELECT 1 FROM pub p WHERE p.root=o.root AND p.subject=o.subject AND p.active) AND (NOT o.active OR o.subject<n.subject)
-AND NOT EXISTS(SELECT 1 FROM interpretation_units i JOIN audit a ON a.resource_id=i.id AND a.action=%(action)s
+AND NOT EXISTS(SELECT 1 FROM interpretation_units i JOIN audit a ON a.resource_id=i.id AND a.action=ANY(%(actions)s)
     AND a.details->>'revisionId'=i.revision_id::text WHERE i.id=o.root)
 ORDER BY o.root LIMIT 200'''
 _last = {'at': None}
@@ -118,7 +123,7 @@ def maintain(db, *, clock=None):
         WHERE e.version_id=v.id AND e.event_key=%s) ORDER BY v.id LIMIT 1''', (DONE,)).fetchone()
     if not version:
         return 0
-    roots = [r['root'] for r in db.execute(SPLIT_ROOTS_SQL, {'version': version['id'], 'action': REKEYED}).fetchall()]
+    roots = [r['root'] for r in db.execute(SPLIT_ROOTS_SQL, {'version': version['id'], 'actions': [REKEYED, FAILED]}).fetchall()]
     if not roots:
         db.execute('INSERT INTO climb_work_events(version_id,event_key) VALUES(%s,%s) ON CONFLICT DO NOTHING',
                    (version['id'], DONE))
@@ -128,8 +133,14 @@ def maintain(db, *, clock=None):
         row = db.execute('SELECT * FROM interpretation_units WHERE id=%s FOR UPDATE SKIP LOCKED', (root,)).fetchone()
         if not row:
             continue
-        reconcile(db, row, force=True)
-        audit(db, None, REKEYED, row['id'], {'revisionId': str(row['revision_id']), 'versionId': str(version['id']),
-              'policy': DONE, 'meaning': 'Project the verified checks again so one entity keeps one subject; no reading or decision changed.'})
-        done += 1
+        try:
+            with db.transaction():
+                reconcile(db, row, force=True)
+                audit(db, None, REKEYED, row['id'], {'revisionId': str(row['revision_id']), 'versionId': str(version['id']),
+                      'policy': DONE, 'meaning': 'Project the verified checks again so one entity keeps one subject; no reading or decision changed.'})
+            done += 1
+        except Exception as error:  # noqa: BLE001 - one root's failure is recorded, never the pass's
+            logging.getLogger(__name__).warning('identity re-key of root %s failed: %s', row['id'], type(error).__name__)
+            audit(db, None, FAILED, row['id'], {'revisionId': str(row['revision_id']), 'versionId': str(version['id']),
+                  'policy': DONE, 'error': f'{type(error).__name__}: {error}'[:500]})
     return done

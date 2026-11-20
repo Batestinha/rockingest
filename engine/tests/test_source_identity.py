@@ -102,12 +102,12 @@ class SplitsAreFoundInTheProjection(unittest.TestCase):
         for subject in (OLD, NEW, OTHER):
             self.db.execute('INSERT INTO source_entity_bindings VALUES(%s,%s)', ('key-' + subject, subject))
 
-    def fact(self, subject, field, target, *, active, at, published=True):
+    def fact(self, subject, field, target, *, active, at, published=True, root=None):
         identifier = str(uuid4())
         self.db.execute("INSERT INTO facts(id,version_id,subject_key,field,created_at) VALUES(%s,%s,%s,%s,%s::timestamptz)",
                         (identifier, self.version, 'key-' + subject, field, at))
         if published:
-            self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s,%s)', (self.root, target, identifier))
+            self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s,%s)', (root or self.root, target, identifier))
         if active:
             self.active.append(identifier)
         return identifier
@@ -157,6 +157,67 @@ class SplitsAreFoundInTheProjection(unittest.TestCase):
                                             (self.version, identity.DONE)).fetchone())
             self.assertEqual(identity.maintain(self.db, clock=lambda: next(clock)), 0)
         self.assertEqual(reconcile.call_count, 1)
+
+    def test_a_root_that_cannot_be_projected_is_recorded_once_and_the_pass_moves_on(self):
+        from unittest.mock import patch
+        from psycopg.types.json import Jsonb
+        self.largo_superior()
+        other = str(uuid4())
+        self.db.execute("INSERT INTO interpretation_units VALUES(%s,%s,'verifying',%s)", (other, self.version, str(uuid4())))
+        stale = self.fact(OLD, 'grade', 'claim:grau', active=True, at='2026-11-13T04:51Z', root=other)
+        self.fact(OLD, 'subject_relation', 'entity:largo', active=False, at='2026-11-13T04:51Z', root=other)
+        moved = self.fact(NEW, 'subject_relation', 'entity:largo', active=True, at='2026-11-17T11:52Z', root=other)
+        self.db.execute("INSERT INTO interpretation_projection_heads VALUES(%s,%s,'fixture','fixture',%s,'[]','[]')",
+                        (other, str(uuid4()), Jsonb([stale, moved])))
+
+        def reconcile(db, row, force):
+            if str(row['id']) == self.root:
+                db.execute('SELECT 1/0')  # fails inside its savepoint, as a broken projection would
+        clock = iter([0, 61, 122])
+        identity._last['at'] = None
+        with patch('rockingest_engine.interpretation_publish.reconcile', side_effect=reconcile) as called:
+            self.assertEqual(identity.maintain(self.db, clock=lambda: next(clock)), 1, 'The other root is re-keyed')
+            audits = {str(r['resource_id']): r for r in self.db.execute('SELECT resource_id,action,details FROM audit').fetchall()}
+            self.assertEqual(audits[other]['action'], identity.REKEYED)
+            self.assertEqual(audits[self.root]['action'], identity.FAILED)
+            self.assertTrue(audits[self.root]['details']['error'].startswith('DivisionByZero'))
+            self.assertEqual(identity.maintain(self.db, clock=lambda: next(clock)), 0, 'Neither is tried again')
+            self.assertTrue(self.db.execute("SELECT 1 FROM climb_work_events WHERE version_id=%s AND event_key=%s",
+                                            (self.version, identity.DONE)).fetchone(), 'and the version is done')
+        self.assertEqual(called.call_count, 2)
+
+
+class AFailingMaintenanceStepNeverTakesAdmission(unittest.TestCase):
+    def test_climbs_are_still_admitted_when_refresh_and_re_key_fail(self):
+        from contextlib import contextmanager
+        from unittest.mock import patch
+        from rockingest_engine import climb_work
+
+        class Db:
+            def __init__(self):
+                self.rolled_back = 0
+
+            @contextmanager
+            def transaction(self):
+                try:
+                    yield
+                except Exception:
+                    self.rolled_back += 1
+                    raise
+
+            def execute(self, sql, params=None):
+                rows = [{'paused': False}] if 'FROM settings' in sql else \
+                    [{'id': 'work-1', 'generation': 3}] if 'complete_climb' in sql and 'LIMIT' in sql else []
+                return Rows(rows)
+        db = Db()
+        with patch('rockingest_engine.climb_discovery.maintain'), patch.object(climb_work, 'resume_details'), \
+                patch('rockingest_engine.climb_proposals.expire_prepared'), patch.object(climb_work, 'prioritize_pending'), \
+                patch('rockingest_engine.climb_refresh.maintain', side_effect=RuntimeError('refresh')), \
+                patch('rockingest_engine.source_identity.maintain', side_effect=ValueError('detector')), \
+                patch.object(climb_work, 'enqueue') as enqueue, self.assertLogs('rockingest_engine.climb_work', 'WARNING'):
+            climb_work.maintain(db)
+        self.assertEqual(db.rolled_back, 2, 'Each failure rolled back only its own savepoint')
+        self.assertTrue(any(call.args[1] == 'complete_climb' for call in enqueue.call_args_list), 'Admission still ran')
 
 
 if __name__ == '__main__':

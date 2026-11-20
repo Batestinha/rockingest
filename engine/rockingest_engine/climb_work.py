@@ -541,10 +541,10 @@ def maintain(db):
     expire_prepared(db)
     # A release's change to delivered content reaches live climbs by itself, a few versions per tick (climb_refresh).
     from .climb_refresh import maintain as refresh_content
-    refresh_content(db)
+    guarded(db, 'climb_refresh', refresh_content)
     # Projections that split one entity across two subjects are projected again, a few roots a minute (source_identity).
     from .source_identity import maintain as rekey_identities
-    rekey_identities(db)
+    guarded(db, 'source_identity', rekey_identities)
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.
@@ -578,6 +578,17 @@ def maintain(db):
             enqueue(db, 'complete_climb', key, [str(row['id']), row['generation']], queue='climbs')
             db.execute('UPDATE climb_work SET queued_generation=%s,retry_at=NULL WHERE id=%s', (row['generation'], row['id']))
     prioritize_pending(db)
+
+
+def guarded(db, name, step):
+    """One maintenance step in its own savepoint. Its failure is logged and rolled back alone: never the admission that
+    follows in the same completion pass, which runs in one transaction."""
+    import logging
+    try:
+        with db.transaction():
+            step(db)
+    except Exception:  # noqa: BLE001 - a failing step must not take climb admission with it
+        logging.getLogger(__name__).warning('climb maintenance step %s failed', name, exc_info=True)
 
 
 # A reading with no current fact at all, waiting for a definition it can never get
