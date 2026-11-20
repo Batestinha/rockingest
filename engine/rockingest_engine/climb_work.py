@@ -587,6 +587,9 @@ def maintain(db):
     # Climbs held on a drawn topo, no longer owed (climb_assets.photos), are judged again once.
     from .climb_assets import maintain_drawn_wake
     guarded(db, 'drawn_topos', maintain_drawn_wake)
+    # Delivered climbs whose shared context the owner holds an older reading of: one per context, paced (context_refresh).
+    from .context_refresh import maintain as refresh_contexts
+    guarded(db, 'context_refresh', refresh_contexts)
     # Catalogue bolt cells once read as protection are filed again where they belong, a few roots a pass.
     from .interpretation_publish import maintain_catalogue_cells
     guarded(db, 'catalogue_cells', maintain_catalogue_cells)
@@ -1194,7 +1197,7 @@ def _complete(work_id, generation):
         outbox = db.execute("SELECT state,receipt FROM climb_outbox WHERE assembly_id=%s AND state<>'superseded' ORDER BY revision DESC LIMIT 1", (identifier,)).fetchone()
         state = ('imported' if outbox['state']=='delivered' and (outbox.get('receipt') or {}).get('complete') else 'pending' if outbox['state']=='delivered' else 'queued') if outbox else (
             'failed' if any(e.startswith('assembly_failed:') or e in OWNER_REFUSALS for e in candidate['errors'])
-            else 'blocked' if candidate['errors'] else 'ready')
+            else 'blocked' if candidate['errors'] else 'imported' if candidate.get('deliveryUnchanged') else 'ready')
         changed_input = job['input_sha256']!=candidate['dependencySha256']
         neighbourhood={k:candidate['records'][0]['fields']['climb'].get(k)
             for k in ('rockId','sectorId','areaId','regionId')} if candidate['records'] else {}

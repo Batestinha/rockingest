@@ -366,6 +366,24 @@ def cached_snapshot(source_id, *, db=None, clock=time.monotonic):
     return body
 
 
+UNCHANGED = 'rocksuite.climb_delivery.unchanged'
+
+
+def owner_holds(checked, head, last, release, retire):
+    """Whether the owner already holds exactly what this assembly would send for its climb, so a delivery would change
+    nothing there (sidecar-e7, 2026-11-20: a lapsed approval reconfirmed with the same value, a context refresh): every
+    record's content is what was last sent and the owner accepted that very revision; no record is new or a reference;
+    none is released or retired; and the owner's head is this source's latest complete UPSERT. Provenance alone (which
+    approvals, assessments) is not a change to the owner. A removed value changes a record's content, and a record no
+    longer sent is released: both go out by the ordinary rules. checked: [(prior, revision, content sha256, reference)]."""
+    if not checked or release or retire or not head or head.get('operation') != 'UPSERT' or not last:
+        return False
+    if not (last.get('receipt') or {}).get('complete') or str(last.get('revision_id')) != str(head.get('revision_id')):
+        return False
+    return all(not reference and prior and prior['content_sha256'] == hashed and prior.get('accepted_revision') == revision
+               for prior, revision, hashed, reference in checked)
+
+
 def payload_basis(owner,climb_id):
     return next((h for h in owner['heads'] if h['climb_id']==climb_id),None)
 
@@ -500,20 +518,33 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     source_rows = db.execute('SELECT id,sha256 FROM versions WHERE id=ANY(%s::uuid[]) ORDER BY id', (list(sources),)).fetchall()
     if len(source_rows) != len(sources) or any(not r['sha256'] for r in source_rows):
         raise ValueError('climb_source_version_unavailable')
-    records = []
+    records, checked = [], []
+    head = next((h for h in owner['heads'] if h['climb_id'] == candidate['id']), None)
     for record in candidate['records']:
         if 'referenceRevision' in record:
+            checked.append((None, record['referenceRevision'], None, True))
             records.append({**record,'revision':record['referenceRevision']});continue
         hashed = wire_digest(record)
         prior = db.execute('SELECT * FROM climb_record_revisions WHERE source_id=%s AND record_id=%s', (version['source_id'], record['id'])).fetchone()
         revision = record_revision(prior, next((s for s in owner['records'] if s['record']['id'] == record['id']), None),
                                    'rocksuite:'+str(version['source_id'])+':'+record['id'], hashed)
+        checked.append((prior, revision, hashed, False))
         if not prior or prior['revision'] != revision or prior['content_sha256'] != hashed:
             db.execute('''INSERT INTO climb_record_revisions(source_id,record_id,revision,content_sha256) VALUES(%s,%s,%s,%s)
                 ON CONFLICT(source_id,record_id) DO UPDATE SET revision=excluded.revision,content_sha256=excluded.content_sha256''',
                 (version['source_id'], record['id'], revision, hashed))
         records.append({**record, 'revision': revision})
-    head = next((h for h in owner['heads'] if h['climb_id'] == candidate['id']), None)
+    release = sorted(set(head['context_ids'] if head else []) - {r['id'] for r in records})
+    last = db.execute('''SELECT payload->>'revisionId' revision_id,receipt FROM climb_outbox WHERE source_id=%s AND climb_id=%s
+        AND state='delivered' ORDER BY revision DESC LIMIT 1''', (version['source_id'], candidate['id'])).fetchone() if head else None
+    if owner_holds(checked, head, last, release, candidate['retireLegacyContext']):
+        # Nothing would change at the owner: no envelope, no revision, one recorded no-op (climb_work: imported).
+        candidate['deliveryUnchanged'] = {'revisionId': str(head['revision_id']), 'revision': int(head['revision'])}
+        db.execute('UPDATE climb_assemblies SET candidate=%s WHERE id=%s', (Jsonb(candidate), identifier))
+        if not db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (identifier, UNCHANGED)).fetchone():
+            audit(db, None, UNCHANGED, identifier, {'climbId': candidate['id'], 'headRevisionId': str(head['revision_id']),
+                                                    'records': len(records)})
+        return
     revision = int(head['revision']) + 1 if head else 1
     delivery_id=delivery_key(db,stable_id(identifier,'delivery',str(revision),wire_digest(records),wire_digest(payload_basis(owner,candidate['id']))))
     payload = {'schemaVersion': 2, 'contract': CONTRACT, 'idempotencyKey': delivery_id,
@@ -525,7 +556,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
                      'assessmentIds': sorted(set(assessment_ids(records)) | {r['assessmentId'] for r in [*candidate.get('approachRouting', []),*candidate.get('traceReceipts', []),*candidate.get('accessOmissions', [])]})},
         'records': records, 'approvals': sorted(approvals.values(), key=lambda r: r['requestId']),
         'sources': [{'sourceDocumentId': str(r['id']), 'sha256': r['sha256']} for r in source_rows],
-        'releaseContextIds': sorted(set(head['context_ids'] if head else []) - {r['id'] for r in records}),
+        'releaseContextIds': release,
         'retireLegacyContext': candidate['retireLegacyContext']}
     try:
         queue(db, version, payload, owner)
