@@ -211,16 +211,92 @@ def _on(point, line):
     return index, distance
 
 
-def plan(maps, pages, places_by_key, preferred_maps=()):
+# A guide may reach its maps through an address it prints, not a link on a page (Guia de Bloco da Penha, 2026-11-20: page 4
+# prints www.climbyard.eu/croquis, which links the publisher's maps; its own "Climbyard - Bloco Penha" pins three
+# parkings and draws "Percurso para Setor Barco", yet no page links it, so none of it was read and 22 climbs waited for a
+# parking). Such a map is read when its origin is certain, the source printing exactly one address and capturing no web
+# pages, and when it is this guide's: its own title names one of the source's places, and enough of its markers name
+# places under that one.
+NOT_A_MAP_PAGE = re.compile(r'^mailto:|google\.[a-z.]+/maps/(?:@|d/)|maps\.app\.goo\.gl|goo\.gl/maps', re.I)
+BELIEVED_MARKERS = 2
+
+
+def addressed_maps(db, version, maps, pages):
+    """mapId -> (page, link) for the read maps no page links, reached by the one address the source prints."""
+    from .linked_maps import printed_addresses
+    linked = linking_pages(pages)
+    unlinked = [found['id'] for found in maps if not linked.get(found['id'])]
+    if not unlinked or db.execute('SELECT 1 FROM captured_documents WHERE version_id=%s LIMIT 1', (version['id'],)).fetchone():
+        return {}
+    printed = {}
+    for row in db.execute('SELECT id::text page_id,number,title,url,text FROM pages WHERE version_id=%s ORDER BY number',
+                          (version['id'],)).fetchall():
+        for address in printed_addresses(row['text'] or ''):
+            address = address.rstrip('.,;')
+            if not NOT_A_MAP_PAGE.search(address):
+                printed.setdefault(address, row)
+    if len(printed) != 1:
+        return {}
+    address, row = next(iter(printed.items()))
+    page = {'pageId': row['page_id'], 'number': row['number'], 'title': row['title'] or f"page {row['number']}", 'url': row['url']}
+    return {identifier: (page, {'kind': 'address', 'mapId': identifier, 'href': address, 'text': address}) for identifier in unlinked}
+
+
+def title_place(places, title):
+    """The one place of this source a map's own title names as whole words ("Climbyard - Bloco Penha": Penha). One name
+    held by a region and its area alike is the area's."""
+    words = ' ' + plain_words(title) + ' '
+    found = {}
+    for key, place in places.places.items():
+        if place['kind'] not in CONTAINERS:
+            continue
+        for name in filter(None, [place['name'], *place.get('aliases', [])]):
+            plain = plain_words(name)
+            if len(plain) >= 4 and ' ' + plain + ' ' in words:
+                found.setdefault(plain, set()).add(key)
+    if len(found) != 1:
+        return None
+    keys = next(iter(found.values()))
+    for kind in ('SECTOR', 'AREA', 'REGION'):
+        of = [key for key in keys if places.places[key]['kind'] == kind]
+        if of:
+            return of[0] if len(of) == 1 else None
+    return None
+
+
+def _under(places, key, ancestor):
+    seen = set()
+    while key and key not in seen:
+        if key == ancestor:
+            return True
+        seen.add(key)
+        key = (places.places.get(key) or {}).get('parent')
+    return False
+
+
+def _believed(places, found, place):
+    sectors = [places.marker_sector(marker) for marker in found.get('markers') or () if marker['kind'] != 'parking']
+    return sum(1 for sector in sectors if sector and _under(places, sector, place)) >= BELIEVED_MARKERS
+
+
+def plan(maps, pages, places_by_key, preferred_maps=(), addressed=None):
     """What the guide's linked maps say about reaching its sectors.
 
-    Returns {'parkings': [...], 'approaches': [...], 'skipped': [...]}. Each entry names its
-    sector and carries what it needs for the fact and its citation.
+    Returns {'parkings': [...], 'approaches': [...], 'skipped': [...], 'untied': [...]}. Each entry names its
+    sector and carries what it needs for the fact and its citation. addressed (addressed_maps) gives the maps reached
+    by a printed address with the page and address that reach them.
     """
     places = Places(places_by_key)
     linked = linking_pages(pages)
     own = {found['id']: attribute(places, found['name'], [page['title'] for page, _ in linked.get(found['id'], [])])
            for found in maps if linked.get(found['id'])}
+    origins = {identifier: linked[identifier][0] for identifier in own}
+    for found in maps:
+        if found['id'] in own or found['id'] not in (addressed or {}):
+            continue
+        place = title_place(places, found['name'])
+        if place and _believed(places, found, place):
+            own[found['id']], origins[found['id']] = place, addressed[found['id']]
     # The sector a page's Google Earth view looks at, from the page's own map.
     views = []
     for page in pages:
@@ -236,7 +312,7 @@ def plan(maps, pages, places_by_key, preferred_maps=()):
         if found['id'] not in own:
             continue
         place = own[found['id']]
-        cited = linked[found['id']][0]
+        cited = origins[found['id']]
         map_parkings = []
         for index, marker in enumerate(found.get('markers') or []):
             if marker['kind'] == 'parking' and (found['id'], index) in pin and pin[(found['id'], index)] not in map_parkings:
@@ -315,8 +391,22 @@ def plan(maps, pages, places_by_key, preferred_maps=()):
                               'map': trail['map'], 'mapName': trail['mapName'], 'page': trail['page'], 'link': trail['link'],
                               'basis': 'trail', 'trail': trail['name']})
     kept.sort(key=lambda t: (t['sector'], t['map'], t['index']))
+    # An area's map pinning several parkings that ties none of them to a sector says nothing of where to park for it:
+    # the sector stays held, and says so (user, 2026-11-20: Penha's Biodiversidade, held with a visible note).
+    untied = []
+    for found in maps:
+        place = own.get(found['id'])
+        if not place or places.places[place]['kind'] == 'SECTOR':
+            continue
+        pins = [parking for parking in parkings if any(pin[0] == found['id'] for pin in parking['pins'])]
+        if len(pins) < 2:
+            continue
+        for key, other in sorted(places.places.items()):
+            if other['kind'] == 'SECTOR' and _under(places, key, place) and not any(s['sector'] == key for s in served.values()) \
+                    and not any(u['sector'] == key for u in untied):
+                untied.append({'sector': key, 'pins': len(pins), 'map': found['id'], 'mapName': found['name']})
     return {'parkings': sorted(served.values(), key=lambda s: (s['sector'], s['parking']['name'], s['map'])),
-            'approaches': kept, 'skipped': skipped}
+            'approaches': kept, 'skipped': skipped, 'untied': untied}
 
 
 def owns(db, version):
@@ -457,7 +547,10 @@ def apply(db, version, eligible_subjects=None):
         return []
     places, structure = outline_places(db, version)
     from .access_reading import _believed_maps
-    planned = plan(maps, pages['pages'], places, [found['id'] for found in _believed_maps(db, version['id'])])
+    planned = plan(maps, pages['pages'], places, [found['id'] for found in _believed_maps(db, version['id'])],
+                   addressed_maps(db, version, maps, pages['pages']))
+    if eligible_subjects is None:
+        record_untied(db, version, planned['untied'], places)
     subjects = {key: place['subject'] for key, place in places.items()}
     wanted = wanted_facts(version['id'], planned, already_drawn(db, version, structure), subjects)
     unit_id, source = pages['unitId'], str(version['source_id'])
@@ -503,6 +596,52 @@ def apply(db, version, eligible_subjects=None):
         ORDER BY f.id LIMIT 200""", (version['id'], RECIPE)).fetchall()
     deliver(db, version, pending, REASON)
     return written
+
+
+UNTIED = 'access.map_parkings_untied'
+
+
+def record_untied(db, version, untied, places):
+    """Keep the version's untied sectors (by outline subject) as one audited statement; when it changes, the climbs held
+    for a parking are judged again, so they say it."""
+    from .db import audit
+    value = sorted(({'subject': places[u['sector']]['subject'], 'pins': u['pins'], 'map': u['map'], 'mapName': u['mapName']}
+                    for u in untied if places.get(u['sector'], {}).get('subject')), key=lambda u: (u['subject'], u['map']))
+    if value == untied_sectors(db, version['id'], raw=True):
+        return False
+    audit(db, None, UNTIED, version['id'], {'policy': RECIPE, 'untied': value})
+    db.execute('''UPDATE climb_work SET generation=generation+1,updated_at=now() WHERE version_id=%s
+        AND state NOT IN ('imported','withdrawn','superseded')
+        AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(blocker) code WHERE code LIKE 'sector\\_access\\_incomplete:%%parking%%')''',
+        (version['id'],))
+    return True
+
+
+def untied_sectors(db, version_id, raw=False):
+    """The latest untied statement: outline subject -> its entry (raw: the stored list)."""
+    row = db.execute('SELECT details FROM audit WHERE resource_id=%s AND action=%s ORDER BY created_at DESC LIMIT 1',
+                     (version_id, UNTIED)).fetchone()
+    value = ((row or {}).get('details') or {}).get('untied') or []
+    return value if raw else {entry['subject']: entry for entry in value}
+
+
+def untied_note(db, version, candidate):
+    """A climb held for its sector's parking whose area's map pins several and ties none to the sector says so:
+    sector_parking_untied:<pins>:<sector>. It stays held; the note says why."""
+    access = candidate.get('access') or {}
+    held = [code for code in candidate.get('errors', []) if code.startswith('sector_access_incomplete:')
+            and 'parking' in code.split(':')[1].split(',')]
+    if not held:
+        return None
+    sector = next((r for r in candidate.get('records', []) if r['id'] == access.get('sectorId')), None)
+    subjects = [s['subjectId'] for s in ((sector or {}).get('fields') or {}).get('sources') or ()]
+    untied = untied_sectors(db, version['id'])
+    entry = next((untied[s] for s in subjects if s in untied), None)
+    if not entry:
+        return None
+    code = f"sector_parking_untied:{entry['pins']}:{sector['id']}"
+    candidate['errors'] = sorted({*candidate['errors'], code})
+    return code
 
 
 def due(db, version_id):

@@ -101,6 +101,9 @@ def prepare(db, version, candidate, rows):
             context['access'] = {k: v for k, v in candidate['access'].items() if k not in ('sectorId', 'distances', 'routing')}
         fields['container'] = context
     access_gate(candidate)
+    # Held for a parking its area's map pins among several and ties to no sector: the climb says so (map_access).
+    from .map_access import untied_note
+    untied_note(db, version, candidate)
     # Rules 6 (2026-11-19): the owner derives every approach's distance, steepness, exposure and each sector's preferred
     # approach from the delivered walk and the terrain (user: "all approaches need to have their steepness, distance and
     # exposure calculated automatically and a prefered approach should be calculated as well"). Rockingest no longer

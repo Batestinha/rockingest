@@ -193,3 +193,148 @@ class QrLinks(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+# Guia de Bloco da Penha (2026-11-20): page 4 prints www.climbyard.eu/croquis; the publisher's maps behind it are read, but
+# no page links them. The guide's own map is the one whose title names its area.
+PENHA = {
+    'region': {'kind': 'REGION', 'name': 'Penha', 'aliases': [], 'parent': None},
+    'area': {'kind': 'AREA', 'name': 'Penha', 'aliases': [], 'parent': 'region'},
+    'barco': {'kind': 'SECTOR', 'name': 'Barco', 'aliases': [], 'parent': 'area'},
+    'bio': {'kind': 'SECTOR', 'name': 'Biodiversidade', 'aliases': [], 'parent': 'area'},
+    'b8': {'kind': 'BOULDER', 'name': 'Bloco 8', 'aliases': [], 'parent': 'barco'},
+    'b9': {'kind': 'BOULDER', 'name': 'Bloco 9', 'aliases': [], 'parent': 'barco'},
+}
+P1, P2, P3 = [-8.29, 41.43], [-8.27, 41.44], [-8.25, 41.42]
+PENHA_MAP = {'id': 'map-penha-00000000000000000', 'name': 'Climbyard - Bloco Penha', 'markers': [
+    {'name': 'Estacionamento 1', 'kind': 'parking', 'point': P1}, {'name': 'Estacionamento 2', 'kind': 'parking', 'point': P2},
+    {'name': 'Estacionamento 3', 'kind': 'parking', 'point': P3},
+    {'name': '[S1] Bloco 8', 'kind': 'place', 'point': [-8.2851, 41.4351]}, {'name': '[S1] Bloco 9', 'kind': 'place', 'point': [-8.2852, 41.4352]}],
+    'lines': [{'name': 'Percurso para Setor Barco', 'points': [P1, [-8.288, 41.432], [-8.2852, 41.435]]},
+              {'name': 'Setor Biodiversidade [S2]', 'points': [[-8.26, 41.43], [-8.261, 41.431]]}]}
+OTHER_MAP = {**PENHA_MAP, 'id': 'map-freita-0000000000000000', 'name': 'Climbyard - Bloco Serra da Freita'}
+ORIGIN = ({'pageId': 'page-4', 'number': 4, 'title': 'Penha', 'url': None},
+          {'kind': 'address', 'mapId': PENHA_MAP['id'], 'href': 'https://www.climbyard.eu/croquis', 'text': 'https://www.climbyard.eu/croquis'})
+
+
+class MapsReachedByAPrintedAddress(unittest.TestCase):
+    def plan(self, maps=(PENHA_MAP,), addressed=True):
+        origins = {m['id']: (ORIGIN[0], {**ORIGIN[1], 'mapId': m['id']}) for m in maps} if addressed else None
+        return access.plan(list(maps), [], PENHA, (), origins)
+
+    def test_the_guide_s_own_map_ties_its_trail_s_parking_and_names_the_sector_it_ties_none_to(self):
+        result = self.plan()
+        self.assertEqual([(s['sector'], s['parking']['name'], s['basis']) for s in result['parkings']],
+                         [('barco', 'Estacionamento 1', 'trail')])
+        self.assertEqual([(a['sector'], a['name']) for a in result['approaches']], [('barco', 'Percurso para Setor Barco')])
+        self.assertEqual(result['approaches'][0]['page'], ORIGIN[0], 'cited from the page printing the address')
+        self.assertEqual([(u['sector'], u['pins']) for u in result['untied']], [('bio', 3)])
+
+    def test_unreached_or_not_the_guide_s_it_says_nothing(self):
+        self.assertEqual(self.plan(addressed=False)['parkings'], [], 'no origin: unread, as before')
+        other = self.plan(maps=(OTHER_MAP,))
+        self.assertEqual((other['parkings'], other['approaches'], other['untied']), ([], [], []), 'its title names another place')
+        unbelieved = {**PENHA_MAP, 'markers': [m for m in PENHA_MAP['markers'] if m['kind'] == 'parking']}
+        self.assertEqual(self.plan(maps=(unbelieved,))['parkings'], [], 'no marker names a place of this guide')
+
+    def test_a_title_naming_a_region_and_its_area_alike_is_the_area_s_and_two_names_are_none(self):
+        places = access.Places(PENHA)
+        self.assertEqual(access.title_place(places, 'Climbyard - Bloco Penha'), 'area')
+        self.assertIsNone(access.title_place(places, 'Penha e Barco'))
+        self.assertIsNone(access.title_place(places, 'Climbyard - Bloco Penoita'))
+
+
+class Rows(list):
+    def fetchall(self):
+        return list(self)
+
+    def fetchone(self):
+        return self[0] if self else None
+
+
+class AddressedOrigins(unittest.TestCase):
+    def db(self, pages, captured=False):
+        class Db:
+            def execute(self, sql, params=None):
+                if 'captured_documents' in sql:
+                    return Rows([{'one': 1}] if captured else [])
+                return Rows(pages)
+        return Db()
+
+    def test_the_one_address_the_source_prints_reaches_its_unlinked_maps(self):
+        pages = [{'page_id': 'p3', 'number': 3, 'title': 'Intro', 'url': None, 'text': 'Contacto: climbyard@gmail.com'},
+                 {'page_id': 'p4', 'number': 4, 'title': 'Penha', 'url': None, 'text': 'Croquis em https://www.climbyard.eu/croquis.'},
+                 {'page_id': 'p9', 'number': 9, 'title': 'Barco', 'url': None,
+                  'text': 'https://www.google.com/maps/@41.43,-8.29,157m e https://www.climbyard.eu/croquis'}]
+        found = access.addressed_maps(self.db(pages), {'id': 'v'}, [PENHA_MAP], [])
+        page, link = found[PENHA_MAP['id']]
+        self.assertEqual((page['pageId'], link['href'], link['kind']), ('p4', 'https://www.climbyard.eu/croquis', 'address'))
+
+    def test_two_addresses_or_captured_web_pages_leave_the_origin_unknown(self):
+        two = [{'page_id': 'p1', 'number': 1, 'title': 'A', 'url': None, 'text': 'https://a.example.org/x https://b.example.org/y'}]
+        self.assertEqual(access.addressed_maps(self.db(two), {'id': 'v'}, [PENHA_MAP], []), {})
+        one = [{'page_id': 'p1', 'number': 1, 'title': 'A', 'url': None, 'text': 'https://a.example.org/x'}]
+        self.assertEqual(access.addressed_maps(self.db(one, captured=True), {'id': 'v'}, [PENHA_MAP], []), {})
+        linked = [{'pageId': 'p', 'number': 1, 'title': 'Penha', 'links': [{'kind': 'my_map', 'mapId': PENHA_MAP['id']}]}]
+        self.assertEqual(access.addressed_maps(self.db(one), {'id': 'v'}, [PENHA_MAP], linked), {}, 'a linked map keeps its page')
+
+
+class TheHeldClimbSaysWhy(unittest.TestCase):
+    def candidate(self, missing='approach,parking,parking_connection'):
+        sector = {'id': 'sector-1', 'fields': {'kind': 'SECTOR', 'sources': [{'sourceId': 's', 'subjectId': 'bio-subject'}]}}
+        return {'errors': [f'sector_access_incomplete:{missing}:sector-1'], 'records': [sector], 'access': {'sectorId': 'sector-1'}}
+
+    def note(self, candidate, untied):
+        from unittest.mock import patch
+        with patch.object(access, 'untied_sectors', return_value=untied):
+            return access.untied_note(object(), {'id': 'v'}, candidate)
+
+    def test_held_for_a_parking_its_area_s_map_ties_to_no_sector(self):
+        candidate = self.candidate()
+        self.assertEqual(self.note(candidate, {'bio-subject': {'pins': 3}}), 'sector_parking_untied:3:sector-1')
+        self.assertIn('sector_parking_untied:3:sector-1', candidate['errors'])
+        self.assertIn('sector_access_incomplete:approach,parking,parking_connection:sector-1', candidate['errors'], 'still held')
+
+    def test_not_held_for_a_parking_or_not_listed_says_nothing_more(self):
+        self.assertIsNone(self.note(self.candidate('approach,parking_connection'), {'bio-subject': {'pins': 3}}))
+        self.assertIsNone(self.note(self.candidate(), {}))
+
+    def test_preparation_asks_after_the_gate(self):
+        import inspect
+        from rockingest_engine import climb_preparation
+        source = inspect.getsource(climb_preparation.prepare)
+        self.assertLess(source.index('access_gate(candidate)'), source.index('untied_note(db, version, candidate)'))
+
+
+@unittest.skipUnless(__import__('os').environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
+class UntiedIsOneStatement(unittest.TestCase):
+    def setUp(self):
+        import os
+        import psycopg
+        from psycopg.rows import dict_row
+        from urllib.parse import urlsplit
+        url = urlsplit(os.environ['ENGINE_DATABASE_URL'])
+        self.assertIn(url.hostname, ('localhost', '127.0.0.1', 'database-test'))
+        self.assertEqual(url.path, '/rockingest_test')
+        self.db = psycopg.connect(os.environ['ENGINE_DATABASE_URL'], row_factory=dict_row)
+        self.addCleanup(self.db.close)
+        self.db.execute('''CREATE TEMP TABLE audit(id bigserial,actor_id uuid,action text,resource_id uuid,details jsonb,
+              created_at timestamptz DEFAULT clock_timestamp());
+            CREATE TEMP TABLE climb_work(id uuid PRIMARY KEY,version_id uuid,state text,generation integer,blocker jsonb,updated_at timestamptz);''')
+
+    def test_a_changed_statement_is_audited_once_and_wakes_only_the_parking_held(self):
+        from psycopg.types.json import Jsonb
+        version = str(uuid.uuid4())
+        held, other = str(uuid.uuid4()), str(uuid.uuid4())
+        self.db.execute('INSERT INTO climb_work VALUES(%s,%s,%s,1,%s,now()),(%s,%s,%s,1,%s,now())',
+                        (held, version, 'blocked', Jsonb(['sector_access_incomplete:approach,parking:s-1']),
+                         other, version, 'blocked', Jsonb(['sector_access_incomplete:approach:s-2'])))
+        places = {'bio': {'subject': 'bio-subject'}}
+        untied = [{'sector': 'bio', 'pins': 3, 'map': 'm', 'mapName': 'Climbyard - Bloco Penha'}]
+        self.assertTrue(access.record_untied(self.db, {'id': version}, untied, places))
+        self.assertFalse(access.record_untied(self.db, {'id': version}, untied, places), 'unchanged: nothing written')
+        self.assertEqual(access.untied_sectors(self.db, version)['bio-subject']['pins'], 3)
+        generations = {r['id']: r['generation'] for r in self.db.execute('SELECT id::text,generation FROM climb_work').fetchall()}
+        self.assertEqual((generations[held], generations[other]), (2, 1))
+        self.assertTrue(access.record_untied(self.db, {'id': version}, [], places), 'tied since: said again')
+        self.assertEqual(access.untied_sectors(self.db, version), {})

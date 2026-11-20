@@ -15,6 +15,7 @@ const requirements={'native':'Source interpretation checks','source-evidence':'S
 const waits:[(reason:string)=>boolean,string][]=[
   [r=>r.startsWith('awaiting_human_review'),'Waiting for your review of its import proposal'],
   [r=>r.startsWith('human_relationship_conflict')||r.startsWith('source_parent'),'Source relationships need reconciliation'],
+  [r=>r.startsWith('sector_parking_untied'),"Waiting for its sector's parking: the guide's map pins several parkings and ties none to its sector"],
   [r=>r.startsWith('sector_access_incomplete'),"Waiting until its sector's parking and approach are established"],
   [r=>r.startsWith('owning_route_not_imported'),'Waiting for its route to be imported first'],
   [r=>r==='physical_rock_unresolved','Establishing which rock it is on'],
