@@ -908,6 +908,16 @@ def _complete(work_id, generation):
             db.commit()
             chain = {}
             subjects,rows=context(db,version['id'],job['subject_id'],structure,chain,reader)
+        # One interpretation entity read as two source subjects (source_identity). The OLD side is a duplicate: held
+        # before anything is planned for it. The NEW side keeps its own work moving, but carries the split as an error,
+        # so it is never delivered without the attributes left on the old one.
+        from .source_identity import split_of, code as split_code
+        split = split_of(db, version['id'], job['subject_id'])
+        if split and split[0] == str(job['subject_id']):
+            db.execute('''UPDATE climb_work SET state='waiting',blocker=%s,
+                completed_generation=greatest(completed_generation,%s),updated_at=now() WHERE id=%s''',
+                (Jsonb([split_code(split)]), generation, work_id))
+            return
         # A climb read only in its sector is on the rock the verified sector inventory places it on.
         placed = rock_placement(db, version, structure, str(job['subject_id']), chain,
                                 {'_workId': work_id, '_generation': generation})
@@ -998,6 +1008,8 @@ def _complete(work_id, generation):
         **({'climbInventory':inventory,'inventorySubjects':sorted(inventory)} if inventory else {}),
         **({'rockPlacement':{'climb':str(job['subject_id']),'rockId':placed['rockId'],'sector':placed['sector'],
                              'verificationId':placed['verificationId']}} if placed else {}))
+    if split:
+        candidate['errors'] = sorted({*candidate.get('errors', []), split_code(split)})
     with connect() as db:
         # DBOS serializes the durable invocation. Native planning above and
         # recovery below take the native version lock before any requirement
