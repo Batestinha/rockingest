@@ -558,7 +558,8 @@ def wanted_facts(context, reading, confirmed, held=None):
             continue  # The guide's map states this parking already: one parking.
         if settled:
             wanted.append(('served_by_parking', f"{sector}|v2|{parking['name']}",
-                           {'schemaVersion': 1, 'parking': _parking_value(parking), 'evidence': stated['quote'][:10000]},
+                           {'schemaVersion': 1, 'parking': _parking_value(landmark_named(context, parking, stated)),
+                            'evidence': stated['quote'][:10000]},
                            _line_of(context, stated['quote'])))
     for index, approach in enumerate(reading['approaches']):
         if not shared_confirmed(context, reading, confirmed, f'SA{index}'):
@@ -611,10 +612,27 @@ def wanted_facts(context, reading, confirmed, held=None):
     return [item for item in wanted if item[3]]
 
 
+def landmark_named(context, parking, stated):
+    """A parking printed under the name of the place it serves, named instead as the guide's words name it.
+
+    Praia da Aroeira (Cabo da Roca, 2026-11-20): both of its parkings were printed under the sector's name, so two pins
+    labelled "Praia da Aroeira" would reach the map. The reader names each as the guide does ("posto de turismo junto ao
+    farol", "zona de estacionamento alternativo"). That name is used only when it is the guide's own words, inside the
+    statement's quote; the fact's identity keeps the printed name, so the fact stays the same one."""
+    places = {plain(context['sector'].get('name'))} | {plain(line.get('subject')) for line in context.get('said') or []}
+    named = (stated.get('name') or '').strip()
+    if parking.get('basis') != 'printed' or plain(parking.get('name')) not in places or not named \
+            or plain(named) in places or not quoted(named, [stated.get('quote') or '']):
+        return parking
+    return {**parking, 'name': named}
+
+
 def _place(field, value):
-    """What a written statement is about: the parking itself (name, where, point), or a walk (its words and parking)."""
+    """What a written statement is about: the parking itself (where it is, its point), or a walk (its words and parking).
+    Never the parking's name: the identity already holds the printed name, and the name written can follow the guide's
+    words of each statement (landmark_named), so one parking stated twice would read as two."""
     parking = value.get('parking') or {}
-    spot = (plain(parking.get('name')), plain(parking.get('where')), json.dumps(parking.get('point')))
+    spot = (plain(parking.get('where')), json.dumps(parking.get('point')))
     return spot if field == 'served_by_parking' else (plain(value.get('directions')), *spot)
 
 
