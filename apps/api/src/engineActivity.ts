@@ -45,11 +45,13 @@ const kinds=`(VALUES ${KINDS.map(([kind,activity,stage,executor])=>`('${kind}','
 // listed and every other count is unchanged (the total is over the window, not the view, so view=all must agree).
 const COUNT_ONLY=`($2::text IS NULL AND $3::text IS NULL AND $4::text IS NULL AND $5='' AND $7 NOT IN('all','history'))`;
 // The same rows the unit branch below would emit for a unit with a receipt (state succeeded), and the same window.
+// A unit's workflow is read only when the unit has no completion time, by its key: joined for every unit, the planner
+// hashed all of dbos.workflow_status (872k rows, 0.6 s of each Hub poll, b9's 13 full scans a minute, 2026-11-20 23:45).
 const UNCOUNTED=`SELECT count(*) FROM units u JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
-    LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
     WHERE ${COUNT_ONLY} AND u.receipt IS NOT NULL AND s.retired_at IS NULL
-      AND (u.completed_at IS NULL OR u.completed_at>=$6::timestamptz)
-      AND coalesce(u.completed_at,to_timestamp(w.updated_at/1000.0),v.updated_at)>=$6::timestamptz`;
+      AND (u.completed_at>=$6::timestamptz OR (u.completed_at IS NULL AND coalesce(
+        (SELECT to_timestamp(w.updated_at/1000.0) FROM dbos.workflow_status w WHERE w.workflow_uuid=u.workflow_id),
+        v.updated_at)>=$6::timestamptz))`;
 
 export function readEngineActivity(pool:Pool,query:ActivityQuery){
   return readSqlActivity(pool,'climbing-ingest',`
