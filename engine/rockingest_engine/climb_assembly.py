@@ -207,6 +207,7 @@ _APPROVED_SQL = '''WITH scoped_facts AS MATERIALIZED (
          SELECT f.id,f.subject_key,f.page_id FROM facts f WHERE f.version_id=%s AND NOT f.superseded
          {scope}
          AND {active}
+         AND NOT {bolt_held}
         ), revisions AS MATERIALIZED (
          SELECT r.id revision_id,r.fact_id,r.sha256,r.created_at,r.observation_id,r.revision,
                 f.subject_key,f.page_id
@@ -243,6 +244,11 @@ _APPROVED_SQL = '''WITH scoped_facts AS MATERIALIZED (
         ) r ON true'''
 
 
+def bolt_held_sql(alias='f'):
+    from .bolt_cells import held_sql
+    return held_sql(alias)
+
+
 def approved_rows(db, version_id, subjects=None, *, revision_ids=False):
     """Current reviewed observations, including honest system decisions.
 
@@ -256,7 +262,7 @@ def approved_rows(db, version_id, subjects=None, *, revision_ids=False):
     scope, ids = subject_scope(subjects)
     if revision_ids:
         return [{'revision_id': r['revision_id']} for r in db.execute(
-            _APPROVED_SQL.format(active=active_sql(), lapsed=lapsed('d'), scope=scope).split('        SELECT jsonb_set(')[0]
+            _APPROVED_SQL.format(active=active_sql(), lapsed=lapsed('d'), scope=scope, bolt_held=bolt_held_sql('f')).split('        SELECT jsonb_set(')[0]
             + '        SELECT a.revision_id FROM accepted a', (version_id,subjects,ids,subjects,subjects)).fetchall()]
     with db.cursor(name='rocksuite_reviewed_input') as cursor:
         # Read indexed decisions within this source before loading payloads.
@@ -269,7 +275,7 @@ def approved_rows(db, version_id, subjects=None, *, revision_ids=False):
         # lets PostgreSQL hash them instead of repeating that cross product.
         # Keep payload filtering inside each indexed fact read: a narrow climb
         # must not decode the revision payloads of every unrelated source.
-        cursor.execute(_APPROVED_SQL.format(active=active_sql(), lapsed=lapsed('d'), scope=scope), (version_id,subjects,ids,subjects,subjects))
+        cursor.execute(_APPROVED_SQL.format(active=active_sql(), lapsed=lapsed('d'), scope=scope, bolt_held=bolt_held_sql('f')), (version_id,subjects,ids,subjects,subjects))
         while batch:=cursor.fetchmany(128):
             # Includes approval metadata retained in Python, not just the Raw
             # Facts sent to the compiler, whose own 64 MiB input gate still applies.

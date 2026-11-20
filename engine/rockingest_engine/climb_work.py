@@ -593,6 +593,9 @@ def maintain(db):
     # Catalogue bolt cells once read as protection are filed again where they belong, a few roots a pass.
     from .interpretation_publish import maintain_catalogue_cells
     guarded(db, 'catalogue_cells', maintain_catalogue_cells)
+    # Bolt-condition and rebolted cells read as protection, gear or hazard are held from climbs (bolt_cells).
+    from .bolt_cells import maintain as hold_bolt_cells
+    guarded(db, 'bolt_cells', hold_bolt_cells)
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.
