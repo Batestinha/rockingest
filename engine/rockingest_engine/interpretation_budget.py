@@ -130,6 +130,51 @@ def settle_loop(db, row, unit, loop):
     block(db, row, unit, LOOP_REASON, loop)
 
 
+# Roots whose next round is queued are checked here too, not only when dispatched: behind a long queue a loop would
+# otherwise wait hours to be held, and its climbs to say why (ingestion speed, 2026-11-20).
+SWEEP_EVERY_SECONDS = 600
+SWEEP_WINDOW = 200
+MOST_HELD_PER_SWEEP = 10
+_swept = {'at': None, 'after': None}
+
+
+def maintain_review_loops(db, *, clock=None):
+    """From climb_work.maintain, at most every SWEEP_EVERY_SECONDS: a window of open roots whose next review, repair or
+    diagnosis is queued and not dispatched, by id after a cursor; each that review_loop bounds is ended exactly as at
+    dispatch (settle_loop: its queued round closed, the root blocked, then settled or held), at most MOST_HELD_PER_SWEEP.
+    Returns the roots ended."""
+    import time
+    from .completion_policy import settle_blocked
+    now = (clock or time.monotonic)()
+    if _swept['at'] is not None and now - _swept['at'] < SWEEP_EVERY_SECONDS:
+        return []
+    _swept['at'] = now
+    rows = db.execute('''SELECT DISTINCT ON (i.id) i.*,u.id AS queued_id,u.kind AS queued_kind FROM interpretation_units i
+        JOIN versions v ON v.id=i.version_id AND v.current
+        JOIN units u ON u.input->>'interpretationId'=i.id::text AND u.receipt IS NULL AND u.workflow_id IS NULL AND u.kind=ANY(%s)
+        WHERE i.state NOT IN ('complete','excluded','blocked') AND i.revision_id IS NOT NULL
+        AND (%s::uuid IS NULL OR i.id>%s::uuid) ORDER BY i.id,u.ordinal LIMIT %s''',
+        (list(LOOP_KINDS), _swept['after'], _swept['after'], SWEEP_WINDOW)).fetchall()
+    _swept['after'] = str(rows[-1]['id']) if len(rows) >= SWEEP_WINDOW else None
+    ended = []
+    for row in rows:
+        if len(ended) >= MOST_HELD_PER_SWEEP:
+            break
+        loop = review_loop(db, row)
+        if not loop:
+            continue
+        # Only a round no worker has taken: one dispatched meanwhile is bounded by the same check at dispatch.
+        unit = db.execute('SELECT * FROM units WHERE id=%s AND receipt IS NULL AND workflow_id IS NULL FOR UPDATE SKIP LOCKED',
+                          (row['queued_id'],)).fetchone()
+        root = db.execute('SELECT * FROM interpretation_units WHERE id=%s FOR UPDATE SKIP LOCKED', (row['id'],)).fetchone()
+        if not unit or not root:
+            continue
+        settle_loop(db, root, unit, {**loop, 'sweep': True})
+        settle_blocked(db, root['version_id'])
+        ended.append(str(row['id']))
+    return ended
+
+
 def settlement_mode(db):
     """The latest switch row's mode; 'hold' until one says otherwise."""
     row = db.execute('SELECT details FROM audit WHERE resource_id=%s AND action=%s ORDER BY created_at DESC LIMIT 1',
