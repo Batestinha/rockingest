@@ -371,6 +371,49 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             ordered=db.execute("SELECT details FROM audit WHERE action='rocksuite.climb_completion_batch' ORDER BY id DESC LIMIT 1").fetchone()
             self.assertIsNotNone(ordered)
 
+    def test_a_climb_whose_only_open_requirement_is_a_held_reading_jumps_the_retained_backlog(self):
+        # 2026-11-20: woken by the hold (generation 112 against 98 completed), these waited behind the backlog, so none
+        # said source_review_held. A held reading gets no more work; judging the climb again only relabels it.
+        from rockingest_engine import climb_work as work,climb_requirements as requirements
+        from rockingest_engine.db import enqueue
+        f=self.fixture();fixtures=[f,*[self.fixture(f) for _ in range(6)]]
+        with connect() as db,db.transaction(force_rollback=True):
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            jobs={str(r['subject_id']):r for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            assembly=uid()
+            db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,'{}','pending')",
+                       (assembly,f['version'],uid(),f['subject'],'a'*64))
+            tickets=[]
+            for index,fixture in enumerate(fixtures):
+                job=jobs[fixture['subject']];key=f"complete-climb:{job['id']}:1";tickets.append(key)
+                enqueue(db,'complete_climb',key,[str(job['id']),1],queue='climbs')
+                db.execute("UPDATE climb_work SET queued_generation=1,completed_generation=1,assembly_id=%s,state='blocked',blocker=%s,last_progress_at=now()+%s*interval '1 second' WHERE id=%s",
+                           (assembly,Jsonb(['required_processing_pending']),index,job['id']))
+                db.execute("UPDATE dbos.workflow_status SET created_at=(extract(epoch FROM now())*1000)::bigint-3600000+%s WHERE workflow_uuid=%s",(index,key))
+            db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,'fixture','active') ON CONFLICT DO NOTHING",(f['version'],))
+            roots={}
+            for ordinal,(name,state,reason) in enumerate((('held','complete','held:interpretation_review_loop'),
+                                                          ('open','repairing',None)),start=1):
+                root=uid();roots[name]=root
+                db.execute("""INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state,settled_reason)
+                    VALUES(%s,%s,%s,%s,'[]',%s,%s,%s)""",(root,f['version'],'fixture:held-'+name,'a'*64,ordinal,state,reason))
+            def native(index,root):
+                return requirements.require(db,f['version'],f'climb:{index}:{root}','native',{'rootId':root})
+            # 4: only its held reading is open. 5: its reading is still being worked. 6: held reading plus owed work.
+            requirements.attach(db,jobs[fixtures[4]['subject']]['id'],1,[native(4,roots['held'])])
+            requirements.attach(db,jobs[fixtures[5]['subject']]['id'],1,[native(5,roots['open'])])
+            owed=requirements.require(db,f['version'],'climb:6:line','omission:line',{'n':6})
+            requirements.attach(db,jobs[fixtures[6]['subject']]['id'],1,[native(6,roots['held']),owed])
+            db.execute("UPDATE climb_work SET generation=1 WHERE version_id=%s",(f['version'],))
+            with old_batch(work): work.prioritize_pending(db)
+            chosen={r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=1",(tickets,))}
+            self.assertIn(tickets[4],chosen,'nothing but a held reading is open: judging it again only says so')
+            self.assertNotIn(tickets[5],chosen,'a reading still being worked is owed work')
+            self.assertNotIn(tickets[6],chosen,'other owed work still blocks it')
+            self.assertEqual(len(chosen),4)
+
     def test_a_climb_approved_after_its_last_judgement_jumps_the_retained_backlog(self):
         from rockingest_engine import climb_work as work
         from rockingest_engine.db import enqueue

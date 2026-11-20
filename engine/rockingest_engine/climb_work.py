@@ -669,6 +669,20 @@ WORK_BLOCKERS = ('pending_work:%', 'unfinished_media:%', 'unfinished_subject:%',
                  'required_processing_pending', 'climb_requirements_pending', 'guide_outline_pending')
 
 
+def held_root_sql(requirement='r'):
+    """SQL: a native requirement whose source reading is held (completion_policy.hold_root).
+
+    The root is complete and gets no more automatic work: its climbs need only a cheap judgement that relabels them
+    source_review_held:<root>. Woken by the hold, they waited behind the retained backlog (generation 112 against
+    98 completed, 2026-11-20), so none showed as held. For admission order only: assembly judges the hold itself."""
+    from .interpretation_budget import HELD_PREFIX
+    return f"""({requirement}.kind='native' AND EXISTS(SELECT 1 FROM interpretation_units held_root
+        WHERE held_root.id=CASE WHEN {requirement}.input->>'rootId' ~ '^[0-9a-f-]{{36}}$'
+            THEN ({requirement}.input->>'rootId')::uuid END
+        AND held_root.version_id={requirement}.version_id AND held_root.state='complete'
+        AND left(held_root.settled_reason,{len(HELD_PREFIX)})='{HELD_PREFIX}'))"""
+
+
 def prioritize_pending(db):
     """Keep a small, fair completion batch ahead of the retained FIFO backlog.
 
@@ -726,7 +740,8 @@ def prioritize_pending(db):
         (QUEUE,POLICY)).fetchall()
     fresh_ids=[r['workflow_uuid'] for r in fresh_media]
     # A climb that last waited only on owed work, all of whose requirements are
-    # now satisfied, may now be complete. Behind the retained FIFO backlog (600
+    # now satisfied (or name a source reading that is held: no more work comes for it,
+    # the climb only needs judging again to say source_review_held), may now be complete. Behind the retained FIFO backlog (600
     # tickets, ~6 h on 2026-11-19) nothing noticed that for hours. Admission
     # hint only: assembly still checks every proof and error itself.
     unblocked=db.execute(f'''SELECT q.workflow_uuid '''+scope+f''' AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
@@ -735,7 +750,7 @@ def prioritize_pending(db):
             WHERE d.work_id=w.id AND d.generation={requirements.current_generation_sql()} AND d.blocking)
         AND NOT EXISTS(SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
             WHERE d.work_id=w.id AND d.generation={requirements.current_generation_sql()} AND d.blocking
-            AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL))
+            AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL) AND NOT {held_root_sql('r')})
         AND jsonb_array_length(w.blocker)>0 AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) e(code)
             WHERE NOT (e.code LIKE ANY(%s)))
         LIMIT 64''',(QUEUE,POLICY,list(WORK_BLOCKERS))).fetchall()
