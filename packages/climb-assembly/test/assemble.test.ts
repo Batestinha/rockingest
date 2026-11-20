@@ -105,6 +105,22 @@ describe('producer-owned climb assembly',()=>{
     expect(()=>sourceRecordContribution({...input,rows:[...rows,retired]})).toThrow();
     for(const candidate of assemble(f.input))expect(candidate.records.every(r=>r.fields.stage==='DEVELOPMENT_ADVANCED')).toBe(true);
   });
+  it('names an approach and its path only with the name the guide gives, never an invented English placeholder',()=>{
+    // a2 / rockexplorer#145, 2026-11-20: 472 of 545 owner approaches were titled "Approach" on Portuguese pages.
+    const f=fixture();
+    const claim={schemaVersion:1,name:null,parking:{name:'Parking',point:[-9.002,38],where:'Synthetic source parking'},directions:'Siga o trilho',
+      minutes:null,metres:400,steepnessStars:null,safetyStars:null,line:{type:'LineString',coordinates:[[-9.002,38],[-9,38]]},lineOrigin:'linked-map'};
+    f.input.rows.push(f.row('sector','approach_route',claim));
+    const c=assemble(f.input)[0]!;
+    const approach=c.records.find(r=>r.fields.kind==='APPROACH')!,path=c.records.find(r=>r.fields.kind==='PATH_SEGMENT')!;
+    expect(approach.fields.name).toBe('');expect(path.fields.name).toBe('');
+    expect(JSON.stringify(c.records)).not.toContain('Approach segment');
+    f.input.rows=f.input.rows.filter(r=>r.payload.field!=='approach_route');
+    f.input.rows.push(f.row('sector','approach_route',{...claim,name:'Trilho do Farol'}));
+    const named=assemble(f.input)[0]!;
+    expect(named.records.find(r=>r.fields.kind==='APPROACH')!.fields.name).toBe('Trilho do Farol');
+  });
+
   it('measures an approach only to its first source-supported sector border and preserves the Raw Fact',()=>{
     const f=fixture(),polygon={type:'Polygon',coordinates:[[[-9.001,37.999],[-8.999,37.999],[-8.999,38.001],[-9.001,38.001],[-9.001,37.999]]]};
     const boundary=f.row('sector','spatial_observation',{schemaVersion:1,contract:'source.spatial-observation.v1',

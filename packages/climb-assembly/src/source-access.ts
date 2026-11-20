@@ -116,7 +116,7 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
     const basis={sourceId:input.sourceId,edition:legFact.citation.sourceDocumentId,recordedAt:leg.row.receivedAt,evidenceId:legFact.revisionId};
     const ids=chunks.map((chunk,i)=>{
       const chunkRole=i?`${role}:${i}`:role,alias='source_access:'+canonicalHash([input.key,legFact.observationId,chunkRole]),id=input.identity(alias);
-      const segment={...emptySourceFields('PATH_SEGMENT',leg.claim.name??'Approach segment'),visibility:'PUBLIC' as const,
+      const segment={...emptySourceFields('PATH_SEGMENT',leg.claim.name??''),visibility:'PUBLIC' as const,
         stage:'DEVELOPMENT_ADVANCED' as const,sources:[{sourceId:input.sourceId,subjectId:input.subjectId}]};
       segment.line={type:'LineString',coordinates:chunk};
       segment.pathSections=[guideSection(chunk,input.identity(alias),basis)];
@@ -191,7 +191,7 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
       }
       // A leg every walk only passes through on its way on is a shared segment, not an approach of its own.
       if(walk&&'prefix' in walk)continue;
-      const value=fields('APPROACH',claim.name??'Approach');
+      const value=fields('APPROACH',claim.name??'');
       value.parentId=input.parentId;value.sectorId=input.sectorId;value.description=claim.directions??'';
       value.sourceAccess={minutes:claim.minutes,metres:claim.metres,lineOrigin:claim.lineOrigin,...(claim.line?{originalLine:claim.line.coordinates}:{})};
       // A walk through the network starts at its first leg's parking.
@@ -229,7 +229,7 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
         value.segmentIds=parts.map((part,index)=>{
           if(part.kind==='EXISTING')return part.segmentId;
           // The first new stretch keeps the identity an unsnapped import always had.
-          const segment=fields('PATH_SEGMENT',claim.name??'Approach segment'),network=routed(part.coordinates,index===0,index===parts.length-1);
+          const segment=fields('PATH_SEGMENT',claim.name??''),network=routed(part.coordinates,index===0,index===parts.length-1);
           segment.line={type:'LineString',coordinates:network?network.coordinates:part.coordinates};
           const role=made++?`segment:${made-1}`:'segment';
           segment.pathSections=network?.sections??[guideSection(part.coordinates,input.identity(key(role)),basis)];
@@ -238,7 +238,7 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
       }
       if(!claim.line&&claim.directions?.trim()&&boundParking&&(input.sectorFootprint||input.sectorPoint)){
         const line=input.sectorFootprint?estimatedEntry(boundParking,input.sectorFootprint):pointEntry(boundParking,input.sectorPoint!);
-        if(line){const segment=fields('PATH_SEGMENT',claim.name??'Approach segment');
+        if(line){const segment=fields('PATH_SEGMENT',claim.name??'');
           segment.generated=true;segment.line={type:'LineString',coordinates:line};
           segment.pathSections=[guideSection(line,input.identity(key('segment')),basis,true)];
           value.segmentIds=[put('segment',segment)];}
