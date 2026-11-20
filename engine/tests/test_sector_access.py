@@ -784,5 +784,41 @@ class APointIsLookedUpOnceAndPolitely(unittest.TestCase):
         self.assertIn('/reverse?', request.full_url)
 
 
+RESTAURANT = {'name': 'amplo estacionamento junto ao restaurante da praia', 'query': 'restaurante, Praia da Adraga',
+              'status': 'found', 'point': [-9.4849053, 38.8023307], 'horizontalUncertaintyMetres': 7.0, 'placeRank': 30,
+              'found': 'Restaurante Adraga, Rua Praia da Adraga, Casa da Adraga, Praia Grande, Colares'}
+
+
+class ALandmarkBesideAParkingIsNeverTheParking(unittest.TestCase):
+    """Adraga, 2026-11-20: the grounded search "restaurante, Praia da Adraga" found the restaurant (7 m), which was then offered
+    as the parking itself; the next reading took it over the mapped car-park pin 66 m away that had just been confirmed."""
+    def db(self, *items):
+        class Db:
+            def execute(self, sql, params=None):
+                return Rows([{'receipt': {'landmarks': list(items)}}])
+        return Db()
+
+    def test_only_a_search_for_the_parking_s_own_name_can_be_a_parking(self):
+        own = {**RESTAURANT, 'query': RESTAURANT['name'], 'name': RESTAURANT['name']}
+        legacy = {k: v for k, v in own.items() if k != 'query'}
+        self.assertEqual(access.landmarks(self.db(RESTAURANT), {'id': 'v'}, 'adraga'), [])
+        self.assertEqual(len(access.landmarks(self.db(own), {'id': 'v'}, 'adraga')), 1)
+        self.assertEqual(len(access.landmarks(self.db(legacy), {'id': 'v'}, 'adraga')), 1, 'units planned before keep their meaning')
+
+    def test_the_landmark_is_shown_with_each_listed_parking_s_distance(self):
+        (near,) = access.near_landmarks(self.db(RESTAURANT, {**RESTAURANT, 'query': 'praia', 'horizontalUncertaintyMetres': 900.0}),
+                                        {'id': 'v'}, 'adraga')
+        self.assertEqual(near['query'], 'restaurante, Praia da Adraga')
+        context = {'sector': {'name': 'Praia Adraga'}, 'said': [], 'trails': [], 'landmarks': [near],
+                   'parkings': {'P1': {'name': 'Parking Praia Cavalo', 'point': CAVALO_POINT, 'where': 'on the map'}}}
+        (line,) = access.shown(context)[access.LANDMARKS_SHOWN]
+        self.assertIn('Restaurante Adraga', line)
+        self.assertRegex(line, r'P1 Parking Praia Cavalo \d+ m')
+        self.assertIn('never itself a parking', access.PROMPT)
+
+    def test_a_sector_without_such_a_search_keeps_its_key(self):
+        self.assertNotIn(access.LANDMARKS_SHOWN, access.shown({'sector': {'name': 'x'}, 'said': [], 'parkings': {}, 'trails': []}))
+
+
 if __name__ == '__main__':
     unittest.main()
