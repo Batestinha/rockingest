@@ -57,9 +57,22 @@ def held_climbs(db, row):
     return int(db.execute(held_climbs_sql(), (str(row['id']), row['kind'] in OUTLINE_KINDS, str(row['version_id']))).fetchone()['held'])
 
 
+def lane_serves_climbs(db, row):
+    """Whether the unit's source has live unfinished climbs behind its extract lane.
+
+    The extract dispatcher sends one unit per source at a time, so that unit gates the whole lane. At the flat
+    DIRECT_PRIORITY a unit releasing no climb itself (a follow-up outline round) held Cabo's 5,076 required climb
+    questions, 776 topo checks and 65 absence questions behind every tiered unit of other guides (2026-11-20 10:20,
+    ingestion quality). It now takes at least the last waking tier: still behind rounds that release more climbs."""
+    return bool(db.execute('''SELECT 1 FROM versions v JOIN climb_work w ON w.source_id=v.source_id AND w.version_id=v.id
+        WHERE v.id=%s AND w.state NOT IN ('imported','withdrawn','superseded') LIMIT 1''', (str(row['version_id']),)).fetchone())
+
+
 def extract_priority(db, row):
-    """DBOS priority of a unit the extract dispatcher sends to the inference queue, by the climbs it releases."""
-    return waking_priority(held_climbs(db, row))
+    """DBOS priority of a unit the extract dispatcher sends to the inference queue, by the climbs it releases; a unit
+    whose source has live climbs behind its lane takes at least the last waking tier (lane_serves_climbs)."""
+    held = held_climbs(db, row)
+    return waking_priority(held if held else (1 if lane_serves_climbs(db, row) else 0))
 
 
 def direct_priority(unit):
