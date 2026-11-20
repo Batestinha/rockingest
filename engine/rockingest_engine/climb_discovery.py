@@ -49,6 +49,13 @@ def register(db,row,graph,packet):
         work_id=stable_id('climb-work-v1',source,subject)
         db.execute('''INSERT INTO climb_work(id,source_id,version_id,subject_id)
             VALUES(%s,%s,%s,%s) ON CONFLICT(source_id,subject_id) DO NOTHING''',(work_id,source,row['version_id'],subject))
+        # A climb superseded because its source no longer defined it (source_definition_retired, 2026-11-20) comes back
+        # when the source defines it again, unchanged or through another root: the insert above keeps the superseded
+        # row, and an origin's fingerprint changing is the only other wake. Other superseded rows (identity splits)
+        # keep their owners' rules.
+        db.execute('''UPDATE climb_work SET state='pending',blocker='[]',generation=generation+1,updated_at=now()
+            WHERE id=%s AND state='superseded' AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(blocker) b
+                WHERE b LIKE 'source_definition_retired%%')''',(work_id,))
         fingerprint=wire_digest({t:hashes[t] for t in closure(graph,packet,{'targets':sorted(targets)}) if t in hashes})
         previous=db.execute('SELECT * FROM climb_work_origins WHERE root_id=%s AND local_id=%s',(row['id'],ref)).fetchone()
         changed=db.execute('''INSERT INTO climb_work_origins(root_id,local_id,work_id,input_sha256) VALUES(%s,%s,%s,%s)

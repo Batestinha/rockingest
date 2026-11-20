@@ -27,6 +27,37 @@ class FieldReconciliationTests(unittest.TestCase):
     next_work=fixtures.InterpretationPersistenceTests.next_work
     accepted=fixtures.InterpretationPersistenceTests.accepted
 
+    def test_a_climb_whose_definition_returns_is_active_again(self):
+        """2026-11-20: dead readings with a live successor become superseded (source_definition_retired). If the source
+        defines one again, even unchanged, discovery brings it back; a row an identity split superseded stays as it is."""
+        from rockingest_engine import climb_discovery as discovery,climb_work as work
+        row,packet=self.comparison(anonymous_rock=True)
+        self.execute(self.next_work(str(row['id']))['id'],self.proposal(packet))
+        review=self.next_work(str(row['id']));self.execute(review['id'],self.review(review))
+        with connect() as db:
+            row=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(row['id'],)).fetchone()
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=(SELECT source_id FROM versions WHERE id=%s)',
+                (work.POLICY,row['version_id']))
+            saved=db.execute('SELECT input_snapshot FROM interpretation_reconciliations WHERE interpretation_id=%s',
+                (row['id'],)).fetchone()['input_snapshot'][0]
+            original=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(saved['interpretationId'],)).fetchone()
+            original_graph=engine.graph_for(db,original);original_packet=json.loads(blobs.read(original['evidence_blob']))
+            discovery.register(db,original,original_graph,original_packet)
+            job=db.execute('SELECT w.* FROM climb_work w JOIN climb_work_origins o ON o.work_id=w.id WHERE o.root_id=%s',
+                (original['id'],)).fetchone()
+            self.assertIsNotNone(job)
+            db.execute("UPDATE climb_work SET state='superseded',blocker=%s WHERE id=%s",
+                       (Jsonb(['source_definition_retired:'+uid()]),job['id']))
+            discovery.register(db,original,original_graph,original_packet)  # the same definition, unchanged
+            back=db.execute('SELECT state,blocker,generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()
+            self.assertEqual((back['state'],back['blocker']),('pending',[]),'a returning definition is active again')
+            self.assertEqual(back['generation'],job['generation']+1,'and judged again')
+            db.execute("UPDATE climb_work SET state='superseded',blocker=%s WHERE id=%s",
+                       (Jsonb(['source_identity_revised:'+uid()]),job['id']))
+            discovery.register(db,original,original_graph,original_packet)
+            self.assertEqual(db.execute('SELECT state FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['state'],'superseded',
+                             'an identity split keeps its own rules')
+
     def test_field_comparison_context_never_discovers_climbs_and_old_origins_wake_once(self):
         from rockingest_engine import climb_discovery as discovery,climb_work as work
         row,packet=self.comparison(anonymous_rock=True)
