@@ -1144,8 +1144,9 @@ def resume_deliveries(db):
         AND created_at<now()-%s*interval '1 minute' ORDER BY created_at LIMIT 64''', (RESUME_AFTER_MINUTES,)).fetchall()
     if not rows:
         return  # The usual case: nothing to look up in the workflow table.
-    active = {w['workflow_uuid'].split(':')[1] for w in db.execute('''SELECT workflow_uuid FROM dbos.workflow_status
-        WHERE name='deliver_facility' AND status IN ('ENQUEUED','PENDING','DELAYED')''').fetchall()}
+    from .db import LIVE_WORKFLOWS
+    active = {w['workflow_uuid'].split(':')[1] for w in db.execute(f'''SELECT workflow_uuid FROM {LIVE_WORKFLOWS} live
+        WHERE name='deliver_facility' ''').fetchall()}
     window = int(time.time()) // (RESUME_AFTER_MINUTES * 60)
     from .climb_execution import DELIVERY
     for row in rows:
@@ -1164,8 +1165,8 @@ def maintain(db):
     due = state['generation'] > state['queued_generation'] or \
         (state['completed_generation'] < state['queued_generation'] and (state['retry_at'] is None or state['retry_at'] <= state['at'])) or \
         state['checked_at'] is None or state['checked_at'] < state['at'] - timedelta(seconds=RECONCILE_SECONDS)
-    if due and not db.execute('''SELECT 1 FROM dbos.workflow_status WHERE name='assemble_facilities'
-            AND status IN ('ENQUEUED','PENDING','DELAYED') LIMIT 1''').fetchone():
+    from .db import live_workflow
+    if due and not live_workflow(db, 'assemble_facilities'):
         from .climb_execution import DELIVERY
         enqueue(db, 'assemble_facilities', f"assemble-facilities:{state['generation']}:{int(time.time()) // RETRY_SECONDS}",
                 [state['generation']], queue=DELIVERY)
