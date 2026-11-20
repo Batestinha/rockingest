@@ -40,12 +40,31 @@ class ClimbDeliveryTests(unittest.TestCase):
         cls.access_gate=patch('rockingest_engine.climb_preparation.access_gate')
         cls.access_gate.start()
         fixtures.PersistenceTests.setUpClass.__func__(cls)
+        with connect() as db:
+            cls.dbos_floor=db.execute('SELECT coalesce(max(created_at),0) AS t FROM dbos.workflow_status').fetchone()['t']
 
     @classmethod
     def tearDownClass(cls):
+        ClimbDeliveryTests.forget_workflows.__func__(cls)  # also when another module borrows this teardown
         fixtures.PersistenceTests.tearDownClass.__func__(cls)
         cls.access_gate.stop()
         cls.bundle.stop()
+
+    @classmethod
+    def forget_workflows(cls):
+        """Remove every DBOS workflow these tests created (2026-11-20, sidecar-e7): with one shared test database, ~100
+        queued deliveries, assessments and units were left behind, and a later module's DBOS dequeued them mid-test
+        (test_source_map_adoption's read-only preview saw dbos.workflow_status change). Nothing here dequeues
+        (listen_queues([])), so nothing ran them; their rows in every DBOS table keyed by workflow go too."""
+        if not hasattr(cls,'dbos_floor'):return
+        with connect() as db:
+            created=[r['workflow_uuid'] for r in db.execute(
+                'SELECT workflow_uuid FROM dbos.workflow_status WHERE created_at>%s',(cls.dbos_floor,))]
+            if not created:return
+            for table in [r['table_name'] for r in db.execute('''SELECT table_name FROM information_schema.columns
+                    WHERE table_schema='dbos' AND column_name='workflow_uuid' AND table_name<>'workflow_status' ''')]:
+                db.execute(f'DELETE FROM dbos."{table}" WHERE workflow_uuid=ANY(%s)',(created,))
+            db.execute('DELETE FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s)',(created,))
 
     def fixture(self,base=None,*,named=True,located=True,cite=None):
         f={**base,'subject':uid()} if base else reviewed.RevisionTests.fixture(self)
