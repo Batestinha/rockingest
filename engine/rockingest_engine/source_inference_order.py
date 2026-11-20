@@ -26,6 +26,12 @@ SHARED_KINDS = ('map_calibration', 'categorize_source', 'facility_read', 'facili
 # even be planned. There is one per guide, so it is never held behind earlier guides' work (12 guides
 # and 663 climbs waited behind Cabo's queue for hours, 2026-11-19).
 OPENING_KINDS = ('climb_outline_read', 'climb_outline_verify')
+# A sector's access readings wake the climbs held on sector_access_incomplete (sector_access.due reads only sectors
+# whose climbs wait, a few per pass): never held behind earlier guides. Through the fair turn alone, each guide got
+# one reading per FAIR_TURN_CALLS calls elsewhere, so 23 of 25 readings for ~180 held climbs were refused at
+# execution (inference_source_order, 2026-11-20 06:58). They queue at or below the direct priorities, so they
+# hold no slot from interpretation while they wait.
+WAKING_STAGES = ('sector_access', 'sector_access_verify')
 
 
 # A guide held behind earlier guides still gets a turn once this many AI calls have started anywhere
@@ -50,6 +56,8 @@ def blocked(db, unit):
     if unit['kind'] in FACILITY_KINDS and another_in_flight(db, unit):
         return True  # One facility unit in flight at a time, globally (facility_reading.another_in_flight).
     if unit['kind'] in OPENING_KINDS:
+        return False
+    if unit['kind'] == 'map_calibration' and (unit.get('input') or {}).get('stage') in WAKING_STAGES:
         return False
     from .interpretation import KINDS, enabled
     if unit['kind'] not in AI_KINDS or unit['kind'] in (*KINDS,*PARSER_KINDS) or not enabled(db):
