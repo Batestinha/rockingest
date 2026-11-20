@@ -121,6 +121,36 @@ class ProcessingDetailsTests(unittest.TestCase):
             self.assertEqual(records[attempt]['elapsedSeconds'], 300)
             self.assertEqual([row['id'] for row in items], [later, attempt, earlier], 'newest first, by start or else completion')
 
+    def test_history_pages_count_and_order_every_entry_once(self):
+        """2026-11-20: history is counted and paged on a keys-only read and only the page's entries are read in full.
+        Pages must still partition the newest-first order exactly, calls and audited patches included, past the end too."""
+        from rockingest_engine.db import audit
+        source = self.source()
+        with connect() as db:
+            version = db.execute('SELECT id FROM versions WHERE source_id=%s AND current', (source['id'],)).fetchone()['id']
+            now = datetime.now(timezone.utc)
+            for index in range(30):
+                unit = add_unit(db, version, 'verify', uid(), {})
+                db.execute("UPDATE units SET receipt='{}',completed_at=%s WHERE id=%s", (now - timedelta(minutes=index), unit))
+                if index % 3 == 0:  # a unit with two calls is two entries
+                    for attempt in (0, 1):
+                        db.execute('''INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,
+                            settings_revision,reasoning_settings,prompt_sha256,state,created_at,finished_at)
+                            VALUES(%s,%s,%s,'verify',%s,'test','test',1,'{}',%s,'succeeded',%s,%s)''',
+                            (uid(), unit, attempt, uid(), 'a'*64, now - timedelta(minutes=index, seconds=50 - attempt), now - timedelta(minutes=index, seconds=40 - attempt)))
+            audit(db, None, 'supervision.patch', version, {'summary': 'Fixture patch', 'commit': 'abc123'})
+            pages = [processing.history(db, str(source['id']), offset=offset) for offset in (0, 25)]
+            total = pages[0]['total']
+            self.assertEqual(total, 30 + 10 + 1, 'one entry per call, per call-less unit, and per patch')
+            seen = [row['id'] for page in pages for row in page['items']]
+            self.assertEqual(len(seen), total); self.assertEqual(len(set(seen)), total)
+            self.assertTrue(any(row['stage'] == 'patch' for row in pages[0]['items']), 'the newest entry, a patch, is on the first page')
+            starts = [row['startedAt'] or row['finishedAt'] for page in pages for row in page['items']]
+            self.assertEqual(starts, sorted(starts, reverse=True), 'newest first across pages')
+            beyond = processing.history(db, str(source['id']), offset=total + 5)
+            self.assertEqual((beyond['items'], beyond['total']), ([], total))
+            self.assertEqual(processing.history(db, str(source['id']), category='patch')['total'], 1)
+
     def test_history_preserves_owned_referenced_and_container_page_locations(self):
         source = self.source()
         with connect() as db:
