@@ -396,5 +396,20 @@ class SentBack(unittest.TestCase):
             db.rollback()
 
 
+
+class TheStandInIsReadFromTheSourcesHumanRequests(unittest.TestCase):
+    """b9, 2026-11-20: the stand-in submitter scanned every decision on each automatic delivery (twice on Cabo)."""
+
+    def test_both_reads_go_through_the_sources_human_requests(self):
+        import inspect
+        from rockingest_engine import place_positions
+        source = inspect.getsource(place_positions.deliver)
+        start, end = source.index('stand_in = db.execute('), source.index("if actor is None and newest")
+        reads = source[start:end]
+        self.assertEqual(reads.count("FROM decision_requests q JOIN decisions d ON d.request_id=q.id"), 2)
+        self.assertEqual(reads.count("NOT (q.input ? 'system')"), 2, 'the decision_requests_human partial index')
+        self.assertNotIn('FROM decisions d JOIN facts f', reads)
+
+
 if __name__ == '__main__':
     unittest.main()
