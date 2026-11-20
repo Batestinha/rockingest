@@ -196,6 +196,8 @@ def ask(db, version, candidate, question, *, plan=True):
         requirement = None
         if plan:
             unit_id = add_unit(db, version['id'], 'climb_assess', key, data)
+            from .climb_preparation import reopen_superseded
+            reopen_superseded(db, unit_id)
             requirement = requirements.require(db, version['id'], candidate['id'],
                 'omission:'+element, inputs, work_ids=[unit_id])
         check = db.execute("SELECT id,receipt FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",

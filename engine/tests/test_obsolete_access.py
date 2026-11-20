@@ -1,6 +1,7 @@
 """Approach-classification units rules 6 left behind are closed as obsolete, once, and never while a climb still needs one."""
 import os
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -81,6 +82,53 @@ class ObsoleteClassificationUnits(unittest.TestCase):
         self.assertEqual(self.receipt(needed)['obsolete'], 'rules6')
         self.assertTrue(done())
         self.assertEqual(preparation.maintain_obsolete_access(self.db, clock=lambda: next(clock)), {})
+
+
+class SupersededQuestions(ObsoleteClassificationUnits):
+    """An omission question no current requirement lists is closed, and reopened when a climb asks it again."""
+    def setUp(self):
+        super().setUp()
+        preparation._questions_checked['at'] = None
+
+    def test_unlisted_questions_close_listed_and_running_ones_stay(self):
+        stale, listed = self.unit('climb_assess'), self.unit('climb_assess')
+        self.require(listed)
+        running = self.unit('climb_assess', workflow='running-workflow')
+        other_kind = self.unit('climb_verify_absence')
+        self.assertEqual(preparation.stale_questions(self.db), ({self.version: 1}, None))
+        self.assertIsNone(self.receipt(stale), 'a count writes nothing')
+        preparation.maintain_stale_questions(self.db, clock=lambda: 0)
+        self.assertTrue(self.receipt(stale)['superseded'])
+        self.assertEqual([self.receipt(u) for u in (listed, running, other_kind)], [None, None, None])
+        self.assertEqual([a['action'] for a in self.db.execute('SELECT action FROM audit').fetchall()], [preparation.QUESTIONS_RETIRED])
+        self.assertEqual(preparation.maintain_stale_questions(self.db, clock=lambda: 1), {}, 'paced')
+
+    def test_a_window_at_a_time_and_the_cursor_wraps_at_the_end(self):
+        stale = sorted(self.unit('climb_assess') for _ in range(5))
+        with patch.object(preparation, 'QUESTION_WINDOW', 2):
+            counts, after = preparation.stale_questions(self.db, apply=True)
+            self.assertEqual((counts, after), ({self.version: 2}, stale[1]))
+            counts, after = preparation.stale_questions(self.db, apply=True, after=after)
+            self.assertEqual((counts, after), ({self.version: 2}, stale[3]))
+            counts, after = preparation.stale_questions(self.db, apply=True, after=after)
+            self.assertEqual((counts, after), ({self.version: 1}, None), 'the last window wraps')
+        self.assertTrue(all(self.receipt(u)['superseded'] for u in stale))
+
+    def test_asked_again_it_is_open_again_and_an_answer_is_never_touched(self):
+        stale = self.unit('climb_assess')
+        preparation.stale_questions(self.db, apply=True)
+        preparation.reopen_superseded(self.db, stale)
+        self.assertIsNone(self.receipt(stale))
+        answered = self.unit('climb_assess', receipt={'assessments': [{'status': 'ABSENT'}]})
+        preparation.reopen_superseded(self.db, answered)
+        self.assertEqual(self.receipt(answered), {'assessments': [{'status': 'ABSENT'}]})
+
+    def test_the_question_is_reopened_right_where_it_is_asked(self):
+        import inspect
+        from rockingest_engine import climb_assessment
+        source = inspect.getsource(climb_assessment.ask)
+        self.assertLess(source.index("unit_id = add_unit(db, version['id'], 'climb_assess', key, data)"), source.index('reopen_superseded(db, unit_id)'))
+        self.assertLess(source.index('reopen_superseded(db, unit_id)'), source.index("'omission:'+element, inputs, work_ids=[unit_id])"))
 
 
 if __name__ == '__main__':

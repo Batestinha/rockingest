@@ -257,11 +257,89 @@ def maintain_obsolete_access(db, *, clock=None):
     return closed
 
 
+# Omission questions a climb's earlier generation asked (2026-11-20, ingestion speed's census): 31,319 climb_assess units
+# sat open and undispatched on current versions, and only 496 were listed by a climb's current-generation dependency.
+# The rest were never admitted (eligible_units) and held nothing, but read as 30.8k of owed work in every census. Each
+# is closed as superseded while no current requirement lists it; a climb asking the same question again reopens it
+# (climb_assessment.ask), so a closed question is never read as an answer.
+STALE_QUESTIONS = 'stale-omission-questions-v1'
+QUESTION_KINDS = ('climb_assess',)
+SUPERSEDED_REASON = 'No current climb requirement lists this question; a climb asking it again reopens it.'
+QUESTIONS_RETIRED = 'climb.questions_retired'
+# One window of open questions per pass, by id after a cursor: the requirements listing all 31k at once took over 30 s,
+# a window of 2,000 takes about 1 s (Cabo da Roca, 2026-11-20). The questions still listed stay, so the cursor moves on.
+QUESTION_WINDOW = 2000
+_questions_checked = {'at': None, 'after': None}
+
+
+def _stale_questions_sql():
+    from .climb_requirements import current_generation_sql
+    return f'''WITH open AS MATERIALIZED (SELECT u.id,u.version_id,u.kind FROM units u JOIN versions v ON v.id=u.version_id AND v.current
+            WHERE u.kind=ANY(%s) AND u.receipt IS NULL AND u.workflow_id IS NULL AND (%s::uuid IS NULL OR u.id>%s::uuid)
+            ORDER BY u.id LIMIT %s),
+        required AS MATERIALIZED (SELECT DISTINCT listed.id FROM climb_requirements r
+            CROSS JOIN LATERAL unnest(r.work_ids) listed(id)
+            JOIN climb_dependencies d ON d.requirement_id=r.id JOIN climb_work cw ON cw.id=d.work_id
+            WHERE r.work_ids && ARRAY(SELECT id FROM open) AND d.generation={current_generation_sql('cw')})
+        SELECT o.id,o.version_id,o.kind,o.id NOT IN (SELECT id FROM required) AS stale,
+            (SELECT max(id::text) FROM open) AS last,(SELECT count(*) FROM open) AS seen FROM open o ORDER BY o.id'''
+
+
+def stale_questions(db, *, apply=False, after=None):
+    """({version: count}, cursor) for one window of unadmitted omission questions after ``after``: those no current
+    requirement lists. With apply they are closed as superseded (receipt {superseded: ...}), audited once per version.
+    The cursor is the window's last id, or None once the window reached the end."""
+    from collections import Counter
+    window = db.execute(_stale_questions_sql(), (list(QUESTION_KINDS), after, after, QUESTION_WINDOW)).fetchall()
+    rows = [row for row in window if row['stale']]
+    cursor = window[0]['last'] if window and window[0]['seen'] >= QUESTION_WINDOW else None
+    counts = Counter(str(row['version_id']) for row in rows)
+    if apply and rows:
+        db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
+            WHERE id=ANY(%s::uuid[]) AND receipt IS NULL AND workflow_id IS NULL''',
+            (Jsonb({'superseded': True, 'reason': SUPERSEDED_REASON, 'policy': STALE_QUESTIONS}), [str(r['id']) for r in rows]))
+        from .db import audit
+        for version, count in counts.items():
+            audit(db, None, QUESTIONS_RETIRED, version, {'units': count, 'policy': STALE_QUESTIONS, 'reason': SUPERSEDED_REASON})
+    return dict(counts), cursor
+
+
+def maintain_stale_questions(db, *, clock=None):
+    """From climb_work.maintain, at most every RETIRE_EVERY_SECONDS: close one batch of superseded questions. Questions keep
+    being superseded as climbs are judged again, so this never finishes."""
+    import time
+    now = (clock or time.monotonic)()
+    if _questions_checked['at'] is not None and now - _questions_checked['at'] < RETIRE_EVERY_SECONDS:
+        return {}
+    _questions_checked['at'] = now
+    closed, _questions_checked['after'] = stale_questions(db, apply=True, after=_questions_checked['after'])
+    return closed
+
+
+def reopen_superseded(db, unit_id):
+    """A question closed as superseded that a climb asks again is open again: its receipt was never an answer."""
+    db.execute("UPDATE units SET receipt=NULL,completed_at=NULL WHERE id=%s AND receipt ? 'superseded'", (unit_id,))
+
+
 if __name__ == '__main__':
     import argparse
-    parser = argparse.ArgumentParser(description='Count (or, with --apply, close) obsolete approach-classification units.')
-    parser.add_argument('--obsolete-access', action='store_true', required=True)
+    parser = argparse.ArgumentParser(description='Count (or, with --apply, close) obsolete approach-classification units, '
+                                                 'or superseded omission questions.')
+    parser.add_argument('--obsolete-access', action='store_true')
+    parser.add_argument('--stale-questions', action='store_true')
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
+    if args.obsolete_access == args.stale_questions:
+        parser.error('one of --obsolete-access or --stale-questions')
     with connect() as db:
-        print(json.dumps(obsolete_access(db, apply=args.apply), indent=2))
+        if args.obsolete_access:
+            print(json.dumps(obsolete_access(db, apply=args.apply), indent=2))
+        else:
+            total, after = {}, None
+            while True:  # Every window, so the count is the whole of it.
+                counts, after = stale_questions(db, apply=args.apply, after=after)
+                for version, count in counts.items():
+                    total[version] = total.get(version, 0) + count
+                if after is None:
+                    break
+            print(json.dumps(total, indent=2))
