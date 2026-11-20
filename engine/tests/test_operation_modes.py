@@ -131,7 +131,15 @@ class OperationModeTests(unittest.TestCase):
                                     (f['version'], candidate['id'])).fetchone()
                 self.assertEqual(db.execute('SELECT count(*) n FROM climb_proposals WHERE version_id=%s', (f['version'],)).fetchone()['n'], 0)
             self.assertIsNotNone(outbox, 'The climb is imported without a proposal')
-            self.assertNotIn('HUMAN', {a['kind'] for a in outbox['payload']['approvals']})
+            with connect() as db:
+                automatic = {str(r['request_id']) for r in db.execute('SELECT request_id FROM decisions WHERE fact_id=ANY(%s::uuid[])',
+                                                                     ([str(name['id']), str(grade['id'])],)).fetchall()}
+                self.assertEqual(db.execute("""SELECT count(*) n FROM decision_requests WHERE source_id=%s AND input->>'kind'='proposal'""",
+                                            (f['source'],)).fetchone()['n'], 0, 'Nobody approved a proposal')
+            # The fixture's own facts were approved by a person earlier; what automatic mode approved is cited as SYSTEM.
+            cited = {a['requestId']: a['kind'] for a in outbox['payload']['approvals']}
+            self.assertTrue(automatic and automatic <= set(cited))
+            self.assertEqual({cited[r] for r in automatic}, {'SYSTEM'})
 
     def test_automatic_mode_paces_only_what_no_review_mode_would_approve(self):
         f = self.fixture(named=False)
