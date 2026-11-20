@@ -123,3 +123,38 @@ class SettledReadingsGetTheirLateQuestions(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ASectorWithoutAccessLinesReadsItsAreas(unittest.TestCase):
+    def context(self, own):
+        class R(list):
+            def fetchall(self):
+                return list(self)
+
+            def fetchone(self):
+                return {'n': 0}
+
+        class Db:
+            def execute(self, sql, params=None):
+                return R([])
+        area = [{'field': 'access', 'subject': 'area', 'text': 'A steep stairs on the cliff leads to the boulders.', 'shared': 'area Baía'}]
+        with patch('rockingest_engine.climb_omission_evidence.sector_members', return_value={'s'}), \
+                patch.object(access, '_lines', side_effect=lambda db, v, members, budget, **k: [] if k.get('whereabouts') else list(own)), \
+                patch.object(access, 'shared_lines', return_value=(area, {'area': 'area Baía'})) as shared, \
+                patch.object(access, 'area_parkings', return_value=[]), patch.object(access, 'inherited_access', return_value=[]), \
+                patch.object(access, 'landmarks', return_value=[]), patch.object(access, 'near_landmarks', return_value=[]):
+            found = access.sector_context(Db(), {'id': 'v'}, {'nodes': {}}, 'key', {'subject': 's', 'name': 'Preto e Branco'})
+        return found, shared
+
+    def test_descriptions_alone_do_not_keep_the_areas_access_out(self):
+        own = [{'field': 'description', 'subject': 's', 'text': 'Sit start with pinch, take the crack.'}]
+        found, shared = self.context(own)
+        shared.assert_called_once()
+        self.assertEqual([line['field'] for line in found['said']], ['description', 'access'])
+        self.assertEqual(found['said'][1]['shared'], 'area Baía')
+
+    def test_its_own_access_lines_are_read_alone(self):
+        own = [{'field': 'access', 'subject': 's', 'text': '3 minutes from the parking.'}]
+        found, shared = self.context(own)
+        shared.assert_not_called()
+        self.assertEqual(len(found['said']), 1)

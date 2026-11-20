@@ -80,6 +80,8 @@ def sector_key(sector_id, context):
 
 VERIFY_STAGE = 'sector_access_verify'
 TEXT_FIELDS = ('access', 'hazard', 'description', 'source_landing', 'source_info')
+# The lines that say how a sector is reached: without one of its own, its sibling's page and its area are read too.
+OWN_ACCESS_FIELDS = ('access', 'spatial_observation')
 WAY_IN = ('approach', 'trailhead', 'entrance', 'parking')
 MOST_SAID = 24000
 # The guide's own words placing the sector ("Near Forte do Guincho, you can also find some boulders"): shown beside the words
@@ -262,8 +264,11 @@ def sector_context(db, version, structure, place_key, place):
     members = sector_members(db, version, structure, place['subject'])
     budget = {'size': 0, 'seen': set()}
     said, shared = _lines(db, version, members, budget), {}
-    if not said:
-        said, shared = shared_lines(db, version, structure, place, members, budget)
+    if not any(line['field'] in OWN_ACCESS_FIELDS for line in said):
+        # Nothing of its own about reaching it, though descriptions or hazards may be (Preto e Branco, Baía do Mexilhoeiro,
+        # 2026-11-20: its problems' descriptions kept the area's "stairs down the cliffs" out of its reading).
+        more, shared = shared_lines(db, version, structure, place, members, budget)
+        said += more
     if shared:
         # Its own whereabouts, within their own budget (never crowded out by long shared text); a line already shown is
         # not repeated.
