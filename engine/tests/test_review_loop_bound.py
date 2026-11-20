@@ -1,7 +1,10 @@
 """A review and repair loop stops before another paid round, across epochs, and settles without publishing identity rejections (2026-11-20)."""
 import datetime
 import inspect
+import os
 import unittest
+from urllib.parse import urlsplit
+from uuid import uuid4
 from unittest.mock import patch
 
 from rockingest_engine import interpretation, interpretation_budget as budget
@@ -194,6 +197,7 @@ class HoldUntilMarked(unittest.TestCase):
             def execute(self, sql, params=None):
                 writes.append((sql, params))
         with patch.object(budget, 'settlement_mode', return_value='hold'), \
+                patch('rockingest_engine.completion_policy.wake_requiring', return_value=2) as wake, \
                 patch('rockingest_engine.interpretation.finish_verified') as finish, \
                 patch('rockingest_engine.interpretation_publish.reconcile') as reproject, \
                 patch('rockingest_engine.interpretation_publish.publish') as publish, \
@@ -204,6 +208,8 @@ class HoldUntilMarked(unittest.TestCase):
         self.assertIsNone(finish.call_args.args[1]['settled_revision_id'], 'a settled revision would publish them')
         self.assertEqual(writes[-1][1], ('held:interpretation_budget_exhausted', 'root-1'))
         self.assertEqual(audit.call_args.args[2], 'interpretation.source_review_held')
+        self.assertEqual(audit.call_args.args[4]['climbsWoken'], 2, 'its climbs are told')
+        wake.assert_called_once()
         held = {**ROOT, 'state': 'complete', 'settled_reason': 'held:interpretation_review_loop'}
         self.assertTrue(budget.held_reading(held))
         self.assertTrue(budget.spent_root(held), 'a climb does not request it again')
@@ -252,6 +258,38 @@ class HoldUntilMarked(unittest.TestCase):
             self.assertEqual(holds('s-both'), ['identity_unresolved:s-both', 'source_review_held:root-1'])
             self.assertEqual(holds('s-busy'), ['required_processing_pending', 'source_review_held:root-2'])
             self.assertEqual(holds('s-facts'), ['required_processing_pending'])
+
+
+@unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
+class AHeldRootTellsItsClimbs(unittest.TestCase):
+    def setUp(self):
+        import psycopg
+        from psycopg.rows import dict_row
+        url = urlsplit(os.environ['ENGINE_DATABASE_URL'])
+        self.assertIn(url.hostname, ('localhost', '127.0.0.1', 'database-test'))
+        self.assertEqual(url.path, '/rockingest_test')
+        self.db = psycopg.connect(os.environ['ENGINE_DATABASE_URL'], row_factory=dict_row)
+        self.addCleanup(self.db.close)
+        self.db.execute('''CREATE TEMP TABLE climb_work(id uuid PRIMARY KEY,version_id uuid,state text,generation integer,
+              completed_generation integer,queued_generation integer,updated_at timestamptz);
+            CREATE TEMP TABLE climb_requirements(id uuid PRIMARY KEY,version_id uuid,input jsonb);
+            CREATE TEMP TABLE climb_dependencies(work_id uuid,requirement_id uuid,generation integer);''')
+
+    def climb(self, version, root, state='blocked', generation=3):
+        from psycopg.types.json import Jsonb
+        work, requirement = str(uuid4()), str(uuid4())
+        self.db.execute('INSERT INTO climb_work VALUES(%s,%s,%s,%s,%s,%s,now())', (work, version, state, generation, generation, generation))
+        self.db.execute('INSERT INTO climb_requirements VALUES(%s,%s,%s)', (requirement, version, Jsonb({'rootId': root})))
+        self.db.execute('INSERT INTO climb_dependencies VALUES(%s,%s,%s)', (work, requirement, generation))
+        return work
+
+    def test_the_climbs_requiring_the_held_root_are_judged_again(self):
+        from rockingest_engine.completion_policy import wake_requiring
+        version, root = str(uuid4()), str(uuid4())
+        waiting, imported, other = self.climb(version, root), self.climb(version, root, state='imported'), self.climb(version, str(uuid4()))
+        self.assertEqual(wake_requiring(self.db, {'id': root, 'version_id': version}), 1)
+        generations = {r['id']: r['generation'] for r in self.db.execute('SELECT id::text,generation FROM climb_work').fetchall()}
+        self.assertEqual((generations[waiting], generations[imported], generations[other]), (4, 3, 3))
 
 
 class EveryPaidRoundAsksFirst(unittest.TestCase):

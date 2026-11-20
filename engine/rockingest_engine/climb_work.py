@@ -549,6 +549,9 @@ def maintain(db):
     from .climb_preparation import maintain_obsolete_access, maintain_stale_questions
     guarded(db, 'obsolete_access', maintain_obsolete_access)
     guarded(db, 'stale_questions', maintain_stale_questions)
+    # Review loops whose next round is still queued are ended now, so their climbs say why (interpretation_budget).
+    from .interpretation_budget import maintain_review_loops
+    guarded(db, 'review_loops', maintain_review_loops)
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.
