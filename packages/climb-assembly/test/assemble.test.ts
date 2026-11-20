@@ -236,6 +236,14 @@ describe('producer-owned climb assembly',()=>{
       fields:{...r.fields,stage:r.id===route.id?'ARCHIVED':r.fields.stage},claimIds:r.evidenceIds}),independent:false}));
     expect(assembleClimb({...f.input,climbSubjectId:pitchId}).errors).toEqual(['owning_route_not_imported']);
   });
+  it('holds a pitch whose reading reaches no route as waiting for it, never as an assembly failure',()=>{
+    const f=fixture();
+    const pitchId=f.ids.neighbour;
+    for(const {fact} of f.input.rows)if(fact.sourceSubjectId===pitchId)fact.subjectKind='pitch';
+    const waiting=assembleClimb({...f.input,climbSubjectId:pitchId});
+    expect(waiting.errors).toContain('owning_route_unresolved');
+    expect(waiting.records).toEqual([]);
+  });
   it('binds a separately described pitch to its accepted route without importing the route again',()=>{
     const f=fixture();
     const routeId=f.ids.climb,pitchId=f.ids.neighbour;

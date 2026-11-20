@@ -299,6 +299,15 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     const locationHint=sourceLocationHint([subjectId,...chain].map(id=>({kind:kinds.get(id)??'',rows:groups.get(id)??[]})));
     if(locationHint){climb.fields.climb.locationHint=locationHint;climb.evidenceIds=[...new Set([...climb.evidenceIds,...locationHint.evidenceIds])];}
     // Pitches remain individually identified. Their existing route is an association, not another generation.
+    if(kind==='PITCH'&&!route){
+      // A pitch whose reading reaches no route waits for one, never fails assembly: the core requires a separately
+      // described pitch's owning route. Cabo, 2026-11-20: 10 pitches failed on every backoff retry while their route
+      // readings sat outside the adopted guide outline (the outline follow-up places them), woken by that change.
+      out.push({subjectId,id:climb.id,records:[],dependencies:evidenceSubjects,missing:[],retireLegacyContext:[],
+        errors:[...new Set([...errors,'owning_route_unresolved'])],
+        dependencySha256:sha({route:null,chain,evidence:evidenceSubjects.map(id=>[id,groups.get(id)??[]])})});
+      continue;
+    }
     if(route&&!input.snapshot.records.some(s=>s.record.id===canonical(route)&&s.record.stage!=='ARCHIVED')){
       // Until the route is imported (again) the pitch waits for it, woken by the route's delivery. Completing its
       // hierarchy on a parent the owner does not hold only threw, which turned the wait into a failure (Cabo,
