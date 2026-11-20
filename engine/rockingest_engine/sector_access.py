@@ -361,7 +361,10 @@ def due(db, version, eligible_subjects=None):
         blocked = context.pop('_blocked')
         if not context['said']:
             # Nothing written for it, its sibling's page or its area: said once, visibly, never a silent skip.
-            not_stated(db, version, key, place, context, blocked)
+            if not_stated(db, version, key, place, context, blocked) and blocked:
+                from .db import stable_id
+                wake_held(db, version, structure, place['subject'], stable_id(UNIT_VERSION, 'not-stated', key,
+                          sector_key(place['subject'], {k: v for k, v in context.items() if k != 'said'})), {'notStated': True})
             continue
         unit_key = sector_key(place['subject'], {k: v for k, v in context.items() if k != 'said'} |
                               {'said': [(line['field'], line['subject'], line['text']) for line in context['said']]})
@@ -392,6 +395,30 @@ def supersede_open(db, version, place_key, current):
 
 
 NOT_STATED = 'access.sector_not_stated'
+SETTLED_WOKE = 'access.sector_settled_woke'
+# Sectors whose held climbs one pass wakes: the first pass after a release finds every settled reading at once.
+MOST_WOKEN_PER_PASS = 5
+_UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+
+
+def wake_held(db, version, structure, node, resource, details):
+    """Judge this sector's access-held climbs again, once per settled reading (resource): the number woken, None if done.
+
+    A reading whose verification confirms nothing writes no fact, and nothing else judges its climbs again, yet only a
+    climb being judged asks its sector's approach question (access_omission.settle, which waits for this reading).
+    Praia Adraga (Cabo da Roca) and mito-alentejano, 2026-11-20: their readings settled, 5 and 24 climbs stayed held,
+    and the question was never asked."""
+    from .db import audit
+    if db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (resource, SETTLED_WOKE)).fetchone():
+        return None  # Already woken for this reading.
+    from .climb_omission_evidence import sector_members
+    members = sorted(m for m in sector_members(db, version, structure, node) if _UUID.match(str(m)))
+    woken = db.execute('''UPDATE climb_work w SET generation=generation+1,updated_at=now() WHERE w.version_id=%s
+        AND w.subject_id=ANY(%s::uuid[]) AND w.state='blocked' AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) code
+            WHERE code LIKE 'sector\\_access\\_incomplete:%%') RETURNING w.id''', (version['id'], members)).fetchall()
+    woken = len(woken or ())
+    audit(db, None, SETTLED_WOKE, resource, {'sector': node, 'climbs': woken, **details, 'policy': UNIT_VERSION})
+    return woken
 
 
 def not_stated(db, version, key, place, context, blocked):
@@ -755,7 +782,7 @@ def apply(db, version, eligible_subjects=None):
     if not enabled(db, version):
         return []
     places, structure = map_access.outline_places(db, version)
-    source, written = str(version['source_id']), []
+    source, written, woke = str(version['source_id']), [], 0
     for key, place in sorted(places.items()):
         if place['kind'] != 'SECTOR' or eligible_subjects is not None and key not in eligible_subjects:
             continue
@@ -766,6 +793,9 @@ def apply(db, version, eligible_subjects=None):
         if not subject:
             continue
         unit, confirmed = settled
+        if woke < MOST_WOKEN_PER_PASS and wake_held(db, version, structure, place['subject'], unit['id'],
+                                                    {'reading': str(unit['id']), 'confirmed': len(confirmed)}) is not None:
+            woke += 1
         context = unit['input']['context']
         keep, held, collisions = set(), [], []
         wanted = wanted_facts(context, unit['receipt']['reading'], confirmed, held)
