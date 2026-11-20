@@ -113,7 +113,9 @@ class CleanPhotoReuseTests(unittest.TestCase):
         with connect() as db:
             self.assertTrue(reuse.recover(db, f['version'], f['root']))
             new = self.recovered(db, f)
-        with patch('rockingest_engine.climb_work_order.preparation', side_effect=[new, None]), \
+        # Only the recovered unit is admitted; the lane passes any other version (it no longer stops at the first).
+        admitted = iter([new])
+        with patch('rockingest_engine.climb_work_order.preparation', side_effect=lambda *a: next(admitted, None)), \
              patch('rockingest_engine.climb_work_order.record_admission'), \
              patch.object(climb_topos, 'clean', side_effect=AssertionError('Known clean pixels must not be repainted')):
             climb_topos.work(None, time.monotonic() + 30)

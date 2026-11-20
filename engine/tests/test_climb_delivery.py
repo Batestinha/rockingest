@@ -131,6 +131,40 @@ class ClimbDeliveryTests(unittest.TestCase):
             # These deliberately unfinished synthetic jobs have no image data.
             db.execute("DELETE FROM units WHERE version_id=ANY(%s::uuid[]) AND kind='climb_topo_cleanup'",([newer['version'],linked['version']],))
 
+    def test_a_source_whose_cleanups_no_requirement_needs_does_not_stop_the_lane(self):
+        # 2026-11-20 12:49: the lane picked the oldest source's cleanup, preparation() admitted none of that source's
+        # (no current requirement needed them) and the run ended, every 5 min: no source's photos were cleaned.
+        fixtures.save_settings(self,{'configuration':{},'revision':1})
+        oldest=self.fixture();newer=self.fixture()
+        with connect() as db:
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute("UPDATE sources SET created_at='2000-01-01',auto_publish=true,climb_workflow='requirements-v1' WHERE id=%s",(oldest['source'],))
+            db.execute("UPDATE sources SET created_at='2001-01-01',auto_publish=true WHERE id=%s",(newer['source'],))
+            add_unit(db,oldest['version'],'climb_topo_cleanup','unneeded-oldest',{'source':'oldest','assetId':uid()})
+            add_unit(db,newer['version'],'climb_topo_cleanup','needed-newer',{'source':'newer','assetId':uid()})
+        seen=[]
+        def observe(data,*args):
+            from rockingest_engine.topo_repair import RepairYielded
+            seen.append(data['source']);raise RepairYielded()
+        try:
+            with patch.object(climb_topos,'clean',observe):
+                climb_topos.work('unused-test-model',time.monotonic()+5)
+            self.assertEqual(seen,['newer'],'the next source family goes on')
+            # Even if preparation() admits nothing in a version the boundary let through, the lane passes it.
+            from rockingest_engine import climb_work_order
+            real=climb_work_order.preparation;seen.clear()
+            def skeptical(db,first,kinds):
+                return None if str(first['version_id']) in db_versions else real(db,first,kinds)
+            with connect() as db:
+                db.execute("UPDATE sources SET climb_workflow='legacy' WHERE id=%s",(oldest['source'],))
+            db_versions={str(oldest['version'])}
+            with patch.object(climb_topos,'clean',observe),patch.object(climb_work_order,'preparation',skeptical):
+                climb_topos.work('unused-test-model',time.monotonic()+5)
+            self.assertEqual(seen,['newer'])
+        finally:
+            with connect() as db:
+                db.execute("DELETE FROM units WHERE version_id=ANY(%s::uuid[]) AND kind='climb_topo_cleanup'",([oldest['version'],newer['version']],))
+
     def test_cleanup_finishes_a_photos_correction_before_its_next_neighbour(self):
         fixtures.save_settings(self,{'configuration':{},'revision':1})
         f=self.fixture();root='photo-first-'+uid();asset=uid();seen=[]
