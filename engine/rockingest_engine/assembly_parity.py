@@ -326,6 +326,7 @@ def main(argv=None):
     parser.add_argument('--climb', action='append', default=[], help='only these climb_work ids (with --source)')
     parser.add_argument('--skip', action='append', default=[], help='a source already compared (display name); repeatable')
     parser.add_argument('--new-assets', help="a candidate release's climb_assets.py: the new bundle reads its input")
+    parser.add_argument('--sample', action='append', default=[], help='NAME=FRACTION: this source at its own fraction; repeatable')
     args = parser.parse_args(argv)
     summaries = []
     with connect() as db:
@@ -334,15 +335,17 @@ def main(argv=None):
             WHERE v.current AND s.retired_at IS NULL ORDER BY s.display_name""").fetchall()
         db.rollback()
     assets = candidate_assets(args.new_assets) if args.new_assets else None
+    fractions = {name: float(fraction) for name, fraction in (item.rsplit('=', 1) for item in args.sample)}
     for version in versions:
         if version['display_name'] in args.skip:
             continue
-        full = version['display_name'] in args.source
-        if not full and not args.sample_rest:
+        own = fractions.get(version['display_name'])
+        full = version['display_name'] in args.source and own is None
+        if not full and not own and not args.sample_rest:
             continue
         wait_for_quiet()
         with connect() as db:
-            summary = source_parity(db, version, args.old, args.new, sample=1.0 if full else args.sample_rest,
+            summary = source_parity(db, version, args.old, args.new, sample=1.0 if full else own or args.sample_rest,
                                     seed=args.seed, out=sys.stdout, climbs=set(args.climb) or None,
                                     assets=assets)
         summary['full'] = full
