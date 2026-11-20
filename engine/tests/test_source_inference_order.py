@@ -343,6 +343,22 @@ class SourceInferenceOrderTests(unittest.TestCase):
                     result=workflows.attempt_unit(str(unit['id']),0)
                 self.assertEqual(result['waiting'],'administrative_pause')
 
+    def test_work_the_gate_admitted_at_dispatch_is_not_refused_at_execution(self):
+        # Refused at the front after hours in the queue, a unit went to the back again (attempt 1,472, 2026-11-20).
+        _,work,_,_=self.fixture()
+        with connect() as db:
+            version=db.execute('SELECT version_id FROM units WHERE id=%s',(work,)).fetchone()['version_id']
+            unit=self.unit(db,version,'map_calibration');self.queue(db,unit,priority=inference_lanes.DIRECT_PRIORITY)
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+        reached=RuntimeError('reached context');reached.error_code='reached_context'
+        with (patch('rockingest_engine.source_inference_order.blocked',return_value=True) as gate,
+              patch('rockingest_engine.source_context.bind_cited_context',side_effect=reached) as context,
+              patch.object(workflows,'schedule_next')):
+            result=workflows.attempt_unit(str(unit['id']),0)
+        self.assertNotEqual(result.get('waiting'),'inference_source_order','admitted at dispatch, it runs')
+        context.assert_called_once()
+        gate.assert_not_called()
+
     def test_already_queued_auxiliary_work_returns_to_durable_arbitration(self):
         _,work,_,_=self.fixture()
         with connect() as db:
