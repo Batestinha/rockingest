@@ -20,6 +20,9 @@ GENERATIONS = (
     ('parking-road-check-v1', '$.records[*] ? (@.fields.kind == "PARKING" && @.fields.spatial.point != null)', ()),
     # Rules 6: approaches are delivered without Rockingest's rating and ranking, and no climb waits for that rating.
     ('rules6-producer-v1', '$.records[*] ? (@.fields.kind == "APPROACH")', ('approach_classification_pending',)),
+    # One subject per entity (current_publications.advance, source_identity): pitches held for a route their split
+    # reading hid, and both sides of a split, are judged anew once the projection keeps one subject.
+    ('identity-rekey-v1', None, ('owning_route_unresolved', 'source_identity_split')),
 )
 VERSIONS_PER_TICK = 2
 

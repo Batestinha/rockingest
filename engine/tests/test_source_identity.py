@@ -89,17 +89,25 @@ class SplitsAreFoundInTheProjection(unittest.TestCase):
           CREATE TEMP TABLE interpretation_projection_heads(interpretation_id uuid PRIMARY KEY,
             revision_id uuid,evidence_blob text,policy text,active_fact_ids jsonb,pending_fact_ids jsonb,
             required_targets jsonb,updated_at timestamptz DEFAULT now());
+          CREATE TEMP TABLE versions(id uuid PRIMARY KEY,current boolean);
+          CREATE TEMP TABLE climb_work_events(version_id uuid,event_key text,PRIMARY KEY(version_id,event_key));
+          CREATE TEMP TABLE interpretation_units(id uuid PRIMARY KEY,version_id uuid,state text,revision_id uuid);
+          CREATE TEMP TABLE audit(id bigserial,actor_id uuid,action text,resource_id uuid,details jsonb,
+            created_at timestamptz DEFAULT now());
         ''')
         self.version, self.root = str(uuid4()), str(uuid4())
+        self.db.execute('INSERT INTO versions VALUES(%s,true)', (self.version,))
+        self.db.execute("INSERT INTO interpretation_units VALUES(%s,%s,'verifying',%s)", (self.root, self.version, str(uuid4())))
         self.active = []
         for subject in (OLD, NEW, OTHER):
             self.db.execute('INSERT INTO source_entity_bindings VALUES(%s,%s)', ('key-' + subject, subject))
 
-    def fact(self, subject, field, target, *, active, at):
+    def fact(self, subject, field, target, *, active, at, published=True):
         identifier = str(uuid4())
         self.db.execute("INSERT INTO facts(id,version_id,subject_key,field,created_at) VALUES(%s,%s,%s,%s,%s::timestamptz)",
                         (identifier, self.version, 'key-' + subject, field, at))
-        self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s,%s)', (self.root, target, identifier))
+        if published:
+            self.db.execute('INSERT INTO interpretation_publications VALUES(%s,%s,%s)', (self.root, target, identifier))
         if active:
             self.active.append(identifier)
         return identifier
@@ -126,6 +134,29 @@ class SplitsAreFoundInTheProjection(unittest.TestCase):
     def test_once_the_old_subject_has_nothing_current_the_new_one_assembles(self):
         self.largo_superior(old_attributes_active=False)
         self.assertIsNone(identity.split_of(self.db, self.version, NEW))
+
+    def test_a_derivation_left_on_the_old_subject_holds_only_the_old_one(self):
+        # Re-keyed, the old pitch keeps only grade_system, which no reading published: it is the duplicate, still held;
+        # the new pitch has every reading's attributes and assembles.
+        self.fact(OLD, 'grade_system', None, active=False, at='2026-11-13T14:47Z', published=False)
+        self.largo_superior(old_attributes_active=False)
+        self.assertEqual(identity.split_of(self.db, self.version, OLD), (OLD, NEW))
+        self.assertIsNone(identity.split_of(self.db, self.version, NEW))
+
+    def test_each_split_root_is_projected_again_once_then_the_version_is_done(self):
+        from unittest.mock import patch
+        self.largo_superior()
+        clock = iter([0, 30, 61, 122])
+        with patch('rockingest_engine.interpretation_publish.reconcile') as reconcile:
+            identity._last['at'] = None
+            self.assertEqual(identity.maintain(self.db, clock=lambda: next(clock)), 1)
+            self.assertEqual(str(reconcile.call_args.args[1]['id']), self.root)
+            self.assertEqual(identity.maintain(self.db, clock=lambda: next(clock)), 0, 'One pass a minute')
+            self.assertEqual(identity.maintain(self.db, clock=lambda: next(clock)), 0, 'Once per revision')
+            self.assertTrue(self.db.execute("SELECT 1 FROM climb_work_events WHERE version_id=%s AND event_key=%s",
+                                            (self.version, identity.DONE)).fetchone())
+            self.assertEqual(identity.maintain(self.db, clock=lambda: next(clock)), 0)
+        self.assertEqual(reconcile.call_count, 1)
 
 
 if __name__ == '__main__':

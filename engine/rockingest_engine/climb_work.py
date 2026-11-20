@@ -492,6 +492,9 @@ def maintain(db):
     # A release's change to delivered content reaches live climbs by itself, a few versions per tick (climb_refresh).
     from .climb_refresh import maintain as refresh_content
     refresh_content(db)
+    # Projections that split one entity across two subjects are projected again, a few roots a minute (source_identity).
+    from .source_identity import maintain as rekey_identities
+    rekey_identities(db)
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.
