@@ -67,6 +67,9 @@ class ProposalReviewTests(unittest.TestCase):
                 for subjects in ([f['subject'].upper()], ['not-a-subject'], []):
                     self.assertEqual(reader(db, f['version'], subjects), [], (reader.__name__, subjects))
             self.assertEqual(assembly.subject_scope([f['subject'].upper(), 'x', f['subject']])[1], [f['subject']])
+            # The approved read keeps removed facts: migration 065's index serves its subject scope.
+            self.assertEqual(db.execute("SELECT pg_get_indexdef(indexrelid) d FROM pg_index WHERE indexrelid='facts_subject_current'::regclass").fetchone()['d'],
+                             'CREATE INDEX facts_subject_current ON public.facts USING btree (subject_key) WHERE (NOT superseded)')
             self.assertIsNone(assembly.subject_scope(None)[1])
 
     def build(self, f, mode):
