@@ -39,12 +39,14 @@ it('offers proposal review when climbs await it and names what each climb waits 
   data.issues=[{climbId:'a',name:'Filhos da trovoada',state:'pending',reasons:['awaiting_human_review:facts','workflow_stage:blocked']},
     {climbId:'b',name:'Second',state:'pending',reasons:['sector_access_incomplete:parking_connection:sector-1']},
     {climbId:'c',name:'Third',state:'pending',reasons:['owning_route_not_imported']},
-    {climbId:'d',name:'Fourth',state:'pending',reasons:['sector_access_incomplete:approach,parking:sector-2','sector_parking_untied:3:sector-2']}];
+    {climbId:'d',name:'Fourth',state:'pending',reasons:['sector_access_incomplete:approach,parking:sector-2','sector_parking_untied:3:sector-2']},
+    {climbId:'e',name:'Fifth',state:'blocked',reasons:['guide_outline_unverified:version-1']}];
   const markup=renderToStaticMarkup(<ClimbImports climbs={data} onReview={()=>undefined}/>);
   const text=markup.replace(/<[^>]+>/g,'');
   for(const label of ['2 climbs await your review','Review climb proposals','Waiting for your review of its import proposal',
     "Waiting until its sector's parking and approach are established",'Waiting for its route to be imported first',
-    "Waiting for its sector's parking: the guide's map pins several parkings and ties none to its sector"])
+    "Waiting for its sector's parking: the guide's map pins several parkings and ties none to its sector",
+    "Held: the guide's places could not be verified in any review round"])
     expect(text.replace(/&#x27;/g,"'")).toContain(label);
   expect(text).not.toContain('awaiting_human_review');
   publishPreferences({language:'pt'});

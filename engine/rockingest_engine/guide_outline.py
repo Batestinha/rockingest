@@ -490,6 +490,41 @@ def requirement(db, version):
                                 {'policy': POLICY, 'sourceDocumentId': str(version['id'])}, work_ids=work)
 
 
+UNVERIFIED = 'guide_outline_unverified'
+
+
+def held(db, version_id):
+    """'guide_outline_unverified:<version>' when the outline's reading spent its rounds without one being verified and
+    no round is open: nothing is being read, so its climbs are held, never "pending" (contract session, 2026-11-20:
+    Blairwitch Woods, 91 climbs). None while a round is open or the outline was never held."""
+    row = db.execute('''SELECT 1 FROM climb_requirements r WHERE r.version_id=%s AND r.kind=%s AND r.state='blocked'
+        AND r.reason=%s AND r.receipt IS NULL AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=r.version_id
+            AND u.kind=ANY(%s) AND u.receipt IS NULL) LIMIT 1''', (version_id, REQUIREMENT, UNVERIFIED, list(KINDS))).fetchone()
+    return f'{UNVERIFIED}:{version_id}' if row else None
+
+
+HELD_EVERY_SECONDS = 600
+HELD_PER_PASS = 500
+_held_checked = {'at': None}
+
+
+def maintain_held(db, *, clock=None):
+    """From climb_work.maintain: climbs still saying guide_outline_pending of an outline that is held (judged before
+    their outline was) are judged again, at most HELD_PER_PASS a pass, so they say it is held. Self-limiting: once judged
+    they no longer say pending. Returns how many."""
+    import time
+    now = (clock or time.monotonic)()
+    if _held_checked['at'] is not None and now - _held_checked['at'] < HELD_EVERY_SECONDS:
+        return 0
+    _held_checked['at'] = now
+    return len(db.execute('''UPDATE climb_work SET generation=generation+1,updated_at=now() WHERE id IN (
+        SELECT w.id FROM climb_work w JOIN climb_requirements r ON r.version_id=w.version_id AND r.kind=%s AND r.state='blocked'
+            AND r.reason=%s AND r.receipt IS NULL
+        WHERE w.state='waiting' AND w.blocker @> '["guide_outline_pending"]'::jsonb AND w.completed_generation>=w.generation
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=w.version_id AND u.kind=ANY(%s) AND u.receipt IS NULL)
+        LIMIT %s) RETURNING id''', (REQUIREMENT, UNVERIFIED, list(KINDS), HELD_PER_PASS)).fetchall() or ())
+
+
 def ensure(db, version, candidate=None):
     """Return the adopted structure, or plan the outline and attach its requirement."""
     from . import climb_requirements as requirements
