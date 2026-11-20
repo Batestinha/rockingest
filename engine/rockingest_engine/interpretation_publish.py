@@ -355,16 +355,20 @@ def verification_closure(graph,packet,accepted):
     return ready
 
 
-def reprojection_inputs(deps,checks,blocked):
+def reprojection_inputs(deps,checks,blocked,row=None):
     """The digest of what one re-projection reads beyond its revision and evidence: dependencies, check statuses and
     blocked targets. Two passes with the same digest project the same thing."""
     from .fact_revisions import wire_digest
+    # And how the reading ended: settling it (settle mode) publishes its unaccepted records as uncertain, a different
+    # projection of the same revision and checks (2026-11-20: 8795ed0's skip left settled readings unpublished).
+    settled=[str((row or {}).get('state') or ''),str((row or {}).get('settled_revision_id') or ''),
+             str((row or {}).get('settled_reason') or '')]
     return wire_digest({'deps':{str(k):v for k,v in (deps or {}).items()},'checks':{str(k):v for k,v in (checks or {}).items()},
-                        'blocked':sorted(str(b) for b in (blocked or ()))})
+                        'blocked':sorted(str(b) for b in (blocked or ())),'settled':settled})
 
 
 def publish(db,row,graph,packet,checks,deps,work_id,blocked):
-    inputs=reprojection_inputs(deps,checks,blocked)
+    inputs=reprojection_inputs(deps,checks,blocked,row)
     version_id=row['version_id'];index=k.index_graph(graph)
     strict_blocked=set(blocked)
     from .field_reconciliation import is_packet
@@ -764,7 +768,7 @@ def reconcile(db,row,*,force=False):
             AND a.details->>'recipe'=%s AND a.details->>'revisionId'=%s AND a.details->>'readinessPolicy'=%s
             AND a.details->>'evidenceSha256'=%s AND a.details->>'inputsSha256'=%s LIMIT 1''',
             (current['id'],PUBLICATION_RECIPE,str(current['revision_id']),READINESS_POLICY,current['evidence_blob'],
-             reprojection_inputs(deps,checks,blocked))).fetchone():
+             reprojection_inputs(deps,checks,blocked,current))).fetchone():
         return
     publish(db,current,graph,packet,checks,deps,reviewed['work_id'],blocked)
 
