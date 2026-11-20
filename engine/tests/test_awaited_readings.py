@@ -78,6 +78,7 @@ class OneSlotForTheAwaitedReading(unittest.TestCase):
                       scheduler.choose([repair, other], {}))
 
 
+@unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
 class AwaitedReadings(unittest.TestCase):
     def setUp(self):
         url = urlsplit(os.environ['ENGINE_DATABASE_URL'])
