@@ -166,7 +166,13 @@ it('answers what is ready, what is left and how fast before the details',()=>{
   publishPreferences({language:'en'});
   const markup=renderToStaticMarkup(<SourceProcessing progress={caboFixture()} kind="web" onHistory={()=>{}}/>);
   const text=visibleText(markup);
-  expect(text).toContain('18,013 facts ready to review · 409 / 664 pages processed');
+  expect(text).toContain('No climbs from this source yet · 409 / 664 pages processed');
+  const climbs=caboFixture();climbs.climbs={listed:591,imported:57,complete:49,open:1397,delivering:0,failed:0,awaitingReview:0,
+    reasons:[{code:'source_definition_pending',count:400},{code:'awaiting_unverified_marking',count:194}]};
+  const gave=visibleText(renderToStaticMarkup(<SourceProcessing progress={climbs} kind="web" onHistory={()=>{}}/>));
+  expect(gave).toContain('57 climbs in RockSuite · 1,203 on the way · 409 / 664 pages processed');
+  expect(gave).toContain('194 held, waiting for RockDB and Rockdev showing unverified readings');
+  expect(gave).not.toMatch(/facts ready/u);
   expect(text).toContain('In the last hour: 15 pages verified · 10 reopened for another check · about 2 d 3 h left at this pace');
   expect(text).toContain('Waiting: Waiting for the server CPU to free up');
   // An expected wait is explained once, not raised as a warning box.
@@ -192,7 +198,8 @@ it('shows capture first in documents and marks moving stages as in progress',()=
   expect(stages.indexOf('Website documents captured')).toBeLessThan(stages.indexOf('HTML page reconstruction'));
   expect(stages).toContain('80 / 80 documents');
   expect(stages).toContain('Pages fully extractedIn progress403 / 664 pages');
-  expect(stages).toMatch(/Pages ready for review/);
+  expect(stages).toMatch(/Pages read/);
+  expect(stages).not.toMatch(/individual facts/u);
   expect(stages).not.toContain('Pending');
 });
 it('raises a defect as an alert with its stage and retry',()=>{
