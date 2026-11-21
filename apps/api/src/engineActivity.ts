@@ -58,6 +58,11 @@ const UNCOUNTED=`SELECT count(*) FROM units u JOIN versions v ON v.id=u.version_
 // identical queries run the statement once, and a fulfilled reading is reused for ACTIVITY_REUSE_MS. Two callers ran it at the
 // same second, each near the 3 s statement timeout on a saturated host: 9 timeouts in pairs, 2026-11-21 01:52-01:55.
 const ACTIVITY_REUSE_MS=15_000;
+// The browsing views (history, all) build every finished task in the window, 1.6-2.0 s on 2026-11-21 against 0.1-0.5 s for the
+// live views, and nobody reads them as live counters: their reading is kept, and their window bucketed, for a minute.
+const BROWSE_REUSE_MS=60_000;
+const BROWSE_VIEWS=new Set(['history','all']);
+function reuseOf(query:ActivityQuery){return BROWSE_VIEWS.has(query.view)?BROWSE_REUSE_MS:ACTIVITY_REUSE_MS;}
 const ACTIVITY_KEYS=64;
 type ActivityPage=Awaited<ReturnType<typeof readSqlActivity>>;
 const readings=new WeakMap<Pool,Map<string,ReusedReading<ActivityPage>>>();
@@ -67,7 +72,8 @@ const readings=new WeakMap<Pool,Map<string,ReusedReading<ActivityPage>>>();
 // fresh read of its bucket returns, and the window is at most ACTIVITY_REUSE_MS longer than asked.
 function windowOf(query:ActivityQuery):ActivityQuery{
   const since=query.since?Date.parse(query.since):Date.now()-86_400_000;
-  return {...query,since:new Date(Math.floor(since/ACTIVITY_REUSE_MS)*ACTIVITY_REUSE_MS).toISOString()};
+  const reuse=reuseOf(query);
+  return {...query,since:new Date(Math.floor(since/reuse)*reuse).toISOString()};
 }
 
 export function readEngineActivity(pool:Pool,query:ActivityQuery):Promise<ActivityPage>{
@@ -78,7 +84,7 @@ export function readEngineActivity(pool:Pool,query:ActivityQuery):Promise<Activi
   let reading=byQuery.get(key);
   if(!reading){
     if(byQuery.size>=ACTIVITY_KEYS){const oldest=byQuery.keys().next().value;if(oldest!==undefined)byQuery.delete(oldest);}
-    reading=new ReusedReading<ActivityPage>(ACTIVITY_REUSE_MS);
+    reading=new ReusedReading<ActivityPage>(reuseOf(asked));
     byQuery.set(key,reading);
   }
   return reading.read(()=>readEngineActivityNow(pool,asked));

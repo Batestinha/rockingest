@@ -51,6 +51,21 @@ test('Hub queries share a reading although Platform stamps each with its own mil
   assert.deepEqual(fake.windows, ['2026-11-20T01:52:00.000Z', '2026-11-20T01:52:15.000Z']);
 });
 
+test('the browsing views share a reading and its window for a minute, the live views for 15 s', async () => {
+  const fake = fakePool();
+  fake.open();
+  const hub = (view: string, since: string) => ActivityQuerySchema.parse({ view, limit: 50, since, admissionBlocks: [] });
+  await readEngineActivity(fake.pool, hub('history', '2026-11-20T01:52:00.004Z'));
+  await readEngineActivity(fake.pool, hub('history', '2026-11-20T01:52:40.004Z'));
+  assert.equal(fake.statements(), 1, 'history 40 s later: the same minute');
+  await readEngineActivity(fake.pool, hub('all', '2026-11-20T01:52:59.000Z'));
+  await readEngineActivity(fake.pool, hub('history', '2026-11-20T01:53:01.000Z'));
+  assert.deepEqual(fake.windows, ['2026-11-20T01:52:00.000Z', '2026-11-20T01:52:00.000Z', '2026-11-20T01:53:00.000Z'],
+    'all keeps its own reading; a new minute is read again');
+  await readEngineActivity(fake.pool, hub('active', '2026-11-20T01:53:40.000Z'));
+  assert.equal(fake.windows.at(-1), '2026-11-20T01:53:30.000Z', 'a live view still buckets by 15 s');
+});
+
 test('different queries and different pools never share a reading', async () => {
   const one = fakePool(), other = fakePool();
   one.open(); other.open();
