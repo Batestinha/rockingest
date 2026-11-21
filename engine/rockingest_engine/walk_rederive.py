@@ -12,6 +12,7 @@ A climb that is not live (held, blocked, pending) is listed, never requested her
 judged, and delivers when its own work allows. Off until switched on; --preview reads only.
 
     python -m rockingest_engine.walk_rederive --preview [--source NAME] [--climb PREFIX]
+    python -m rockingest_engine.walk_rederive --census
     python -m rockingest_engine.walk_rederive --switch on --by NAME --request ID
     python -m rockingest_engine.walk_rederive --apply --by NAME --request ID [--source NAME] [--climb PREFIX] [--limit N]
 """
@@ -76,6 +77,63 @@ def plan(rows):
     return [{**e, 'walk': [{'id': k, **v} for k, v in sorted(e['walk'].items())]} for e in sectors.values()]
 
 
+CENSUS_SQL = '''WITH head AS (
+    SELECT DISTINCT ON (o.climb_id) o.climb_id,o.source_id,o.payload FROM climb_outbox o WHERE o.state='delivered'
+    ORDER BY o.climb_id,o.revision DESC)
+SELECT s.display_name source,(SELECT x->'fields'->>'name' FROM jsonb_array_elements(h.payload->'records') x
+        WHERE x->'fields'->>'kind'='SECTOR' LIMIT 1) sector,h.climb_id::text climb_id,(h.payload#>>'{assembly,rulesVersion}')::int rules,
+    (SELECT jsonb_agg(x) FROM jsonb_array_elements(h.payload->'records') x WHERE x->'fields'->>'kind'='PATH_SEGMENT'
+        AND NOT (x ? 'referenceRevision')) segments
+FROM head h JOIN sources s ON s.id=h.source_id AND s.retired_at IS NULL
+WHERE h.payload->>'operation'='UPSERT' AND EXISTS(SELECT 1 FROM jsonb_array_elements(h.payload->'records') x
+    WHERE x->'fields'->>'kind'=ANY(%(kinds)s) AND NOT (x ? 'referenceRevision'))
+ORDER BY 1,2,3'''
+
+
+def _metres(a, b):
+    from math import cos, hypot, radians
+    return hypot(radians(b[0] - a[0]) * cos(radians((a[1] + b[1]) / 2)), radians(b[1] - a[1])) * 6371008.8
+
+
+def census(db):
+    """Every live walk as delivered, by sector (the re-send's verification): rules versions, each segment's comparisons,
+    its straight connectors (FREE ESTIMATED_CONNECTOR, end to end) and its guide-drawn stretches no comparison matched
+    (FREE UNVERIFIED without OpenStreetMap). A connector beside a ROUTED comparison is a stub; one in a NO_ROUTE comparison
+    is the owner's definite answer that no network reaches it."""
+    sectors, seen = {}, set()
+    for row in db.execute(CENSUS_SQL, {'kinds': list(WALK_KINDS)}).fetchall():
+        entry = sectors.setdefault((row['source'], row['sector']), {'source': row['source'], 'sector': row['sector'], 'climbs': 0,
+                                                                    'rules': {}, 'segments': {}})
+        entry['climbs'] += 1
+        entry['rules'][str(row['rules'])] = entry['rules'].get(str(row['rules']), 0) + 1
+        for segment in row['segments'] or ():
+            if (row['source'], segment['id']) in seen:
+                continue
+            seen.add((row['source'], segment['id']))
+            fields = segment['fields']
+            outcomes = sorted({f"{c.get('mode')}:{c.get('outcome')}" for c in fields.get('traceComparisons') or ()})
+            straight, drawn = [], []
+            for section in fields.get('pathSections') or ():
+                path, line = section.get('path') or {}, section.get('coordinates') or []
+                if section.get('mode') != 'FREE' or len(line) < 2:
+                    continue
+                if path.get('classification') == 'ESTIMATED_CONNECTOR':
+                    straight.append(round(_metres(line[0], line[-1])))
+                elif not any(s.get('kind') == 'OSM' for s in path.get('sources') or ()):
+                    drawn.append(round(sum(_metres(a, b) for a, b in zip(line, line[1:]))))
+            entry['segments'][segment['id']] = {'name': fields.get('name'), 'comparisons': outcomes,
+                                                'straightMetres': straight, 'unmatchedDrawnMetres': drawn,
+                                                'stubbed': 'ROUTE:ROUTED' in outcomes and bool(straight)}
+    out = []
+    for entry in sectors.values():
+        segments = entry['segments']
+        out.append({**{k: v for k, v in entry.items() if k != 'segments'},
+                    'longestStraight': max((m for s in segments.values() for m in s['straightMetres']), default=0),
+                    'unmatchedDrawn': sum(m for s in segments.values() for m in s['unmatchedDrawnMetres']),
+                    'segments': [{'id': k, **v} for k, v in sorted(segments.items())]})
+    return out
+
+
 def enabled(db):
     row = db.execute('SELECT details FROM audit WHERE resource_id=%s AND action=%s ORDER BY created_at DESC LIMIT 1',
                      (RESOURCE, SWITCH)).fetchone()
@@ -118,11 +176,16 @@ def main(argv=None):
     parser.add_argument('--source', help='only this source (display name)')
     parser.add_argument('--climb', action='append', default=[], help='only climbs with this id prefix; repeat')
     parser.add_argument('--limit', type=int, default=PER_RUN)
+    parser.add_argument('--census', action='store_true', help='read-only: every live walk as delivered, by sector')
     args = parser.parse_args(argv)
     with connect() as db:
         if args.switch:
             switch(db, args.switch == 'on', args.by, args.request)
             print(json.dumps({'enabled': enabled(db)}))
+        elif args.census:
+            db.execute('SET TRANSACTION READ ONLY')
+            print(json.dumps({'sectors': census(db)}, ensure_ascii=False, indent=1, default=str))
+            db.rollback()
         elif args.apply:
             print(json.dumps({'requested': apply(db, by=args.by, request_id=args.request, source=args.source, climbs=args.climb,
                                                  limit=args.limit)}))

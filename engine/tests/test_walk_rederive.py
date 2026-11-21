@@ -62,5 +62,22 @@ class Apply(unittest.TestCase):
                 rederive.apply(None, by='', request_id='r1')
 
 
+class Census(unittest.TestCase):
+    def test_straight_connectors_and_unmatched_drawing_are_measured_per_segment(self):
+        from unittest.mock import MagicMock
+        p = lambda x, y=0: [-8 + x / 85_180, 40 + y / 111_195]
+        stub = {'mode': 'FREE', 'coordinates': [p(0), p(30)], 'path': {'classification': 'ESTIMATED_CONNECTOR', 'sources': [{'kind': 'GUIDEBOOK'}]}}
+        mapped = {'mode': 'FREE', 'coordinates': [p(30), p(130)], 'path': {'classification': 'UNVERIFIED', 'sources': [{'kind': 'GUIDEBOOK'}, {'kind': 'OSM'}]}}
+        drawn = {'mode': 'FREE', 'coordinates': [p(130), p(130, 50)], 'path': {'classification': 'UNVERIFIED', 'sources': [{'kind': 'GUIDEBOOK'}]}}
+        segment = {'id': 'seg', 'fields': {'kind': 'PATH_SEGMENT', 'name': 'Approach segment', 'pathSections': [stub, mapped, drawn],
+                                           'traceComparisons': [{'mode': 'ROUTE', 'outcome': 'ROUTED'}]}}
+        db = MagicMock()
+        db.execute.return_value.fetchall.return_value = [{'source': 'Altos Picos.pdf', 'sector': 'Altos Picos', 'climb_id': c, 'rules': 7,
+                                                          'segments': [segment]} for c in ('a', 'b')]
+        (sector,) = rederive.census(db)
+        self.assertEqual((sector['climbs'], sector['rules'], sector['longestStraight'], sector['unmatchedDrawn']), (2, {'7': 2}, 30, 50))
+        self.assertEqual(sector['segments'][0]['stubbed'], True)
+
+
 if __name__ == '__main__':
     unittest.main()
