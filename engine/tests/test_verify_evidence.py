@@ -110,3 +110,72 @@ class RejectedSymbolClaimsAreAskedOnceMore(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class DirectionLabelsOnAnotherSectorsMap(unittest.TestCase):
+    """Spetsnaz (Capuchos, 2026-11-21): its only own line is "← Spetsnaz 150m", printed on the Capuchos sector's map (page 8).
+    The verifier rejected all four inherited Capuchos claims ("does not say the walk reaches Spetsnaz"), never told where the
+    label is printed."""
+    CONTEXT = {'sector': {'key': 'spetsnaz', 'subject': 'sp', 'name': 'Spetsnaz'}, 'trails': [], 'drawn': [], 'parkings': {},
+               'said': [{'ref': 'L1', 'subject': 'Spetsnaz', 'field': 'access', 'text': '← Spetsnaz 150m', 'page': 'page-8', 'fact': 'f1'},
+                        {'ref': 'L2', 'subject': 'Spetsnaz', 'field': 'description', 'text': 'Sit start and climb the diagonal crack.',
+                         'page': 'page-22', 'fact': 'f2'}]}
+    PLACES = {'spetsnaz': {'kind': 'SECTOR', 'name': 'Spetsnaz', 'subject': 'sp', 'parent': 'area', 'aliases': []},
+              'capuchos': {'kind': 'SECTOR', 'name': 'Capuchos', 'subject': 'ca', 'parent': 'area', 'aliases': []}}
+    STRUCTURE = {'nodes': {'sp': {'kind': 'SECTOR'}, 'ca': {'kind': 'SECTOR'}}, 'legacy': {'boulder-m-subject': 'ca'}, 'legacyRocks': {}}
+
+    class Rows(list):
+        def fetchall(self):
+            return list(self)
+
+        def fetchone(self):
+            return self[0] if self else None
+
+    class Db:
+        def execute(self, sql, params=None):
+            rows = DirectionLabelsOnAnotherSectorsMap.Rows
+            if 'FROM facts f WHERE' in sql:
+                return rows([{'subject_key': 'boulder-m'}] if params[1] == 'page-8' else [])
+            if 'FROM entities e LEFT JOIN source_entity_bindings' in sql:
+                return rows([{'parent_key': None, 'source_subject_id': 'boulder-m-subject'}] if params[0] == 'boulder-m' else [])
+            if 'FROM pages' in sql:
+                return rows([{'number': 8}])
+            return rows([])
+
+    def test_the_label_s_host_is_the_sector_whose_map_prints_it(self):
+        with patch('rockingest_engine.map_access.outline_places', return_value=(self.PLACES, self.STRUCTURE)):
+            self.assertEqual(access.label_hosts(self.Db(), 'v', self.CONTEXT), {'L1': {'sector': 'Capuchos', 'page': 8}})
+
+    def test_the_verifier_is_told_where_the_label_is_printed(self):
+        seen = {}
+
+        def invoke(task, prompt, schema, *args, **kwargs):
+            seen['body'] = json.loads(prompt[len(access.VERIFY_PROMPT):])
+            return {'output': {'checks': [{'claim': 'I1', 'verdict': 'rejected', 'reason': 'x'}]}, 'provider': {}}
+        claims = [{'id': 'I1', 'kind': 'inherited_applies', 'quote': 'Park the car on the designated parking lot.',
+                   'readFor': 'page of Capuchos', 'inheritedFrom': 'page of Capuchos'}]
+        with patch('rockingest_engine.provider.invoke', side_effect=invoke):
+            access.perform_verify({'id': 'u', 'attempt': 0, 'input': {'stage': access.VERIFY_STAGE, 'context': self.CONTEXT, 'claims': claims,
+                                   'labelsOn': {'L1': {'sector': 'Capuchos', 'page': 8}}, 'labelEvidence': access.LABEL_EVIDENCE}}, {})
+        self.assertEqual(seen['body']["direction labels printed on another sector's map"], {'L1': 'printed on the map of sector Capuchos, page 8'})
+        self.assertIn("direction labels printed on another sector's map", access.VERIFY_PROMPT)
+
+    def test_inherited_claims_from_the_label_s_host_are_asked_once_more(self):
+        asked = [{'id': 'I1', 'kind': 'inherited_applies', 'inheritedFrom': 'page of Capuchos'},
+                 {'id': 'I2', 'kind': 'inherited_applies', 'inheritedFrom': 'area Malveira'}]
+        old = {'input': {'claims': asked, 'evidence': access.VERIFY_EVIDENCE},
+               'receipt': {'checks': [{'claim': 'I1', 'verdict': 'rejected', 'reason': 'x'}, {'claim': 'I2', 'verdict': 'rejected', 'reason': 'x'}]}}
+        row = {'version_id': 'v', 'input_key': 'key'}
+        rows = self.Rows([old])
+
+        class Db:
+            def execute(self, sql, params=None):
+                return rows
+        with patch.object(access, 'label_hosts', return_value={'L1': {'sector': 'Capuchos', 'page': 8}}):
+            self.assertEqual([c['id'] for c in access.rejected_under_older_evidence(Db(), row, self.CONTEXT, asked)], ['I1'])
+            newer = {'input': {'claims': asked[:1], 'evidence': access.VERIFY_EVIDENCE, 'labelEvidence': access.LABEL_EVIDENCE},
+                     'receipt': {'checks': [{'claim': 'I1', 'verdict': 'rejected', 'reason': 'x'}]}}
+            rows.append(newer)
+            self.assertEqual(access.rejected_under_older_evidence(Db(), row, self.CONTEXT, asked), [], 'once')
+        with patch.object(access, 'label_hosts', return_value={}):
+            self.assertEqual(access.rejected_under_older_evidence(Db(), row, self.CONTEXT, asked[:1]), [], 'no label, no re-ask')
