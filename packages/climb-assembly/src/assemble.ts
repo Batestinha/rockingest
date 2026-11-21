@@ -150,15 +150,24 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
   // place's own kind, and only when every reading of the place names the same one; the place's own aliases join it.
   // Otherwise the place keeps its new identity and the producer holds the climb (context_identity_unresolved).
   const heldKind=new Map(input.snapshot.records.map(s=>[s.record.id,s.record.kind] as [string,string]));
+  const archived=new Set(input.snapshot.records.filter(s=>s.record.stage==='ARCHIVED').map(s=>s.record.id));
   const placeKind=new Map<string,string>();
   for(const r of input.rows)if(!placeKind.has(r.fact.sourceSubjectId)){
     try{placeKind.set(r.fact.sourceSubjectId,sourceRecordKind(r.fact.subjectKind));}catch{/* not a climbing place */}
   }
-  const adopted=new Map<string,string|null>();
+  // An archived twin never contests a live record of the place (Peninha, 2026-11-21: Kalash's readings name the live
+  // 45af1c95 and the archived "Unnamed sector" cc504485): the place takes the one live record, or the one archived
+  // record when no live one holds it; two live records, or two archived ones and no live, adopt none.
+  const heldBy=new Map<string,Set<string>>();
   for(const [reading,place] of outline){
     const held=owned(reading);
     if(owned(place)||!held||heldKind.get(held)!==placeKind.get(place))continue;
-    adopted.set(place,adopted.has(place)&&adopted.get(place)!==held?null:held);
+    heldBy.set(place,(heldBy.get(place)??new Set()).add(held));
+  }
+  const adopted=new Map<string,string|null>();
+  for(const [place,held] of heldBy){
+    const live=[...held].filter(id=>!archived.has(id));
+    adopted.set(place,live.length===1?live[0]!:live.length===0&&held.size===1?[...held][0]!:null);
   }
   const canonical=(subject:string)=>owned(subject)??adopted.get(subject)??
     identity('climbing-source:climbing_ingest:'+input.sourceId+':'+subject);

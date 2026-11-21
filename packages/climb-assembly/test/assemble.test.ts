@@ -439,7 +439,12 @@ describe('an outline written after delivery keeps the places the owner holds',()
     f.input.rows.push(as(other,'sector',f.row('sector','description','Same place, read again.')));
     const reread=assembleClimb({...input,rows:f.input.rows,outlineEvidence:{...input.outlineEvidence,[other]:f.ids.sector},
       snapshot:{...input.snapshot,records:[archived,twin],aliases:[...input.snapshot.aliases,['climbing_ingest:'+f.input.sourceId+':'+other,live]]}});
-    expect([held,live]).not.toContain(reread.records.find(r=>r.fields.kind==='SECTOR')!.id);
+    // Two readings, one held by the archived twin and one by the live record: the place takes the live record.
+    expect(reread.records.find(r=>r.fields.kind==='SECTOR')!.id).toBe(live);
+    const bothArchived=assembleClimb({...input,rows:f.input.rows,outlineEvidence:{...input.outlineEvidence,[other]:f.ids.sector},
+      snapshot:{...input.snapshot,records:[archived,{...twin,record:{...twin.record,stage:'ARCHIVED' as const}}],
+        aliases:[...input.snapshot.aliases,['climbing_ingest:'+f.input.sourceId+':'+other,live]]}});
+    expect([held,live]).not.toContain(bothArchived.records.find(r=>r.fields.kind==='SECTOR')!.id);
     const revived=assembleClimb({...input,snapshot:{...input.snapshot,records:[archived]}});
     expect(revived.records.find(r=>r.fields.kind==='SECTOR')!.id).toBe(held);
     expect(reading).not.toBe(live);

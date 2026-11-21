@@ -89,7 +89,7 @@ class APlaceADeliveredClimbSitsInKeepsItsRecord(unittest.TestCase):
 
     def test_checked_before_any_record_revision_is_written(self):
         source = inspect.getsource(climb_assembly.persist_candidate)
-        check = source.index("changed = changed_chain(candidate, delivered['records'] if delivered else None)")
+        check = source.index("changed = changed_chain(candidate, delivered['records'] if delivered else None, dict(owner.get('aliases') or []))")
         self.assertLess(check, source.index('INSERT INTO climb_record_revisions'))
         self.assertLess(check, source.index('queue(db, version, payload, owner)'))
         self.assertIn("('pending', Jsonb(candidate), identifier)", source[check:check + 400])
@@ -112,6 +112,39 @@ class ABoulderAndACliffAreOneRock(unittest.TestCase):
                          ['context_identity_unresolved:new-cliff'])
         sector = {'id': 'new-sector', 'aliases': [], 'fields': {'kind': 'SECTOR', 'sources': [{'sourceId': SOURCE, 'subjectId': LEGACY}]}}
         self.assertEqual(unresolved_context_identity({'records': [sector]}, owner('BOULDER'), SOURCE), [], 'a rock inside a sector')
+
+
+class AnArchivedTwinIsAMergeNotAHold(unittest.TestCase):
+    """Cabo, 2026-11-21: archived twins (region d145ff1b, cliff b25b984c) still own legacy aliases of live records;
+    holding every climb sent to the live record would stop the source for a merge's work."""
+
+    def snapshot(self, ours_stage='DEVELOPMENT_ADVANCED', theirs_stage='ARCHIVED', ours=True):
+        records = [{'record': {'id': OLD, 'kind': 'SECTOR', 'stage': theirs_stage}, 'contributions': []}]
+        if ours:
+            records.append({'record': {'id': 'live-sector', 'kind': 'SECTOR', 'stage': ours_stage}, 'contributions': []})
+        return {'aliases': owner()['aliases'], 'records': records, 'heads': []}
+
+    def test_sent_to_the_live_record_beside_an_archived_twin_goes(self):
+        self.assertEqual(unresolved_context_identity(candidate('live-sector'), self.snapshot(), SOURCE), [])
+
+    def test_a_new_record_beside_an_archived_twin_or_a_live_one_beside_a_live_twin_waits(self):
+        self.assertEqual(unresolved_context_identity(candidate('brand-new'), self.snapshot(ours=False), SOURCE),
+                         ['context_identity_unresolved:brand-new'], 'a new record would revive or duplicate')
+        self.assertEqual(unresolved_context_identity(candidate('live-sector'), self.snapshot(theirs_stage='DEVELOPMENT_ADVANCED'), SOURCE),
+                         ['context_identity_unresolved:live-sector'], 'two live records: a real duplicate')
+        self.assertEqual(unresolved_context_identity(candidate('live-sector'), self.snapshot(ours_stage='ARCHIVED'), SOURCE),
+                         ['context_identity_unresolved:live-sector'], 'reviving one archived twin beside another')
+
+
+class AMergedRecordIsTheSamePlace(unittest.TestCase):
+    def test_a_delivered_record_merged_into_the_new_one_is_no_change(self):
+        # Placa Deitada: delivered on b25b984c, which the owner merges into the live cb4871ec.
+        candidate = {'id': 'climb', 'records': chain(sector='s1', cliff='cb4871ec'), 'retireLegacyContext': [], 'errors': []}
+        delivered = chain(sector='s1', cliff='b25b984c')
+        self.assertEqual(changed_chain(candidate, delivered, {'b25b984c': 'cb4871ec'}), [])
+        self.assertEqual(changed_chain(candidate, delivered, {}), ['context_identity_changed:ROCK:b25b984c->cb4871ec'])
+        self.assertEqual(changed_chain(candidate, delivered, {'b25b984c': 'elsewhere'}),
+                         ['context_identity_changed:ROCK:b25b984c->cb4871ec'], 'merged into another record')
 
 
 if __name__ == '__main__':

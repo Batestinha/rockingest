@@ -436,6 +436,7 @@ def unresolved_context_identity(candidate, owner, source_id):
     holds the climb, with its reason, wherever it still could not (two records for one place, another kind)."""
     aliases = dict(owner.get('aliases') or [])
     kinds = {s['record']['id']: s['record'].get('kind') for s in owner.get('records') or []}
+    archived = {s['record']['id'] for s in owner.get('records') or [] if s['record'].get('stage') == 'ARCHIVED'}
     source_id = str(source_id)
     found = set()
     for record in candidate.get('records') or []:
@@ -448,6 +449,10 @@ def unresolved_context_identity(candidate, owner, source_id):
                 continue
             held = aliases.get(f'climbing_ingest:{source_id}:{subject}') or aliases.get(f'{source_id}:{subject}')
             if held and held != record['id'] and kinds.get(held) and family(kinds.get(held)) == family(fields.get('kind')):
+                if held in archived and record['id'] in kinds and record['id'] not in archived:
+                    # Sent to the live record, an archived twin is neither revived nor duplicated: a merge's to settle
+                    # (Cabo, 2026-11-21: region d145ff1b still owned ten legacy aliases of the live 95d03fd8).
+                    continue
                 found.add('context_identity_unresolved:' + record['id'])
     return sorted(found)
 
@@ -462,14 +467,15 @@ def family(kind):
     return FAMILY.get(kind, kind)
 
 
-def changed_chain(candidate, delivered):
+def changed_chain(candidate, delivered, aliases=None):
     """context_identity_changed:<kind>:<old>-><new> for each container kind (ROCK for cliff and boulder alike) of a
     climb the owner holds whose records
     differ from its last delivered UPSERT's (sidecar-e7, 2026-11-21: also renames like a region read again under
     another name, and anything not foreseen; a legitimate move waits with this reason for review).
 
     Not a change: a kind only one of the two chains has; leaving a generated placeholder ("Unlocated · sector", no
-    alias and no reference: not a place the source named); a record this envelope retires as legacy context."""
+    alias and no reference: not a place the source named); a record this envelope retires as legacy context; a
+    delivered record the owner has since merged into the new one (its id an alias of the new record)."""
     if not delivered:
         return []
     retired = {r['id'] for r in candidate.get('retireLegacyContext') or []}
@@ -482,7 +488,8 @@ def changed_chain(candidate, delivered):
         if not old or not new or old == new:
             continue
         added = ','.join(sorted(new - old)) or '-'
-        found += [f'context_identity_changed:{kind}:{gone}->{added}' for gone in sorted(old - new - retired)]
+        merged = {gone for gone in old - new if (aliases or {}).get(gone) in new}
+        found += [f'context_identity_changed:{kind}:{gone}->{added}' for gone in sorted(old - new - retired - merged)]
     return found
 
 
@@ -657,7 +664,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         delivered = db.execute('''SELECT payload->'records' records FROM climb_outbox WHERE source_id=%s AND climb_id=%s
             AND state='delivered' AND payload->>'operation'='UPSERT' ORDER BY revision DESC LIMIT 1''',
             (version['source_id'], candidate['id'])).fetchone()
-        changed = changed_chain(candidate, delivered['records'] if delivered else None)
+        changed = changed_chain(candidate, delivered['records'] if delivered else None, dict(owner.get('aliases') or []))
         if changed:
             candidate['errors'] = sorted({*candidate['errors'], *changed})
             db.execute('UPDATE climb_assemblies SET state=%s,candidate=%s WHERE id=%s', ('pending', Jsonb(candidate), identifier))
