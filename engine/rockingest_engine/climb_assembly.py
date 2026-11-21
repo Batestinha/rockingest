@@ -632,8 +632,55 @@ def label_held_roots(db, version_id, candidate):
         candidate['errors'] = sorted({*candidate['errors'], *('source_review_held:' + root for root in held)})
 
 
+def context_reference(record):
+    """The owner's record as a context reference, exactly as core's sourceContextReference builds one: its accepted
+    revision and placement, asserting nothing of its own (no sources, media, container statement or information)."""
+    fields = {k: v for k, v in record.items() if k not in ('id', 'revision', 'container', 'information', 'sourceResolution')}
+    fields.update(media=[], sources=[], establishment=[], characteristics=[])
+    return {'id': record['id'], 'referenceRevision': record['revision'], 'fields': fields, 'aliases': [], 'evidenceIds': [],
+            'replaces': []}
+
+
+def reference_book_region(db, version, candidate, owner):
+    """A part of a book never asserts the book's own region: it references the owner's record (sidecar-e7, 2026-11-21).
+
+    At the REGION level the book reading governs (16e): the region read from the book is the parent of the source's
+    areas. Asserted by every part, it owed the owner a statement of the WHOLE region's guide maps (core accepts only
+    PRESENT with staged pages or a verified ABSENT), which one part of a split guide can never give: 929 climbs of 13
+    sources waited on container_map_assessment_pending for good (the questions answered UNRESOLVED or PRESENT), and a
+    climb whose context lacked the region's name read it as "Unnamed region". Where the owner holds the region, it goes
+    at its accepted revision, as an ancestor the source has no reading of always did; the areas still assert it as
+    their parent. A region the owner does not hold yet is asserted as before."""
+    from .climb_work import outline_structure
+    from .climb_preparation import book_region_subject
+    records = candidate.get('records') or []
+    if not any((r.get('fields') or {}).get('kind') == 'REGION' and 'referenceRevision' not in r for r in records):
+        return []
+    if not outline_structure(db, version):
+        return []  # Only the governed region: the outline reads from the area down, the book above it.
+    subject = book_region_subject(db, version)
+    if not subject:
+        return []
+    source = str(version['source_id'])
+    held = {r['id']: r for r in owner.get('boundaryRecords') or []}
+    referenced = []
+    for index, record in enumerate(records):
+        fields = record.get('fields') or {}
+        if 'referenceRevision' in record or fields.get('kind') != 'REGION':
+            continue
+        if not any(s.get('sourceId') == source and s.get('subjectId') == subject for s in fields.get('sources') or []):
+            continue
+        current = held.get(record['id'])
+        if not current or current.get('kind') != 'REGION' or current.get('stage') == 'ARCHIVED':
+            continue
+        records[index] = context_reference(current)
+        referenced.append(record['id'])
+    return referenced
+
+
 def persist_candidate(db, version, candidate, raw_rows, owner):
     from .climb_preparation import assessment_ids
+    reference_book_region(db, version, candidate, owner)
     from .climb_processing import expose_processing, pending_element, reflect_failed_work, only_work
     publication=db.execute('''SELECT coalesce(v.publication_date,CASE WHEN v.number=1 THEN s.publication_date END) publication_date
         FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=%s''',(version['id'],)).fetchone()
