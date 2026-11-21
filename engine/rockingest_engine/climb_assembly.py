@@ -449,11 +449,32 @@ def unresolved_context_identity(candidate, owner, source_id):
                 continue
             held = aliases.get(f'climbing_ingest:{source_id}:{subject}') or aliases.get(f'{source_id}:{subject}')
             if held and held != record['id'] and kinds.get(held) and family(kinds.get(held)) == family(fields.get('kind')):
-                if held in archived and record['id'] in kinds and record['id'] not in archived:
-                    # Sent to the live record, an archived twin is neither revived nor duplicated: a merge's to settle
-                    # (Cabo, 2026-11-21: region d145ff1b still owned ten legacy aliases of the live 95d03fd8).
+                if held in archived and record['id'] in kinds:
+                    # Sent to a record the owner holds, an archived other holder is neither revived nor duplicated:
+                    # a live record beside its archived twin (a merge's to settle; Cabo, 2026-11-21: region d145ff1b
+                    # still owned ten legacy aliases of the live 95d03fd8), or our own archived record revived where
+                    # nothing live holds the reading (a2: Rockingest's 11-19 withdrawal wave archived Ultramar, Biscaia
+                    # and nine more with their climbs; no live namesake). A live other holder, or a new record of
+                    # ours, still waits.
                     continue
                 found.add('context_identity_unresolved:' + record['id'])
+    return sorted(found)
+
+
+def reparented_existing(candidate, owner):
+    """context_parent_changed:<record>:<old>-><new> for each record the owner holds live that this candidate would put
+    under a container the owner does not hold (Peninha, 2026-11-21: the live AREA "Peninha" d6923aee, under the
+    region "Serra de Sintra" 48a640f1, would have moved under a new region "Peninha"; the climbs were never
+    delivered, so changed_chain could not see it). A move between records the owner holds is the owner's to judge."""
+    owned = {s['record']['id']: s['record'] for s in owner.get('records') or []}
+    found = []
+    for record in candidate.get('records') or []:
+        held = owned.get(record['id'])
+        if 'referenceRevision' in record or not held or held.get('stage') == 'ARCHIVED':
+            continue
+        new, old = (record.get('fields') or {}).get('parentId'), held.get('parentId')
+        if new and new != old and new not in owned:
+            found.append(f"context_parent_changed:{record['id']}:{old or '-'}->{new}")
     return sorted(found)
 
 
@@ -617,7 +638,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         from .climb_proposals import gate
         gate(db, version, candidate)
     # A place the owner holds under another record is never sent again under a new one (a duplicate container).
-    identity_holds = unresolved_context_identity(candidate, owner, version['source_id'])
+    identity_holds = unresolved_context_identity(candidate, owner, version['source_id']) + reparented_existing(candidate, owner)
     if identity_holds:
         candidate['errors'] = sorted({*candidate['errors'], *identity_holds})
     # Preparation and processing status participate in the immutable assembly identity.

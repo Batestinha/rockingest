@@ -5,7 +5,7 @@ import inspect
 import unittest
 
 from rockingest_engine import climb_assembly
-from rockingest_engine.climb_assembly import changed_chain, unresolved_context_identity
+from rockingest_engine.climb_assembly import changed_chain, reparented_existing, unresolved_context_identity
 
 SOURCE = 'a37230ff-ae85-4623-8b03-01c23b9ed225'
 OLD, NODE, LEGACY = 'e1e6d8bf', 'a7ba38bb-node', '2883ac15-legacy'
@@ -132,8 +132,13 @@ class AnArchivedTwinIsAMergeNotAHold(unittest.TestCase):
                          ['context_identity_unresolved:brand-new'], 'a new record would revive or duplicate')
         self.assertEqual(unresolved_context_identity(candidate('live-sector'), self.snapshot(theirs_stage='DEVELOPMENT_ADVANCED'), SOURCE),
                          ['context_identity_unresolved:live-sector'], 'two live records: a real duplicate')
-        self.assertEqual(unresolved_context_identity(candidate('live-sector'), self.snapshot(ours_stage='ARCHIVED'), SOURCE),
-                         ['context_identity_unresolved:live-sector'], 'reviving one archived twin beside another')
+
+    def test_our_own_archived_record_revived_beside_archived_holders_goes(self):
+        # Cabo's Ultramar shape: our sector and the other holder of its reading are both archived; nothing live holds it.
+        self.assertEqual(unresolved_context_identity(candidate('live-sector'), self.snapshot(ours_stage='ARCHIVED'), SOURCE), [])
+        self.assertEqual(unresolved_context_identity(candidate('live-sector'),
+                                                     self.snapshot(ours_stage='ARCHIVED', theirs_stage='DEVELOPMENT_ADVANCED'), SOURCE),
+                         ['context_identity_unresolved:live-sector'], 'a live other holder: reviving would duplicate it')
 
 
 class AMergedRecordIsTheSamePlace(unittest.TestCase):
@@ -145,6 +150,35 @@ class AMergedRecordIsTheSamePlace(unittest.TestCase):
         self.assertEqual(changed_chain(candidate, delivered, {}), ['context_identity_changed:ROCK:b25b984c->cb4871ec'])
         self.assertEqual(changed_chain(candidate, delivered, {'b25b984c': 'elsewhere'}),
                          ['context_identity_changed:ROCK:b25b984c->cb4871ec'], 'merged into another record')
+
+
+class ALivePlaceIsNotMovedUnderANewOne(unittest.TestCase):
+    """Peninha, 2026-11-21: never-delivered climbs would have moved the live AREA "Peninha" from the region
+    "Serra de Sintra" to a new region "Peninha"."""
+
+    def owner(self, stage='DEVELOPMENT_ADVANCED'):
+        return {'aliases': [], 'heads': [], 'records': [
+            {'record': {'id': 'd6923aee', 'kind': 'AREA', 'parentId': '48a640f1', 'stage': stage}, 'contributions': []},
+            {'record': {'id': '48a640f1', 'kind': 'REGION', 'parentId': None, 'stage': 'DEVELOPMENT_ADVANCED'}, 'contributions': []},
+            {'record': {'id': 'other-region', 'kind': 'REGION', 'parentId': None, 'stage': 'DEVELOPMENT_ADVANCED'}, 'contributions': []}]}
+
+    def candidate(self, parent):
+        return {'records': [{'id': 'climb', 'fields': {'kind': 'PROBLEM', 'parentId': 'rock'}},
+                            {'id': 'd6923aee', 'fields': {'kind': 'AREA', 'parentId': parent}},
+                            {'id': '804b3083', 'fields': {'kind': 'REGION', 'parentId': None}}]}
+
+    def test_the_peninha_shape_waits(self):
+        self.assertEqual(reparented_existing(self.candidate('804b3083'), self.owner()),
+                         ['context_parent_changed:d6923aee:48a640f1->804b3083'])
+
+    def test_the_same_parent_a_move_between_held_records_or_an_archived_record_go(self):
+        self.assertEqual(reparented_existing(self.candidate('48a640f1'), self.owner()), [])
+        self.assertEqual(reparented_existing(self.candidate('other-region'), self.owner()), [])
+        self.assertEqual(reparented_existing(self.candidate('804b3083'), self.owner('ARCHIVED')), [])
+
+    def test_checked_with_the_identity_guard(self):
+        source = inspect.getsource(climb_assembly.persist_candidate)
+        self.assertIn("unresolved_context_identity(candidate, owner, version['source_id']) + reparented_existing(candidate, owner)", source)
 
 
 if __name__ == '__main__':
