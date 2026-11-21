@@ -167,12 +167,21 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
   // Several archived holders and no live one: the one this source's delivered climbs still sit in (the owner's
   // UPSERT heads reference it) is the place's record, if exactly one is (mito-alentejano, 2026-11-21: two archived
   // chains, the delivered c545a8af and its twin c4e49e69; the owner merges twins only into a live record).
+  // Else the one named as the place is (Cabo, 2026-11-21: CLIFF "Cascata", whose readings the archived "Cascata"
+  // 7f7ff468 and the archived "Unnamed cliff" d06f3d7f hold, both withdrawn with their climbs). Else none: held.
   const referenced=new Set(input.snapshot.heads.filter(h=>h.operation==='UPSERT').flatMap(h=>h.context_ids));
+  const plain=(name:unknown)=>typeof name==='string'?name.normalize('NFKD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/\s+/g,' ').trim():'';
+  const heldName=new Map(input.snapshot.records.map(s=>[s.record.id,plain(s.record.name)] as [string,string]));
+  const placeName=new Map<string,string>();
+  for(const r of [...input.rows].sort((a,b)=>a.sequence-b.sequence))
+    if(r.fact.operation==='upsert'&&r.fact.field==='name'&&plain(r.fact.value))placeName.set(r.fact.sourceSubjectId,plain(r.fact.value));
   const adopted=new Map<string,string|null>();
   for(const [place,held] of heldBy){
     const live=[...held].filter(id=>!archived.has(id));
     const delivered=[...held].filter(id=>referenced.has(id));
-    adopted.set(place,live.length===1?live[0]!:live.length?null:held.size===1?[...held][0]!:delivered.length===1?delivered[0]!:null);
+    const named=[...held].filter(id=>Boolean(placeName.get(place))&&heldName.get(id)===placeName.get(place));
+    adopted.set(place,live.length===1?live[0]!:live.length?null:held.size===1?[...held][0]!:
+      delivered.length===1?delivered[0]!:delivered.length===0&&named.length===1?named[0]!:null);
   }
   const canonical=(subject:string)=>owned(subject)??adopted.get(subject)??
     identity('climbing-source:climbing_ingest:'+input.sourceId+':'+subject);

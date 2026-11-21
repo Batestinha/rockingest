@@ -463,6 +463,14 @@ describe('an outline written after delivery keeps the places the owner holds',()
     expect(sector([head([held])])).toBe(held);
     expect([held,twinId]).not.toContain(sector([]));
     expect([held,twinId]).not.toContain(sector([head([held]),head([twinId])]));
+    // Cascata: no head references either; the one named as the place is ("sector") is revived, the other stays archived.
+    const renamed=(name:string)=>({...archivedTwin,record:{...archivedTwin.record,name}});
+    const named=(twinName:string,heads:ReturnType<typeof head>[]=[])=>assembleClimb({...base,
+      snapshot:{...snapshot(heads),records:[archivedHeld,renamed(twinName)]}}).records.find(r=>r.fields.kind==='SECTOR')!.id;
+    expect(named('Unnamed sector')).toBe(held);
+    // Both named as the place is: ambiguous, held.
+    expect([held,twinId]).not.toContain(named(archivedHeld.record.name as string));
+    expect(named('Unnamed sector',[head([twinId])])).toBe(twinId);
   });
   it('never takes a record of another kind, or one of two records the readings disagree on',()=>{
     const {f,held,heldRecord,input,newId}=delivered(false);
