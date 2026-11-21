@@ -111,31 +111,48 @@ def map_ids_behind(url, get=_get):
     return found
 
 
+REOPEN_PAGES = 25
+
+
 def document_links(path):
-    """Each clickable link in a PDF: its page, address and the line of text beside it."""
+    """Each clickable link in a PDF: its page, address and the line of text beside it.
+
+    pdfium's document caches (fonts, images) grow for as long as one document stays open: read across every page of the
+    867 MiB Porto guide they passed the capture job's 768 MiB memory limit within seconds, on every recovery, and held
+    every capture behind it (2026-11-21). The document is reopened every REOPEN_PAGES pages, and a page's text is read
+    only when the page has a link."""
     import pypdfium2
     import pypdfium2.raw as raw
     links = []
     document = pypdfium2.PdfDocument(path)
-    for index in range(len(document)):
-        page = document[index]
-        text = page.get_textpage()
-        width = page.get_size()[0]
-        position, link = ctypes.c_int(0), raw.FPDF_LINK()
-        while raw.FPDFLink_Enumerate(page.raw, ctypes.byref(position), ctypes.byref(link)):
-            action = raw.FPDFLink_GetAction(link)
-            size = raw.FPDFAction_GetURIPath(document.raw, action, None, 0) if action else 0
-            if not size:
-                continue
-            buffer = ctypes.create_string_buffer(size)
-            raw.FPDFAction_GetURIPath(document.raw, action, buffer, size)
-            box = raw.FS_RECTF()
-            raw.FPDFLink_GetAnnotRect(link, ctypes.byref(box))
-            links.append({'page': index + 1, 'url': buffer.value.decode('latin1'),
-                          'line': ' '.join(text.get_text_bounded(0, box.bottom - 4, width, box.top + 4).split())[:200]})
-        text.close()
-        page.close()
-    document.close()
+    try:
+        for index in range(len(document)):
+            if index and index % REOPEN_PAGES == 0:
+                document.close()
+                document = pypdfium2.PdfDocument(path)
+            page = document[index]
+            text = None
+            try:
+                position, link = ctypes.c_int(0), raw.FPDF_LINK()
+                while raw.FPDFLink_Enumerate(page.raw, ctypes.byref(position), ctypes.byref(link)):
+                    action = raw.FPDFLink_GetAction(link)
+                    size = raw.FPDFAction_GetURIPath(document.raw, action, None, 0) if action else 0
+                    if not size:
+                        continue
+                    buffer = ctypes.create_string_buffer(size)
+                    raw.FPDFAction_GetURIPath(document.raw, action, buffer, size)
+                    box = raw.FS_RECTF()
+                    raw.FPDFLink_GetAnnotRect(link, ctypes.byref(box))
+                    if text is None:
+                        text, width = page.get_textpage(), page.get_size()[0]
+                    links.append({'page': index + 1, 'url': buffer.value.decode('latin1'),
+                                  'line': ' '.join(text.get_text_bounded(0, box.bottom - 4, width, box.top + 4).split())[:200]})
+            finally:
+                if text is not None:
+                    text.close()
+                page.close()
+    finally:
+        document.close()
     return links
 
 

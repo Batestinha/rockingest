@@ -333,3 +333,53 @@ class OneSectorTwoEntities(unittest.TestCase):
             self.assertIsNone(linked_maps.resolve(marker, self.names(('a', True), ('b', True))), 'two outline places: says nothing')
             self.assertIsNone(linked_maps.resolve(marker, self.names(('a', False), ('b', False))), 'two readings: says nothing')
             self.assertEqual(linked_maps.resolve(marker, self.names(('only', False))), 'only')
+
+
+def _linked_pdf(path, pages, linked):
+    """A real PDF with `pages` blank pages and one map link annotation on each page number in `linked` (1-based)."""
+    import ctypes
+    import io
+    import pypdfium2
+    import pypdfium2.raw as raw
+    document = pypdfium2.PdfDocument.new()
+    for number in range(1, pages + 1):
+        page = document.new_page(595, 842)
+        if number in linked:
+            annot = raw.FPDFPage_CreateAnnot(page.raw, raw.FPDF_ANNOT_LINK)
+            raw.FPDFAnnot_SetRect(annot, ctypes.byref(raw.FS_RECTF(100, 700, 300, 680)))
+            raw.FPDFAnnot_SetURI(annot, b'https://goo.gl/maps/page%d' % number)
+            raw.FPDFPage_CloseAnnot(annot)
+        raw.FPDFPage_GenerateContent(page.raw)
+        page.close()
+    buffer = io.BytesIO()
+    document.save(buffer)
+    document.close()
+    Path(path).write_bytes(buffer.getvalue())
+
+
+class APdfIsReadWithBoundedMemory(unittest.TestCase):
+    """Porto's 867 MiB guide passed the capture job's 768 MiB limit with one document open over every page (2026-11-21)."""
+    def test_links_are_found_reopening_every_25_pages_and_text_is_read_only_where_a_link_is(self):
+        import pypdfium2
+        opened, texts = [], []
+        real_document, real_textpage = pypdfium2.PdfDocument, pypdfium2.PdfPage.get_textpage
+
+        def counted_document(*args, **kwargs):
+            opened.append(1)
+            return real_document(*args, **kwargs)
+
+        def counted_textpage(page, *args, **kwargs):
+            texts.append(1)
+            return real_textpage(page, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'guide.pdf'
+            _linked_pdf(path, 60, {1, 30, 55})
+            with patch.object(pypdfium2, 'PdfDocument', counted_document), \
+                    patch.object(pypdfium2.PdfPage, 'get_textpage', counted_textpage):
+                links = maps.document_links(str(path))
+        self.assertEqual([(link['page'], link['url']) for link in links],
+                         [(1, 'https://goo.gl/maps/page1'), (30, 'https://goo.gl/maps/page30'), (55, 'https://goo.gl/maps/page55')])
+        self.assertEqual(len(opened), 3, 'pages 1-25, 26-50 and 51-60')
+        self.assertEqual(len(texts), 3, 'a text page only for the three pages with a link')
+

@@ -59,6 +59,7 @@ class CaptureSettledView(unittest.TestCase):
 
     def test_an_archive_still_being_extracted_is_a_wait_and_a_settled_file_answer_stays_visible(self):
         self.assertEqual(views.issue_kind('archive_in_progress'), 'wait', 'extraction continues by itself across runs')
+        self.assertEqual(views.issue_kind('operator_held:capture_oom_20261121'), 'wait', 'held for its fix, audited')
         self.assertEqual(views.issue_kind('archive_too_large'), 'defect')
         self.assertEqual(views.issue_kind('website_bot_challenge'), 'external')
 

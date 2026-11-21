@@ -25,6 +25,9 @@ def issue_kind(code):
     # An uploaded archive extracted across runs (16k) continues by itself where it stopped: progress, not a failure.
     if code == 'archive_in_progress':
         return 'wait'
+    # A unit an operator held (operator_held:<reason>, audited) waits for its fix; it is not a defect.
+    if code.startswith('operator_held:'):
+        return 'wait'
     # A website refusing or failing (bot challenge, untrusted certificate, HTTP error) is outside Rockingest.
     from .capture import website_answer
     return 'external' if website_answer(code) or any(x in code for x in ('provider', 'auth', 'rate_limited', 'http_', 'inference_')) else 'defect'
