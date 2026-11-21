@@ -2,6 +2,7 @@ import {Progress,Tag,Typography} from 'antd';
 import type {SourceProgress} from '@topomare/rockingest-core';
 import {t} from './i18n.js';
 import {getPreferences} from './workspace-preferences.js';
+import {climbCounts,hasClimbs} from './climbStates.js';
 import {captureBlockDetail,captureBlocked,websiteBlocked} from './captureBlock.js';
 
 const {Text}=Typography;
@@ -37,18 +38,16 @@ export function SourceCaptureProgress({progress:p,kind}:{progress:SourceProgress
     <PageStage label="Pages available to view" stage={p.presentation}/>
   </div>;
 }
+/** What the source gave, as climbs (user, 2026-11-21: Sources is organised around climbs; facts are evidence). */
 export function SourceReviewProgress({progress:p}:{progress:SourceProgress}){
+  const climbs=hasClimbs(p.climbs)?climbCounts(p.climbs):undefined;
   return <div className="source-progress-stack">
-    {p.proposals?<Text strong {...(p.proposals.awaiting?{type:'success' as const}:{})}>{t(p.proposals.awaiting===1?'1 climb to review':'{0} climbs to review',p.proposals.awaiting)}</Text>:
-      <Text strong {...(p.facts.ready?{type:'success' as const}:{})}>{t('{0} individual facts ready for review',p.facts.ready)}</Text>}
-    {p.facts.pagesWithReady!==undefined&&!p.proposals?<>
-      <Text>{t('Pages with facts ready to review')}: <strong>{p.facts.pagesWithReady}</strong>
-        {p.capture.totalPages!==null?` / ${p.capture.totalPages}`:null}</Text>
-      <Text type="secondary">{t('A page can have reviewable facts while other content is still being processed.')}</Text>
-    </>:null}
-    <Text type="secondary">{t('Grouped by subject and source page.')}</Text>
-    <Text>{t('{0} facts awaiting verification',p.facts.awaitingVerification)}</Text>
-    <Text type="secondary">{t('{0} facts reviewed by a person',p.facts.reviewedByPerson??p.facts.reviewed)}</Text>
+    {p.proposals?.awaiting?<Text strong type="success">{t(p.proposals.awaiting===1?'1 climb to review':'{0} climbs to review',p.proposals.awaiting)}</Text>:null}
+    {climbs?<>
+      <Text strong>{climbs.inRockSuite===null?t('Not in RockSuite yet'):t(climbs.inRockSuite===1?'1 climb in RockSuite':'{0} climbs in RockSuite',climbs.inRockSuite)}</Text>
+      <Text>{t('{0} on the way',climbs.onTheWay)}</Text>
+      {climbs.holds.map(hold=><Text key={hold.text} type="warning">{t('{0} held, waiting for {1}',hold.count,hold.text)}</Text>)}
+    </>:<Text type="secondary">{t('No climbs from this source yet')}</Text>}
   </div>;
 }
 const issueLabels={defect:'Processing failure',external:'External blocker',wait:'Expected wait',paused:'Paused'} as const;

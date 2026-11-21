@@ -17,7 +17,7 @@ import {refreshFeedbackDraft} from './factFeedbackDraft.js';
 import {sourceFamilies,sourceOrigin} from './sourceHierarchy.js';
 import {startSourcePolling} from './sourcePolling.js';
 import {SourceProcessing,ProcessingHistoryDrawer,processingHealth} from './SourceProcessing.js';
-import {queuePages,queueSection,reviewedPages,recheckingPages,type QueueSection,processingOrder,queueMoving,waitingItsTurn} from './sourceQueue.js';
+import {queuePages,queueSection,recheckingPages,type QueueSection,processingOrder,queueMoving,waitingItsTurn} from './sourceQueue.js';
 import {SourceRemoval} from './SourceRemoval.js';
 import {WorkingNow} from './WorkingNow.js';
 import {ClimbImports} from './ClimbImports.js';
@@ -27,6 +27,7 @@ import {CategoryBadges,CategoryFilter,CategoryManager,CategoryPicker,SourceCateg
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,reviewSubjectWindow,secondaryFacts} from './reviewCounts.js';
 import {addEvidence,emptyEvidence,evidenceChunks,pollDelay,withEvidence,type EvidenceCache} from './factEvidence.js';
 import {captureBlocked,fileBlocked,websiteBlocked} from './captureBlock.js';
+import {climbCounts,hasClimbs} from './climbStates.js';
 // Expected waits are explained in the processing details; only defects and
 // external blockers are problems worth flagging on the source card. A website
 // blocking its capture, or a file that cannot be read as it is, is a settled
@@ -36,10 +37,12 @@ const problemCount=(progress:SourceProgress)=>progress.issues
 
 const {Title,Text,Paragraph}=Typography;
 const ROW_BATCH=30;
-export const sourceStatus={processing:'Processing',ready_for_review:'Ready for review',reviewed:'All facts decided'} as const;
-export const sourceStatusCopy={ready_for_review:'Extracted facts are ready for a human decision. Background checks may continue; completed processing and review decisions are retained.',
-  processing:'Capture, extraction, verification or recovery is underway. Facts already extracted can be reviewed.',
-  reviewed:'Every extracted fact has a decision. Websites are still checked for changes on their schedule.'} as const;
+// Sources is organised around climbs: what each source gave, what is on its way, what is held and why (user, 2026-11-21).
+// Facts are the evidence behind climbs, not the work.
+export const sourceStatus={processing:'In progress',ready_for_review:'To review',reviewed:'Done'} as const;
+export const sourceStatusCopy={ready_for_review:'Climbs from these sources wait for your review before they are imported into RockDB and Rockdev.',
+  processing:'Rockingest is reading these sources and preparing their climbs. Climbs already imported are in RockDB and Rockdev.',
+  reviewed:'Rockingest has finished reading these sources. Websites are still checked for changes on their schedule.'} as const;
 const errorText=(error:unknown)=>error instanceof Error?error.message:t('The request could not be completed.');
 const date=(value:string|null)=>value?new Date(value).toLocaleString(getPreferences().language === 'pt' ? 'pt-PT' : 'en-GB'):'';
 type Overview=z.infer<typeof SourceOverviewV2Schema>;
@@ -82,7 +85,7 @@ function SourceIntake({open,onClose,onAdded}:{open:boolean;onClose:()=>void;onAd
   return <Drawer title={t("Add sources")} open={open} onClose={onClose} width={620} maskClosable={!busy}
     footer={<Button type="primary" size="large" loading={busy} disabled={!items.some(item=>!item.done)&&!urls.trim()}
       icon={<Plus size={17}/>} onClick={()=>void add()}>{t("Add and process")}</Button>}>
-    <Paragraph>{t("Add files or monitored URLs. RockIngest captures, extracts, verifies and recovers unattended. You review and approve the extracted facts.")}</Paragraph>
+    <Paragraph>{t("Add guidebooks, topos, gym pages or monitored URLs. Rockingest reads them unattended and imports their climbs and places into RockDB and Rockdev.")}</Paragraph>
     {categoryError?<Alert type="warning" message={categoryError} description={t('You can add sources now and assign categories later.')}/>:null}
     <label className="intake-files"><FilePlus2 size={22}/><strong>{t("Choose files")}</strong><Text type="secondary">{t("PDF, images, DOCX, ZIP or 7Z")}</Text>
       <input aria-label={t("Choose source files")} type="file" multiple accept=".pdf,.docx,.zip,.7z,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp"
@@ -119,21 +122,22 @@ const SOURCES_TAB_KEY='rockingest.sources.tab';
 export function SourcesHome({access,onOpen}:{access:WorkspaceAccess;onOpen:(id:string)=>void}){
   useWorkspacePreferences();
   const [adding,setAdding]=useState(false),[reload,setReload]=useState(0),[counts,setCounts]=useState<SectionCounts>({});
-  const [managingCategories,setManagingCategories]=useState(false);
+  const [managingCategories,setManagingCategories]=useState(false),[mode,setMode]=useState<Overview['operationMode']>();
   const [tab,setTab]=useState<QueueSection>(()=>{try{const saved=localStorage.getItem(SOURCES_TAB_KEY);return (sectionOrder as string[]).includes(saved??'')?saved as QueueSection:'processing';}catch{return 'processing';}});
   const choose=(key:string)=>{setTab(key as QueueSection);try{localStorage.setItem(SOURCES_TAB_KEY,key);}catch{/* Private storage may be off. */}};
   return <div className="sources-home"><div className="page-heading"><div><Title level={1}>{t("Sources")}</Title></div>
     {access.operate?<Button type="primary" size="large" icon={<Plus size={18}/>} onClick={()=>setAdding(true)}>{t("Add sources")}</Button>:null}</div>
-    <Tabs className="sources-tabs" activeKey={tab} onChange={choose} items={sectionOrder.map(status=>({key:status,
+    <Tabs className="sources-tabs" activeKey={tab} onChange={choose} items={sectionOrder.filter(status=>status!=='ready_for_review'||mode!=='automatic'
+      ||Boolean(counts.ready_for_review)||tab===status).map(status=>({key:status,
       label:<span title={t(sourceStatusCopy[status])}>{t(sourceStatus[status])}{counts[status]!==undefined?<Text type="secondary" className="sources-tab-count"> {counts[status]}</Text>:null}</span>,
-      children:<SourcesWorkspace status={status} active={tab===status} access={access} onOpen={onOpen} onCounts={setCounts} reload={reload} onManageCategories={()=>setManagingCategories(true)}/>}))}/>
+      children:<SourcesWorkspace status={status} active={tab===status} access={access} onOpen={onOpen} onCounts={setCounts} onMode={setMode} reload={reload} onManageCategories={()=>setManagingCategories(true)}/>}))}/>
     <SourceIntake open={adding} onClose={()=>setAdding(false)} onAdded={()=>setReload(value=>value+1)}/>
     {!archiveWorkspace&&access.configure?<CategoryManager open={managingCategories} onClose={()=>setManagingCategories(false)} onChanged={()=>setReload(value=>value+1)}/>:null}
   </div>;
 }
 
-function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,reload,onManageCategories}:{status:QueueSection;active:boolean;access:WorkspaceAccess;
-  onOpen:(id:string)=>void;onCounts:(counts:SectionCounts)=>void;reload:number;onManageCategories:()=>void}){
+function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,onMode,reload,onManageCategories}:{status:QueueSection;active:boolean;access:WorkspaceAccess;
+  onOpen:(id:string)=>void;onCounts:(counts:SectionCounts)=>void;onMode:(mode:Overview['operationMode'])=>void;reload:number;onManageCategories:()=>void}){
   const [data,setData]=useState<Overview>(),[error,setError]=useState<string>(),[q,setQ]=useState(''),[offset,setOffset]=useState(0);
   const [category,setCategory]=useState(()=>archiveWorkspace?'all':savedCategoryFilter(workspaceStatus));
   const chooseCategory=(id:string)=>{setCategory(id);setOffset(0);setData(undefined);try{localStorage.setItem(categoryFilterKey(workspaceStatus),id);}catch{/* Storage may be disabled. */}};
@@ -145,9 +149,9 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
   const load=useCallback(async()=>{const attempt=++generation.current;
     try{const next=await ingestApi.sourcesOverview(q,offset,workspaceStatus,category);if(attempt===generation.current){
       if(offset>0&&offset>=next.total){setOffset(Math.max(0,Math.ceil(next.total/30)-1)*30);return;}
-      setData(next);setError(undefined);if(next.sections)onCounts(next.sections);}}
+      setData(next);setError(undefined);if(next.sections)onCounts(next.sections);onMode(next.operationMode);}}
     catch(error){if(attempt===generation.current)setError(errorText(error));}
-  },[q,offset,workspaceStatus,onCounts,reload,category]);
+  },[q,offset,workspaceStatus,onCounts,onMode,reload,category]);
   // Only the workspace on screen keeps polling; the others refresh when their tab is opened again.
   useEffect(()=>{if(!active)return;const stop=startSourcePolling(load,()=>document.visibilityState==='visible'&&activeRef.current);
     return()=>{stop();generation.current++;};},[load,active]);
@@ -157,13 +161,16 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
     {data?.categories?<CategoryBadges ids={row.categoryIds??[]} categories={data.categories}/>:null}
     <Text type="secondary" className="source-origin">{sourceOrigin(row,data?.items??[])}</Text>
   </div>;
-  const open=(row:Overview['items'][number])=><Button type={row.progress.facts.ready?'primary':'default'} onClick={()=>onOpen(row.sourceId)}>{row.progress.facts.ready?t('Review facts'):t('View source')}</Button>;
+  const review=data?.operationMode!=='automatic';
+  const toReview=(row:Overview['items'][number])=>review?row.progress.climbs?.awaitingReview??row.progress.proposals?.awaiting??0:0;
+  const open=(row:Overview['items'][number])=><Button type={toReview(row)?'primary':'default'} onClick={()=>onOpen(row.sourceId)}>{toReview(row)?t('Review climbs'):t('View source')}</Button>;
   const families=data?sourceFamilies(data.items):[];
-  const totals=data?.items.reduce((sum,row)=>({ready:sum.ready+row.progress.facts.ready,waiting:sum.waiting+row.progress.facts.awaitingVerification,
+  const totals=data?.items.reduce((sum,row)=>{const climbs=hasClimbs(row.progress.climbs)?climbCounts(row.progress.climbs):undefined;return {
+    imported:sum.imported+(climbs?.inRockSuite??0),onTheWay:sum.onTheWay+(climbs?.onTheWay??0),held:sum.held+(climbs?.held??0),toReview:sum.toReview+toReview(row),
     defects:sum.defects+Number(row.progress.issues.some(issue=>issue.kind==='defect'&&!captureBlocked(issue))),
     external:sum.external+Number(row.progress.issues.some(issue=>issue.kind==='external'&&!captureBlocked(issue))),
     website:sum.website+Number(row.progress.issues.some(websiteBlocked)),
-    file:sum.file+Number(row.progress.issues.some(fileBlocked))}),{ready:0,waiting:0,defects:0,external:0,website:0,file:0});
+    file:sum.file+Number(row.progress.issues.some(fileBlocked))};},{imported:0,onTheWay:0,held:0,toReview:0,defects:0,external:0,website:0,file:0});
   return <div className="sources-workspace">
     <Text type="secondary" className="sources-tab-copy">{t(sourceStatusCopy[workspaceStatus])}</Text>
     {!archiveWorkspace?<CategoryFilter categories={data?.categories??[]} counts={data?.categoryCounts??{}} total={data?.sections?.[workspaceStatus]??0} value={category} onChange={chooseCategory}
@@ -172,14 +179,16 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
     {error?<Alert type="error" message={error}/>:null}
     {data&&totals?<div className="source-overview-progress" role="group" aria-label={t('Progress for sources shown')}>
       <Text>{data.items.length>families.length?t('Showing {0} sources + {1} files in or linked from them',families.length,data.items.length-families.length):t(families.length===1?'1 source shown':'{0} sources shown',families.length)}</Text>
-      <Text strong>{t('{0} individual facts ready for review',totals.ready)}</Text>
+      <Text strong>{t('{0} climbs in RockSuite',totals.imported)}</Text>
+      <Text>{t('{0} on the way',totals.onTheWay)}</Text>
+      {totals.held?<Text type="warning">{t('{0} held',totals.held)}</Text>:null}
+      {totals.toReview?<Text strong type="success">{t(totals.toReview===1?'1 climb to review':'{0} climbs to review',totals.toReview)}</Text>:null}
       {totals.defects?<Text type="danger">{t('{0} sources with processing failures',totals.defects)}</Text>:null}
       {totals.external?<Text type="warning">{t('{0} sources with external blockers',totals.external)}</Text>:null}
       {totals.website?<Text type="secondary">{t(totals.website===1?'1 source blocked by its website':'{0} sources blocked by their website',totals.website)}</Text>:null}
       {totals.file?<Text type="secondary">{t(totals.file===1?'1 file cannot be read as uploaded':'{0} files cannot be read as uploaded',totals.file)}</Text>:null}
       <Collapse ghost className="overview-diagnostics" items={[{key:'status',label:t('Processing status'),children:<Space direction="vertical" className="full-width">
         {!archiveWorkspace&&workspaceStatus==='processing'?<WorkingNow/>:null}
-        <Text>{t('{0} facts awaiting verification',totals.waiting)}</Text>
         <Text>{t(data.host.state==='paused'?'Processing paused':data.host.state==='busy'?'Processing active':data.host.state==='idle'?'No active processing':'Work pending · no active processing')}</Text>
         <Text type="secondary">{t('Updated: {0}',date(data.observedAt))}</Text>
       </Space>}]}/>
@@ -197,22 +206,27 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
       return rows.length?<section key={status} className="source-section">
         <Text type="secondary" className="source-section-count">{rows.length>selected.length?t('{0} sources + {1} files in or linked from them',selected.length,rows.length-selected.length):t(selected.length===1?'1 source':'{0} sources',selected.length)}</Text>
         {isOpen?<div className="processing-source-list">{rows.map(row=>{
-          const pages=queuePages(row.progress),rechecking=recheckingPages(row.progress),reviewed=reviewedPages(row.progress),health=processingHealth(row.progress,Date.now(),status==='processing'&&waitingItsTurn(row,firstInLine,moving)),problemTotal=problemCount(row.progress),open_=expanded.has(row.sourceId);
+          const pages=queuePages(row.progress),rechecking=recheckingPages(row.progress),climbs=hasClimbs(row.progress.climbs)?climbCounts(row.progress.climbs):undefined,health=processingHealth(row.progress,Date.now(),status==='processing'&&waitingItsTurn(row,firstInLine,moving)),problemTotal=problemCount(row.progress),open_=expanded.has(row.sourceId);
           return <article className={`processing-source-card source-row${row.parentSourceId?' source-child':''}${open_?' source-row-open':''}`} key={row.sourceId} aria-label={row.displayName}>
           <div className="source-row-summary">
             <Button type="text" className="source-row-expand" aria-expanded={open_} aria-label={t('Processing details for {0}',row.displayName)} icon={open_?<ChevronDown size={16}/>:<ChevronRight size={16}/>} onClick={()=>toggle(row.sourceId)}/>
             <div className="source-row-name">{name(row)}</div>
-            <div className="source-row-pages">{pages.total?<><Progress percent={pages.percent} showInfo={false} size="small" aria-label={t('{0} of {1} pages processed',pages.completed,pages.total)}/><Text type="secondary">{t('{0} / {1} pages processed',pages.completed,pages.total)}</Text>{rechecking?<Text type="secondary" className="source-row-rechecks">{t('{0} pages awaiting rechecks',rechecking)}</Text>:null}</>:null}</div>
-            <div className="source-row-pages source-row-reviewed">{status!=='reviewed'&&reviewed.total&&!row.progress.proposals?<><Progress percent={reviewed.percent} showInfo={false} size="small" strokeColor="var(--ant-color-success,#4cac8c)" aria-label={t('{0} of {1} pages reviewed',reviewed.completed,reviewed.total)}/><Text type="secondary">{t('{0} / {1} pages reviewed',reviewed.completed,reviewed.total)}</Text></>:null}{reviewed.automatic?<Text type="secondary" className="source-row-automatic">{t(reviewed.automatic===1?'1 page approved automatically':'{0} pages approved automatically',reviewed.automatic)}</Text>:null}</div>
+            <div className="source-row-pages">{climbs?<>
+              <Text strong>{climbs.inRockSuite===null?t('Not in RockSuite yet'):t(climbs.inRockSuite===1?'1 climb in RockSuite':'{0} climbs in RockSuite',climbs.inRockSuite)}</Text>
+              <Text type="secondary">{t('{0} on the way',climbs.onTheWay)}{climbs.incomplete?` · ${t('{0} incomplete',climbs.incomplete)}`:''}</Text></>
+              // A source with no climb work yet (still being read, a gym, a website index) shows its reading progress.
+              :pages.total?<><Progress percent={pages.percent} showInfo={false} size="small" aria-label={t('{0} of {1} pages processed',pages.completed,pages.total)}/><Text type="secondary">{t('{0} / {1} pages processed',pages.completed,pages.total)}</Text>{rechecking?<Text type="secondary" className="source-row-rechecks">{t('{0} pages awaiting rechecks',rechecking)}</Text>:null}</>:null}</div>
+            <div className="source-row-pages source-row-reviewed" title={climbs?.holds.map(hold=>`${hold.count} · ${hold.text}`).join('\n')}>
+              {climbs?.held?<><Text type="warning">{t(climbs.held===1?'1 held':'{0} held',climbs.held)}</Text>
+                <Text type="secondary" ellipsis>{t('waiting for {0}',climbs.holds[0]!.text)}</Text></>:null}
+              {climbs?.failed?<Text type="danger">{t(climbs.failed===1?'1 climb needs recovery':'{0} climbs need recovery',climbs.failed)}</Text>:null}</div>
             <div className="source-row-state" title={health.text}>{problemTotal?<Tag color={row.progress.issues.some(issue=>issue.kind==='defect')?'red':'orange'}>
               {t(problemTotal===1?'1 processing problem':'{0} processing problems',problemTotal)}</Tag>:<Text type={health.tone==='secondary'?'secondary':health.tone} ellipsis>{health.text}</Text>}</div>
-            <div className="source-row-facts">{row.progress.proposals?(row.progress.proposals.awaiting?<Text strong>{t(row.progress.proposals.awaiting===1?'1 climb to review':'{0} climbs to review',row.progress.proposals.awaiting)}</Text>:null)
-              :row.progress.facts.ready?<Text strong>{t('{0} to review',row.progress.facts.ready)}</Text>:null}</div>
+            <div className="source-row-facts">{toReview(row)?<Text strong>{t(toReview(row)===1?'1 climb to review':'{0} climbs to review',toReview(row))}</Text>:null}</div>
             <div className="source-row-action">{open(row)}</div>
           </div>
           {open_?<div className="source-row-details">
             {!archiveWorkspace?<SourceCategoryEditor sourceId={row.sourceId} canEdit={access.operate} onChanged={()=>void load()}/>:null}
-            {row.progress.details&&row.progress.facts.awaitingVerification?<Text type="secondary" className="source-readiness">{t('{0} facts awaiting verification',row.progress.facts.awaitingVerification)}</Text>:null}
             <section className="source-diagnostics" aria-label={t('Processing details')}>
               <SourceProcessing progress={row.progress} kind={row.sourceKind} onHistory={()=>{if(row.documentId)setHistory({sourceId:row.sourceId,documentId:row.documentId,displayName:row.displayName});}}/>
             </section>

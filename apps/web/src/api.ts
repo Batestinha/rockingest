@@ -673,7 +673,7 @@ export const ingestApi = {
     referrers:z.array(z.object({url:z.string(),label:z.string()}))}))})),
   choosePdf:(id:string,decision:'ingest'|'ignore',monitorMinutes:number|null=null)=>mutationJson('POST',`${WORKSPACE}/pdf-links/${id}/decision`,
     z.object({id:UuidSchema,decision:z.string(),sourceId:UuidSchema.nullable()}),{decision,monitorMinutes}),
-  sourcesOverview:(q='',offset=0,section?:'processing'|'ready_for_review'|'reviewed',category='all')=>requestJson(`${WORKSPACE}/sources-overview/v2?${queryString({q,offset,limit:30,...(section?{section}:{}),...(!archiveWorkspace?{categories:1,...(category!=='all'?{category}:{})}:{}),reviewPageProgress:1,processingDetails:1,interpretation:'v3',reviewedPages:1,humanReview:1,lifecycle:1,captureDetails:1})}`,SourceOverviewV2Schema,{signal:AbortSignal.timeout(45_000)}),
+  sourcesOverview:(q='',offset=0,section?:'processing'|'ready_for_review'|'reviewed',category='all')=>requestJson(`${WORKSPACE}/sources-overview/v2?${queryString({q,offset,limit:30,...(section?{section}:{}),...(!archiveWorkspace?{categories:1,...(category!=='all'?{category}:{})}:{}),reviewPageProgress:1,processingDetails:1,interpretation:'v3',reviewedPages:1,humanReview:1,lifecycle:1,captureDetails:1,climbDetails:1})}`,SourceOverviewV2Schema,{signal:AbortSignal.timeout(45_000)}),
   sourceCategories:()=>requestJson(`${WORKSPACE}/source-categories`,SourceCategoryListSchema),
   saveSourceCategory:(id:string,input:SourceCategoryInput)=>mutationJson('PUT',`${WORKSPACE}/source-categories/${id}`,SourceCategorySchema,input),
   sourceCategoryAssignments:(sourceId:string)=>requestJson(`${WORKSPACE}/sources/${sourceId}/categories`,SourceCategoryAssignmentSchema),

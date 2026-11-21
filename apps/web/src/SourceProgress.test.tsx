@@ -5,17 +5,19 @@ import {SourceActivityProgress,SourceCaptureProgress,SourceReviewProgress} from 
 import {publishPreferences} from './workspace-preferences.js';
 
 afterEach(()=>publishPreferences({language:'pt'}));
-it('separates pages containing reviewable facts from fully processed pages and individual fact counts',()=>{
+it('separates reading progress from what the source gave as climbs, and never counts facts',()=>{
   publishPreferences({language:'en'});
   const progress={capture:{state:'complete',pages:20,totalPages:20,bytesReceived:null},
     extraction:{completed:1,total:20},verification:{completed:1,total:20},presentation:{completed:20,total:20},
     facts:{ready:822,awaitingVerification:0,reviewed:0,pagesWithReady:18}} as SourceProgress;
   const render=()=>renderToStaticMarkup(<><SourceCaptureProgress progress={progress} kind="file"/>
     <SourceReviewProgress progress={progress}/></>).replace(/<[^>]+>/g,'');
-  for(const label of ['Pages fully extracted: 1 / 20','Pages fully checked: 1 / 20','Pages available to view: 20 / 20',
-    'Pages with facts ready to review: 18 / 20','822 individual facts ready for review'])expect(render()).toContain(label);
-  delete progress.facts.pagesWithReady;
-  expect(render()).not.toContain('Pages with facts ready to review');
+  for(const label of ['Pages fully extracted: 1 / 20','Pages fully checked: 1 / 20','Pages available to view: 20 / 20','No climbs from this source yet'])
+    expect(render()).toContain(label);
+  expect(render()).not.toMatch(/facts/u);
+  progress.climbs={listed:30,imported:12,complete:11,open:9,delivering:1,failed:0,awaitingReview:0,
+    reasons:[{code:'sector_access_incomplete',count:4},{code:'source_definition_pending',count:5}]};
+  for(const label of ['12 climbs in RockSuite','6 on the way',"4 held, waiting for its sector's parking and approach"])expect(render()).toContain(label);
 });
 it('shows durable work, the physical admission reason and required memory without claiming a finished page',()=>{
   publishPreferences({language:'en'});

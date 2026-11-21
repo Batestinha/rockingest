@@ -8,6 +8,7 @@ import {t} from './i18n.js';
 import {getPreferences} from './workspace-preferences.js';
 import {SourceCaptureProgress,SourceReviewProgress,SourceActivityProgress,progressAge} from './SourceProgress.js';
 import {hasBackgroundWork,recheckingPages} from './sourceQueue.js';
+import {climbCounts,hasClimbs} from './climbStates.js';
 import {captureBlockDetail,captureBlockText,captureBlocked,fileBlocked,websiteBlocked} from './captureBlock.js';
 
 const {Text,Paragraph}=Typography;
@@ -138,9 +139,15 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
   const settled=p.issues.filter(captureBlocked),settledText=captureBlockText(settled);
   const interpretation=p.interpretation;
   const blockers=interpretation?.schemaVersion===3?interpretation.stages.interpretation.blocked+interpretation.stages.reconciliation.blocked:0;
+  // What the source gave, as climbs, first; how far its reading is, after (user, 2026-11-21).
+  const climbs=hasClimbs(p.climbs)?climbCounts(p.climbs):undefined;
   return <>
     <div className="processing-review-summary" role="group" aria-label={t('Current processing run')}><div>
-      <Text strong>{p.proposals?t(p.proposals.awaiting===1?'1 climb to review':'{0} climbs to review',p.proposals.awaiting):t('{0} facts ready to review',p.facts.ready)} · {t('{0} / {1} pages processed',d.fullyProcessedPages,p.verification.total??'…')}</Text>
+      <Text strong>{climbs?<>{climbs.inRockSuite===null?t('Not in RockSuite yet'):t(climbs.inRockSuite===1?'1 climb in RockSuite':'{0} climbs in RockSuite',climbs.inRockSuite)} · {t('{0} on the way',climbs.onTheWay)}</>
+        :t('No climbs from this source yet')} · {t('{0} / {1} pages processed',d.fullyProcessedPages,p.verification.total??'…')}</Text>
+      {p.proposals?.awaiting?<Text strong type="success" className="source-progress-line">{t(p.proposals.awaiting===1?'1 climb to review':'{0} climbs to review',p.proposals.awaiting)}</Text>:null}
+      {climbs?.holds.map(hold=><Text key={hold.text} type="warning" className="source-progress-line">{t('{0} held, waiting for {1}',hold.count,hold.text)}</Text>)}
+      {climbs?.failed?<Text type="danger" className="source-progress-line">{t(climbs.failed===1?'1 climb needs recovery':'{0} climbs need recovery',climbs.failed)}</Text>:null}
       {rechecking>0?<Text type="secondary" className="source-progress-line">{t('{0} pages awaiting rechecks',rechecking)}</Text>:null}
       <Text type={health.tone==='secondary'?'secondary':health.tone} className="source-progress-line">{health.text}</Text>
       {!p.automatedComplete?<Text type="secondary" className="source-progress-line">
@@ -154,10 +161,9 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
       {stages.map((stage,index)=><Stage value={stage} index={index} kind={kind} key={stage.key}/>)}
       <li className={`processing-stage processing-stage-${p.automatedComplete?'complete':'pending'}`}>
         <span className="processing-stage-icon" aria-hidden="true">{p.automatedComplete?<Check size={16}/>:stages.length+1}</span>
-        <div className="processing-stage-content"><Text strong className="processing-stage-title">{t('Pages ready for review')}</Text>
+        <div className="processing-stage-content"><Text strong className="processing-stage-title">{t('Pages read')}</Text>
           <Text type="secondary" className="processing-state">{t(p.automatedComplete?'Initial processing complete':'Available so far')}</Text>
           <Text className="processing-page-count">{t('{0} / {1} pages',d.fullyProcessedPages,p.verification.total??'…')}</Text>
-          <Text>{t('{0} individual facts',p.facts.ready)}</Text>
         </div>
       </li>
     </ol>
@@ -218,7 +224,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
         {t(issue.stage)}: {t(issue.message)}{issue.retryAt?` · ${t('Automatic retry: {0}',date(issue.retryAt))}`:''}</Text>)}
     </>},{key:'timing',label:t('Historical timing and page-count details'),children:<>
       <Paragraph>{t('Processed pages have finished automated checks at least once. Later rechecks are counted separately. Individual facts may become available earlier.')}</Paragraph>
-      <Paragraph>{t('{0} pages processed · {1} facts reviewed by a person',d.fullyProcessedPages,p.facts.reviewedByPerson??p.facts.reviewed)}</Paragraph>
+      <Paragraph>{t('{0} pages processed',d.fullyProcessedPages)}</Paragraph>
       {interpretation?<>
         <Paragraph>{t('Source sections and original images are interpreted together. Review pages show the resulting evidence; page layout does not create extra interpretation work.')}</Paragraph>
         <Paragraph>{t('{0} / {1} interpretations passed their first independent review',interpretation.firstPass.accepted,interpretation.firstPass.total)}</Paragraph>

@@ -302,11 +302,18 @@ export const SourceProgressSchema=z.object({
         limits:z.object({entries:z.number().int().nonnegative(),bytes:z.number().int().nonnegative(),entry:z.number().int().nonnegative()}).partial().strict(),
         upload:z.boolean(),entry:z.string(),entryBytes:z.number().int().nonnegative(),entryPacked:z.number().int().nonnegative(),
         ratio:z.number().nonnegative(),exitCode:z.number().int(),reason:z.string(),memoryLimitBytes:z.number().int().nonnegative()}).partial().strict()
-    }).strict().optional()}).strict())
+    }).strict().optional()}).strict()),
+  // What the source gave, as climbs (opt-in climbDetails, 2026-11-21): the source's climb inventory entries, the climbs
+  // RockSuite holds from it (null until the owner reconciles), climbs still on their way and why, by reason code.
+  climbs:z.object({listed:z.number().int().nonnegative(),imported:z.number().int().nonnegative().nullable(),
+    complete:z.number().int().nonnegative().nullable(),open:z.number().int().nonnegative(),delivering:z.number().int().nonnegative(),
+    failed:z.number().int().nonnegative(),awaitingReview:z.number().int().nonnegative(),
+    reasons:z.array(z.object({code:z.string().min(1).max(80),count:z.number().int().positive()}).strict()).max(24)}).strict().optional()
 }).strict();
 // Keep the strict V1 projection available to already-loaded clients.
 export const SourceOverviewV2Schema=SourceOverviewSchema.extend({
   schemaVersion:z.literal(2),observedAt:z.string().datetime({offset:true}),
+  operationMode:z.enum(['review_all','review_doubts','automatic']).optional(),
   host:z.object({state:z.enum(['idle','busy','paused','unknown']),observedAt:z.string().datetime({offset:true}).nullable()}).strict(),
   items:z.array(SourceOverviewSchema.shape.items.element.extend({progress:SourceProgressSchema,categoryIds:z.array(z.string().uuid()).optional()})),
   categories:z.array(SourceCategorySchema).optional(),categoryCounts:z.record(z.number().int().nonnegative()).optional(),
