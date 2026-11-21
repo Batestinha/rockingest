@@ -202,6 +202,35 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertTrue(all(q>=5 for q in queued(held)),'released, its woken climbs are admitted')
             db.rollback()
 
+    def test_a_climb_whose_ticket_ran_while_held_is_ticketed_again_after_the_release(self):
+        # Cabo da Roca, 2026-11-21: tickets admitted before the hold returned at it; at the release 57 climbs had
+        # queued_generation == generation, so admission never ticketed them again.
+        from rockingest_engine import climb_work as work
+        from rockingest_engine.source_rebuild import change
+        f=self.fixture()
+        with connect() as db:
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            db.execute("""UPDATE climb_work SET state='queued',blocker='[]',generation=5,queued_generation=5,completed_generation=4
+                WHERE version_id=%s""",(f['version'],))
+            request_id=uid()
+            change(db,'hold',f['source'],request_id,None,'Explicit operator source rebuild')
+        with connect() as db:
+            jobs=[r['id'] for r in db.execute('SELECT id FROM climb_work WHERE version_id=%s',(f['version'],)).fetchall()]
+        for job in jobs:
+            work._complete(job,5)
+        with connect() as db:
+            self.assertEqual({(r['generation'],r['queued_generation'],r['completed_generation']) for r in db.execute(
+                'SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))},{(5,5,4)},'returned at the hold: ticket spent')
+            change(db,'release',f['source'],request_id,None,'Explicit operator source rebuild')
+            with patch('rockingest_engine.climb_discovery.maintain'),patch.object(work,'resume_details'):
+                work.maintain(db)
+            self.assertTrue(all(r['queued_generation']>5 for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))),
+                            'released, each parked climb gets a new ticket')
+            db.rollback()
+
     def test_a_held_completion_returns_without_waiting_for_its_climbs_row(self):
         # A wake of a held source can hold its climbs' rows for seconds; a ticket admitted before the hold returns at once.
         import threading

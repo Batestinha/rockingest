@@ -23,6 +23,12 @@ def change(db, action, source_id, request_id, actor_id, reason):
         if not prior: raise ValueError('rebuild_hold_missing')
         if prior['released_at']: return {'held': False, 'replay': True}
         db.execute('UPDATE climb_source_rebuilds SET released_at=now() WHERE id=%s', (request_id,))
+        # A ticket that ran while held returned at the hold without completing (climb_work._complete), and admission tickets a
+        # climb again only past its queued generation: each such climb is woken once (Cabo, 2026-11-21: 57 climbs, 27 of them
+        # carrying bolt words at the owner, were never ticketed again after the release).
+        db.execute('''UPDATE climb_work SET generation=generation+1,updated_at=now() WHERE source_id=%s
+            AND queued_generation>completed_generation AND generation=queued_generation
+            AND state NOT IN ('running','superseded','imported','withdrawn')''', (source_id,))
         for version in db.execute('SELECT id FROM versions WHERE source_id=%s AND current', (source_id,)).fetchall(): request(db, version['id'])
     else: raise ValueError('rebuild_action_invalid')
     audit(db, actor_id, 'rocksuite.rebuild.'+action, source_id,
