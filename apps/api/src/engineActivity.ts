@@ -61,11 +61,19 @@ const ACTIVITY_REUSE_MS=15_000;
 const ACTIVITY_KEYS=64;
 type ActivityPage=Awaited<ReturnType<typeof readSqlActivity>>;
 const readings=new WeakMap<Pool,Map<string,ReusedReading<ActivityPage>>>();
+// Platform's Hub fills `since` from its own clock to the millisecond (now − 24 h) on every read it sends, so the raw query
+// never repeats. The window's start is keyed to ACTIVITY_REUSE_MS instead, and the same default (now − 24 h) stands in when
+// there is none: a reading shared by starts that close moves the window no more than its own age already does. Each
+// statement runs with the one query of the caller that started it; everyone sharing that reading gets its window.
+function readingKey(query:ActivityQuery){
+  const since=query.since?Date.parse(query.since):Date.now()-86_400_000;
+  return JSON.stringify({...query,since:Math.floor(since/ACTIVITY_REUSE_MS)});
+}
 
 export function readEngineActivity(pool:Pool,query:ActivityQuery):Promise<ActivityPage>{
   let byQuery=readings.get(pool);
   if(!byQuery){byQuery=new Map();readings.set(pool,byQuery);}
-  const key=JSON.stringify(query);
+  const key=readingKey(query);
   let reading=byQuery.get(key);
   if(!reading){
     if(byQuery.size>=ACTIVITY_KEYS){const oldest=byQuery.keys().next().value;if(oldest!==undefined)byQuery.delete(oldest);}

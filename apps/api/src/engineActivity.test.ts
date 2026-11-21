@@ -7,18 +7,20 @@ import { readEngineActivity } from './engineActivity.js';
 // A pool that answers the activity statement after a gate opens and counts how often it ran.
 function fakePool() {
   let statements = 0;
+  const windows: string[] = [];
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const client = {
-    async query(sql: string) {
+    async query(sql: string, params?: unknown[]) {
       if (!sql.includes('WITH raw AS MATERIALIZED')) return { rows: [] };
       statements++;
+      windows.push(String(params?.[5]));
       await gate;
       return { rows: [{ tasks: [], counts: { total: statements, running: 0, waiting: 0, attention: 0 } }] };
     },
     release() {},
   };
-  return { pool: { connect: async () => client } as unknown as Pool, statements: () => statements, open: () => release() };
+  return { pool: { connect: async () => client } as unknown as Pool, statements: () => statements, windows, open: () => release() };
 }
 
 test('concurrent identical activity queries run the statement once and share its reading', async () => {
@@ -32,6 +34,19 @@ test('concurrent identical activity queries run the statement once and share its
   assert.deepEqual(a.counts, b.counts);
   assert.deepEqual((await readEngineActivity(fake.pool, query)).counts, a.counts, 'reused within its window');
   assert.equal(fake.statements(), 1);
+});
+
+test('Hub queries share a reading although Platform stamps each with its own millisecond since', async () => {
+  const fake = fakePool();
+  fake.open();
+  // As Platform's HubActivityService sends them: since = its now − 24 h, a few ms apart; then one 20 s later.
+  const hub = (since: string) => ActivityQuerySchema.parse({ view: 'active', limit: 50, since, admissionBlocks: [] });
+  await readEngineActivity(fake.pool, hub('2026-11-20T01:52:00.004Z'));
+  await readEngineActivity(fake.pool, hub('2026-11-20T01:52:00.917Z'));
+  assert.equal(fake.statements(), 1);
+  assert.deepEqual(fake.windows, ['2026-11-20T01:52:00.004Z'], 'one window for everyone sharing the reading');
+  await readEngineActivity(fake.pool, hub('2026-11-20T01:52:20.004Z'));
+  assert.equal(fake.statements(), 2, 'a window start one reuse period later is read again');
 });
 
 test('different queries and different pools never share a reading', async () => {
