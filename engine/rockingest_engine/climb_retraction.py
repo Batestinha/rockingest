@@ -46,6 +46,10 @@ ACCESS = ('APPROACH', 'PATH_SEGMENT', 'PARKING')
 CONTAINERS = ('SECTOR', 'AREA', 'REGION')
 REFRESHED = (*ACCESS, *CONTAINERS)
 _checked = {'at': None}
+# Where the next pass starts (climb id of the last candidate judged), wrapping: every candidate is judged within
+# ceil(N / READS_PER_PASS) passes. Without it each pass re-read the same first 120 of 293 and never reached the 10
+# actionable climbs past them (ingestion speed's live preview, 2026-11-21).
+_cursor = {'after': None}
 _clean = {}  # climb id -> the delivered outbox row last found carrying no held value
 
 
@@ -469,14 +473,21 @@ def switch(db, on, by, request_id):
     audit(db, None, SWITCH, RESOURCE, {'enabled': bool(on), 'by': by, 'requestId': request_id})
 
 
-def preview(db, *, snapshot=None, limit=READS_PER_PASS, climbs=()):
+def rotated(rows, after):
+    """Candidates in climb-id order, starting after ``after`` and wrapping."""
+    rows = sorted(rows, key=lambda r: r['climb_id'])
+    start = next((i for i, r in enumerate(rows) if after is not None and r['climb_id'] > after), 0)
+    return rows[start:] + rows[:start]
+
+
+def preview(db, *, snapshot=None, limit=None, climbs=()):
     """What a pass would queue, written nowhere: [{climbId, outcome, revision?, removed?, contextMoved?}]. climbs: id
-    prefixes to look at only those."""
+    prefixes to look at only those. Every candidate is judged unless limit says otherwise."""
     if snapshot is None:
         from .climb_assembly import snapshot
     owners, out = {}, []
     rows = [r for r in candidates(db) if not climbs or any(r['climb_id'].startswith(c) for c in climbs)]
-    for row in rows[:limit]:
+    for row in rows[:limit] if limit is not None else rows:
         if row['source_id'] not in owners:
             owners[row['source_id']] = snapshot(row['source_id'])
         envelope, reason = plan(db, row, owners[row['source_id']])
@@ -507,12 +518,14 @@ def maintain(db, *, clock=None, snapshot=None):
         from .climb_assembly import cached_snapshot
         snapshot = lambda source_id: cached_snapshot(source_id, db=db)
     owners, judged, queued, reads = {}, [], [], 0
-    for row in candidates(db):
+    rows = rotated(candidates(db), _cursor['after'])
+    for row in rows:
         if len(queued) >= PER_PASS or reads >= READS_PER_PASS:
             break
         if row['source_id'] not in owners:
             owners[row['source_id']] = snapshot(row['source_id'])
         reads += 1
+        _cursor['after'] = row['climb_id'] if reads < len(rows) else None
         envelope, reason = plan(db, row, owners[row['source_id']])
         if envelope is None:
             judged.append((row['climb_id'], reason))
@@ -532,6 +545,37 @@ def maintain(db, *, clock=None, snapshot=None):
     return judged
 
 
+def apply_climbs(db, prefixes, by, request_id, *, snapshot=None):
+    """Plan and queue the named climbs now, an urgent case not waiting for the rotation: switched on, audited, only those
+    climbs. Returns [(climb_id, outcome)]."""
+    from .db import audit
+    if not enabled(db):
+        raise ValueError('retraction_switch_off')
+    if not by or not request_id or not prefixes:
+        raise ValueError('retraction_apply_incomplete')
+    if snapshot is None:
+        from .climb_assembly import snapshot
+    owners, judged, queued = {}, [], []
+    for row in candidates(db):
+        if not any(row['climb_id'].startswith(prefix) for prefix in prefixes):
+            continue
+        if row['source_id'] not in owners:
+            owners[row['source_id']] = snapshot(row['source_id'])
+        envelope, reason = plan(db, row, owners[row['source_id']])
+        if envelope is None:
+            judged.append((row['climb_id'], reason))
+            continue
+        with db.transaction():
+            done = enqueue_retraction(db, envelope)
+        judged.append((row['climb_id'], 'queued' if done else 'already_queued'))
+        if done:
+            queued.append({'climbId': row['climb_id'], 'work': row['work'], 'revision': envelope['payload']['revision'],
+                           **envelope['retraction']})
+    audit(db, None, QUEUED, RESOURCE, {'climbs': queued, 'policy': POLICY, 'by': by, 'requestId': request_id,
+                                       'named': list(prefixes), 'judged': [list(j) for j in judged]})
+    return judged
+
+
 def main(argv=None):
     import argparse
     import json
@@ -541,15 +585,21 @@ def main(argv=None):
     parser.add_argument('--by')
     parser.add_argument('--request')
     parser.add_argument('--preview', action='store_true', help='read-only: what a pass would queue')
-    parser.add_argument('--climb', action='append', default=[], help='with --preview: a climb id prefix; repeat')
+    parser.add_argument('--climb', action='append', default=[], help='with --preview or --apply: a climb id prefix; repeat')
+    parser.add_argument('--apply', action='store_true', help='queue the named --climb climbs now (switched on, audited)')
     args = parser.parse_args(argv)
     with connect() as db:
         if args.switch:
             switch(db, args.switch == 'on', args.by, args.request)
             print(json.dumps({'retraction': enabled(db)}))
+        elif args.apply:
+            print(json.dumps(apply_climbs(db, tuple(args.climb), args.by, args.request), indent=2, default=str))
         elif args.preview:
             db.execute('SET TRANSACTION READ ONLY')
-            print(json.dumps(preview(db, climbs=tuple(args.climb)), indent=2, ensure_ascii=False, default=str))
+            total = sum(1 for r in candidates(db) if not args.climb or any(r['climb_id'].startswith(c) for c in args.climb))
+            out = preview(db, climbs=tuple(args.climb))
+            print(json.dumps({'judged': len(out), 'of': total, 'wouldQueue': sum(1 for o in out if o['outcome'] == 'would_queue'),
+                              'climbs': out}, indent=2, ensure_ascii=False, default=str))
             db.rollback()
         else:
             print(json.dumps({'retraction': enabled(db)}))

@@ -174,5 +174,67 @@ class ItsOwnSealAndNoSideEffects(unittest.TestCase):
             retraction.switch(None, True, '', 'r')
 
 
+
+class RotatingPasses(unittest.TestCase):
+    """sidecar-e7, 2026-11-21: 293 candidates, 120 read per pass from the same start, and the 10 actionable ones past 120
+    were never reached."""
+    class Db:
+        def __init__(self):
+            self.queued = []
+
+        def transaction(self):
+            import contextlib
+            return contextlib.nullcontext()
+
+    def rows(self):
+        return [{'climb_id': 'a%04d' % i, 'source_id': 's', 'work': 'w'} for i in range(150)] + \
+            [{'climb_id': 'b0151', 'source_id': 's', 'work': 'w'}]
+
+    def plan(self, db, row, owner):
+        if row['climb_id'] != 'b0151':
+            return None, 'nothing_held'
+        return {'payload': {'revision': 3}, 'retraction': {'removed': ['x']}}, None
+
+    def patched(self, *, on=True):
+        from unittest.mock import patch
+        import contextlib
+        stack = contextlib.ExitStack()
+        stack.enter_context(patch.object(retraction, 'candidates', side_effect=lambda db: self.rows()))
+        stack.enter_context(patch.object(retraction, 'plan', side_effect=self.plan))
+        stack.enter_context(patch.object(retraction, 'enqueue_retraction', return_value=True))
+        stack.enter_context(patch.object(retraction, 'enabled', return_value=on))
+        stack.enter_context(patch('rockingest_engine.db.audit'))
+        stack.enter_context(patch.dict(retraction._cursor, {'after': None}))
+        stack.enter_context(patch.dict(retraction._checked, {'at': None}))
+        return stack
+
+    def test_a_candidate_past_the_first_reads_is_queued_by_the_second_pass(self):
+        with self.patched():
+            first = retraction.maintain(self.Db(), clock=lambda: 0, snapshot=lambda source: {})
+            self.assertEqual((len(first), [c for c, o in first if o == 'queued']), (retraction.READS_PER_PASS, []))
+            second = retraction.maintain(self.Db(), clock=lambda: retraction.EVERY_SECONDS + 1, snapshot=lambda source: {})
+            self.assertIn(('b0151', 'queued'), second)
+            self.assertEqual(second[0][0], 'a%04d' % retraction.READS_PER_PASS, 'the second pass starts where the first stopped')
+            third = retraction.maintain(self.Db(), clock=lambda: 2 * retraction.EVERY_SECONDS + 2, snapshot=lambda source: {})
+            # 30 + 1 + 89 read in pass 2 (it wrapped): pass 3 carries on from there.
+            self.assertEqual(third[0][0], 'a0089', 'the rotation carries on across the wrap')
+
+    def test_apply_touches_only_the_named_climbs_and_refuses_while_off(self):
+        with self.patched(on=False):
+            with self.assertRaises(ValueError):
+                retraction.apply_climbs(self.Db(), ('b01',), 'sidecar-e7', 'r', snapshot=lambda source: {})
+        with self.patched():
+            judged = retraction.apply_climbs(self.Db(), ('b01',), 'sidecar-e7', 'r', snapshot=lambda source: {})
+            self.assertEqual(judged, [('b0151', 'queued')])
+            with self.assertRaises(ValueError):
+                retraction.apply_climbs(self.Db(), ('b01',), '', 'r', snapshot=lambda source: {})
+
+    def test_the_preview_judges_every_candidate_by_default(self):
+        from unittest.mock import patch
+        with self.patched(), patch.object(retraction, 'plan', return_value=(None, 'nothing_held')):
+            out = retraction.preview(self.Db(), snapshot=lambda source: {})
+            self.assertEqual(len(out), 151)
+
+
 if __name__ == '__main__':
     unittest.main()
