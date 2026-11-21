@@ -112,6 +112,16 @@ class SeatSeconds(unittest.TestCase):
         self.assertAlmostEqual(root_value.expected_seconds(read, LIVE), 727 + 37)
         self.assertAlmostEqual(root_value.expected_seconds(unit('d', kind='diagnose_interpretation'), LIVE), 64 + 34 + 37)
 
+    def test_a_27_day_review_keeps_its_place_against_fresh_reviews_in_either_unit(self):
+        # 16h's approved balance (sidecar-e7): Cabo's 27-day reviews holding ~2 climbs ranked ~#10, ahead of fresh reviews
+        # holding up to ~15. Per seat-minute (16i) the break-even must stay there, between 13 and 17 climbs.
+        old = unit('old', waited=27)
+        for known in (None, LIVE):
+            for fresh_credit, winner in ((13.0, 'old'), (17.0, 'fresh')):
+                credits = {('v', 'old'): {'credit': 2.0}, ('v', 'fresh'): {'credit': fresh_credit}}
+                chosen = root_value.best([old, unit('fresh')], credits, {}, NOW, known)
+                self.assertEqual(chosen['id'], winner, (known is not None, fresh_credit))
+
     def test_a_versions_own_median_counts_and_unseen_kinds_cost_the_default(self):
         known = {'kind': dict(LIVE['kind']), 'version': {('fast', 'understand'): 300.0}}
         self.assertEqual(root_value.call_seconds('understand', 'fast', known), 300.0)
