@@ -88,6 +88,28 @@ class TheOnlyParkingOfTheArea(unittest.TestCase):
         printed = context([{**pin, 'basis': 'printed'}], said=[('x', {'shared': 'page of Praia da Ursa'})])
         self.assertIsNone(access.only_parking(printed), 'a pin, not a printed parking of the sibling')
 
+    def test_a_confirmed_sibling_pin_is_written_citing_that_pin_never_a_keyerror(self):
+        # Cabo da Roca, 2026-11-21: Praia Adraga's only parking is the pin Praia do Cavalo's page maps. A map pin has no
+        # fact id in the context, and parking['fact'] rolled back the whole positions pass every round once O0 was confirmed.
+        pin = {'name': 'Parking Praia Cavalo', 'point': [-9.4803, 38.8167], 'basis': 'map_pin', 'sharedFrom': 'page of Praia do Cavalo'}
+        page = context([pin], said=[('Estacionar no parque da Praia do Cavalo.', {'shared': 'page of Praia do Cavalo'})])
+        self.assertIn('O0', [c['id'] for c in access.claims(page, EMPTY)])
+        with patch('rockingest_engine.climbing_core.validate_claim'):
+            self.assertEqual(access.wanted_facts(page, EMPTY, set()), [])
+            ((field, identity, value, line),) = access.wanted_facts(page, EMPTY, {'O0'})
+        self.assertEqual((field, identity), ('served_by_parking', 'sector-key|v2|Parking Praia Cavalo'))
+        self.assertEqual(value['parking']['point'], pin['point'])
+        self.assertEqual(line, {'fact': None, 'inheritedFrom': 'page of Praia do Cavalo',
+                                'pin': {'name': 'Parking Praia Cavalo', 'point': pin['point']}}, 'apply cites the map fact of that pin')
+
+    def test_an_uncited_fact_is_skipped_and_said_once_while_the_rest_of_the_pass_is_written(self):
+        source = inspect.getsource(access.apply)
+        self.assertIn('cited = cited_fact(db, version, line, structure)', source)
+        self.assertIn('uncited.append(identity)', source)
+        self.assertLess(source.index('uncited.append(identity)'), source.index('continue', source.index('uncited.append(identity)')))
+        self.assertIn("'access.sector_citation_missing'", source)
+        self.assertNotIn("(line['fact'],)", source, 'the citation is looked up through cited_fact only')
+
     def test_the_verifier_is_told_what_the_flag_means(self):
         self.assertIn('"onlyParking"', access.VERIFY_PROMPT)
         self.assertIn("'onlyParking': True", inspect.getsource(access.perform_verify))
@@ -172,6 +194,62 @@ class WhatTheAreaStates(unittest.TestCase):
     def test_a_sector_outside_any_area_lists_none(self):
         lone = {'nodes': {self.sector: {'kind': 'SECTOR', 'name': 'Lone', 'parentSubjectId': None}}, 'legacy': {}}
         self.assertEqual(access.area_parkings(self.db, self.version, lone, self.sector), [])
+
+
+@unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
+class TheCitationOfAnInheritedPin(unittest.TestCase):
+    """cited_fact: a map pin's citation is its sibling's own map fact, by name and point (Cabo da Roca, 2026-11-21)."""
+    POINT = [-9.4987, 38.7804]
+
+    def setUp(self):
+        import psycopg
+        from psycopg.rows import dict_row
+        from rockingest_engine import map_access
+        url = urlsplit(os.environ['ENGINE_DATABASE_URL'])
+        self.assertIn(url.hostname, ('localhost', '127.0.0.1', 'database-test'))
+        self.assertEqual(url.path, '/rockingest_test')
+        self.db = psycopg.connect(os.environ['ENGINE_DATABASE_URL'], row_factory=dict_row)
+        self.addCleanup(self.db.close)
+        self.db.execute('''CREATE TEMP TABLE facts(id uuid,version_id uuid,subject_key text,field text,value jsonb,citation jsonb,
+              evidence_sha256 text,page_id uuid,recipe text,superseded boolean DEFAULT false,removed boolean DEFAULT false);
+            CREATE TEMP TABLE guide_outline_nodes(entity_key text,version_id uuid,subject_id uuid);''')
+        self.version = {'id': str(uuid4())}
+        self.sibling, self.other = str(uuid4()), str(uuid4())
+        self.structure = {'nodes': {self.sibling: {'kind': 'SECTOR', 'name': 'Praia da Ursa'},
+                                    self.other: {'kind': 'SECTOR', 'name': 'Cabo da Roca'}}}
+        self.recipe = map_access.RECIPE
+        for subject in (self.sibling, self.other):
+            self.db.execute('INSERT INTO guide_outline_nodes VALUES(%s,%s,%s)', ('key-' + subject, self.version['id'], subject))
+
+    def pin_fact(self, subject, fact_id, page, *, point=POINT, **flags):
+        self.db.execute('''INSERT INTO facts(id,version_id,subject_key,field,value,citation,evidence_sha256,page_id,recipe,superseded)
+            VALUES(%s,%s,%s,'served_by_parking',%s,%s,%s,%s,%s,%s)''',
+            (fact_id, self.version['id'], 'key-' + subject, Jsonb({'parking': {'name': 'Parking Farol Cabo Roca', 'point': point}}),
+             Jsonb({'page': page}), 'e' + page, page, self.recipe, flags.get('superseded', False)))
+
+    def line(self, **pin):
+        return {'fact': None, 'inheritedFrom': 'page of Praia da Ursa',
+                'pin': {'name': 'Parking Farol Cabo Roca', 'point': self.POINT, **pin}}
+
+    def test_the_sibling_s_own_map_fact_not_another_page_pinning_the_same_lot(self):
+        self.pin_fact(self.other, '00000000-0000-4000-8000-000000000001', str(uuid4()))  # the lighthouse lot on another page
+        page = str(uuid4())
+        self.pin_fact(self.sibling, 'ffffffff-0000-4000-8000-000000000001', page)
+        cited = access.cited_fact(self.db, self.version, self.line(), self.structure)
+        self.assertEqual((str(cited['page_id']), cited['citation'], cited['evidence_sha256']), (page, {'page': page}, 'e' + page))
+
+    def test_a_pin_whose_map_fact_is_gone_or_moved_cites_nothing(self):
+        self.pin_fact(self.sibling, str(uuid4()), str(uuid4()), superseded=True)
+        self.pin_fact(self.sibling, str(uuid4()), str(uuid4()), point=[-9.49, 38.79])
+        self.assertIsNone(access.cited_fact(self.db, self.version, self.line(), self.structure))
+        self.assertIsNone(access.cited_fact(self.db, self.version, {**self.line(), 'inheritedFrom': 'page of Renamed'}, self.structure))
+        self.assertIsNone(access.cited_fact(self.db, self.version, {'fact': None, 'inheritedFrom': 'area X'}, self.structure))
+
+    def test_a_line_with_its_own_fact_is_cited_by_that_fact(self):
+        own = str(uuid4()); page = str(uuid4())
+        self.pin_fact(self.other, own, page)
+        cited = access.cited_fact(self.db, self.version, {'fact': own, 'inheritedFrom': 'area São Pedro'}, self.structure)
+        self.assertEqual(str(cited['page_id']), page)
 
 
 if __name__ == '__main__':

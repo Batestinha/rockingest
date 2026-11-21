@@ -1136,11 +1136,14 @@ def wanted_facts(context, reading, confirmed, held=None):
                            _line_of(context, stated['quote'])))
     only = only_parking(context) if 'O0' in confirmed and inheriting(context, reading) else None
     if only:
-        # The only parking the area states, verified for this sector, cited as the area's own statement of it.
+        # The only parking the area states, verified for this sector, cited as the area's own statement of it. A pin
+        # its sibling's page maps carries no fact id in the context (Cabo da Roca, 2026-11-21: KeyError 'fact' rolled
+        # back the whole positions pass every round), so it names the pin and apply cites that map fact.
         _ref, parking = only
         wanted.append(('served_by_parking', f"{sector}|v2|{parking['name']}",
                        {'schemaVersion': 1, 'parking': _parking_value(parking), 'evidence': only_quote(parking)},
-                       {'fact': parking['fact'], 'inheritedFrom': parking['sharedFrom']}))
+                       {'fact': parking.get('fact'), 'inheritedFrom': parking.get('sharedFrom'),
+                        **({} if parking.get('fact') else {'pin': {'name': parking.get('name'), 'point': parking.get('point')}})}))
     for index, approach in enumerate(reading['approaches']):
         if not shared_confirmed(context, reading, confirmed, f'SA{index}'):
             continue  # Words read for another place that were not confirmed for this sector.
@@ -1265,6 +1268,31 @@ def adopted_subjects(structure, node):
 RETIRED_KINDS = {'served_by_parking': 'parkings', 'approach_route': 'approaches'}
 
 
+def cited_fact(db, version, line, structure=None):
+    """The citation, evidence and page a written access fact takes: its line's own fact, or, for the pin a sibling's page
+    maps (an only parking the context lists without a fact id), the map fact sector_context took it from: that
+    sibling's served_by_parking of the same name and point (one parking pinned on seven Cabo pages is seven facts; the
+    sibling's is the one the reading saw). The context stays as asked: its digest is the reading's key, so adding the
+    id would read every such sector again. None when it is gone: that one fact is not written."""
+    if line.get('fact'):
+        return db.execute('SELECT citation,evidence_sha256,page_id FROM facts WHERE id=%s', (line['fact'],)).fetchone()
+    pin = line.get('pin') or {}
+    nodes = (structure or {}).get('nodes') or {}
+    siblings = sorted(subject for subject, node in nodes.items()
+                      if 'page of ' + (node.get('name') or 'another sector') == line.get('inheritedFrom'))
+    if not pin.get('name') or not siblings:
+        return None
+    from psycopg.types.json import Jsonb
+    from . import map_access
+    return db.execute('''SELECT f.citation,f.evidence_sha256,f.page_id FROM facts f
+        JOIN guide_outline_nodes n ON n.entity_key=f.subject_key AND n.version_id=f.version_id
+        WHERE f.version_id=%s AND n.subject_id=ANY(%s::uuid[]) AND f.recipe=%s AND f.field='served_by_parking'
+        AND NOT f.superseded AND NOT f.removed AND f.value->'parking'->>'name'=%s
+        AND f.value->'parking'->'point' IS NOT DISTINCT FROM %s::jsonb ORDER BY n.subject_id,f.id LIMIT 1''',
+        (version['id'], siblings, map_access.RECIPE, pin['name'],
+         None if pin.get('point') is None else Jsonb(pin['point']))).fetchone()
+
+
 def apply(db, version, eligible_subjects=None):
     """Publish each sector's settled reading, and retire only THAT sector's whole-guide (v1) facts, once."""
     from psycopg.types.json import Jsonb
@@ -1293,15 +1321,16 @@ def apply(db, version, eligible_subjects=None):
                                                     {'reading': str(unit['id']), 'confirmed': len(confirmed)}) is not None:
             woke += 1
         context = unit['input']['context']
-        keep, held, collisions = set(), [], []
+        keep, held, collisions, uncited = set(), [], [], []
         wanted = wanted_facts(context, unit['receipt']['reading'], confirmed, held)
         if held and not db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='access.sector_held' LIMIT 1''',
                                    (unit['id'],)).fetchone():
             from .db import audit
             audit(db, None, 'access.sector_held', unit['id'], {'sector': key, 'held': held, 'policy': UNIT_VERSION})
         for field, identity, value, line in wanted:
-            cited = db.execute('SELECT citation,evidence_sha256,page_id FROM facts WHERE id=%s', (line['fact'],)).fetchone()
+            cited = cited_fact(db, version, line, structure)
             if not cited:
+                uncited.append(identity)  # This one fact waits; the sector stays incomplete and the rest is written.
                 continue
             identifier = stable_id(version['id'], key, RECIPE, field, identity)
             if str(identifier) in keep:
@@ -1325,6 +1354,11 @@ def apply(db, version, eligible_subjects=None):
                 fact_revisions.materialize(db, found, subject_id=str(subject['source_subject_id']), observation=str(observation),
                                            visibility='MEMBERS', successor=True)
                 written.append(identifier)
+        if uncited and not db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='access.sector_citation_missing'
+                LIMIT 1''', (unit['id'],)).fetchone():
+            from .db import audit
+            audit(db, None, 'access.sector_citation_missing', unit['id'], {'sector': key, 'identities': uncited[:20],
+                  'policy': UNIT_VERSION})
         if collisions and not db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='access.sector_identity_collision'
                 LIMIT 1''', (unit['id'],)).fetchone():
             from .db import audit
