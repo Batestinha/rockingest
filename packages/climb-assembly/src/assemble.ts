@@ -139,15 +139,34 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
   const input=AssemblyInputSchema.parse(raw);
   if(input.snapshot.sourceId!==input.sourceId)throw Error('assembly_source_binding');
   const aliases=new Map(input.snapshot.aliases),settled=new Set(input.settledSubjectIds);
-  const canonical=(subject:string)=>aliases.get('climbing_ingest:'+input.sourceId+':'+subject)??aliases.get(input.sourceId+':'+subject)??
-    identity('climbing-source:climbing_ingest:'+input.sourceId+':'+subject);
-  const representative=new Map<string,string>();
-  for(const id of [...new Set(input.rows.map(r=>r.fact.sourceSubjectId))].sort())if(!representative.has(canonical(id)))representative.set(canonical(id),id);
-  const subjectFor=(id:string)=>representative.get(canonical(id))??id;
+  const owned=(subject:string)=>aliases.get('climbing_ingest:'+input.sourceId+':'+subject)??aliases.get(input.sourceId+':'+subject);
   // The verified guide outline owns its places' identity, names and parents. An earlier reading of one of
   // its places contributes the rest of its reviewed evidence to that place, and access stated on a rock
   // belongs to the sector that holds it. Such evidence never claims the reading's identity (no alias).
   const outline=new Map(Object.entries(input.outlineEvidence??{})),outlineAccess=new Map(Object.entries(input.outlineAccess??{}));
+  // A place the owner already holds under an earlier reading stays that record when an outline adopts the reading
+  // (Serra da Freita, 2026-11-21: an outline written after delivery gave its sector, area and region new ids, and
+  // only a colliding parking alias kept a second set of containers from the owner). Only a record of the outline
+  // place's own kind, and only when every reading of the place names the same one; the place's own aliases join it.
+  // Otherwise the place keeps its new identity and the producer holds the climb (context_identity_unresolved).
+  const heldKind=new Map(input.snapshot.records.map(s=>[s.record.id,s.record.kind] as [string,string]));
+  const placeKind=new Map<string,string>();
+  for(const r of input.rows)if(!placeKind.has(r.fact.sourceSubjectId)){
+    try{placeKind.set(r.fact.sourceSubjectId,sourceRecordKind(r.fact.subjectKind));}catch{/* not a climbing place */}
+  }
+  const adopted=new Map<string,string|null>();
+  for(const [reading,place] of outline){
+    const held=owned(reading);
+    if(owned(place)||!held||heldKind.get(held)!==placeKind.get(place))continue;
+    adopted.set(place,adopted.has(place)&&adopted.get(place)!==held?null:held);
+  }
+  const canonical=(subject:string)=>owned(subject)??adopted.get(subject)??
+    identity('climbing-source:climbing_ingest:'+input.sourceId+':'+subject);
+  // An outline place, not one of its earlier readings, represents a record they share.
+  const representative=new Map<string,string>();
+  for(const id of [...new Set(input.rows.map(r=>r.fact.sourceSubjectId))].sort((a,b)=>Number(outline.has(a))-Number(outline.has(b))||(a<b?-1:a>b?1:0)))
+    if(!representative.has(canonical(id)))representative.set(canonical(id),id);
+  const subjectFor=(id:string)=>representative.get(canonical(id))??id;
   const ownKind=new Map<string,string>();
   for(const row of input.rows)if(!outline.has(row.fact.sourceSubjectId))ownKind.set(subjectFor(row.fact.sourceSubjectId),row.fact.subjectKind);
   const groups=new Map<string,CurrentSourceFact[]>(),identityRows=new Set<string>(),placeEvidence=new Set<string>(),accessRows=new Set<string>();

@@ -379,6 +379,87 @@ describe('producer-owned climb assembly',()=>{
   });
 });
 
+describe('an outline written after delivery keeps the places the owner holds',()=>{
+  // Serra da Freita, 2026-11-21: the outline adopted the delivered sector, area and region as earlier readings of
+  // new places, and the next assembly gave all three new ids; only a colliding parking alias kept the duplicates out.
+  const as=<R extends {fact:SourceProjectionFact}>(subject:string,kind:string,r:R):R=>({...r,fact:{...r.fact,sourceSubjectId:subject,subjectKind:kind}});
+  const claim={schemaVersion:1,name:null,parking:{name:'Delta Idoia (Parking)',point:null,where:'By the dam'},directions:'Follow the track',
+    minutes:null,metres:null,steepnessStars:null,safetyStars:null,line:null,lineOrigin:null};
+  const delivered=(parking:boolean)=>{
+    const f=fixture(),reading=randomUUID(),held=randomUUID();
+    const before=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    const sector=before.records.find(r=>r.fields.kind==='SECTOR')!;
+    f.input.rows.push(as(reading,'sector',f.row('sector','name','Delta Idoia')),
+      as(reading,'sector',f.row('sector','subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:f.ids.area})),
+      as(reading,'sector',f.row('sector','description','Granite blocks below the dam.')),
+      ...(parking?[as(reading,'sector',f.row('sector','approach_route',claim))]:[]));
+    f.input.snapshot.aliases=[['climbing_ingest:'+f.input.sourceId+':'+reading,held],[f.input.sourceId+':'+reading,held]];
+    const heldRecord={...newSourceRecord(held,{key:'rocksuite:'+f.input.sourceId+':'+held,revision:2,withdrawn:false,
+      fields:sector.fields,claimIds:sector.evidenceIds}),independent:false};
+    f.input.snapshot.records=[heldRecord];
+    return {f,reading,held,heldRecord,input:{...f.input,climbSubjectId:f.ids.climb,outlineEvidence:{[reading]:f.ids.sector}},newId:sector.id};
+  };
+  for(const parking of [true,false])it(parking?'the Serra da Freita shape: the sector stays the delivered record':
+      'without a colliding parking alias (the dangerous case) the sector still stays the delivered record',()=>{
+    const {f,reading,held,input,newId}=delivered(parking);
+    const c=assembleClimb(input);
+    expect(c.errors).toEqual([]);
+    const sector=c.records.find(r=>r.fields.kind==='SECTOR')!;
+    expect(sector.id).toBe(held);
+    expect(sector.id).not.toBe(newId);
+    expect(sector.aliases).toEqual(['climbing_ingest:'+f.input.sourceId+':'+f.ids.sector,f.input.sourceId+':'+f.ids.sector]);
+    expect(sector.fields.sources.map(s=>s.subjectId)).toEqual([f.ids.sector,reading]);
+    expect(c.records.find(r=>r.fields.kind==='BOULDER')!.fields.parentId).toBe(held);
+    expect(c.dependencies).toContain(f.ids.sector);
+    expect(c.retireLegacyContext.some(r=>r.id===held)).toBe(false);
+    // Every climb of the place, delivered before or never, is on the kept record (not only re-deliveries).
+    const never=assembleClimb({...input,climbSubjectId:f.ids.neighbour});
+    expect(never.errors).toEqual([]);
+    expect(never.records.find(r=>r.fields.kind==='SECTOR')!.id).toBe(held);
+    expect(never.id).not.toBe(c.id);
+  });
+  it('a genuinely new place, or one whose reading the owner does not hold, gets its own new id',()=>{
+    const {f,reading,input,newId}=delivered(false);
+    const fresh=assembleClimb({...input,snapshot:{...input.snapshot,aliases:[],records:[]}});
+    expect(fresh.records.find(r=>r.fields.kind==='SECTOR')!.id).toBe(newId);
+    const unread=assembleClimb({...input,outlineEvidence:{}});
+    expect(unread.records.find(r=>r.fields.kind==='SECTOR')!.id).toBe(newId);
+    expect(reading).not.toBe(f.ids.sector);
+  });
+  it('never revives an archived record beside a live twin of the place, and revives one that has none',()=>{
+    // Cabo, 2026-11-21 (a2's census): CLIFF b25b984c "Placa Deitada", archived, still owns the earlier reading's alias
+    // beside the live cb4871ec that owns the outline place's own alias.
+    const {f,reading,held,heldRecord,input}=delivered(false),live=randomUUID();
+    const archived={...heldRecord,record:{...heldRecord.record,stage:'ARCHIVED' as const}};
+    const twin={...heldRecord,record:{...heldRecord.record,id:live}};
+    const node=assembleClimb({...input,snapshot:{...input.snapshot,records:[archived,twin],
+      aliases:[...input.snapshot.aliases,['climbing_ingest:'+f.input.sourceId+':'+f.ids.sector,live]]}});
+    expect(node.records.find(r=>r.fields.kind==='SECTOR')!.id).toBe(live);
+    const other=randomUUID();
+    f.input.rows.push(as(other,'sector',f.row('sector','description','Same place, read again.')));
+    const reread=assembleClimb({...input,rows:f.input.rows,outlineEvidence:{...input.outlineEvidence,[other]:f.ids.sector},
+      snapshot:{...input.snapshot,records:[archived,twin],aliases:[...input.snapshot.aliases,['climbing_ingest:'+f.input.sourceId+':'+other,live]]}});
+    expect([held,live]).not.toContain(reread.records.find(r=>r.fields.kind==='SECTOR')!.id);
+    const revived=assembleClimb({...input,snapshot:{...input.snapshot,records:[archived]}});
+    expect(revived.records.find(r=>r.fields.kind==='SECTOR')!.id).toBe(held);
+    expect(reading).not.toBe(live);
+  });
+  it('never takes a record of another kind, or one of two records the readings disagree on',()=>{
+    const {f,held,heldRecord,input,newId}=delivered(false);
+    const boulder={...heldRecord,record:{...heldRecord.record,kind:'BOULDER' as const}};
+    const inside=assembleClimb({...input,snapshot:{...input.snapshot,records:[boulder]}});
+    expect(inside.records.find(r=>r.fields.kind==='SECTOR')!.id).toBe(newId);
+    const other=randomUUID(),second=randomUUID();
+    f.input.rows.push(as(second,'sector',f.row('sector','name','Delta Idoia again')));
+    const twin={...heldRecord,record:{...heldRecord.record,id:other}};
+    const contested=assembleClimb({...input,rows:f.input.rows,outlineEvidence:{...input.outlineEvidence,[second]:f.ids.sector},
+      snapshot:{...input.snapshot,aliases:[...input.snapshot.aliases,['climbing_ingest:'+f.input.sourceId+':'+second,other]],
+        records:[heldRecord,twin]}});
+    const sector=contested.records.find(r=>r.fields.kind==='SECTOR')!;
+    expect([held,other]).not.toContain(sector.id);
+  });
+});
+
 it('puts a route on a cliff even where the guide calls its rock a boulder, and leaves a problems-only boulder a boulder',()=>{
   // Only bouldering problems get a physical boulder; trad and sport are always on cliffs (user, 2026-11-20): Boulder
   // Azul (Cabo da Roca) is "a small overhanging boulder" whose climbs are roped crack lines.

@@ -426,6 +426,66 @@ def owner_holds(checked, head, last, release, retire, added=()):
                for prior, revision, hashed, reference in checked)
 
 
+def unresolved_context_identity(candidate, owner, source_id):
+    """context_identity_unresolved:<record> for each record of this climb whose sources name a subject of this source
+    the owner already holds under another record of the same kind.
+
+    Serra da Freita, 2026-11-21: an outline written after delivery adopted the delivered sector, area and region as
+    earlier readings of new places; the next assembly gave all three new ids, and only a colliding parking alias kept
+    a second set of containers from the owner. The assembler now keeps such a place on its delivered record; this
+    holds the climb, with its reason, wherever it still could not (two records for one place, another kind)."""
+    aliases = dict(owner.get('aliases') or [])
+    kinds = {s['record']['id']: s['record'].get('kind') for s in owner.get('records') or []}
+    source_id = str(source_id)
+    found = set()
+    for record in candidate.get('records') or []:
+        if 'referenceRevision' in record:
+            continue
+        fields = record.get('fields') or {}
+        for stated in fields.get('sources') or []:
+            subject = stated.get('subjectId')
+            if not subject or str(stated.get('sourceId') or source_id) != source_id:
+                continue
+            held = aliases.get(f'climbing_ingest:{source_id}:{subject}') or aliases.get(f'{source_id}:{subject}')
+            if held and held != record['id'] and kinds.get(held) and family(kinds.get(held)) == family(fields.get('kind')):
+                found.add('context_identity_unresolved:' + record['id'])
+    return sorted(found)
+
+
+CHAIN_KINDS = ('REGION', 'AREA', 'SECTOR', 'CLIFF', 'BOULDER')
+# A boulder and a cliff are one physical rock: a kind correction keeps the rock's record (user, 2026-11-20), so a rock
+# read again as the other kind is the same place, never a second record beside the first (sidecar-e7, 2026-11-21).
+FAMILY = {'CLIFF': 'ROCK', 'BOULDER': 'ROCK'}
+
+
+def family(kind):
+    return FAMILY.get(kind, kind)
+
+
+def changed_chain(candidate, delivered):
+    """context_identity_changed:<kind>:<old>-><new> for each container kind (ROCK for cliff and boulder alike) of a
+    climb the owner holds whose records
+    differ from its last delivered UPSERT's (sidecar-e7, 2026-11-21: also renames like a region read again under
+    another name, and anything not foreseen; a legitimate move waits with this reason for review).
+
+    Not a change: a kind only one of the two chains has; leaving a generated placeholder ("Unlocated · sector", no
+    alias and no reference: not a place the source named); a record this envelope retires as legacy context."""
+    if not delivered:
+        return []
+    retired = {r['id'] for r in candidate.get('retireLegacyContext') or []}
+    found = []
+    for kind in dict.fromkeys(family(k) for k in CHAIN_KINDS):
+        old = {r['id'] for r in delivered if family((r.get('fields') or {}).get('kind')) == kind and r['id'] != candidate['id']
+               and ('referenceRevision' in r or r.get('aliases'))}
+        new = {r['id'] for r in candidate.get('records') or []
+               if family((r.get('fields') or {}).get('kind')) == kind and r['id'] != candidate['id']}
+        if not old or not new or old == new:
+            continue
+        added = ','.join(sorted(new - old)) or '-'
+        found += [f'context_identity_changed:{kind}:{gone}->{added}' for gone in sorted(old - new - retired)]
+    return found
+
+
 def payload_basis(owner,climb_id):
     return next((h for h in owner['heads'] if h['climb_id']==climb_id),None)
 
@@ -549,6 +609,10 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         # hold the climb for review of its import proposal (climb_proposals).
         from .climb_proposals import gate
         gate(db, version, candidate)
+    # A place the owner holds under another record is never sent again under a new one (a duplicate container).
+    identity_holds = unresolved_context_identity(candidate, owner, version['source_id'])
+    if identity_holds:
+        candidate['errors'] = sorted({*candidate['errors'], *identity_holds})
     # Preparation and processing status participate in the immutable assembly identity.
     # The same facts becoming complete must produce a new envelope.
     candidate['dependencySha256']=wire_digest([candidate['dependencySha256'], candidate['records']])
@@ -588,6 +652,16 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         raise ValueError('climb_source_version_unavailable')
     records, checked = [], []
     head = next((h for h in owner['heads'] if h['climb_id'] == candidate['id']), None)
+    if head:
+        # The places a delivered climb sits in keep their records: checked before any revision is written.
+        delivered = db.execute('''SELECT payload->'records' records FROM climb_outbox WHERE source_id=%s AND climb_id=%s
+            AND state='delivered' AND payload->>'operation'='UPSERT' ORDER BY revision DESC LIMIT 1''',
+            (version['source_id'], candidate['id'])).fetchone()
+        changed = changed_chain(candidate, delivered['records'] if delivered else None)
+        if changed:
+            candidate['errors'] = sorted({*candidate['errors'], *changed})
+            db.execute('UPDATE climb_assemblies SET state=%s,candidate=%s WHERE id=%s', ('pending', Jsonb(candidate), identifier))
+            return
     for record in candidate['records']:
         if 'referenceRevision' in record:
             checked.append((None, record['referenceRevision'], None, True))
