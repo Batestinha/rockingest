@@ -861,6 +861,16 @@ def prioritize_pending(db):
         AND EXISTS(SELECT 1 FROM climb_proposals p WHERE p.work_id=w.id AND p.state='approved' AND p.updated_at>w.updated_at)
         LIMIT 64''', (QUEUE, POLICY, REVIEW_BLOCKER + '%')).fetchall()
     fresh_ids+=[r['workflow_uuid'] for r in reviewed if r['workflow_uuid'] not in fresh_ids]
+    # A delivered climb asked to derive its walk again under new rules (walk_rederive), not judged since: its re-send is
+    # what the user asked for ("resend all imported walks", 2026-11-21), so it is admitted ahead of the retained backlog.
+    # Admission hint only: the delivery pacer paces what it sends, and assembly checks every proof itself.
+    from .walk_rederive import ACTION as REDERIVE, RESOURCE as REDERIVE_RESOURCE
+    rederived=db.execute('''SELECT q.workflow_uuid '''+scope+''' AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
+        AND w.state NOT IN ('running','superseded') AND (w.retry_at IS NULL OR w.retry_at<=now())
+        AND EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=%s AND a.action=%s AND a.details->>'workId'=w.id::text
+            AND a.created_at>=w.updated_at)
+        LIMIT 64''', (QUEUE, POLICY, REDERIVE_RESOURCE, REDERIVE)).fetchall()
+    fresh_ids+=[r['workflow_uuid'] for r in rederived if r['workflow_uuid'] not in fresh_ids]
     # A technical failure can leave a ready assembly behind or prevent the
     # first assembly altogether. Its due retry uses that partition's existing
     # slot; an empty blocker list on unseen work is not a reason to postpone
