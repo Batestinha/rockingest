@@ -1536,6 +1536,13 @@ def request_claim_recheck(db, identifier, targets, reason, request_id, *, techni
             and u['input'].get('repairPlan') is None
             and u['input'].get('evidenceScope') is None
             and u['input'].get('revisionId')==str(row['revision_id']))
+        if technical:
+            from .interpretation_budget import person_epoch
+            if person_epoch(db, row):
+                # A person's epoch keeps its planned work: an assembly recheck neither replaces nor checkpoints it; it
+                # waits and the next assembly pass asks again (sidecar-e7, 2026-11-21: Penoita's repair 65e0bf47 was
+                # replaced mid-epoch and the cap closed the epoch before the person's cycle finished).
+                raise ValueError('recheck_work_in_progress')
         from .climb_plan_checkpoint import eligible as checkpoint_eligible
         if (technical and climb_id and len(pending)==1 and not pending[0]['attempted']
                 and checkpoint_eligible(pending[0])):
