@@ -379,9 +379,14 @@ def _dispatch_media(db,version_id,kinds):
         return None
     from .inference_lanes import MEDIA_KINDS,MEDIA_TIER_FREE,LAST_WAKING_TIER,media_priority,tier_free
     priority=media_priority(db,row)
+    # Only tier-free units queued less than AGED_LIFT_SECONDS count: older ones wait for their aged lift
+    # (inference_lanes.lift_aged), and counted they closed this lane for days (2026-11-21: ~1,200 photo checks and topo
+    # verifications never queued since 11-14).
+    from .inference_lanes import AGED_LIFT_SECONDS
     if tier_free(priority) and db.execute('''SELECT count(*) AS n FROM units u JOIN dbos.workflow_status w
             ON w.workflow_uuid=u.workflow_id WHERE u.kind=ANY(%s) AND u.receipt IS NULL AND w.status='ENQUEUED'
-            AND w.priority>%s''',(list(MEDIA_KINDS),LAST_WAKING_TIER)).fetchone()['n']>=MEDIA_TIER_FREE:
+            AND w.priority>%s AND w.created_at>(extract(epoch FROM clock_timestamp())*1000)::bigint-%s::bigint*1000''',
+            (list(MEDIA_KINDS),LAST_WAKING_TIER,AGED_LIFT_SECONDS)).fetchone()['n']>=MEDIA_TIER_FREE:
         return None
     workflow_id=f"unit:{row['id']}:{row['attempt']}"
     db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(workflow_id,row['id']))

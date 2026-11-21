@@ -113,6 +113,8 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
         if starved:
             floor=[c for c in candidates if c['input'].get('lane','recovery') in starved]
             if floor:return min(floor,key=lambda c:(c['ordinal'],str(c['id'])))
+        floored=source_floor(candidates,last_served,ranked)
+        if floored:return floored
         return best(candidates,ranked['held'],last_served,ranked['now'],ranked.get('durations'))
     candidates=first_in_queue(candidates)
     from .climb_work_order import choose as ready_climb
@@ -188,6 +190,33 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
                       or candidate.get('review_after_partial',False)))
         return source_time,already_running,family_times.get((source,family),0),not closing,candidate['kind']=='understand',turn,candidate['ordinal']
     return min(eligible,key=score)
+
+
+# No source waits for days behind another (16k): ranked by held climbs per seat-minute, a source holding little waited
+# behind Cabo da Roca's 27-day backlog (2026-11-21: Penoita MAR26's reviews and repairs eligible since 11-18, its reading
+# stopped since 11-04). Once per scheduling pass, a source with a candidate eligible SOURCE_FLOOR_SECONDS whose roots have
+# had no call in as long gets the pick, least recently served first, its best unit by value.
+SOURCE_FLOOR_SECONDS=6*3600
+
+
+def source_floor(candidates,last_served,ranked):
+    if ranked.get('source_floor_used'):return None
+    from .root_value import best
+    now=ranked['now'];last={}
+    for (version,_root),started in (last_served or {}).items():
+        last[version]=max(last.get(version,float('-inf')),float(started))
+    waiting={}
+    for candidate in candidates:
+        version=str(candidate['version_id']);eligible=candidate.get('eligible_at')
+        since=eligible.timestamp() if hasattr(eligible,'timestamp') else None
+        if since is None or now-since<SOURCE_FLOOR_SECONDS:continue
+        if now-last.get(version,float('-inf'))<SOURCE_FLOOR_SECONDS:continue
+        waiting.setdefault(version,[]).append(candidate)
+    if not waiting:return None
+    version=min(waiting,key=lambda v:(last.get(v,float('-inf')),v))
+    pick=best(waiting[version],ranked['held'],last_served,now,ranked.get('durations'))
+    pick['source_floor']=True
+    return pick
 
 
 def admit_first_in_queue(db):
@@ -395,6 +424,8 @@ def schedule(db, handover=False):
                         read_awaited=not reading_occupied,starved=starved,awaited_first=awaited_first,
                         ranked=ranked)
         if not selected:break
+        if ranked is not None and selected.get('source_floor'):
+            ranked['source_floor_used']=True  # one source-floor pick per pass
         closing_review=selected.get('review_after_correction',False) or selected.get('review_after_partial',False)
         awaited=selected.get('awaited_reading',False)
         # Preparation and human review lock the source before its records.

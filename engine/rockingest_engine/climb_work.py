@@ -633,8 +633,10 @@ def maintain(db):
     from .interpretation_budget import maintain_review_loops
     guarded(db, 'review_loops', maintain_review_loops)
     # Queued direct and extract units take their live tier, aged, so none waits behind work that releases fewer climbs.
-    from .inference_lanes import retier_queued
+    from .inference_lanes import retier_queued, clear_stale_wait_codes
     guarded(db, 'inference_retier', retier_queued)
+    # Wait codes whose pause or busy account has passed say so no longer (inference_lanes.clear_stale_wait_codes).
+    guarded(db, 'stale_wait_codes', clear_stale_wait_codes)
     # Climbs of a held outline judged before it was held say so (guide_outline.held).
     from .guide_outline import maintain_held as maintain_held_outlines
     guarded(db, 'outline_held', maintain_held_outlines)

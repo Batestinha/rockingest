@@ -201,7 +201,78 @@ def retier_queued(db, now=None):
                             'waitedSeconds': int(row['waited'])})
     if changed:
         audit(db, None, 'rocksuite.inference_priority_retiered', None, {'units': changed, 'acceptedCoverage': False})
-    return changed
+    lifted = lift_aged(db, now)
+    return changed + ([lifted] if lifted else [])
+
+
+# A waiting unit keeps the code of its last attempt: a settings pause of 11-14 16:52-18:02 still showed as
+# administrative_pause on 537 units a week later, host_capacity_paused and inference_account_wait likewise, though nothing
+# was paused or busy any more (2026-11-21). Once that state has passed, the code is cleared so it says what is true now;
+# nothing else about the unit changes. Every STALE_EVERY_SECONDS, bounded, one audit per pass.
+STALE_WAIT_CODES = ('administrative_pause', 'host_capacity_paused', 'host_io_pressure', 'inference_account_wait')
+STALE_EVERY_SECONDS = 600
+STALE_BATCH = 500
+_stale_at = [float('-inf')]
+
+
+def clear_stale_wait_codes(db, *, clock=None):
+    """Clear wait codes whose pause or busy account has passed from units waiting idle 15+ minutes; the count cleared."""
+    import time
+    from .db import audit
+    from .inference_admission import dispatch_paused
+    now = (clock or time.monotonic)()
+    if now - _stale_at[0] < STALE_EVERY_SECONDS:
+        return 0
+    _stale_at[0] = now
+    codes = ['inference_account_wait']
+    if not db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
+        codes.append('administrative_pause')
+    if not dispatch_paused():
+        codes += ['host_capacity_paused', 'host_io_pressure']
+    rows = db.execute('''UPDATE units SET error_code=NULL WHERE id IN (SELECT id FROM units WHERE receipt IS NULL
+        AND workflow_id IS NULL AND error_code=ANY(%s) AND eligible_at<now()-interval '15 minutes'
+        LIMIT %s FOR UPDATE SKIP LOCKED) RETURNING id''', (codes, STALE_BATCH)).fetchall()
+    if rows:
+        audit(db, None, 'rocksuite.stale_wait_codes_cleared', None, {'units': len(rows), 'codes': codes,
+              'sample': [str(r['id']) for r in rows[:20]]})
+    return len(rows)
+
+
+# Idle-tier work never starts while the tiers above refill: on 2026-11-21 p10 started nothing in 6 h and 189 map
+# calibrations had waited there since 11-20 19:40 (1,190 topo verifications never even queued behind them). Each retier
+# pass lifts ONE workflow that has waited AGED_LIFT_SECONDS in an idle tier to WAKING_PRIORITY, taking sources in turn
+# (least recently lifted first, its oldest unit): ~30 an hour in all, about a quarter of the lane's starts, so current
+# work keeps the rest (sidecar-e7: a global cap, never one per source, or 15 starved sources would lift ~450 an hour).
+AGED_LIFT_SECONDS = 6 * 3600
+_aged_lifts = {}
+
+
+def lift_aged(db, now=None):
+    """Lift the next aged idle-tier workflow (see AGED_LIFT_SECONDS), audited; the lift's record, or None."""
+    from .db import audit
+    import time
+    rows = db.execute('''SELECT w.workflow_uuid,w.priority,u.kind,v.source_id::text source,
+            extract(epoch FROM coalesce(%s,clock_timestamp()))-w.created_at/1000.0 AS waited
+        FROM dbos.workflow_status w JOIN units u ON u.workflow_id=w.workflow_uuid JOIN versions v ON v.id=u.version_id
+        WHERE w.queue_name='inference' AND w.status='ENQUEUED' AND w.priority>%s AND u.receipt IS NULL
+        AND w.created_at<(extract(epoch FROM coalesce(%s,clock_timestamp()))*1000)::bigint-%s::bigint*1000
+        ORDER BY w.created_at LIMIT 500''', (now, LAST_WAKING_TIER, now, AGED_LIFT_SECONDS)).fetchall()
+    if not rows:
+        return None
+    oldest = {}
+    for row in rows:
+        oldest.setdefault(row['source'], row)  # ordered by age: the first is the source's oldest
+    pick = min(oldest.values(), key=lambda r: (_aged_lifts.get(r['source'], float('-inf')), -float(r['waited'])))
+    db.execute("UPDATE dbos.workflow_status SET priority=%s WHERE workflow_uuid=%s AND status='ENQUEUED'",
+               (WAKING_PRIORITY, pick['workflow_uuid']))
+    _aged_lifts[pick['source']] = time.monotonic()
+    if len(_aged_lifts) > 1000:
+        _aged_lifts.clear()
+    lifted = {'workflowId': pick['workflow_uuid'], 'kind': pick['kind'], 'from': pick['priority'], 'to': WAKING_PRIORITY,
+              'waitedSeconds': int(pick['waited']), 'aged': True}
+    audit(db, None, 'rocksuite.inference_aged_lift', None, {**lifted, 'sourceId': pick['source'], 'waitingAged': len(rows),
+          'sourcesWaiting': len(oldest), 'acceptedCoverage': False})
+    return lifted
 
 
 def occupancy(db):
