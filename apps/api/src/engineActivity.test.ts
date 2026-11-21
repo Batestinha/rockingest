@@ -4,8 +4,8 @@ import type { Pool } from 'pg';
 import { ActivityQuerySchema } from './activity-contract.js';
 import { ACTIVITY_REUSE_MS, BROWSE_REUSE_MS, PLATFORM_STALE_MS, readEngineActivity } from './engineActivity.js';
 
-// A pool that answers the activity statement after a gate opens and counts how often it ran.
-function fakePool() {
+// A pool that answers the activity statement after a gate opens (or times it out) and counts how often it ran.
+function fakePool(timesOut = false) {
   let statements = 0;
   const windows: string[] = [];
   let release!: () => void;
@@ -16,6 +16,7 @@ function fakePool() {
       statements++;
       windows.push(String(params?.[5]));
       await gate;
+      if (timesOut) throw new Error('canceling statement due to statement timeout');
       return { rows: [{ tasks: [], counts: { total: statements, running: 0, waiting: 0, attention: 0 } }] };
     },
     release() {},
@@ -69,6 +70,18 @@ test('the browsing views share a reading and its window for 30 s, the live views
 test('no kept reading is old enough for Platform to drop it', () => {
   // Platform's Hub drops a page more than 45 s behind its read; leave room for the statement and Platform's own 5 s cache.
   for (const reuse of [ACTIVITY_REUSE_MS, BROWSE_REUSE_MS]) assert.ok(reuse + 10_000 <= PLATFORM_STALE_MS, String(reuse));
+});
+
+test('a timed-out view is not run again within its window, and is in the next one', async () => {
+  const fake = fakePool(true);
+  fake.open();
+  const hub = (since: string) => ActivityQuerySchema.parse({ view: 'history', limit: 50, since, admissionBlocks: [] });
+  await assert.rejects(readEngineActivity(fake.pool, hub('2026-11-20T03:00:00.004Z')), /statement timeout/);
+  // Platform keeps its page, with Rockingest unavailable, for 5 s and then asks again.
+  await assert.rejects(readEngineActivity(fake.pool, hub('2026-11-20T03:00:05.004Z')), /statement timeout/, 'kept within the window');
+  assert.equal(fake.statements(), 1);
+  await assert.rejects(readEngineActivity(fake.pool, hub('2026-11-20T03:00:30.004Z')), /statement timeout/);
+  assert.equal(fake.statements(), 2, 'the next window is read again');
 });
 
 test('different queries and different pools never share a reading', async () => {
