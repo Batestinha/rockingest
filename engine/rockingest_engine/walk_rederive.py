@@ -211,7 +211,14 @@ def census(db, *, along=False):
                     straight.append(round(_metres(line[0], line[-1])))
                 elif not any(s.get('kind') == 'OSM' for s in path.get('sources') or ()):
                     drawn.append(round(sum(_metres(a, b) for a, b in zip(line, line[1:]))))
+            # Rules 7 (core 2.11.0): a TRACE comparison names why each gap it left FREE stayed so (NO_NETWORK_LINK,
+            # DETOUR_TOO_LONG, OFF_NETWORK).
+            reasons = {}
+            for comparison in fields.get('traceComparisons') or ():
+                for gap in comparison.get('gaps') or ():
+                    reasons[gap.get('reason')] = reasons.get(gap.get('reason'), 0) + 1
             entry['segments'][segment['id']] = {'name': fields.get('name'), 'comparisons': outcomes,
+                                                **({'gapReasons': reasons} if reasons else {}),
                                                 'straightMetres': straight, 'unmatchedDrawnMetres': drawn,
                                                 'stubbed': 'ROUTE:ROUTED' in outcomes and bool(straight),
                                                 **({'freeAlongWays': alongways, 'networkEdges': len(edges)} if along else {})}

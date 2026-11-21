@@ -70,13 +70,16 @@ class Census(unittest.TestCase):
         mapped = {'mode': 'FREE', 'coordinates': [p(30), p(130)], 'path': {'classification': 'UNVERIFIED', 'sources': [{'kind': 'GUIDEBOOK'}, {'kind': 'OSM'}]}}
         drawn = {'mode': 'FREE', 'coordinates': [p(130), p(130, 50)], 'path': {'classification': 'UNVERIFIED', 'sources': [{'kind': 'GUIDEBOOK'}]}}
         segment = {'id': 'seg', 'fields': {'kind': 'PATH_SEGMENT', 'name': 'Approach segment', 'pathSections': [stub, mapped, drawn],
-                                           'traceComparisons': [{'mode': 'ROUTE', 'outcome': 'ROUTED'}]}}
+                                           'traceComparisons': [{'mode': 'ROUTE', 'outcome': 'ROUTED'},
+                                                                {'mode': 'TRACE', 'outcome': 'ALIGNED', 'gaps': [
+                                                                    {'first': 3, 'last': 5, 'reason': 'OFF_NETWORK'}]}]}}
         db = MagicMock()
         db.execute.return_value.fetchall.return_value = [{'source': 'Altos Picos.pdf', 'sector': 'Altos Picos', 'climb_id': c, 'rules': 7,
                                                           'segments': [segment]} for c in ('a', 'b')]
         (sector,) = rederive.census(db)
         self.assertEqual((sector['climbs'], sector['rules'], sector['longestStraight'], sector['unmatchedDrawn']), (2, {'7': 2}, 30, 50))
         self.assertEqual(sector['segments'][0]['stubbed'], True)
+        self.assertEqual(sector['segments'][0]['gapReasons'], {'OFF_NETWORK': 1})
 
 
 class AlongWays(unittest.TestCase):
