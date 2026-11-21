@@ -57,6 +57,11 @@ class CaptureSettledView(unittest.TestCase):
         views.mark_settled_captures(db, 'source', [{'id': 'b', 'error_code': 'processing_error'}], [{'code': 'processing_error'}])
         self.assertEqual(db.calls, [])
 
+    def test_an_archive_still_being_extracted_is_a_wait_and_a_settled_file_answer_stays_visible(self):
+        self.assertEqual(views.issue_kind('archive_in_progress'), 'wait', 'extraction continues by itself across runs')
+        self.assertEqual(views.issue_kind('archive_too_large'), 'defect')
+        self.assertEqual(views.issue_kind('website_bot_challenge'), 'external')
+
     def test_the_row_marks_settles_only_when_asked_and_the_warm_rows_ask(self):
         row = inspect.getsource(views.source_row)
         self.assertIn('if capture_details:', row)

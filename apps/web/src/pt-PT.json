@@ -1421,5 +1421,6 @@
   "File cannot be read": "Ficheiro ilegível",
   "A corrected or smaller copy, or the same guide as ZIP, can be uploaded as a new source; it is read at once.": "Pode carregar como nova fonte uma cópia corrigida ou mais pequena, ou o mesmo guia em ZIP; é lida de imediato.",
   "1 file cannot be read as uploaded": "1 ficheiro não pode ser lido tal como foi carregado",
-  "{0} files cannot be read as uploaded": "{0} ficheiros não podem ser lidos tal como foram carregados"
+  "{0} files cannot be read as uploaded": "{0} ficheiros não podem ser lidos tal como foram carregados",
+  "archive in progress": "arquivo a ser descompactado; continua sozinho"
 }
