@@ -156,8 +156,9 @@ class ALivePlaceIsNotMovedUnderANewOne(unittest.TestCase):
     """Peninha, 2026-11-21: never-delivered climbs would have moved the live AREA "Peninha" from the region
     "Serra de Sintra" to a new region "Peninha"."""
 
-    def owner(self, stage='DEVELOPMENT_ADVANCED'):
-        return {'aliases': [], 'heads': [], 'records': [
+    def owner(self, stage='DEVELOPMENT_ADVANCED', placeholder_parent=False):
+        aliases = [] if placeholder_parent else [['climbing_ingest:s:serra-de-sintra', '48a640f1']]
+        return {'aliases': aliases, 'heads': [], 'records': [
             {'record': {'id': 'd6923aee', 'kind': 'AREA', 'parentId': '48a640f1', 'stage': stage}, 'contributions': []},
             {'record': {'id': '48a640f1', 'kind': 'REGION', 'parentId': None, 'stage': 'DEVELOPMENT_ADVANCED'}, 'contributions': []},
             {'record': {'id': 'other-region', 'kind': 'REGION', 'parentId': None, 'stage': 'DEVELOPMENT_ADVANCED'}, 'contributions': []}]}
@@ -175,6 +176,10 @@ class ALivePlaceIsNotMovedUnderANewOne(unittest.TestCase):
         self.assertEqual(reparented_existing(self.candidate('48a640f1'), self.owner()), [])
         self.assertEqual(reparented_existing(self.candidate('other-region'), self.owner()), [])
         self.assertEqual(reparented_existing(self.candidate('804b3083'), self.owner('ARCHIVED')), [])
+
+    def test_leaving_a_generated_placeholder_is_not_a_move(self):
+        # A live boulder leaving "Unlocated · sector" (no source alias) for the guide's own new sector.
+        self.assertEqual(reparented_existing(self.candidate('804b3083'), self.owner(placeholder_parent=True)), [])
 
     def test_checked_with_the_identity_guard(self):
         source = inspect.getsource(climb_assembly.persist_candidate)

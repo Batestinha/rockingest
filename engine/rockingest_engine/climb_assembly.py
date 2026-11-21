@@ -465,15 +465,19 @@ def reparented_existing(candidate, owner):
     """context_parent_changed:<record>:<old>-><new> for each record the owner holds live that this candidate would put
     under a container the owner does not hold (Peninha, 2026-11-21: the live AREA "Peninha" d6923aee, under the
     region "Serra de Sintra" 48a640f1, would have moved under a new region "Peninha"; the climbs were never
-    delivered, so changed_chain could not see it). A move between records the owner holds is the owner's to judge."""
+    delivered, so changed_chain could not see it). A move between records the owner holds is the owner's to judge;
+    leaving a generated placeholder, or having no parent before, is not a move."""
     owned = {s['record']['id']: s['record'] for s in owner.get('records') or []}
+    # A record no source reading names (no climbing_ingest alias) is a generated placeholder ("Unlocated · sector"):
+    # leaving it for the guide's own container is an improvement, as in changed_chain.
+    read = {record_id for alias, record_id in owner.get('aliases') or [] if alias.startswith('climbing_ingest:')}
     found = []
     for record in candidate.get('records') or []:
         held = owned.get(record['id'])
         if 'referenceRevision' in record or not held or held.get('stage') == 'ARCHIVED':
             continue
         new, old = (record.get('fields') or {}).get('parentId'), held.get('parentId')
-        if new and new != old and new not in owned:
+        if new and new != old and new not in owned and old in read:
             found.append(f"context_parent_changed:{record['id']}:{old or '-'}->{new}")
     return sorted(found)
 
