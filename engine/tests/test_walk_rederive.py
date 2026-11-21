@@ -79,5 +79,18 @@ class Census(unittest.TestCase):
         self.assertEqual(sector['segments'][0]['stubbed'], True)
 
 
+class AlongWays(unittest.TestCase):
+    """User 2026-11-21: "rockexplorer trails should not be created on top of roads. the roads are also foot navigable"."""
+    def test_free_metres_within_ten_metres_of_a_way_are_counted_by_its_kind(self):
+        p = lambda x, y=0: [-8 + x / 85_180, 40 + y / 111_195]
+        road = ([p(-10, 4), p(110, 4)], 'residential')
+        far_path = ([p(0, 40), p(100, 40)], 'path')
+        along = rederive.along_ways([p(0), p(100)], [road, far_path])
+        self.assertEqual(list(along), ['residential'])
+        self.assertAlmostEqual(along['residential'], 80, delta=3, msg='its first and last 10 m are joins')
+        self.assertEqual(rederive.along_ways([p(0, 60), p(100, 60)], [road]), {})
+        self.assertEqual(rederive.along_ways([p(0), p(100)], []), {})
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -95,12 +95,95 @@ def _metres(a, b):
     return hypot(radians(b[0] - a[0]) * cos(radians((a[1] + b[1]) / 2)), radians(b[1] - a[1])) * 6371008.8
 
 
-def census(db):
+# A FREE stretch this close to a walkable way of the proof's network lies along it (user 2026-11-21: "rockexplorer trails
+# should not be created on top of roads. the roads are also foot navigable"): after the re-send it should be ~0 m.
+ALONG_METRES = 10
+SAMPLE_METRES = 2
+
+
+def _local(origin):
+    from math import cos, radians
+    kx, ky = 111320 * cos(radians(origin[1])), 110540
+    return lambda p: ((p[0] - origin[0]) * kx, (p[1] - origin[1]) * ky)
+
+
+def _to_segment(p, a, b):
+    from math import hypot
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    if not dx and not dy:
+        return hypot(p[0] - a[0], p[1] - a[1])
+    t = max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy)))
+    return hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+
+
+def proof_edges(db, proof_hashes, cache):
+    """The network edges ([(coordinates, highway)]) of the owner proofs behind these comparisons, read from their retained
+    blobs (each proof holds the shards its request reached)."""
+    from . import blobs
+    edges = []
+    for sha in sorted(set(proof_hashes)):
+        if sha not in cache:
+            row = db.execute("""SELECT receipt->>'proofBlob' blob FROM units WHERE kind='climb_approach_route'
+                AND receipt->'result'->'comparison'->>'proofSha256'=%s AND receipt ? 'proofBlob' LIMIT 1""", (sha,)).fetchone()
+            found = []
+            if row and row['blob']:
+                try:
+                    proof = json.loads(blobs.read(row['blob']))
+                    for shard in ((proof.get('network') or {}).get('shards') or ()):
+                        for edge in shard.get('edges') or ():
+                            found.append((edge.get('coordinates') or [], (edge.get('tags') or {}).get('highway')))
+                    proof = None
+                except (OSError, ValueError):
+                    found = None
+            cache[sha] = found
+        edges += cache[sha] or []
+    return edges
+
+
+def along_ways(line, edges):
+    """{highway: metres} of a FREE line lying within ALONG_METRES of a network edge, sampled every SAMPLE_METRES. Its first and
+    last ALONG_METRES are its joins (a stub's network end, a drawn stretch meeting its FOLLOW sections), never counted."""
+    from math import ceil, hypot
+    if len(line) < 2 or not edges:
+        return {}
+    local = _local(line[0])
+    pts = [local(p) for p in line]
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    box = (min(xs) - 40, min(ys) - 40, max(xs) + 40, max(ys) + 40)
+    near = []
+    for coordinates, highway in edges:
+        e = [local(p) for p in coordinates]
+        if e and any(box[0] <= x <= box[2] and box[1] <= y <= box[3] for x, y in e):
+            near.append((e, highway))
+    found, travelled = {}, 0.0
+    total = sum(hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+    for a, b in zip(pts, pts[1:]):
+        length = hypot(b[0] - a[0], b[1] - a[1])
+        steps = max(1, ceil(length / SAMPLE_METRES))
+        for i in range(steps):
+            t = (i + 0.5) / steps
+            at = travelled + t * length
+            if at < ALONG_METRES or total - at < ALONG_METRES:
+                continue
+            q = (a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]))
+            best, kind = ALONG_METRES + 1, None
+            for e, highway in near:
+                for c, d in zip(e, e[1:]):
+                    distance = _to_segment(q, c, d)
+                    if distance < best:
+                        best, kind = distance, highway
+            if best <= ALONG_METRES:
+                found[kind or 'unknown'] = found.get(kind or 'unknown', 0) + length / steps
+        travelled += length
+    return {k: round(v) for k, v in found.items() if round(v)}
+
+
+def census(db, *, along=False):
     """Every live walk as delivered, by sector (the re-send's verification): rules versions, each segment's comparisons,
     its straight connectors (FREE ESTIMATED_CONNECTOR, end to end) and its guide-drawn stretches no comparison matched
     (FREE UNVERIFIED without OpenStreetMap). A connector beside a ROUTED comparison is a stub; one in a NO_ROUTE comparison
     is the owner's definite answer that no network reaches it."""
-    sectors, seen = {}, set()
+    sectors, seen, proofs = {}, set(), {}
     for row in db.execute(CENSUS_SQL, {'kinds': list(WALK_KINDS)}).fetchall():
         entry = sectors.setdefault((row['source'], row['sector']), {'source': row['source'], 'sector': row['sector'], 'climbs': 0,
                                                                     'rules': {}, 'segments': {}})
@@ -112,24 +195,33 @@ def census(db):
             seen.add((row['source'], segment['id']))
             fields = segment['fields']
             outcomes = sorted({f"{c.get('mode')}:{c.get('outcome')}" for c in fields.get('traceComparisons') or ()})
-            straight, drawn = [], []
+            straight, drawn, alongways = [], [], {}
+            edges = proof_edges(db, [c.get('proofSha256') for c in fields.get('traceComparisons') or () if c.get('proofSha256')],
+                                proofs) if along else []
             for section in fields.get('pathSections') or ():
                 path, line = section.get('path') or {}, section.get('coordinates') or []
                 if section.get('mode') != 'FREE' or len(line) < 2:
                     continue
+                if along and not any(s.get('kind') == 'OSM' for s in path.get('sources') or ()):
+                    # A routed section cites OpenStreetMap: it is the way itself.
+                    for highway, metres in along_ways(line, edges).items():
+                        key = (path.get('classification') or 'FREE') + ':' + highway
+                        alongways[key] = alongways.get(key, 0) + metres
                 if path.get('classification') == 'ESTIMATED_CONNECTOR':
                     straight.append(round(_metres(line[0], line[-1])))
                 elif not any(s.get('kind') == 'OSM' for s in path.get('sources') or ()):
                     drawn.append(round(sum(_metres(a, b) for a, b in zip(line, line[1:]))))
             entry['segments'][segment['id']] = {'name': fields.get('name'), 'comparisons': outcomes,
                                                 'straightMetres': straight, 'unmatchedDrawnMetres': drawn,
-                                                'stubbed': 'ROUTE:ROUTED' in outcomes and bool(straight)}
+                                                'stubbed': 'ROUTE:ROUTED' in outcomes and bool(straight),
+                                                **({'freeAlongWays': alongways, 'networkEdges': len(edges)} if along else {})}
     out = []
     for entry in sectors.values():
         segments = entry['segments']
         out.append({**{k: v for k, v in entry.items() if k != 'segments'},
                     'longestStraight': max((m for s in segments.values() for m in s['straightMetres']), default=0),
                     'unmatchedDrawn': sum(m for s in segments.values() for m in s['unmatchedDrawnMetres']),
+                    **({'freeAlongWays': sum(m for s in segments.values() for m in (s.get('freeAlongWays') or {}).values())} if along else {}),
                     'segments': [{'id': k, **v} for k, v in sorted(segments.items())]})
     return out
 
@@ -177,6 +269,7 @@ def main(argv=None):
     parser.add_argument('--climb', action='append', default=[], help='only climbs with this id prefix; repeat')
     parser.add_argument('--limit', type=int, default=PER_RUN)
     parser.add_argument('--census', action='store_true', help='read-only: every live walk as delivered, by sector')
+    parser.add_argument('--along', action='store_true', help="with --census: FREE metres along a walkable way of each proof's network")
     args = parser.parse_args(argv)
     with connect() as db:
         if args.switch:
@@ -184,7 +277,7 @@ def main(argv=None):
             print(json.dumps({'enabled': enabled(db)}))
         elif args.census:
             db.execute('SET TRANSACTION READ ONLY')
-            print(json.dumps({'sectors': census(db)}, ensure_ascii=False, indent=1, default=str))
+            print(json.dumps({'sectors': census(db, along=args.along)}, ensure_ascii=False, indent=1, default=str))
             db.rollback()
         elif args.apply:
             print(json.dumps({'requested': apply(db, by=args.by, request_id=args.request, source=args.source, climbs=args.climb,
