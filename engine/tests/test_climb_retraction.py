@@ -19,7 +19,7 @@ def delivered(gear='Good', description='A fine slab.', grade='6a', area_revision
     return {'schemaVersion': 2, 'contract': 'c', 'idempotencyKey': 'k4', 'sourceId': 'src', 'sourceDocumentId': 'v1',
             'sourceSha256': 'h', 'climbId': 'climb', 'revision': 4, 'revisionId': 'r4', 'previousRevisionId': 'r3',
             'operation': 'UPSERT', 'records': [climb, record('area', 'AREA', area_revision)], 'approvals': [],
-            'sources': [{'sourceDocumentId': 'v1', 'sha256': 'h'}], 'releaseContextIds': [], 'withdrawal': None,
+            'sources': [{'sourceDocumentId': 'v1', 'sha256': 'h'}], 'releaseContextIds': [],
             'retireLegacyContext': [], 'assembly': {'id': 'a4', 'recipe': 'x', 'rulesVersion': 6, 'dependencySha256': 'd',
                                                     'completedAt': 't', 'assessmentIds': []}}
 
@@ -238,3 +238,68 @@ class RotatingPasses(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class ARealHeadThroughTheOwnersRealRules(unittest.TestCase):
+    """2026-11-21 13:03: --apply failed live for all 10 climbs. build() set withdrawal: base.get('withdrawal'), a delivered UPSERT
+    head has no such key, so every envelope carried withdrawal: null, which the owner's strict delivery schema refuses (an
+    object or absent). The fixtures above carried 'withdrawal': None themselves, so no test saw it. This one is a real
+    delivered head (Cabo 9b896183, rev 9, no withdrawal key), its accepted revisions and held values, and the part of the
+    owner snapshot its records reference, run through the bundle's own validateGraph."""
+    @classmethod
+    def setUpClass(cls):
+        import gzip
+        import json
+        from pathlib import Path
+        if not (Path(climb_assembly.__file__).parent / 'assembly' / 'assembler.mjs').exists():
+            raise unittest.SkipTest('the assembler bundle is not built here')
+        path = Path(__file__).parent / 'fixtures' / 'retraction-head-9b896183.json.gz'
+        cls.fixture = json.loads(gzip.decompress(path.read_bytes()))
+
+    def envelope(self):
+        """plan()'s own build() arguments for this climb, as captured live (read-only, 2026-11-21 13:20)."""
+        fixture = self.fixture
+        envelope, reason = retraction.build(
+            fixture['base'], fixture['head'], [tuple(h) for h in fixture['held']], fixture['revisions'],
+            newer={tuple(key): record for key, record in fixture['newer']}, current=fixture['current'],
+            next_revision=lambda record_id, hashed: fixture['nextRevisions'][record_id], stable_id=stable_id, wire_digest=wire_digest)
+        self.assertIsNone(reason)
+        self.assertEqual([[r['id'], r['revision']] for r in envelope['payload']['records']], fixture['expectedRecords'])
+        return envelope
+
+    def test_the_head_carries_no_withdrawal_and_the_envelope_adds_none(self):
+        self.assertNotIn('withdrawal', self.fixture['base'])
+        payload = self.envelope()['payload']
+        self.assertNotIn('withdrawal', payload)
+        self.assertEqual(payload['retireLegacyContext'], [])
+        self.assertEqual(climb_of(payload)['fields']['roped'].get('gearNotes') or '', '')
+
+    def test_the_owner_s_real_validate_graph_accepts_the_envelope(self):
+        climb_assembly.compiler('validateGraph', {'payload': self.envelope()['payload'], 'snapshot': self.fixture['snapshot']})
+
+    def test_the_same_envelope_with_withdrawal_null_is_refused(self):
+        payload = {**self.envelope()['payload'], 'withdrawal': None}
+        with self.assertRaises(ValueError):
+            climb_assembly.compiler('validateGraph', {'payload': payload, 'snapshot': self.fixture['snapshot']})
+
+    def test_a_refusal_is_one_climb_s_outcome_in_the_preview_and_the_apply(self):
+        from unittest.mock import patch
+        refusal = climb_assembly.CompilerFailure('climb_assembly_failed', 'withdrawal: Expected object, received null')
+        with patch('rockingest_engine.climb_assembly.compiler', side_effect=refusal):
+            self.assertEqual(retraction.graph_refusal({'payload': {}}, {}),
+                             'validate_refused:withdrawal: Expected object, received null')
+        rows = [{'climb_id': 'a1', 'source_id': 's', 'work': 'w'}, {'climb_id': 'a2', 'source_id': 's', 'work': 'w'}]
+        envelope = {'payload': {'revision': 3}, 'retraction': {'removed': []}}
+
+        class Db:
+            def transaction(self):
+                import contextlib
+                return contextlib.nullcontext()
+        with patch.object(retraction, 'candidates', return_value=rows), patch.object(retraction, 'enabled', return_value=True), \
+                patch.object(retraction, 'plan', return_value=(envelope, None)), patch('rockingest_engine.db.audit') as audit, \
+                patch.object(retraction, 'enqueue_retraction', side_effect=[refusal, True]):
+            judged = retraction.apply_climbs(Db(), ('a',), 'sidecar-e7', 'r', snapshot=lambda source: {})
+        self.assertEqual([j[0] for j in judged], ['a1', 'a2'])
+        self.assertTrue(judged[0][1].startswith('refused:climb_assembly_failed'))
+        self.assertEqual(judged[1][1], 'queued')
+        self.assertEqual(len(audit.call_args[0][4]['climbs']), 1, 'the apply carries on after a refused climb')

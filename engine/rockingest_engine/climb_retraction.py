@@ -225,10 +225,12 @@ def build(base, head, held, revisions, *, next_revision, newer=None, current=Non
     revision = int(head['revision']) + 1
     key = stable_id(identifier, 'delivery', str(revision), wire_digest(records))
     key = delivery_key(key) if delivery_key else key
-    payload = {**copy.deepcopy(base), 'idempotencyKey': key, 'revision': revision, 'revisionId': stable_id(key, 'revision'),
-               'previousRevisionId': head['revision_id'], 'operation': 'UPSERT', 'records': records,
-               'releaseContextIds': released, 'withdrawal': base.get('withdrawal'),
-               'retireLegacyContext': [] if isinstance(base.get('retireLegacyContext'), list) else False,
+    # The owner's delivery schema is strict about optional keys: `withdrawal` is an object or ABSENT (never null, and an UPSERT
+    # never carries one), `retireLegacyContext` is a required array (a retraction retires nothing). 2026-11-21 13:03: every
+    # envelope carried withdrawal: null from a head without one, and validateGraph refused all 10 at --apply.
+    payload = {**{k: v for k, v in copy.deepcopy(base).items() if k != 'withdrawal'}, 'idempotencyKey': key, 'revision': revision,
+               'revisionId': stable_id(key, 'revision'), 'previousRevisionId': head['revision_id'], 'operation': 'UPSERT',
+               'records': records, 'releaseContextIds': released, 'retireLegacyContext': [],
                'assembly': {**base['assembly'], 'id': identifier,
                             'dependencySha256': wire_digest({'retraction': base['revisionId'], 'held': held_ids,
                                                              **({'context': current['revisionId']} if swap else {})}),
@@ -473,6 +475,17 @@ def switch(db, on, by, request_id):
     audit(db, None, SWITCH, RESOURCE, {'enabled': bool(on), 'by': by, 'requestId': request_id})
 
 
+def graph_refusal(envelope, owner):
+    """The owner's rules on this envelope, as queue() runs them (the real compiler's validateGraph): None when it passes,
+    else 'validate_refused:<detail>'. A preview that passes must mean the apply passes (13:03: it did not)."""
+    from .climb_assembly import compiler
+    try:
+        compiler('validateGraph', {'payload': envelope['payload'], 'snapshot': owner})
+    except ValueError as error:
+        return 'validate_refused:' + str(getattr(error, 'detail', None) or error)[:300]
+    return None
+
+
 def rotated(rows, after):
     """Candidates in climb-id order, starting after ``after`` and wrapping."""
     rows = sorted(rows, key=lambda r: r['climb_id'])
@@ -493,6 +506,10 @@ def preview(db, *, snapshot=None, limit=None, climbs=()):
         envelope, reason = plan(db, row, owners[row['source_id']])
         if envelope is None:
             out.append({'climbId': row['climb_id'], 'work': row['work'], 'outcome': reason})
+            continue
+        refused = graph_refusal(envelope, owners[row['source_id']])
+        if refused:
+            out.append({'climbId': row['climb_id'], 'work': row['work'], 'outcome': refused})
             continue
         climb = next(r for r in envelope['payload']['records'] if r['id'] == envelope['payload']['climbId'])
         base = envelope['base_row']['payload']
@@ -565,8 +582,13 @@ def apply_climbs(db, prefixes, by, request_id, *, snapshot=None):
         if envelope is None:
             judged.append((row['climb_id'], reason))
             continue
-        with db.transaction():
-            done = enqueue_retraction(db, envelope)
+        try:
+            with db.transaction():
+                done = enqueue_retraction(db, envelope)
+        except ValueError as error:
+            # As maintain() does: one climb the owner's rules refuse is that climb's outcome, never the whole apply's.
+            judged.append((row['climb_id'], 'refused:' + str(error) + (':' + str(error.detail)[:300] if getattr(error, 'detail', None) else '')))
+            continue
         judged.append((row['climb_id'], 'queued' if done else 'already_queued'))
         if done:
             queued.append({'climbId': row['climb_id'], 'work': row['work'], 'revision': envelope['payload']['revision'],
