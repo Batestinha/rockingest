@@ -74,8 +74,10 @@ def quoted(quote, originals):
 
 
 # A sector's own walking-time line, as the guide's sector headings print it: "WALKING TIME: 4 minutes from the park.",
-# "10 minutes from the parking P1.", "15 minutos do estacionamento".
-WALKING_TIME = re.compile(r'^(?:walking time:?\s*|tempo de caminhada:?\s*)?(?:about |cerca de )?\d+\s*(?:min|mins|minute|minutes|minuto|minutos)\b'
+# "10 minutes from the parking P1.", "15 minutos do estacionamento", a range ("Between 5 and 10 minutes from parking P2.",
+# São Pedro's Santa Eufémia, 2026-11-21: its walk was refused), and the OCR's joined forms ("WALKINGTIME: 10 minutesfrom").
+WALKING_TIME = re.compile(r'^(?:walking\s*time:?\s*|tempo\s*de\s*caminhada:?\s*)?(?:about |around |cerca de |between |entre )?'
+                          r'\d+(?:\s*(?:-|to|and|a|e|or|ou)\s*\d+)?\s*(?:min|mins|minute|minutes|minuto|minutos)'
                           r'.{0,60}$')
 # A parking label in the words: "parking P2", "park A", "P1".
 PARKING_LABEL = re.compile(r"\b(?:p\s?(\d{1,2})|park(?:ing)?\s+([a-z])\b)")

@@ -42,6 +42,32 @@ class ScatteredPassagesOfOneParking(unittest.TestCase):
                                        'water tank', PEDRA), 'a passage too short to say where it came from')
 
 
+class WalkingTimeHeadingsAsPrinted(unittest.TestCase):
+    """e7, 2026-11-21: the walking-time heading as the Sintra guides print it, ranges and OCR-joined forms included."""
+    def test_a_range_heading_joins_its_own_passage(self):
+        # São Pedro's Santa Eufémia, its reading of 2026-11-20 14:14 (refused access_quote_not_in_sector).
+        lines = ['Between 5 and 10 minutes from parking P2.', 'Blackwoods >', 'Calçada da Pena — S. Pedro >',
+                 'From parking P2, pass Santa Eufémia Chapel and walk down 180m going around some park building. There’s a 1st '
+                 'trail on the left that takes you to “Império dos Conídios” and a 2nd that goes to “Alucina na Aresta” boulders.']
+        self.assertTrue(access.quoted('Between 5 and 10 minutes from parking P2. ... From parking P2, pass Santa Eufémia Chapel '
+                                      'and walk down 180m going around some park building.', lines))
+
+    def test_joined_ocr_heading_forms_are_walking_times(self):
+        for line in ('WALKINGTIME: 10 minutesfrom the parkingP1.', 'WALKING TIME: 7 minutesfrom parkA /4 minutesfrom park B.',
+                     '5-10 minutes from parking P2.', 'Entre 5 e 10 minutos do estacionamento.'):
+            self.assertTrue(access.WALKING_TIME.match(access.plain(line)), line)
+
+    def test_a_long_line_is_still_not_a_heading(self):
+        self.assertFalse(access.WALKING_TIME.match(access.plain(
+            'Between 5 and 10 minutes from parking P2, pass Santa Eufémia Chapel and walk down 180m going around some park building.')))
+
+    def test_a_range_heading_never_lends_its_walk_to_another_parking(self):
+        lines = ['Between 5 and 10 minutes from parking P2.', 'Overhangs.', 'Slabs.', 'Crimps.', 'Landings.',
+                 'From parking P1, take Rua Serpa Pinto and turn left on Calçada da Pena going uphill for around 430m.']
+        self.assertFalse(access.quoted('Between 5 and 10 minutes from parking P2. ... From parking P1, take Rua Serpa Pinto and '
+                                       'turn left on Calçada da Pena', lines))
+
+
 class TwoParkingsInOneHeadingNeverScatter(unittest.TestCase):
     def test_c_a_heading_naming_two_parkings_is_refused_with_scattered_passages(self):
         lines = ['7 minutes from parking P1 / 10 minutes from parking P2.', 'Overhangs.', 'Landings.', 'Sit starts.',
