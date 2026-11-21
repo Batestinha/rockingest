@@ -2,6 +2,7 @@
 the user, 2026-11-21: sectubaraog's 132 climbs held on container_outside_outline, and the class-A sources whose outline
 REGION is the guide's own area name, held on context_parent_changed against the owner's book region)."""
 import unittest
+import unittest.mock
 
 from psycopg.types.json import Jsonb
 
@@ -138,6 +139,94 @@ class BookRegionGoverns(unittest.TestCase):
             self.assertTrue(book_reading.outline_regions_on(db))
             with self.assertRaises(ValueError):
                 book_reading.switch_outline_regions(db, True, '', uid())
+            db.rollback()
+
+    def decide(self, db, fact_id, note, *, lapsed=False):
+        fact = db.execute('SELECT * FROM facts WHERE id=%s', (fact_id,)).fetchone()
+        db.execute("""INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value,note)
+            VALUES(%s,%s,%s,%s,'approved',%s,%s,%s,%s)""", (uid(), uid(), fact_id, uid(), ('0' * 64) if lapsed else fact['fact_sha256'],
+                                                          fact['evidence_sha256'], Jsonb(fact['value']), note))
+
+    def old_relation(self, db, area):
+        return db.execute("SELECT id FROM facts WHERE subject_key=%s AND field='subject_relation' AND recipe='guide-outline-v1'",
+                          (area,)).fetchone()['id']
+
+    def with_actor(self, db, source):
+        db.execute('UPDATE sources SET actor_id=%s WHERE id=%s', (uid(), source['id']))
+
+    def retraction_decided(self, db, fact_id):
+        return db.execute("""SELECT d.note FROM facts f JOIN decisions d ON d.fact_id=f.id AND d.fact_sha256=f.fact_sha256
+            WHERE f.id=%s AND f.removed""", (fact_id,)).fetchone()
+
+    def test_the_withdrawal_of_an_automatically_approved_old_parent_is_delivered_and_decided(self):
+        """Vale das Acácias, 2026-11-21: the area's old outline relation was approved (Automatic) and withdrawn, but its
+        withdrawal was never delivered, so the approved upsert stayed in force beside the new parent: source_parent_conflict."""
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.with_actor(db, source)
+            version, region, area, _ = self.outline(db, base, source, book_entity=True)
+            old = self.old_relation(db, area)
+            self.decide(db, old, 'Automatic: the independently verified guide outline')
+            result = book_reading.govern_outline_region(db, version)
+            self.assertEqual(result['moved'], ['Pedra do Urso'])
+            self.assertGreaterEqual(result['delivered'], 1)
+            self.assertEqual(self.retraction_decided(db, old)['note'], 'Automatic: ' + book_reading.OUTLINE_REGION_YIELDS)
+            db.rollback()
+
+    def test_a_person_approved_old_parent_is_never_overridden_and_is_listed(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.with_actor(db, source)
+            version, region, area, _ = self.outline(db, base, source, book_entity=True)
+            old = self.old_relation(db, area)
+            self.decide(db, old, 'Reviewed in Rockdev: this area sits in Pedra do Urso')
+            result = book_reading.govern_outline_region(db, version)
+            self.assertEqual((result['moved'], result['heldForReview']), ([], [str(old)]))
+            self.assertEqual(self.parent_name(db, area), 'Pedra do Urso')
+            self.assertFalse(db.execute('SELECT removed FROM facts WHERE id=%s', (old,)).fetchone()['removed'])
+            self.assertTrue(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='sources.book_region_person_held'",
+                                       (version['id'],)).fetchone())
+            db.rollback()
+
+    def test_a_lapsed_person_approval_does_not_hold_the_rule(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.with_actor(db, source)
+            version, region, area, _ = self.outline(db, base, source, book_entity=True)
+            old = self.old_relation(db, area)
+            self.decide(db, old, 'Reviewed in Rockdev', lapsed=True)
+            result = book_reading.govern_outline_region(db, version)
+            self.assertEqual(result['moved'], ['Pedra do Urso'])
+            self.assertIsNotNone(self.retraction_decided(db, old))
+            db.rollback()
+
+    def test_a_source_governed_before_its_changes_were_delivered_gets_them_delivered_by_the_next_pass(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.with_actor(db, source)
+            version, region, area, _ = self.outline(db, base, source, book_entity=True)
+            old = self.old_relation(db, area)
+            with unittest.mock.patch.object(book_reading, 'deliver_governed', return_value=0):
+                book_reading.govern_outline_region(db, version)  # as 16e did: withdrawn, never delivered
+            self.assertIsNone(self.retraction_decided(db, old))
+            book_reading.switch_outline_regions(db, True, 'test', uid())
+            self.assertIsNone(book_reading.maintain_outline_regions(db, version), 'nothing left to yield')
+            self.assertIsNotNone(self.retraction_decided(db, old))
+            db.rollback()
+
+    def test_no_second_relation_when_one_to_the_book_region_is_in_force(self):
+        source, base = self.ready_fact()
+        with connect() as db:
+            self.with_actor(db, source)
+            version, region, area, book = self.outline(db, base, source, book_entity=True)
+            target = str(db.execute('SELECT source_subject_id FROM source_entity_bindings WHERE entity_key=%s', (book,)).fetchone()['source_subject_id'])
+            self.recipe_fact(db, base, source, area, 'area', 'subject_relation',
+                             {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1, 'targetSourceSubjectId': target},
+                             'source-guide-v1')
+            book_reading.govern_outline_region(db, version)
+            live = db.execute("""SELECT count(*) n FROM facts WHERE subject_key=%s AND field='subject_relation' AND NOT removed
+                AND value->>'targetSourceSubjectId'=%s""", (area, target)).fetchone()['n']
+            self.assertEqual(live, 1)
             db.rollback()
 
 

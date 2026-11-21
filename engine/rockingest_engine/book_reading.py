@@ -371,6 +371,51 @@ def switch_outline_regions(db, enabled, by, request_id):
     audit(db, None, OUTLINE_REGIONS_SWITCH, OUTLINE_REGIONS_RESOURCE, {'enabled': bool(enabled), 'by': by, 'requestId': request_id})
 
 
+def person_held_parents(db, version, keys):
+    """Facts the region rule would withdraw (the yielding regions' own, and relations pointing at them) that a PERSON approved
+    in their current form. Those are never overridden by the rule: held for review and listed (sidecar-e7, 2026-11-21). An
+    automatic approval ("Automatic: ...") or one that lapsed (it approved an earlier form of the fact) does not hold."""
+    if not keys:
+        return []
+    subjects = [str(r['source_subject_id']) for r in db.execute(
+        'SELECT source_subject_id FROM source_entity_bindings WHERE entity_key=ANY(%s)', (keys,)).fetchall()]
+    return [dict(r) for r in db.execute("""SELECT f.id, f.subject_key, f.subject_name, f.field, f.recipe, d.note
+        FROM facts f JOIN decisions d ON d.fact_id=f.id AND d.fact_sha256=f.fact_sha256 AND d.decision='approved'
+        WHERE f.version_id=%s AND NOT f.removed AND NOT f.superseded AND coalesce(d.note,'') NOT LIKE 'Automatic:%%'
+        AND (f.subject_key=ANY(%s) OR (f.field='subject_relation' AND f.value->>'targetSourceSubjectId'=ANY(%s)))
+        ORDER BY f.id""", (version['id'], keys, subjects)).fetchall()]
+
+
+def deliver_governed(db, version):
+    """Deliver what the region rule changed, so it takes effect: an approved old parent stays in force until its withdrawal
+    is itself delivered and decided (Vale das Acácias, pdurso, 2026-11-21: source_parent_conflict on every moved area, and a
+    generated placeholder region, because publish() delivers region changes only for finished sources). Withdrawals made
+    under OUTLINE_REGION_YIELDS, and the book region's own facts and relations, each once; nothing already decided."""
+    from .place_positions import deliver
+    from .source_guides import REASON as GUIDE_REASON
+    withdrawn = db.execute("""SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
+        WHERE f.version_id=%s AND f.removed AND f.verification_note=%s AND r.previous_revision_id IS NOT NULL
+        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256) ORDER BY f.id LIMIT 200""",
+        (version['id'], OUTLINE_REGION_YIELDS)).fetchall()
+    _row, region = book_region(db, version)
+    added = []
+    if region:
+        target = db.execute('SELECT source_subject_id FROM source_entity_bindings WHERE entity_key=%s', (region['key'],)).fetchone()
+        added = db.execute("""SELECT f.* FROM facts f WHERE f.version_id=%s AND f.recipe='source-guide-v1' AND f.verification_note=%s
+            AND NOT f.removed AND NOT f.superseded AND f.delivery_revision_id IS NOT NULL
+            AND (f.subject_key=%s OR (f.field='subject_relation' AND f.value->>'targetSourceSubjectId'=%s))
+            AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256) ORDER BY f.id LIMIT 200""",
+            (version['id'], GUIDE_REASON, region['key'], str(target['source_subject_id']) if target else '')).fetchall()
+    delivered = 0
+    if added:
+        deliver(db, version, added, REASON)
+        delivered += len(added)
+    if withdrawn:
+        deliver(db, version, withdrawn, OUTLINE_REGION_YIELDS)
+        delivered += len(withdrawn)
+    return delivered
+
+
 def govern_outline_region(db, version):
     """Put the outline's top places under the book's region where the outline's own REGION is named otherwise.
 
@@ -384,6 +429,16 @@ def govern_outline_region(db, version):
         return None
     row, entity = book_region(db, version)
     keys = [r['key'] for r in yielding]
+    held = person_held_parents(db, version, keys)
+    if held:
+        # A person approved the outline's region or an area's place under it: never overridden by the rule; listed once.
+        if not db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='sources.book_region_person_held' LIMIT 1",
+                          (version['id'],)).fetchone():
+            audit(db, None, 'sources.book_region_person_held', version['id'],
+                  {'region': row['name'], 'yielding': [r['name'] for r in yielding],
+                   'facts': [{'id': str(h['id']), 'subject': h['subject_name'], 'field': h['field'], 'note': h['note']} for h in held]})
+        return {'region': row['name'], 'yielding': [r['name'] for r in yielding], 'moved': [], 'woken': 0,
+                'heldForReview': [str(h['id']) for h in held]}
     template = db.execute("""SELECT f.* FROM facts f JOIN pages p ON p.id=f.page_id WHERE f.version_id=%s AND f.field='name'
         AND f.subject_kind<>'region' AND NOT f.superseded AND NOT f.removed AND f.ready ORDER BY p.number,f.id LIMIT 1""", (version['id'],)).fetchone()
     if not template:
@@ -409,15 +464,18 @@ def govern_outline_region(db, version):
     for child in db.execute("""SELECT * FROM entities WHERE version_id=%s AND kind IN ('area','sector') AND parent_key=ANY(%s)
             ORDER BY kind,key""", (version['id'], keys)).fetchall():
         db.execute('UPDATE entities SET parent_key=%s WHERE key=%s', (entity['key'], child['key']))
-        # Its own origin, so a relation an earlier reading withdrew never blocks this one.
-        _system_fact(db, version, child, 'subject_relation', dict(relation), template, visibility,
-                     'region-parent:' + row['name'].casefold() + ':book-governs')
+        if not db.execute('''SELECT 1 FROM facts WHERE version_id=%s AND subject_key=%s AND field='subject_relation'
+                AND NOT removed AND NOT superseded AND value->>'targetSourceSubjectId'=%s''', (version['id'], child['key'], target)).fetchone():
+            # Its own origin, so a relation an earlier reading withdrew never blocks this one; none when one is in force.
+            _system_fact(db, version, child, 'subject_relation', dict(relation), template, visibility,
+                         'region-parent:' + row['name'].casefold() + ':book-governs')
         moved.append(child['name'])
     _withdraw_regions(db, version, keys, OUTLINE_REGION_YIELDS)
+    delivered = deliver_governed(db, version)
     woken = wake_region_holds(db, version)
     audit(db, None, 'sources.book_region_governed', version['id'],
-          {'region': row['name'], 'yielding': [r['name'] for r in yielding], 'moved': moved, 'woken': woken})
-    return {'region': row['name'], 'yielding': [r['name'] for r in yielding], 'moved': moved, 'woken': woken}
+          {'region': row['name'], 'yielding': [r['name'] for r in yielding], 'moved': moved, 'woken': woken, 'delivered': delivered})
+    return {'region': row['name'], 'yielding': [r['name'] for r in yielding], 'moved': moved, 'woken': woken, 'delivered': delivered}
 
 
 def wake_region_holds(db, version):
@@ -435,7 +493,13 @@ def maintain_outline_regions(db, version):
     from . import guide_outline
     if not guide_outline.adopted(db, version['id']):
         return None
-    return govern_outline_region(db, version)
+    result = govern_outline_region(db, version)
+    if result is None:
+        # Already governed in an earlier pass (16e, before its changes were delivered): what is still undelivered goes now,
+        # and the climbs it held are judged again once it does.
+        if deliver_governed(db, version):
+            wake_region_holds(db, version)
+    return result
 
 
 def preview_outline_regions(db):
