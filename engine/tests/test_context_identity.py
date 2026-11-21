@@ -5,7 +5,7 @@ import inspect
 import unittest
 
 from rockingest_engine import climb_assembly
-from rockingest_engine.climb_assembly import unresolved_context_identity
+from rockingest_engine.climb_assembly import changed_chain, unresolved_context_identity
 
 SOURCE = 'a37230ff-ae85-4623-8b03-01c23b9ed225'
 OLD, NODE, LEGACY = 'e1e6d8bf', 'a7ba38bb-node', '2883ac15-legacy'
@@ -48,6 +48,51 @@ class OnePlaceOneRecord(unittest.TestCase):
         guard = source.index("unresolved_context_identity(candidate, owner, version['source_id'])")
         self.assertLess(guard, source.index("state = 'failed' if any(e.startswith('assembly_failed:')"))
         self.assertLess(guard, source.index('queue(db, version, payload, owner)'))
+
+
+def chain(**ids):
+    records = [{'id': 'climb', 'fields': {'kind': 'PROBLEM'}, 'aliases': ['climbing_ingest:s:c']}]
+    for kind, value in ids.items():
+        record_id, *flags = value if isinstance(value, tuple) else (value,)
+        record = {'id': record_id, 'fields': {'kind': kind.upper()}, 'aliases': [] if 'placeholder' in flags else [f'climbing_ingest:s:{record_id}']}
+        if 'reference' in flags:
+            record = {**record, 'aliases': [], 'referenceRevision': 2}
+        records.append(record)
+    return records
+
+
+class APlaceADeliveredClimbSitsInKeepsItsRecord(unittest.TestCase):
+    def candidate(self, retired=(), **ids):
+        return {'id': 'climb', 'records': chain(**ids), 'retireLegacyContext': [{'id': r} for r in retired], 'errors': []}
+
+    def test_a_re_identified_or_renamed_container_waits_with_its_reason(self):
+        delivered = chain(region='eeb63bff', area='76286810', sector='e1e6d8bf')
+        got = changed_chain(self.candidate(region='b44783aa', area='76286810', sector='4a0cd923'), delivered)
+        self.assertEqual(got, ['context_identity_changed:REGION:eeb63bff->b44783aa', 'context_identity_changed:SECTOR:e1e6d8bf->4a0cd923'])
+        # pdurso: the delivered region "Serra da Estrela" would become the outline's "Pedra do Urso".
+        self.assertEqual(changed_chain(self.candidate(region='1776c092'), chain(region='f5a4f7b1')),
+                         ['context_identity_changed:REGION:f5a4f7b1->1776c092'])
+
+    def test_the_same_places_or_a_climb_never_delivered_go(self):
+        self.assertEqual(changed_chain(self.candidate(sector='e1e6d8bf'), chain(sector='e1e6d8bf')), [])
+        self.assertEqual(changed_chain(self.candidate(sector='4a0cd923'), None), [])
+
+    def test_leaving_a_placeholder_or_a_retired_record_and_a_new_level_are_not_changes(self):
+        self.assertEqual(changed_chain(self.candidate(sector='380f3205'), chain(sector=('ca0aa577', 'placeholder'))), [])
+        self.assertEqual(changed_chain(self.candidate(retired=['e1e6d8bf'], sector='4a0cd923'), chain(sector='e1e6d8bf')), [])
+        self.assertEqual(changed_chain(self.candidate(sector='e1e6d8bf', cliff='bb2ff01d'), chain(sector='e1e6d8bf')), [])
+        self.assertEqual(changed_chain(self.candidate(sector='e1e6d8bf'), chain(sector='e1e6d8bf', area='76286810')), [])
+
+    def test_a_reference_replaced_by_a_new_container_waits(self):
+        self.assertEqual(changed_chain(self.candidate(area='439e3730'), chain(area=('other-source-area', 'reference'))),
+                         ['context_identity_changed:AREA:other-source-area->439e3730'])
+
+    def test_checked_before_any_record_revision_is_written(self):
+        source = inspect.getsource(climb_assembly.persist_candidate)
+        check = source.index("changed = changed_chain(candidate, delivered['records'] if delivered else None)")
+        self.assertLess(check, source.index('INSERT INTO climb_record_revisions'))
+        self.assertLess(check, source.index('queue(db, version, payload, owner)'))
+        self.assertIn("('pending', Jsonb(candidate), identifier)", source[check:check + 400])
 
 
 if __name__ == '__main__':

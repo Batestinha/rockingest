@@ -452,6 +452,31 @@ def unresolved_context_identity(candidate, owner, source_id):
     return sorted(found)
 
 
+CHAIN_KINDS = ('REGION', 'AREA', 'SECTOR', 'CLIFF', 'BOULDER')
+
+
+def changed_chain(candidate, delivered):
+    """context_identity_changed:<kind>:<old>-><new> for each container kind of a climb the owner holds whose records
+    differ from its last delivered UPSERT's (sidecar-e7, 2026-11-21: also renames like a region read again under
+    another name, and anything not foreseen; a legitimate move waits with this reason for review).
+
+    Not a change: a kind only one of the two chains has; leaving a generated placeholder ("Unlocated · sector", no
+    alias and no reference: not a place the source named); a record this envelope retires as legacy context."""
+    if not delivered:
+        return []
+    retired = {r['id'] for r in candidate.get('retireLegacyContext') or []}
+    found = []
+    for kind in CHAIN_KINDS:
+        old = {r['id'] for r in delivered if (r.get('fields') or {}).get('kind') == kind and r['id'] != candidate['id']
+               and ('referenceRevision' in r or r.get('aliases'))}
+        new = {r['id'] for r in candidate.get('records') or [] if (r.get('fields') or {}).get('kind') == kind and r['id'] != candidate['id']}
+        if not old or not new or old == new:
+            continue
+        added = ','.join(sorted(new - old)) or '-'
+        found += [f'context_identity_changed:{kind}:{gone}->{added}' for gone in sorted(old - new - retired)]
+    return found
+
+
 def payload_basis(owner,climb_id):
     return next((h for h in owner['heads'] if h['climb_id']==climb_id),None)
 
@@ -618,6 +643,16 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         raise ValueError('climb_source_version_unavailable')
     records, checked = [], []
     head = next((h for h in owner['heads'] if h['climb_id'] == candidate['id']), None)
+    if head:
+        # The places a delivered climb sits in keep their records: checked before any revision is written.
+        delivered = db.execute('''SELECT payload->'records' records FROM climb_outbox WHERE source_id=%s AND climb_id=%s
+            AND state='delivered' AND payload->>'operation'='UPSERT' ORDER BY revision DESC LIMIT 1''',
+            (version['source_id'], candidate['id'])).fetchone()
+        changed = changed_chain(candidate, delivered['records'] if delivered else None)
+        if changed:
+            candidate['errors'] = sorted({*candidate['errors'], *changed})
+            db.execute('UPDATE climb_assemblies SET state=%s,candidate=%s WHERE id=%s', ('pending', Jsonb(candidate), identifier))
+            return
     for record in candidate['records']:
         if 'referenceRevision' in record:
             checked.append((None, record['referenceRevision'], None, True))

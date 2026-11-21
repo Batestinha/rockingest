@@ -426,6 +426,24 @@ describe('an outline written after delivery keeps the places the owner holds',()
     expect(unread.records.find(r=>r.fields.kind==='SECTOR')!.id).toBe(newId);
     expect(reading).not.toBe(f.ids.sector);
   });
+  it('never revives an archived record beside a live twin of the place, and revives one that has none',()=>{
+    // Cabo, 2026-11-21 (a2's census): CLIFF b25b984c "Placa Deitada", archived, still owns the earlier reading's alias
+    // beside the live cb4871ec that owns the outline place's own alias.
+    const {f,reading,held,heldRecord,input}=delivered(false),live=randomUUID();
+    const archived={...heldRecord,record:{...heldRecord.record,stage:'ARCHIVED' as const}};
+    const twin={...heldRecord,record:{...heldRecord.record,id:live}};
+    const node=assembleClimb({...input,snapshot:{...input.snapshot,records:[archived,twin],
+      aliases:[...input.snapshot.aliases,['climbing_ingest:'+f.input.sourceId+':'+f.ids.sector,live]]}});
+    expect(node.records.find(r=>r.fields.kind==='SECTOR')!.id).toBe(live);
+    const other=randomUUID();
+    f.input.rows.push(as(other,'sector',f.row('sector','description','Same place, read again.')));
+    const reread=assembleClimb({...input,rows:f.input.rows,outlineEvidence:{...input.outlineEvidence,[other]:f.ids.sector},
+      snapshot:{...input.snapshot,records:[archived,twin],aliases:[...input.snapshot.aliases,['climbing_ingest:'+f.input.sourceId+':'+other,live]]}});
+    expect([held,live]).not.toContain(reread.records.find(r=>r.fields.kind==='SECTOR')!.id);
+    const revived=assembleClimb({...input,snapshot:{...input.snapshot,records:[archived]}});
+    expect(revived.records.find(r=>r.fields.kind==='SECTOR')!.id).toBe(held);
+    expect(reading).not.toBe(live);
+  });
   it('never takes a record of another kind, or one of two records the readings disagree on',()=>{
     const {f,held,heldRecord,input,newId}=delivered(false);
     const boulder={...heldRecord,record:{...heldRecord.record,kind:'BOULDER' as const}};
