@@ -42,6 +42,58 @@ class ScatteredPassagesOfOneParking(unittest.TestCase):
                                        'water tank', PEDRA), 'a passage too short to say where it came from')
 
 
+class TwoParkingsInOneHeadingNeverScatter(unittest.TestCase):
+    def test_c_a_heading_naming_two_parkings_is_refused_with_scattered_passages(self):
+        lines = ['7 minutes from parking P1 / 10 minutes from parking P2.', 'Overhangs.', 'Landings.', 'Sit starts.',
+                 'From P1, take the dirt road uphill for about 350m.', 'Slabs.', 'Crimps.',
+                 'From P2, pass the gate and walk for about 600m on the dirt road.']
+        self.assertFalse(access.quoted('7 minutes from parking P1 / 10 minutes from parking P2....From P1, take the dirt road '
+                                       'uphill for about 350m....From P2, pass the gate and walk for about 600m', lines))
+
+
+class ContextKeysOutside16bsTargetsStay(unittest.TestCase):
+    """(a)/(b) e7's review of 009d921: an only-parking sector must keep its onlyParking (a context key change re-reads
+    it); an only-sector sector carries both onlySectorOf and its true onlyParking."""
+    STRUCTURE = {'nodes': {'area': {'kind': 'AREA', 'name': 'Pedra Amarela', 'parentSubjectId': None},
+                           'caos': {'kind': 'SECTOR', 'name': 'Boulder Caos', 'parentSubjectId': 'area'}}, 'legacy': {}, 'legacyRocks': {}}
+    AREA_PARKING = {'name': 'Parking P1', 'point': [-9.43, 38.76], 'where': '38.76, -9.43', 'basis': 'printed', 'subject': 'p',
+                    'fact': 'f', 'sharedFrom': 'area Pedra Amarela', 'areaLevel': True}
+
+    def context(self, own, area_words=()):
+        def lines(db, version, subjects, budget, shared=None, fields=access.TEXT_FIELDS, most=access.MOST_SAID, whereabouts=False):
+            texts = () if whereabouts else area_words if shared else own
+            return [{'subject': sorted(subjects)[0], 'field': field, 'text': text, 'fact': 'f', 'page': 'p',
+                     **({'shared': shared} if shared else {})} for field, text in texts]
+
+        class Rows(list):
+            def fetchall(self):
+                return list(self)
+
+            def fetchone(self):
+                return self[0] if self else None
+
+        class Db:
+            def execute(self, sql, params=None):
+                return Rows([{'n': 0}] if 'count(*)' in sql else [])
+        with patch.object(access, '_lines', side_effect=lines), patch.object(access, 'landmarks', return_value=[]), \
+                patch.object(access, 'near_landmarks', return_value=[]), patch.object(access, 'inherited_access', return_value=[]), \
+                patch.object(access, 'shared_places', return_value=([], 'area')), \
+                patch.object(access, 'area_parkings', return_value=[dict(self.AREA_PARKING)]), \
+                patch('rockingest_engine.climb_omission_evidence.sector_members', side_effect=lambda db, v, st, node: {node}):
+            return access.sector_context(Db(), {'id': 'v'}, self.STRUCTURE, 'caos-key', {'subject': 'caos', 'name': 'Boulder Caos'})
+
+    def test_a_an_only_parking_sector_s_context_keeps_its_keys(self):
+        context = self.context([('access', 'Follow the path to the boulders.')])
+        self.assertEqual(sorted(k for k in context if k != '_blocked'), ['drawn', 'onlyParking', 'parkings', 'said', 'sector', 'trails'])
+        self.assertEqual(context['onlyParking'], 'P1')
+
+    def test_b_an_only_sector_sector_carries_both(self):
+        context = self.context([('description', 'Sit start and climb the arete.')],
+                               area_words=[('access', '7 minutes from parking P1.')])
+        self.assertEqual(context['onlySectorOf'], 'Pedra Amarela')
+        self.assertEqual(context['onlyParking'], 'P1')
+
+
 class TheOnlySectorOfItsArea(unittest.TestCase):
     STRUCTURE = {'nodes': {'pa-region': {'kind': 'REGION', 'name': 'Pedra Amarela', 'parentSubjectId': None},
                            'pa-area': {'kind': 'AREA', 'name': 'Pedra Amarela', 'parentSubjectId': 'pa-region'},

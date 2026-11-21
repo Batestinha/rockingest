@@ -109,8 +109,8 @@ def walking_time_joined(parts, lines):
         # parking: the heading's own label, named by at least one passage and contradicted by none (Pedra Amarela,
         # 2026-11-21: "7 minutes from parking P1....From P1, take the dirt road…....From P1, the mapped track…....The trail
         # to the boulders is behind the water tank", four area lines that a text-sorted list never holds consecutively).
-        return bool(said) and named == said and all(len(part) >= SCATTERED_PART and any(part in line for line in lines)
-                                                    for part in rest)
+        return len(said) == 1 and named == said and all(len(part) >= SCATTERED_PART and any(part in line for line in lines)
+                                                        for part in rest)
     # "7 minutes from park A / 4 minutes from park B" quoted as "7 minutes from park A": its label is A, never B's walk.
     if len(labels_in(home)) > 1:
         return bool(said) and named == said
@@ -462,9 +462,9 @@ def sector_context(db, version, structure, place_key, place):
     listed = parking_refs(parkings, said)
     # Part of the reading's key: a sector the only-parking claim now applies to is read again, once (2026-11-20).
     only = only_parking({'said': said, 'parkings': listed})
-    only = only_sector_of(structure, place['subject'], shared)
+    only_sector = only_sector_of(structure, place['subject'], shared)
     return {'sector': {'key': place_key, 'subject': place['subject'], 'name': place['name']}, 'said': said,
-            **({'onlySectorOf': only} if only else {}),
+            **({'onlySectorOf': only_sector} if only_sector else {}),
             'parkings': listed, 'trails': trails, 'drawn': drawn,
             **({'inherited': inherited} if inherited else {}), **({'landmarks': near} if near else {}),
             **({'onlyParking': only[0]} if only else {}), '_blocked': members_blocked}
