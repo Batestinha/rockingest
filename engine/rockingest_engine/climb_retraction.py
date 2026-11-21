@@ -317,12 +317,14 @@ def switch(db, on, by, request_id):
     audit(db, None, SWITCH, RESOURCE, {'enabled': bool(on), 'by': by, 'requestId': request_id})
 
 
-def preview(db, *, snapshot=None, limit=READS_PER_PASS):
-    """What a pass would queue, written nowhere: [{climbId, outcome, revision?, removed?, contextMoved?}]."""
+def preview(db, *, snapshot=None, limit=READS_PER_PASS, climbs=()):
+    """What a pass would queue, written nowhere: [{climbId, outcome, revision?, removed?, contextMoved?}]. climbs: id
+    prefixes to look at only those."""
     if snapshot is None:
         from .climb_assembly import snapshot
     owners, out = {}, []
-    for row in db.execute(CANDIDATES_SQL).fetchall()[:limit]:
+    rows = [r for r in db.execute(CANDIDATES_SQL).fetchall() if not climbs or any(r['climb_id'].startswith(c) for c in climbs)]
+    for row in rows[:limit]:
         if row['source_id'] not in owners:
             owners[row['source_id']] = snapshot(row['source_id'])
         envelope, reason = plan(db, row, owners[row['source_id']])
@@ -386,6 +388,7 @@ def main(argv=None):
     parser.add_argument('--by')
     parser.add_argument('--request')
     parser.add_argument('--preview', action='store_true', help='read-only: what a pass would queue')
+    parser.add_argument('--climb', action='append', default=[], help='with --preview: a climb id prefix; repeat')
     args = parser.parse_args(argv)
     with connect() as db:
         if args.switch:
@@ -393,7 +396,7 @@ def main(argv=None):
             print(json.dumps({'retraction': enabled(db)}))
         elif args.preview:
             db.execute('SET TRANSACTION READ ONLY')
-            print(json.dumps(preview(db), indent=2, ensure_ascii=False, default=str))
+            print(json.dumps(preview(db, climbs=tuple(args.climb)), indent=2, ensure_ascii=False, default=str))
             db.rollback()
         else:
             print(json.dumps({'retraction': enabled(db)}))
