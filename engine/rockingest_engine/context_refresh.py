@@ -77,6 +77,8 @@ def maintain(db, *, clock=None):
     if not chosen:
         return []
     db.execute('UPDATE climb_work SET generation=generation+1,updated_at=now() WHERE id=ANY(%s::uuid[])', (chosen,))
+    from .climb_work import count_wake
+    count_wake(db, 'context_refresh', len(chosen))
     audit(db, None, WOKEN, RESOURCE, {'climbs': chosen, 'subjects': {w: sorted(s) for w, s in subjects.items() if w in chosen},
                                   'policy': 'context-refresh-v1'})
     return chosen

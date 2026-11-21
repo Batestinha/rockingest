@@ -991,6 +991,8 @@ def wake_held(db, version, structure, node, resource, details):
         AND w.subject_id=ANY(%s::uuid[]) AND w.state='blocked' AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) code
             WHERE code LIKE 'sector\\_access\\_incomplete:%%') RETURNING w.id''', (version['id'], members)).fetchall()
     woken = len(woken or ())
+    from .climb_work import count_wake
+    count_wake(db, 'sector_access', woken)
     audit(db, None, SETTLED_WOKE, resource, {'sector': node, 'climbs': woken, **details, 'policy': UNIT_VERSION})
     return woken
 

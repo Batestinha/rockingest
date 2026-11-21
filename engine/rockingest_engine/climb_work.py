@@ -337,12 +337,53 @@ def discover(db, version_id):
             (identifier, row['source_id'], version_id, row['source_subject_id']))
 
 
+# A stale omission question is superseded unasked when no current requirement lists it ("a climb asking it again reopens
+# it"): no evidence, so nothing any climb reads changed. Each such completion still woke its climbs: 22,868 on Cabo da Roca
+# in 24 h (2026-11-21), every question flipping ~7 times a day, and 807 of its 1,422 climbs past generation 50.
+STALE_SUPERSEDE_POLICY = 'stale-omission-questions-v1'
+# Wakes per path, kept in each process and written as one audit row an hour: which wakes drive the re-judging.
+WAKE_COUNT_SECONDS = 3600
+WAKE_COUNT_ACTION = 'rocksuite.climb_work.wakes'
+_wakes = {'since': None, 'counts': {}}
+
+
+def no_evidence_supersede(receipt):
+    return isinstance(receipt, dict) and receipt.get('superseded') is True and receipt.get('policy') == STALE_SUPERSEDE_POLICY
+
+
+def count_wake(db, path, climbs, *, clock=None):
+    """Add `climbs` woken through `path` (unit:<kind>, subjects, asset, climb, region, context_refresh, sector_access,
+    supersede_skipped); once WAKE_COUNT_SECONDS have passed, audit the counts and start again. Never raises."""
+    import time
+    try:
+        now = (clock or time.monotonic)()
+        if _wakes['since'] is None:
+            _wakes['since'] = now
+        counts = _wakes['counts']
+        counts[path] = counts.get(path, 0) + int(climbs or 0)
+        counts['events:' + path] = counts.get('events:' + path, 0) + 1
+        if now - _wakes['since'] >= WAKE_COUNT_SECONDS:
+            import os
+            from .db import audit
+            audit(db, None, WAKE_COUNT_ACTION, None, {'seconds': round(now - _wakes['since']), 'counts': dict(sorted(counts.items())),
+                  'process': os.environ.get('HOSTNAME') or str(os.getpid())})
+            _wakes.update(since=now, counts={})
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception('wake count failed')
+
+
 def changed(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb_id=None):
     """Events identify their dependency; a source tick is not invalidation."""
     data = {}
+    path = 'subjects' if subjects else 'asset' if asset_id else 'climb' if climb_id else 'other'
     if unit_id:
-        unit = db.execute('SELECT input,receipt FROM units WHERE id=%s', (unit_id,)).fetchone()
+        unit = db.execute('SELECT input,receipt,kind FROM units WHERE id=%s', (unit_id,)).fetchone()
         data = unit['input'] if unit else {}
+        if unit and no_evidence_supersede(unit['receipt']):
+            count_wake(db, 'supersede_skipped', 0)
+            return
+        path = 'unit:' + str((unit or {}).get('kind') or 'unknown')
         if unit and not db.execute('''INSERT INTO climb_work_events(version_id,event_key) VALUES(%s,%s)
             ON CONFLICT DO NOTHING RETURNING event_key''',
             (version_id,str(unit_id)+':'+wire_digest(unit['receipt']))).fetchone():
@@ -353,7 +394,7 @@ def changed(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb
     asset = str(asset_id) if asset_id else data.get('assetId')
     if not (related or root or climb or asset or unit_id):
         return
-    db.execute(f'''UPDATE climb_work w SET generation=generation+1,updated_at=now()
+    woken = db.execute(f'''UPDATE climb_work w SET generation=generation+1,updated_at=now()
         WHERE (w.version_id=%s OR %s::text IS NOT NULL AND EXISTS(SELECT 1 FROM versions v WHERE v.id=w.version_id AND v.current))
         AND (w.subject_id::text=ANY(%s::text[]) OR w.climb_id=%s OR EXISTS(
             SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
@@ -361,6 +402,7 @@ def changed(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb
             AND (%s::uuid=ANY(r.work_ids) OR CASE WHEN left(r.kind,9)='omission:' THEN false ELSE
                  r.input->>'subjectId'=ANY(%s::text[]) OR r.input->>'rootId'=%s OR r.input->>'assetId'=%s END)))''',
         (version_id, asset, sorted(related), climb, unit_id, sorted(related), root, asset))
+    count_wake(db, path, getattr(woken, 'rowcount', 0))
 
 
 def book_region_parent(db, version_id):
