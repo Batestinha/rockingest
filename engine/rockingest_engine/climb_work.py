@@ -658,6 +658,9 @@ def maintain(db):
     # A delivered climb still carrying a held value is re-delivered without it, whatever else it waits for (climb_retraction).
     from .climb_retraction import maintain as retract_held_values
     guarded(db, 'retraction', retract_held_values)
+    # A deploy that changes how climbs are judged asks its guard-held climbs again, once and paced (deploy_rejudge).
+    from .deploy_rejudge import maintain as rejudge_after_deploy
+    guarded(db, 'deploy_rejudge', rejudge_after_deploy)
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.
