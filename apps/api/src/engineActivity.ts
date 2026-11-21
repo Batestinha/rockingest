@@ -66,6 +66,12 @@ export const PLATFORM_STALE_MS=45_000;
 export const BROWSE_REUSE_MS=30_000;
 const BROWSE_VIEWS=new Set(['history','all']);
 function reuseOf(query:ActivityQuery){return BROWSE_VIEWS.has(query.view)?BROWSE_REUSE_MS:ACTIVITY_REUSE_MS;}
+// A failed reading (most often the 3 s statement timeout on a CPU-bound slice) is kept as long as a fulfilled one, so a
+// failing view runs no more often than a healthy one. Kept for none, it ran again on every Hub poll: Platform catches the
+// failure, caches its page showing Rockingest unavailable for 5 s, and asks again, so a timed-out view was re-run up to
+// once per 5 s where a healthy one runs once per 15 or 30 s, adding statements to the pressure that timed it out
+// (2026-11-21 14:40-14:56: 14 timeouts per 5 min after an engine restart). The window rolls on as usual, so it is read
+// again in the next window at the latest.
 const ACTIVITY_KEYS=64;
 type ActivityPage=Awaited<ReturnType<typeof readSqlActivity>>;
 const readings=new WeakMap<Pool,Map<string,ReusedReading<ActivityPage>>>();
@@ -87,7 +93,7 @@ export function readEngineActivity(pool:Pool,query:ActivityQuery):Promise<Activi
   let reading=byQuery.get(key);
   if(!reading){
     if(byQuery.size>=ACTIVITY_KEYS){const oldest=byQuery.keys().next().value;if(oldest!==undefined)byQuery.delete(oldest);}
-    reading=new ReusedReading<ActivityPage>(reuseOf(asked));
+    reading=new ReusedReading<ActivityPage>(reuseOf(asked),Date.now,reuseOf(asked));
     byQuery.set(key,reading);
   }
   return reading.read(()=>readEngineActivityNow(pool,asked));
