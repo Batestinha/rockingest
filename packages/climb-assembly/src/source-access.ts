@@ -57,6 +57,28 @@ export const SECTOR_POINT_REACHED_METRES=20;
 /** The same parking in one source: the same name, the same description of where it is and the same printed point. */
 export const sourceParkingKey=(sourceId:string,claim:z.infer<typeof ParkingClaimSchema>)=>
   'source_access:'+canonicalHash(claim.sourceSubjectId?[sourceId,'parking-subject',claim.sourceSubjectId]:[sourceId,'parking',plain(claim.name),plain(claim.where),claim.point??null]);
+/** The owner's duplicate-parking radius (services/climbing-api duplicate-containers, DUPLICATE_PARKING_METRES). */
+export const SAME_PARKING_METRES=100;
+/** The owner's place-name key: case, accents, spaces and punctuation never make a different place; a prime does. */
+export const parkingNameKey=(name:string)=>
+  name.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[’′ʼ`´]/gu,"'").replace(/[^\p{L}\p{N}']/gu,'');
+/** A live owner parking that holds this source: its id, name and point. */
+export type OwnerParking={id:string;name:string;point:ApproachCoordinate|null};
+/** The parking this claim names, when the source already has it: the same name within the owner's radius. One source states
+ * one parking once (sidecar-e7's ruling for the user, 2026-11-21: Monte da Cruz minted "Place P" 8b635617 for the P2 pin its
+ * page 19 prints, beside the live 650cfebe Dinossauros delivered for the same pin printed on page 3, and the owner refused
+ * eight deliveries as duplicate_container_same_source). Planned in this projection first, then the owner's. */
+export function sameParking<T extends {name:string;point:ApproachCoordinate|null}>(name:string,point:ApproachCoordinate|null|undefined,
+  places:Iterable<T>):T|undefined{
+  const key=parkingNameKey(name);if(!key||!point)return undefined;
+  let best:T|undefined,distance=Infinity;
+  for(const place of places){
+    if(!place.point||parkingNameKey(place.name)!==key)continue;
+    const d=approachMetres(point,place.point);
+    if(d<=SAME_PARKING_METRES&&d<distance)[best,distance]=[place,d];
+  }
+  return best;
+}
 export function sourceAccessContributions(input:{key:string;sourceId:string;subjectId:string;sectorId:string;parentId:string|null;
   visibility:Visibility;rows:readonly CurrentSourceFact[];identity:(key:string)=>string;
   /** Source-supported border. The delivered approach ends at its first arrival;
@@ -71,6 +93,8 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
   parkings?:PlannedParkings;known?:(key:string)=>string|undefined;
   /** The PARKING record of a parking place the source states, for a claim that names it by its source subject. */
   subjectParking?:(subjectId:string)=>string|undefined;
+  /** The owner's live parkings that hold this source: a claim naming one of them (same name, within its radius) is it. */
+  ownerParkings?:readonly OwnerParking[];
   /** Drawn legs no parking reaches: held, never delivered alone (leg-network). */
   held?:{name:string;evidenceIds:string[];reason:string}[];
   /** The sector's name: a leg named as its access is its own approach (leg-network). */
@@ -140,7 +164,12 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
       // The source says which parking place this is: that one record serves this sector (the projection adds the sector).
       const subject=claim.sourceSubjectId?input.subjectParking?.(claim.sourceSubjectId):undefined;
       if(subject)return subject;
-      const shared=input.parkings?sourceParkingKey(input.sourceId,claim):undefined,held=shared?input.parkings!.get(shared):undefined;
+      const shared=input.parkings?sourceParkingKey(input.sourceId,claim):undefined;
+      // The same parking another reading of this source names (another printed pin of it, another sector's statement): one.
+      const planned=shared&&!input.parkings!.has(shared)?sameParking(claim.name,claim.point??null,[...input.parkings!.values()].map(p=>
+        ({...p,name:p.contribution.fields.name,point:(p.contribution.fields.spatial.point?.coordinates??null) as ApproachCoordinate|null}))):undefined;
+      if(planned)input.parkings!.set(shared!,{id:planned.id,contribution:planned.contribution});
+      const held=shared?input.parkings!.get(shared):undefined;
       if(held){
         // Another sector of this source already stated this parking: it serves this sector too.
         const c=held.contribution;
@@ -162,7 +191,8 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
       estimate(value);
       if(!shared)return put('parking',value);
       // The record keeps the identity this sector's statement had before parkings were shared, so its history and corrections stay.
-      const id=input.known?.(shared)??input.known?.(key('parking'))??input.identity(shared);
+      const id=input.known?.(shared)??input.known?.(key('parking'))??sameParking(claim.name,claim.point??null,input.ownerParkings??[])?.id??
+        input.identity(shared);
       const prior=input.priorParking?.(id);
       if(prior&&(prior.corrected||!value.spatial.point)){value.spatial.point={type:'Point',coordinates:prior.point};value.spatial.precision='APPROXIMATE';
         delete value.parkingEstimate;

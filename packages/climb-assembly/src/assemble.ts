@@ -419,6 +419,9 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
         priorParking:id=>{const state=accepted.get(id);const point=state?.corrections.spatial?.point;
           const retained=state?.record;return point?{point:point.coordinates,estimated:false,corrected:true}:retained?.spatial.point?{point:retained.spatial.point.coordinates,estimated:Boolean(retained.parkingEstimate)}:undefined;},
         identity:key=>aliases.get(key)??identity(key),parkings:new Map(),known:key=>aliases.get(key),held:heldApproaches,
+        ownerParkings:[...accepted.values()].filter(s=>s.record.kind==='PARKING'&&s.record.stage!=='ARCHIVED'&&
+          (s.record.sources.some(x=>x.sourceId===input.sourceId)||s.contributions.some(c=>!c.withdrawn&&isClimbSourceContribution(c.key,input.sourceId,c.fields))))
+          .map(s=>({id:s.record.id,name:s.record.name,point:(s.record.spatial.point?.coordinates??null) as ApproachCoordinate|null})),
         sectorName:records.find(r=>r.id===canonical(sector))?.fields.name??null});
       for(const a of access){
         const fields=a.contribution.fields,prior=accepted.get(a.id)?.record;

@@ -1,4 +1,4 @@
-import {sourceAccessContributions,type PlannedParkings,pointEntry} from '../src/source-access.js';
+import {sourceAccessContributions,sameParking,type PlannedParkings,pointEntry} from '../src/source-access.js';
 import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
 import {assemble,assembleClimb,validate,validateGraph,type AssemblyInput,type Candidate} from '../src/assemble.js';
@@ -643,4 +643,40 @@ it('keeps a named guide parking across sectors and estimates only between two es
   expect(segment.contribution.fields.line!.coordinates[1]![0]).toBeCloseTo(-9.001,5);
   expect([...parkings.values()][0]!.contribution.fields.sectorIds.sort()).toEqual([f.ids.sector,f.ids.neighbour].sort());
   expect(parkings.size).toBe(1);
+});
+
+describe('one parking per source, however many readings name it (sidecar-e7, 2026-11-21)',()=>{
+  // Monte da Cruz: the P2 pin its page 19 prints is the "Place P" Dinossauros' page 3 prints, at the same coordinates; read
+  // twice, it became 8b635617 beside the live 650cfebe, and the owner refused eight deliveries (duplicate_container_same_source).
+  const f=fixture(),P2=[-9.427861,38.754778] as [number,number],P1=[-9.434685,38.752446] as [number,number];
+  const served=(name:string,point:[number,number])=>({schemaVersion:1,evidence:'P / N9-1 350m',parking:{name,where:`(${point[1]}, ${point[0]})`,
+    sourceSubjectId:randomUUID(),point}});
+  const ids=new Map<string,string>();
+  const identity=(key:string)=>{const id=ids.get(key)??randomUUID();ids.set(key,id);return id;};
+  const statement=(sectorId:string,claims:ReturnType<typeof served>[],extra:Partial<Parameters<typeof sourceAccessContributions>[0]>={})=>
+    sourceAccessContributions({sourceId:f.input.sourceId,parentId:f.ids.area,visibility:'PUBLIC',identity,key:sectorId,subjectId:sectorId,
+      sectorId,rows:claims.map(c=>f.row('sector','served_by_parking',c)),parkings:new Map(),...extra});
+  const parkingsOf=(rows:ReturnType<typeof sourceAccessContributions>)=>rows.filter(r=>r.contribution.fields.kind==='PARKING');
+  it('two printed pins of one parking, in one projection, are one PARKING serving both sectors',()=>{
+    const parkings:PlannedParkings=new Map();
+    const dino=parkingsOf(statement(f.ids.sector,[served('Place P',P2)],{parkings}));
+    const mdc=parkingsOf(statement(f.ids.neighbour,[served('place  P',P2)],{parkings}));
+    expect(dino).toHaveLength(1);
+    expect(mdc).toEqual([]);  // no second record: the first serves this sector too
+    expect([...new Set([...parkings.values()].map(p=>p.id))]).toEqual([dino[0]!.id]);
+    expect([...parkings.values()][0]!.contribution.fields.sectorIds.sort()).toEqual([f.ids.sector,f.ids.neighbour].sort());
+  });
+  it("in its own projection, a sector reuses the owner's live parking of that name within its radius",()=>{
+    const live={id:randomUUID(),name:'Place P',point:[P2[0]+0.0002,P2[1]] as [number,number]};
+    const mdc=parkingsOf(statement(f.ids.neighbour,[served('Place P',P2)],{ownerParkings:[live]}));
+    expect(mdc.map(r=>r.id)).toEqual([live.id]);
+  });
+  it('a parking of the same name far away, or of another name at the same place, is its own',()=>{
+    const live={id:randomUUID(),name:'Place P',point:P2};
+    const far=parkingsOf(statement(f.ids.neighbour,[served('Place P',P1)],{ownerParkings:[live]}));
+    expect(far.map(r=>r.id)).not.toContain(live.id);
+    const other=parkingsOf(statement(f.ids.neighbour,[served('Parque da Igreja',P2)],{ownerParkings:[live]}));
+    expect(other.map(r=>r.id)).not.toContain(live.id);
+    expect(sameParking('Place P',null,[live])).toBeUndefined();
+  });
 });
