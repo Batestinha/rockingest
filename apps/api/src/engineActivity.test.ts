@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Pool } from 'pg';
 import { ActivityQuerySchema } from './activity-contract.js';
-import { readEngineActivity } from './engineActivity.js';
+import { ACTIVITY_REUSE_MS, BROWSE_REUSE_MS, PLATFORM_STALE_MS, readEngineActivity } from './engineActivity.js';
 
 // A pool that answers the activity statement after a gate opens and counts how often it ran.
 function fakePool() {
@@ -49,6 +49,26 @@ test('Hub queries share a reading although Platform stamps each with its own mil
   await readEngineActivity(fake.pool, hub('2026-11-20T01:52:20.004Z'));
   assert.equal(fake.statements(), 2, 'a window start one reuse period later is read again');
   assert.deepEqual(fake.windows, ['2026-11-20T01:52:00.000Z', '2026-11-20T01:52:15.000Z']);
+});
+
+test('the browsing views share a reading and its window for 30 s, the live views for 15 s', async () => {
+  const fake = fakePool();
+  fake.open();
+  const hub = (view: string, since: string) => ActivityQuerySchema.parse({ view, limit: 50, since, admissionBlocks: [] });
+  await readEngineActivity(fake.pool, hub('history', '2026-11-20T01:52:00.004Z'));
+  await readEngineActivity(fake.pool, hub('history', '2026-11-20T01:52:20.004Z'));
+  assert.equal(fake.statements(), 1, 'history 20 s later: the same 30 s window');
+  await readEngineActivity(fake.pool, hub('all', '2026-11-20T01:52:29.000Z'));
+  await readEngineActivity(fake.pool, hub('history', '2026-11-20T01:52:31.000Z'));
+  assert.deepEqual(fake.windows, ['2026-11-20T01:52:00.000Z', '2026-11-20T01:52:00.000Z', '2026-11-20T01:52:30.000Z'],
+    'all keeps its own reading; a new window is read again');
+  await readEngineActivity(fake.pool, hub('active', '2026-11-20T01:53:50.000Z'));
+  assert.equal(fake.windows.at(-1), '2026-11-20T01:53:45.000Z', 'a live view still buckets by 15 s');
+});
+
+test('no kept reading is old enough for Platform to drop it', () => {
+  // Platform's Hub drops a page more than 45 s behind its read; leave room for the statement and Platform's own 5 s cache.
+  for (const reuse of [ACTIVITY_REUSE_MS, BROWSE_REUSE_MS]) assert.ok(reuse + 10_000 <= PLATFORM_STALE_MS, String(reuse));
 });
 
 test('different queries and different pools never share a reading', async () => {
