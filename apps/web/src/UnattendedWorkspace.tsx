@@ -26,10 +26,12 @@ import {SourceClimbLedgerPanel} from './SourceClimbLedger.js';
 import {CategoryBadges,CategoryFilter,CategoryManager,CategoryPicker,SourceCategoryEditor,categoryFilterKey,savedCategoryFilter} from './SourceCategories.js';
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,reviewSubjectWindow,secondaryFacts} from './reviewCounts.js';
 import {addEvidence,emptyEvidence,evidenceChunks,pollDelay,withEvidence,type EvidenceCache} from './factEvidence.js';
+import {websiteBlocked} from './websiteBlock.js';
 // Expected waits are explained in the processing details; only defects and
-// external blockers are problems worth flagging on the source card.
+// external blockers are problems worth flagging on the source card. A website
+// blocking its capture is a settled state the card states instead (16k).
 const problemCount=(progress:SourceProgress)=>progress.issues
-  .filter(issue=>issue.kind==='defect'||issue.kind==='external').reduce((sum,issue)=>sum+issue.count,0);
+  .filter(issue=>(issue.kind==='defect'||issue.kind==='external')&&!websiteBlocked(issue)).reduce((sum,issue)=>sum+issue.count,0);
 
 const {Title,Text,Paragraph}=Typography;
 const ROW_BATCH=30;
@@ -158,7 +160,8 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
   const families=data?sourceFamilies(data.items):[];
   const totals=data?.items.reduce((sum,row)=>({ready:sum.ready+row.progress.facts.ready,waiting:sum.waiting+row.progress.facts.awaitingVerification,
     defects:sum.defects+Number(row.progress.issues.some(issue=>issue.kind==='defect')),
-    external:sum.external+Number(row.progress.issues.some(issue=>issue.kind==='external'))}),{ready:0,waiting:0,defects:0,external:0});
+    external:sum.external+Number(row.progress.issues.some(issue=>issue.kind==='external'&&!websiteBlocked(issue))),
+    website:sum.website+Number(row.progress.issues.some(websiteBlocked))}),{ready:0,waiting:0,defects:0,external:0,website:0});
   return <div className="sources-workspace">
     <Text type="secondary" className="sources-tab-copy">{t(sourceStatusCopy[workspaceStatus])}</Text>
     {!archiveWorkspace?<CategoryFilter categories={data?.categories??[]} counts={data?.categoryCounts??{}} total={data?.sections?.[workspaceStatus]??0} value={category} onChange={chooseCategory}
@@ -170,6 +173,7 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
       <Text strong>{t('{0} individual facts ready for review',totals.ready)}</Text>
       {totals.defects?<Text type="danger">{t('{0} sources with processing failures',totals.defects)}</Text>:null}
       {totals.external?<Text type="warning">{t('{0} sources with external blockers',totals.external)}</Text>:null}
+      {totals.website?<Text type="secondary">{t(totals.website===1?'1 source blocked by its website':'{0} sources blocked by their website',totals.website)}</Text>:null}
       <Collapse ghost className="overview-diagnostics" items={[{key:'status',label:t('Processing status'),children:<Space direction="vertical" className="full-width">
         {!archiveWorkspace&&workspaceStatus==='processing'?<WorkingNow/>:null}
         <Text>{t('{0} facts awaiting verification',totals.waiting)}</Text>

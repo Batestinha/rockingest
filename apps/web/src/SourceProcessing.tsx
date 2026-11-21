@@ -8,6 +8,7 @@ import {t} from './i18n.js';
 import {getPreferences} from './workspace-preferences.js';
 import {SourceCaptureProgress,SourceReviewProgress,SourceActivityProgress,progressAge} from './SourceProgress.js';
 import {hasBackgroundWork,recheckingPages} from './sourceQueue.js';
+import {websiteBlockDetail,websiteBlockText,websiteBlocked} from './websiteBlock.js';
 
 const {Text,Paragraph}=Typography;
 const labels={ocr:'OCR and text cleanup',conversion:'HTML page reconstruction',capture:'Pages captured',extraction:'Pages fully extracted',
@@ -94,8 +95,11 @@ export function processingHealth(p:SourceProgress,now=Date.now(),waitingTurn=fal
   if(p.automatedComplete&&p.followUp?.delivery.failed)return {tone:'warning',text:t('Review available · delivery retrying')};
   if(p.automatedComplete&&hasBackgroundWork(p))return {tone:'success',text:t('Review available · background activity')};
   if(p.automatedComplete)return {tone:'success',text:t('Processing complete')};
-  const blocking=p.issues.find(issue=>issue.kind==='defect'||issue.kind==='external');
+  // A website blocking its capture is settled and shown as such, never as a Rockingest failure (16k).
+  const blocking=p.issues.find(issue=>(issue.kind==='defect'||issue.kind==='external')&&!websiteBlocked(issue));
   if(blocking)return {tone:'danger',text:t('Needs attention: {0}',t(blocking.message))};
+  const website=websiteBlockText(p.issues,now);
+  if(website)return {tone:'warning',text:website};
   if(p.issues.some(issue=>issue.kind==='paused'))return {tone:'warning',text:t('Processing is paused')};
   if(waitingTurn)return {tone:'secondary',text:t('Queued: waiting its turn')};
   const idleMinutes=p.lastProgressAt?(now-Date.parse(p.lastProgressAt))/60000:null;
@@ -129,7 +133,8 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
   const runElapsed=p.interpretation?.schemaVersion===3?p.interpretation.wallSeconds:p.workflow?.timing?.runRealSeconds;
   const stages=[...d.stages].sort((a,b)=>stageOrder.indexOf(a.key)-stageOrder.indexOf(b.key));
   const pace=processingPace(p,p.verification.completed),health=processingHealth(p),rechecking=recheckingPages(p);
-  const blocking=p.issues.filter(issue=>issue.kind==='defect'||issue.kind==='external');
+  const blocking=p.issues.filter(issue=>(issue.kind==='defect'||issue.kind==='external')&&!websiteBlocked(issue));
+  const website=p.issues.filter(websiteBlocked),websiteText=websiteBlockText(website);
   const interpretation=p.interpretation;
   const blockers=interpretation?.schemaVersion===3?interpretation.stages.interpretation.blocked+interpretation.stages.reconciliation.blocked:0;
   return <>
@@ -163,6 +168,9 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
     {blocking.length?<Alert type={blocking.some(issue=>issue.kind==='defect')?'error':'warning'} showIcon message={sentence(t(p.activity))}
       description={blocking.map((issue,index)=><div key={index}>{t(issue.stage)}: {t(issue.message)}
         {issue.retryAt?` · ${t('Automatic retry: {0}',date(issue.retryAt))}`:''}</div>)}/>:null}
+    {websiteText?<Alert type="warning" showIcon message={websiteText} description={<>
+      {website.map((issue,index)=><div key={index}>{t(issue.stage)}: {websiteBlockDetail(issue)}</div>)}
+      <div>{t("Rockingest never works around a website's block. If the publisher has another official address, add it as a source.")}</div></>}/>:null}
     <Collapse ghost className="processing-explanation" items={[{key:'technical',label:t('Technical details'),forceRender:true,children:<>
       <div className="processing-status"><Clock3 size={16} aria-hidden="true"/>
         <div>{d.current.length?d.current.map((work,index)=><Text key={index} className="source-progress-line">

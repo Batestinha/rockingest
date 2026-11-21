@@ -1386,5 +1386,18 @@
   "Which place or rock it belongs to could not be settled": "Não foi possível determinar a que local ou rocha pertence",
   "Its readings are being approved automatically": "As suas leituras estão a ser aprovadas automaticamente",
   "Waiting for the corrected reading a person asked for": "A aguardar a leitura corrigida que uma pessoa pediu",
-  "Waiting a moment while its source is approved automatically": "A aguardar um momento enquanto a sua fonte é aprovada automaticamente"
+  "Waiting a moment while its source is approved automatically": "A aguardar um momento enquanto a sua fonte é aprovada automaticamente",
+  "bot challenge": "verificação anti-robô",
+  "untrusted certificate": "certificado não fidedigno",
+  "too many requests": "pedidos em excesso",
+  "refused, HTTP {0}": "recusado, HTTP {0}",
+  "Blocked by the website": "Bloqueado pelo site",
+  "Blocked by the website ({0})": "Bloqueado pelo site ({0})",
+  "Blocked by the website ({0}), checked weekly": "Bloqueado pelo site ({0}), verificado semanalmente",
+  "Blocked by the website ({0}), next check {1}": "Bloqueado pelo site ({0}), próxima verificação {1}",
+  "{0} · checked weekly, next check {1}": "{0} · verificado semanalmente, próxima verificação {1}",
+  "{0} · next check {1}": "{0} · próxima verificação {1}",
+  "Rockingest never works around a website's block. If the publisher has another official address, add it as a source.": "O Rockingest nunca contorna o bloqueio de um site. Se o editor tiver outro endereço oficial, adicione-o como fonte.",
+  "1 source blocked by its website": "1 fonte bloqueada pelo seu site",
+  "{0} sources blocked by their website": "{0} fontes bloqueadas pelo seu site"
 }

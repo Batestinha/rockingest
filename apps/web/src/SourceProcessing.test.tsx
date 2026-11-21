@@ -203,3 +203,13 @@ it('raises a defect as an alert with its stage and retry',()=>{
   expect(markup).toContain('ant-alert');
   expect(visibleText(markup)).toContain('Needs attention: Model output was rejected');
 });
+it('shows a capture its website blocks as settled and checked weekly, not as a processing problem',()=>{
+  publishPreferences({language:'en'});const progress=timingFixture();
+  progress.issues=[{kind:'external',stage:'capture',code:'website_bot_challenge',message:'website bot challenge',count:1,
+    retryAt:new Date(Date.now()+6*86400_000).toISOString()}];
+  const text=visibleText(renderToStaticMarkup(<SourceProcessing progress={progress} kind="web" onHistory={()=>{}}/>));
+  expect(text).toContain('Blocked by the website (bot challenge), checked weekly');
+  expect(text).toContain('capture: bot challenge · checked weekly, next check');
+  expect(text).toContain('Rockingest never works around a website');
+  expect(text).not.toContain('Needs attention');
+});
