@@ -113,6 +113,12 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
         if ranked.get('hold_long') and ranked.get('long_running'):
             candidates=[c for c in candidates if not long_call(c,ranked.get('durations'))]
             if not candidates:return None
+        # With one usable seat (a sign-in renewal makes calls exclusive) a long call takes the only seat: a 15-minute
+        # understand held it 20:54-21:08 on 2026-11-21 and nothing else started. It waits while short work can use the
+        # seat; with nothing else to run it still goes, so the seat never idles.
+        if ranked.get('seats',2)<2:
+            short=[c for c in candidates if not long_call(c,ranked.get('durations'))]
+            if short:candidates=short
         if starved:
             floor=[c for c in candidates if c['input'].get('lane','recovery') in starved]
             if floor:return min(floor,key=lambda c:(c['ordinal'],str(c['id'])))
@@ -368,7 +374,8 @@ def schedule(db, handover=False):
             if held is not None:
                 import time
                 known=root_value.durations(db)
-                ranked={'held':held,'now':time.time(),'durations':known,'hold_long':root_value.hold_long(db,known)}
+                ranked={'held':held,'now':time.time(),'durations':known,'hold_long':root_value.hold_long(db,known),
+                        'seats':seats}
     except Exception:
         logging.getLogger(__name__).exception('root value unavailable; this pass keeps the cascade order')
     admit_first_in_queue(db)

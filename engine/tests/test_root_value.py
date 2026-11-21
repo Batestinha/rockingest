@@ -220,7 +220,10 @@ class LongCallGuard(unittest.TestCase):
                 {'kind': 'understand', 'version_id': 'cabo', 'n': 9, 'p50': 760.0},
                 {'kind': 'understand', 'version_id': 'tiny', 'n': 2, 'p50': 90.0}]
         known = root_value.durations(GuardDb(rows=rows), clock=lambda: 0.0)
-        self.assertEqual(known, {'kind': {'understand': 727.0}, 'version': {('cabo', 'understand'): 760.0}})
+        self.assertEqual({k: known[k] for k in ('kind', 'version')},
+                         {'kind': {'understand': 727.0}, 'version': {('cabo', 'understand'): 760.0}})
+        self.assertEqual((known['provider'], known['primary'], known['primary_any']), ({}, {}, None),
+                         'no provider rows: nothing keyed by provider (test_provider_durations)')
         root_value._durations.update(at=None, value=None)
         self.assertEqual(root_value.durations(GuardDb(fail=True), clock=lambda: 0.0), {}, 'a failed first read: defaults')
 

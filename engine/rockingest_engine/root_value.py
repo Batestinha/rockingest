@@ -72,12 +72,15 @@ _durations = {'at': None, 'value': None}
 _guard = {'at': None, 'value': False}
 _switch = {'at': None, 'value': False}
 
-# 7-day median seconds of a successful call, per kind and per (version, kind); 8,000-odd calls, read with the credits.
-DURATIONS_SQL = '''SELECT u.kind,u.version_id::text AS version_id,count(*) n,
+# 7-day median seconds of a successful call, per kind, per (version, kind) and per (kind, provider); 8,000-odd calls, read
+# with the credits. `recent` counts the last hour's calls per (kind, provider): the provider serving a kind now.
+DURATIONS_SQL = '''SELECT u.kind,u.version_id::text AS version_id,a.provider,count(*) n,
+        count(*) FILTER (WHERE a.finished_at>now()-interval '1 hour') recent,
+        GROUPING(u.version_id) AS by_kind_only,GROUPING(a.provider) AS no_provider,
         percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM a.finished_at-a.created_at))::float8 p50
     FROM agent_attempts a JOIN units u ON u.id=a.unit_id
     WHERE a.state='succeeded' AND a.reused_from_id IS NULL AND a.finished_at IS NOT NULL
-    AND a.created_at>now()-interval '7 days' GROUP BY GROUPING SETS ((u.kind,u.version_id),(u.kind))'''
+    AND a.created_at>now()-interval '7 days' GROUP BY GROUPING SETS ((u.kind,u.version_id),(u.kind),(u.kind,a.provider))'''
 
 # Whether work has waited on the inference queue SHORT_WAIT_SECONDS, and the seat seconds long kinds used in the last hour.
 GUARD_SQL = '''SELECT EXISTS(SELECT 1 FROM dbos.workflow_status q WHERE q.queue_name='inference' AND q.status='ENQUEUED'
@@ -178,12 +181,7 @@ def durations(db, *, clock=time.monotonic):
     try:
         with db.transaction():
             rows = db.execute(DURATIONS_SQL).fetchall()
-        value = {'kind': {}, 'version': {}}
-        for r in rows:
-            if r['version_id'] is None:
-                value['kind'][r['kind']] = float(r['p50'])
-            elif int(r['n']) >= DURATION_SAMPLES:
-                value['version'][(r['version_id'], r['kind'])] = float(r['p50'])
+        value = durations_from(rows)
     except Exception:
         logging.getLogger(__name__).exception('call durations failed; ranking keeps the last value')
         _durations['at'] = now
@@ -192,9 +190,40 @@ def durations(db, *, clock=time.monotonic):
     return value
 
 
+def durations_from(rows):
+    """The durations map from DURATIONS_SQL rows. A kind's `primary` is the provider that served most of its calls in the
+    last hour (else the provider serving most calls of any kind): the median of a 7-day mix of providers made an OpenAI
+    understand (p50 112 s) look like Grok's (778 s), so the long-call guard held first reads one at a time (2026-11-21)."""
+    value = {'kind': {}, 'version': {}, 'provider': {}, 'primary': {}, 'primary_any': None}
+    recent, overall = {}, {}
+    for r in rows:
+        if r.get('no_provider', 1) == 0:
+            if r['provider'] is None:
+                continue
+            if int(r['n']) >= DURATION_SAMPLES:
+                value['provider'][(r['kind'], r['provider'])] = float(r['p50'])
+            if int(r.get('recent') or 0) > 0:
+                recent.setdefault(r['kind'], {})[r['provider']] = int(r['recent'])
+                overall[r['provider']] = overall.get(r['provider'], 0) + int(r['recent'])
+        elif r.get('by_kind_only', 1 if r['version_id'] is None else 0) == 1 or r['version_id'] is None:
+            value['kind'][r['kind']] = float(r['p50'])
+        elif int(r['n']) >= DURATION_SAMPLES:
+            value['version'][(r['version_id'], r['kind'])] = float(r['p50'])
+    for kind, counts in recent.items():
+        value['primary'][kind] = max(sorted(counts), key=lambda p: counts[p])
+    if overall:
+        value['primary_any'] = max(sorted(overall), key=lambda p: overall[p])
+    return value
+
+
 def call_seconds(kind, version, known):
-    """One call's expected seat seconds: the version's own median, else the kind's, else DEFAULT_CALL_SECONDS."""
+    """One call's expected seat seconds: the kind's median on the provider serving it now (with DURATION_SAMPLES calls),
+    else the version's own median, else the kind's, else DEFAULT_CALL_SECONDS."""
     known = known or {}
+    primary = (known.get('primary') or {}).get(kind) or known.get('primary_any')
+    current = (known.get('provider') or {}).get((kind, primary)) if primary else None
+    if current is not None:
+        return current
     own = (known.get('version') or {}).get((str(version), kind))
     if own is not None:
         return own
@@ -218,8 +247,8 @@ def hold_long(db, known, *, clock=time.monotonic):
     now = clock()
     if _guard['at'] is not None and now - _guard['at'] < GUARD_SECONDS:
         return _guard['value']
-    long_kinds = sorted(kind for kind, seconds in ((known or {}).get('kind') or {}).items()
-                        if kind in CHAIN and seconds > LONG_CALL_SECONDS)
+    long_kinds = sorted(kind for kind in ((known or {}).get('kind') or {})
+                        if kind in CHAIN and call_seconds(kind, None, known) > LONG_CALL_SECONDS)
     value = False
     if long_kinds:
         try:
