@@ -407,6 +407,38 @@ def cached_snapshot(source_id, *, db=None, clock=time.monotonic):
     return body
 
 
+BOOK_CONTAINER_KINDS = ('REGION', 'AREA', 'SECTOR')
+
+
+def _holds(state, source_id):
+    """Whether the owner shows this record as one the given source contributes to (live)."""
+    record = state.get('record') or {}
+    if any(s.get('sourceId') == source_id for s in record.get('sources') or []):
+        return True
+    return any(not c.get('withdrawn') and (':' + source_id + ':') in str(c.get('key') or '') for c in state.get('contributions') or [])
+
+
+def book_records(source_id, *, db=None):
+    """The live containers the OTHER parts of this source's declared book hold at the owner, as the assembler's
+    bookRecords (sidecar-e7, 2026-11-21: a part's region and shared areas are the record any part of its book already
+    holds). Empty for a source in no book. Each part's snapshot is the completion's shared one (cached_snapshot)."""
+    query = """SELECT DISTINCT p2.source_id FROM source_guide_parts p JOIN source_guide_parts p2 ON p2.guide_id=p.guide_id
+        AND p2.source_id<>p.source_id JOIN sources s ON s.id=p2.source_id AND s.retired_at IS NULL WHERE p.source_id=%s"""
+    if db is None:
+        with connect() as fresh:
+            parts = [str(r['source_id']) for r in fresh.execute(query, (source_id,)).fetchall()]
+    else:
+        parts = [str(r['source_id']) for r in db.execute(query, (source_id,)).fetchall()]
+    found = {}
+    for part in sorted(parts):
+        for state in cached_snapshot(part, db=db).get('records') or []:
+            record = state.get('record') or {}
+            if record.get('kind') in BOOK_CONTAINER_KINDS and record.get('stage') != 'ARCHIVED' and _holds(state, part):
+                found.setdefault(record['id'], {'id': record['id'], 'kind': record['kind'], 'name': record.get('name'),
+                                                'parentId': record.get('parentId'), 'stage': record.get('stage')})
+    return [found[k] for k in sorted(found)]
+
+
 UNCHANGED = 'rocksuite.climb_delivery.unchanged'
 
 
@@ -970,8 +1002,10 @@ def assemble(version_id, generation):
         reconcile_inventory(db,version,owner)
     raw = [{'sequence': i + 1, 'receivedAt': row['created_at'].isoformat(), 'fact': {**row['payload'],
         'approval': {'kind': 'system_derivation' if row['automatic'] else 'fact_decision'}}} for i, row in enumerate(rows)]
+    book = book_records(str(version['source_id']))
     candidates = compiler('assemble', {'sourceId': str(version['source_id']), 'rows': raw, 'snapshot': owner,
                                       'settledSubjectIds': settled, 'photos': media, 'pendingMediaSubjects':pending_media,
+                                      **({'bookRecords': book} if book else {}),
                                       **({'sourceLabel':{k:v for k,v in label.items() if k!='sourceId'}} if label else {})})
     asserted_parents={}
     for row in rows:

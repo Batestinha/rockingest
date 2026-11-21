@@ -713,3 +713,44 @@ describe("a container the owner already holds for this source under the same nam
     }
   });
 });
+
+describe("a part of a declared book takes the book's region and areas any other part already holds",()=>{
+  // Pedra do Urso, 2026-11-21: one guide split into three files; sectubaraog and sectdesertos each read their own
+  // "Serra da Estrela" › "Pedra do Urso" beside the live f5a4f7b1 › 233739f0 that pdurso delivered, so delivering them
+  // would have duplicated both at the owner (its same-source refusal does not see another part).
+  const book=(areaName?:string,twice=false)=>{
+    const f=fixture();
+    const before=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    const byKind=(kind:string)=>before.records.find(r=>r.fields.kind===kind)!;
+    const regionId=randomUUID(),areaId=randomUUID(),sectorId=randomUUID();
+    const area=areaName??byKind('AREA').fields.name;
+    const bookRecords=[{id:regionId,kind:'REGION',name:byKind('REGION').fields.name,parentId:null,stage:'DEVELOPMENT_ADVANCED'},
+      {id:areaId,kind:'AREA',name:area,parentId:regionId,stage:'DEVELOPMENT_ADVANCED'},
+      ...(twice?[{id:randomUUID(),kind:'AREA',name:area,parentId:regionId,stage:'DEVELOPMENT_ADVANCED'}]:[]),
+      {id:sectorId,kind:'SECTOR',name:byKind('SECTOR').fields.name,parentId:areaId,stage:'DEVELOPMENT_ADVANCED'}];
+    return {f,before,byKind,regionId,areaId,sectorId,bookRecords};
+  };
+  it("the same names under the same parents: the other part's records, top down",()=>{
+    const {f,regionId,areaId,sectorId,bookRecords}=book();
+    const c=assembleClimb({...f.input,bookRecords,climbSubjectId:f.ids.climb});
+    const of=(kind:string)=>c.records.find(r=>r.fields.kind===kind)!;
+    expect(of('REGION').id).toBe(regionId);
+    expect(of('AREA').id).toBe(areaId);
+    expect(of('AREA').fields.parentId).toBe(regionId);
+    expect(of('SECTOR').id).toBe(sectorId);
+    expect(of('BOULDER').fields.parentId).toBe(sectorId);
+  });
+  it('a differently named area, or two same-named ones, adopt nothing below the region; no book, no change',()=>{
+    for(const [name,twice] of [['Penedo do Urso',false],[undefined,true]] as const){
+      const {f,before,regionId,areaId,sectorId,bookRecords}=book(name,twice);
+      const c=assembleClimb({...f.input,bookRecords,climbSubjectId:f.ids.climb});
+      const of=(kind:string)=>c.records.find(r=>r.fields.kind===kind)!;
+      expect(of('REGION').id).toBe(regionId);
+      expect(of('AREA').id).not.toBe(areaId);
+      expect(of('AREA').id).toBe(before.records.find(r=>r.fields.kind==='AREA')!.id);
+      expect(of('SECTOR').id).not.toBe(sectorId);
+    }
+    const {f,before}=book();
+    expect(assembleClimb({...f.input,climbSubjectId:f.ids.climb}).records.map(r=>r.id)).toEqual(before.records.map(r=>r.id));
+  });
+});
