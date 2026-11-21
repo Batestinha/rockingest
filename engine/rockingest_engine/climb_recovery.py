@@ -5,6 +5,23 @@ from . import blobs,knowledge
 from .db import audit,stable_id
 
 
+def pending_key(reason):
+    """The shape of a pending recheck, without its wording: sha256 of the sorted (element, pageIds) of its findings.
+
+    The reason is model-written prose that differs per claim and page, so deduping on it wrote one Forca na Verga
+    assembly's pending state 15 times in 16 minutes (2026-11-21). Text that carries no findings list keys on nothing."""
+    import hashlib
+    text = reason or ''
+    start = text.find('[')
+    try:
+        items = json.loads(text[start:]) if start >= 0 else []
+    except ValueError:
+        items = []
+    shape = sorted((str(item.get('element') or ''), sorted(str(page) for page in item.get('pageIds') or []))
+                   for item in items if isinstance(item, dict)) if isinstance(items, list) else []
+    return hashlib.sha256(json.dumps(shape).encode()).hexdigest()
+
+
 def recheck(db,identifier,targets,reason,request_id,*,climb_id=None,escalation=False):
     from .interpretation import request_claim_recheck
     try:
@@ -16,11 +33,12 @@ def recheck(db,identifier,targets,reason,request_id,*,climb_id=None,escalation=F
             raise
         # A changed native graph owes fresh recovery, not an absence verdict.
         # Retain this branch's finding without rolling back other ready climbs. Said once per pending state (code and
-        # reason), never once per poll: every assembly pass asks again under a new request id, and a climb waiting on
+        # its findings' shape, pending_key), never once per poll: every assembly pass asks again under a new request id, and a climb waiting on
         # Espinhaço's rock identification wrote it every 1-2 min, three at a time (~100 rows/h, b9, 2026-11-20).
-        if not db.execute("SELECT 1 FROM audit WHERE action='rocksuite.recheck_pending' AND resource_id=%s AND details->>'code'=%s AND details->>'reason'=%s",
-                          (identifier,code,reason)).fetchone():
-            audit(db,None,'rocksuite.recheck_pending',identifier,{'requestId':request_id,'code':code,'reason':reason})
+        key=pending_key(reason)
+        if not db.execute("SELECT 1 FROM audit WHERE action='rocksuite.recheck_pending' AND resource_id=%s AND details->>'code'=%s AND details->>'key'=%s",
+                          (identifier,code,key)).fetchone():
+            audit(db,None,'rocksuite.recheck_pending',identifier,{'requestId':request_id,'code':code,'key':key,'reason':reason})
         return None
 
 

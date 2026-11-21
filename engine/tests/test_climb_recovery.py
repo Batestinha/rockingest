@@ -287,3 +287,16 @@ class ClimbRecoveryTests(unittest.TestCase):
                     self.assertEqual(db.execute('SELECT * FROM units WHERE id=%s',(queued,)).fetchone(),before)
                     self.assertEqual(db.execute('SELECT * FROM interpretation_checks WHERE interpretation_id=%s ORDER BY target',
                                                (row['id'],)).fetchall(),checks)
+
+
+class APendingRecheckIsSaidOncePerShape(unittest.TestCase):
+    """Train 18: model-written reasons differ per claim, so 15 audits in 16 min said one pending state (2026-11-21)."""
+    def test_the_same_findings_in_other_words_share_a_key_and_other_pages_do_not(self):
+        from rockingest_engine.climb_recovery import pending_key
+        one = 'RockSuite assembly found unresolved information: [{"element": "name", "pageIds": ["b", "a"], "reason": "The route is the unnamed line"}]'
+        two = 'RockSuite assembly found unresolved information: [{"reason": "The record has an empty name", "pageIds": ["a", "b"], "element": "name"}]'
+        other = 'RockSuite assembly found unresolved information: [{"element": "name", "pageIds": ["c"], "reason": "x"}]'
+        self.assertEqual(pending_key(one), pending_key(two))
+        self.assertNotEqual(pending_key(one), pending_key(other))
+        self.assertEqual(pending_key('no findings here'), pending_key(None))
+
