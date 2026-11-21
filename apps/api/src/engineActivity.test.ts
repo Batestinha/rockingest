@@ -2,16 +2,18 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Pool } from 'pg';
 import { ActivityQuerySchema } from './activity-contract.js';
-import { ACTIVITY_REUSE_MS, BROWSE_REUSE_MS, PLATFORM_STALE_MS, readEngineActivity } from './engineActivity.js';
+import { ACTIVITY_REUSE_MS, BROWSE_REUSE_MS, BROWSE_TIMEOUT_MS, PLATFORM_PROVIDER_TIMEOUT_MS, PLATFORM_STALE_MS, readEngineActivity } from './engineActivity.js';
 
 // A pool that answers the activity statement after a gate opens (or times it out) and counts how often it ran.
 function fakePool(timesOut = false) {
   let statements = 0;
   const windows: string[] = [];
+  const timeouts: string[] = [];
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const client = {
     async query(sql: string, params?: unknown[]) {
+      if (sql.includes('statement_timeout')) timeouts.push(sql);
       if (!sql.includes('WITH raw AS MATERIALIZED')) return { rows: [] };
       statements++;
       windows.push(String(params?.[5]));
@@ -21,7 +23,7 @@ function fakePool(timesOut = false) {
     },
     release() {},
   };
-  return { pool: { connect: async () => client } as unknown as Pool, statements: () => statements, windows, open: () => release() };
+  return { pool: { connect: async () => client } as unknown as Pool, statements: () => statements, windows, timeouts, open: () => release() };
 }
 
 test('concurrent identical activity queries run the statement once and share its reading', async () => {
@@ -82,6 +84,17 @@ test('a timed-out view is not run again within its window, and is in the next on
   assert.equal(fake.statements(), 1);
   await assert.rejects(readEngineActivity(fake.pool, hub('2026-11-20T03:00:30.004Z')), /statement timeout/);
   assert.equal(fake.statements(), 2, 'the next window is read again');
+});
+
+test('the browsing views may run 4 s, the live views 3 s, both inside Platform\'s 5 s for a provider read', async () => {
+  const fake = fakePool();
+  fake.open();
+  for (const view of ['all', 'history', 'active'])
+    await readEngineActivity(fake.pool, ActivityQuerySchema.parse({ view, limit: 50, admissionBlocks: [] }));
+  assert.deepEqual(fake.timeouts, ["SET LOCAL statement_timeout='4000ms'", "SET LOCAL statement_timeout='4000ms'",
+    "SET LOCAL statement_timeout='3000ms'"]);
+  // Room for the transaction, TLS and the page's JSON on the way back.
+  assert.ok(BROWSE_TIMEOUT_MS + 500 <= PLATFORM_PROVIDER_TIMEOUT_MS);
 });
 
 test('different queries and different pools never share a reading', async () => {

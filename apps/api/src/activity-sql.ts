@@ -12,6 +12,8 @@ export async function readSqlActivity(
   query: ActivityQuery,
   // A scalar count of finished tasks the projection leaves out but the total counts (see engineActivity.ts).
   uncounted?: string,
+  // The statement's limit. Platform's Hub gives a provider read 5 s in all (hub-activity-service.ts).
+  timeoutMs = 3000,
 ) {
   // Keep JSON projections behind planning fences: inlining every field of each
   // union branch repeatedly can exhaust planner memory before the timeout fires.
@@ -61,7 +63,7 @@ export async function readSqlActivity(
   const client = await pool.connect();
   try {
     await client.query("BEGIN READ ONLY");
-    await client.query("SET LOCAL statement_timeout='3000ms'");
+    await client.query(`SET LOCAL statement_timeout='${Math.trunc(timeoutMs)}ms'`);
     const result = await client.query(sql, [
       source,
       query.id ?? null,

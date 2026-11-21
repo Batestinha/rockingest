@@ -66,6 +66,13 @@ export const PLATFORM_STALE_MS=45_000;
 export const BROWSE_REUSE_MS=30_000;
 const BROWSE_VIEWS=new Set(['history','all']);
 function reuseOf(query:ActivityQuery){return BROWSE_VIEWS.has(query.view)?BROWSE_REUSE_MS:ACTIVITY_REUSE_MS;}
+// The statement's limit. all took 2.6-3.2 s on a quiet host (2026-11-21 15:18-15:20Z, ~39k tasks in 24 h), so the 3 s limit
+// cut it off several times per 5 min and a timed-out statement is wasted work; history took 1.8-2.4 s. The browsing views run
+// at most once per BROWSE_REUSE_MS, so 4 s costs little and stays inside Platform's 5 s for a whole provider read. The live
+// views take ~0.1 s and keep 3 s.
+export const PLATFORM_PROVIDER_TIMEOUT_MS=5_000;
+export const BROWSE_TIMEOUT_MS=4_000;
+const LIVE_TIMEOUT_MS=3_000;
 // A failed reading (most often the 3 s statement timeout on a CPU-bound slice) is kept as long as a fulfilled one, so a
 // failing view runs no more often than a healthy one. Kept for none, it ran again on every Hub poll: Platform catches the
 // failure, caches its page showing Rockingest unavailable for 5 s, and asks again, so a timed-out view was re-run up to
@@ -169,5 +176,5 @@ function readEngineActivityNow(pool:Pool,query:ActivityQuery){
         'created_at',j.created_at,'updated_at',j.updated_at,'started_at',j.updated_at,
         'state',CASE WHEN j.lease_until IS NOT NULL AND j.lease_until<now() THEN 'interrupted' ELSE 'running' END,
         'stage','Repairing the parser','attempts',j.attempts,'error_code',j.error_code,'executor','rockingest-automation','path','/') AS j
-    FROM parser_improvement_jobs j WHERE j.state='repairing'`,query,UNCOUNTED);
+    FROM parser_improvement_jobs j WHERE j.state='repairing'`,query,UNCOUNTED,BROWSE_VIEWS.has(query.view)?BROWSE_TIMEOUT_MS:LIVE_TIMEOUT_MS);
 }
