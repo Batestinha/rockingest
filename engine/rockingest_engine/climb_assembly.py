@@ -426,6 +426,32 @@ def owner_holds(checked, head, last, release, retire, added=()):
                for prior, revision, hashed, reference in checked)
 
 
+def unresolved_context_identity(candidate, owner, source_id):
+    """context_identity_unresolved:<record> for each record of this climb whose sources name a subject of this source
+    the owner already holds under another record of the same kind.
+
+    Serra da Freita, 2026-11-21: an outline written after delivery adopted the delivered sector, area and region as
+    earlier readings of new places; the next assembly gave all three new ids, and only a colliding parking alias kept
+    a second set of containers from the owner. The assembler now keeps such a place on its delivered record; this
+    holds the climb, with its reason, wherever it still could not (two records for one place, another kind)."""
+    aliases = dict(owner.get('aliases') or [])
+    kinds = {s['record']['id']: s['record'].get('kind') for s in owner.get('records') or []}
+    source_id = str(source_id)
+    found = set()
+    for record in candidate.get('records') or []:
+        if 'referenceRevision' in record:
+            continue
+        fields = record.get('fields') or {}
+        for stated in fields.get('sources') or []:
+            subject = stated.get('subjectId')
+            if not subject or str(stated.get('sourceId') or source_id) != source_id:
+                continue
+            held = aliases.get(f'climbing_ingest:{source_id}:{subject}') or aliases.get(f'{source_id}:{subject}')
+            if held and held != record['id'] and kinds.get(held) == fields.get('kind'):
+                found.add('context_identity_unresolved:' + record['id'])
+    return sorted(found)
+
+
 def payload_basis(owner,climb_id):
     return next((h for h in owner['heads'] if h['climb_id']==climb_id),None)
 
@@ -549,6 +575,10 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         # hold the climb for review of its import proposal (climb_proposals).
         from .climb_proposals import gate
         gate(db, version, candidate)
+    # A place the owner holds under another record is never sent again under a new one (a duplicate container).
+    identity_holds = unresolved_context_identity(candidate, owner, version['source_id'])
+    if identity_holds:
+        candidate['errors'] = sorted({*candidate['errors'], *identity_holds})
     # Preparation and processing status participate in the immutable assembly identity.
     # The same facts becoming complete must produce a new envelope.
     candidate['dependencySha256']=wire_digest([candidate['dependencySha256'], candidate['records']])
