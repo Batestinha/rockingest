@@ -1457,5 +1457,13 @@
   "the guide's climb list": "a lista de escaladas do guia",
   "a position the guide does not give": "uma posição que o guia não indica",
   "a correction a person asked for": "uma correção pedida por uma pessoa",
-  "something not yet described": "algo ainda não descrito"
+  "something not yet described": "algo ainda não descrito",
+  "Still processing · more climbs may follow": "Ainda em processamento · podem surgir mais escaladas",
+  "Climbs ({0} to review)": "Escaladas ({0} por rever)",
+  "Climbs": "Escaladas",
+  "Evidence": "Evidência",
+  "Rockingest approves every verified reading itself and imports each climb once its processing is finished. A climb with a reading its checks could not verify waits, saying so, until RockDB and Rockdev can show the reading as unverified.": "O Rockingest aprova ele próprio cada leitura verificada e importa cada escalada quando o seu processamento termina. Uma escalada com uma leitura que as verificações não confirmaram aguarda, e di-lo, até o RockDB e o Rockdev poderem mostrar a leitura como não verificada.",
+  "Each climb is reviewed as it would be imported, under Climbs. The facts read from this source are the evidence behind those climbs.": "Cada escalada é revista tal como seria importada, em Escaladas. Os factos lidos desta fonte são a evidência por trás dessas escaladas.",
+  "Each climb is built from the facts read from this source. Climbs shows what was imported and what is on its way.": "Cada escalada é construída a partir dos factos lidos desta fonte. Escaladas mostra o que foi importado e o que está a caminho.",
+  "What this source gave": "O que esta fonte deu"
 }
