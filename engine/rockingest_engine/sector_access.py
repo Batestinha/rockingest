@@ -25,7 +25,9 @@ RECIPE = 'rockexplorer-access-v2'
 STAGE = 'sector_access'
 UNIT_VERSION = 'sector-access-v1'
 MIN_QUOTE = 12  # Shorter than this, a "quote" proves nothing about where it came from.
-ELLIPSIS = re.compile(r'\s*(?:\.\.\.|…|\[\.\.\.\]|\(\.\.\.\))\s*')
+# Three dots or more: "P1....From P1" is an elision too (Pedra Amarela, Monte Rodel, Peninha, 2026-11-21: with only three
+# matched, the fourth stayed on ".From P1", which no line holds, and the sector's walk was refused).
+ELLIPSIS = re.compile(r'\s*(?:\.{3,}|…|\[\.\.\.\]|\(\.\.\.\))\s*')
 REFUSED_QUOTE = 'access_quote_not_in_sector'
 
 
@@ -58,6 +60,59 @@ def quoted(quote, originals):
     # "7 minutes from park A ... A - Same access as Dinossauros" joins the end of one line to the next; refusing it left
     # the sector's reading with nothing, and its earlier access was retired).
     lines = [plain(original) for original in originals]
+    for first in range(len(lines)):
+        index, at = first, 0
+        for part in parts:
+            while index < len(lines) and lines[index].find(part, at) < 0:
+                index, at = index + 1, 0
+            if index >= len(lines) or index > first + len(parts):
+                break
+            at = lines[index].find(part, at) + len(part)
+        else:
+            return True
+    return walking_time_joined(parts, lines)
+
+
+# A sector's own walking-time line, as the guide's sector headings print it: "WALKING TIME: 4 minutes from the park.",
+# "10 minutes from the parking P1.", "15 minutos do estacionamento".
+WALKING_TIME = re.compile(r'^(?:walking time:?\s*|tempo de caminhada:?\s*)?(?:about |cerca de )?\d+\s*(?:min|mins|minute|minutes|minuto|minutos)\b'
+                          r'.{0,60}$')
+# A parking label in the words: "parking P2", "park A", "P1".
+PARKING_LABEL = re.compile(r"\b(?:p\s?(\d{1,2})|park(?:ing)?\s+([a-z])\b)")
+
+
+ROUTE_LETTER = re.compile(r'^\s*([a-z])\s*[-:]\s')
+
+
+def labels_in(text, *, passages=()):
+    """The parking labels words name; a passage opening "B - From Malveira…" is route B (the guide's own list letter)."""
+    found = {a or b for a, b in PARKING_LABEL.findall(text)}
+    return found | {m.group(1) for m in map(ROUTE_LETTER.match, passages) if m}
+
+
+def walking_time_joined(parts, lines):
+    """An elided quote whose first part is the sector's own walking-time line, joined to another of its own passages
+    wherever that is (Dinossauros, Vale das Acácias, Mito, Vivendas, Altos Picos, Peninha, São Pedro, 2026-11-21: the
+    heading "4 minutes from the park." and the paragraph "From the parking lot, walk for 250m…" are different lines, often
+    pages apart, and the walk was refused). The rest of the quote must read as before (one line, or consecutive lines), and
+    the walking time may not be another parking's: a label it names (park A, P2) must be the label the rest names, if any."""
+    head, rest = parts[0], parts[1:]
+    if not rest:
+        return False
+    home = next((line for line in lines if head in line and WALKING_TIME.match(line)), None)
+    if not home or not quoted_parts(rest, lines):
+        return False
+    said, named = labels_in(head), labels_in(' '.join(rest), passages=rest)
+    # "7 minutes from park A / 4 minutes from park B" quoted as "7 minutes from park A": its label is A, never B's walk.
+    if len(labels_in(home)) > 1:
+        return bool(said) and named == said
+    return not named or not said or said == named
+
+
+def quoted_parts(parts, lines):
+    """Parts occurring in order in one line, or across consecutive lines (quoted's own rules, for an already split quote)."""
+    if sum(len(part) for part in parts) < MIN_QUOTE // 2 or any(len(part) < 4 for part in parts):
+        return False
     for first in range(len(lines)):
         index, at = first, 0
         for part in parts:
@@ -303,13 +358,16 @@ def sector_context(db, version, structure, place_key, place):
         # 2026-11-20: its problems' descriptions kept the area's "stairs down the cliffs" out of its reading).
         more, shared = shared_lines(db, version, structure, place, members, budget)
         said += more
+    # "A - Same access as Dinossauros": the sibling this sector's own words name, whose settled access and map pins are
+    # proposed for it, each verified for THIS sector (inherited_applies), never assumed (train 16a, Monte da Cruz).
+    same = same_access_sibling(structure, place['subject'], said)
+    if same and same[0] not in shared:
+        shared = {**shared, same[0]: same[1]}
     if shared:
         # Its own whereabouts, within their own budget (never crowded out by long shared text); a line already shown is
         # not repeated.
         said += _lines(db, version, members, {'size': 0, 'seen': budget['seen']}, fields=WHEREABOUTS, most=MOST_WHEREABOUTS,
                        whereabouts=True)
-    for number, line in enumerate(said, 1):
-        line['ref'] = f'L{number}'
     parkings = []
     # Read from a sibling's page or the area: the parkings the guide's maps pin for THAT place are candidates too. They
     # are not this sector's own map statement (mapped), so a confirmed one is written for this sector.
@@ -341,6 +399,28 @@ def sector_context(db, version, structure, place_key, place):
         # The guide states its parkings once, for the area, and its sectors say "10 minutes from parking P1" (São Pedro,
         # Baía do Mexilhoeiro, Purgatório, 2026-11-20): with no positioned parking of its own, the area's are listed too.
         parkings += worth_listing(said, area_parkings(db, version, structure, place['subject']))
+    speaks_of_parking = any(not line.get('shared') and OWN_PARKING_WORDS.search(plain(line['text'])) for line in said)
+    if not any(parking.get('point') for parking in parkings) and speaks_of_parking:
+        # Nor its area's: the parkings printed on this sector's own pages (Dinossauros and Monte da Cruz, 2026-11-21: the guide
+        # prints "Place P (38.754778, -9.427861)" on pages 3 and 19 under a road, never under the sector, so its "parking lot
+        # 100m before the N9-1 junction" had no place to be). Candidates only: each is asked of the verifier, never decided.
+        parkings += page_parkings(db, version, said, parkings)
+    if not any(parking.get('point') for parking in parkings) and \
+            any(not line.get('shared') and PARKING_ELSEWHERE.search(plain(line['text'])) for line in said) and \
+            not any(str(label).startswith('area ') for label in shared.values()):
+        # Its own words speak of a parking ("4 minutes from the parking") that only its area's words state (Penoita, Vivendas,
+        # Altos Picos, Penha, 2026-11-21): the area's lines are read for it too, labelled, each claim from them verified for
+        # this sector (shared_applies). A sector that already lists a placed parking is read as before.
+        area = area_lines(db, version, structure, place, budget)
+        if area:
+            lines, parent, label = area
+            said += lines
+            if not shared:
+                said += _lines(db, version, members, {'size': 0, 'seen': budget['seen']}, fields=WHEREABOUTS,
+                               most=MOST_WHEREABOUTS, whereabouts=True)
+            shared = {**shared, parent: label}
+    for number, line in enumerate(said, 1):
+        line['ref'] = f'L{number}'
     if not any(parking.get('point') for parking in parkings) and book_parkings_on(db):
         # Nor its area's: the parkings another excerpt of the same declared book prints for this area, under the label
         # this sector's lines print (Serra de Sintra "from park P1", 2026-11-20). Asked of the verifier, never decided.
@@ -589,6 +669,68 @@ def area_parkings(db, version, structure, node):
     return found
 
 
+# Words naming a parking the guide states elsewhere: "4 minutes from the park.", "From the parking lot", "from parking P1",
+# "do estacionamento". Not a parking stated here ("Park by the fort"), which its own reading and lookup settle.
+PARKING_ELSEWHERE = re.compile(r"\b(?:from|desde|do|da|ao|a partir do)\s+(?:the\s+|o\s+)?(?:parking|park|car\s*park|estacionamento|"
+                               r"parque)\b|\bparking\s+p\s?\d{1,2}\b|\bpark\s+[a-z]\b")
+SAME_ACCESS = re.compile(r"(?:same access as|mesmo acesso (?:que|de|do|da|ao|a)|acesso igual (?:ao|a|o))\s+"
+                         r"(?:(?:o|a|os|as|the|sector|setor|sitio)\s+)*([\w\-' ]{3,80})")
+
+
+def same_access_sibling(structure, me, said):
+    """(sibling subject, label) when this sector's own words say it has the same access as a sibling sector the outline
+    holds under the same parent ("A - Same access as Dinossauros, but keep walking another 200m"); else None."""
+    nodes = (structure or {}).get('nodes') or {}
+    parent = (nodes.get(me) or {}).get('parentSubjectId')
+    if not parent:
+        return None
+    siblings = {subject: plain(node.get('name') or '') for subject, node in nodes.items()
+                if subject != me and node.get('kind') == 'SECTOR' and node.get('parentSubjectId') == parent and node.get('name')}
+    for line in said:
+        if line.get('shared') or line.get('whereabouts'):
+            continue
+        for named in SAME_ACCESS.findall(plain(line['text'])):
+            for subject, name in sorted(siblings.items(), key=lambda item: -len(item[1])):
+                if name and (named == name or named.startswith(name + ' ') or named.startswith(name + ',')):
+                    return subject, 'sector ' + (nodes[subject].get('name') or '')
+    return None
+
+
+def area_lines(db, version, structure, place, budget):
+    """(lines, parent, label): what the sector's area itself says about reaching its sectors, labelled, or None."""
+    nodes, legacy = structure['nodes'], structure.get('legacy') or {}
+    parent = (nodes.get(place['subject']) or {}).get('parentSubjectId')
+    if not parent or parent not in nodes:
+        return None
+    label = 'area ' + (nodes[parent].get('name') or '')
+    found = _lines(db, version, {parent} | {subject for subject, node in legacy.items() if node == parent}, budget, shared=label)
+    return (found, parent, label) if found else None
+
+
+MOST_PAGE_PARKINGS = 3
+
+
+def page_parkings(db, version, said, listed):
+    """Positioned parkings the guide prints on the pages of this sector's own lines, at most MOST_PAGE_PARKINGS, each once by
+    its point; one already listed is not repeated. Each says which page prints it (sharedFrom 'page <n>')."""
+    pages = sorted({line['page'] for line in said if not line.get('shared') and line.get('page')})
+    if not pages:
+        return []
+    found = []
+    for row in db.execute('''SELECT f.id fact,f.subject_name,f.value,b.source_subject_id::text subject,p.number FROM facts f
+            JOIN pages p ON p.id=f.page_id JOIN source_entity_bindings b ON b.entity_key=f.subject_key
+            WHERE f.version_id=%s AND f.page_id::text=ANY(%s) AND f.field='spatial_observation' AND f.value->>'role'='parking'
+            AND f.value->'normalized'->'geometry'->>'type'='Point' AND f.ready AND NOT f.uncertain AND NOT f.superseded
+            AND NOT f.removed ORDER BY p.number,f.id LIMIT 20''', (version['id'], pages)).fetchall():
+        raw = row['value'].get('raw') or {}
+        entry = {'name': row['subject_name'], 'point': row['value']['normalized']['geometry']['coordinates'],
+                 'where': raw.get('coordinateText') or raw.get('relativeLocation'), 'basis': 'printed', 'subject': row['subject'],
+                 'fact': str(row['fact']), 'sharedFrom': f"page {row['number']}"}
+        if not any(_near(entry['point'], other.get('point')) for other in [*listed, *found]):
+            found.append(entry)
+    return found[:MOST_PAGE_PARKINGS]
+
+
 # A sector line that speaks of parking or of parking the car (Portuguese, Spanish or English).
 OWN_PARKING_WORDS = re.compile(r'\b(?:estacion\w*|parque\w*|parking|park|parked|aparca\w*|car\s*park)\b')
 
@@ -812,10 +954,14 @@ def claims(context, reading):
     # parking, or one whose own name or words share a landmark word with the stated words. Asked, never decided.
     printed = [ref for ref, p in sorted(context['parkings'].items()) if p.get('basis') == 'printed'
                and str(p.get('sharedFrom') or '').startswith('area ') and p.get('point')]
+    # The parkings printed on the sector's own pages (page_parkings): few, and only listed when nothing else places one, so
+    # each is asked (Dinossauros, 2026-11-21: "the designated parking lot" beside two "Place P" pins of its pages).
+    page = [ref for ref, p in sorted(context['parkings'].items()) if p.get('basis') == 'printed'
+            and str(p.get('sharedFrom') or '').startswith('page ') and p.get('point')][:MOST_PAGE_PARKINGS]
     for index, stated in enumerate(reading['parkings']):
         if not stated.get('parking'):
             words = ' '.join(filter(None, (stated.get('quote'), stated.get('name'), stated.get('lookup'))))
-            asked = [*pins, *(ref for ref in printed if len(printed) == 1 or landmark_shared(context['parkings'][ref], words))]
+            asked = [*pins, *(ref for ref in printed if len(printed) == 1 or landmark_shared(context['parkings'][ref], words)), *page]
             # A declared book's parking under the very label these words print ("park P1": that excerpt's "Place P1").
             said_labels = {f'P{int(n)}' for n in PRINTED_LABEL.findall(words)}
             asked += [ref for ref, p in sorted(context['parkings'].items()) if p.get('basis') == 'book' and p.get('point')
@@ -847,6 +993,12 @@ def claims(context, reading):
                 asked += [stated['parking']] if stated.get('parking') in context['parkings'] else \
                     [ref for ref, p in sorted(context['parkings'].items()) if p.get('point') and p.get('basis') == 'printed'
                      and str(p.get('sharedFrom') or '').startswith('area ')]
+        # The sector's only placed parking (train 16a, e7 2026-11-21): a written walk tied to no parking, beside exactly one
+        # positioned parking the guide states for it, is asked whether it starts there (São Pedro, Cabo da Roca: 45 climbs
+        # held on parking_connection with one placed parking and a walk from "the parking"). Several stay unasked.
+        placed = [ref for ref, p in sorted(context['parkings'].items()) if p.get('point') and p.get('basis') != 'geocoded_landmark']
+        if not asked and len(placed) == 1 and OWN_PARKING_WORDS.search(plain(approach['quote'])):
+            asked = placed
         asked = [ref for ref in dict.fromkeys(asked) if (context['parkings'].get(ref) or {}).get('point')][:3]
         for ref in asked:
             found.append({'id': f'A{index}{ref}', 'kind': 'approach_parking', 'quote': approach['quote'], 'parking': ref})
@@ -931,6 +1083,16 @@ def recovered_quotes(context, receipt):
         return receipt['reading'], receipt.get('refused') or []
     reading = {**receipt['reading'], **{kind: [*(receipt['reading'].get(kind) or []), *claims_] for kind, claims_ in back.items()}}
     return reading, still
+def owed_lookups(db, row, context, reading):
+    """Whether a settled reading states a parking by words only, with a landmark to look up, and no lookup was ever planned
+    for it (Dinossauros, 2026-11-20: "the designated parking lot" at Quinta de Vale de Cavalos, dropped at commit for want of
+    a place to look around; anchor now also looks around the sector's own printed rocks)."""
+    if not any(stated.get('lookup') and not stated.get('parking') for stated in reading.get('parkings') or ()):
+        return False
+    return not db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s',
+                          (row['version_id'], row['input_key'] + ':landmarks')).fetchone()
+
+
 LATE_PER_PASS = 10
 LATE_EVERY_SECONDS = 600
 _late_checked = {'at': None}
@@ -950,21 +1112,31 @@ def late_questions(db, *, limit=LATE_PER_PASS, apply=False):
     found = []
     for row in rows:
         receipt = row['receipt']
-        if not receipt or not receipt.get('reading') or receipt.get('lateQuestions'):
+        if not receipt or not receipt.get('reading'):
             continue
+        # A reading's late questions are asked again whenever the code that judges a stored reading changes what it owes:
+        # a quote it refused that the guide's lines now hold, or a question it was never asked (train 16a, 2026-11-21:
+        # 26 sectors' readings had been judged once, under yesterday's quoted(), and flagged done for good).
         context = row['input']['context']
         reading, refused = recovered_quotes(context, receipt)
         recovered = reading is not receipt['reading']
         owed = claims(context, reading)
+        lookups = owed_lookups(db, row, context, reading)
+        if lookups and apply:
+            plan_landmarks(db, row, context, reading)
         # Recovered claims are appended: every earlier claim keeps its index, so its verdict still names it.
         if receipt.get('verification') != 'not_needed':
             # Already verified: only questions it was never asked, in a verification of their own (settled_reading reads
             # both), once its first verification is done.
             asked = {c['id'] for c in receipt.get('claims') or ()}
             owed = [c for c in owed if c['id'] not in asked]
-            if not owed or not db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s AND receipt IS NOT NULL',
-                                          (row['version_id'], row['input_key'] + ':verify')).fetchone():
+            # New questions wait for its first verification; a recovered claim that needs none is applied now.
+            if owed and not db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s AND receipt IS NOT NULL',
+                                       (row['version_id'], row['input_key'] + ':verify')).fetchone():
                 continue
+        if owed and not (int(row['input'].get('blockedClimbs') or 0) or reading_holds(db, row)):
+            # A new question costs a verification: asked only where climbs wait on this sector's access (train 16a).
+            owed = []
         if not owed and not recovered:
             continue
         found.append((context['sector']['key'], [c['id'] for c in owed] or ['recovered']))
@@ -985,6 +1157,9 @@ def late_questions(db, *, limit=LATE_PER_PASS, apply=False):
         points = sorted(set(claim_points(context, owed).values()))
         known = pin_geography(db, row['version_id'], points)
         key = row['input_key'] + (':verify-late' if late else ':verify')
+        if late and db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (row['version_id'], key)).fetchone():
+            # A later round of late questions has a verification of its own (settled_reading reads every round).
+            key += ':' + hashlib.sha256(json.dumps(sorted(c['id'] for c in owed)).encode()).hexdigest()[:12]
         if late or all(point in known for point in points):
             add_unit(db, row['version_id'], 'map_calibration', key, {**verify, **({'pinsAt': known} if known else {})})
         else:
@@ -1055,11 +1230,12 @@ def settled_reading(db, version, place_key):
     if not check:
         return None
     confirmed = {c['claim'] for c in check['receipt']['checks'] if c['verdict'] == 'confirmed'}
-    late = db.execute('SELECT receipt FROM units WHERE version_id=%s AND input_key=%s',
-                      (version['id'], read['input_key'] + ':verify-late')).fetchone()
-    if late and late['receipt'] is None:
+    # Every round of its late questions (':verify-late', then ':verify-late:<digest>' for each later round, train 16a).
+    rounds = db.execute('''SELECT receipt FROM units WHERE version_id=%s AND (input_key=%s OR starts_with(input_key, %s))''',
+                        (version['id'], read['input_key'] + ':verify-late', read['input_key'] + ':verify-late:')).fetchall()
+    if any(late['receipt'] is None for late in rounds):
         return None  # Its late questions are still being verified: the sector is left as it stands.
-    if late:
+    for late in rounds:
         confirmed |= {c['claim'] for c in late['receipt']['checks'] if c['verdict'] == 'confirmed'}
     return read, confirmed
 
@@ -1494,6 +1670,21 @@ def anchor(db, version, context):
     for parking in context['parkings'].values():
         if parking.get('basis') == 'printed' and parking.get('point'):
             return parking['point']
+    # Else where the guide places the sector's own rocks: Dinossauros, 2026-11-21, prints every boulder's coordinates on its map
+    # pages ("38º45'17.1N 9º25'49.9"W") but no point of the sector's own, so its "designated parking lot" at Quinta de Vale
+    # de Cavalos was never looked up and 82 climbs waited on a parking the guide states. Printed positions first.
+    # The outline's sector holds them through its members (its own readings and their rocks), not as entity children.
+    from . import map_access
+    from .climb_omission_evidence import sector_members
+    structure = map_access.outline_places(db, version)[1]
+    members = sorted(str(m) for m in sector_members(db, version, structure, context['sector']['subject'])) if structure else []
+    row = db.execute('''SELECT f.value->'normalized'->'geometry'->'coordinates' AS point FROM facts f
+        JOIN source_entity_bindings b ON b.entity_key=f.subject_key
+        WHERE f.version_id=%s AND b.source_subject_id::text=ANY(%s) AND f.field='spatial_observation' AND NOT f.superseded
+        AND NOT f.removed AND f.value->>'role'='subject_position' AND f.value->'normalized'->'geometry'->>'type'='Point'
+        ORDER BY f.recipe='source-sketch-georeference-v1', f.id LIMIT 1''', (version['id'], members)).fetchone() if members else None
+    if row:
+        return row['point']
     return None
 
 

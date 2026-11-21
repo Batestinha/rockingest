@@ -237,7 +237,7 @@ class AlreadyVerifiedReadingsGetOnlyTheirNewQuestions(unittest.TestCase):
         walk = AWordedParkingPlacedByTheMap.WALK
         ctx = {**context({'P1': pin, 'P2': worded}), 'said': [{'field': 'access', 'subject': 's', 'text': walk}]}
         read = reading(approaches=[{'quote': walk, 'parking': 'P2', 'minutes': None, 'metres': None, 'steepness': None, 'safety': None}])
-        rows = [{'id': 'u1', 'version_id': 'v', 'input_key': 'k', 'input': {'context': ctx},
+        rows = [{'id': 'u1', 'version_id': 'v', 'input_key': 'k', 'input': {'context': ctx, 'blockedClimbs': 5},
                  'receipt': {'reading': read, 'claims': [{'id': 'K0'}], 'verification': 'pending'}}]
 
         class R(list):
@@ -268,6 +268,9 @@ class AlreadyVerifiedReadingsGetOnlyTheirNewQuestions(unittest.TestCase):
 
                 def fetchone(self):
                     return self.row
+
+                def fetchall(self):
+                    return [self.row] if self.row else []
 
             class Db:
                 def execute(self, sql, params=None):

@@ -22,6 +22,38 @@ class ElidedAcrossLines(unittest.TestCase):
         self.assertTrue(access.quoted('A - Same access as Dinossauros ... another 200m on the dirt road', LINES))
 
 
+class AWalkingTimeHeadingJoinsItsWalk(unittest.TestCase):
+    """Train 16a (2026-11-21): the sector heading's walking time and its directions paragraph are different lines, often pages
+    apart; 41 such quotes in 17 sources were refused and their sectors' climbs held on sector_access_incomplete."""
+    DINOSSAUROS = ['4 minutes from the park.',
+                   'A - From Malveira towards Lagoa Azul by Estrada da Serra (N9-1), drive for about 3km and park the car at the designated parking lot.',
+                   'B - From Malveira towards Alcabideche on N247-5 drive for 1.7km and park the car on the parking lot 100m before the N9-1 junction.',
+                   'From the parking lot, walk for 250m on the dirt road to get to the boulders.']
+
+    def test_dinossauros_heading_on_page_two_joins_its_walk_on_page_three(self):
+        self.assertTrue(access.quoted('4 minutes from the park. ... From the parking lot, walk for 250m on the dirt road to get to the '
+                                      'boulders.', self.DINOSSAUROS))
+
+    def test_four_dots_are_an_elision(self):
+        lines = ['10 minutes from parking P2.', 'From P2, pass the gate and walk for about 600m on the dirt road.']
+        self.assertTrue(access.quoted('10 minutes from parking P2....From P2, pass the gate and walk for about 600m', lines))
+        self.assertTrue(access.quoted('Estacionar no parque junto ao forte....o sector fica à esquerda',
+                                      ['Estacionar no parque junto ao forte. Seguir o trilho; o sector fica à esquerda.']))
+
+    def test_another_parking_s_walking_time_never_joins_this_walk(self):
+        lines = ['15 minutes from parking P2.', 'Overhangs.', 'Landings.', 'Sit starts.', 'From P1, take the dirt road uphill for 350m.']
+        self.assertFalse(access.quoted('15 minutes from parking P2 ... From P1, take the dirt road uphill', lines))
+        self.assertFalse(access.quoted('7 minutes from park A ... B - From Malveira drive for about 1km', LINES), 'route B is not park A')
+        self.assertTrue(access.quoted('15 minutes from parking P2 ... From P2, take the dirt road uphill',
+                                      ['15 minutes from parking P2.', 'Overhangs.', 'Landings.', 'From P2, take the dirt road uphill for 350m.']))
+
+    def test_only_a_walking_time_heading_joins_from_afar(self):
+        far = ['Overhangs with crimps and pockets.', 'Landing mostly good.', 'Sit starts.', 'Morning sun.',
+               'From the parking lot, walk for 250m on the dirt road.']
+        self.assertFalse(access.quoted('Overhangs with crimps and pockets. ... From the parking lot, walk for 250m', far))
+        self.assertFalse(access.quoted('4 minutes from the park. ... walk up the stairs to the boulders', self.DINOSSAUROS), 'not said')
+
+
 class RefusedIsNotAbsent(unittest.TestCase):
     def test_a_kind_kept_empty_but_refused_keeps_its_earlier_facts(self):
         source = inspect.getsource(access.apply)
