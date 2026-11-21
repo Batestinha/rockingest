@@ -175,7 +175,7 @@ def settle_comparison(db, row, comparison, reason, republish):
            'republishedSources': sources, 'acceptedCoverage': False, 'humanInputRequired': False})
 
 
-def reopen_settled(db, version_id, reasons):
+def reopen_settled(db, version_id, reasons, only=None):
     """Reopen work settled for the given reasons, e.g. after routing is fixed.
 
     Roots resume review from their current revision with a fresh allowance
@@ -190,9 +190,9 @@ def reopen_settled(db, version_id, reasons):
     from .interpretation_publish import protected_sql
     db.execute('SELECT id FROM versions WHERE id=%s FOR UPDATE', (version_id,))
     rows = db.execute("""SELECT i.* FROM interpretation_units i WHERE i.version_id=%s AND i.state='complete'
-        AND i.settled_reason=ANY(%s)
+        AND i.settled_reason=ANY(%s) AND (%s::uuid[] IS NULL OR i.id=ANY(%s::uuid[]))
         AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'interpretationId'=i.id::text AND u.receipt IS NULL)
-        ORDER BY i.ordinal FOR UPDATE OF i""", (version_id, [*reasons, *('held:' + r for r in reasons)])).fetchall()
+        ORDER BY i.ordinal FOR UPDATE OF i""", (version_id, [*reasons, *('held:' + r for r in reasons)], only, only)).fetchall()
     reopened = []
     for row in rows:
         comparison = db.execute('SELECT * FROM interpretation_reconciliations WHERE interpretation_id=%s',
@@ -303,6 +303,79 @@ def reopen_on_routing_change(db):
     for version in versions:
         reopened += reopen_settled(db, version['version_id'], ROUTE_SETTLEMENTS)
     audit(db, None, 'interpretation.routing_changed', None, {'reopened': len(reopened)})
+    return reopened
+
+
+# A reading held only because its provider kept failing is no verdict on the source: Penoita 6aeaa45e was held at
+# 2026-11-21 19:44 (held:repeated_recovery_plan) after Grok cut its diagnose and repair answers short
+# (agent_incomplete_output) while Grok was the only route; OpenAI came back at ~21:10 without any routing change, so
+# reopen_on_routing_change never saw it. Such a hold reopens ONCE (audited, a fresh allowance via reopen_settled) when
+# an enabled account of a provider that did not fail it is available; held again after that, it stays held (sidecar-e7,
+# 2026-11-21 21:50).
+TECHNICAL_HOLDS = ('repeated_recovery_plan',)
+TECHNICAL_REOPENED = 'interpretation.technical_hold_reopened'
+TECHNICAL_REOPEN_EVERY_SECONDS = 600
+TECHNICAL_REOPEN_BATCH = 5
+TECHNICAL_HOLDS_READ = 50
+_technical_checked = [float('-inf')]
+
+
+def technical_reopen_due(codes, failed_providers, available_providers, reopened_before):
+    """Whether a technically held root reopens: never twice; only when every recovery it took followed a technical
+    error; and only when an available provider is one its failures did not come from."""
+    from .recovery import TECHNICAL_ERRORS
+    if reopened_before or not codes or not failed_providers:
+        return False
+    if not set(codes) <= set(TECHNICAL_ERRORS):
+        return False
+    return bool(set(available_providers) - set(failed_providers))
+
+
+def available_providers(db):
+    """Providers with an enabled, signed-in account whose health is available (as routing_digest reads them)."""
+    settings = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
+    if not settings:
+        return set()
+    healthy = {str(r['connection_id']): r['state'] == 'available' for r in
+               db.execute('SELECT connection_id,state FROM connection_health').fetchall()}
+    return {a['provider'] for a in (settings['configuration'] or {}).get('connections', [])
+            if a.get('enabled') and a.get('credential_file') and healthy.get(str(a.get('id')), True)}
+
+
+def reopen_technical_holds(db, *, clock=None):
+    """Reopen, once each, roots held only after technical failures on providers that are not the only ones now."""
+    import time
+    from .db import audit
+    from .recovery import TECHNICAL_ERRORS
+    now = (clock or time.monotonic)()
+    if now - _technical_checked[0] < TECHNICAL_REOPEN_EVERY_SECONDS:
+        return []
+    _technical_checked[0] = now
+    roots = db.execute("""SELECT i.id,i.version_id FROM interpretation_units i JOIN versions v ON v.id=i.version_id AND v.current
+        JOIN sources s ON s.id=v.source_id AND s.retired_at IS NULL
+        WHERE i.state='complete' AND i.settled_reason=ANY(%s)
+        AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=i.id AND a.action=%s)
+        ORDER BY i.completed_at LIMIT %s""", (['held:' + r for r in TECHNICAL_HOLDS], TECHNICAL_REOPENED,
+                                              TECHNICAL_HOLDS_READ)).fetchall()
+    if not roots:
+        return []
+    available = available_providers(db)
+    reopened = []
+    for root in roots:
+        if len(reopened) >= TECHNICAL_REOPEN_BATCH:
+            break
+        key = str(root['id'])
+        codes = [r['code'] for r in db.execute("""SELECT DISTINCT u.receipt->>'replannedAfter' code FROM units u
+            WHERE u.input->>'interpretationId'=%s AND u.receipt ? 'replannedAfter'""", (key,)).fetchall()]
+        failed = [r['provider'] for r in db.execute("""SELECT DISTINCT a.provider FROM units u JOIN agent_attempts a ON a.unit_id=u.id
+            WHERE u.input->>'interpretationId'=%s AND a.error_code=ANY(%s) AND a.provider IS NOT NULL""",
+            (key, sorted(TECHNICAL_ERRORS))).fetchall()]
+        if not technical_reopen_due(codes, failed, available, False):
+            continue
+        done = reopen_settled(db, root['version_id'], TECHNICAL_HOLDS, only=[key])
+        audit(db, None, TECHNICAL_REOPENED, key, {'codes': sorted(codes), 'failedProviders': sorted(failed),
+              'availableProviders': sorted(available), 'reopened': bool(done), 'policy': 'technical-hold-once-v1'})
+        reopened += done
     return reopened
 
 
