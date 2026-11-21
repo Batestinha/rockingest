@@ -729,7 +729,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         'sourceId': str(version['source_id']), 'sourceDocumentId': str(version['id']), 'sourceSha256': version['sha256'],
         'climbId': candidate['id'], 'revision': revision, 'revisionId': stable_id(delivery_id, 'revision'),
         'previousRevisionId': head['revision_id'] if head else None, 'operation': 'UPSERT',
-        'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 6, 'dependencySha256': candidate['dependencySha256'],
+        'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': RULES_VERSION, 'dependencySha256': candidate['dependencySha256'],
                      'completedAt': datetime.now(timezone.utc).isoformat(),
                      'assessmentIds': sorted(set(assessment_ids(records)) | {r['assessmentId'] for r in [*candidate.get('approachRouting', []),*candidate.get('traceReceipts', []),*candidate.get('accessOmissions', [])]})},
         'records': records, 'approvals': sorted(approvals.values(), key=lambda r: r['requestId']),
@@ -1070,6 +1070,12 @@ def seal(row,candidate):
         'payloadSha256': row['payload_sha256'], 'assemblyId': str(row['assembly_id']),
         'dependencySha256': candidate['dependency_sha256'], 'generatedAt': now.isoformat(), 'expiresAt': (now+timedelta(seconds=120)).isoformat()}
     return {**unsigned, 'evidenceSha256': wire_digest(unsigned)}
+
+
+# Rules 7 (core 2.11.0, owner r2110, user 2026-11-21): a walk's ends off the mapped network are joined to it by short stubs,
+# and guide stretches are compared on network V2. The owner accepts 7 only from r2110; walk_rederive re-sends every
+# delivered head below it.
+RULES_VERSION = 7
 
 
 def record_revision(prior, accepted, key, hashed):

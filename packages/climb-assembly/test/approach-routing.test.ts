@@ -5,7 +5,7 @@ import {type ApproachCoordinate,type ApproachNetworkManifest,type ApproachNetwor
 import {guideComparisonEvidence,type ApproachEvidenceRequest,type ApproachEvidenceV2} from '@batestinha/rockexplorer/climbing/approach-evidence';
 import {compareGuideTrace,guideSection} from '@batestinha/rockexplorer/climbing/guide-access';
 import {traceComparisonIssue} from '@batestinha/rockexplorer/climbing/climb-delivery';
-import {alignGuideSection,checkParking,estimateParking,routeConnector} from '../src/approach-routing.js';
+import {alignGuideSection,checkParking,estimateParking,routeConnector,routedSections} from '../src/approach-routing.js';
 import {finishGuideAccess,recomputeAccess} from '../src/assemble.js';
 import {emptySourceFields} from '../src/source-record.js';
 
@@ -194,5 +194,38 @@ describe('guide approach connectors',()=>{
       pathSections:[{...first,coordinates:line,path:{...first.path,classification:'UNVERIFIED'}}]} as typeof routed.fields;
     const before=result.access.distances[f.a.id]!.metres!,after=recomputeAccess({records,sectorId:f.sector.id});
     expect(after.distances[f.a.id]!.metres!).toBeGreaterThan(before);expect(after.complete).toBe(true);
+  });
+});
+
+describe('a routed walk with stubs to the mapped network (core 2.11.0)',()=>{
+  // Altos Picos, 2026-11-21: the sector's printed point lies 88 m off the path, so its walk was one straight 390 m connector.
+  const from=p(-300),to=p(0,88),id=randomUUID(),connector=guideSection([from,to],id,basis,true);
+  const osm={sourceId:'openstreetmap',edition:'valhalla:'+graph,kind:'OSM' as const,permission:'UNKNOWN' as const,recordedAt:'2026-11-21T00:00:00Z'};
+  const walk=[from,p(-290),p(-100),p(0),to];
+  const joined=(s:ReturnType<typeof routedSections>)=>s.flatMap((x,i)=>x.coordinates.slice(i?1:0));
+  it('splits a stub at each end off the network from the mapped walk, sharing the joining vertices',()=>{
+    const s=routedSections(walk,{from:10,to:88},connector,osm);
+    // A stub is the estimated connector itself over its own edge, backing included, as today's NO_ROUTE connector.
+    expect(s.map(x=>[x.path!.classification,x.coordinates.length,x.backing??null])).toEqual(
+      [['ESTIMATED_CONNECTOR',2,connector.backing??null],['UNVERIFIED',3,'OSM'],['ESTIMATED_CONNECTOR',2,connector.backing??null]]);
+    expect(joined(s)).toEqual(walk);
+    expect(s[1]!.path!.sources.map(x=>x.kind)).toEqual(['GUIDEBOOK','OSM']);
+    expect(s[0]!.path!.sources.map(x=>x.kind)).toEqual(['GUIDEBOOK']);
+    expect(s.every(x=>x.mode==='FREE'&&x.path!.segmentId===id)).toBe(true);
+  });
+  it('stubs only the end that is off the network',()=>{
+    const s=routedSections(walk,{from:0,to:11},connector,osm);
+    expect(s.map(x=>x.path!.classification)).toEqual(['UNVERIFIED','ESTIMATED_CONNECTOR']);
+    expect(joined(s)).toEqual(walk);
+  });
+  it('without stubs is exactly the one routed section of today',()=>{
+    for(const stubs of [undefined,{from:0,to:0}]){
+      const s=routedSections(walk,stubs,connector,osm);
+      expect(s).toHaveLength(1);
+      expect(s[0]).toMatchObject({coordinates:walk,backing:'OSM',path:{segmentId:id,classification:'UNVERIFIED'}});
+    }
+  });
+  it('never leaves the mapped walk without a span of its own',()=>{
+    expect(()=>routedSections([from,p(-100),to],{from:5,to:5},connector,osm)).toThrow('route_stub_split');
   });
 });

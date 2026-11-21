@@ -158,8 +158,25 @@ class ApproachRoutingTests(unittest.TestCase):
         self.assertTrue(self.candidate['access']['measured'])
         self.assertEqual(len(self.candidate['traceReceipts']), 1, 'The withholding proof is retained')
 
+    def test_a_v5_chunk_never_rereads_an_earlier_proof(self):
+        """v5 (network V2, 2026-11-21): an earlier proof is the old network and may carry import-made trails, which the
+        owner now refuses a comparison for. Every v5 chunk asks the owner afresh."""
+        from rockingest_engine.db import stable_id
+        routing.prepare(self.db, self.version, copy.deepcopy(self.candidate))
+        data = self.units('trace')[0]['input']
+        self.db.execute('DELETE FROM units')
+        earlier_key = wire_digest(['rocksuite-guide-trace-v4', data])
+        self.db.execute('INSERT INTO units(id,version_id,kind,input_key,input,receipt) VALUES(%s,%s,%s,%s,%s,%s)',
+            (stable_id(self.version['id'], 'climb_approach_route', earlier_key), self.version['id'], 'climb_approach_route',
+             earlier_key, Jsonb(data), Jsonb({'recipe': 'rocksuite-guide-trace-v4', 'dependencySha256': earlier_key, 'proofBlob': 'c'*64})))
+        routing.prepare(self.db, self.version, copy.deepcopy(self.candidate))
+        fresh = next(u for u in self.units('trace') if u['input_key'] == wire_digest([routing.TRACE_RECIPE, data]))
+        self.assertNotIn('retainedProof', fresh['input'])
+
+    @patch.object(routing, 'EARLIER_TRACE_RECIPES', ('rocksuite-guide-trace-v2',))
     def test_a_v3_recheck_keeps_the_chunks_retained_owner_proof(self):
-        """Rule v3 (2.3.0) re-reads the proof an earlier recipe retained: no owner call, no routing wait."""
+        """Rule v3 (2.3.0) re-reads the proof an earlier recipe retained: no owner call, no routing wait. (A recipe that
+        may reuse earlier proofs names them in EARLIER_TRACE_RECIPES; v5 names none.)"""
         from rockingest_engine.db import stable_id
         routing.prepare(self.db, self.version, copy.deepcopy(self.candidate))
         data = self.units('trace')[0]['input']
@@ -178,6 +195,7 @@ class ApproachRoutingTests(unittest.TestCase):
         self.assertEqual(recheck['input'], {**data, 'retainedProof': {'unitId': str(earlier_id), 'proofBlob': 'c'*64}})
         self.assertEqual(candidate['errors'], ['approach_routing_pending:'+self.guide['id']])
 
+    @patch.object(routing, 'EARLIER_TRACE_RECIPES', ('rocksuite-guide-trace-v3',))
     def test_a_later_recheck_names_the_request_the_retained_proof_was_issued_for(self):
         """v4 re-reading a proof that v3 itself re-read keeps the ORIGINAL request id (the proof is bound to it)."""
         from rockingest_engine.db import stable_id
@@ -235,7 +253,8 @@ class ApproachEvidenceTransportTests(unittest.TestCase):
         decoded = json.loads(sent['input'])
         self.assertEqual(decoded['operation'], 'routeConnector')
         self.assertEqual(decoded['input']['proof'], json.loads(proof))
-        self.assertEqual(decoded['input']['request']['route'], {'from': start, 'to': end})
+        # Route v2 asks for stubs; the owner honours it only while its CLIMBING_ROUTE_STUBS is on.
+        self.assertEqual(decoded['input']['request']['route'], {'from': start, 'to': end, 'stubs': True})
         self.assertEqual(result['result'], {'outcome': 'NO_ROUTE'})
         trim.assert_called_once_with()
 

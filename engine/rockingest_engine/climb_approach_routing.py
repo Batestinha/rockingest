@@ -23,13 +23,18 @@ from .fact_revisions import wire_digest
 MAX_PROOF_BYTES = 48 * 1024 * 1024
 # Parking estimates are unchanged by rules 5, so their retained receipts stay valid.
 PARKING_RECIPE = 'rocksuite-guide-trace-v1'
-# v4 (rockexplorer 2.4.1, user 2026-11-19: "entirely replaced by valhala's path"): a guide stretch is Valhalla's
-# path unless the discrepancy is massive. v3 (2.3.0) followed only the vertices Valhalla matched within 25 m.
-TRACE_RECIPE = 'rocksuite-guide-trace-v4'
-# A chunk compared under an earlier recipe keeps the owner proof it retained: the new recipe re-reads that same
-# evidence, which the owner still holds in its ledger, instead of asking Valhalla again (no owner call, no wait).
-EARLIER_TRACE_RECIPES = ('rocksuite-guide-trace-v3', 'rocksuite-guide-trace-v2')
-ROUTE_RECIPE = 'rocksuite-gap-route-v1'
+# v5 (core 2.11.0, network V2, 2026-11-21): compared on the V2 network release (its access=private+foot=yes ways), and
+# never against an import-made trail (core's guide-drawn predicate; the owner drops them from a proof's authoredSections
+# and refuses a comparison that leaned on one). v4 (rockexplorer 2.4.1, user 2026-11-19: "entirely replaced by valhala's
+# path"): a guide stretch is Valhalla's path unless the discrepancy is massive.
+TRACE_RECIPE = 'rocksuite-guide-trace-v5'
+# A chunk compared under an earlier recipe re-read the owner proof it had retained (v3 and v4 did). Not v5: an earlier proof
+# is the old network and may carry import-made trails, so every v5 chunk asks the owner for a fresh proof.
+EARLIER_TRACE_RECIPES = ()
+# v2 (core 2.11.0, owner CLIMBING_ROUTE_STUBS): the request asks for stubs, and an end beyond the network's alignment
+# radius is joined to its nearest walkable way by a stub (Altos Picos, 2026-11-21: a straight 390 m connector, "inventing
+# trails"); the walk is [stub] + the mapped path + [stub]. With the owner's flag off the answer is today's.
+ROUTE_RECIPE = 'rocksuite-gap-route-v2'
 # A parking must be on or beside a mapped road or path (user 2026-11-19, Monte Rodel "Place P2", 50 m into the forest:
 # "the closest path is 50 meters away. so you're expect to drive thru 50 meters of forest to park. this is obviously non
 # sensical and can be detected"; "path or road of course"). One farther than PARKING_WAY_METRES from every mapped way is
@@ -299,7 +304,8 @@ def route_connectors(db, version, candidate, skip=frozenset()):
             continue
         fields = record['fields']
         fields['pathSections'] = result['sections']
-        fields['line'] = {**fields['line'], 'coordinates': result['sections'][0]['coordinates']}
+        # Exactly the routed coordinates: [stub] + mapped walk + [stub] share their joining vertices.
+        fields['line'] = {**fields['line'], 'coordinates': [p for i, s in enumerate(result['sections']) for p in s['coordinates'][int(i > 0):]]}
         fields['traceComparisons'] = [result['comparison']]
         routed = routed or result['outcome'] == 'ROUTED'
     _retain(candidate, completed)
@@ -456,7 +462,7 @@ def perform(unit):
             name = 'alignGuideSection'
         else:
             start, end = data['section']['coordinates']
-            request = {'requestId': str(unit['id']), 'point': start, 'route': {'from': start, 'to': end}}
+            request = {'requestId': str(unit['id']), 'point': start, 'route': {'from': start, 'to': end, 'stubs': True}}
             value = {k: data[k] for k in ('sourceId', 'chunkId', 'section')} | {'request': request}
             name = 'routeConnector'
         result, kept = None, None
