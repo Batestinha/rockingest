@@ -3,6 +3,11 @@
 Branch `fix/train18-20261122`, head `03c1a0a1` (on de9de603). Rebase onto main `3460acdf` (hotfix 17a) first:
 `climb_release.py` is byte-identical in both, so only that file's add/add needs `git checkout --theirs`.
 
+## Quality's commits (cherry-pick if pushed with tests + parity by ~08:00Z; else train 19)
+- (a) a record the owner holds under a real parent keeps it when the candidate's parent is our generated placeholder (63 pdurso climbs).
+- Per-move approvals for context_parent_changed (audit rows the guard reads, digest-pinned; no new table): R1/R2's ~61 verified climbs.
+- Already in: 4a98dae8 (same-name containers), 0b4fca32 (16k.1 book guard). The Forca na Verga unnamed-route settle comes when ready.
+
 ## Done (pushed)
 - 58bb5f42: climb_release ranking (within source, preparation order, p5 tier); retry_at consistency in 6 map dispatchers; stale wait codes cleared on ENQUEUED-only units.
 - 6692d705: DOCX read as an archive (check_archive limits, streamed images, text-only page reads).
