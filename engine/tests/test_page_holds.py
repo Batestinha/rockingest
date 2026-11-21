@@ -64,14 +64,31 @@ class TheOpenPagesHeldClimbsSetItsTier(unittest.TestCase):
         self.assertEqual([c.args[3] for c in members.call_args_list], [NODE], 'the unsettled sector, never the settled one')
         self.assertEqual([c.args[3] for c in owed.call_args_list], ['sector-key'])
 
-    def test_a_sector_whose_re_read_is_not_owed_is_held_by_something_else(self):
-        # Dinossauros, 2026-11-21: its sectors were read and verified; their 86 climbs wait on parkings the map prints as bare
-        # "P" symbols. A coordinate check on that page does not hold them.
+    def test_a_sector_neither_owed_nor_settled_is_held_by_something_else(self):
+        # Its reading is still open or unverified (settled_reading None): the page's coordinate check is not what it waits on.
         places = {'sector-key': {'kind': 'SECTOR', 'subject': NODE}}
         with patch.object(access, '_outline', return_value=({'id': 'v1'}, places, {'nodes': {}})), \
                 patch('rockingest_engine.climb_omission_evidence.sector_members', return_value={NODE, *CLIMBS}), \
-                patch.object(access, 'owed_reading', return_value=(False, 86)):
+                patch.object(access, 'owed_reading', return_value=(False, 86)), \
+                patch.object(access, 'settled_reading', return_value=None):
             self.assertEqual(access.page_holds(FakeDb(held=86), unit()), 0)
+
+    def test_a_settled_verdict_its_page_keeps_unapplied_holds_its_climbs(self):
+        # Dinossauros, 2026-11-21 (16i): the walk start A0P2 confirmed, but in a branch pass sector_access.apply writes only
+        # settled subjects and three open coordinate checks on the page keep the sector unsettled: its 56 access-held climbs
+        # wait on those checks, which sat at the idle tier since 11-20 19:40.
+        places = {'sector-key': {'kind': 'SECTOR', 'subject': NODE}}
+        with patch.object(access, '_outline', return_value=({'id': 'v1'}, places, {'nodes': {}})), \
+                patch('rockingest_engine.climb_omission_evidence.sector_members', return_value={NODE, *CLIMBS}), \
+                patch.object(access, 'owed_reading', return_value=(False, 0)), \
+                patch.object(access, 'settled_reading', return_value=({'id': 'reading'}, {'A0P2'})) as settled:
+            held = access.page_holds(FakeDb(held=56), unit(page='page-dino'))
+        self.assertEqual(held, 56)
+        self.assertEqual(settled.call_args.args[2], 'sector-key')
+        self.assertEqual(lanes.waking_priority(held), lanes.waking_priority(56))
+        self.assertLess(lanes.waking_priority(held), lanes.DIRECT_PRIORITY, 'lifted off the idle tier')
+        with patch.object(access, '_outline', side_effect=AssertionError('complete: every sector is applied')):
+            self.assertEqual(access.page_holds(FakeDb(state='complete', held=56), unit(page='page-dino-2')), 0)
         with patch.object(access, '_outline', return_value=({'id': 'v1'}, places, {'nodes': {}})), \
                 patch('rockingest_engine.climb_omission_evidence.sector_members', return_value={NODE, *CLIMBS}), \
                 patch.object(access, 'owed_reading', side_effect=AssertionError('no costly check without a held climb')):

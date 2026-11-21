@@ -932,8 +932,9 @@ def owed_reading(db, version, structure, place_key, place):
 def page_holds(db, unit):
     """How many held climbs a queued map unit on a page holds by its open page, one definition for dispatch, retier and the
     monitor (sidecar-e7, 2026-11-21): (a) while the version is read in a branch pass, the climbs waiting on the access of
-    every outline sector its page unsettles whose re-read is owed (owed_reading; a complete source's pass reads every sector,
-    and a sector whose reading is not owed is held by something else: Dinossauros' map-P parkings); (b) the climbs whose only
+    every outline sector its page unsettles whose re-read is owed (owed_reading; a complete source's pass reads every sector),
+    and, (c), of every such sector whose reading is already settled (settled_reading) but cannot be applied while the page
+    keeps it unsettled (16i, Dinossauros' confirmed walk start behind its coordinate checks); (b) the climbs whose only
     blocker is required_processing_pending through the subjects its page holds. A sector is found as reading_holds finds its
     climbs, through sector_members (climbs bind to outline nodes the entities tree under a page never reaches: Mito & Meca's
     Meca Surrounds, 46 that way, 0 through entities); the costly owed check runs only for sectors that hold a climb."""
@@ -956,10 +957,17 @@ def page_holds(db, unit):
             if place.get('kind') != 'SECTOR' or place_key not in unsettled:
                 continue
             members = sorted(str(m) for m in sector_members(db, version, structure, place['subject']) if _UUID.match(str(m)))
-            if not members or not db.execute(_HELD_BY_SECTOR, (key, members)).fetchone()['n']:
+            waiting = int(db.execute(_HELD_BY_SECTOR, (key, members)).fetchone()['n']) if members else 0
+            if not waiting:
                 continue
             owed, blocked = owed_reading(db, version, structure, place_key, place)
-            held += blocked if owed else 0
+            if owed:
+                held += blocked
+            elif settled_reading(db, version, place_key) is not None:
+                # (c) Its reading is settled, but apply writes only settled subjects in a branch pass, and this page keeps
+                # the sector unsettled: the verdict waits on this unit, and so do its access-held climbs (Dinossauros,
+                # 2026-11-21: the A0P2 walk start confirmed, 56 climbs held behind three open coordinate checks at p10).
+                held += waiting
     _page_holds[(key, str(page))] = (now, held)
     if len(_page_holds) > 2000:
         _page_holds.clear(); _page_holds[(key, str(page))] = (now, held)
