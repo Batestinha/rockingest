@@ -341,6 +341,19 @@ def refresh(db,version_id):
                 (identifier,old_signature,target)).fetchone():continue
             pending[target]=(comparisons,signature)
         if not pending:continue
+        from .interpretation import held_marker
+        held=held_marker(db,row['id'])
+        if held:
+            # A held root is asked nothing until a reopening or a new revision releases it (interpretation.stays_held). Its
+            # question was never stored, so it matched no earlier signature and was queued again on every pass: Cabo root
+            # 8a67096d, 31 audits 15:03-15:31 on 2026-11-21, each with findings rewritten and the version reopened, no AI.
+            # It waits, said once per signature; released, it is asked as usual.
+            for target,(comparisons,signature) in pending.items():
+                if not db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='interpretation.identity_comparison_held'
+                    AND details->>'signature'=%s''',(identifier,signature)).fetchone():
+                    audit(db,None,'interpretation.identity_comparison_held',row['id'],{
+                        'policy':POLICY,'signature':signature,'target':target,'reason':held.get('reason')})
+            continue
         issues=[]
         for target,(comparisons,signature) in pending.items():
             item=index['entities'][target.removeprefix('entity:')]

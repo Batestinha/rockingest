@@ -100,6 +100,28 @@ class IdentityComparisonTests(unittest.TestCase):
             self.assertEqual({a['id'] for a in engine.attached_images(packet)},{'i1','i2'})
             self.assertEqual(packet['targets'],['t2','i2'])
 
+    def test_a_held_root_waits_for_its_comparison_once_and_is_asked_when_reopened(self):
+        """Cabo root 8a67096d, 2026-11-21 15:03-15:31: held, so its question was never stored and every pass queued it
+        again (31 audits, findings rewritten, the version reopened)."""
+        first,second,version,_,_=self.pair()
+        from rockingest_engine.db import audit
+        with connect() as db:
+            for root in (first,second):
+                revision=db.execute('SELECT revision_id FROM interpretation_units WHERE id=%s',(root,)).fetchone()['revision_id']
+                audit(db,None,engine.HELD,root,{'revisionId':str(revision),'reason':'review_loop'})
+            db.execute("UPDATE versions SET complete_at=now() WHERE id=%s",(version,))
+            findings=db.execute("SELECT count(*) n FROM interpretation_findings WHERE interpretation_id IN (%s,%s)",(first,second)).fetchone()['n']
+            for _ in range(3):
+                self.assertEqual(comparisons.refresh(db,version),0)
+            said=db.execute("""SELECT action,count(*) n FROM audit WHERE resource_id IN (%s,%s)
+                AND action LIKE 'interpretation.identity_comparison_%%' GROUP BY 1""",(first,second)).fetchall()
+            self.assertEqual({r['action']:r['n'] for r in said},{'interpretation.identity_comparison_held':1})
+            self.assertEqual(db.execute("SELECT count(*) n FROM interpretation_findings WHERE interpretation_id IN (%s,%s)",(first,second)).fetchone()['n'],findings)
+            self.assertIsNotNone(db.execute('SELECT complete_at FROM versions WHERE id=%s',(version,)).fetchone()['complete_at'])
+            for root in (first,second):
+                audit(db,None,engine.HELD_REOPENED,root,{'reason':'a person asked for a recheck'})
+            self.assertEqual(comparisons.refresh(db,version),1)
+
     def test_equal_numbers_under_different_physical_parents_do_not_queue_a_comparison(self):
         _,second,version,_,_=self.pair(different_parent=True)
         with connect() as db:
