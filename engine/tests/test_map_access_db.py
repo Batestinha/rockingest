@@ -173,6 +173,13 @@ def test_closed_captures_no_interpretation_run_visits_are_read_too(self):
         unit = add_unit(db, f['version'], source_map_links.UNIT_KIND, source_map_links.UNIT_VERSION, {'stage': source_map_links.STAGE})
         self.assertIn(str(f['version']), listed(db), 'it stays listed until its reading settles')
         self.assertEqual([str(u) for u in source_map_links.undispatched(db, f['version'])], [str(unit)], 'a waiting reading is dispatched again')
+        # An operator hold lifted to "due now" (2026-11-21: Porto's reading sat 20 min undispatched at retry_at=now()) is
+        # dispatched like any unit the generic dispatcher takes; a hold still in the future is not.
+        db.execute("UPDATE units SET retry_at=now()+interval '12 hours',error_code='operator_held:test' WHERE id=%s", (unit,))
+        self.assertEqual(source_map_links.undispatched(db, f['version']), [], 'a held reading waits for its time')
+        db.execute("UPDATE units SET retry_at=now()-interval '1 second',error_code=NULL WHERE id=%s", (unit,))
+        self.assertEqual([str(u) for u in source_map_links.undispatched(db, f['version'])], [str(unit)], 'a lifted hold is dispatched')
+        db.execute("UPDATE units SET retry_at=NULL WHERE id=%s", (unit,))
         db.execute("UPDATE units SET workflow_id='map-calibration:test' WHERE id=%s", (unit,))
         self.assertEqual(source_map_links.undispatched(db, f['version']), [], 'a dispatched reading is not sent twice')
         db.execute("UPDATE units SET workflow_id=NULL,receipt='{}' WHERE id=%s", (unit,))

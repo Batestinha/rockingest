@@ -84,6 +84,10 @@ def extract_priority(db, row):
     from .facility_reading import KINDS as FACILITY_KINDS
     if row.get('kind') in FACILITY_KINDS:
         return LAST_WAKING_TIER
+    # A unit whose answer releases a climb on its own takes the first waking tier (climb_release, train 18).
+    from .climb_release import releases
+    if row.get('id') is not None and releases(db, row['id']):
+        return WAKING_PRIORITY
     held = held_climbs(db, row)
     return waking_priority(held if held else (1 if lane_serves_climbs(db, row) else 0))
 
@@ -156,7 +160,11 @@ def media_climbs(db, row):
 
 
 def media_priority(db, row):
-    """DBOS priority of a photo check or topo verification: the tier of the climbs it releases, else tier-free."""
+    """DBOS priority of a photo check or topo verification: the first tier when its answer releases a climb on its own
+    (climb_release), else the tier of the climbs it releases, else tier-free."""
+    from .climb_release import releases
+    if row.get('id') is not None and releases(db, row['id']):
+        return WAKING_PRIORITY
     return waking_priority(media_climbs(db, row))
 
 
@@ -229,9 +237,13 @@ def clear_stale_wait_codes(db, *, clock=None):
         codes.append('administrative_pause')
     if not dispatch_paused():
         codes += ['host_capacity_paused', 'host_io_pressure']
-    rows = db.execute('''UPDATE units SET error_code=NULL WHERE id IN (SELECT id FROM units WHERE receipt IS NULL
-        AND workflow_id IS NULL AND error_code=ANY(%s) AND eligible_at<now()-interval '15 minutes'
-        LIMIT %s FOR UPDATE SKIP LOCKED) RETURNING id''', (codes, STALE_BATCH)).fetchall()
+    # A unit queued again keeps the code too (train 18: 66 units still read host_capacity_paused at 19:00, queued since a
+    # 10:2x pause, though the gate had long been open): one whose workflow only waits in the queue is cleared as well.
+    rows = db.execute('''UPDATE units SET error_code=NULL WHERE id IN (SELECT u.id FROM units u WHERE u.receipt IS NULL
+        AND u.error_code=ANY(%s) AND u.eligible_at<now()-interval '15 minutes'
+        AND (u.workflow_id IS NULL OR EXISTS(SELECT 1 FROM dbos.workflow_status w WHERE w.workflow_uuid=u.workflow_id
+            AND w.status='ENQUEUED'))
+        LIMIT %s FOR UPDATE OF u SKIP LOCKED) RETURNING id''', (codes, STALE_BATCH)).fetchall()
     if rows:
         audit(db, None, 'rocksuite.stale_wait_codes_cleared', None, {'units': len(rows), 'codes': codes,
               'sample': [str(r['id']) for r in rows[:20]]})

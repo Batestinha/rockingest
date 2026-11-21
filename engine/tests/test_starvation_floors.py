@@ -167,6 +167,12 @@ class StaleWaitCodes(unittest.TestCase):
         self.assertEqual(set(db.codes), set(lanes.STALE_WAIT_CODES))
         self.assertEqual(len(audits), 1)
 
+    def test_a_unit_whose_workflow_only_waits_in_the_queue_is_cleared_too(self):
+        import inspect
+        source = inspect.getsource(lanes.clear_stale_wait_codes)
+        self.assertIn("u.workflow_id IS NULL OR EXISTS(SELECT 1 FROM dbos.workflow_status w", source)
+        self.assertIn("w.status='ENQUEUED'", source, 'never a running or recovering workflow')
+
     def test_a_pause_still_in_force_keeps_its_code_and_passes_are_spaced(self):
         with patch('rockingest_engine.inference_admission.dispatch_paused', return_value='host_capacity_paused'), \
                 patch('rockingest_engine.db.audit'):

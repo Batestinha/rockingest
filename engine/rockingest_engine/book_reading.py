@@ -108,7 +108,7 @@ def maintain(db):
     if PUBLISH_REGIONS:
         publish(db)
     for unit in db.execute("""SELECT id,attempt,input FROM units WHERE kind='map_calibration' AND input->>'stage'='book'
-            AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL""").fetchall():
+            AND receipt IS NULL AND workflow_id IS NULL AND (retry_at IS NULL OR retry_at<=now())""").fetchall():
         if not readable(db, unit['input']['sourceIds']):
             settle_unreadable(db, unit['id'])
             continue

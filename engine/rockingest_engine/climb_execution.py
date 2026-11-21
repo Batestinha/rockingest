@@ -68,11 +68,15 @@ def preparation(db):
     Native interpretation admission has its own global slot arbitration.
     """
     from .db import dispatch_units
+    # A source holding a unit whose answer releases a climb on its own comes before plain age (climb_release, train 18):
+    # oldest-first alone kept Cabo (10-13, 4,062 climb units) ahead of every younger source's deliverable climbs.
+    from .climb_release import units as releasing
     rows=db.execute('''SELECT v.id FROM versions v JOIN sources s ON s.id=v.source_id
         WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow='requirements-v1'
         AND EXISTS(SELECT 1 FROM units u WHERE u.version_id=v.id AND u.receipt IS NULL
             AND u.workflow_id IS NULL AND u.kind LIKE 'climb_%%')
-        ORDER BY s.created_at,v.id LIMIT 4''').fetchall()
+        ORDER BY EXISTS(SELECT 1 FROM units u WHERE u.version_id=v.id AND u.id=ANY(%s::uuid[]) AND u.receipt IS NULL
+            AND u.workflow_id IS NULL) DESC,s.created_at,v.id LIMIT 4''',(list(releasing(db)),)).fetchall()
     for row in rows:
         if db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE SKIP LOCKED',(row['id'],)).fetchone():
             dispatch_units(db,row['id'],v2=True,ordering=False,climbs_only=True)

@@ -1387,7 +1387,7 @@ def dispatch_calibration(db, unit_id):
     unit = db.execute('''SELECT u.id,u.version_id,u.kind,u.attempt,u.input FROM units u
         JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
         WHERE u.id=%s AND u.kind='map_calibration' AND v.current AND s.retired_at IS NULL
-        AND u.receipt IS NULL AND u.workflow_id IS NULL AND u.retry_at IS NULL
+        AND u.receipt IS NULL AND u.workflow_id IS NULL AND (u.retry_at IS NULL OR u.retry_at<=now())
         FOR UPDATE OF u SKIP LOCKED''', (unit_id,)).fetchone()
     model = bool(unit) and calls_a_model(unit)
     from .inference_admission import dispatch_paused
@@ -1416,7 +1416,7 @@ def dispatch_ready_calibrations(db, version_id, paused):
     """A failed attempt returns here after its delay: the source scheduler has no turn for this work.
     Checked on every pass, also for a source whose positions are otherwise at rest."""
     for unit in [] if paused else db.execute('''SELECT id FROM units WHERE version_id=%s AND kind='map_calibration'
-        AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL ORDER BY ordinal''', (version_id,)).fetchall():
+        AND receipt IS NULL AND workflow_id IS NULL AND (retry_at IS NULL OR retry_at<=now()) ORDER BY ordinal''', (version_id,)).fetchall():
         dispatch_calibration(db, unit['id'])
 
 

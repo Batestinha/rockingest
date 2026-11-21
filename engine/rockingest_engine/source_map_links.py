@@ -487,7 +487,7 @@ def undispatched(db, version_id):
     """The version's map-link and QR readings that wait for their turn on the inference queue."""
     from . import source_qr
     return [row['id'] for row in db.execute('''SELECT id FROM units WHERE version_id=%s AND kind=%s AND receipt IS NULL
-        AND workflow_id IS NULL AND retry_at IS NULL AND (input_key=%s OR input_key LIKE %s) ORDER BY ordinal''',
+        AND workflow_id IS NULL AND (retry_at IS NULL OR retry_at<=now()) AND (input_key=%s OR input_key LIKE %s) ORDER BY ordinal''',
         (version_id, UNIT_KIND, UNIT_VERSION, source_qr.UNIT_VERSION + ':%')).fetchall()]
 
 

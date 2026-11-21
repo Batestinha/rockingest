@@ -179,8 +179,8 @@ def commit(db, unit, result):
                (Jsonb(result['receipt']), unit['id']))
     # Chunks run one at a time on the capture worker: the next waiting one, of any source, goes now.
     following = db.execute('''SELECT u.id FROM units u JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
-        WHERE u.kind=%s AND u.input->>'stage'=%s AND u.receipt IS NULL AND u.workflow_id IS NULL AND u.retry_at IS NULL
-        AND v.current AND s.retired_at IS NULL ORDER BY u.ordinal LIMIT 1''', (UNIT_KIND, STAGE)).fetchone()
+        WHERE u.kind=%s AND u.input->>'stage'=%s AND u.receipt IS NULL AND u.workflow_id IS NULL
+        AND (u.retry_at IS NULL OR u.retry_at<=now()) AND v.current AND s.retired_at IS NULL ORDER BY u.ordinal LIMIT 1''', (UNIT_KIND, STAGE)).fetchone()
     if following:
         dispatch_calibration(db, following['id'])
     return {'complete': result['receipt']['complete'],

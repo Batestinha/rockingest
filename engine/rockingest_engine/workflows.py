@@ -1251,7 +1251,7 @@ def catalogue_token(db):
         (SELECT concat_ws('/',count(*),coalesce(sum(n_tup_ins+n_tup_upd+n_tup_del),0)) FROM pg_stat_user_tables
             WHERE schemaname=current_schema() AND NOT relname=ANY(%s)) AS writes,
         (SELECT concat_ws('/',count(*),count(receipt),max(completed_at),count(*) FILTER(WHERE kind='map_calibration'
-            AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL)) FROM units) AS units,
+            AND receipt IS NULL AND workflow_id IS NULL AND (retry_at IS NULL OR retry_at<=now()))) FROM units) AS units,
         (SELECT md5(coalesce(string_agg(concat_ws(':',v.id,v.sha256,r.state),',' ORDER BY v.id),'')) FROM versions v
             LEFT JOIN interpretation_runs r ON r.version_id=v.id WHERE v.current) AS versions,
         (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE state NOT IN ('delivered','revoked')),
@@ -1267,7 +1267,7 @@ def _dispatch_ready_calibrations(db):
     if paused:
         return
     for row in db.execute('''SELECT DISTINCT version_id FROM units WHERE kind='map_calibration'
-            AND receipt IS NULL AND workflow_id IS NULL AND retry_at IS NULL''').fetchall():
+            AND receipt IS NULL AND workflow_id IS NULL AND (retry_at IS NULL OR retry_at<=now())''').fetchall():
         dispatch_ready_calibrations(db, row['version_id'], paused)
 
 

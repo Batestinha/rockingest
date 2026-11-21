@@ -334,9 +334,11 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
                             ORDER BY dispatch_rank,ordinal LIMIT 1''',
                          (fresh_due, version_id, other_kinds)).fetchone() if other_kinds else None
         if climb_kinds and (row is None or row['dispatch_rank'] == 5):
+            # A unit whose answer releases a climb on its own goes first (climb_release, train 18), then ordinal.
+            from .climb_release import units as releasing
             climb = db.execute('''SELECT id,attempt,kind,version_id,ordinal FROM units WHERE version_id=%s AND kind=ANY(%s)
                 AND receipt IS NULL AND workflow_id IS NULL AND (retry_at IS NULL OR retry_at<=now())
-                ORDER BY ordinal LIMIT 1''', (version_id, climb_kinds)).fetchone()
+                ORDER BY id=ANY(%s::uuid[]) DESC,ordinal LIMIT 1''', (version_id, climb_kinds, list(releasing(db)))).fetchone()
             if climb and (row is None or climb['ordinal'] < row['ordinal']):
                 row = climb
         if row:
@@ -364,9 +366,10 @@ def _dispatch_media(db,version_id,kinds):
                      WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
                      AND w.status IN ('ENQUEUED','PENDING') LIMIT 1''',(version_id,kinds)).fetchone():
         return None
+    from .climb_release import units as releasing
     first=db.execute('''SELECT id,attempt,kind,version_id,ordinal FROM units WHERE version_id=%s AND kind=ANY(%s)
         AND receipt IS NULL AND workflow_id IS NULL AND (retry_at IS NULL OR retry_at<=now())
-        ORDER BY ordinal LIMIT 1''',(version_id,kinds)).fetchone()
+        ORDER BY id=ANY(%s::uuid[]) DESC,ordinal LIMIT 1''',(version_id,kinds,list(releasing(db)))).fetchone()
     if not first:
         return None
     from .climb_work_order import preparation,record_admission

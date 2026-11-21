@@ -25,5 +25,43 @@ class FacilityTier(unittest.TestCase):
             self.assertEqual(lanes.extract_priority(None, {'kind': 'climb_assess', 'version_id': 'v'}), lanes.waking_priority(120))
 
 
+class AUnitWhoseAnswerReleasesAClimbComesFirst(unittest.TestCase):
+    """Train 18: ~98 climbs one answer away waited behind units ranked by every climb they hold (lift 1784746)."""
+    def test_it_takes_the_first_waking_tier_in_both_lanes(self):
+        from rockingest_engine import climb_release
+        with patch.object(climb_release, 'units', return_value=frozenset({'unit-1'})), \
+                patch.object(lanes, 'held_climbs', return_value=3), patch.object(lanes, 'media_climbs', return_value=3):
+            self.assertEqual(lanes.extract_priority(None, {'id': 'unit-1', 'kind': 'climb_assess', 'version_id': 'v'}),
+                             lanes.WAKING_PRIORITY)
+            self.assertEqual(lanes.media_priority(None, {'id': 'unit-1', 'kind': 'climb_topo_verify'}), lanes.WAKING_PRIORITY)
+            self.assertEqual(lanes.extract_priority(None, {'id': 'unit-2', 'kind': 'climb_assess', 'version_id': 'v'}),
+                             lanes.waking_priority(3), 'a unit that releases none keeps its held-climbs tier')
+
+    def test_the_set_is_read_once_per_interval(self):
+        from rockingest_engine import climb_release
+        calls = []
+
+        class Db:
+            def execute(self, sql, params=None):
+                calls.append(sql)
+                return type('R', (), {'fetchall': lambda _s: [{'unit_id': 'unit-1'}]})()
+        climb_release._cache.update(at=None, units=frozenset())
+        self.addCleanup(climb_release._cache.update, at=None, units=frozenset())
+        self.assertEqual(climb_release.units(Db(), clock=lambda: 0.0), frozenset({'unit-1'}))
+        climb_release.units(Db(), clock=lambda: climb_release.RELEASE_SECONDS - 1)
+        self.assertEqual(len(calls), 1, 'cached within RELEASE_SECONDS')
+        climb_release.units(Db(), clock=lambda: climb_release.RELEASE_SECONDS + 1)
+        self.assertEqual(len(calls), 2)
+        self.assertIn('jsonb_array_length(cw.blocker)=1', calls[0])
+        self.assertIn('d.blocking', calls[0])
+
+    def test_dispatch_and_admission_order_by_release_first(self):
+        import inspect
+        from rockingest_engine import climb_execution, db as engine_db
+        self.assertIn('ORDER BY id=ANY(%s::uuid[]) DESC,ordinal', inspect.getsource(engine_db._dispatch_units))
+        self.assertIn('ORDER BY id=ANY(%s::uuid[]) DESC,ordinal', inspect.getsource(engine_db._dispatch_media))
+        self.assertIn('u.id=ANY(%s::uuid[])', inspect.getsource(climb_execution.preparation))
+
+
 if __name__ == '__main__':
     unittest.main()
