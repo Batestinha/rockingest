@@ -38,9 +38,50 @@ def column_letter(index):
     return result
 
 
-def source_row(db, source, version, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False, lifecycle=False):
+# What a settled capture recorded (16k: sources.capture_blocked, once per unit and answer: the website's or the file's
+# answer, the weekly probe, and for an archive its counts and limits), so Sources can say why a website or a file is not
+# read and when it is tried again. Only these keys pass, so a strict client never meets an unknown one.
+SETTLED_DETAIL_KEYS = ('entries', 'bytes', 'archiveBytes', 'limits', 'upload', 'entry', 'entryBytes', 'entryPacked', 'ratio',
+                       'exitCode', 'reason', 'memoryLimitBytes')
+SETTLED_LIMIT_KEYS = ('entries', 'bytes', 'entry')
+
+
+def settled_detail(numbers):
+    """The recorded numbers a client may read: known keys only, limits as their three counts."""
+    kept = {key: numbers[key] for key in SETTLED_DETAIL_KEYS if key in numbers and numbers[key] is not None}
+    if isinstance(kept.get('limits'), dict):
+        kept['limits'] = {key: kept['limits'][key] for key in SETTLED_LIMIT_KEYS if key in kept['limits']}
+    else:
+        kept.pop('limits', None)
+    if 'entry' in kept:
+        kept['entry'] = str(kept['entry'])[:300]
+    if 'reason' in kept:
+        kept['reason'] = str(kept['reason'])[:200]
+    return kept
+
+
+def mark_settled_captures(db, source_id, units, issues):
+    """Each issue whose unit settled on its current answer gets that settle: when, the probe interval and the numbers."""
+    from .capture import CAPTURE_BLOCKED, FILE_ANSWERS, website_answer
+    wanted = {str(unit['id']): unit['error_code'] for unit in units
+              if unit['error_code'] in FILE_ANSWERS or website_answer(unit['error_code'])}
+    if not wanted:
+        return
+    found = {(row['details'].get('unitId'), row['details'].get('reason')): row for row in db.execute(
+        """SELECT DISTINCT ON (details->>'unitId',details->>'reason') details,created_at FROM audit
+        WHERE resource_id=%s AND action=%s AND details->>'unitId'=ANY(%s)
+        ORDER BY details->>'unitId',details->>'reason',created_at DESC""", (source_id, CAPTURE_BLOCKED, list(wanted))).fetchall()}
+    for unit, issue in zip(units, issues):
+        row = found.get((str(unit['id']), unit['error_code']))
+        if row:
+            issue['settled'] = {'at': iso(row['created_at']), 'probeSeconds': int(row['details'].get('probeSeconds') or 0),
+                                'details': settled_detail(row['details'].get('details') or {})}
+
+
+def source_row(db, source, version, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False, lifecycle=False,
+               capture_details=False):
     # Refining a finished source happens in the background: it is not the source being processed, and waiting its turn is no problem.
-    units = db.execute(f"""SELECT kind,receipt,error_code,retry_at,completed_at,workflow_id,input->>'recipe' AS recipe FROM units WHERE version_id=%s
+    units = db.execute(f"""SELECT id,kind,receipt,error_code,retry_at,completed_at,workflow_id,input->>'recipe' AS recipe FROM units WHERE version_id=%s
         AND {PRIMARY_WORK_SQL}""", (version['id'],)).fetchall()
     counts = db.execute('''SELECT count(*) AS total,
         count(*) FILTER(WHERE d.id IS NULL OR d.decision='corrected' OR (d.decision='approved' AND delivery.state='revoked')) AS pending,
@@ -93,6 +134,9 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
                     'stage': unit['kind'], 'code': unit['error_code'], 'message': unit['error_code'].replace('_', ' '),
                     'count': 1, 'retryAt': iso(unit['retry_at'])} for unit in errors[:30]],
     }
+    if capture_details:
+        # Opt in so already-loaded clients with a strict schema keep working.
+        mark_settled_captures(db, source['id'], errors[:30], progress['issues'])
     from .climb_proposals import enabled as proposal_review
     from .operation_modes import current as operation_mode
     if proposal_review(db) or operation_mode(db) == 'automatic':
@@ -373,7 +417,8 @@ def warm_overview():
     except Exception as error:
         log.warning('Overview warm-up skipped: %s', error)
         return
-    options = dict(review_page_progress=True, processing_details=True, interpretation='v3', reviewed_pages=True, human_review=True, lifecycle=True)
+    options = dict(review_page_progress=True, processing_details=True, interpretation='v3', reviewed_pages=True, human_review=True, lifecycle=True,
+                   capture_details=True)
     _queue_rows([str(row['id']) for row in rows], tuple(sorted(options.items())))
     if not _watcher_started.is_set():
         _watcher_started.set()
@@ -409,7 +454,7 @@ def _families(items):
 
 
 def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False, lifecycle=False,
-             section=None, categories=False, category=None):
+             section=None, categories=False, category=None, capture_details=False):
     from . import source_categories
     catalog = source_categories.catalog(db) if categories or category else None
     if category and category != 'uncategorised' and category not in {item['id'] for item in catalog}:
@@ -418,7 +463,7 @@ def overview(db, q='', offset=0, *, review_page_progress=False, processing_detai
     matches = '''retired_at IS NULL''' if not q else '''retired_at IS NULL AND (display_name ILIKE %(q)s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
           WHERE v.source_id=s.id AND v.current AND p.text ILIKE %(q)s))'''
     options = dict(review_page_progress=review_page_progress, processing_details=processing_details, interpretation=interpretation,
-                   reviewed_pages=reviewed_pages, human_review=human_review, lifecycle=lifecycle)
+                   reviewed_pages=reviewed_pages, human_review=human_review, lifecycle=lifecycle, capture_details=capture_details)
     sections = None
     category_counts = None
     if section in SECTIONS or categories or category:
