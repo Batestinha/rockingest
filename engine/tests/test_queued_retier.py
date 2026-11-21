@@ -32,8 +32,9 @@ class RetierTests(unittest.TestCase):
 
     def retier(self, rows, live):
         db = FakeDb(rows)
+        # lift_aged (the aged-unit lift after the re-tier) reads its own rows; this fake answers only the re-tier query.
         with patch.object(lanes, 'live_priority', side_effect=lambda db, r: live[r['workflow_uuid']]), \
-                patch('rockingest_engine.db.audit') as audited:
+                patch.object(lanes, 'lift_aged', return_value=None), patch('rockingest_engine.db.audit') as audited:
             changed = lanes.retier_queued(db)
         return changed, audited
 

@@ -41,6 +41,13 @@ class TheLargestReleaseGoesFirst(unittest.TestCase):
         self.assertTrue(all(priority >= lanes.DIRECT_FLOOR for _least, priority in lanes.WAKING_TIERS),
                         'a queued unit never holds an interpretation slot')
 
+    def setUp(self):
+        # These units release no climb within climb_release.FEW answers: ranked by the climbs they hold.
+        from rockingest_engine import climb_release
+        patcher = patch.object(climb_release, 'tiers', return_value={})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_an_outline_round_counts_the_climbs_waiting_on_its_guide(self):
         for kind in lanes.OUTLINE_KINDS:
             db = self.Db(held=516)
@@ -54,7 +61,8 @@ class TheLargestReleaseGoesFirst(unittest.TestCase):
     def test_other_work_counts_only_the_climbs_whose_requirements_list_it(self):
         db = self.Db(held=0)
         with patch.object(lanes, 'lane_serves_climbs', return_value=False):  # a source with no live climbs behind it
-            self.assertEqual(lanes.extract_priority(db, {'id': 'u', 'kind': 'facility_read', 'version_id': 'v'}), lanes.DIRECT_PRIORITY)
+            # Not a facility unit: since 16i those take the last waking tier (test_facility_tier).
+            self.assertEqual(lanes.extract_priority(db, {'id': 'u', 'kind': 'climb_inventory_read', 'version_id': 'v'}), lanes.DIRECT_PRIORITY)
         self.assertEqual(db.seen[0][1], ('u', False, 'v'))
         self.assertEqual(lanes.extract_priority(self.Db(held=3), {'id': 'u', 'kind': 'climb_assess', 'version_id': 'v'}), 9)
 

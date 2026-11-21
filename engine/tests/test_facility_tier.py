@@ -26,16 +26,32 @@ class FacilityTier(unittest.TestCase):
 
 
 class AUnitWhoseAnswerReleasesAClimbComesFirst(unittest.TestCase):
-    """Train 18: ~98 climbs one answer away waited behind units ranked by every climb they hold (lift 1784746)."""
-    def test_it_takes_the_first_waking_tier_in_both_lanes(self):
+    """Train 18: ~98 climbs one answer away waited behind units ranked by every climb they hold (lift 1784746). The first
+    set (a requirement lists the unit) released nothing, as a container-map requirement lists hundreds of units: units
+    are ranked by the answers their climbs still need (p3 = 1, p4 = 2..5), as the operator selector did that night."""
+    def test_one_answer_and_few_answer_units_go_above_the_waking_tiers_in_both_lanes(self):
         from rockingest_engine import climb_release
-        with patch.object(climb_release, 'units', return_value=frozenset({'unit-1'})), \
+        with patch.object(climb_release, 'tiers', return_value={'unit-1': 3, 'unit-3': 4}), \
                 patch.object(lanes, 'held_climbs', return_value=3), patch.object(lanes, 'media_climbs', return_value=3):
-            self.assertEqual(lanes.extract_priority(None, {'id': 'unit-1', 'kind': 'climb_assess', 'version_id': 'v'}),
-                             lanes.WAKING_PRIORITY)
-            self.assertEqual(lanes.media_priority(None, {'id': 'unit-1', 'kind': 'climb_topo_verify'}), lanes.WAKING_PRIORITY)
+            self.assertEqual(lanes.extract_priority(None, {'id': 'unit-1', 'kind': 'climb_assess', 'version_id': 'v'}), 3)
+            self.assertEqual(lanes.media_priority(None, {'id': 'unit-1', 'kind': 'climb_topo_verify'}), 3)
+            self.assertEqual(lanes.extract_priority(None, {'id': 'unit-3', 'kind': 'climb_assess', 'version_id': 'v'}), 4)
+            self.assertEqual(lanes.media_priority(None, {'id': 'unit-3', 'kind': 'climb_topo_verify'}), 4)
             self.assertEqual(lanes.extract_priority(None, {'id': 'unit-2', 'kind': 'climb_assess', 'version_id': 'v'}),
                              lanes.waking_priority(3), 'a unit that releases none keeps its held-climbs tier')
+        self.assertLess(climb_release.FEW_ANSWERS_PRIORITY, lanes.WAKING_PRIORITY, 'above the first waking tier')
+        self.assertLess(climb_release.ONE_ANSWER_PRIORITY, climb_release.FEW_ANSWERS_PRIORITY)
+        self.assertGreater(climb_release.ONE_ANSWER_PRIORITY, 0, 'still behind interpretation work at p0')
+
+    def test_answers_still_needed_decide_the_tier(self):
+        from rockingest_engine import climb_release
+        rows = [{'climb': 'a', 'open_units': ['u1']},                            # one answer away
+                {'climb': 'b', 'open_units': ['u1', 'u2']},                      # u1 stays at p3 (its best climb)
+                {'climb': 'c', 'open_units': ['u3', 'u4', 'u5', 'u6', 'u7']},    # five answers: p4
+                {'climb': 'd', 'open_units': ['u%d' % i for i in range(10, 16)]},  # six: the container-map shape, none
+                {'climb': 'e', 'open_units': None}]                              # nothing open: nothing to rank
+        self.assertEqual(climb_release.tiers_from(rows),
+                         {'u1': 3, 'u2': 4, 'u3': 4, 'u4': 4, 'u5': 4, 'u6': 4, 'u7': 4})
 
     def test_the_set_is_read_once_per_interval(self):
         from rockingest_engine import climb_release
@@ -44,9 +60,9 @@ class AUnitWhoseAnswerReleasesAClimbComesFirst(unittest.TestCase):
         class Db:
             def execute(self, sql, params=None):
                 calls.append(sql)
-                return type('R', (), {'fetchall': lambda _s: [{'unit_id': 'unit-1'}]})()
-        climb_release._cache.update(at=None, units=frozenset())
-        self.addCleanup(climb_release._cache.update, at=None, units=frozenset())
+                return type('R', (), {'fetchall': lambda _s: [{'climb': 'a', 'open_units': ['unit-1']}]})()
+        climb_release._cache.update(at=None, tiers={})
+        self.addCleanup(climb_release._cache.update, at=None, tiers={})
         self.assertEqual(climb_release.units(Db(), clock=lambda: 0.0), frozenset({'unit-1'}))
         climb_release.units(Db(), clock=lambda: climb_release.RELEASE_SECONDS - 1)
         self.assertEqual(len(calls), 1, 'cached within RELEASE_SECONDS')
@@ -54,6 +70,11 @@ class AUnitWhoseAnswerReleasesAClimbComesFirst(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         self.assertIn('jsonb_array_length(cw.blocker)=1', calls[0])
         self.assertIn('d.blocking', calls[0])
+        self.assertIn('u.receipt IS NULL', calls[0], 'answers still needed are the open units')
+
+    def test_a_queued_few_answer_unit_is_retiered_when_one_answer_away(self):
+        import inspect
+        self.assertIn('min(DIRECT_FLOOR, FEW_ANSWERS_PRIORITY)', inspect.getsource(lanes.retier_queued))
 
     def test_dispatch_and_admission_order_by_release_first(self):
         import inspect

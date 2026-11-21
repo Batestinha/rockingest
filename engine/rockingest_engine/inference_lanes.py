@@ -84,10 +84,11 @@ def extract_priority(db, row):
     from .facility_reading import KINDS as FACILITY_KINDS
     if row.get('kind') in FACILITY_KINDS:
         return LAST_WAKING_TIER
-    # A unit whose answer releases a climb on its own takes the first waking tier (climb_release, train 18).
-    from .climb_release import releases
-    if row.get('id') is not None and releases(db, row['id']):
-        return WAKING_PRIORITY
+    # A unit whose answer releases climbs goes above the waking tiers by the answers they still need (climb_release).
+    from .climb_release import release_priority
+    released = release_priority(db, row['id']) if row.get('id') is not None else None
+    if released is not None:
+        return released
     held = held_climbs(db, row)
     return waking_priority(held if held else (1 if lane_serves_climbs(db, row) else 0))
 
@@ -160,11 +161,12 @@ def media_climbs(db, row):
 
 
 def media_priority(db, row):
-    """DBOS priority of a photo check or topo verification: the first tier when its answer releases a climb on its own
-    (climb_release), else the tier of the climbs it releases, else tier-free."""
-    from .climb_release import releases
-    if row.get('id') is not None and releases(db, row['id']):
-        return WAKING_PRIORITY
+    """DBOS priority of a photo check or topo verification: above the waking tiers when its answer releases climbs within
+    climb_release.FEW answers (by the answers they still need), else the tier of the climbs it releases, else tier-free."""
+    from .climb_release import release_priority
+    released = release_priority(db, row['id']) if row.get('id') is not None else None
+    if released is not None:
+        return released
     return waking_priority(media_climbs(db, row))
 
 
@@ -186,8 +188,11 @@ def aged_priority(priority, waited_seconds):
 
 
 def retier_queued(db, now=None):
-    """Lift queued direct and extract units to their live tier, aged. Promotion only; bounded; audited per pass."""
+    """Lift queued direct and extract units to their live tier, aged. Promotion only; bounded; audited per pass.
+    A unit queued at FEW_ANSWERS_PRIORITY is looked at too, so one whose climb is now a single answer away rises to
+    ONE_ANSWER_PRIORITY (climb_release)."""
     import time
+    from .climb_release import FEW_ANSWERS_PRIORITY
     from .db import audit
     clock = time.monotonic()
     if clock - _retiered_at[0] < RETIER_EVERY_SECONDS:
@@ -197,7 +202,7 @@ def retier_queued(db, now=None):
             extract(epoch FROM coalesce(%s,clock_timestamp()))-w.created_at/1000.0 AS waited
         FROM dbos.workflow_status w JOIN units u ON u.workflow_id=w.workflow_uuid
         WHERE w.queue_name='inference' AND w.status='ENQUEUED' AND w.priority>=%s AND u.receipt IS NULL
-        ORDER BY w.created_at LIMIT %s FOR UPDATE OF w SKIP LOCKED''', (now, DIRECT_FLOOR, RETIER_BATCH)).fetchall()
+        ORDER BY w.created_at LIMIT %s FOR UPDATE OF w SKIP LOCKED''', (now, min(DIRECT_FLOOR, FEW_ANSWERS_PRIORITY), RETIER_BATCH)).fetchall()
     changed = []
     for row in rows:
         # Aged from its live tier, not from a priority an earlier pass already aged: one tier per AGING_SECONDS in all.
