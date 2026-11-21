@@ -14,6 +14,9 @@ WORKERS = 2
 # (codex_environment.require_child_uid_reaped, a security boundary), so a second call in the same
 # worker had its client SIGKILLed whenever the first finished (rc=-9, the 3-slot trial, 2026-11-20
 # 05:23). More slots need more worker containers, or a child UID per concurrent call.
+# It is also the sandbox boundary (sidecar-e7, 2026-11-21): two calls in one worker would share a child UID and /tmp, and
+# the Grok client could then read the other call's temporary subscription home. Raising it needs train 18's read denials
+# proven by probe calls first, never an environment value alone.
 MAXIMUM = WORKERS
 
 
