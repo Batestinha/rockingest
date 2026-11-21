@@ -36,7 +36,10 @@ def arrange_book(db, name, parts):
     A source a person decided is a book of its own is never a part. A book left with fewer than two parts that is not
     already arranged is no book: no empty guide row (the stray "1. Obélix, Satã-Satã, Peter Pan.pdf", 11-04)."""
     parts = [(source_id, area) for source_id, area in parts if not separated(db, source_id)]
-    if len(parts) < 2 and not db.execute('SELECT 1 FROM source_guides WHERE name=%s', (name,)).fetchone():
+    # Parts another book already holds stay where they are (below), so they make no new book either: 18:59:49 on 2026-11-21 the
+    # reading of Albarracín's six parts, already arranged by the user's decision, made an empty "ALBARRACIN Bouldering AREA".
+    free = [part for part in parts if not db.execute('SELECT 1 FROM source_guide_parts WHERE source_id=%s', (part[0],)).fetchone()]
+    if len(free) < 2 and not db.execute('SELECT 1 FROM source_guides WHERE name=%s', (name,)).fetchone():
         return None
     guide_id = stable_id('source-guide', name)
     db.execute('INSERT INTO source_guides(id,name) VALUES(%s,%s) ON CONFLICT DO NOTHING', (guide_id, name))
