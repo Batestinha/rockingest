@@ -25,9 +25,10 @@ function fakePool() {
 
 test('concurrent identical activity queries run the statement once and share its reading', async () => {
   const fake = fakePool();
-  const query = ActivityQuerySchema.parse({ view: 'active', limit: 50 });
+  // An explicit start keeps the three reads in one window bucket whatever the clock says.
+  const query = ActivityQuerySchema.parse({ view: 'active', limit: 50, since: '2026-11-20T01:52:01.000Z' });
   const first = readEngineActivity(fake.pool, query);
-  const second = readEngineActivity(fake.pool, ActivityQuerySchema.parse({ view: 'active', limit: 50 }));
+  const second = readEngineActivity(fake.pool, ActivityQuerySchema.parse({ view: 'active', limit: 50, since: '2026-11-20T01:52:01.000Z' }));
   fake.open();
   const [a, b] = await Promise.all([first, second]);
   assert.equal(fake.statements(), 1);
@@ -44,9 +45,10 @@ test('Hub queries share a reading although Platform stamps each with its own mil
   await readEngineActivity(fake.pool, hub('2026-11-20T01:52:00.004Z'));
   await readEngineActivity(fake.pool, hub('2026-11-20T01:52:00.917Z'));
   assert.equal(fake.statements(), 1);
-  assert.deepEqual(fake.windows, ['2026-11-20T01:52:00.004Z'], 'one window for everyone sharing the reading');
+  assert.deepEqual(fake.windows, ['2026-11-20T01:52:00.000Z'], 'the statement runs with the floored start the key names');
   await readEngineActivity(fake.pool, hub('2026-11-20T01:52:20.004Z'));
   assert.equal(fake.statements(), 2, 'a window start one reuse period later is read again');
+  assert.deepEqual(fake.windows, ['2026-11-20T01:52:00.000Z', '2026-11-20T01:52:15.000Z']);
 });
 
 test('different queries and different pools never share a reading', async () => {
