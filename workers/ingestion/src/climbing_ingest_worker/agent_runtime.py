@@ -637,6 +637,21 @@ def grok_failure_note(grok_home: Path, cwd: Path, stdout: str, stderr: str, retu
             f'{grok_turn_shape(grok_home, cwd)}')
 
 
+def grok_runtime_note(cwd: Path, images: tuple[Path, ...]) -> str:
+    """What the Grok client can actually do, appended to its prompt (hotfix 17a, 2026-11-21).
+
+    The shared direct-answer policy says images are "attached" and may be cropped or magnified. Grok has only read_file:
+    nothing is attached, nothing can be cropped, written or run. Its cancelled turns spent their 24 turns guessing
+    /home/workdir/attachments/image.png, reading the working directory itself and re-reading an image with offset/limit,
+    then the client cancelled them (train 17's failed-turn lines)."""
+    names = ', '.join(path.name if path.resolve().is_relative_to(cwd.resolve()) else str(path) for path in images)
+    return ('\nRuntime for this client: your only tool is read_file. Nothing is attached and nothing can be cropped, '
+            'magnified, written or run. ' + (f'The original images are these files in your working directory: {names}. '
+            'Open each once with read_file, with no offset or limit. ' if images else '') +
+            'The complete task input is INPUT above: do not read task-input.json, and never read a directory. '
+            'When every required image has been read, return the JSON result.')
+
+
 def gemini_read_policy_pattern(root: Path) -> str:
     path=re.escape(json.dumps(str(root.resolve())+'/')[:-1])+r'(?![^"\n]*(?:\.\.|\\))[^"\n]+"'
     filename=r'"file_path"\s*:\s*'+path
@@ -900,6 +915,7 @@ def _subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                 'deny = ' + json.dumps([f"Read({home}/**)", "Read(/etc/**)", "Read(/run/**)", "Read(/proc/**)"]) + '\n')
             config_file.chmod(0o600)
             os.chown(config_file, child.uid, child.gid)
+            prompt += grok_runtime_note(request.cwd, tuple(request.images))
             prompt_file.write_text(prompt)
             prompt_file.chmod(0o444)
             prompt = ""

@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from climbing_ingest_worker.agent_runtime import (AgentError,AgentRequest,bounded_communicate,
     canonical,credential_account,image_content,native_api,
-    strict_json,validated_images,reported_usage,gemini_read_policy_pattern,grok_turn_shape,grok_failure_note,subscription_failure,is_waiting_error,
+    strict_json,validated_images,reported_usage,gemini_read_policy_pattern,grok_turn_shape,grok_runtime_note,grok_failure_note,subscription_failure,is_waiting_error,
     failure_shape,unclassified_failure)
 
 
@@ -528,6 +528,17 @@ class AgentRuntimeTest(unittest.TestCase):
         self.assertIn('rc=1',note);self.assertIn('stopReason=cancelled',note);self.assertIn('num_turns=24',note)
         self.assertIn('permission_denied',note);self.assertIn('elapsed=212',note)
         self.assertIn('Read:read:failed:outside:file:.txt*1',note)
+
+    def test_grok_is_told_its_only_tool_the_exact_image_files_and_not_to_read_the_task_file(self):
+        with TemporaryDirectory() as root:
+            cwd=Path(root)
+            note=grok_runtime_note(cwd,(cwd/'context-1.png',cwd/'context-2.png'))
+            self.assertIn('your only tool is read_file',note)
+            self.assertIn('context-1.png, context-2.png',note)
+            self.assertIn('no offset or limit',note)
+            self.assertIn('do not read task-input.json',note)
+            self.assertNotIn(root,note,'file names relative to its working directory')
+            self.assertNotIn('original images are',grok_runtime_note(cwd,()))
 
     def test_grok_inspection_requires_completed_reads_of_every_exact_original(self):
         from climbing_ingest_worker.agent_runtime import grok_image_inspection
