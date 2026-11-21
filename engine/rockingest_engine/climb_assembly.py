@@ -638,7 +638,9 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         from .climb_proposals import gate
         gate(db, version, candidate)
     # A place the owner holds under another record is never sent again under a new one (a duplicate container).
-    identity_holds = unresolved_context_identity(candidate, owner, version['source_id']) + reparented_existing(candidate, owner)
+    # reparented_existing (context_parent_changed) waits for train 16's book-aware parents: on its own it would hold
+    # the Serra de Sintra excerpts whose outlines mint a region of their own (sidecar-e7, 2026-11-21).
+    identity_holds = unresolved_context_identity(candidate, owner, version['source_id'])
     if identity_holds:
         candidate['errors'] = sorted({*candidate['errors'], *identity_holds})
     # Preparation and processing status participate in the immutable assembly identity.

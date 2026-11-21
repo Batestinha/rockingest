@@ -176,9 +176,9 @@ class ALivePlaceIsNotMovedUnderANewOne(unittest.TestCase):
         self.assertEqual(reparented_existing(self.candidate('other-region'), self.owner()), [])
         self.assertEqual(reparented_existing(self.candidate('804b3083'), self.owner('ARCHIVED')), [])
 
-    def test_checked_with_the_identity_guard(self):
+    def test_not_yet_applied_until_book_aware_parents(self):
         source = inspect.getsource(climb_assembly.persist_candidate)
-        self.assertIn("unresolved_context_identity(candidate, owner, version['source_id']) + reparented_existing(candidate, owner)", source)
+        self.assertNotIn('+ reparented_existing(candidate, owner)', source)
 
 
 if __name__ == '__main__':
