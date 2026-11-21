@@ -447,16 +447,24 @@ def unresolved_context_identity(candidate, owner, source_id):
             if not subject or str(stated.get('sourceId') or source_id) != source_id:
                 continue
             held = aliases.get(f'climbing_ingest:{source_id}:{subject}') or aliases.get(f'{source_id}:{subject}')
-            if held and held != record['id'] and kinds.get(held) == fields.get('kind'):
+            if held and held != record['id'] and kinds.get(held) and family(kinds.get(held)) == family(fields.get('kind')):
                 found.add('context_identity_unresolved:' + record['id'])
     return sorted(found)
 
 
 CHAIN_KINDS = ('REGION', 'AREA', 'SECTOR', 'CLIFF', 'BOULDER')
+# A boulder and a cliff are one physical rock: a kind correction keeps the rock's record (user, 2026-11-20), so a rock
+# read again as the other kind is the same place, never a second record beside the first (sidecar-e7, 2026-11-21).
+FAMILY = {'CLIFF': 'ROCK', 'BOULDER': 'ROCK'}
+
+
+def family(kind):
+    return FAMILY.get(kind, kind)
 
 
 def changed_chain(candidate, delivered):
-    """context_identity_changed:<kind>:<old>-><new> for each container kind of a climb the owner holds whose records
+    """context_identity_changed:<kind>:<old>-><new> for each container kind (ROCK for cliff and boulder alike) of a
+    climb the owner holds whose records
     differ from its last delivered UPSERT's (sidecar-e7, 2026-11-21: also renames like a region read again under
     another name, and anything not foreseen; a legitimate move waits with this reason for review).
 
@@ -466,10 +474,11 @@ def changed_chain(candidate, delivered):
         return []
     retired = {r['id'] for r in candidate.get('retireLegacyContext') or []}
     found = []
-    for kind in CHAIN_KINDS:
-        old = {r['id'] for r in delivered if (r.get('fields') or {}).get('kind') == kind and r['id'] != candidate['id']
+    for kind in dict.fromkeys(family(k) for k in CHAIN_KINDS):
+        old = {r['id'] for r in delivered if family((r.get('fields') or {}).get('kind')) == kind and r['id'] != candidate['id']
                and ('referenceRevision' in r or r.get('aliases'))}
-        new = {r['id'] for r in candidate.get('records') or [] if (r.get('fields') or {}).get('kind') == kind and r['id'] != candidate['id']}
+        new = {r['id'] for r in candidate.get('records') or []
+               if family((r.get('fields') or {}).get('kind')) == kind and r['id'] != candidate['id']}
         if not old or not new or old == new:
             continue
         added = ','.join(sorted(new - old)) or '-'

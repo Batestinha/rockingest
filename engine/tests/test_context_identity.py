@@ -95,5 +95,24 @@ class APlaceADeliveredClimbSitsInKeepsItsRecord(unittest.TestCase):
         self.assertIn("('pending', Jsonb(candidate), identifier)", source[check:check + 400])
 
 
+class ABoulderAndACliffAreOneRock(unittest.TestCase):
+    """sidecar-e7, 2026-11-21: an outline correcting a delivered boulder to a cliff (or back) must not put a second
+    rock beside the first; the user's rule (11-20) keeps the record through a kind correction."""
+
+    def test_a_rock_read_again_as_the_other_kind_waits(self):
+        candidate = {'id': 'climb', 'records': chain(sector='s1', cliff='new-cliff'), 'retireLegacyContext': [], 'errors': []}
+        self.assertEqual(changed_chain(candidate, chain(sector='s1', boulder='live-boulder')),
+                         ['context_identity_changed:ROCK:live-boulder->new-cliff'])
+        same = {'id': 'climb', 'records': chain(sector='s1', cliff='live-boulder'), 'retireLegacyContext': [], 'errors': []}
+        self.assertEqual(changed_chain(same, chain(sector='s1', boulder='live-boulder')), [], 'the kept record, kind corrected')
+
+    def test_the_owners_boulder_and_a_new_cliff_for_the_same_reading_is_held(self):
+        rock = {'id': 'new-cliff', 'aliases': [], 'fields': {'kind': 'CLIFF', 'sources': [{'sourceId': SOURCE, 'subjectId': LEGACY}]}}
+        self.assertEqual(unresolved_context_identity({'records': [rock]}, owner('BOULDER'), SOURCE),
+                         ['context_identity_unresolved:new-cliff'])
+        sector = {'id': 'new-sector', 'aliases': [], 'fields': {'kind': 'SECTOR', 'sources': [{'sourceId': SOURCE, 'subjectId': LEGACY}]}}
+        self.assertEqual(unresolved_context_identity({'records': [sector]}, owner('BOULDER'), SOURCE), [], 'a rock inside a sector')
+
+
 if __name__ == '__main__':
     unittest.main()
