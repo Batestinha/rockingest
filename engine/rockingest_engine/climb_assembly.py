@@ -729,7 +729,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         'sourceId': str(version['source_id']), 'sourceDocumentId': str(version['id']), 'sourceSha256': version['sha256'],
         'climbId': candidate['id'], 'revision': revision, 'revisionId': stable_id(delivery_id, 'revision'),
         'previousRevisionId': head['revision_id'] if head else None, 'operation': 'UPSERT',
-        'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': RULES_VERSION, 'dependencySha256': candidate['dependencySha256'],
+        'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': stamped_rules(), 'dependencySha256': candidate['dependencySha256'],
                      'completedAt': datetime.now(timezone.utc).isoformat(),
                      'assessmentIds': sorted(set(assessment_ids(records)) | {r['assessmentId'] for r in [*candidate.get('approachRouting', []),*candidate.get('traceReceipts', []),*candidate.get('accessOmissions', [])]})},
         'records': records, 'approvals': sorted(approvals.values(), key=lambda r: r['requestId']),
@@ -1076,6 +1076,28 @@ def seal(row,candidate):
 # and guide stretches are compared on network V2. The owner accepts 7 only from r2110; walk_rederive re-sends every
 # delivered head below it.
 RULES_VERSION = 7
+# Rules 7 states each compared stretch's gaps, which only core 2.11.0's compareGuideTraceWithGaps gives. A rules-7 delivery
+# without them is refused (409 geometry_mismatch) whenever the rule states some (any GUIDEBOOK chunk), so a bundle without
+# the export never stamps 7 (a2's invariant, 2026-11-21).
+RULES_NEEDING_TRACE_GAPS = 7
+_bundle_gaps = {}
+
+
+def bundle_states_trace_gaps(bundle=None):
+    """Whether the assembler bundle carries core 2.11.0's compareGuideTraceWithGaps (read once per bundle file version)."""
+    path = Path(bundle or BUNDLE)
+    stat = path.stat()
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    if key not in _bundle_gaps:
+        _bundle_gaps[key] = b'compareGuideTraceWithGaps' in path.read_bytes()
+    return _bundle_gaps[key]
+
+
+def stamped_rules(bundle=None):
+    """The rulesVersion a delivery may carry with this bundle: refused outright rather than sent without its gaps."""
+    if RULES_VERSION >= RULES_NEEDING_TRACE_GAPS and not bundle_states_trace_gaps(bundle):
+        raise ValueError('rules_without_trace_gaps')
+    return RULES_VERSION
 
 
 def record_revision(prior, accepted, key, hashed):

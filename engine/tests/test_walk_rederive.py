@@ -95,5 +95,20 @@ class AlongWays(unittest.TestCase):
         self.assertEqual(rederive.along_ways([p(0), p(100)], []), {})
 
 
+class RulesSevenNeedTheirGaps(unittest.TestCase):
+    """a2, 2026-11-21: the no-gaps fallback must never coincide with rulesVersion 7."""
+    def test_a_bundle_without_core_s_gaps_never_stamps_rules_7(self):
+        import tempfile
+        from pathlib import Path
+        from rockingest_engine import climb_assembly
+        with tempfile.TemporaryDirectory() as folder:
+            old, new = Path(folder) / 'old.mjs', Path(folder) / 'new.mjs'
+            old.write_text('export function compareGuideTrace(){}')
+            new.write_text('export function compareGuideTraceWithGaps(){} export function compareGuideTrace(){}')
+            with self.assertRaisesRegex(ValueError, 'rules_without_trace_gaps'):
+                climb_assembly.stamped_rules(old)
+            self.assertEqual(climb_assembly.stamped_rules(new), 7)
+
+
 if __name__ == '__main__':
     unittest.main()
