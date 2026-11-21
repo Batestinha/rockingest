@@ -55,3 +55,32 @@ class Arrangement(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+import test_engine as fixtures
+from rockingest_engine.db import audit, connect
+from rockingest_engine import intake
+
+
+class SeparateBooksStaySeparate(unittest.TestCase):
+    """The user, 2026-11-21: the José Carlos Sousa / Ana Marisa Correia guides, uploaded in one zip, are ten books by one
+    author, never parts of one; a reading that read them together must not arrange them."""
+    setUpClass = classmethod(lambda cls: fixtures.PersistenceTests.setUpClass.__func__(cls))
+    tearDownClass = classmethod(lambda cls: fixtures.PersistenceTests.tearDownClass.__func__(cls))
+    setUp = fixtures.PersistenceTests.setUp
+
+    def sources(self, db, n):
+        return [str(intake.accept(db, fixtures.ACTOR, 'web:' + fixtures.uid(), 'web', f'Guia {i}', url='https://example.org/',
+                                  scope='website')['id']) for i in range(n)]
+
+    def test_a_separated_source_is_never_a_part_and_no_empty_book_is_made(self):
+        with connect() as db:
+            a, b, c = self.sources(db, 3)
+            audit(db, None, guides.SEPARATED, b, {'decision': 'separate', 'by': 'user'})
+            guide = guides.arrange_book(db, 'Guias 2025 ' + fixtures.uid(), [(a, 'A'), (b, 'B'), (c, 'C')])
+            parts = [str(r['source_id']) for r in db.execute('SELECT source_id FROM source_guide_parts WHERE guide_id=%s ORDER BY ordinal', (guide,)).fetchall()]
+            self.assertEqual(parts, [a, c])
+            name = 'Two of one author ' + fixtures.uid()
+            self.assertIsNone(guides.arrange_book(db, name, [(a, 'A'), (b, 'B')]), 'one part left: no book')
+            self.assertIsNone(db.execute('SELECT 1 FROM source_guides WHERE name=%s', (name,)).fetchone())
+            db.rollback()
