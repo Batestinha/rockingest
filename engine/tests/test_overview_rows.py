@@ -8,7 +8,8 @@ from rockingest_engine import intake, views
 from rockingest_engine.db import APP, connect, database_url, migrate, uid
 
 ACTOR = '00000000-0000-0000-0000-000000000001'
-OPTIONS = dict(review_page_progress=True, processing_details=True, interpretation='v3', reviewed_pages=True, human_review=True, lifecycle=True)
+OPTIONS = dict(review_page_progress=True, processing_details=True, interpretation='v3', reviewed_pages=True, human_review=True, lifecycle=True,
+               capture_details=True)
 
 
 def wait_for(condition, seconds=20):

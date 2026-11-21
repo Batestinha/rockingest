@@ -43,7 +43,7 @@ import {
 } from "./api.js";
 
 const { Paragraph, Text, Title } = Typography;
-const allowedExtensions = new Set(["pdf", "png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "docx", "zip"]);
+const allowedExtensions = new Set(["pdf", "png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "docx", "zip", "7z"]);
 
 type UploadState = "queued" | "uploading" | "complete" | "failed" | "paused" | "cancelled";
 interface QueuedUpload {
@@ -72,7 +72,7 @@ function uploadValidation(file: File): string | null {
   if (!file.size) return "Source files must not be empty.";
   const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
   const knownMime = ACCEPTED_UPLOAD_TYPES.includes(file.type as (typeof ACCEPTED_UPLOAD_TYPES)[number]);
-  if (!knownMime && !allowedExtensions.has(extension)) return "Use PDF, DOCX, ZIP, PNG, JPEG, WebP, TIFF, or BMP.";
+  if (!knownMime && !allowedExtensions.has(extension)) return "Use PDF, DOCX, ZIP, 7Z, PNG, JPEG, WebP, TIFF, or BMP.";
   return null;
 }
 
@@ -228,14 +228,14 @@ function FileSources({ onOpenSource }: { onOpenSource: (id: string) => void }) {
     <Space direction="vertical" size="large" className="full-width">
       <Alert type="info" showIcon message="Upload and resume guidebooks" description="Sources are checked before capture. If a transfer stops, resume it here or select the same file after reopening this page. Unfinished transfers expire after 24 hours without progress." />
       <Upload.Dragger
-        accept=".pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp,.docx,.zip"
+        accept=".pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp,.docx,.zip,.7z"
         multiple
         showUploadList={false}
         beforeUpload={queueFile}
       >
         <p><UploadCloud size={34} /></p>
         <p className="ant-upload-text">Choose or drop source files</p>
-        <p className="ant-upload-hint">PDF, DOCX, ZIP, PNG, JPEG, WebP, TIFF, or BMP · up to 10 GB each · resumable transfer</p>
+        <p className="ant-upload-hint">PDF, DOCX, ZIP, 7Z, PNG, JPEG, WebP, TIFF, or BMP · up to 10 GB each · resumable transfer</p>
       </Upload.Dragger>
       <UploadQueue entries={uploads} pause={pauseUpload} resume={resumeUpload} cancel={(entry) => void cancelUpload(entry)} />
       <Card title={`Immutable file sources (${documents.length})`} loading={loading} extra={<Button icon={<RefreshCw size={15} />} onClick={() => void loadDocuments()}>Refresh</Button>}>

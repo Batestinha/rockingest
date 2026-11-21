@@ -19,7 +19,7 @@ export const ACCEPTED_UPLOAD_TYPES = [
   "image/jpeg",
   "image/webp",
   "image/tiff",
-  "image/bmp", "application/zip", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  "image/bmp", "application/zip", "application/x-7z-compressed", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 ] as const;
 
 const UuidSchema = z.string().uuid();
@@ -610,8 +610,8 @@ export async function uploadDocument(file: File, onProgress: (percentage: number
   if (file.size > MAX_UPLOAD_BYTES) throw new ApiError(413, "file_too_large", "Files must be 10 GB (10,000,000,000 bytes) or smaller.");
   if (!file.size) throw new ApiError(400, "empty_upload", "Source files must not be empty.");
   const extension = file.name.split(".").at(-1)?.toLowerCase() ?? "";
-  const mediaType = ({ pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", tif: "image/tiff", tiff: "image/tiff", bmp: "image/bmp", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", zip: "application/zip" } as Record<string, string>)[extension];
-  if (!mediaType) throw new ApiError(415, "unsupported_format", "Use PDF, DOCX, ZIP, PNG, JPEG, WebP, TIFF, or BMP.");
+  const mediaType = ({ pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", tif: "image/tiff", tiff: "image/tiff", bmp: "image/bmp", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", zip: "application/zip", "7z": "application/x-7z-compressed" } as Record<string, string>)[extension];
+  if (!mediaType) throw new ApiError(415, "unsupported_format", "Use PDF, DOCX, ZIP, 7Z, PNG, JPEG, WebP, TIFF, or BMP.");
   options.onPhase?.("checking source");
   const { manifest, manifestSha256 } = await hashSourceUpload(file, mediaType, onProgress, options.signal);
   let resume: z.infer<typeof ResumeSchema> = { requestId: crypto.randomUUID(), manifestSha256 };
@@ -673,7 +673,7 @@ export const ingestApi = {
     referrers:z.array(z.object({url:z.string(),label:z.string()}))}))})),
   choosePdf:(id:string,decision:'ingest'|'ignore',monitorMinutes:number|null=null)=>mutationJson('POST',`${WORKSPACE}/pdf-links/${id}/decision`,
     z.object({id:UuidSchema,decision:z.string(),sourceId:UuidSchema.nullable()}),{decision,monitorMinutes}),
-  sourcesOverview:(q='',offset=0,section?:'processing'|'ready_for_review'|'reviewed',category='all')=>requestJson(`${WORKSPACE}/sources-overview/v2?${queryString({q,offset,limit:30,...(section?{section}:{}),...(!archiveWorkspace?{categories:1,...(category!=='all'?{category}:{})}:{}),reviewPageProgress:1,processingDetails:1,interpretation:'v3',reviewedPages:1,humanReview:1,lifecycle:1})}`,SourceOverviewV2Schema,{signal:AbortSignal.timeout(45_000)}),
+  sourcesOverview:(q='',offset=0,section?:'processing'|'ready_for_review'|'reviewed',category='all')=>requestJson(`${WORKSPACE}/sources-overview/v2?${queryString({q,offset,limit:30,...(section?{section}:{}),...(!archiveWorkspace?{categories:1,...(category!=='all'?{category}:{})}:{}),reviewPageProgress:1,processingDetails:1,interpretation:'v3',reviewedPages:1,humanReview:1,lifecycle:1,captureDetails:1})}`,SourceOverviewV2Schema,{signal:AbortSignal.timeout(45_000)}),
   sourceCategories:()=>requestJson(`${WORKSPACE}/source-categories`,SourceCategoryListSchema),
   saveSourceCategory:(id:string,input:SourceCategoryInput)=>mutationJson('PUT',`${WORKSPACE}/source-categories/${id}`,SourceCategorySchema,input),
   sourceCategoryAssignments:(sourceId:string)=>requestJson(`${WORKSPACE}/sources/${sourceId}/categories`,SourceCategoryAssignmentSchema),

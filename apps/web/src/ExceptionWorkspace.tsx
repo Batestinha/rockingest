@@ -48,12 +48,12 @@ function AddSources({onReceived}:{onReceived:()=>void}) {
   },[queue,onReceived]);
   return <Space direction="vertical" className="full-width">
     <Select aria-label="Document type hint" value={hint} onChange={setHint} options={[{value:'auto',label:'Auto-detect'},{value:'guidebook',label:'Guidebook'},{value:'topo',label:'Topo/map'},{value:'general',label:'General climbing document'}]}/>
-    <Upload.Dragger multiple accept=".pdf,.docx,.zip,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp" showUploadList={false} beforeUpload={(file,files)=>{
+    <Upload.Dragger multiple accept=".pdf,.docx,.zip,.7z,.png,.jpg,.jpeg,.tif,.tiff,.webp,.bmp" showUploadList={false} beforeUpload={(file,files)=>{
       if(!file.size||file.size>10_000_000_000){void message.error('Choose a nonempty source up to 10 GB.');return Upload.LIST_IGNORE;}
       const key=files.map(f=>f.uid).sort().join(':');
       if(!groups.current.has(key))groups.current.set(key,post('/ingest-batches',{label:files.length>1?`${files.length} sources · ${new Date().toLocaleString()}`:file.name}));
       setQueue(rows=>[...rows,{id:file.uid,file,batch:groups.current.get(key),hint,state:'queued',progress:0}]);return Upload.LIST_IGNORE;
-    }}><UploadCloud size={36}/><p className="ant-upload-text">Drop climbing documents here</p><p>PDF, DOCX, ZIP or images · Up to 10 GB per file</p></Upload.Dragger>
+    }}><UploadCloud size={36}/><p className="ant-upload-text">Drop climbing documents here</p><p>PDF, DOCX, ZIP, 7Z or images · Up to 10 GB per file</p></Upload.Dragger>
     <List size="small" dataSource={queue} renderItem={item=><List.Item><Space direction="vertical" className="full-width"><Space><Text strong>{item.file.name}</Text><Tag>{item.state}</Tag></Space><Progress percent={item.progress} size="small"/><Text>{item.note}</Text><Space>
       {item.state==='uploading'?<Button icon={<Pause size={14}/>} onClick={()=>active.current?.abort()}>Pause</Button>:null}
       {['paused','failed'].includes(item.state)?<Button onClick={()=>void cancelDocumentUpload(item.file).then(()=>setQueue(rows=>rows.filter(r=>r.id!==item.id))).catch(error=>message.error(error.message))}>Cancel</Button>:null}
