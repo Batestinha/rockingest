@@ -1,5 +1,6 @@
-import {describe,it,expect} from 'vitest';
-import {sourceFamilies} from './sourceHierarchy.js';
+import {afterEach,describe,it,expect} from 'vitest';
+import {sourceFamilies,sourceOrigin} from './sourceHierarchy.js';
+import {publishPreferences} from './workspace-preferences.js';
 
 const source=(sourceId:string,parentSourceId:string|null,status:'processing'|'ready_for_review'|'approved'='processing')=>({
   sourceId,parentSourceId,status,displayName:sourceId,documentId:null,sourceKind:parentSourceId?'file' as const:'web' as const,
@@ -23,5 +24,22 @@ describe('source families',()=>{
   });
   it('does not lose a child if its website has been archived',()=>{
     expect(sourceFamilies([source('child','archived')])[0]!.rows[0]!.sourceId).toBe('child');
+  });
+});
+
+describe('source origin',()=>{
+  afterEach(()=>publishPreferences({language:'pt'}));
+  it.each([
+    ['en','File from Guias José Carlos Sousa-Ana Marisa Correia.7z','File from an uploaded archive','PDF linked from this website'],
+    ['pt','Ficheiro de Guias José Carlos Sousa-Ana Marisa Correia.7z','Ficheiro de um arquivo carregado','PDF ligado por este sítio'],
+  ] as const)('names an archive\'s files after the archive, never as a website PDF, in %s',(language,member,orphan,linked)=>{
+    publishPreferences({language});
+    const archive={...source('zip',null),sourceKind:'file' as const,displayName:'Guias José Carlos Sousa-Ana Marisa Correia.7z'};
+    const guide=source('guide','zip'),website={...source('site',null),sourceUrl:'https://example.org/'};
+    const pdf={...source('pdf','site'),sourceUrl:'https://example.org/guide.pdf',originPageUrl:'https://example.org/'};
+    expect(sourceOrigin(guide,[archive,guide])).toBe(member);
+    expect(sourceOrigin(guide,[guide])).toBe(orphan);
+    expect(sourceOrigin(pdf,[website,pdf])).toBe(linked);
+    expect(sourceOrigin(website,[website])).toBe('https://example.org/');
   });
 });

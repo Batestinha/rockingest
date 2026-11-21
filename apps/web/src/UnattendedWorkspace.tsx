@@ -14,7 +14,7 @@ import {FactRows} from './FactRows.js';
 import {FactValueEditor} from './FactValueEditor.js';
 import {subjectTitle,valueText,fieldLabel,factFieldLabel,rowFields,pageInterpretationMessage} from './factReviewPresentation.js';
 import {refreshFeedbackDraft} from './factFeedbackDraft.js';
-import {sourceFamilies} from './sourceHierarchy.js';
+import {sourceFamilies,sourceOrigin} from './sourceHierarchy.js';
 import {startSourcePolling} from './sourcePolling.js';
 import {SourceProcessing,ProcessingHistoryDrawer,processingHealth} from './SourceProcessing.js';
 import {queuePages,queueSection,reviewedPages,recheckingPages,type QueueSection,processingOrder,queueMoving,waitingItsTurn} from './sourceQueue.js';
@@ -155,7 +155,7 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
     {row.parentSourceId?<CornerDownRight size={17} className="source-child-branch" aria-hidden="true"/>:null}
     <Button type="link" className="source-name" onClick={()=>onOpen(row.sourceId)}>{row.displayName}</Button>
     {data?.categories?<CategoryBadges ids={row.categoryIds??[]} categories={data.categories}/>:null}
-    <Text type="secondary" className="source-origin">{row.parentSourceId?t("PDF linked from this website"):row.sourceKind==='web'?row.sourceUrl:row.originPageUrl?t("Linked PDF"):t("Uploaded file")}</Text>
+    <Text type="secondary" className="source-origin">{sourceOrigin(row,data?.items??[])}</Text>
   </div>;
   const open=(row:Overview['items'][number])=><Button type={row.progress.facts.ready?'primary':'default'} onClick={()=>onOpen(row.sourceId)}>{row.progress.facts.ready?t('Review facts'):t('View source')}</Button>;
   const families=data?sourceFamilies(data.items):[];
@@ -171,7 +171,7 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
     <Input className="source-search" aria-label={t("Search sources")} prefix={<Search size={17}/>} placeholder={t("Search sources")} value={q} onChange={event=>{setQ(event.target.value);setOffset(0);}} allowClear/>
     {error?<Alert type="error" message={error}/>:null}
     {data&&totals?<div className="source-overview-progress" role="group" aria-label={t('Progress for sources shown')}>
-      <Text>{data.items.length>families.length?t('{0} sources + {1} linked files shown',families.length,data.items.length-families.length):t(families.length===1?'1 source shown':'{0} sources shown',families.length)}</Text>
+      <Text>{data.items.length>families.length?t('Showing {0} sources + {1} files in or linked from them',families.length,data.items.length-families.length):t(families.length===1?'1 source shown':'{0} sources shown',families.length)}</Text>
       <Text strong>{t('{0} individual facts ready for review',totals.ready)}</Text>
       {totals.defects?<Text type="danger">{t('{0} sources with processing failures',totals.defects)}</Text>:null}
       {totals.external?<Text type="warning">{t('{0} sources with external blockers',totals.external)}</Text>:null}
@@ -195,7 +195,7 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
       const moving=queueMoving(rows);
       const isOpen=true;
       return rows.length?<section key={status} className="source-section">
-        <Text type="secondary" className="source-section-count">{rows.length>selected.length?t('{0} sources + {1} linked files',selected.length,rows.length-selected.length):t(selected.length===1?'1 source':'{0} sources',selected.length)}</Text>
+        <Text type="secondary" className="source-section-count">{rows.length>selected.length?t('{0} sources + {1} files in or linked from them',selected.length,rows.length-selected.length):t(selected.length===1?'1 source':'{0} sources',selected.length)}</Text>
         {isOpen?<div className="processing-source-list">{rows.map(row=>{
           const pages=queuePages(row.progress),rechecking=recheckingPages(row.progress),reviewed=reviewedPages(row.progress),health=processingHealth(row.progress,Date.now(),status==='processing'&&waitingItsTurn(row,firstInLine,moving)),problemTotal=problemCount(row.progress),open_=expanded.has(row.sourceId);
           return <article className={`processing-source-card source-row${row.parentSourceId?' source-child':''}${open_?' source-row-open':''}`} key={row.sourceId} aria-label={row.displayName}>
