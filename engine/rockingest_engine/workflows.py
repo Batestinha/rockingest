@@ -938,6 +938,10 @@ def attempt_unit(unit_id, attempt):
         # A website answering with the same failure again (a server error every five minutes) backs off the same way.
         if (code in TECHNICAL_ERRORS or website_answer(code)) and unit.get('error_code') == code:
             delay = max(delay, backoff)
+        from .capture import blocked_retry
+        blocked = blocked_retry(code, unit.get('error_code'), attempt)
+        if blocked:
+            delay = blocked
         from .recovery import execution_wait as _waiting
         if _waiting(code):
             # A unit still waiting for a provider slot asks again at 5, 10, 20, then
@@ -953,6 +957,15 @@ def attempt_unit(unit_id, attempt):
                 if inventory_failed(db, locked, code):
                     schedule_next(db, unit['version_id'])
                     return {'sourceMapInventoryFailed': code}
+            if blocked:
+                from .capture import CAPTURE_BLOCKED
+                source = db.execute('SELECT s.id,s.display_name FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=%s',
+                                    (locked['version_id'],)).fetchone()
+                if source and not db.execute("""SELECT 1 FROM audit WHERE resource_id=%s AND action=%s AND details->>'unitId'=%s
+                        AND details->>'reason'=%s LIMIT 1""", (source['id'], CAPTURE_BLOCKED, str(unit_id), code)).fetchone():
+                    from .db import audit
+                    audit(db, None, CAPTURE_BLOCKED, source['id'], {'unitId': str(unit_id), 'kind': locked['kind'], 'reason': code,
+                          'attempt': attempt, 'probeSeconds': blocked, 'source': source['display_name']})
             from .recovery import execution_wait
             if not execution_wait(code):
                 db.execute('UPDATE units SET last_execution_error=%s WHERE id=%s', (code, unit_id))

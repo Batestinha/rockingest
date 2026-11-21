@@ -67,6 +67,23 @@ def tls_context():
 def website_answer(code):
     """A failure the website itself gave (refusal, challenge, certificate, HTTP status), not a Rockingest defect."""
     return code in WEBSITE_ANSWERS or code.startswith('website_http_')
+
+
+# A website that keeps answering the same way is blocked, not slow: five municipal pages behind a bot challenge were asked
+# daily for weeks (attempt 97 on 2026-11-21, five minutes apart before that), and the user's rule is that nothing fails
+# repeatedly. After BLOCKED_AFTER_ATTEMPTS identical answers the capture settles visibly (sources.capture_blocked, with the
+# answer as its reason) and is only probed once a week. A changed address makes a new version, whose capture runs at once.
+# A challenge is never solved or worked around.
+BLOCKED_AFTER_ATTEMPTS = 3
+BLOCKED_PROBE_SECONDS = 7 * 86400
+CAPTURE_BLOCKED = 'sources.capture_blocked'
+
+
+def blocked_retry(code, previous, attempt):
+    """BLOCKED_PROBE_SECONDS when this website answer repeats the last one and has done so long enough, else None."""
+    if website_answer(code) and previous == code and attempt >= BLOCKED_AFTER_ATTEMPTS:
+        return BLOCKED_PROBE_SECONDS
+    return None
 MAX_IMAGE = 32 * 1024 * 1024
 MAX_DOWNLOAD = 128 * 1024 * 1024
 
