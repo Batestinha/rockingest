@@ -449,6 +449,21 @@ describe('an outline written after delivery keeps the places the owner holds',()
     expect(revived.records.find(r=>r.fields.kind==='SECTOR')!.id).toBe(held);
     expect(reading).not.toBe(live);
   });
+  it('among archived holders only, takes the one the delivered climbs still sit in, and only if exactly one',()=>{
+    // mito-alentejano: the delivered AREA c545a8af and its archived twin c4e49e69 both own a reading of the place.
+    const {f,held,heldRecord,input}=delivered(false),twinId=randomUUID(),other=randomUUID();
+    f.input.rows.push(as(other,'sector',f.row('sector','description','The same place, read again.')));
+    const archivedHeld={...heldRecord,record:{...heldRecord.record,stage:'ARCHIVED' as const}};
+    const archivedTwin={...heldRecord,record:{...heldRecord.record,id:twinId,stage:'ARCHIVED' as const}};
+    const head=(ids:string[])=>({climb_id:randomUUID(),revision:3,revision_id:randomUUID(),operation:'UPSERT' as const,context_ids:ids});
+    const base={...input,rows:f.input.rows,outlineEvidence:{...input.outlineEvidence,[other]:f.ids.sector}};
+    const snapshot=(heads:ReturnType<typeof head>[])=>({...input.snapshot,records:[archivedHeld,archivedTwin],heads,
+      aliases:[...input.snapshot.aliases,['climbing_ingest:'+f.input.sourceId+':'+other,twinId] as [string,string]]});
+    const sector=(heads:ReturnType<typeof head>[])=>assembleClimb({...base,snapshot:snapshot(heads)}).records.find(r=>r.fields.kind==='SECTOR')!.id;
+    expect(sector([head([held])])).toBe(held);
+    expect([held,twinId]).not.toContain(sector([]));
+    expect([held,twinId]).not.toContain(sector([head([held]),head([twinId])]));
+  });
   it('never takes a record of another kind, or one of two records the readings disagree on',()=>{
     const {f,held,heldRecord,input,newId}=delivered(false);
     const boulder={...heldRecord,record:{...heldRecord.record,kind:'BOULDER' as const}};

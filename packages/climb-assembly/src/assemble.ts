@@ -164,10 +164,15 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     if(owned(place)||!held||heldKind.get(held)!==placeKind.get(place))continue;
     heldBy.set(place,(heldBy.get(place)??new Set()).add(held));
   }
+  // Several archived holders and no live one: the one this source's delivered climbs still sit in (the owner's
+  // UPSERT heads reference it) is the place's record, if exactly one is (mito-alentejano, 2026-11-21: two archived
+  // chains, the delivered c545a8af and its twin c4e49e69; the owner merges twins only into a live record).
+  const referenced=new Set(input.snapshot.heads.filter(h=>h.operation==='UPSERT').flatMap(h=>h.context_ids));
   const adopted=new Map<string,string|null>();
   for(const [place,held] of heldBy){
     const live=[...held].filter(id=>!archived.has(id));
-    adopted.set(place,live.length===1?live[0]!:live.length===0&&held.size===1?[...held][0]!:null);
+    const delivered=[...held].filter(id=>referenced.has(id));
+    adopted.set(place,live.length===1?live[0]!:live.length?null:held.size===1?[...held][0]!:delivered.length===1?delivered[0]!:null);
   }
   const canonical=(subject:string)=>owned(subject)??adopted.get(subject)??
     identity('climbing-source:climbing_ingest:'+input.sourceId+':'+subject);
