@@ -12,7 +12,20 @@ import {canonicalValue} from '@batestinha/rockexplorer/climbing/record-state';
 import {verifyApproachEvidenceV2,guideComparisonEvidence,comparisonTraceSha256,ApproachEvidenceRequestSchema} from '@batestinha/rockexplorer/climbing/approach-evidence';
 import {approachMetres,ApproachFreeSectionSchema} from '@batestinha/rockexplorer/climbing/approach-network';
 import {pointReachesSector} from '@batestinha/rockexplorer/map/approach-clip';
+import * as guideAccess from '@batestinha/rockexplorer/climbing/guide-access';
 import {compareGuideTrace,isGuideSection} from '@batestinha/rockexplorer/climbing/guide-access';
+
+/** Why a gap of a compared stretch stays the guide's drawing (core 2.11.0, rules 7). Indices are into the chunk. */
+export type TraceGap={first:number;last:number;reason:'NO_NETWORK_LINK'|'DETOUR_TOO_LONG'|'OFF_NETWORK'};
+type WithGaps=(line:Parameters<typeof compareGuideTrace>[0],evidence:Parameters<typeof compareGuideTrace>[1],
+  original:Parameters<typeof compareGuideTrace>[2],identity:Parameters<typeof compareGuideTrace>[3],options?:{bridges?:boolean})=>
+  {sections:ReturnType<typeof compareGuideTrace>;gaps:TraceGap[]};
+/** Rules 7 (a2's contract, rockexplorer bd5dac7): compareGuideTraceWithGaps bridges a gap whose both ends lie on the network
+ * (Baía Assentiz, 2026-11-21: straight 73 m lines between a service road and a pedestrian way) and names why every other
+ * gap stays FREE. compareGuideTrace itself stays the rules <= 6 answer. Until core 2.11.0 is vendored it is absent here, and
+ * the comparison is today's.
+ * TODO(16j vendoring): import it statically; the owner refuses a rules-7 delivery whose gaps are missing. */
+const compareWithGaps=(guideAccess as unknown as {compareGuideTraceWithGaps?:WithGaps}).compareGuideTraceWithGaps;
 
 const sha=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
 const uuidOf=(parts:unknown)=>{const h=sha(parts);return h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32);};
@@ -39,10 +52,14 @@ export async function alignGuideSection(raw:unknown){
     input.retained?issuedAt(input.proof):Date.now());
   if(proof.coverage!=='INSIDE'||!proof.trace||proof.trace.status==='OUTSIDE_COVERAGE')
     return {outcome:'OUTSIDE_COVERAGE' as const,proofSha256:proof.proofSha256};
-  const sections=compareGuideTrace(trace,guideComparisonEvidence(proof),input.section,key=>uuidOf([input.chunkId,key]));
+  const evidence=guideComparisonEvidence(proof),identity=(key:string)=>uuidOf([input.chunkId,key]);
+  const {sections,gaps}=compareWithGaps?compareWithGaps(trace,evidence,input.section,identity,{bridges:true}):
+    {sections:compareGuideTrace(trace,evidence,input.section,identity),gaps:[] as TraceGap[]};
   const outcome=sections.length===1&&sections[0]===input.section?'GUIDEBOOK' as const:'ALIGNED' as const;
+  // Written only when there are some: the owner reproduces them as `c.gaps ?? []`.
   return {outcome,sections,comparison:{mode:'TRACE' as const,proofSha256:proof.proofSha256,graphSha256:proof.graphSha256!,
-    chunkId:input.chunkId,first:input.first,last:input.last,traceSha256:await comparisonTraceSha256(trace),outcome}};
+    chunkId:input.chunkId,first:input.first,last:input.last,traceSha256:await comparisonTraceSha256(trace),outcome,
+    ...(gaps.length?{gaps}:{})}};
 }
 
 /** Metres of the routed walk that are stubs to the mapped network, at its start and its end (0: none at that end). */
