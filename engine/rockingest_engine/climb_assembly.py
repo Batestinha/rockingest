@@ -4,6 +4,7 @@ The Node bundle uses the pinned shared validator and producer-owned interpretati
 code. Raw Facts and their approvals stay internal; only assembled records leave.
 """
 import threading
+import uuid
 import json
 import logging
 from copy import deepcopy
@@ -485,6 +486,66 @@ def reparented_existing(candidate, owner):
     return sorted(found)
 
 
+# One person's decision per parent change the guard holds (sidecar-e7, 2026-11-21: Purgatório's group "10.5 Prison,
+# Fortaleza & Terraço" becomes an area beside Tapada under the user's 11-08 four-level rule, pp. 438-439; FHM's boulders
+# move to the zone sector "Grande Canhão", p400). The owner cannot judge such a move: it has no page evidence.
+MOVE_DECIDED = 'climbs.parent_move_decided'
+MOVE_CHAIN_LIMIT = 8
+
+
+def move_digest(candidate, record_id, new_parent):
+    """The identity of one parent change as this candidate states it: the moved record and the candidate's chain of
+    parents above it (id, kind, name, parent), to the top. A re-read that renames, re-levels or re-parents any of them
+    gives another digest, so a decision taken on one reading lapses with the next. The records' other fields (access,
+    position, media) take no part: other guards judge those."""
+    records = {r['id']: r for r in candidate.get('records') or []}
+
+    def identity(place):
+        record = records.get(place)
+        fields = (record or {}).get('fields') or {}
+        if not fields:
+            # Not in this candidate, or a record it only references by revision: its id is all the move states.
+            return {'id': place, 'reference': True}
+        return {'id': place, 'kind': fields.get('kind'), 'name': fields.get('name'), 'parentId': fields.get('parentId')}
+    chain, seen, place = [identity(record_id)], {record_id}, new_parent
+    while place and place not in seen and len(chain) < MOVE_CHAIN_LIMIT:
+        seen.add(place)
+        chain.append(identity(place))
+        place = chain[-1].get('parentId')
+    return wire_digest(chain)
+
+
+def _uuid(value):
+    try:
+        return str(uuid.UUID(str(value)))
+    except ValueError:
+        return None
+
+
+def approved_moves(db, holds, candidate):
+    """The context_parent_changed holds a person's recorded decision approves for exactly this candidate.
+
+    Each decision is one audit row (MOVE_DECIDED, resource = the moved record) naming the owner parent it leaves, the
+    candidate parent it enters and the move_digest it was taken on. The latest decision on a (record, from, to) wins,
+    and it approves only while its digest is this candidate's: a re-read that changes the move lapses it. A decision
+    never edits a candidate; an unapproved move still holds the climb."""
+    approved = []
+    for hold in holds:
+        if not hold.startswith('context_parent_changed:'):
+            continue
+        _, record, change = hold.split(':', 2)
+        old, new = change.split('->', 1)
+        resource = _uuid(record)
+        if not resource:
+            continue
+        row = db.execute('''SELECT details FROM audit WHERE resource_id=%s AND action=%s AND details->>'from'=%s
+            AND details->>'to'=%s ORDER BY created_at DESC, id DESC LIMIT 1''', (resource, MOVE_DECIDED, old, new)).fetchone()
+        if (row and row['details'].get('decision') == 'approved'
+                and row['details'].get('digest') == move_digest(candidate, record, new)):
+            approved.append(hold)
+    return approved
+
+
 CHAIN_KINDS = ('REGION', 'AREA', 'SECTOR', 'CLIFF', 'BOULDER')
 # A boulder and a cliff are one physical rock: a kind correction keeps the rock's record (user, 2026-11-20), so a rock
 # read again as the other kind is the same place, never a second record beside the first (sidecar-e7, 2026-11-21).
@@ -645,7 +706,12 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         from .climb_proposals import gate
         gate(db, version, candidate)
     # A place the owner holds under another record is never sent again under a new one (a duplicate container).
-    identity_holds = unresolved_context_identity(candidate, owner, version['source_id']) + reparented_existing(candidate, owner)
+    moved = reparented_existing(candidate, owner)
+    if moved:
+        # A parent change a person approved for exactly this reading passes; every other one still holds the climb.
+        passed = set(approved_moves(db, moved, candidate))
+        moved = [hold for hold in moved if hold not in passed]
+    identity_holds = unresolved_context_identity(candidate, owner, version['source_id']) + moved
     if identity_holds:
         candidate['errors'] = sorted({*candidate['errors'], *identity_holds})
     # Preparation and processing status participate in the immutable assembly identity.
