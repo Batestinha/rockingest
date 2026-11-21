@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from climbing_ingest_worker.agent_runtime import (AgentError,AgentRequest,bounded_communicate,
     canonical,credential_account,image_content,native_api,
-    strict_json,validated_images,reported_usage,gemini_read_policy_pattern,grok_turn_shape,subscription_failure,is_waiting_error,
+    strict_json,validated_images,reported_usage,gemini_read_policy_pattern,grok_turn_shape,grok_failure_note,subscription_failure,is_waiting_error,
     failure_shape,unclassified_failure)
 
 
@@ -511,6 +511,23 @@ class AgentRuntimeTest(unittest.TestCase):
         self.assertIn('message:content.role.type*1',shape)
         self.assertIn('unparsed*1',shape)
         self.assertEqual(grok_turn_shape(Path(root)/'gone',Path(root)),'shape=empty')
+
+    def test_a_failed_grok_turn_names_its_result_and_tool_outcomes_without_text(self):
+        with TemporaryDirectory() as root:
+            home,cwd=Path(root)/'grok',Path(root)/'work'
+            stream=home/'sessions'/'encoded'/'session'/'updates.jsonl';stream.parent.mkdir(parents=True);cwd.mkdir()
+            copy=home/'sessions'/'encoded'/'session'/'prompts'/'prompt_0.txt';copy.parent.mkdir();copy.write_text('secret task')
+            wrap=lambda update:{'method':'session/update','params':{'sessionId':'s','update':update}}
+            events=[wrap({'sessionUpdate':'tool_call','toolCallId':'1','title':'Read','kind':'read',
+                          'rawInput':{'target_file':str(copy),'offset':399,'limit':1}}),
+                    wrap({'sessionUpdate':'tool_call_update','toolCallId':'1','status':'failed'})]
+            stream.write_text('\n'.join(json.dumps(e) for e in events)+'\n')
+            stdout=json.dumps({'stopReason':'cancelled','num_turns':24,'result':'secret answer'})
+            note=grok_failure_note(home,cwd,stdout,'permission denied for secret path',1,212.7)
+        self.assertNotIn('secret',note)
+        self.assertIn('rc=1',note);self.assertIn('stopReason=cancelled',note);self.assertIn('num_turns=24',note)
+        self.assertIn('permission_denied',note);self.assertIn('elapsed=212',note)
+        self.assertIn('Read:read:failed:outside:file:.txt*1',note)
 
     def test_grok_inspection_requires_completed_reads_of_every_exact_original(self):
         from climbing_ingest_worker.agent_runtime import grok_image_inspection

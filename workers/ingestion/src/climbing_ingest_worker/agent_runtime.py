@@ -627,6 +627,16 @@ def grok_turn_shape(grok_home: Path, cwd: Path) -> str:
     return 'shape=' + (','.join(f'{k}*{n}' for k, n in sorted(counts.items())[:24]) or 'empty')
 
 
+def grok_failure_note(grok_home: Path, cwd: Path, stdout: str, stderr: str, returncode: int | None, elapsed: float) -> str:
+    """One bounded line for a Grok call that exited non-zero: its result enums and markers plus its tool outcomes.
+
+    A cancelled turn (rc 1, stopReason=cancelled, num_turns reported as the cap) left no trace of what it did: on
+    2026-11-21 live sessions showed 2-4 tool calls, one a refused read of the client's own prompt copy outside cwd.
+    """
+    return (f'xai failed turn: {failure_shape(stdout, stderr, returncode)} elapsed={int(elapsed)} '
+            f'{grok_turn_shape(grok_home, cwd)}')
+
+
 def gemini_read_policy_pattern(root: Path) -> str:
     path=re.escape(json.dumps(str(root.resolve())+'/')[:-1])+r'(?![^"\n]*(?:\.\.|\\))[^"\n]+"'
     filename=r'"file_path"\s*:\s*'+path
@@ -965,6 +975,8 @@ def _subscription(connection: dict[str, Any], model: str, request: AgentRequest,
                               else bounded_communicate(process,prompt,request.timeout_seconds))
             elapsed=time.monotonic()-started
             if process.returncode:
+                if provider=='xai':
+                    print(grok_failure_note(cache,request.cwd,stdout,stderr,process.returncode,elapsed),file=sys.stderr,flush=True)
                 failure=subscription_failure(stdout,stderr)
                 if failure.error_code=='agent_subscription_unavailable':
                     failure=unclassified_failure(provider,stdout,stderr,process.returncode,elapsed)

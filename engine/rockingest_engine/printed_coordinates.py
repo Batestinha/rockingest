@@ -22,6 +22,10 @@ RECIPE = 'source-understanding-v3'
 MOST_PER_PASS = 10
 SECONDS = re.compile(r"(\d{1,3})\s*[°º]\s*(\d{1,2})\s*['’′]\s*(\d{1,2}(?:[.,]\d+)?)")
 DECIMAL = re.compile(r'-?\d{1,3}[.,]\d{4,}')
+# A map link is not printed degrees, even when its URL carries decimal ones (@38.79,-9.43 or !3d38.79!4d-9.43): this check
+# cannot answer it, and asking cost 12 of 25 Grok cancels on 2026-11-21 (75 link checks settled not-applicable). A link is
+# read by its own recipe (map-link-resolution-v1); only what is printed beside it is checked here.
+LINK = re.compile(r'(?i)(?:https?://|www\.|goo\.gl/|maps\.app\.goo\.gl/|earth\.google\.)\S*')
 CHECKED = 'positions.coordinate_checked'
 # Corrections wait for this audited switch (default off): the first verdicts are read before anything changes.
 SWITCH = 'positions.coordinate_corrections'
@@ -42,6 +46,16 @@ read where it is printed, or the coordinates the page does print, or nothing.'''
 
 def _plain(text):
     return re.sub(r'\s+', '', (text or '').replace(',', '.').replace('’', "'").replace('′', "'").replace('º', '°'))
+
+
+def printed_part(coordinate):
+    """The coordinate text without its map links: what a page can print as degrees."""
+    return re.sub(r'\s+', ' ', LINK.sub(' ', coordinate or '')).strip()
+
+
+def checkable(coordinate):
+    """Something this check can ask about: printed degrees or decimal degrees once links are left out."""
+    return bool(tokens(printed_part(coordinate)))
 
 
 def tokens(coordinate):
@@ -71,17 +85,18 @@ def due(db, version_id):
     rows = db.execute('''SELECT f.id,f.fact_sha256,f.page_id,f.value#>>'{raw,coordinateText}' coordinate,p.text,p.image_blob
         FROM facts f JOIN pages p ON p.id=f.page_id
         WHERE f.version_id=%s AND f.field='spatial_observation' AND f.recipe=%s AND f.ready AND NOT f.uncertain
-        AND NOT f.superseded AND NOT f.removed AND f.value#>>'{raw,coordinateText}' ~ '[0-9]'
+        AND NOT f.superseded AND NOT f.removed AND f.value#>>'{raw,coordinateText}' ~ '[°º]|[0-9]{1,3}[.,][0-9]{4,}'
         AND p.image_blob IS NOT NULL
         AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=f.version_id AND u.input_key=
             %s||':'||f.id::text||':'||f.fact_sha256)
         ORDER BY f.id LIMIT 2000''', (version_id, RECIPE, UNIT_VERSION)).fetchall()
     owed = []
     for row in rows:
-        if on_page(row['coordinate'], row['text']):
+        printed = printed_part(row['coordinate'])
+        if not checkable(printed) or on_page(printed, row['text']):
             continue
         owed.append({'key': _key(row), 'input': {'stage': STAGE, 'factId': str(row['id']), 'factSha256': row['fact_sha256'],
-                     'pageId': str(row['page_id']), 'coordinate': row['coordinate'][:300]}})
+                     'pageId': str(row['page_id']), 'coordinate': printed[:300]}})
         if len(owed) >= MOST_PER_PASS:
             break
     return owed
@@ -119,6 +134,33 @@ def switch(db, enabled, by, request_id):
     if not str(by or '').strip() or not str(request_id or '').strip():
         raise ValueError('coordinate_corrections_request_incomplete')
     audit(db, None, SWITCH, SWITCH_RESOURCE, {'enabled': bool(enabled), 'by': by, 'requestId': request_id})
+
+
+UNANSWERED_AFTER = 3
+UNANSWERED = 'positions.coordinate_check_unanswered'
+
+
+def failed(db, unit, code):
+    """A check that keeps failing settles, visibly, as unanswered after UNANSWERED_AFTER failed calls.
+
+    It was split into text extraction (retired at once by the interpretation manifest), so it closed with no reading and
+    was never asked again: 9 checks on 2026-11-21. Retried as it was, it would ask hourly forever. Its receipt is
+    {'printed': None, 'unanswered': code}; apply() acts only on printed=false, so the fact stays as it is and the guard
+    (quality) sees which positions were never checked. A wait for a slot or host capacity is not a failure here."""
+    from .recovery import execution_wait
+    if execution_wait(code):
+        return False
+    calls = db.execute("SELECT count(*) n FROM agent_attempts WHERE unit_id=%s AND state IN ('failed','partial')",
+                       (unit['id'],)).fetchone()['n']
+    if calls < UNANSWERED_AFTER:
+        return False
+    from .db import audit
+    receipt = {'printed': None, 'unanswered': code, 'failedCalls': calls, 'policy': UNIT_VERSION}
+    db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s',
+               (Jsonb(receipt), unit['id']))
+    audit(db, None, UNANSWERED, unit['version_id'], {'unitId': str(unit['id']), 'factId': unit['input'].get('factId'),
+          'coordinate': unit['input'].get('coordinate'), 'reason': code, 'failedCalls': calls, 'policy': UNIT_VERSION})
+    return True
 
 
 def verdicts(db, source_id=None):

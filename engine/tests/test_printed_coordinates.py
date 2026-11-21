@@ -27,6 +27,76 @@ class TheCheapTestFirst(unittest.TestCase):
         self.assertIsNone(coordinates.on_page('beside the church', PAGE_88), 'nothing to look for')
 
 
+class AMapLinkIsNotPrintedDegrees(unittest.TestCase):
+    """75 link checks on 2026-11-21: 12 of 25 Grok cancels and 9 closed with no reading (settled not-applicable)."""
+    def test_a_link_alone_is_never_asked(self):
+        for link in ('https://goo.gl/maps/fC4L9DysrF8p8fRm', 'https://maps.app.goo.gl/AbC123xyz',
+                     'https://www.google.com/maps/place/Peninha/@38.7701234,-9.4590123,17z/data=!3d38.7701234!4d-9.4590123',
+                     'https://earth.google.com/web/@38.78273512,-9.43539401,120a', 'www.google.com/maps?q=38.7827351,-9.4353940'):
+            self.assertFalse(coordinates.checkable(link), link)
+            self.assertEqual(coordinates.printed_part(link), '')
+
+    def test_degrees_printed_beside_a_link_are_still_checked_without_it(self):
+        text = '38°46\'57.9"N 9°26\'07.4"W https://goo.gl/maps/efSUVvJ9JyaDWHXc'
+        self.assertTrue(coordinates.checkable(text))
+        self.assertEqual(coordinates.printed_part(text), '38°46\'57.9"N 9°26\'07.4"W')
+        self.assertFalse(coordinates.on_page(coordinates.printed_part(text), PAGE_88))
+
+    def test_printed_degrees_and_decimals_stay_checkable(self):
+        self.assertTrue(coordinates.checkable('38°45\'17.1"N 9°25\'49.9"W'))
+        self.assertTrue(coordinates.checkable('(38.754778, -9.427861)'))
+        self.assertFalse(coordinates.checkable('beside the church, 200 m'))
+
+
+class _Rows:
+    def __init__(self, row): self.row = row
+    def fetchone(self): return self.row
+
+
+class _FakeDb:
+    def __init__(self, failed_calls): self.failed_calls, self.writes = failed_calls, []
+    def execute(self, sql, params=()):
+        if sql.lstrip().startswith('SELECT count(*) n FROM agent_attempts'):
+            return _Rows({'n': self.failed_calls})
+        self.writes.append((sql, params))
+        return _Rows(None)
+
+
+class ACheckThatKeepsFailingSettlesAsUnanswered(unittest.TestCase):
+    """9 checks split into retired text extraction on 2026-11-21: no reading, never asked again."""
+    unit = {'id': 'unit-1', 'version_id': 'version-1', 'input': {'stage': 'coordinate_check', 'factId': 'fact-1',
+            'coordinate': '38°46\'57.9"N 9°26\'07.4"W'}}
+
+    def test_it_is_retried_until_its_third_failed_call(self):
+        for calls in (0, 1, 2):
+            db = _FakeDb(calls)
+            self.assertFalse(coordinates.failed(db, self.unit, 'agent_incomplete_output'))
+            self.assertEqual(db.writes, [])
+
+    def test_then_it_settles_unanswered_with_an_audit_and_no_fact_change(self):
+        db = _FakeDb(3)
+        self.assertTrue(coordinates.failed(db, self.unit, 'agent_incomplete_output'))
+        (update, params), (insert, details) = db.writes
+        self.assertIn('UPDATE units SET receipt', update)
+        self.assertEqual(params[0].obj, {'printed': None, 'unanswered': 'agent_incomplete_output', 'failedCalls': 3,
+                                         'policy': coordinates.UNIT_VERSION})
+        self.assertIn('INSERT INTO audit', insert)
+        self.assertEqual(details[1], coordinates.UNANSWERED)
+        self.assertFalse(any('facts' in sql for sql, _ in db.writes))
+
+    def test_a_wait_for_a_slot_is_not_a_failure(self):
+        db = _FakeDb(5)
+        self.assertFalse(coordinates.failed(db, self.unit, 'inference_account_wait'))
+        self.assertEqual(db.writes, [])
+
+    def test_the_failure_path_settles_a_check_before_any_split_and_splits_only_extraction(self):
+        from rockingest_engine import workflows
+        source = inspect.getsource(workflows)
+        self.assertEqual(workflows.SPLITTABLE_KINDS, ('extract', 'correct'))
+        self.assertLess(source.index('coordinate_failed(db, locked, code)'), source.index('split_visual_work(db, locked, code)'))
+        self.assertEqual(source.count("locked['kind'] in SPLITTABLE_KINDS"), 1)
+
+
 @unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
 class CheckedOnTheImageAndThenNeverAPosition(unittest.TestCase):
     def setUp(self):
@@ -70,6 +140,14 @@ class CheckedOnTheImageAndThenNeverAPosition(unittest.TestCase):
         self.db.execute("INSERT INTO units(id,version_id,kind,input_key,input) VALUES(%s,%s,'map_calibration',%s,%s)",
                         (str(uuid4()), self.version['id'], owed[0]['key'], Jsonb(owed[0]['input'])))
         self.assertEqual(coordinates.due(self.db, self.version['id']), [], 'asked once per reading of it')
+
+    def test_a_link_reading_is_never_owed_and_a_link_beside_degrees_is_asked_without_it(self):
+        self.fact('https://goo.gl/maps/efSUVvJ9JyaDWHXc')
+        self.fact('https://www.google.com/maps/place/x/@38.7827351,-9.4353940,17z')
+        mixed = self.fact('38°46\'57.9"N 9°26\'07.4"W https://goo.gl/maps/efSUVvJ9JyaDWHXc')
+        owed = coordinates.due(self.db, self.version['id'])
+        self.assertEqual([o['input']['factId'] for o in owed], [mixed])
+        self.assertEqual(owed[0]['input']['coordinate'], '38°46\'57.9"N 9°26\'07.4"W')
 
     def checked(self, fact, printed):
         unit = {'id': str(uuid4()), 'version_id': self.version['id'],

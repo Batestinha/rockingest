@@ -584,6 +584,7 @@ def _extract(archive, blob, name, size):
         if process.poll() is None:
             process.kill()
             process.wait()
+        process.stdout.close()
         errors.close()
 
 

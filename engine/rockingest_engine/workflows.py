@@ -508,6 +508,9 @@ def perform(unit, source, version):
     raise RuntimeError('unsupported_unit_kind')
 
 
+SPLITTABLE_KINDS = ('extract', 'correct')
+
+
 def split_visual_work(db, unit, reason, data=None):
     """Subdivide dense visual evidence without declaring the parent successful."""
     data = data or unit['input']
@@ -961,6 +964,11 @@ def attempt_unit(unit_id, attempt):
                 if inventory_failed(db, locked, code):
                     schedule_next(db, unit['version_id'])
                     return {'sourceMapInventoryFailed': code}
+            if locked['kind'] == 'map_calibration' and locked['input'].get('stage') == 'coordinate_check':
+                from .printed_coordinates import failed as coordinate_failed
+                if coordinate_failed(db, locked, code):
+                    schedule_next(db, unit['version_id'])
+                    return {'coordinateCheckUnanswered': code}
             if blocked:
                 from .capture import CAPTURE_BLOCKED
                 source = db.execute('SELECT s.id,s.display_name FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=%s',
@@ -994,10 +1002,14 @@ def attempt_unit(unit_id, attempt):
             if recover_render(db,locked,code):
                 schedule_next(db,unit['version_id'])
                 return {'subdivided':True}
-            if code in COMPLEXITY_ERRORS and 'pageId' in locked['input'] and split_visual_work(db, locked, code):
+            # Only page extraction is subdivided: its children are extraction too. Any other kind with a page (a map
+            # calibration, a coordinate check) became two text extractions that the interpretation manifest retires at
+            # once, so it closed with no reading and was never asked again (9 coordinate checks, 2026-11-21).
+            splittable = code in COMPLEXITY_ERRORS and 'pageId' in locked['input'] and locked['kind'] in SPLITTABLE_KINDS
+            if splittable and split_visual_work(db, locked, code):
                 schedule_next(db, unit['version_id'])
                 return {'subdivided': True}
-            if code in COMPLEXITY_ERRORS and 'pageId' in locked['input'] and split_text_work(db, locked, code):
+            if splittable and split_text_work(db, locked, code):
                 schedule_next(db, unit['version_id'])
                 return {'subdivided': True}
             from .topo_cleanup_recovery import park_escalation, PARKED
