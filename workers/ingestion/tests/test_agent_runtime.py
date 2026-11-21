@@ -537,6 +537,7 @@ class AgentRuntimeTest(unittest.TestCase):
             self.assertIn('context-1.png, context-2.png',note)
             self.assertIn('no offset or limit',note)
             self.assertIn('do not read task-input.json',note)
+            self.assertIn('no shell and no Python',note)
             self.assertNotIn(root,note,'file names relative to its working directory')
             self.assertNotIn('original images are',grok_runtime_note(cwd,()))
 

@@ -646,7 +646,7 @@ def grok_runtime_note(cwd: Path, images: tuple[Path, ...]) -> str:
     then the client cancelled them (train 17's failed-turn lines)."""
     names = ', '.join(path.name if path.resolve().is_relative_to(cwd.resolve()) else str(path) for path in images)
     return ('\nRuntime for this client: your only tool is read_file. Nothing is attached and nothing can be cropped, '
-            'magnified, written or run. ' + (f'The original images are these files in your working directory: {names}. '
+            'magnified, written or run; there is no shell and no Python, so do not look for programs, skills or other files. ' + (f'The original images are these files in your working directory: {names}. '
             'Open each once with read_file, with no offset or limit. ' if images else '') +
             'The complete task input is INPUT above: do not read task-input.json, and never read a directory. '
             'When every required image has been read, return the JSON result.')
