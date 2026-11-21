@@ -102,14 +102,18 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
     replays=[c for c in candidates if c.get('retained_result_retry',False)]
     if replays:return min(replays,key=lambda c:c['ordinal'])
     if ranked is not None:
-        # One scale (root_value): held climbs released per call still needed, plus age. It replaces the cascade below
-        # (oldest source only, the two allowances, hinted repairs, lane cost), which starved recovery since 11-03. A
-        # starved lane keeps its floor turn.
+        # One scale (root_value): held climbs released per seat-minute still needed, plus age. It replaces the cascade
+        # below (oldest source only, the two allowances, hinted repairs, lane cost), which starved recovery since 11-03.
+        # While the long-call guard holds, a long call waits first (one Grok seat: climb-lane AI must not wait behind
+        # it), so the floor and the ranking choose among the rest. A starved lane keeps its floor turn.
+        from .root_value import best,long_call
+        if ranked.get('hold_long'):
+            candidates=[c for c in candidates if not long_call(c,ranked.get('durations'))]
+            if not candidates:return None
         if starved:
             floor=[c for c in candidates if c['input'].get('lane','recovery') in starved]
             if floor:return min(floor,key=lambda c:(c['ordinal'],str(c['id'])))
-        from .root_value import best
-        return best(candidates,ranked['held'],last_served,ranked['now'])
+        return best(candidates,ranked['held'],last_served,ranked['now'],ranked.get('durations'))
     candidates=first_in_queue(candidates)
     from .climb_work_order import choose as ready_climb
     if starved:
@@ -304,7 +308,8 @@ def schedule(db, handover=False):
             held=root_value.credits(db)
             if held is not None:
                 import time
-                ranked={'held':held,'now':time.time()}
+                known=root_value.durations(db)
+                ranked={'held':held,'now':time.time(),'durations':known,'hold_long':root_value.hold_long(db,known)}
     except Exception:
         logging.getLogger(__name__).exception('root value unavailable; this pass keeps the cascade order')
     admit_first_in_queue(db)
