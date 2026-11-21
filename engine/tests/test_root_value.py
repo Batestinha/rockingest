@@ -145,16 +145,20 @@ class SeatSeconds(unittest.TestCase):
         review = unit('review')
         ranked = {'held': {('v', 'read'): {'credit': 500.0}, ('v', 'review'): {'credit': 1.0}}, 'now': NOW, 'durations': LIVE}
         self.assertIs(schedule.choose([read, review], {}, ranked=ranked), read, 'not held: the big read goes')
-        held = dict(ranked, hold_long=True)
-        self.assertIs(schedule.choose([read, review], {}, ranked=held), review)
+        held = dict(ranked, hold_long=True, long_running=True)
+        self.assertIs(schedule.choose([read, review], {}, ranked=held), review, 'a long call already runs: the next long one waits')
         self.assertIsNone(schedule.choose([read], {}, ranked=held), 'only long work: the seat goes to the climb lane')
+        # 17b: with the guard on but no long call running, one long call may run (Cabo's source readings, 363 climbs).
+        self.assertIs(schedule.choose([read, review], {}, ranked=dict(ranked, hold_long=True, long_running=False)), read)
+        self.assertIs(schedule.choose([read, review], {}, ranked=dict(ranked, hold_long=True)), read, 'none known running: none held')
 
     def test_the_floor_chooses_among_what_the_guard_leaves(self):
         read = unit('read', kind='understand', lane='advance')
         review = unit('review')
         ranked = {'held': {}, 'now': NOW, 'durations': LIVE}
         self.assertIs(schedule.choose([read, review], {}, starved={'advance'}, ranked=ranked), read)
-        self.assertIs(schedule.choose([read, review], {}, starved={'advance'}, ranked=dict(ranked, hold_long=True)), review)
+        self.assertIs(schedule.choose([read, review], {}, starved={'advance'}, ranked=dict(ranked, hold_long=True, long_running=True)), review)
+        self.assertIs(schedule.choose([read, review], {}, starved={'advance'}, ranked=dict(ranked, hold_long=True, long_running=False)), read)
 
 
 class GuardDb:

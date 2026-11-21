@@ -107,7 +107,10 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
         # While the long-call guard holds, a long call waits first (one Grok seat: climb-lane AI must not wait behind
         # it), so the floor and the ranking choose among the rest. A starved lane keeps its floor turn.
         from .root_value import best,long_call
-        if ranked.get('hold_long'):
+        # The guard keeps a seat for short and climb work: it holds a long call back only while another long call already
+        # runs, so one long call may always run (17b, 2026-11-21: with the guard on and no long call running, Cabo's two
+        # source readings holding 363 climbs and 34 first reads of the day's uploads never started).
+        if ranked.get('hold_long') and ranked.get('long_running'):
             candidates=[c for c in candidates if not long_call(c,ranked.get('durations'))]
             if not candidates:return None
         if starved:
@@ -412,6 +415,9 @@ def schedule(db, handover=False):
     costs={};history=served_history(db,history_inputs,exclude_units=[r['id'] for r in reviews])
     last_served={key:value['started'] for key,value in history.items()}
     if ranked is not None:
+        # Whether a long call already holds a seat: the long-call guard waits only behind one (17b).
+        from .root_value import long_call
+        ranked['long_running']=any(long_call({'kind':r['kind'],'version_id':r['version_id']},ranked.get('durations')) for r in running)
         # Versions any interpretation unit has already finished: the first-read floor starts only sources never read.
         versions=sorted({str(c['version_id']) for c in candidates if c.get('kind')=='understand'})
         ranked['read_versions']={str(row['version_id']) for row in db.execute('''SELECT DISTINCT version_id FROM units
@@ -456,6 +462,9 @@ def schedule(db, handover=False):
         if not selected:break
         if ranked is not None and selected.get('source_floor'):
             ranked['source_floor_used']=True  # one source-floor pick per pass
+        if ranked is not None and not ranked.get('long_running'):
+            from .root_value import long_call
+            ranked['long_running']=long_call(selected,ranked.get('durations'))  # a long pick holds the long seat
         if ranked is not None and selected.get('first_read_floor'):
             ranked['first_read_floor_used']=True  # one first-read pick per pass
         closing_review=selected.get('review_after_correction',False) or selected.get('review_after_partial',False)

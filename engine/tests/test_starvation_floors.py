@@ -76,6 +76,15 @@ class FirstReadFloor(unittest.TestCase):
         self.assertIs(schedule.choose([new, starved], {}, {}, starved={'recovery'}, ranked=self.ranked()), starved)
 
 
+class OneLongCallAtATime(unittest.TestCase):
+    """17b: the long-call guard keeps a seat for short work by waiting only behind a long call already running."""
+    def test_schedule_marks_a_long_pick_so_a_second_long_one_waits_in_the_same_pass(self):
+        source = inspect.getsource(schedule.schedule)
+        self.assertIn("ranked['long_running']=any(long_call(", source, 'a long call already running is seen')
+        self.assertIn("ranked['long_running']=long_call(selected", source, 'a long pick in this pass holds the long seat')
+        self.assertIn("if ranked.get('hold_long') and ranked.get('long_running'):", inspect.getsource(schedule.choose))
+
+
 class AReleasingUnitIsNotHeldBehindEarlierGuides(unittest.TestCase):
     def test_source_order_lets_it_through_before_any_query(self):
         from rockingest_engine import climb_release, source_inference_order as order
