@@ -418,6 +418,15 @@ def _stated(record):
     return wire_digest({k: v for k, v in record.items() if k not in DELIVERY_BOOKKEEPING})
 
 
+def owner_complete(owner, climb_id, fallback=False):
+    """Whether the owner holds this climb complete now. The owner never stores completeness: it recomputes it on every
+    read from its graph (the snapshot's imports[].complete), and a topo or photo another climb delivers can complete
+    this one without a revision of it. A receipt's flag is fixed at accept time: the fallback, only when the snapshot
+    does not list the climb (a2, 2026-11-21: four Serra da Freita receipts said incomplete, the snapshot complete)."""
+    live = next((i for i in (owner or {}).get('imports') or () if str(i.get('id')) == str(climb_id) and 'complete' in i), None)
+    return bool(live['complete']) if live else bool(fallback)
+
+
 def owner_holds(records, head, last, release, retire, added=(), *, owner=None, version=None, approvals=()):
     """Whether the owner already holds exactly what this assembly would send for its climb, so a delivery would change
     nothing there: an envelope that only renumbers is never sent. Each one raises every carried record's owner revision
@@ -729,12 +738,9 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     if owner_holds(candidate['records'], head, last, release, candidate['retireLegacyContext'], added,
                    owner=owner, version=version, approvals=approvals.values()):
         # Nothing would change at the owner: no envelope, no revision, one recorded no-op (climb_work: imported, or
-        # pending while the owner holds that head incomplete). Completeness as the owner computes it now, from its graph
-        # (imports[].complete): a receipt's flag is fixed at accept time, and a topo another climb delivers can complete
-        # this one without a revision of it (a2, 2026-11-21).
-        live = next((i for i in owner.get('imports') or () if i.get('id') == candidate['id'] and 'complete' in i), None)
+        # pending while the owner holds that head incomplete, as it computes that now: owner_complete).
         candidate['deliveryUnchanged'] = {'revisionId': str(head['revision_id']), 'revision': int(head['revision']),
-                                          'complete': bool(live['complete'] if live else (last.get('receipt') or {}).get('complete'))}
+                                          'complete': owner_complete(owner, candidate['id'], (last.get('receipt') or {}).get('complete'))}
         db.execute('UPDATE climb_assemblies SET candidate=%s WHERE id=%s', (Jsonb(candidate), identifier))
         if not db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (identifier, UNCHANGED)).fetchone():
             audit(db, None, UNCHANGED, identifier, {'climbId': candidate['id'], 'headRevisionId': str(head['revision_id']),
@@ -977,6 +983,38 @@ def reconcile_inventory(db,version,owner):
         WHERE climb_reconciliation.inventory IS DISTINCT FROM excluded.inventory
         OR climb_reconciliation.source_record_revisions IS DISTINCT FROM excluded.source_record_revisions
         OR climb_reconciliation.checked_at<now()-interval '10 minutes' ''',(version['source_id'],Jsonb(owner['imports']),Jsonb(revisions)))
+    reconcile_completed(db, version, owner)
+
+
+OWNER_COMPLETED = 'rocksuite.climb_work.owner_completed'
+OWNER_COMPLETED_PER_PASS = 50
+
+
+def reconcile_completed(db, version, owner):
+    """Delivered climbs the owner accepted incomplete and now holds complete are imported, a bounded batch per pass.
+
+    A receipt's completeness is fixed at accept time; the owner recomputes it from its graph on every read, and a topo
+    another climb delivers can complete this one without a revision of it (owner_complete). Such a climb stayed pending
+    until its own next completion, so the Hub counted it pending (Serra da Freita's 4, 2026-11-21). Only a climb with
+    nothing left to judge (generation = completed_generation; woken work is judged by its own completion), its last
+    envelope delivered as an UPSERT and none in flight."""
+    complete = sorted({str(i['id']) for i in owner.get('imports') or () if i.get('complete')})
+    if not complete:
+        return []
+    rows = db.execute('''UPDATE climb_work w SET state='imported',updated_at=now() WHERE w.id IN (
+            SELECT p.id FROM climb_work p WHERE p.source_id=%s AND p.state='pending' AND p.generation=p.completed_generation
+            AND p.climb_id::text=ANY(%s)
+            AND NOT EXISTS(SELECT 1 FROM climb_outbox o WHERE o.source_id=p.source_id AND o.climb_id=p.climb_id::text
+                AND o.state IN ('pending','waiting'))
+            AND (SELECT o.payload->>'operation' FROM climb_outbox o WHERE o.source_id=p.source_id AND o.climb_id=p.climb_id::text
+                AND o.state='delivered' ORDER BY o.revision DESC LIMIT 1)='UPSERT'
+            ORDER BY p.id LIMIT %s FOR UPDATE OF p SKIP LOCKED) RETURNING w.id,w.climb_id''',
+        (version['source_id'], complete, OWNER_COMPLETED_PER_PASS)).fetchall()
+    if rows:
+        audit(db, None, OWNER_COMPLETED, version['source_id'], {'versionId': str(version['id']),
+              'climbWorkIds': sorted(str(r['id']) for r in rows), 'climbIds': sorted(str(r['climb_id']) for r in rows),
+              'reason': 'the owner holds these delivered climbs complete (snapshot imports[].complete)'})
+    return rows
 
 
 @DBOS.workflow(name='assemble_climbs', max_recovery_attempts=None)

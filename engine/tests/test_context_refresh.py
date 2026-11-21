@@ -87,8 +87,7 @@ class TheNoOpIsRecordedAndTheClimbStaysImported(unittest.TestCase):
         self.assertIn('receipt,payload FROM climb_outbox', source[:noop])
         block = source[noop:source.index('climb_record_revisions')]
         self.assertIn('audit(db, None, UNCHANGED, identifier', block)
-        self.assertIn("for i in owner.get('imports') or () if i.get('id') == candidate['id'] and 'complete' in i", block)
-        self.assertIn("'complete': bool(live['complete'] if live else (last.get('receipt') or {}).get('complete'))", block,
+        self.assertIn("'complete': owner_complete(owner, candidate['id'], (last.get('receipt') or {}).get('complete'))", block,
                       'the owner recomputes completeness on every read; a receipt flag is fixed at accept time')
         self.assertIn('return', block)
         self.assertNotIn('INSERT INTO climb_outbox', block)
@@ -99,6 +98,86 @@ class TheNoOpIsRecordedAndTheClimbStaysImported(unittest.TestCase):
         self.assertEqual(climb_work.unchanged_state({'complete': True}), 'imported')
         self.assertEqual(climb_work.unchanged_state({'complete': False}), 'pending')
         self.assertEqual(climb_work.unchanged_state({}), 'imported', 'recorded before the flag: only over complete heads')
+
+    def test_a_delivered_envelope_reads_completeness_as_the_owner_computes_it(self):
+        source = inspect.getsource(climb_work._complete)
+        self.assertIn("assembly.owner_complete(owner, candidate['id'], (outbox.get('receipt') or {}).get('complete'))", source)
+        self.assertIn('reconcile_completed(db, version, owner)', inspect.getsource(assembly.reconcile_inventory))
+
+
+class TheOwnersCompletenessNow(unittest.TestCase):
+    OWNER = {'imports': [{'id': 'done', 'complete': True}, {'id': 'open', 'complete': False}, {'id': 'bare'}]}
+
+    def test_the_snapshot_decides_and_the_receipt_only_when_it_does_not_list_the_climb(self):
+        self.assertTrue(assembly.owner_complete(self.OWNER, 'done', fallback=False), 'completed by another climb\'s topo')
+        self.assertFalse(assembly.owner_complete(self.OWNER, 'open', fallback=True), 'an old complete receipt is stale')
+        self.assertTrue(assembly.owner_complete(self.OWNER, 'bare', fallback=True), 'listed without the flag: the receipt')
+        self.assertFalse(assembly.owner_complete(self.OWNER, 'absent'))
+        self.assertTrue(assembly.owner_complete({}, 'absent', fallback=True))
+        self.assertTrue(assembly.owner_complete(None, 'absent', fallback=True))
+
+
+@unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
+class PendingClimbsTheOwnerHoldsComplete(unittest.TestCase):
+    """Serra da Freita, 2026-11-21: four climbs accepted complete=false, listed complete by the owner, counted pending."""
+
+    def setUp(self):
+        import psycopg
+        from psycopg.rows import dict_row
+        url = urlsplit(os.environ['ENGINE_DATABASE_URL'])
+        self.assertIn(url.hostname, ('localhost', '127.0.0.1', 'database-test'))
+        self.assertEqual(url.path, '/rockingest_test')
+        self.db = psycopg.connect(os.environ['ENGINE_DATABASE_URL'], row_factory=dict_row)
+        self.addCleanup(self.db.close)
+        self.db.execute("SET statement_timeout='5s'")
+        self.db.execute('''
+          CREATE TEMP TABLE climb_work(id uuid PRIMARY KEY,source_id uuid,climb_id uuid,state text,generation integer,
+            completed_generation integer,updated_at timestamptz);
+          CREATE TEMP TABLE climb_outbox(id uuid PRIMARY KEY,source_id uuid,climb_id text,state text,revision integer,payload jsonb);
+          CREATE TEMP TABLE audit(id bigserial,actor_id uuid,action text,resource_id uuid,details jsonb,created_at timestamptz DEFAULT now());
+        ''')
+        self.source = str(uuid4())
+        self.version = {'id': str(uuid4()), 'source_id': self.source}
+
+    def climb(self, state='pending', generation=5, completed=5, envelopes=(('delivered', 'UPSERT'),)):
+        from psycopg.types.json import Jsonb
+        work, climb = str(uuid4()), str(uuid4())
+        self.db.execute('INSERT INTO climb_work VALUES(%s,%s,%s,%s,%s,%s,now())', (work, self.source, climb, state, generation, completed))
+        for revision, (outbox_state, operation) in enumerate(envelopes, 1):
+            self.db.execute('INSERT INTO climb_outbox VALUES(%s,%s,%s,%s,%s,%s)',
+                            (str(uuid4()), self.source, climb, outbox_state, revision, Jsonb({'operation': operation})))
+        return work, climb
+
+    def state(self, work):
+        return self.db.execute('SELECT state FROM climb_work WHERE id=%s', (work,)).fetchone()['state']
+
+    def test_only_settled_delivered_climbs_the_owner_holds_complete_are_imported_and_audited(self):
+        done = self.climb()
+        woken = self.climb(generation=6)
+        in_flight = self.climb(envelopes=(('delivered', 'UPSERT'), ('waiting', 'UPSERT')))
+        withdrawn = self.climb(envelopes=(('delivered', 'UPSERT'), ('delivered', 'WITHDRAW')))
+        queued = self.climb(state='queued')
+        open_ = self.climb()
+        owner = {'imports': [{'id': c, 'complete': True} for _w, c in (done, woken, in_flight, withdrawn, queued)]
+                 + [{'id': open_[1], 'complete': False}]}
+        rows = assembly.reconcile_completed(self.db, self.version, owner)
+        self.assertEqual([str(r['id']) for r in rows], [done[0]])
+        self.assertEqual(self.state(done[0]), 'imported')
+        for work, why in ((woken, 'woken: its own completion judges it'), (in_flight, 'an envelope in flight'),
+                          (withdrawn, 'last delivered a withdrawal'), (queued, 'not pending'), (open_, 'owner: incomplete')):
+            with self.subTest(why=why):
+                self.assertEqual(self.state(work[0]), 'queued' if work is queued else 'pending')
+        (audited,) = self.db.execute('SELECT details FROM audit WHERE action=%s', (assembly.OWNER_COMPLETED,)).fetchall()
+        self.assertEqual(audited['details']['climbWorkIds'], [done[0]])
+        self.assertEqual(assembly.reconcile_completed(self.db, self.version, owner), [], 'once')
+
+    def test_a_bounded_batch_per_pass(self):
+        climbs = [self.climb() for _ in range(3)]
+        owner = {'imports': [{'id': c, 'complete': True} for _w, c in climbs]}
+        with patch.object(assembly, 'OWNER_COMPLETED_PER_PASS', 2):
+            self.assertEqual(len(assembly.reconcile_completed(self.db, self.version, owner)), 2)
+            self.assertEqual(len(assembly.reconcile_completed(self.db, self.version, owner)), 1)
+        self.assertEqual(assembly.reconcile_completed(self.db, self.version, {'imports': []}), [])
 
 
 class OnePerContextPaced(unittest.TestCase):

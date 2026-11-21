@@ -1239,7 +1239,9 @@ def _complete(work_id, generation):
         phase('persist')
         identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], assembly.RECIPE)
         outbox = db.execute("SELECT state,receipt FROM climb_outbox WHERE assembly_id=%s AND state<>'superseded' ORDER BY revision DESC LIMIT 1", (identifier,)).fetchone()
-        state = ('imported' if outbox['state']=='delivered' and (outbox.get('receipt') or {}).get('complete') else 'pending' if outbox['state']=='delivered' else 'queued') if outbox else (
+        # Completeness as the owner computes it now (owner_complete), the receipt's accept-time flag only as fallback.
+        state = ('imported' if outbox['state']=='delivered' and assembly.owner_complete(owner, candidate['id'], (outbox.get('receipt') or {}).get('complete'))
+                 else 'pending' if outbox['state']=='delivered' else 'queued') if outbox else (
             'failed' if any(e.startswith('assembly_failed:') or e in OWNER_REFUSALS for e in candidate['errors'])
             else 'blocked' if candidate['errors'] else unchanged_state(candidate['deliveryUnchanged']) if candidate.get('deliveryUnchanged') else 'ready')
         changed_input = job['input_sha256']!=candidate['dependencySha256']
