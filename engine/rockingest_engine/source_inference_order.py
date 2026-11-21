@@ -70,6 +70,12 @@ def blocked(db, unit):
         return True  # One facility unit in flight at a time, globally (facility_reading.another_in_flight).
     if unit['kind'] in OPENING_KINDS:
         return False
+    # A unit whose answer releases a climb on its own is never held behind earlier guides (sidecar-e7, 2026-11-21): the
+    # one-guide-at-a-time order came from the finished migration, and behind Cabo's endless admissible work it kept every
+    # other guide's deliverable climbs waiting (0 of 383 lifted units ran, 18:52-19:36). Like an opening read.
+    from .climb_release import releases
+    if unit.get('id') is not None and releases(db, unit['id']):
+        return False
     if unit['kind'] == 'map_calibration' and (unit.get('input') or {}).get('stage') in WAKING_STAGES:
         return False
     from .interpretation import KINDS, enabled

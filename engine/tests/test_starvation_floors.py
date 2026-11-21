@@ -48,6 +48,42 @@ class SourceFloor(unittest.TestCase):
         self.assertIs(schedule.choose([read, unit('p', 'pen', 8)], {}, {}, starved={'advance'}, ranked=self.ranked()), read)
 
 
+class FirstReadFloor(unittest.TestCase):
+    """2026-11-21: 18 sources uploaded that day waited from 17:35 with no first read (36 understand units)."""
+    def ranked(self, **extra):
+        return {'held': {('cabo', 'c'): {'credit': 50.0}}, 'now': NOW, 'durations': LIVE, 'read_versions': {'cabo'}, **extra}
+
+    def test_a_source_never_read_gets_its_first_read_after_an_hour_once_per_pass(self):
+        cabo, new = unit('c', 'cabo', 1), unit('n', 'porto', 2, kind='understand', lane='advance')
+        ranked = self.ranked()
+        picked = schedule.choose([cabo, new], {}, {}, ranked=ranked)
+        self.assertIs(picked, new)
+        self.assertTrue(picked['first_read_floor'])
+        self.assertIs(schedule.choose([cabo, new], {}, {}, ranked=dict(ranked, first_read_floor_used=True)), cabo)
+
+    def test_not_before_an_hour_not_for_a_source_already_read_and_the_longest_waiting_first(self):
+        cabo = unit('c', 'cabo', 1)
+        self.assertIs(schedule.choose([cabo, unit('n', 'porto', 0.5, kind='understand')], {}, {}, ranked=self.ranked()), cabo)
+        read = unit('r', 'cabo', 3, kind='understand')
+        self.assertIsNone(schedule.first_read_floor([read], {}, self.ranked()), 'a source already read is not a first read')
+        older, newer = unit('a', 'azoia', 3, kind='understand'), unit('b', 'sintra', 2, kind='understand')
+        self.assertIs(schedule.first_read_floor([newer, older], {}, self.ranked()), older)
+
+    def test_without_the_read_set_there_is_no_floor_and_the_starved_lane_still_comes_first(self):
+        new = unit('n', 'porto', 2, kind='understand', lane='advance')
+        self.assertIsNone(schedule.first_read_floor([new], {}, {'now': NOW}))
+        starved = unit('s', 'cabo', 0.1, kind='understand', lane='recovery')
+        self.assertIs(schedule.choose([new, starved], {}, {}, starved={'recovery'}, ranked=self.ranked()), starved)
+
+
+class AReleasingUnitIsNotHeldBehindEarlierGuides(unittest.TestCase):
+    def test_source_order_lets_it_through_before_any_query(self):
+        from rockingest_engine import climb_release, source_inference_order as order
+        with patch.object(climb_release, 'units', return_value=frozenset({'u1'})):
+            self.assertFalse(order.blocked(None, {'id': 'u1', 'kind': 'climb_assess', 'version_id': 'v', 'input': {}}))
+        self.assertIn('releases(db, unit', inspect.getsource(order.blocked))
+
+
 class AgedLift(unittest.TestCase):
     def setUp(self):
         lanes._aged_lifts.clear()

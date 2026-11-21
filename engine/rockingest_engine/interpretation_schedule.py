@@ -113,6 +113,8 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
         if starved:
             floor=[c for c in candidates if c['input'].get('lane','recovery') in starved]
             if floor:return min(floor,key=lambda c:(c['ordinal'],str(c['id'])))
+        first=first_read_floor(candidates,last_served,ranked)
+        if first:return first
         floored=source_floor(candidates,last_served,ranked)
         if floored:return floored
         return best(candidates,ranked['held'],last_served,ranked['now'],ranked.get('durations'))
@@ -190,6 +192,29 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
                       or candidate.get('review_after_partial',False)))
         return source_time,already_running,family_times.get((source,family),0),not closing,candidate['kind']=='understand',turn,candidate['ordinal']
     return min(eligible,key=score)
+
+
+# A source never read gets started (sidecar-e7, 2026-11-21): ranked by the climbs a unit leads to, a new upload has none
+# yet, so the 18 sources the user uploaded that day waited from 17:35 with no first read while every seat went to sources
+# already holding climbs. Once per scheduling pass, a first-read (understand) candidate of a source no root of which has
+# been served, eligible FIRST_READ_SECONDS, takes the pick: the longest eligible first.
+FIRST_READ_SECONDS=3600
+
+
+def first_read_floor(candidates,last_served,ranked):
+    if ranked.get('first_read_floor_used'):return None
+    now=ranked['now'];served=ranked.get('read_versions')
+    if served is None:return None
+    waiting=[]
+    for candidate in candidates:
+        if candidate.get('kind')!='understand' or str(candidate['version_id']) in served:continue
+        eligible=candidate.get('eligible_at')
+        since=eligible.timestamp() if hasattr(eligible,'timestamp') else None
+        if since is not None and now-since>=FIRST_READ_SECONDS:waiting.append((since,candidate['ordinal'],str(candidate['id']),candidate))
+    if not waiting:return None
+    pick=min(waiting,key=lambda item:item[:3])[3]
+    pick['first_read_floor']=True
+    return pick
 
 
 # No source waits for days behind another (16k): ranked by held climbs per seat-minute, a source holding little waited
@@ -386,6 +411,11 @@ def schedule(db, handover=False):
     # must not hide the correction that made it a finishing review.
     costs={};history=served_history(db,history_inputs,exclude_units=[r['id'] for r in reviews])
     last_served={key:value['started'] for key,value in history.items()}
+    if ranked is not None:
+        # Versions any interpretation unit has already finished: the first-read floor starts only sources never read.
+        versions=sorted({str(c['version_id']) for c in candidates if c.get('kind')=='understand'})
+        ranked['read_versions']={str(row['version_id']) for row in db.execute('''SELECT DISTINCT version_id FROM units
+            WHERE version_id=ANY(%s::uuid[]) AND kind=ANY(%s) AND receipt IS NOT NULL''',(versions,list(KINDS))).fetchall()} if versions else set()
     for candidate in candidates:
         previous=history.get((str(candidate['version_id']),candidate['input']['rootId']),{})
         candidate['review_after_correction']=correction_review(candidate['kind'],previous)
@@ -426,6 +456,8 @@ def schedule(db, handover=False):
         if not selected:break
         if ranked is not None and selected.get('source_floor'):
             ranked['source_floor_used']=True  # one source-floor pick per pass
+        if ranked is not None and selected.get('first_read_floor'):
+            ranked['first_read_floor_used']=True  # one first-read pick per pass
         closing_review=selected.get('review_after_correction',False) or selected.get('review_after_partial',False)
         awaited=selected.get('awaited_reading',False)
         # Preparation and human review lock the source before its records.
