@@ -578,6 +578,9 @@ def maintain(db):
     # Queued direct and extract units take their live tier, aged, so none waits behind work that releases fewer climbs.
     from .inference_lanes import retier_queued
     guarded(db, 'inference_retier', retier_queued)
+    # One inference turn in four goes to a queued subject question (inference_lanes.share_subject_turn).
+    from .inference_lanes import share_subject_turn
+    guarded(db, 'subject_turn', share_subject_turn)
     # Climbs of a held outline judged before it was held say so (guide_outline.held).
     from .guide_outline import maintain_held as maintain_held_outlines
     guarded(db, 'outline_held', maintain_held_outlines)

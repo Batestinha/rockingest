@@ -187,6 +187,68 @@ def retier_queued(db, now=None):
     return changed
 
 
+# A climb's subject questions (climb_assess, climb_verify_absence: what the source says, or that it is silent, about each
+# element) clear unfinished_subject, the commonest hold. They queue among the direct tiers and, behind interpretation and
+# every tier ahead of them, got 2 of the last ~70 inference calls while 182 waited outside held sources (2026-11-21 02:30).
+# One turn in SUBJECT_TURN_EVERY goes to the oldest queued one: when none of the last SUBJECT_TURN_EVERY-1 calls was one,
+# or it has waited SUBJECT_AGED_SECONDS, it is lifted to SUBJECT_PRIORITY, ahead of every direct tier, behind interpretation
+# and parser work (0), and below DIRECT_FLOOR, so it holds the turn (interpretation_slots leaves it one). One at a time.
+SUBJECT_KINDS = ('climb_assess', 'climb_verify_absence')
+SUBJECT_TURN_EVERY = 4
+SUBJECT_PRIORITY = DIRECT_FLOOR - 1
+SUBJECT_AGED_SECONDS = 1800
+SUBJECT_EVERY_SECONDS = 60
+_subject_at = [0.0]
+
+
+def subject_in_flight(db):
+    """A subject question running, or already lifted to its turn."""
+    return bool(db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+        WHERE u.kind=ANY(%s) AND u.receipt IS NULL AND w.queue_name='inference'
+        AND (w.status='PENDING' OR (w.status='ENQUEUED' AND w.priority<=%s)) LIMIT 1''',
+        (list(SUBJECT_KINDS), SUBJECT_PRIORITY)).fetchone())
+
+
+def recent_call_kinds(db, n):
+    """The unit kinds of the last n inference calls started."""
+    return [r['kind'] for r in db.execute('''SELECT u.kind FROM agent_attempts a JOIN units u ON u.id=a.unit_id
+        ORDER BY a.created_at DESC LIMIT %s''', (n,)).fetchall()]
+
+
+def oldest_subject(db):
+    """The longest-waiting queued subject question at a direct tier, locked."""
+    return db.execute('''SELECT w.workflow_uuid,w.priority,u.kind,
+            extract(epoch FROM clock_timestamp())-w.created_at/1000.0 AS waited
+        FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+        WHERE u.kind=ANY(%s) AND u.receipt IS NULL AND w.queue_name='inference' AND w.status='ENQUEUED' AND w.priority>=%s
+        ORDER BY w.created_at LIMIT 1 FOR UPDATE OF w SKIP LOCKED''', (list(SUBJECT_KINDS), DIRECT_FLOOR)).fetchone()
+
+
+def share_subject_turn(db, now=None):
+    """From climb_work.maintain: give a queued subject question its turn (see SUBJECT_TURN_EVERY). Paced; audited; returns
+    the lifted workflow id, or None."""
+    import time
+    from .db import audit
+    clock = time.monotonic() if now is None else now
+    if clock - _subject_at[0] < SUBJECT_EVERY_SECONDS:
+        return None
+    _subject_at[0] = clock
+    if subject_in_flight(db):
+        return None
+    row = oldest_subject(db)
+    if not row:
+        return None
+    starved = not any(kind in SUBJECT_KINDS for kind in recent_call_kinds(db, SUBJECT_TURN_EVERY - 1))
+    if not starved and float(row['waited']) < SUBJECT_AGED_SECONDS:
+        return None
+    db.execute("UPDATE dbos.workflow_status SET priority=%s WHERE workflow_uuid=%s AND status='ENQUEUED'",
+               (SUBJECT_PRIORITY, row['workflow_uuid']))
+    audit(db, None, 'rocksuite.inference_subject_turn', None, {'workflowId': row['workflow_uuid'], 'kind': row['kind'],
+          'from': row['priority'], 'to': SUBJECT_PRIORITY, 'waitedSeconds': int(float(row['waited'])),
+          'reason': 'starved' if starved else 'aged', 'acceptedCoverage': False})
+    return row['workflow_uuid']
+
+
 def occupancy(db):
     """Parser and other units holding an inference slot: running, or queued ahead of direct work."""
     rows = db.execute('''SELECT u.kind FROM units u
