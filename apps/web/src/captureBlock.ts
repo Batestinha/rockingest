@@ -81,3 +81,8 @@ export function captureBlockDetail(issue:Issue,now=Date.now()){
   return settledCaptureBlock(issue,now)?t('{0} · checked weekly, next check {1}',reason,date(issue.retryAt))
     :t('{0} · next check {1}',reason,date(issue.retryAt));
 }
+
+// Expected waits the engine names by their code alone (its message is the code's words).
+const waitMessages={archive_in_progress:'Unpacking the archive; it continues on its own'} as const;
+/** An issue's sentence: a known wait in words, otherwise the engine's message. */
+export const issueMessage=(issue:Issue)=>t(waitMessages[issue.code as keyof typeof waitMessages]??issue.message);

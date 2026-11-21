@@ -2,7 +2,7 @@ import {afterEach,expect,it} from 'vitest';
 import {SourceProgressSchema,UPLOAD_MEDIA_TYPES,type SourceProgress} from '@topomare/rockingest-core';
 import {ACCEPTED_UPLOAD_TYPES} from './api.js';
 import {processingHealth} from './SourceProcessing.js';
-import {captureBlockDetail,captureBlockText,captureBlocked,fileBlocked,settledCaptureBlock,websiteBlocked} from './captureBlock.js';
+import {captureBlockDetail,captureBlockText,captureBlocked,fileBlocked,issueMessage,settledCaptureBlock,websiteBlocked} from './captureBlock.js';
 import {publishPreferences} from './workspace-preferences.js';
 
 afterEach(()=>publishPreferences({language:'pt'}));
@@ -68,4 +68,11 @@ it('the source health states the settled block instead of asking for attention, 
 it('accepts a 7z upload in the browser and the shared upload manifest',()=>{
   expect(ACCEPTED_UPLOAD_TYPES).toContain('application/x-7z-compressed');
   expect(UPLOAD_MEDIA_TYPES).toContain('application/x-7z-compressed');
+});
+
+it.each([['en','Unpacking the archive; it continues on its own'],['pt','A descompactar o arquivo; continua sozinho']] as const)(
+  'an archive still being unpacked says so in words, in %s',(language,text)=>{
+  publishPreferences({language});
+  expect(issueMessage({...issue('archive_in_progress',0.01),kind:'wait'})).toBe(text);
+  expect(issueMessage({...issue('processing_error',1),message:'Model output was rejected'})).toBe(language==='en'?'Model output was rejected':issueMessage({...issue('processing_error',1),message:'Model output was rejected'}));
 });

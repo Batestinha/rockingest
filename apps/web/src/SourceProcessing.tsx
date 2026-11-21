@@ -8,7 +8,7 @@ import {t} from './i18n.js';
 import {getPreferences} from './workspace-preferences.js';
 import {SourceCaptureProgress,SourceReviewProgress,SourceActivityProgress,progressAge} from './SourceProgress.js';
 import {hasBackgroundWork,recheckingPages} from './sourceQueue.js';
-import {captureBlockDetail,captureBlockText,captureBlocked,fileBlocked,websiteBlocked} from './captureBlock.js';
+import {captureBlockDetail,captureBlockText,captureBlocked,fileBlocked,issueMessage,websiteBlocked} from './captureBlock.js';
 
 const {Text,Paragraph}=Typography;
 const labels={ocr:'OCR and text cleanup',conversion:'HTML page reconstruction',capture:'Pages captured',extraction:'Pages fully extracted',
@@ -167,7 +167,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
     </div>:null}
     {blockers>0?<Text type="danger" className="source-progress-line">{blockers===1?t('1 technical blocker remains'):t('{0} technical blockers remain',blockers)}</Text>:null}
     {blocking.length?<Alert type={blocking.some(issue=>issue.kind==='defect')?'error':'warning'} showIcon message={sentence(t(p.activity))}
-      description={blocking.map((issue,index)=><div key={index}>{t(issue.stage)}: {t(issue.message)}
+      description={blocking.map((issue,index)=><div key={index}>{t(issue.stage)}: {issueMessage(issue)}
         {issue.retryAt?` · ${t('Automatic retry: {0}',date(issue.retryAt))}`:''}</div>)}/>:null}
     {settledText?<Alert type="warning" showIcon message={settledText} description={<>
       {settled.map((issue,index)=><div key={index}>{t(issue.stage)}: {captureBlockDetail(issue)}</div>)}
@@ -215,7 +215,7 @@ export function SourceProcessing({progress:p,kind,onHistory}:{progress:SourcePro
       {p.website?<Text type="secondary" className="source-progress-line">{t('{0} website documents captured',p.capture.pages??0)}</Text>:null}
       <Text type="secondary" className="source-progress-line">{t('{0} AI verification attempts · {1} correction attempts',d.verificationAttempts,d.correctionAttempts)}</Text>
       {p.issues.filter(issue=>issue.kind==='wait').map((issue,index)=><Text key={index} type="secondary" className="source-progress-line">
-        {t(issue.stage)}: {t(issue.message)}{issue.retryAt?` · ${t('Automatic retry: {0}',date(issue.retryAt))}`:''}</Text>)}
+        {t(issue.stage)}: {issueMessage(issue)}{issue.retryAt?` · ${t('Automatic retry: {0}',date(issue.retryAt))}`:''}</Text>)}
     </>},{key:'timing',label:t('Historical timing and page-count details'),children:<>
       <Paragraph>{t('Processed pages have finished automated checks at least once. Later rechecks are counted separately. Individual facts may become available earlier.')}</Paragraph>
       <Paragraph>{t('{0} pages processed · {1} facts reviewed by a person',d.fullyProcessedPages,p.facts.reviewedByPerson??p.facts.reviewed)}</Paragraph>
