@@ -1344,6 +1344,8 @@ def maintain_once():
             _maintenance_step(db, 'recover_jobs', recover_jobs)
             from .facility_assembly import maintain as maintain_facilities
             _maintenance_step(db, 'maintain_facilities', maintain_facilities)
+            from .source_categorization import maintain as maintain_categories
+            _maintenance_step(db, 'maintain_categories', maintain_categories)
             enqueue(db, 'maintain', 'maintain:' + stable_id(DBOS.workflow_id), [], delay=5)
             return
         from .source_context import refresh
