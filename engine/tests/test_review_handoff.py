@@ -26,13 +26,26 @@ class ReviewHandoffTests(unittest.TestCase):
         # An already queued/running review restores ordinary rotation.
         self.assertEqual(scheduler.choose([old,followup],{},turns,finish_reviews=False),old)
 
-    def test_followup_does_not_override_source_or_fresh_work_allocations(self):
+    def test_a_finishing_review_against_other_sources_and_fresh_work_follows_the_current_rules(self):
+        # The rule this test first pinned (a follow-up never overrides another source's share by active seconds) ended
+        # with "finish sources one at a time" (#76, 2026-11-03): the finishing review keeps its bounded allowance over
+        # another source's repair. Fresh work is guaranteed by the starved-lane floor instead (test_lane_floor), and
+        # with root_value on, the one scale decides (2026-11-21).
         closing=self.candidate('corrected','review_interpretation',review_after_correction=True)
         other={**self.candidate('other'),'version_id':'other-source'}
         costs={('source','corrected','recovery'):100}
-        self.assertEqual(scheduler.choose([closing,other],costs,finish_reviews=True),other)
-        fresh=self.candidate('fresh','understand');fresh['input']['lane']='advance'
-        self.assertEqual(scheduler.choose([closing,fresh],costs,finish_reviews=True),fresh)
+        self.assertEqual(scheduler.choose([closing,other],costs,finish_reviews=True),closing)
+        fresh={**self.candidate('fresh','understand'),'id':'fresh'};fresh['input']['lane']='advance'
+        self.assertEqual(scheduler.choose([closing,fresh],costs,finish_reviews=True,starved={'advance'}),fresh)
+        now=datetime.now(timezone.utc).timestamp()
+        closing['id'],other['id'],fresh['id']='closing','other','fresh'
+        more={'held':{('source','corrected'):{'credit':3.0},('other-source','other'):{'credit':10.0}},'now':now}
+        self.assertEqual(scheduler.choose([closing,other],costs,finish_reviews=True,ranked=more),other,
+                         'ranked: 10 climbs over two calls (5 per call) beats 3 in one')
+        fewer={'held':{('source','corrected'):{'credit':6.0},('other-source','other'):{'credit':10.0}},'now':now}
+        self.assertEqual(scheduler.choose([closing,other],costs,finish_reviews=True,ranked=fewer),closing)
+        self.assertEqual(scheduler.choose([closing,fresh],costs,finish_reviews=True,starved={'advance'},ranked=fewer),fresh,
+                         'the floor holds under the ranking too')
 
     def test_partial_review_uses_the_same_single_finishing_allowance(self):
         old=self.candidate('waiting')
