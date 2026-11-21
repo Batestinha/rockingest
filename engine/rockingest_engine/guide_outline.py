@@ -980,7 +980,15 @@ was captured from: a reading made only from such a picture is on that page's pla
 An unnamed reading placed only by the place its page is titled for is SAME_PLACE with that place when the guide describes it
 as one rock or distinguishes no rock inside it. When the guide describes several rocks in that place, it is neither
 SAME_PLACE nor INSIDE: leave it UNRESOLVED, so it is asked again with its picture.
+A reading's "sameNameAssigned" lists the outline nodes earlier readings of the same name and kind were assigned to. Such a
+reading is SAME_PLACE with that node, unless its own pages place it elsewhere; when they name two nodes, decide between them
+by the other rules. A reading named as a rock face ("parede", "wall", "placa", "pilar", "slab"...) is a rock (CLIFF or
+BOULDER), never the sector of that name. A reading whose "holds" lists routes is a rock or holds rocks, since routes are
+always on cliffs: when the outline has a CLIFF of that name inside the sector of that name, it is SAME_PLACE with the CLIFF.
 '''
+# Part of the round key: a change of the follow-up rules plans each source's round again, once (train 16f, 2026-11-21: Cabo's
+# main-wall readings "Parede do Espinhaço" / "Parede Principal" stayed UNRESOLVED although same-name readings were assigned).
+FOLLOWUP_RULES_VERSION = 2
 FOLLOWUP_CORRECT = '''Your previous follow-up patch (previousPatch) received findings (findingsToCorrect). Return the COMPLETE corrected
 follow-up patch, not a patch of it.
 '''
@@ -989,21 +997,50 @@ the follow-up patch: (1) each assignment in patch.changedLegacy of a reading in 
 (2) each node in patch.changedNodes: the guide names it, uses it as a container of climbing or one physical rock, the outline
 lacks it, and its kind, parent and cited evidence are right. An unnamed reading placed only by its page's title is SAME_PLACE
 only where the guide describes that place as one rock or distinguishes none inside it; where it describes several rocks there,
-report it (it must stay UNRESOLVED). Report each problem with target "legacy:<subjectId>" or "node:<id>" only.
+report it (it must stay UNRESOLVED). A reading's "sameNameAssigned" lists the outline nodes earlier readings of the same name and kind were assigned to. Such a reading is SAME_PLACE with that node, unless its own pages place it elsewhere; when they name two nodes, decide between them by the other rules. A reading named as a rock face ("parede", "wall", "placa", "pilar", "slab"...) is a rock (CLIFF or BOULDER), never the sector of that name. A reading whose "holds" lists routes is a rock or holds rocks, since routes are always on cliffs: when the outline has a CLIFF of that name inside the sector of that name, it is SAME_PLACE with the CLIFF. Report each problem with target
+"legacy:<subjectId>" or "node:<id>" only.
 '''
 
 
 def unassigned(db, version, row):
-    """The container and rock readings with live facts that the adopted outline neither assigns nor holds."""
-    assigned = sorted({a['subjectId'] for a in row['outline']['legacy']} | set(row['structure']['nodes']))
+    """The container and rock readings with live facts that the adopted outline neither assigns nor holds, and the ones it
+    left UNRESOLVED that hold climbs (train 16f, 2026-11-21: Cabo's sector reading "Espinhaço", 6 main-wall routes, was
+    UNRESOLVED in the outline and so never asked again; 7 such readings in 4 sources)."""
+    legacy = row['outline'].get('legacy') or []
+    settled = {a['subjectId'] for a in legacy if a.get('disposition') != 'UNRESOLVED'} | set(row['structure']['nodes'])
+    unresolved = sorted({a['subjectId'] for a in legacy if a.get('disposition') == 'UNRESOLVED'} - settled)
+    assigned = sorted(settled)
     return db.execute('''SELECT DISTINCT e.key,e.kind,e.name,b.source_subject_id FROM entities e
         JOIN source_entity_bindings b ON b.entity_key=e.key
         WHERE e.version_id=%s AND e.kind=ANY(%s) AND NOT (b.source_subject_id::text=ANY(%s))
+        AND (NOT (b.source_subject_id::text=ANY(%s)) OR EXISTS(SELECT 1 FROM entities c WHERE c.version_id=e.version_id
+             AND c.parent_key=e.key AND c.kind IN ('route','problem','pitch')))
         AND NOT EXISTS(SELECT 1 FROM guide_outline_nodes n WHERE n.entity_key=e.key)
         AND EXISTS(SELECT 1 FROM facts f WHERE f.version_id=e.version_id AND f.subject_key=e.key
                    AND NOT f.superseded AND NOT f.removed)
         ORDER BY e.kind,e.name,b.source_subject_id LIMIT %s''',
-        (version['id'], list(LEGACY_KINDS), assigned, MAX_FOLLOWUP_READINGS)).fetchall()
+        (version['id'], list(LEGACY_KINDS), assigned, unresolved, MAX_FOLLOWUP_READINGS)).fetchall()
+
+
+PLACEHOLDER_NAME = re.compile(r'^(?:unnamed|untitled|no name|sem nome|sin nombre|unknown)\b|^(?:boulder|cliff|sector|rock|bloco|parede)?$')
+
+
+def assigned_by_name(db, version, row):
+    """{(plain name, kind): [outline node ids]}: where the outline assigned the readings it holds, by their name and kind."""
+    legacy = (row.get('structure') or {}).get('legacy') or {}
+    found = {}
+    if not legacy:
+        return found
+    node_of = {str(r['subject_id']): r['node_id'] for r in db.execute(
+        'SELECT node_id,subject_id FROM guide_outline_nodes WHERE version_id=%s', (version['id'],)).fetchall()}
+    for r in db.execute('''SELECT DISTINCT e.name,e.kind,b.source_subject_id FROM entities e JOIN source_entity_bindings b ON b.entity_key=e.key
+            WHERE e.version_id=%s AND b.source_subject_id::text=ANY(%s)''', (version['id'], sorted(legacy))).fetchall():
+        node = node_of.get(legacy.get(str(r['source_subject_id'])) or '')
+        if node:
+            ids = found.setdefault((_plain(r['name']), r['kind']), [])
+            if node not in ids:
+                ids.append(node)
+    return {key: sorted(ids) for key, ids in found.items()}
 
 
 def followup_input(db, version, row, readings):
@@ -1012,6 +1049,7 @@ def followup_input(db, version, row, readings):
         WHERE version_id=%s ORDER BY number,id''', (version['id'],)).fetchall()
     numbers = {str(p['id']): p['number'] for p in pages}
     places, wanted = [], set()
+    same_name = assigned_by_name(db, version, row)
     for reading in readings:
         facts = db.execute('''SELECT f.page_id,f.field,f.value FROM facts f WHERE f.version_id=%s AND f.subject_key=%s
             AND NOT f.superseded AND NOT f.removed LIMIT 400''', (version['id'], reading['key'])).fetchall()
@@ -1019,8 +1057,14 @@ def followup_input(db, version, row, readings):
         wanted.update(seen[:20])
         parents = sorted({f['value'].get('targetSourceSubjectId') for f in facts if f['field'] == 'subject_relation'
                           and isinstance(f['value'], dict) and f['value'].get('relation') == 'parent'} - {None})
+        holds = {r['kind']: r['n'] for r in db.execute('''SELECT kind,count(*) n FROM entities WHERE version_id=%s AND parent_key=%s
+            GROUP BY kind''', (version['id'], reading['key'])).fetchall()}
+        # A placeholder name ("Unnamed boulder") says nothing of which place it is, nor do readings spread over many places.
+        assigned = [] if PLACEHOLDER_NAME.match(_plain(reading['name'])) else same_name.get((_plain(reading['name']), reading['kind']), [])
+        assigned = assigned if len(assigned) <= 2 else []
         places.append({'subjectId': str(reading['source_subject_id']), 'kind': reading['kind'], 'name': reading['name'],
-                       'pages': _ranges(seen)[:400], 'parentSubjectIds': parents[:12], 'facts': len(facts)})
+                       'pages': _ranges(seen)[:400], 'parentSubjectIds': parents[:12], 'facts': len(facts),
+                       **({'holds': holds} if holds else {}), **({'sameNameAssigned': assigned} if assigned else {})})
     texts, groups = [], {}
     for page in pages:
         if page['number'] not in wanted:
@@ -1074,7 +1118,8 @@ def followup(db, version):
     if not readings:
         return None
     key = 'followup:' + wire_digest({'policy': POLICY, 'mode': FOLLOWUP, 'outline': row['outline_sha256'],
-                                     'readings': sorted(str(r['source_subject_id']) for r in readings)})
+                                     'readings': sorted(str(r['source_subject_id']) for r in readings),
+                                     **({'rules': FOLLOWUP_RULES_VERSION} if FOLLOWUP_RULES_VERSION > 1 else {})})
     if db.execute('SELECT 1 FROM units WHERE version_id=%s AND kind=%s AND input_key LIKE %s LIMIT 1',
                   (version['id'], READ, key + ':%')).fetchone():
         return None

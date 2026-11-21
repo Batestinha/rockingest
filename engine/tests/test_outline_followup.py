@@ -104,6 +104,8 @@ class ImagePagesAreDescribedAndUnplacedReadingsStayOpen(unittest.TestCase):
             def execute(self, sql, params=None):
                 if 'FROM pages' in sql:
                     return Rows(pages)
+                if 'GROUP BY kind' in sql:
+                    return Rows([])
                 return Rows([{'page_id': 'p1872', 'field': 'subject_relation', 'value': {'relation': 'parent'}},
                              {'page_id': 'p1871', 'field': 'name', 'value': 'Unnamed cliff'}])
         return Db()
@@ -191,6 +193,83 @@ class EveryOutlineNodeHasItsOwnIdentity(unittest.TestCase):
         self.assertEqual(paths['peninha-nova-boulder-i'][-1], 'boulder:boulder i', 'The settled node is unchanged')
         self.assertEqual(paths['new-i'][-1], 'boulder:boulder i#new-i')
         self.assertEqual(paths['new-i-face'][-2:], ['boulder:boulder i#new-i', 'cliff:face'])
+
+
+class MainWallReadingsGetWhatTheOutlineAlreadyAssigned(unittest.TestCase):
+    """Train 16f (sidecar-e7, 2026-11-21): Cabo's main-wall readings "Parede do Espinhaço" / "Parede Principal" and an unmapped
+    "Espinhaço" stayed UNRESOLVED ("matches the sector and its main wall") although another "Parede Principal" reading was
+    already assigned to CLIFF Espinhaço. The round is now told that, and what each reading holds."""
+    def db(self):
+        class Db:
+            def execute(self, sql, params=None):
+                if 'FROM pages' in sql:
+                    return Rows([{'id': 'p28', 'number': 28, 'url': 'u', 'title': 'Espinhaço', 'text': 'The massive Espinhaço cliff.',
+                                  'has_image': False}])
+                if 'FROM guide_outline_nodes' in sql:
+                    return Rows([{'node_id': 'espinhaco-wall', 'subject_id': 'wall-subject'},
+                                 {'node_id': 'espinhaco', 'subject_id': 'sector-subject'}])
+                if 'source_subject_id::text=ANY' in sql:
+                    return Rows([{'name': 'Parede Principal', 'kind': 'cliff', 'source_subject_id': 'assigned-pp'},
+                                 {'name': 'Espinhaço', 'kind': 'sector', 'source_subject_id': 'assigned-sector'},
+                                 {'name': 'Espinhaço', 'kind': 'sector', 'source_subject_id': 'assigned-as-wall'}])
+                if 'GROUP BY kind' in sql:
+                    return Rows([{'kind': 'route', 'n': 16}] if params[1] == 'pp-key' else [])
+                return Rows([])
+        return Db()
+
+    ROW = {'outline': {'nodes': [{'id': 'espinhaco', 'kind': 'SECTOR', 'name': 'Espinhaço', 'parentId': None},
+                                 {'id': 'espinhaco-wall', 'kind': 'CLIFF', 'name': 'Espinhaço', 'parentId': 'espinhaco'}]},
+           'structure': {'legacy': {'assigned-pp': 'wall-subject', 'assigned-sector': 'sector-subject', 'assigned-as-wall': 'wall-subject'}}}
+
+    def test_a_reading_is_shown_where_same_name_readings_went_and_what_it_holds(self):
+        readings = [{'key': 'pp-key', 'source_subject_id': 'unassigned-pp', 'kind': 'cliff', 'name': 'Parede Principal'},
+                    {'key': 'esp-key', 'source_subject_id': 'unassigned-esp', 'kind': 'sector', 'name': 'Espinhaço'},
+                    {'key': 'pe-key', 'source_subject_id': 'unassigned-pe', 'kind': 'cliff', 'name': 'Parede do Espinhaço'}]
+        places = {p['name'] + ':' + p['kind']: p for p in outline.followup_input(self.db(), {'id': 'v'}, self.ROW, readings)['legacyPlaces']}
+        self.assertEqual(places['Parede Principal:cliff']['sameNameAssigned'], ['espinhaco-wall'])
+        self.assertEqual(places['Parede Principal:cliff']['holds'], {'route': 16})
+        self.assertEqual(places['Espinhaço:sector']['sameNameAssigned'], ['espinhaco', 'espinhaco-wall'], 'two nodes: the other rules decide')
+        self.assertNotIn('sameNameAssigned', places['Parede do Espinhaço:cliff'])
+
+    def test_a_placeholder_name_gets_no_same_name_hint(self):
+        row = {**self.ROW, 'structure': {'legacy': {'assigned-pp': 'wall-subject'}}}
+
+        class Db:
+            def execute(self, sql, params=None):
+                if 'source_subject_id::text=ANY' in sql:
+                    return Rows([{'name': 'Unnamed boulder', 'kind': 'boulder', 'source_subject_id': 'assigned-pp'}])
+                if 'FROM guide_outline_nodes' in sql:
+                    return Rows([{'node_id': 'espinhaco-wall', 'subject_id': 'wall-subject'}])
+                return Rows([])
+        reading = {'key': 'u-key', 'source_subject_id': 'u', 'kind': 'boulder', 'name': 'Unnamed boulder'}
+        self.assertNotIn('sameNameAssigned', outline.followup_input(Db(), {'id': 'v'}, row, [reading])['legacyPlaces'][0])
+
+    def test_the_rules_say_a_wall_is_a_rock_and_same_name_is_same_place_unless_its_pages_differ(self):
+        for prompt in (' '.join(outline.FOLLOWUP_RULES.split()), ' '.join(outline.FOLLOWUP_VERIFY.split())):
+            self.assertIn('"sameNameAssigned"', prompt)
+            self.assertIn('unless its own pages place it elsewhere', prompt)
+            self.assertIn('never the sector of that name', prompt)
+            self.assertIn('routes are always on cliffs', prompt)
+
+    def test_an_unresolved_outline_reading_holding_climbs_is_asked_again(self):
+        seen = {}
+
+        class Db:
+            def execute(self, sql, params=None):
+                seen['sql'], seen['params'] = sql, params
+                return Rows([])
+        row = {'outline': {'legacy': [{'subjectId': 'esp-sector-reading', 'disposition': 'UNRESOLVED', 'nodeId': None},
+                                      {'subjectId': 'pp-reading', 'disposition': 'SAME_PLACE', 'nodeId': 'espinhaco-wall'}]},
+               'structure': {'nodes': {'node-subject': {}}}}
+        outline.unassigned(Db(), {'id': 'v'}, row)
+        assigned, unresolved = seen['params'][2], seen['params'][3]
+        self.assertEqual((assigned, unresolved), (['node-subject', 'pp-reading'], ['esp-sector-reading']))
+        self.assertIn("c.kind IN ('route','problem','pitch')", seen['sql'], 'only when it holds climbs')
+
+    def test_the_round_key_carries_the_rules_version_so_it_is_planned_again_once(self):
+        import inspect
+        self.assertGreaterEqual(outline.FOLLOWUP_RULES_VERSION, 2)
+        self.assertIn("'rules': FOLLOWUP_RULES_VERSION", inspect.getsource(outline.followup))
 
 
 if __name__ == '__main__':
