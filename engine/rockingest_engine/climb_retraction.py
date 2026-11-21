@@ -170,6 +170,17 @@ def already_sent(rows):
     return any(not (row['state'] == 'superseded' and (row.get('error_code') or '') in RESENDABLE) for row in rows)
 
 
+def revisions_for(source_id, revisions, owner):
+    """next_revision(record_id, hashed) for one envelope: each record from ITS OWN prior revision (climb_record_revisions)
+    and the owner's state of it, as assembly does (climb_assembly.assemble). 2026-11-21 13:41-14:45: the climb's were used
+    for every record, so the cliff a route's boulder became went at a revision the owner held with other contents:
+    "A source revision cannot change its contents" (Gaivota 0907132d; bb0906f4, f3153fdf)."""
+    from .climb_assembly import record_revision
+    states = {s['record']['id']: s for s in owner.get('records') or []}
+    return lambda record_id, hashed: record_revision(revisions.get(record_id), states.get(record_id),
+                                                     'rocksuite:' + str(source_id) + ':' + record_id, hashed)
+
+
 def rock_of(climb):
     """The id of the rock a climb record is on: its climb.rockId, else its parent."""
     fields = climb.get('fields') or {}
@@ -405,13 +416,10 @@ def plan(db, row, owner):
         ids += [r['id'] for r in current['payload']['records'] if r['id'] not in ids]
         revisions.update({str(r['record_id']): dict(r) for r in db.execute(
             'SELECT * FROM climb_record_revisions WHERE source_id=%s AND record_id=ANY(%s)', (row['source_id'], ids)).fetchall()})
-    accepted = next((s for s in owner['records'] if s['record']['id'] == base['climbId']), None)
-    prior = revisions.get(base['climbId'])
     head = payload_basis(owner, base['climbId'])
     envelope, reason = build(
         base, head, held, revisions, newer=newer, current=current['payload'] if current else None,
-        stable_id=stable_id, wire_digest=wire_digest,
-        next_revision=lambda record_id, hashed: record_revision(prior, accepted, 'rocksuite:' + row['source_id'] + ':' + record_id, hashed),
+        stable_id=stable_id, wire_digest=wire_digest, next_revision=revisions_for(row['source_id'], revisions, owner),
         delivery_key=lambda key: delivery_key(db, key))
     if reason == 'nothing_held' and complete and not current:
         _clean[row['climb_id']] = str(base_row['id'])

@@ -405,3 +405,42 @@ class SendOnceKnowsWhoSupersededIt(unittest.TestCase):
         self.assertTrue(retraction.already_sent([{'state': 'pending', 'error_code': None}]))
         self.assertTrue(retraction.already_sent([{'state': 'superseded', 'error_code': 'climb_evidence_changed'},
                                                  {'state': 'waiting', 'error_code': None}]))
+
+
+class EachRecordFromItsOwnRevision(unittest.TestCase):
+    """2026-11-21 13:41-14:45: plan()'s next_revision used the CLIMB's prior row and owner state for every record, so the
+    cliff Gaivota became went at a revision the owner held with other contents (DELIVERY_CONFLICT: "A source revision
+    cannot change its contents"; bb0906f4, f3153fdf)."""
+    def test_the_rock_counts_from_its_own_rows_not_the_climbs(self):
+        revisions = {'climb': {'revision': 12, 'accepted_revision': 12, 'content_sha256': 'c'},
+                     'rock': {'revision': 8, 'accepted_revision': 8, 'content_sha256': 'r'}}
+        owner = {'records': [
+            {'record': {'id': 'rock'}, 'contributions': [{'key': 'rocksuite:s:rock', 'revision': 8, 'withdrawn': False}]},
+            {'record': {'id': 'climb'}, 'contributions': [{'key': 'rocksuite:s:climb', 'revision': 12, 'withdrawn': False}]}]}
+        next_revision = retraction.revisions_for('s', revisions, owner)
+        self.assertEqual(next_revision('rock', 'changed'), 9)
+        self.assertEqual(next_revision('climb', 'changed'), 13)
+        self.assertEqual(next_revision('rock', 'r'), 8, 'unchanged contents keep their revision')
+
+    def test_through_the_bundle_the_owners_revision_with_other_contents_is_refused_and_the_next_is_not(self):
+        cls = ARouteOnABoulderGoesOnTheCliffItIs
+        if not hasattr(cls, 'fixture'):
+            cls.setUpClass()
+        fixture, rock = cls.as_boulder(cls)
+        source = fixture['base']['sourceId']
+        # As Gaivota's owner does: it accepted this source's rock as the BOULDER (before 4cade20) at the head's revision.
+        state = next(s for s in fixture['snapshot']['records'] if s['record']['id'] == rock['id'])
+        mine = next(c for c in state['contributions'] if c['key'] == 'rocksuite:' + source + ':' + rock['id'])
+        fields = {k: v for k, v in rock.items() if k not in ('id', 'revision')}['fields']
+        mine.update(revision=rock['revision'], fields=copy.deepcopy(fields))
+        state['record'].update(copy.deepcopy(fields))
+        good = retraction.revisions_for(source, fixture['revisions'], fixture['snapshot'])
+        self.assertEqual(good(rock['id'], 'cliff'), rock['revision'] + 1)
+        fixture['nextRevisions'][rock['id']] = good(rock['id'], 'cliff')
+        envelope = cls.envelope(cls(), fixture)
+        climb_assembly.compiler('validateGraph', {'payload': envelope['payload'], 'snapshot': fixture['snapshot']})
+        stale = copy.deepcopy(envelope['payload'])
+        next(r for r in stale['records'] if r['id'] == rock['id'])['revision'] = rock['revision']
+        with self.assertRaises(climb_assembly.CompilerFailure) as refused:
+            climb_assembly.compiler('validateGraph', {'payload': stale, 'snapshot': fixture['snapshot']})
+        self.assertIn('A source revision cannot change its contents', refused.exception.detail)
