@@ -2,7 +2,7 @@ import {afterEach,expect,it} from 'vitest';
 import {SourceProgressSchema,UPLOAD_MEDIA_TYPES,type SourceProgress} from '@topomare/rockingest-core';
 import {ACCEPTED_UPLOAD_TYPES} from './api.js';
 import {processingHealth} from './SourceProcessing.js';
-import {captureBlockDetail,captureBlockText,captureBlocked,fileBlocked,issueMessage,settledCaptureBlock,websiteBlocked} from './captureBlock.js';
+import {captureBlockDetail,captureBlockText,captureBlocked,fileBlocked,issueMessage,readableProgress,settledCaptureBlock,websiteBlocked} from './captureBlock.js';
 import {publishPreferences} from './workspace-preferences.js';
 
 afterEach(()=>publishPreferences({language:'pt'}));
@@ -75,4 +75,18 @@ it.each([['en','Unpacking the archive; it continues on its own'],['pt','A descom
   publishPreferences({language});
   expect(issueMessage({...issue('archive_in_progress',0.01),kind:'wait'})).toBe(text);
   expect(issueMessage({...issue('processing_error',1),message:'Model output was rejected'})).toBe(language==='en'?'Model output was rejected':issueMessage({...issue('processing_error',1),message:'Model output was rejected'}));
+});
+
+it.each([['en','Paused while a capture problem is fixed'],['pt','Em pausa enquanto se corrige um problema de captura']] as const)(
+  'an operator\'s hold on a capture reads as a calm pause, never as a failure, in %s',(language,text)=>{
+  publishPreferences({language});
+  // Albarracín, 2026-11-21: its capture runs were OOM-killed, and the unit was held for 12 h while the cause is fixed.
+  const held={...issue('operator_held:capture_oom_20261121',12),kind:'defect' as const,stage:'file',message:'operator held:capture oom 20261121'};
+  const raw={...progress([held]),activity:'operator held:capture oom 20261121'};
+  const shown=readableProgress(raw);
+  expect(shown.issues[0]).toMatchObject({kind:'paused',code:held.code,message:'Paused while a capture problem is fixed'});
+  expect(shown.activity).toBe('Paused while a capture problem is fixed');
+  expect(processingHealth(shown,now)).toEqual({tone:'secondary',text});
+  expect(issueMessage(shown.issues[0]!)).toBe(text);
+  expect(readableProgress(progress([issue('processing_error',1)]))).toEqual(progress([issue('processing_error',1)]));
 });

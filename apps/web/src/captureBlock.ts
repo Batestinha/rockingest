@@ -84,5 +84,19 @@ export function captureBlockDetail(issue:Issue,now=Date.now()){
 
 // Expected waits the engine names by their code alone (its message is the code's words).
 const waitMessages={archive_in_progress:'Unpacking the archive; it continues on its own'} as const;
-/** An issue's sentence: a known wait in words, otherwise the engine's message. */
-export const issueMessage=(issue:Issue)=>t(waitMessages[issue.code as keyof typeof waitMessages]??issue.message);
+// An operator's audited hold on a unit (operator_held:<reason>, e.g. operator_held:capture_oom_20261121 with its next try
+// 12 h ahead, while the cause is fixed) is a pause, not a failure: the engine's issue_kind has no rule for it and calls it
+// a defect, which read "Needs attention" with the code as its message and sorted the source first (2026-11-21).
+export const operatorHeld=(issue:Issue)=>issue.code.startsWith('operator_held');
+const heldMessage=(issue:Issue)=>issue.stage==='capture'||issue.stage==='file'||issue.code.includes('capture')
+  ?'Paused while a capture problem is fixed':'Paused while a problem is fixed';
+/** An issue's sentence: a known wait or hold in words, otherwise the engine's message. */
+export const issueMessage=(issue:Issue)=>t(operatorHeld(issue)?heldMessage(issue)
+  :waitMessages[issue.code as keyof typeof waitMessages]??issue.message);
+/** The progress Sources shows: an operator's hold as a pause, with the hold's words wherever its code stood. */
+export function readableProgress(p:SourceProgress):SourceProgress{
+  const held=p.issues.find(operatorHeld);
+  if(!held)return p;
+  return {...p,activity:p.activity===held.message?heldMessage(held):p.activity,
+    issues:p.issues.map(issue=>operatorHeld(issue)?{...issue,kind:'paused' as const,message:heldMessage(issue)}:issue)};
+}

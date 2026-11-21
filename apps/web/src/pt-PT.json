@@ -1452,5 +1452,7 @@
   "Separate guidebooks": "Guias separados",
   "Clear choice": "Limpar escolha",
   "Choose {0}": "Escolher {0}",
-  "Unpacking the archive; it continues on its own": "A descompactar o arquivo; continua sozinho"
+  "Unpacking the archive; it continues on its own": "A descompactar o arquivo; continua sozinho",
+  "Paused while a capture problem is fixed": "Em pausa enquanto se corrige um problema de captura",
+  "Paused while a problem is fixed": "Em pausa enquanto se corrige um problema"
 }

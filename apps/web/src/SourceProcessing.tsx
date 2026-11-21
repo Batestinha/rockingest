@@ -101,7 +101,9 @@ export function processingHealth(p:SourceProgress,now=Date.now(),waitingTurn=fal
   if(blocking)return {tone:'danger',text:t('Needs attention: {0}',t(blocking.message))};
   const settled=captureBlockText(p.issues,now);
   if(settled)return {tone:'warning',text:settled};
-  if(p.issues.some(issue=>issue.kind==='paused'))return {tone:'warning',text:t('Processing is paused')};
+  const paused=p.issues.find(issue=>issue.kind==='paused');
+  // An operator's hold says why, calmly: someone is on it (readableProgress).
+  if(paused)return paused.code.startsWith('operator_held')?{tone:'secondary',text:t(paused.message)}:{tone:'warning',text:t('Processing is paused')};
   if(waitingTurn)return {tone:'secondary',text:t('Queued: waiting its turn')};
   const idleMinutes=p.lastProgressAt?(now-Date.parse(p.lastProgressAt))/60000:null;
   if(idleMinutes!==null&&idleMinutes>=60)return {tone:'warning',text:t('No progress for {0}',processingDuration(Math.round(idleMinutes*60)))};

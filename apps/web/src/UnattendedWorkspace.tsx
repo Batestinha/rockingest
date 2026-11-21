@@ -26,7 +26,7 @@ import {SourceClimbLedgerPanel} from './SourceClimbLedger.js';
 import {CategoryBadges,CategoryFilter,CategoryManager,CategoryPicker,SourceCategoryEditor,categoryFilterKey,savedCategoryFilter} from './SourceCategories.js';
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,reviewSubjectWindow,secondaryFacts} from './reviewCounts.js';
 import {addEvidence,emptyEvidence,evidenceChunks,pollDelay,withEvidence,type EvidenceCache} from './factEvidence.js';
-import {captureBlocked,fileBlocked,websiteBlocked} from './captureBlock.js';
+import {captureBlocked,fileBlocked,readableProgress,websiteBlocked} from './captureBlock.js';
 import {BookTag,SourceGroupBar,withGrouping,type GroupableSource} from './SourceGroups.js';
 // Expected waits are explained in the processing details; only defects and
 // external blockers are problems worth flagging on the source card. A website
@@ -152,7 +152,7 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
   const load=useCallback(async()=>{const attempt=++generation.current;
     try{const next=await ingestApi.sourcesOverview(q,offset,workspaceStatus,category);if(attempt===generation.current){
       if(offset>0&&offset>=next.total){setOffset(Math.max(0,Math.ceil(next.total/30)-1)*30);return;}
-      setData(next);setError(undefined);if(next.sections)onCounts(next.sections);}}
+      setData({...next,items:next.items.map(item=>({...item,progress:readableProgress(item.progress)}))});setError(undefined);if(next.sections)onCounts(next.sections);}}
     catch(error){if(attempt===generation.current)setError(errorText(error));}
   },[q,offset,workspaceStatus,onCounts,reload,category]);
   // Only the workspace on screen keeps polling; the others refresh when their tab is opened again.
