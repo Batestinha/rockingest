@@ -28,10 +28,11 @@ class Db:
     def execute(self, sql, params=None):
         self.sql.append((sql, params))
         me = self
+        person = "action='interpretation.claim_recheck_requested'" in sql  # no person's epoch in these roots
 
         class R:
             def fetchone(self):
-                return {'total': me.total, 'epoch': me.epoch}
+                return None if person else {'total': me.total, 'epoch': me.epoch, 'other': 0}
 
             def fetchall(self):
                 return [{'completed_at': when, 'findings': found} for when, found in me.reviews[:params[-1]]]

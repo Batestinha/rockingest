@@ -74,6 +74,25 @@ LOOP_WINDOW = 3
 # Completed rounds a root may take over all its epochs; after it, a fresh epoch (human feedback) still gets a few.
 LIFETIME_ROUNDS = 60
 REOPEN_ROUNDS = 4
+# In a person's epoch (sidecar-e7, 2026-11-21): rounds that are not the person's own work take no part in the epoch's
+# REOPEN_ROUNDS. An assembly technical climb recheck (input climbContext), an identity-handoff repair (input handoffFrom)
+# and a unit closed without running (a replacedBy* receipt) ate every epoch of tonight's identity-class roots before
+# the person's review -> repair cycle finished (5 of 7 capped with their bindings unpublished). They have their own
+# bound, OTHER_EPOCH_ROUNDS, so they never run unbounded either.
+OTHER_EPOCH_ROUNDS = 8
+NOT_PERSON_ROUND = '''(u.input ? 'climbContext' OR u.input ? 'handoffFrom'
+    OR u.receipt ?| array['replacedByIdentityHandoff','replacedByClimbRecovery','replacedByPersonRecheck']
+    OR NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id))'''
+
+
+def person_epoch(db, row):
+    """Whether this root's current epoch was opened by a person's recheck (interpretation.request_claim_recheck with
+    technical false): its audit at or after the epoch's budget_from."""
+    since = row.get('budget_from')
+    if since is None:
+        return False
+    return bool(db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='interpretation.claim_recheck_requested'
+        AND details->>'technical'='false' AND created_at>=%s LIMIT 1''', (str(row['id']), since)).fetchone())
 
 
 def repeated_findings(reviews):
@@ -91,9 +110,10 @@ def review_loop(db, row):
     so new human feedback is always tried once, or it has taken LIFETIME_ROUNDS rounds over all its epochs and
     REOPEN_ROUNDS in this one. A root that resolves findings, or raises fewer each review, continues."""
     since = row.get('budget_from')
-    counts = db.execute('''SELECT count(*) total,count(*) FILTER (WHERE %s::timestamptz IS NULL OR u.completed_at>=%s) epoch
+    counts = db.execute('''SELECT count(*) total,count(*) FILTER (WHERE %s::timestamptz IS NULL OR u.completed_at>=%s) epoch,
+        count(*) FILTER (WHERE (%s::timestamptz IS NULL OR u.completed_at>=%s) AND '''+NOT_PERSON_ROUND+''') other
         FROM units u WHERE u.input->>'interpretationId'=%s AND u.kind=ANY(%s) AND u.receipt IS NOT NULL''',
-        (since, since, str(row['id']), list(LOOP_KINDS))).fetchone()
+        (since, since, since, since, str(row['id']), list(LOOP_KINDS))).fetchone()
     reviews = db.execute('''SELECT u.completed_at,u.receipt->'assessment'->'findings' findings FROM units u
         WHERE u.input->>'interpretationId'=%s AND u.kind='review_interpretation' AND u.receipt ? 'assessment'
         -- A review that checked nothing and found nothing says nothing either way (88515cbe had three such).
@@ -104,8 +124,14 @@ def review_loop(db, row):
     repeated = repeated_findings([r['findings'] for r in reviews])
     if repeated and (since is None or reviews[0]['completed_at'] >= since):
         return {**found, 'reason': 'repeated_findings', 'findings': [list(f) for f in sorted(repeated)][:20]}
-    if counts['total'] >= LIFETIME_ROUNDS and counts['epoch'] >= REOPEN_ROUNDS:
-        return {**found, 'reason': 'lifetime_rounds'}
+    if counts['total'] >= LIFETIME_ROUNDS:
+        if person_epoch(db, row):
+            other = counts.get('other') or 0
+            own = counts['epoch'] - other
+            if own >= REOPEN_ROUNDS or other >= OTHER_EPOCH_ROUNDS:
+                return {**found, 'reason': 'lifetime_rounds', 'personEpoch': True, 'personRounds': own, 'otherRounds': other}
+        elif counts['epoch'] >= REOPEN_ROUNDS:
+            return {**found, 'reason': 'lifetime_rounds'}
     return None
 
 
