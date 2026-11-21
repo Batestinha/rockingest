@@ -62,13 +62,23 @@ class OneScale(unittest.TestCase):
         self.assertIs(root_value.best([unit('x'), reading], held(v_x=3.0), {}, NOW), reading)
 
     def test_a_unit_just_back_from_an_account_wait_goes_after_the_rest_for_a_while(self):
-        waited = unit('top', error_code='inference_account_wait', waited=30 / 86400)
+        waited = unit('top', error_code='inference_account_wait', waited=5 / 86400)
         other = unit('other')
         credits = {('v', 'top'): {'credit': 50.0}, ('v', 'other'): {'credit': 1.0}}
         self.assertIs(root_value.best([waited, other], credits, {}, NOW), other)
         self.assertIs(root_value.best([waited], credits, {}, NOW), waited, 'alone it still goes')
         later = dict(waited, eligible_at=datetime.fromtimestamp(NOW - root_value.ACCOUNT_WAIT_BACKOFF_SECONDS - 1, timezone.utc))
         self.assertIs(root_value.best([later, other], credits, {}, NOW), later)
+
+    def test_the_top_unit_keeps_its_place_across_three_account_waits(self):
+        # Each wait returns it to the pool; past the short back-off it is chosen again, so it keeps its admission row
+        # (and that row's requested_at) instead of the pick rotating to fresh rows that lose the seat (16i).
+        credits = {('v', 'top'): {'credit': 50.0}, ('v', 'next'): {'credit': 10.0}}
+        for wait in range(3):
+            top = unit('top', error_code='inference_account_wait', attempt=wait + 1,
+                       waited=(root_value.ACCOUNT_WAIT_BACKOFF_SECONDS + 5) / 86400)
+            self.assertEqual(root_value.best([unit('next'), top], credits, {}, NOW, LIVE)['id'], 'top', wait)
+        self.assertLessEqual(root_value.ACCOUNT_WAIT_BACKOFF_SECONDS, 60)
 
     def test_equal_values_go_in_source_order(self):
         first, second = unit('a', ordinal=3), unit('b', ordinal=7)
@@ -209,6 +219,41 @@ class LongCallGuard(unittest.TestCase):
         self.assertEqual(known, {'kind': {'understand': 727.0}, 'version': {('cabo', 'understand'): 760.0}})
         root_value._durations.update(at=None, value=None)
         self.assertEqual(root_value.durations(GuardDb(fail=True), clock=lambda: 0.0), {}, 'a failed first read: defaults')
+
+
+class SeatCapacity(unittest.TestCase):
+    """Interpretation counts the seats it can actually get (16i): one while an exclusive call holds the only sign-in."""
+
+    def capacity(self, row=None, fail=False):
+        from rockingest_engine import inference_lanes
+
+        class Db:
+            def transaction(self):
+                return contextlib.nullcontext()
+
+            def execute(self, sql, params=None):
+                if fail:
+                    raise RuntimeError('boom')
+                assert sql is inference_lanes.SEAT_SQL
+                return type('Result', (), {'fetchone': lambda _s: row})()
+        return inference_lanes.seat_capacity(Db(), 2)
+
+    def test_slots_follow_exclusive_accounts(self):
+        self.assertEqual(self.capacity({'exclusive': 0, 'other_accounts': 0}), (2, False))
+        self.assertEqual(self.capacity({'exclusive': 1, 'other_accounts': 0}), (1, True), 'Grok renewing, alone')
+        self.assertEqual(self.capacity({'exclusive': 1, 'other_accounts': 1}), (2, False), 'another account still runs')
+        self.assertEqual(self.capacity(None), (2, False))
+        self.assertEqual(self.capacity(fail=True), (2, False), 'a failed read counts every slot')
+
+    def test_nothing_is_dispatched_into_a_held_seat(self):
+        from rockingest_engine import inference_lanes
+        with patch.object(inference_lanes, 'occupancy', return_value=(0, 1)), \
+                patch.object(inference_lanes, 'queued_ahead', return_value=False), \
+                patch.object(inference_lanes, 'parser_due', return_value=False), \
+                patch.object(inference_lanes, 'direct_waiting', return_value=False):
+            self.assertEqual(inference_lanes.interpretation_slots(object(), 0, 1, held=True), 0)
+            self.assertEqual(inference_lanes.interpretation_slots(object(), 0, 1), 1, 'not held: one is queued as before')
+            self.assertEqual(inference_lanes.interpretation_slots(object(), 0, 2, held=False), 1)
 
 
 class CreditsDb:

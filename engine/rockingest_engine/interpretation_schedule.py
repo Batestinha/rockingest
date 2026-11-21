@@ -298,7 +298,9 @@ def schedule(db, handover=False):
               for root in row['input'].get('imageVariantRoots',[row['root']])}
     # Parser learning shares these slots; keep one for it while it waits.
     from .inference_lanes import interpretation_slots
-    slots=interpretation_slots(db,len(running),CAPACITY,handover=handover)
+    from .inference_lanes import seat_capacity
+    seats,held=seat_capacity(db,CAPACITY)
+    slots=interpretation_slots(db,len(running),seats,handover=handover,held=held)
     if slots<=0:return
     ranked=None
     try:

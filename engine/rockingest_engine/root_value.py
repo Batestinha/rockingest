@@ -47,7 +47,10 @@ RESOURCE = str(uuid.uuid5(uuid.NAMESPACE_URL, 'rockingest:' + SWITCH))
 SWITCH_SECONDS = 30
 # A unit that just waited for a provider account (every slot busy: a 5-s retry that returns it to the pool) ranks after
 # the rest for this long. The top value would otherwise take each freed slot, wait again and hold the slot meanwhile.
-ACCOUNT_WAIT_BACKOFF_SECONDS = 120
+# Short (16i): at 120 s the next pick was a different unit with a fresh admission row, which lost its seat place to
+# older climb-lane waiters every time (2026-11-21: 40 units dispatched in 30 min, 2 ran). Now interpretation_slots no
+# longer dispatches into a seat an exclusive call holds, the same top unit retries and keeps its row's requested_at.
+ACCOUNT_WAIT_BACKOFF_SECONDS = 15
 
 # The calls each kind still needs, in order: a repair is followed by its review, a diagnosis by a repair and a review.
 CHAIN = {'review_interpretation': ('review_interpretation',),

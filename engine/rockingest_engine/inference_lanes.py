@@ -6,6 +6,8 @@ already ENQUEUED took every freed slot before source interpretation was
 arbitrated. While both kinds wait, each keeps one slot; an idle kind lends its
 slot to the other. Nothing here spends, refunds or reorders semantic work.
 """
+import logging
+
 from .inference_capacity import SLOTS as CAPACITY
 PARSER_KINDS = ('parser_repair', 'parser_observe', 'parser_verify_observation')
 # Climb preparation and map work enqueue themselves on the inference queue, each
@@ -262,7 +264,33 @@ def parser_may_start(db):
     return parser == 0 or not interpretation_waiting(db)
 
 
-def interpretation_slots(db, running, capacity=CAPACITY, handover=False):
+# A Grok sign-in serializes near its renewal (agent_runtime.parallel_subscription: within XAI_RENEWAL_MARGIN of expiry its
+# running admission carries an exclusive_key). Interpretation counted every slot regardless and dispatched into the held
+# seat: each unit waited 5 s, went back, and the next was dispatched (2026-11-21 14:33-15:18: 85 waits, 2 calls in 30 min).
+SEAT_SQL = """SELECT count(*) FILTER (WHERE r.exclusive_key IS NOT NULL) AS exclusive,
+    (SELECT count(DISTINCT a.connection_id) FROM agent_attempts a WHERE a.created_at>now()-interval '30 minutes'
+        AND a.connection_id IS NOT NULL AND a.connection_id NOT IN (SELECT h.connection_id FROM provider_admissions h
+            WHERE h.state='running' AND h.exclusive_key IS NOT NULL AND h.connection_id IS NOT NULL)) AS other_accounts
+    FROM provider_admissions r WHERE r.state='running'"""
+
+
+def seat_capacity(db, capacity=CAPACITY):
+    """(slots, held): one slot per sign-in an exclusive call holds plus one per other account that ran a call in the last
+    30 minutes, at most `capacity`; `held` when that is fewer than `capacity`. Every slot when nothing is exclusive, or
+    when the read fails (the provider still refuses what it cannot take)."""
+    try:
+        with db.transaction():
+            row = db.execute(SEAT_SQL).fetchone()
+    except Exception:
+        logging.getLogger(__name__).exception('seat capacity unavailable; counting every slot')
+        return capacity, False
+    if not row or not row['exclusive']:
+        return capacity, False
+    seats = min(capacity, int(row['exclusive']) + int(row['other_accounts'] or 0))
+    return seats, seats < capacity
+
+
+def interpretation_slots(db, running, capacity=CAPACITY, handover=False, held=False):
     """Free slots for source interpretation, keeping one for waiting parser work.
 
     ``handover``: asked by an interpretation unit as it finishes, about the slot it is about to free. That slot goes to
@@ -277,7 +305,10 @@ def interpretation_slots(db, running, capacity=CAPACITY, handover=False):
         # Interpretation holds nothing, running or queued, while running work fills every slot: queue one of its units
         # now. At DBOS's default priority it takes the next freed slot. Enqueued only into a free slot, it lost each one
         # to direct work already queued below it, in the same instant (2026-11-20 08:30: 2 interpretation starts in
-        # 40 min, both slots on tiered outline rounds). Not while anything is already queued ahead of direct work.
+        # 40 min, both slots on tiered outline rounds). Not while anything is already queued ahead of direct work, and
+        # not into a seat an exclusive call holds (`held`): the idle worker takes the unit at once and only waits.
+        if held:
+            return 0
         return 1 if running == 0 and not queued_ahead(db) else 0
     if parser == 0 and parser_due(db):
         free -= 1
