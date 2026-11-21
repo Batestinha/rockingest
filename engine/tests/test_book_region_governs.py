@@ -232,3 +232,9 @@ class BookRegionGoverns(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class WakesSkipClimbsAlreadyQueued(unittest.TestCase):
+    def test_a_climb_waiting_to_be_judged_is_not_bumped_again(self):
+        import inspect
+        self.assertIn('generation<=completed_generation', inspect.getsource(book_reading.wake_region_holds))

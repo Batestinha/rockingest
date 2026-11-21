@@ -179,3 +179,34 @@ class DirectionLabelsOnAnotherSectorsMap(unittest.TestCase):
             self.assertEqual(access.rejected_under_older_evidence(Db(), row, self.CONTEXT, asked), [], 'once')
         with patch.object(access, 'label_hosts', return_value={}):
             self.assertEqual(access.rejected_under_older_evidence(Db(), row, self.CONTEXT, asked[:1]), [], 'no label, no re-ask')
+
+
+class AWalkFromTheParkingIsAskedWhereItStarts(unittest.TestCase):
+    """Dinossauros and Monte da Cruz (2026-11-21): the verifier confirmed P2 as the parking, but "From the parking lot, walk
+    for 250m" was written with no start, beside two "Place P" pins of the sector's pages, so 82 climbs waited on
+    parking_connection. Which pin the walk starts from is now asked; the verifier decides."""
+    READING = {'parkings': [{'quote': QUOTE, 'name': 'the designated parking lot', 'parking': None}], 'tide': [],
+               'approaches': [{'quote': '4 minutes from the park. ... From the parking lot, walk for 250m on the dirt road to get to the boulders.',
+                               'metres': 250, 'minutes': 4, 'parking': None, 'safety': None, 'steepness': None}]}
+
+    def context(self):
+        said = context(SYMBOLS)
+        said['said'].append({'ref': 'L3', 'subject': 'DINOSSAUROS', 'field': 'access', 'fact': 'f3', 'page': 'p',
+                             'text': 'From the parking lot, walk for 250m on the dirt road to get to the boulders.'})
+        for line in said['said']:
+            line.setdefault('fact', 'f'), line.setdefault('page', 'p')
+        return said
+
+    def test_the_page_pins_are_asked_as_its_start(self):
+        ids = {c['id'] for c in access.claims(self.context(), self.READING)}
+        self.assertTrue({'A0P1', 'A0P2'} <= ids, ids)
+
+    def test_the_confirmed_start_is_written_as_the_walk_s_parking(self):
+        held = []
+        wanted = access.wanted_facts(self.context(), self.READING, {'K0P2', 'A0P2'}, held)
+        walk = next(v for f, _i, v, _l in wanted if f == 'approach_route')
+        self.assertEqual(walk['parking']['point'], SYMBOLS['P2']['point'])
+
+    def test_a_walk_naming_no_parking_is_not_asked(self):
+        reading = {**self.READING, 'approaches': [{**self.READING['approaches'][0], 'quote': 'Walk along the coast path to the boulders.'}]}
+        self.assertFalse(any(c['id'].startswith('A0P') for c in access.claims(self.context(), reading)))

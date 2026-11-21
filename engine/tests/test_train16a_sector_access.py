@@ -33,8 +33,14 @@ class AWalkFromTheSectorsOnlyPlacedParking(unittest.TestCase):
         self.assertEqual([(c['id'], c['kind'], c['parking']) for c in found], [('A0P1', 'approach_parking', 'P1')])
 
     def test_several_placed_parkings_or_a_walk_naming_none_ask_nothing(self):
-        self.assertEqual(access.claims(context({'P1': PLACED, 'P2': OTHER}), reading(approaches=[walk()])), [])
+        # Several placed parkings that are not the sector's own page pins stay unasked (16a); the page pins are asked (16h).
+        area = {**PLACED, 'sharedFrom': 'area Malveira'}
+        self.assertEqual(access.claims(context({'P1': area, 'P2': {**OTHER, 'sharedFrom': 'area Malveira'}}), reading(approaches=[walk()])), [])
         self.assertEqual(access.claims(context({'P1': PLACED}), reading(approaches=[walk('Walk down the stairs to the boulders.')])), [])
+
+    def test_a_walk_from_the_parking_beside_the_sector_s_page_pins_is_asked_against_each(self):
+        self.assertEqual([c['id'] for c in access.claims(context({'P1': PLACED, 'P2': OTHER}), reading(approaches=[walk()]))],
+                         ['A0P1', 'A0P2'])
 
     def test_a_looked_up_landmark_is_no_placed_parking(self):
         landmark = {**PLACED, 'basis': 'geocoded_landmark'}

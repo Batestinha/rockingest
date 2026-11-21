@@ -481,8 +481,10 @@ def govern_outline_region(db, version):
 def wake_region_holds(db, version):
     """Judge again the climbs a region change can release: held on a container outside the outline or on a parent
     the owner holds that the candidate would leave."""
+    # A climb already waiting to be judged again (generation ahead of completed_generation) is not bumped a second time
+    # (sidecar-e7, 2026-11-21: the rule's three bursts 13:05-13:51 woke overlapping climbs ~2-2.5k times).
     return len(db.execute("""UPDATE climb_work SET generation=generation+1,updated_at=now() WHERE version_id=%s
-        AND state NOT IN ('imported','withdrawn','superseded') AND (blocker::text LIKE '%%container\\_outside\\_outline:%%'
+        AND state NOT IN ('imported','withdrawn','superseded') AND generation<=completed_generation AND (blocker::text LIKE '%%container\\_outside\\_outline:%%'
         OR blocker::text LIKE '%%context\\_parent\\_changed:%%') RETURNING id""", (version['id'],)).fetchall())
 
 

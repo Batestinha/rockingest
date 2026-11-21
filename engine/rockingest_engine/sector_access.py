@@ -1147,6 +1147,11 @@ def claims(context, reading):
         placed = [ref for ref, p in sorted(context['parkings'].items()) if p.get('point') and p.get('basis') != 'geocoded_landmark']
         if not asked and len(placed) == 1 and OWN_PARKING_WORDS.search(plain(approach['quote'])):
             asked = placed
+        # The parkings printed on the sector's own pages, as for its parking statements (train 16h, 2026-11-21): a walk "from
+        # the parking lot" or "from park A" beside two "Place P" pins (Dinossauros, Monte da Cruz) was written with no start,
+        # and 82 climbs waited on parking_connection after the verifier confirmed P2 as the parking. Asked, never decided.
+        if not asked and page and (OWN_PARKING_WORDS.search(plain(approach['quote'])) or labels_in(plain(approach['quote']))):
+            asked = page
         asked = [ref for ref in dict.fromkeys(asked) if (context['parkings'].get(ref) or {}).get('point')][:3]
         for ref in asked:
             found.append({'id': f'A{index}{ref}', 'kind': 'approach_parking', 'quote': approach['quote'], 'parking': ref})
