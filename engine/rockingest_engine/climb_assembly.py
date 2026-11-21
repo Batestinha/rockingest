@@ -346,13 +346,25 @@ def bound_rows(db, version_id, candidate):
             *outline_rows(db, version_id, outlined, candidate.get('outlineEvidence') or {}, candidate.get('outlineAccess') or {})]
 
 
-def _snapshot_text(source_id):
+def _snapshot_response(source_id, etag=None):
+    """The owner's assembly snapshot: (text, etag). With etag, asked conditionally: (None, etag) when the owner answers
+    304 Not Modified. Without one a 304 is not an answer and fails like any other non-success."""
+    headers = {'authorization': 'Bearer ' + token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')}
+    if etag:
+        headers['if-none-match'] = etag
     with httpx.Client(timeout=30, follow_redirects=False) as client:
         response = client.get(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'] + '/v1/climbing/sources/' + source_id + '/assembly-snapshot',
-                              headers={'authorization': 'Bearer ' + token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')})
-        if not response.is_success or len(response.content) > 32 * 1024 * 1024:
-            raise RuntimeError('climb_identity_unavailable')
-        return response.text
+                              headers=headers)
+    if etag and response.status_code == 304:
+        return None, etag
+    if not response.is_success or len(response.content) > 32 * 1024 * 1024:
+        raise RuntimeError('climb_identity_unavailable')
+    return response.text, response.headers.get('etag')
+
+
+def conditional_snapshot(source_id, etag):
+    """The cached path's fetch seam: (text or None for "still current", etag)."""
+    return _snapshot_response(source_id, etag)
 
 
 def _snapshot_body(source_id, text):
@@ -362,8 +374,17 @@ def _snapshot_body(source_id, text):
     return body
 
 
+class OwnerSnapshot(dict):
+    """The owner's snapshot body; etag is the owner's tag for exactly this body (None when it sent none)."""
+    etag = None
+
+
 def snapshot(source_id):
-    return _snapshot_body(source_id, _snapshot_text(source_id))
+    """A fresh snapshot: always a real fetch, never answered from a tag."""
+    text, etag = _snapshot_response(source_id)
+    body = OwnerSnapshot(_snapshot_body(source_id, text))
+    body.etag = etag
+    return body
 
 
 # The owner's assembly snapshot is fetched for every climb completion (~4.2 s at the owner for
@@ -397,9 +418,18 @@ def cached_snapshot(source_id, *, db=None, clock=time.monotonic):
         hit = _SNAPSHOTS.get(source_id)
         if hit and hit[1] == marker and clock() - hit[0] < SNAPSHOT_TTL_SECONDS:
             return _snapshot_body(source_id, hit[2])  # parsed anew: no caller shares a mutable copy
-    body = snapshot(source_id)  # the one fetch seam
+    # Expired, or the outbox moved: the owner says whether its snapshot changed (ETag, owner r283, 2026-11-21: a 304 in
+    # 4-6 ms against ~1.7 s built). Its tag carries the owner's global change sequence, so any owner write changes it.
+    if hit and hit[3]:
+        text, etag = conditional_snapshot(source_id, hit[3])
+        if text is None:
+            text = hit[2]  # 304: still current, kept for another SNAPSHOT_TTL_SECONDS
+        body = _snapshot_body(source_id, text)
+    else:
+        body = snapshot(source_id)  # first for this source, or the owner sent no tag: a real fetch
+        text, etag = json.dumps(body), getattr(body, 'etag', None)
     with _SNAPSHOT_LOCK:
-        _SNAPSHOTS[source_id] = (clock(), marker, json.dumps(body))
+        _SNAPSHOTS[source_id] = (clock(), marker, text, etag)
     return body
 
 
