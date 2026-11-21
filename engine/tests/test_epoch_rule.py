@@ -48,6 +48,20 @@ class APersonsEpochKeepsItsRounds(unittest.TestCase):
         loop = budget.review_loop(Root(total=80, epoch=9, other=budget.OTHER_EPOCH_ROUNDS, person=True), ROW)
         self.assertEqual((loop['reason'], loop['otherRounds']), ('lifetime_rounds', budget.OTHER_EPOCH_ROUNDS))
 
+    def test_a_repetition_needs_three_reviews_of_the_persons_own_epoch(self):
+        # Capuchos 60965838: two reviews before the person's recheck raised "p13: use 4461eb47"; the epoch's first review
+        # restates it (the binding). Before: repeated_findings closed the repair that applies it before any call.
+        before = SINCE - datetime.timedelta(hours=1)
+        finding = [{'target': 'entity:p13', 'code': 'identity'}]
+        older = [{'completed_at': before - datetime.timedelta(minutes=m), 'findings': finding} for m in (1, 2)]
+        own = {'completed_at': SINCE + datetime.timedelta(minutes=5), 'findings': finding}
+        self.assertIsNone(budget.review_loop(Root(total=70, epoch=2, other=1, person=True, reviews=[own, *older]), ROW))
+        three = [{'completed_at': SINCE + datetime.timedelta(minutes=m), 'findings': finding} for m in (9, 7, 5)]
+        self.assertEqual(budget.review_loop(Root(total=70, epoch=3, other=0, person=True, reviews=three), ROW)['reason'],
+                         'repeated_findings', 'three of its own still stop it')
+        self.assertEqual(budget.review_loop(Root(total=70, epoch=2, other=1, person=False, reviews=[own, *older]), ROW)['reason'],
+                         'repeated_findings', 'without a person epoch: as before')
+
     def test_no_change_without_a_persons_epoch(self):
         self.assertEqual(budget.review_loop(Root(total=69, epoch=4, other=3, person=False), ROW)['reason'], 'lifetime_rounds')
         self.assertIsNone(budget.review_loop(Root(total=69, epoch=3, other=3, person=False), ROW))

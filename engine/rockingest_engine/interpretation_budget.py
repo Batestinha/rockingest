@@ -121,11 +121,17 @@ def review_loop(db, row):
              OR jsonb_array_length(coalesce(u.receipt->'assessment'->'checks','[]'::jsonb))>0)
         ORDER BY u.completed_at DESC LIMIT %s''', (str(row['id']), LOOP_WINDOW)).fetchall()
     found = {'rounds': counts['total'], 'epochRounds': counts['epoch'], 'lifetimeRounds': LIFETIME_ROUNDS}
+    person = person_epoch(db, row)
+    if person:
+        # A person's recheck restates what earlier, unapplied reviews raised (Capuchos 60965838, 2026-11-21: the binding
+        # "p13 = 4461eb47" repeated two older reviews' finding, so the repair applying it was closed before any call).
+        # In their epoch, only the epoch's own reviews can make a repetition.
+        reviews = [r for r in reviews if r['completed_at'] >= since]
     repeated = repeated_findings([r['findings'] for r in reviews])
     if repeated and (since is None or reviews[0]['completed_at'] >= since):
         return {**found, 'reason': 'repeated_findings', 'findings': [list(f) for f in sorted(repeated)][:20]}
     if counts['total'] >= LIFETIME_ROUNDS:
-        if person_epoch(db, row):
+        if person:
             other = counts.get('other') or 0
             own = counts['epoch'] - other
             if own >= REOPEN_ROUNDS or other >= OTHER_EPOCH_ROUNDS:
