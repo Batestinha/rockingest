@@ -83,4 +83,8 @@ class SeparateBooksStaySeparate(unittest.TestCase):
             name = 'Two of one author ' + fixtures.uid()
             self.assertIsNone(guides.arrange_book(db, name, [(a, 'A'), (b, 'B')]), 'one part left: no book')
             self.assertIsNone(db.execute('SELECT 1 FROM source_guides WHERE name=%s', (name,)).fetchone())
+            # A reading that finds the same parts another book (a person's decision) already holds makes no second, empty book.
+            again = 'Same parts, another title ' + fixtures.uid()
+            self.assertIsNone(guides.arrange_book(db, again, [(a, 'A'), (c, 'C')]))
+            self.assertIsNone(db.execute('SELECT 1 FROM source_guides WHERE name=%s', (again,)).fetchone())
             db.rollback()
