@@ -160,6 +160,24 @@ def aged_priority(priority, waited_seconds):
     return priority if priority <= AGED_FLOOR else max(AGED_FLOOR, priority - int(max(0, waited_seconds) // AGING_SECONDS))
 
 
+def keep_queue_place(db, unit_id, workflow_id):
+    """A unit dispatched again after a wait keeps its place in its tier.
+
+    DBOS 3.2.0 dequeues a queue by priority, then created_at (start_queued_workflows), and every wait re-dispatches the unit
+    as a new workflow (unit:<id>:<attempt>) stamped now. A tier-9 unit, which aging never lifts (aged_priority), went to the
+    back of its tier on each inference_account_wait: Obélix's climb_inventory_read e68e454b, first tried 2026-11-20 15:03,
+    enqueued again at 06:03 the next morning and run at 09:01. Its new workflow takes the time of the unit's first span as
+    created_at, only when the unit's last span was a wait and only ever earlier. For an unpartitioned queue created_at
+    orders nothing else in DBOS: recovery and deduplication go by workflow id, listings and metrics only read it."""
+    row = db.execute('''UPDATE dbos.workflow_status w SET created_at=s.first FROM (
+            SELECT (extract(epoch FROM min(started_at))*1000)::bigint AS first,
+                   (array_agg(outcome ORDER BY started_at DESC))[1] AS last
+            FROM execution_spans WHERE unit_id=%s) s
+        WHERE w.workflow_uuid=%s AND w.status='ENQUEUED' AND s.last='waiting' AND s.first<w.created_at
+        RETURNING w.created_at''', (unit_id, workflow_id)).fetchone()
+    return row['created_at'] if row else None
+
+
 def retier_queued(db, now=None):
     """Lift queued direct and extract units to their live tier, aged. Promotion only; bounded; audited per pass."""
     import time

@@ -350,9 +350,11 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
                 if blocked(db,row):continue
             workflow_id = f"unit:{row['id']}:{row['attempt']}"
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow_id, row['id']))
-            from .inference_lanes import extract_priority
+            from .inference_lanes import extract_priority, keep_queue_place
             enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue='inference' if queue=='extract' else queue,
                     priority=extract_priority(db, row) if queue=='extract' else None)
+            if row['attempt']:
+                keep_queue_place(db, row['id'], workflow_id)  # Its place in its tier survives a wait.
             record_admission(db,row)
 
 
@@ -386,6 +388,9 @@ def _dispatch_media(db,version_id,kinds):
     workflow_id=f"unit:{row['id']}:{row['attempt']}"
     db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(workflow_id,row['id']))
     enqueue(db,'unit',workflow_id,[str(row['id']),row['attempt']],queue='inference',priority=priority)
+    if row['attempt']:
+        from .inference_lanes import keep_queue_place
+        keep_queue_place(db,row['id'],workflow_id)  # Its place in its tier survives a wait.
     record_admission(db,row)
     return workflow_id
 
