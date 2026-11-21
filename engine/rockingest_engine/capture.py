@@ -386,6 +386,12 @@ WEB_ARCHIVE_LIMITS = {'entries': 1000, 'bytes': 512 * 1024 * 1024, 'entry': MAX_
 UPLOAD_ARCHIVE_LIMITS = {'entries': 10_000, 'bytes': 10_000_000_000, 'entry': 4 * 1024 * 1024 * 1024}
 ENTRY_RATIO = 200
 SEVEN_ZIP_TIMEOUT = 1800
+# Captures run in the light job container (topomare-light-job: 768 MiB, ~160 MiB used by the worker itself), never in
+# the engine. 7zz gets an address-space cap that keeps worker + 7zz within ~70% of that, and extracts single-threaded;
+# an archive whose dictionary needs more settles as archive_unreadable with the reason, instead of killing the job.
+SEVEN_ZIP_MEMORY = 384 * 1024 * 1024
+SEVEN_ZIP_OUT_OF_MEMORY = 8  # 7-Zip's exit code for "not enough memory"
+TOO_MUCH_MEMORY = 'needs more memory than allowed; re-pack as zip'
 
 
 def archive_listing(blob, media):
@@ -434,7 +440,7 @@ def check_archive(entries, archive_bytes, upload):
 
 def _seven_zip_limits():
     import resource
-    resource.setrlimit(resource.RLIMIT_AS, (2 * 1024 ** 3, 2 * 1024 ** 3))
+    resource.setrlimit(resource.RLIMIT_AS, (SEVEN_ZIP_MEMORY, SEVEN_ZIP_MEMORY))
     resource.setrlimit(resource.RLIMIT_CPU, (SEVEN_ZIP_TIMEOUT, SEVEN_ZIP_TIMEOUT))
     resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))  # it writes nothing; every byte goes to its stdout
 
@@ -452,12 +458,19 @@ def archive_members(blob, media, upload=False):
                     members.append({'name': name, 'blob': blobs.put_stream(entry, size), 'media': media_type(name)})
         return members
     for name, size in wanted:
-        process = subprocess.Popen(['7zz', 'x', '-so', '-bd', '-y', '-sccUTF-8', str(blobs.path(blob)), '--', name],
-                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, preexec_fn=_seven_zip_limits)
+        errors = tempfile.TemporaryFile()
+        process = subprocess.Popen(['7zz', 'x', '-so', '-bd', '-y', '-mmt1', '-sccUTF-8', str(blobs.path(blob)), '--', name],
+                                   stdout=subprocess.PIPE, stderr=errors, preexec_fn=_seven_zip_limits)
         try:
             sha = blobs.put_stream(process.stdout, size)
-            if process.wait(timeout=SEVEN_ZIP_TIMEOUT) != 0:
-                raise CaptureError('archive_unreadable', BLOCKED_PROBE_SECONDS, {'entry': name[:300]})
+            code = process.wait(timeout=SEVEN_ZIP_TIMEOUT)
+            if code != 0:
+                errors.seek(0)
+                said = errors.read(4096).decode('utf-8', 'replace').lower()
+                memory = code == SEVEN_ZIP_OUT_OF_MEMORY or 'memory' in said
+                raise CaptureError('archive_unreadable', BLOCKED_PROBE_SECONDS,
+                                   {'entry': name[:300], 'exitCode': code, **({'reason': TOO_MUCH_MEMORY,
+                                    'memoryLimitBytes': SEVEN_ZIP_MEMORY} if memory else {})})
         except ValueError:
             raise CaptureError('archive_too_large', BLOCKED_PROBE_SECONDS, {'entry': name[:300], 'entryBytes': size,
                                                                             'reason': 'expanded past its listed size'})
@@ -465,6 +478,7 @@ def archive_members(blob, media, upload=False):
             if process.poll() is None:
                 process.kill()
                 process.wait()
+            errors.close()
         members.append({'name': name, 'blob': sha, 'media': media_type(name)})
     return members
 

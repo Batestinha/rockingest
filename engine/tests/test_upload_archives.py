@@ -41,6 +41,38 @@ class Limits(unittest.TestCase):
             self.assertEqual(capture.blocked_retry(code, None, 1), capture.BLOCKED_PROBE_SECONDS)
 
 
+class SevenZipMemory(unittest.TestCase):
+    """Captures run in the light job (768 MiB); 7zz is capped so it can never take the job down (sidecar-e7)."""
+
+    def test_the_cap_keeps_worker_and_7zz_within_the_job_container(self):
+        self.assertLessEqual(160 * MIB + capture.SEVEN_ZIP_MEMORY, 0.8 * 768 * MIB)
+
+    def test_a_7z_needing_more_memory_settles_as_unreadable_with_the_reason(self):
+        class Process:
+            stdout = io.BytesIO(b'')
+
+            def __init__(self, *args, **kwargs):
+                kwargs['stderr'].write(b'ERROR: Can not allocate memory\n')
+
+            def wait(self, timeout=None):
+                return capture.SEVEN_ZIP_OUT_OF_MEMORY
+
+            def poll(self):
+                return capture.SEVEN_ZIP_OUT_OF_MEMORY
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        with patch.dict(os.environ, {'ENGINE_EVIDENCE_DIR': root}):
+            blob = blobs.put(b"7z\xbc\xaf'\x1c" + b'0' * 64)
+            with patch.object(capture, 'archive_listing', return_value=[('guide.pdf', 1000, 500)]), \
+                    patch.object(capture.subprocess, 'Popen', Process):
+                with self.assertRaises(capture.CaptureError) as refused:
+                    capture.file_info(blob, capture.SEVEN_ZIP, upload=True)
+        self.assertEqual(refused.exception.code, 'archive_unreadable')
+        self.assertEqual(refused.exception.details['reason'], capture.TOO_MUCH_MEMORY)
+        self.assertEqual(refused.exception.retry_after, capture.BLOCKED_PROBE_SECONDS)
+        self.assertEqual(capture.blocked_retry('archive_unreadable', None, 1), capture.BLOCKED_PROBE_SECONDS)
+
+
 class SevenZipListing(unittest.TestCase):
     def test_entries_are_parsed_and_folders_left_out(self):
         listing = ('Path = guides\nFolder = +\nSize = 0\nPacked Size = 0\nAttributes = D....\n\n'
