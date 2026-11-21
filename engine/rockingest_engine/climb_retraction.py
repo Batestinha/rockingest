@@ -42,6 +42,9 @@ POLICY = 'retraction-only-v1'
 GEAR_FIELDS = ('gear', 'protection')
 FIELDS = (*GEAR_FIELDS, 'hazard')
 LINE, PARAGRAPH = '\n', '\n\n'
+ACCESS = ('APPROACH', 'PATH_SEGMENT', 'PARKING')
+CONTAINERS = ('SECTOR', 'AREA', 'REGION')
+REFRESHED = (*ACCESS, *CONTAINERS)
 _checked = {'at': None}
 _clean = {}  # climb id -> the delivered outbox row last found carrying no held value
 
@@ -124,13 +127,44 @@ def _unhash(record):
     return {k: v for k, v in record.items() if k != 'revision'}
 
 
-def build(base, head, held, revisions, *, next_revision, newer=None, now=None, stable_id, wire_digest, delivery_key=None):
-    """The retraction envelope for one climb, or (None, reason).
+def refreshed(base, current):
+    """(records by id, None) of the sector's access and containers the newer sibling delivery ``current`` carries, to
+    replace this climb's own, or (None, reason). Containers keep their ids (a re-identified place is never swapped in
+    here: context_identity_changed); only the walks, their segments and parkings may differ, and they must."""
+    if not current:
+        return None, None
+    climb = next(r for r in base['records'] if r['id'] == base['climbId'])
+    sector = sector_of(climb)
+    mine = [r for r in base['records'] if r['id'] != climb['id'] and r['fields']['kind'] in REFRESHED]
+    theirs = [r for r in current['records'] if r['id'] != current['climbId'] and r['fields']['kind'] in REFRESHED]
+    if not sector or not any(r['id'] == sector for r in theirs):
+        return None, 'context_other_sector'
+    if any('referenceRevision' in r for r in theirs):
+        return None, 'context_reference'
+    ids = lambda records, kinds: sorted(r['id'] for r in records if r['fields']['kind'] in kinds)
+    if ids(mine, CONTAINERS) != ids(theirs, CONTAINERS):
+        return None, 'context_identity_changed'
+    if ids(mine, ACCESS) == ids(theirs, ACCESS):
+        return None, 'context_current'
+    return {r['id']: r for r in theirs}, None
+
+
+def sector_of(climb):
+    fields = climb.get('fields') or {}
+    return (fields.get('climb') or {}).get('sectorId') or fields.get('sectorId')
+
+
+def build(base, head, held, revisions, *, next_revision, newer=None, current=None, now=None, stable_id, wire_digest,
+          delivery_key=None):
+    """The re-delivery envelope for one climb (retraction, context refresh, or both), or (None, reason).
 
     base: the delivered outbox payload the owner's head names; head: the owner's head for the climb; held:
     [(fact_id, field, value)] for the climb's subject; revisions: {record_id: climb_record_revisions row} for this
     source; next_revision(record_id, hashed): the record revision to send (climb_assembly.record_revision); newer:
-    {(record_id, revision): record} content of context records delivered since (by a sibling)."""
+    {(record_id, revision): record} content of context records delivered since (by a sibling); current: a newer
+    delivered payload of a sibling climb in the same sector whose walks differ: its access and containers replace this
+    climb's, and the ones it no longer carries are released (Ponta Atlântica, 2026-11-21: 4 routes held on unverified
+    values kept 7 stale walks pinned, so users saw 11 instead of 4)."""
     if not head or head.get('operation') != 'UPSERT' or str(head.get('revision_id')) != str(base.get('revisionId')):
         return None, 'owner_head_moved'
     if base.get('operation') != 'UPSERT':
@@ -142,9 +176,10 @@ def build(base, head, held, revisions, *, next_revision, newer=None, now=None, s
     if result is None:
         return None, 'held_value_inside_text'
     fields, removed = result
-    if not removed:
-        return None, 'nothing_held'
-    if not only_removals(climb['fields'], fields):
+    swap, why = refreshed(base, current)
+    if not removed and not swap:
+        return None, why if current and why else 'nothing_held'
+    if removed and not only_removals(climb['fields'], fields):
         return None, 'not_removal_only'
     if isinstance(fields.get('unverified'), list):
         fields['unverified'] = [u for u in fields['unverified'] if not (
@@ -155,6 +190,8 @@ def build(base, head, held, revisions, *, next_revision, newer=None, now=None, s
             changed = {**_unhash(record), 'fields': fields}
             records.append({**changed, 'revision': next_revision(record['id'], wire_digest(changed))})
             continue
+        if swap is not None and record['fields']['kind'] in REFRESHED:
+            continue  # replaced by the sector's current context below
         if 'referenceRevision' in record:
             return None, 'context_reference'
         row = revisions.get(record['id'])
@@ -167,6 +204,16 @@ def build(base, head, held, revisions, *, next_revision, newer=None, now=None, s
         if moved is None or wire_digest(_unhash(moved)) != row['content_sha256']:
             return None, 'context_moved'
         records.append({**_unhash(moved), 'revision': row['revision']})
+    for record in (swap or {}).values():
+        # The sibling's records exactly as the owner accepted them: nothing of them is asserted anew.
+        row = revisions.get(record['id'])
+        if not row or row.get('accepted_revision') is None or row['revision'] != row['accepted_revision'] \
+                or row['revision'] != record.get('revision') or row['content_sha256'] != wire_digest(_unhash(record)):
+            return None, 'context_unsettled'
+        records.append(record)
+    sent = {r['id'] for r in records}
+    pinned = head.get('context_ids') or [r['id'] for r in base['records'] if r['id'] != climb['id']]
+    released = sorted(str(i) for i in pinned if str(i) not in sent and str(i) != str(climb['id'])) if swap else []
     held_ids = sorted({str(f) for f, field, value in held
                        if any(r['field'] == field and r['value'] == (value or '').strip() for r in removed)})
     identifier = stable_id(base['sourceDocumentId'], base['climbId'], 'retraction', str(base['revisionId']),
@@ -176,12 +223,14 @@ def build(base, head, held, revisions, *, next_revision, newer=None, now=None, s
     key = delivery_key(key) if delivery_key else key
     payload = {**copy.deepcopy(base), 'idempotencyKey': key, 'revision': revision, 'revisionId': stable_id(key, 'revision'),
                'previousRevisionId': head['revision_id'], 'operation': 'UPSERT', 'records': records,
-               'releaseContextIds': [], 'withdrawal': base.get('withdrawal'),
+               'releaseContextIds': released, 'withdrawal': base.get('withdrawal'),
                'retireLegacyContext': [] if isinstance(base.get('retireLegacyContext'), list) else False,
                'assembly': {**base['assembly'], 'id': identifier,
-                            'dependencySha256': wire_digest({'retraction': base['revisionId'], 'held': held_ids}),
+                            'dependencySha256': wire_digest({'retraction': base['revisionId'], 'held': held_ids,
+                                                             **({'context': current['revisionId']} if swap else {})}),
                             'completedAt': (now or datetime.now(timezone.utc)).isoformat()}}
-    retraction = {'policy': POLICY, 'baseRevisionId': str(base['revisionId']), 'heldFactIds': held_ids, 'removed': removed}
+    retraction = {'policy': POLICY, 'baseRevisionId': str(base['revisionId']), 'heldFactIds': held_ids, 'removed': removed,
+                  **({'contextFrom': {'revisionId': str(current['revisionId'])}, 'released': released} if swap else {})}
     return {'identifier': identifier, 'payload': payload, 'retraction': retraction}, None
 
 
@@ -204,6 +253,55 @@ CANDIDATES_SQL = f'''SELECT DISTINCT w.id::text work,w.source_id::text source_id
       AND EXISTS(SELECT 1 FROM climb_record_revisions crr WHERE crr.source_id=w.source_id AND crr.record_id=w.climb_id
                  AND crr.accepted_revision IS NOT NULL)
     ORDER BY 4'''
+
+
+HEADS_SQL = '''SELECT DISTINCT ON (o.source_id, o.climb_id) o.source_id::text source_id, o.climb_id, o.delivered_at,
+      o.payload->>'operation' op,
+      (SELECT coalesce(x->'fields'->'climb'->>'sectorId', x->'fields'->>'sectorId') FROM jsonb_array_elements(o.payload->'records') x
+        WHERE x->>'id'=o.climb_id) sector,
+      ARRAY(SELECT x->>'id' FROM jsonb_array_elements(o.payload->'records') x
+        WHERE x->'fields'->>'kind' IN ('APPROACH','PATH_SEGMENT','PARKING') ORDER BY 1) access
+    FROM climb_outbox o JOIN sources s ON s.id=o.source_id AND s.retired_at IS NULL
+    WHERE o.state='delivered' ORDER BY o.source_id, o.climb_id, o.revision DESC'''
+WORK_SQL = '''SELECT w.id::text work,w.source_id::text source_id,w.version_id::text version_id,w.climb_id::text climb_id
+    FROM climb_work w JOIN versions v ON v.id=w.version_id AND v.current
+    WHERE w.source_id=%s AND w.climb_id=ANY(%s) AND w.state NOT IN ('ready','queued','running','withdrawn','superseded')'''
+
+
+def stale_heads(heads):
+    """(source_id, climb_id) of delivered UPSERT heads whose walks differ from a newer delivered head in their sector."""
+    newest = {}
+    for h in heads:
+        if h['op'] != 'UPSERT' or not h['sector']:
+            continue
+        key = (h['source_id'], h['sector'])
+        if key not in newest or h['delivered_at'] > newest[key]['delivered_at']:
+            newest[key] = h
+    return sorted((h['source_id'], h['climb_id']) for h in heads if h['op'] == 'UPSERT' and h['sector']
+                  and (n := newest[(h['source_id'], h['sector'])])['climb_id'] != h['climb_id']
+                  and n['delivered_at'] > h['delivered_at'] and sorted(n['access'] or []) != sorted(h['access'] or []))
+
+
+def refresh_candidates(db):
+    """Candidate rows (as CANDIDATES_SQL's) for climbs whose delivered head pins walks a newer sibling head replaced."""
+    from collections import defaultdict
+    by_source = defaultdict(list)
+    for source_id, climb_id in stale_heads(db.execute(HEADS_SQL).fetchall()):
+        by_source[source_id].append(climb_id)
+    rows = []
+    for source_id, climbs in sorted(by_source.items()):
+        rows += db.execute(WORK_SQL, (source_id, climbs)).fetchall()
+    return sorted(rows, key=lambda r: r['climb_id'])
+
+
+def candidates(db):
+    """Climbs to judge: those carrying a held value, then those pinning replaced walks, each once."""
+    seen, rows = set(), []
+    for row in [*db.execute(CANDIDATES_SQL).fetchall(), *refresh_candidates(db)]:
+        if row['climb_id'] not in seen:
+            seen.add(row['climb_id'])
+            rows.append(row)
+    return rows
 
 
 def plan(db, row, owner):
@@ -234,18 +332,37 @@ def plan(db, row, owner):
                 ORDER BY o.delivered_at DESC LIMIT 200''', (row['source_id'], base_row['delivered_at'], [i for i, _ in moved])).fetchall():
             record = found['record']
             newer.setdefault((record['id'], record.get('revision')), record)
+    current = current_context(db, row['source_id'], base, base_row)
+    if current:
+        ids += [r['id'] for r in current['payload']['records'] if r['id'] not in ids]
+        revisions.update({str(r['record_id']): dict(r) for r in db.execute(
+            'SELECT * FROM climb_record_revisions WHERE source_id=%s AND record_id=ANY(%s)', (row['source_id'], ids)).fetchall()})
     accepted = next((s for s in owner['records'] if s['record']['id'] == base['climbId']), None)
     prior = revisions.get(base['climbId'])
     head = payload_basis(owner, base['climbId'])
     envelope, reason = build(
-        base, head, held, revisions, newer=newer, stable_id=stable_id, wire_digest=wire_digest,
+        base, head, held, revisions, newer=newer, current=current['payload'] if current else None,
+        stable_id=stable_id, wire_digest=wire_digest,
         next_revision=lambda record_id, hashed: record_revision(prior, accepted, 'rocksuite:' + row['source_id'] + ':' + record_id, hashed),
         delivery_key=lambda key: delivery_key(db, key))
     if reason == 'nothing_held':
         _clean[row['climb_id']] = str(base_row['id'])
     if envelope:
-        envelope.update(base_row=base_row)
+        envelope.update(base_row=base_row, **({'context_row': current} if current and 'contextFrom' in envelope['retraction'] else {}))
     return envelope, reason
+
+
+def current_context(db, source_id, base, base_row):
+    """The newest delivered UPSERT of another climb of this source in the same sector, delivered after this climb's
+    head ({id, payload}), or None. Its context is what the owner already holds as the sector's current walks."""
+    climb = next((r for r in base['records'] if r['id'] == base['climbId']), None)
+    sector = sector_of(climb) if climb else None
+    if not sector:
+        return None
+    return db.execute('''SELECT o.id::text id, o.payload FROM climb_outbox o WHERE o.source_id=%s AND o.state='delivered'
+        AND o.payload->>'operation'='UPSERT' AND o.climb_id<>%s AND o.delivered_at>%s
+        AND o.payload->'records' @> %s::jsonb ORDER BY o.delivered_at DESC LIMIT 1''',
+        (source_id, base['climbId'], base_row['delivered_at'], Jsonb([{'id': sector}]))).fetchone()
 
 
 def enqueue_retraction(db, envelope):
@@ -259,7 +376,8 @@ def enqueue_retraction(db, envelope):
     subject = db.execute('SELECT subject_id FROM climb_assemblies WHERE id=%s', (base_row['assembly_id'],)).fetchone()
     climb = next(r for r in payload['records'] if r['id'] == payload['climbId'])
     candidate = {'records': [{k: v for k, v in r.items() if k != 'revision'} for r in payload['records']], 'dependencies': [],
-                 'evidenceRevisionIds': [], 'retraction': {**envelope['retraction'], 'baseOutboxId': str(base_row['id'])}}
+                 'evidenceRevisionIds': [], 'retraction': {**envelope['retraction'], 'baseOutboxId': str(base_row['id']),
+                                                           **({'contextOutboxId': envelope['context_row']['id']} if envelope.get('context_row') else {})}}
     db.execute('''INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state)
         VALUES(%s,%s,%s,%s,%s,%s,'ready') ON CONFLICT(id) DO NOTHING''',
         (envelope['identifier'], base_row['version_id'], payload['climbId'],
@@ -287,16 +405,45 @@ def verify(db, row, candidate):
         raise EvidenceChanged('retraction_base')
     ids = retraction['heldFactIds']
     still = db.execute(f'''SELECT f.id::text id,f.field,btrim(f.value#>>'{{}}') value FROM facts f
-        WHERE f.id=ANY(%s::uuid[]) AND {held_sql('f')}''', (ids,)).fetchall()
+        WHERE f.id=ANY(%s::uuid[]) AND {held_sql('f')}''', (ids,)).fetchall() if ids else []
     if sorted(r['id'] for r in still) != sorted(ids):
         raise EvidenceChanged('retraction_hold_lifted')
     payload = row['payload']
     before = next(r for r in base['payload']['records'] if r['id'] == payload['climbId'])['fields']
     after = next(r for r in payload['records'] if r['id'] == payload['climbId'])['fields']
     expected = retract(before, [(r['field'], r['value']) for r in still])
-    if expected is None or not only_removals(before, after) or \
+    if expected is None or (still and not only_removals(before, after)) or \
             {k: v for k, v in expected[0].items() if k != 'unverified'} != {k: v for k, v in after.items() if k != 'unverified'}:
         raise EvidenceChanged('retraction_content')
+    verify_context(db, payload, base['payload'], retraction)
+
+
+def verify_context(db, payload, base, retraction):
+    """At seal: every record but the climb is the base delivery's (its own rock, or context at a sibling's newer
+    revision), or, for a context refresh, exactly the sibling delivery's access and containers, still delivered; and only
+    records the climb's head held are released."""
+    from .climb_assembly import EvidenceChanged
+    mine = {r['id']: r for r in base['records']}
+    theirs = {}
+    if retraction.get('contextOutboxId'):
+        source = db.execute("SELECT payload FROM climb_outbox WHERE id=%s AND state='delivered'", (retraction['contextOutboxId'],)).fetchone()
+        if not source or str(source['payload']['revisionId']) != retraction['contextFrom']['revisionId']:
+            raise EvidenceChanged('refresh_context_source')
+        theirs = {r['id']: r for r in source['payload']['records']
+                  if r['id'] != source['payload']['climbId'] and r['fields']['kind'] in REFRESHED}
+    for record in payload['records']:
+        if record['id'] == payload['climbId']:
+            continue
+        if theirs and record['fields']['kind'] in REFRESHED:
+            if theirs.get(record['id']) != record:
+                raise EvidenceChanged('refresh_context_content')
+        elif record['id'] not in mine or mine[record['id']]['fields']['kind'] != record['fields']['kind']:
+            raise EvidenceChanged('retraction_context')
+    if theirs and sorted(r for r in theirs) != sorted(r['id'] for r in payload['records'] if r['id'] in theirs):
+        raise EvidenceChanged('refresh_context_content')
+    released = set(payload.get('releaseContextIds') or [])
+    if not released <= set(mine) or released & {r['id'] for r in payload['records']}:
+        raise EvidenceChanged('refresh_release')
 
 
 # Off until switched on (sidecar-e7 decides when retractions start, after a preview):
@@ -323,7 +470,7 @@ def preview(db, *, snapshot=None, limit=READS_PER_PASS, climbs=()):
     if snapshot is None:
         from .climb_assembly import snapshot
     owners, out = {}, []
-    rows = [r for r in db.execute(CANDIDATES_SQL).fetchall() if not climbs or any(r['climb_id'].startswith(c) for c in climbs)]
+    rows = [r for r in candidates(db) if not climbs or any(r['climb_id'].startswith(c) for c in climbs)]
     for row in rows[:limit]:
         if row['source_id'] not in owners:
             owners[row['source_id']] = snapshot(row['source_id'])
@@ -337,7 +484,8 @@ def preview(db, *, snapshot=None, limit=READS_PER_PASS, climbs=()):
         out.append({'climbId': row['climb_id'], 'work': row['work'], 'outcome': 'would_queue',
                     'revision': envelope['payload']['revision'], 'climbRecordRevision': climb['revision'],
                     'removed': envelope['retraction']['removed'], 'gearNotes': (climb['fields'].get('roped') or {}).get('gearNotes'),
-                    'contextMoved': moved})
+                    'contextMoved': moved, 'released': envelope['payload']['releaseContextIds'],
+                    'contextFrom': envelope['retraction'].get('contextFrom')})
     return out
 
 
@@ -354,7 +502,7 @@ def maintain(db, *, clock=None, snapshot=None):
         from .climb_assembly import cached_snapshot
         snapshot = lambda source_id: cached_snapshot(source_id, db=db)
     owners, judged, queued, reads = {}, [], [], 0
-    for row in db.execute(CANDIDATES_SQL).fetchall():
+    for row in candidates(db):
         if len(queued) >= PER_PASS or reads >= READS_PER_PASS:
             break
         if row['source_id'] not in owners:
