@@ -214,6 +214,28 @@ class BookRegionGoverns(unittest.TestCase):
             self.assertIsNotNone(self.retraction_decided(db, old))
             db.rollback()
 
+    # pdurso / Vale das Acácias (2026-11-21, after 16g): the outline had left the book region reading UNRESOLVED ("Serra da Estrela is not printed"), and climb_work.context dropped every such parent: the moved area had none (source_parent_unresolved) and the assembler generated a region "Pedra do Urso · region" over the owner's area.
+    def test_the_book_region_is_kept_as_a_parent_the_outline_left_unresolved_once_it_governs(self):
+        from rockingest_engine import climb_work
+        source, base = self.ready_fact()
+        with connect() as db:
+            version, region, area, book = self.outline(db, base, source, book_entity=True)
+            subject = lambda key: str(db.execute('SELECT source_subject_id FROM source_entity_bindings WHERE entity_key=%s',
+                                                 (key,)).fetchone()['source_subject_id'])
+            area_subject, book_subject = subject(area), subject(book)
+            structure = {'nodes': {}, 'legacy': {book_subject: None}, 'legacyRocks': {}}
+
+            def reader(db, version_id, batch):
+                return [{'revision_id': 'r-area', 'created_at': 1, 'payload': {
+                    'operation': 'upsert', 'field': 'subject_relation', 'sourceSubjectId': area_subject,
+                    'value': {'relation': 'parent', 'targetSourceSubjectId': book_subject}}}] if area_subject in batch else []
+            off, _rows = climb_work.context(db, version['id'], area_subject, structure, reader=reader)
+            self.assertNotIn(book_subject, off, 'before the switch: as the outline says')
+            book_reading.switch_outline_regions(db, True, 'test', uid())
+            on, _rows = climb_work.context(db, version['id'], area_subject, structure, reader=reader)
+            self.assertIn(book_subject, on)
+            db.rollback()
+
     def test_no_second_relation_when_one_to_the_book_region_is_in_force(self):
         source, base = self.ready_fact()
         with connect() as db:

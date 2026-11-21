@@ -363,6 +363,13 @@ def changed(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb
         (version_id, asset, sorted(related), climb, unit_id, sorted(related), root, asset))
 
 
+def book_region_parent(db, version_id):
+    """The subject of the source's governing book region (climb_preparation.book_region_subject), or None."""
+    from .climb_preparation import book_region_subject
+    version = db.execute('SELECT id,source_id FROM versions WHERE id=%s', (version_id,)).fetchone()
+    return book_region_subject(db, version) if version else None
+
+
 def context(db, version_id, subject_id, structure=None, chain_parents=None, reader=None):
     """Retrieve asserted ancestors, including competing/unpublished parents.
 
@@ -382,6 +389,10 @@ def context(db, version_id, subject_id, structure=None, chain_parents=None, read
     collected = {}
     legacy = (structure or {}).get('legacy', {})
     rocks = (structure or {}).get('legacyRocks', {})
+    # At the REGION level the book reading governs (sidecar-e7's ruling, 2026-11-21): the source's book region stays a
+    # parent even where the verified outline left that reading UNRESOLVED (pdurso: "Serra da Estrela is not printed").
+    # Dropped, the moved area had no parent: source_parent_unresolved and a generated "Pedra do Urso · region".
+    governed = book_region_parent(db, version_id) if structure else None
 
     def mapped(subject, parents):
         if chain_parents is not None:
@@ -392,7 +403,7 @@ def context(db, version_id, subject_id, structure=None, chain_parents=None, read
             return {rocks[subject]}
         result = set()
         for parent in parents:
-            if parent in legacy:
+            if parent in legacy and parent != governed:
                 if legacy[parent]:
                     result.add(legacy[parent])
             else:
