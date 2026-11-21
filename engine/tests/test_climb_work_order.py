@@ -622,11 +622,16 @@ class SharedSectorQuestionsEnterTheWindow(unittest.TestCase):
                         return []
                 return R()
         first = {'id': 'u', 'kind': 'climb_assess', 'version_id': 'v'}
+        order._shared.clear()
+        self.addCleanup(order._shared.clear)
         self.assertIsNone(order.preparation(Db(), first, ['climb_assess', 'climb_verify_absence']))
+        # The shared set is its own read, cached per version (shared_questions, 16i); the window ranks with it.
         sql, params = seen[0]
         self.assertIn("cr.kind IN ('omission:approach','omission:location')", sql, 'sector-scoped elements only')
         self.assertIn('HAVING count(DISTINCT cw.id)>=2', sql, 'listed by several climbs: a shared question')
+        self.assertEqual(params, ('v',))
+        sql, params = seen[1]
         self.assertIn('WHEN s.id IS NOT NULL THEN 2', sql)
         self.assertIn('ORDER BY e.access DESC NULLS LAST,e.climbs DESC NULLS LAST', sql, 'access first, then the climbs it holds')
         self.assertNotIn("input->>'assessmentScope'", sql, 'never read from the 15-25 KB inputs')
-        self.assertEqual(params[:2], ('v', 'v'))
+        self.assertEqual(params[3], 'v')

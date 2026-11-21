@@ -16,6 +16,38 @@ RANKING = 'climb-completion-cost-v6'
 DISCOVERY_ERRORS = {'physical_rock_unresolved', 'climb_location_not_established'}
 MAX_CLIMBS = 10000
 ACTION = 'rocksuite.climb_work_scheduled'
+# The shared sector questions of a version (shared_questions), reused this long: preparation() runs on every dispatch
+# attempt of a version's climb lane, and the set cost 683 ms and 5.35 GB of buffer reads per call on Cabo da Roca
+# (2026-11-21 15:45: ~30 calls a minute, 159 GB/min on climb_requirements). It only orders the window, so a new shared
+# question waits at most this long for its preference.
+SHARED_SECONDS = 120
+_shared = {}
+
+
+def shared_sql():
+    from .climb_requirements import current_generation_sql
+    return '''SELECT x.id::text id,max((cr.kind='omission:approach')::int) access,count(DISTINCT cw.id) climbs
+        FROM climb_requirements cr CROSS JOIN LATERAL unnest(cr.work_ids) x(id)
+        JOIN climb_dependencies cd ON cd.requirement_id=cr.id JOIN climb_work cw ON cw.id=cd.work_id
+        WHERE cr.version_id=%s AND cr.kind IN ('omission:approach','omission:location')
+        AND cw.state NOT IN ('imported','withdrawn','superseded') AND cd.generation='''+current_generation_sql('cw')+'''
+        GROUP BY x.id HAVING count(DISTINCT cw.id)>=2'''
+
+
+def shared_questions(db, version_id, *, clock=None):
+    """{unit id: (access, climbs)}: a version's shared SECTOR questions (one omission requirement listing the work of two or
+    more climbs), read once per SHARED_SECONDS per version."""
+    import time
+    now = (clock or time.monotonic)()
+    key = str(version_id)
+    hit = _shared.get(key)
+    if hit and now - hit[0] < SHARED_SECONDS:
+        return hit[1]
+    value = {r['id']: (int(r['access']), int(r['climbs'])) for r in db.execute(shared_sql(), (version_id,)).fetchall()}
+    if len(_shared) >= 256:
+        _shared.clear()
+    _shared[key] = (now, value)
+    return value
 
 
 def preparation(db, first, kinds):
@@ -29,7 +61,6 @@ def preparation(db, first, kinds):
     if not first or not first['kind'].startswith('climb_'):
         return first
     from .climb_work import preparation_sql
-    from .climb_requirements import current_generation_sql
     # A photo's bounded cleanup/review/localization chain keeps its original
     # queue position. Otherwise every new follow-up falls outside this window
     # again (Cabo, 2026-11-16: a finished cleanup's review behind 1,033 jobs).
@@ -41,14 +72,11 @@ def preparation(db, first, kinds):
     # A shared SECTOR question (its approach or its position) is one question for every climb of its sector, listed by each
     # one's requirement. Asked by ordinal it waited behind thousands of single-climb questions: Adraga's approach question
     # held all 7 of its climbs, blocked on nothing else, behind ~5,000 older ones (Cabo, 2026-11-20). Found from the
-    # requirements' ids, never from the 15-25 KB inputs; ~0.3 s on Cabo.
+    # requirements' ids, never from the 15-25 KB inputs; read per version at most every SHARED_SECONDS (shared_questions).
+    shared = shared_questions(db, first['version_id'])
+    ids = sorted(shared)
     rows = db.execute('''WITH shared AS MATERIALIZED (
-        SELECT x.id,max((cr.kind='omission:approach')::int) access,count(DISTINCT cw.id) climbs
-        FROM climb_requirements cr CROSS JOIN LATERAL unnest(cr.work_ids) x(id)
-        JOIN climb_dependencies cd ON cd.requirement_id=cr.id JOIN climb_work cw ON cw.id=cd.work_id
-        WHERE cr.version_id=%s AND cr.kind IN ('omission:approach','omission:location')
-        AND cw.state NOT IN ('imported','withdrawn','superseded') AND cd.generation='''+current_generation_sql('cw')+'''
-        GROUP BY x.id HAVING count(DISTINCT cw.id)>=2),
+        SELECT s.id::uuid id,s.access,s.climbs FROM unnest(%s::text[],%s::int[],%s::bigint[]) AS s(id,access,climbs)),
       eligible AS MATERIALIZED (
         SELECT u.id,u.kind,u.ordinal,s.access,s.climbs,
           CASE WHEN u.kind IN ('climb_outline_read','climb_outline_verify') THEN 0
@@ -79,7 +107,8 @@ def preparation(db, first, kinds):
             'planId',u.input#>'{topoVerification,planId}'),
           'climb',jsonb_build_object('id',u.input#>'{climb,id}','kind',u.input#>'{climb,kind}')) input
       FROM picked p JOIN units u ON u.id=p.id ORDER BY p.stage_rank,p.chain_ordinal,p.ordinal''',
-        (first['version_id'], first['version_id'], [kind for kind in kinds if kind.startswith('climb_')])).fetchall()
+        (ids, [shared[i][0] for i in ids], [shared[i][1] for i in ids], first['version_id'],
+         [kind for kind in kinds if kind.startswith('climb_')])).fetchall()
     # The fenced candidate set above already applied the requirement boundary
     # (preparation_sql): admitted work ids, unfinished photo assets and sector
     # inventory coverage, exactly what eligible_units() would re-check here from
