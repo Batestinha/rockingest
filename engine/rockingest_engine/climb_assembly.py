@@ -729,9 +729,12 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     if owner_holds(candidate['records'], head, last, release, candidate['retireLegacyContext'], added,
                    owner=owner, version=version, approvals=approvals.values()):
         # Nothing would change at the owner: no envelope, no revision, one recorded no-op (climb_work: imported, or
-        # pending while the owner holds that head incomplete).
+        # pending while the owner holds that head incomplete). Completeness as the owner computes it now, from its graph
+        # (imports[].complete): a receipt's flag is fixed at accept time, and a topo another climb delivers can complete
+        # this one without a revision of it (a2, 2026-11-21).
+        live = next((i for i in owner.get('imports') or () if i.get('id') == candidate['id'] and 'complete' in i), None)
         candidate['deliveryUnchanged'] = {'revisionId': str(head['revision_id']), 'revision': int(head['revision']),
-                                          'complete': bool((last.get('receipt') or {}).get('complete'))}
+                                          'complete': bool(live['complete'] if live else (last.get('receipt') or {}).get('complete'))}
         db.execute('UPDATE climb_assemblies SET candidate=%s WHERE id=%s', (Jsonb(candidate), identifier))
         if not db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (identifier, UNCHANGED)).fetchone():
             audit(db, None, UNCHANGED, identifier, {'climbId': candidate['id'], 'headRevisionId': str(head['revision_id']),

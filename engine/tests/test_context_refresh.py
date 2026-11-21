@@ -39,6 +39,7 @@ class TheOwnerHoldsItAlready(unittest.TestCase):
 
     def test_a_head_the_owner_holds_incomplete_is_not_sent_again_unchanged(self):
         # 22 of 107 deliveries on 2026-11-21 were accepted incomplete; the 2026-11-20 rule re-sent each on every re-judge.
+        # The owner re-judges completeness itself from its graph on every read (a2, 2026-11-21): a re-send changes nothing.
         self.assertTrue(self.holds(last={**LAST, 'receipt': {'complete': False}}))
 
     def test_a_replaced_contribution_is_news_only_while_the_owner_still_holds_it(self):
@@ -86,7 +87,9 @@ class TheNoOpIsRecordedAndTheClimbStaysImported(unittest.TestCase):
         self.assertIn('receipt,payload FROM climb_outbox', source[:noop])
         block = source[noop:source.index('climb_record_revisions')]
         self.assertIn('audit(db, None, UNCHANGED, identifier', block)
-        self.assertIn("'complete': bool((last.get('receipt') or {}).get('complete'))", block)
+        self.assertIn("for i in owner.get('imports') or () if i.get('id') == candidate['id'] and 'complete' in i", block)
+        self.assertIn("'complete': bool(live['complete'] if live else (last.get('receipt') or {}).get('complete'))", block,
+                      'the owner recomputes completeness on every read; a receipt flag is fixed at accept time')
         self.assertIn('return', block)
         self.assertNotIn('INSERT INTO climb_outbox', block)
 
