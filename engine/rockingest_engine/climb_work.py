@@ -596,6 +596,9 @@ def maintain(db):
     # Bolt-condition and rebolted cells read as protection, gear or hazard are held from climbs (bolt_cells).
     from .bolt_cells import maintain as hold_bolt_cells
     guarded(db, 'bolt_cells', hold_bolt_cells)
+    # A delivered climb still carrying a held value is re-delivered without it, whatever else it waits for (climb_retraction).
+    from .climb_retraction import maintain as retract_held_values
+    guarded(db, 'retraction', retract_held_values)
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.
