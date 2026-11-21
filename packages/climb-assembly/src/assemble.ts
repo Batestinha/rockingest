@@ -51,6 +51,9 @@ const AssemblyInputSchema=z.object({sourceId:z.string().uuid(),rows:z.array(z.ob
   outlineEvidence:z.record(z.string().uuid(),z.string().uuid()).optional(),
   /** Access a reading states about a rock or sector, by the outline sector holding it: reading subject -> sector subject. */
   outlineAccess:z.record(z.string().uuid(),z.string().uuid()).optional(),
+  /** Live containers the OTHER parts of this source's declared book hold (source_guide_parts), as the owner shows them. */
+  bookRecords:z.array(z.object({id:z.string(),kind:z.string(),name:z.string().nullable(),parentId:z.string().nullable(),
+    stage:z.string().nullable()}).strict()).max(5000).optional(),
 }).strict();
 /** Facts the verified outline owns for its places. */
 const OUTLINE_STRUCTURE=new Set(['name','source_name','subject_relation']);
@@ -185,6 +188,14 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
   for(const [subject,parent] of Object.entries(input.parentOverrides??{}))placeParent.set(subject,parent);
   const holdsThisSource=(s:RecordState)=>s.record.sources.some(x=>x.sourceId===input.sourceId)||
     s.contributions.some(c=>!c.withdrawn&&isClimbSourceContribution(c.key,input.sourceId,c.fields));
+  // A part of a declared book (one guide split over several files) shares the book's places: its region or area named
+  // like one another part already delivered is that record (Pedra do Urso, 2026-11-21: sectubaraog and sectdesertos each
+  // read their own "Serra da Estrela" › "Pedra do Urso" beside pdurso's live f5a4f7b1 › 233739f0). Same kind, name and
+  // parent as for this source's own records; exactly one live match, or none.
+  const held=new Map<string,{id:string;kind:string;name:string|null;parentId:string|null;stage:string|null}>();
+  for(const s of input.snapshot.records)if(holdsThisSource(s))held.set(s.record.id,{id:s.record.id,kind:s.record.kind,
+    name:s.record.name??null,parentId:s.record.parentId??null,stage:s.record.stage??null});
+  for(const r of input.bookRecords??[])if(!held.has(r.id))held.set(r.id,r);
   const sameNamed=new Map<string,string>();
   const containerOf=(subject:string):string|null=>owned(subject)??adopted.get(subject)??sameNamed.get(subject)??null;
   for(let pass=0;pass<4;pass++){
@@ -194,9 +205,9 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       const parentSubject=placeParent.get(subject);
       const parent=parentSubject?containerOf(parentSubject):null;
       if(parentSubject&&!parent)continue;  // its parent is not yet an owner record: a later pass, or none
-      const found=input.snapshot.records.filter(s=>s.record.kind===kind&&s.record.stage!=='ARCHIVED'&&placeNameKey(s.record.name)===key&&
-        (s.record.parentId??null)===parent&&holdsThisSource(s));
-      if(found.length===1)sameNamed.set(subject,found[0]!.record.id);
+      const found=[...held.values()].filter(r=>r.kind===kind&&r.stage!=='ARCHIVED'&&placeNameKey(r.name??'')===key&&
+        (r.parentId??null)===parent);
+      if(found.length===1)sameNamed.set(subject,found[0]!.id);
     }
   }
   const canonical=(subject:string)=>owned(subject)??adopted.get(subject)??sameNamed.get(subject)??

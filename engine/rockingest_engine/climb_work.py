@@ -1245,6 +1245,7 @@ def _complete(work_id, generation):
         label = next((s for s in labels(db) if s['sourceId']==str(version['source_id'])), None)
     phase('media')
     owner = assembly.cached_snapshot(str(version['source_id']))
+    book = assembly.book_records(str(version['source_id']))
     phase('owner_snapshot')
     raw = [{'sequence':i+1,'receivedAt':r['created_at'].isoformat(), 'fact':{**r['payload'],
         'approval':{'kind':'system_derivation' if r['automatic'] else 'fact_decision'}}} for i,r in enumerate(rows)]
@@ -1254,6 +1255,7 @@ def _complete(work_id, generation):
         **({'parentOverrides':overrides} if overrides else {}),
         **({'outlineEvidence':evidence} if evidence else {}),
         **({'outlineAccess':access} if access else {}),
+        **({'bookRecords':book} if book else {}),
         **({'sourceLabel':{k:v for k,v in label.items() if k!='sourceId'}} if label else {})})
     candidate.update(_workId=work_id,_generation=generation,
         evidenceRevisionIds=sorted(str(r['revision_id']) for r in rows if r['payload']['sourceSubjectId'] in candidate['dependencies']),
