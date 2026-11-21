@@ -646,7 +646,8 @@ def queue(db, version, payload, owner=None):
     assembly=db.execute('SELECT * FROM climb_assemblies WHERE id=%s',(payload['assembly']['id'],)).fetchone()
     if not assembly or assembly['state']!='ready' or str(assembly['version_id'])!=str(version['id']) or assembly['climb_id']!=payload['climbId'] or         [{k:v for k,v in r.items() if k!='revision'} for r in payload['records']]!=assembly['candidate']['records']:
         raise ValueError('climb_assembly_binding')
-    if payload['operation']=='UPSERT':
+    if payload['operation']=='UPSERT' and not assembly['candidate'].get('retraction'):
+        # A retraction (climb_retraction) sends only what the owner holds minus held values: no new evidence to gate.
         candidate=assembly['candidate'];dependencies=candidate['dependencies']
         from .climb_proposals import review_held
         if review_held(db,version['id'],version['source_id'],candidate):
@@ -904,6 +905,11 @@ def proof(db, body, *, recent=True):
         return seal(row,candidate)
     if source_rebuild_held(db,row['source_id']):raise ValueError('climb_source_rebuild_held')
     if db.execute('SELECT 1 FROM climb_withdrawal_requests WHERE source_id=%s',(row['source_id'],)).fetchone():raise EvidenceChanged('source_withdrawal')
+    if candidate['candidate'].get('retraction'):
+        # Exactly its base delivery minus values still held: the new-evidence gates below guard nothing here.
+        from .climb_retraction import verify as verify_retraction
+        verify_retraction(db,row,candidate['candidate'])
+        return seal(row,candidate)
     from .climb_processing import declared_pending
     if not processing_gate(db, row['version_id'], settlement_subjects(candidate['candidate'])) and not declared_pending(candidate['candidate'],'source_review'):
         raise ValueError('climb_processing_pending')
@@ -997,6 +1003,10 @@ def accepted(db,row,receipt):
             WHERE source_id=%s AND climb_id=%s''',(row['source_id'],row['climb_id']))
         candidate=db.execute('SELECT subject_id FROM climb_assemblies WHERE id=%s',(row['assembly_id'],)).fetchone()
         return [str(candidate['subject_id'])] if candidate else None
+    from .climb_retraction import is_retraction
+    if receipt['operation']=='UPSERT' and is_retraction(db,row['assembly_id']):
+        # The owner holds the climb minus its held values; its work still waits for what it waited for.
+        return None
     db.execute('''UPDATE climb_work SET state=%s,last_progress_at=now(),updated_at=now()
         WHERE source_id=%s AND climb_id=%s AND state<>%s''',
         ('imported' if receipt['operation']=='UPSERT' and receipt['complete'] else 'pending' if receipt['operation']=='UPSERT' else 'withdrawn',row['source_id'],row['climb_id'],
@@ -1062,6 +1072,13 @@ def resume_deliveries(db):
     return resumed
 
 
+def retraction_row(db,row):
+    """A delivered retraction wakes nothing: its climb's work is unchanged, and a wake without subjects would ask
+    for the whole version."""
+    from .climb_retraction import is_retraction
+    return is_retraction(db,row['assembly_id'])
+
+
 @DBOS.step(name='deliver_rocksuite_climb_once')
 def deliver_once(delivery_id, attempt):
     with connect() as db:
@@ -1078,8 +1095,8 @@ def deliver_once(delivery_id, attempt):
             response=client.get(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN']+'/v1/climbing/climb-deliveries/'+delivery_id+'/receipt',
                 params={'payloadSha256':row['payload_sha256']},headers={'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')})
         if response.is_success:
-            with connect() as db:subjects=accepted(db,row,checked_json(response))
-            wake(row,subjects=subjects)
+            with connect() as db:subjects=accepted(db,row,checked_json(response));quiet=retraction_row(db,row)
+            if not quiet:wake(row,subjects=subjects)
             return
         if response.status_code!=404:raise RuntimeError('climb_receipt_lookup_pending')
         compiler('validate', row['payload'])
@@ -1116,8 +1133,8 @@ def deliver_once(delivery_id, attempt):
             if terminal_refusal(response.status_code, refusal):
                 raise CompilerFailure('climb_rules_refused', json.dumps(refusal,sort_keys=True)[:DETAIL_BYTES])
             receipt=checked_json(response)
-        with connect() as db:subjects=accepted(db,row,receipt)
-        wake(row,subjects=subjects)
+        with connect() as db:subjects=accepted(db,row,receipt);quiet=retraction_row(db,row)
+        if not quiet:wake(row,subjects=subjects)
         return
     except Exception as error:
         code = str(error) if isinstance(error, (ValueError, RuntimeError)) else 'climb_service_unavailable'
@@ -1127,7 +1144,8 @@ def deliver_once(delivery_id, attempt):
                 audit(db,None,'rocksuite.climb_delivery.superseded',delivery_id,
                       {'reason':code,**({'check':error.check} if isinstance(error,EvidenceChanged) else {}),
                        **({'detail':error.detail} if getattr(error,'detail',None) else {})})
-            wake(row,climb_id=row['climb_id'])
+                quiet=retraction_row(db,row)
+            if not quiet:wake(row,climb_id=row['climb_id'])
             return
         with connect() as db:
             db.execute("UPDATE climb_outbox SET state='waiting',attempt=%s,error_code=%s WHERE id=%s", (attempt+1, code[:200], delivery_id))

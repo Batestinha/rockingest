@@ -1,0 +1,178 @@
+"""A delivered climb still carrying a held value is re-delivered as exactly that revision minus the value, whatever its
+new candidate waits for (Cabo da Roca, 2026-11-21: 17 blocked climbs kept bolt-condition cells as gearNotes)."""
+import copy
+import inspect
+import unittest
+
+from rockingest_engine import climb_assembly, climb_retraction as retraction, climb_work
+from rockingest_engine.climb_assembly import stable_id, wire_digest
+
+
+def record(identifier, kind, revision, **fields):
+    return {'id': identifier, 'revision': revision, 'aliases': [], 'replaces': [], 'evidenceIds': [],
+            'fields': {'kind': kind, 'name': identifier, **fields}}
+
+
+def delivered(gear='Good', description='A fine slab.', grade='6a', area_revision=2):
+    climb = record('climb', 'ROUTE', 3, grade={'system': 'UNSPECIFIED', 'value': grade}, description=description,
+                   roped={'gearNotes': gear, 'boltCount': None, 'schemaVersion': 1}, sources=[{'subjectId': 's1'}])
+    return {'schemaVersion': 2, 'contract': 'c', 'idempotencyKey': 'k4', 'sourceId': 'src', 'sourceDocumentId': 'v1',
+            'sourceSha256': 'h', 'climbId': 'climb', 'revision': 4, 'revisionId': 'r4', 'previousRevisionId': 'r3',
+            'operation': 'UPSERT', 'records': [climb, record('area', 'AREA', area_revision)], 'approvals': [],
+            'sources': [{'sourceDocumentId': 'v1', 'sha256': 'h'}], 'releaseContextIds': [], 'withdrawal': None,
+            'retireLegacyContext': [], 'assembly': {'id': 'a4', 'recipe': 'x', 'rulesVersion': 6, 'dependencySha256': 'd',
+                                                    'completedAt': 't', 'assessmentIds': []}}
+
+
+HEAD = {'climb_id': 'climb', 'operation': 'UPSERT', 'revision': 4, 'revision_id': 'r4', 'context_ids': ['area']}
+
+
+def revisions(base):
+    return {r['id']: {'revision': r['revision'], 'accepted_revision': r['revision'],
+                      'content_sha256': wire_digest({k: v for k, v in r.items() if k != 'revision'})}
+            for r in base['records']}
+
+
+def build(base, held, *, revs=None, newer=None, head=HEAD):
+    return retraction.build(base, head, held, revs if revs is not None else revisions(base), newer=newer,
+                            next_revision=lambda record_id, hashed: 4, stable_id=stable_id, wire_digest=wire_digest)
+
+
+def climb_of(payload):
+    return next(r for r in payload['records'] if r['id'] == payload['climbId'])
+
+
+class OnlyWholeHeldValuesGo(unittest.TestCase):
+    def test_a_line_a_paragraph_and_nothing_else(self):
+        fields = {'roped': {'gearNotes': 'Friends.\nGood'}, 'description': 'A slab.\n\nHazards: Bad\n\nHistory: 1998'}
+        out, removed = retraction.retract(fields, [('protection', 'Good'), ('hazard', 'Bad')])
+        self.assertEqual(out['roped']['gearNotes'], 'Friends.')
+        self.assertEqual(out['description'], 'A slab.\n\nHistory: 1998')
+        self.assertEqual([r['path'] for r in removed], ['roped.gearNotes', 'description'])
+        self.assertTrue(retraction.only_removals(fields, out))
+
+    def test_the_longer_value_goes_first(self):
+        # b9558444 "Subida e destrepe sem top": held "No" and "No bolts", delivered "No bolts".
+        out, removed = retraction.retract({'roped': {'gearNotes': 'No bolts'}}, [('protection', 'No'), ('protection', 'No bolts')])
+        self.assertEqual((out['roped']['gearNotes'], [r['value'] for r in removed]), ('', ['No bolts']))
+
+    def test_a_held_value_merged_into_a_longer_line_is_never_cut_out(self):
+        self.assertIsNone(retraction.retract({'roped': {'gearNotes': 'Bolts Good, bring friends'}}, [('protection', 'Good')]))
+        out, removed = retraction.retract({'roped': {'gearNotes': 'Nothing fixed.'}}, [('protection', 'No')])
+        self.assertEqual((out['roped']['gearNotes'], removed), ('Nothing fixed.', []), 'a word, not a substring')
+
+    def test_any_other_change_is_not_a_removal(self):
+        before = {'roped': {'gearNotes': 'Good'}, 'grade': {'value': '6a'}}
+        self.assertFalse(retraction.only_removals(before, {'roped': {'gearNotes': ''}, 'grade': {'value': '6b'}}))
+        self.assertFalse(retraction.only_removals(before, {'roped': {'gearNotes': 'Great'}, 'grade': {'value': '6a'}}))
+        self.assertTrue(retraction.only_removals(before, {'roped': {'gearNotes': ''}, 'grade': {'value': '6a'}}))
+
+
+class TheEnvelope(unittest.TestCase):
+    def test_a_removal_only_climb_goes_out_at_head_plus_one(self):
+        """(a) Blocked or not, the climb's work is not consulted: the base is what the owner holds."""
+        envelope, reason = build(delivered(), [('f1', 'protection', 'Good')])
+        self.assertIsNone(reason)
+        payload = envelope['payload']
+        self.assertEqual((payload['revision'], payload['previousRevisionId'], payload['operation']), (5, 'r4', 'UPSERT'))
+        self.assertEqual(climb_of(payload)['fields']['roped']['gearNotes'], '')
+        self.assertEqual(envelope['retraction']['heldFactIds'], ['f1'])
+        self.assertEqual((payload['releaseContextIds'], payload['retireLegacyContext']), ([], []))
+
+    def test_nothing_new_goes_out(self):
+        """(b) Whatever the new candidate says (a changed grade), the retraction carries the delivered one."""
+        base = delivered(grade='6a')
+        envelope, _ = build(base, [('f1', 'protection', 'Good')])
+        before, after = climb_of(base)['fields'], climb_of(envelope['payload'])['fields']
+        self.assertEqual(after['grade'], {'system': 'UNSPECIFIED', 'value': '6a'})
+        self.assertEqual({k: v for k, v in after.items() if k != 'roped'}, {k: v for k, v in before.items() if k != 'roped'})
+        self.assertEqual(envelope['payload']['records'][1], base['records'][1], 'context exactly as delivered')
+
+    def test_a_value_not_found_whole_sends_nothing(self):
+        """(c)"""
+        self.assertEqual(build(delivered(gear='Bolts Good, bring friends'), [('f1', 'protection', 'Good')]),
+                         (None, 'held_value_inside_text'))
+        self.assertEqual(build(delivered(gear='Friends.'), [('f1', 'protection', 'Good')]), (None, 'nothing_held'))
+
+    def test_once_retracted_a_second_pass_finds_nothing(self):
+        """(d) The retraction's own payload, as the owner's new head, has nothing left to take out."""
+        first, _ = build(delivered(), [('f1', 'protection', 'Good')])
+        head = {**HEAD, 'revision': 5, 'revision_id': first['payload']['revisionId']}
+        self.assertEqual(build(first['payload'], [('f1', 'protection', 'Good')], head=head), (None, 'nothing_held'))
+
+    def test_the_assembler_never_brings_a_held_value_back(self):
+        """(d) The ordinary path reads approved and open readings without held cells (bolt_cells)."""
+        self.assertIn('AND NOT {bolt_held}', climb_assembly._APPROVED_SQL)
+        from rockingest_engine import climb_proposals
+        self.assertIn("held_sql('f')", inspect.getsource(climb_proposals.proposed_rows))
+
+    def test_a_delivery_in_flight_or_a_moved_head_waits(self):
+        """(e)"""
+        self.assertIn("state IN ('pending','waiting')", inspect.getsource(retraction.plan))
+        self.assertEqual(build(delivered(), [('f1', 'protection', 'Good')], head={**HEAD, 'revision_id': 'r5'}),
+                         (None, 'owner_head_moved'))
+        self.assertEqual(build(delivered(), [('f1', 'protection', 'Good')], head=None), (None, 'owner_head_moved'))
+
+    def test_context_a_sibling_moved_goes_at_its_newer_revision_or_the_climb_waits(self):
+        """(f)"""
+        base = delivered(area_revision=2)
+        moved = record('area', 'AREA', 3, description='Now with a parking.')
+        revs = revisions(base)
+        revs['area'] = {'revision': 3, 'accepted_revision': 3,
+                        'content_sha256': wire_digest({k: v for k, v in moved.items() if k != 'revision'})}
+        envelope, reason = build(base, [('f1', 'protection', 'Good')], revs=revs, newer={('area', 3): moved})
+        self.assertIsNone(reason)
+        self.assertEqual(envelope['payload']['records'][1], moved)
+        self.assertEqual(build(base, [('f1', 'protection', 'Good')], revs=revs, newer={}), (None, 'context_moved'))
+        revs['area'] = {**revs['area'], 'accepted_revision': 2}
+        self.assertEqual(build(base, [('f1', 'protection', 'Good')], revs=revs, newer={('area', 3): moved}),
+                         (None, 'context_unsettled'), 'a sent but unaccepted context revision')
+
+    def test_a_reference_or_a_withdrawal_is_left_alone(self):
+        base = delivered()
+        base['records'][1]['referenceRevision'] = 2
+        self.assertEqual(build(base, [('f1', 'protection', 'Good')]), (None, 'context_reference'))
+        withdrawn = {**delivered(), 'operation': 'WITHDRAW'}
+        self.assertEqual(build(withdrawn, [('f1', 'protection', 'Good')]), (None, 'not_an_upsert'))
+
+    def test_the_same_retraction_has_the_same_identity(self):
+        one, _ = build(delivered(), [('f1', 'protection', 'Good')])
+        two, _ = build(copy.deepcopy(delivered()), [('f1', 'protection', 'Good')])
+        self.assertEqual((one['identifier'], one['payload']['idempotencyKey']), (two['identifier'], two['payload']['idempotencyKey']))
+
+
+class ItsOwnSealAndNoSideEffects(unittest.TestCase):
+    def test_queue_skips_only_the_new_evidence_gates(self):
+        source = inspect.getsource(climb_assembly.queue)
+        self.assertIn("if payload['operation']=='UPSERT' and not assembly['candidate'].get('retraction'):", source)
+        self.assertIn("compiler('validateGraph'", source, "the owner's rules still apply")
+
+    def test_the_seal_proves_the_subset_after_the_source_guards(self):
+        source = inspect.getsource(climb_assembly.proof)
+        branch = source.index("if candidate['candidate'].get('retraction'):")
+        self.assertLess(source.index("compiler('validateGraph'"), branch)
+        self.assertLess(source.index("EvidenceChanged('source_withdrawal')"), branch)
+        self.assertLess(branch, source.index("processing_gate(db, row['version_id'], settlement_subjects("))
+        self.assertIn('verify_retraction(db,row,candidate', source)
+
+    def test_a_delivered_retraction_leaves_the_work_alone_and_wakes_nothing(self):
+        accepted = inspect.getsource(climb_assembly.accepted)
+        self.assertLess(accepted.index('is_retraction(db,row'), accepted.index('UPDATE climb_work SET state=%s'))
+        deliver = inspect.getsource(climb_assembly.deliver_once)
+        self.assertEqual(deliver.count('if not quiet:wake(row,subjects=subjects)'), 2)
+        self.assertIn("if not quiet:wake(row,climb_id=row['climb_id'])", deliver, 'nor does a refused one')
+
+    def test_a_refused_retraction_is_not_sent_again_unchanged(self):
+        source = inspect.getsource(retraction.enqueue_retraction)
+        self.assertIn("SELECT 1 FROM climb_outbox WHERE assembly_id=%s', (envelope['identifier'],)", source)
+
+    def test_off_until_switched_on_and_run_from_maintenance(self):
+        self.assertIn("guarded(db, 'retraction', retract_held_values)", inspect.getsource(climb_work.maintain))
+        source = inspect.getsource(retraction.maintain)
+        self.assertLess(source.index('if not enabled(db):'), source.index('_checked'))
+        with self.assertRaises(ValueError):
+            retraction.switch(None, True, '', 'r')
+
+
+if __name__ == '__main__':
+    unittest.main()
