@@ -23,7 +23,7 @@ With the switch on, every candidate is ranked by one number (Smith's rule, count
 Seat seconds (16i, 2026-11-21): the one Grok subscription runs one call at a time (provider_admission.exclusive_key),
 so a choice spends time on that seat, not a number of calls. With durations, calls become the expected seconds of the
 remaining call chain (each call's 7-day median, the version's own once it has DURATION_SAMPLES), and value is credit per
-seat-minute: a 12-minute understand costs about twenty 37-second reviews. A long call (over LONG_CALL_SECONDS) also waits
+seat-minute (age SEAT_AGE_CREDIT_PER_DAY): a 12-minute understand costs about twenty 37-second reviews. A long call (over LONG_CALL_SECONDS) also waits
 while climb-lane AI has been queued SHORT_WAIT_SECONDS and long calls already took LONG_SHARE of the last hour.
 
 A retained paid result still replays first, and a starved lane still gets its floor turn (interpretation_schedule).
@@ -37,6 +37,9 @@ import uuid
 
 ROOT_VALUE_SECONDS = 600
 AGE_CREDIT_PER_DAY = 0.5
+# Per seat-minute values run ~1.6x the per-call ones (a review is ~37 s), so age weighs 0.8 a day there: the 27-day Cabo
+# reviews keep the place 16h gave them (~#10), the break-even against a fresh review staying at ~15 climbs (sidecar-e7).
+SEAT_AGE_CREDIT_PER_DAY = 0.8
 EXPECTED_CALLS = {'review_interpretation': 1, 'repair_interpretation': 2, 'diagnose_interpretation': 3, 'understand': 2}
 CREDIT_TIMEOUT = '30s'
 SWITCH = 'interpretation.root_value_switch'
@@ -248,8 +251,10 @@ def value(candidate, held, last_started, now, known=None):
     """The one number choose() ranks by (module docstring): credit per seat-minute with durations (16i), else per call."""
     key = (str(candidate['version_id']), candidate['input'].get('rootId'))
     credit = (held.get(key) or {}).get('credit', 0.0) + awaited_credit(candidate.get('awaited_rank'))
-    cost = expected_seconds(candidate, known) / 60.0 if known is not None else calls(candidate.get('kind'))
-    return credit / cost + AGE_CREDIT_PER_DAY * waited_days(candidate, last_started, now)
+    if known is not None:
+        return (credit / (expected_seconds(candidate, known) / 60.0)
+                + SEAT_AGE_CREDIT_PER_DAY * waited_days(candidate, last_started, now))
+    return credit / calls(candidate.get('kind')) + AGE_CREDIT_PER_DAY * waited_days(candidate, last_started, now)
 
 
 def backing_off(candidate, now):
