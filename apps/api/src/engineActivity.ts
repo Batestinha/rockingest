@@ -1,6 +1,7 @@
 import type {Pool} from 'pg';
 import type {ActivityQuery} from './activity-contract.js';
 import {readSqlActivity} from './activity-sql.js';
+import {ReusedReading} from './reusedReading.js';
 
 /** What each kind of engine unit is doing, in the Hub's activities and in words people use. */
 const KINDS:[string,string,string,string][]=[
@@ -53,7 +54,28 @@ const UNCOUNTED=`SELECT count(*) FROM units u JOIN versions v ON v.id=u.version_
         (SELECT to_timestamp(w.updated_at/1000.0) FROM dbos.workflow_status w WHERE w.workflow_uuid=u.workflow_id),
         v.updated_at)>=$6::timestamptz))`;
 
-export function readEngineActivity(pool:Pool,query:ActivityQuery){
+// One reading per pool and query, shared by every caller (the Hub's activity provider, /background-work, any poll): concurrent
+// identical queries run the statement once, and a fulfilled reading is reused for ACTIVITY_REUSE_MS. Two callers ran it at the
+// same second, each near the 3 s statement timeout on a saturated host: 9 timeouts in pairs, 2026-11-21 01:52-01:55.
+const ACTIVITY_REUSE_MS=15_000;
+const ACTIVITY_KEYS=64;
+type ActivityPage=Awaited<ReturnType<typeof readSqlActivity>>;
+const readings=new WeakMap<Pool,Map<string,ReusedReading<ActivityPage>>>();
+
+export function readEngineActivity(pool:Pool,query:ActivityQuery):Promise<ActivityPage>{
+  let byQuery=readings.get(pool);
+  if(!byQuery){byQuery=new Map();readings.set(pool,byQuery);}
+  const key=JSON.stringify(query);
+  let reading=byQuery.get(key);
+  if(!reading){
+    if(byQuery.size>=ACTIVITY_KEYS){const oldest=byQuery.keys().next().value;if(oldest!==undefined)byQuery.delete(oldest);}
+    reading=new ReusedReading<ActivityPage>(ACTIVITY_REUSE_MS);
+    byQuery.set(key,reading);
+  }
+  return reading.read(()=>readEngineActivityNow(pool,query));
+}
+
+function readEngineActivityNow(pool:Pool,query:ActivityQuery){
   return readSqlActivity(pool,'climbing-ingest',`
     SELECT 'engine' AS kind,coalesce(k.activity,'web-captures') AS activity,
       jsonb_build_object('id',u.id,'title',s.display_name,'created_at',v.captured_at,
