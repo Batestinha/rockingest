@@ -93,13 +93,23 @@ def starved_lanes(db, candidates):
 
 
 def choose(candidates, costs, last_served=None, *, finish_reviews=False,
-           groups=None,occupied_families=(),history=None,read_awaited=False,starved=(),awaited_first=False):
+           groups=None,occupied_families=(),history=None,read_awaited=False,starved=(),awaited_first=False,
+           ranked=None):
     if not candidates: return None
     # Finish a retained paid response after a technical commit failure before
     # another full root rotation. Only its first replay qualifies; another
     # failure returns to ordinary fairness instead of renewing this priority.
     replays=[c for c in candidates if c.get('retained_result_retry',False)]
     if replays:return min(replays,key=lambda c:c['ordinal'])
+    if ranked is not None:
+        # One scale (root_value): held climbs released per call still needed, plus age. It replaces the cascade below
+        # (oldest source only, the two allowances, hinted repairs, lane cost), which starved recovery since 11-03. A
+        # starved lane keeps its floor turn.
+        if starved:
+            floor=[c for c in candidates if c['input'].get('lane','recovery') in starved]
+            if floor:return min(floor,key=lambda c:(c['ordinal'],str(c['id'])))
+        from .root_value import best
+        return best(candidates,ranked['held'],last_served,ranked['now'])
     candidates=first_in_queue(candidates)
     from .climb_work_order import choose as ready_climb
     if starved:
@@ -286,6 +296,17 @@ def schedule(db, handover=False):
     from .inference_lanes import interpretation_slots
     slots=interpretation_slots(db,len(running),CAPACITY,handover=handover)
     if slots<=0:return
+    ranked=None
+    try:
+        # Read before the candidate rows are locked: the credits read (cached ROOT_VALUE_SECONDS) holds no unit row.
+        from . import root_value
+        if root_value.enabled(db):
+            held=root_value.credits(db)
+            if held is not None:
+                import time
+                ranked={'held':held,'now':time.time()}
+    except Exception:
+        logging.getLogger(__name__).exception('root value unavailable; this pass keeps the cascade order')
     admit_first_in_queue(db)
     candidates=db.execute('''WITH image_comparisons AS MATERIALIZED (
         SELECT id,input->'imageVariantRoots' roots FROM units
@@ -364,7 +385,8 @@ def schedule(db, handover=False):
                   and str(c['version_id']) not in deferred_versions]
         selected=choose(eligible,costs,last_served,finish_reviews=not review_occupied,
                         groups=groups,occupied_families=occupied_families,history=history,
-                        read_awaited=not reading_occupied,starved=starved,awaited_first=awaited_first)
+                        read_awaited=not reading_occupied,starved=starved,awaited_first=awaited_first,
+                        ranked=ranked)
         if not selected:break
         closing_review=selected.get('review_after_correction',False) or selected.get('review_after_partial',False)
         awaited=selected.get('awaited_reading',False)
