@@ -409,21 +409,45 @@ def cached_snapshot(source_id, *, db=None, clock=time.monotonic):
 UNCHANGED = 'rocksuite.climb_delivery.unchanged'
 
 
-def owner_holds(checked, head, last, release, retire, added=()):
+# What a record says to the owner, without what only numbers or links a delivery: its contribution revision, a reference's
+# revision, and the contributions it replaces (judged apart: only a replaced contribution the owner still holds is news).
+DELIVERY_BOOKKEEPING = ('revision', 'referenceRevision', 'replaces')
+
+
+def _stated(record):
+    return wire_digest({k: v for k, v in record.items() if k not in DELIVERY_BOOKKEEPING})
+
+
+def owner_holds(records, head, last, release, retire, added=(), *, owner=None, version=None, approvals=()):
     """Whether the owner already holds exactly what this assembly would send for its climb, so a delivery would change
-    nothing there (sidecar-e7, 2026-11-20: a lapsed approval reconfirmed with the same value, a context refresh): every
-    record's content is what was last sent and the owner accepted that very revision; no record is new or a reference;
-    none is released or retired; and the owner's head is this source's latest complete UPSERT. Provenance alone (which
-    approvals, assessments) is not a change to the owner. A removed value changes a record's content, and a record no
-    longer sent is released: both go out by the ordinary rules. A record the owner holds from a sibling climb but this
-    climb's head does not list is new to this climb (added): delivered. checked: [(prior, revision, content sha256,
-    reference)]."""
-    if not checked or release or retire or added or not head or head.get('operation') != 'UPSERT' or not last:
+    nothing there: an envelope that only renumbers is never sent. Each one raises every carried record's owner revision
+    and the owner's global change sequence, which ages every source's snapshot tag and other climbs' referenced
+    revisions: 409s, re-assembly, more envelopes (owner, 2026-11-21). Serra da Freita's 54775d44 sent rev 4 34 s after
+    rev 3 with the same records under a new dependency digest; 32 of 219 consecutive deliveries in a day were such.
+
+    It holds when this source's last delivered envelope is the owner's head, an UPSERT, and this assembly would send the
+    same records (ids and everything each says: fields, assertedFields, publicationDate, aliases, unverified marks,
+    evidenceIds), the same source document, no new human approval, nothing to release or retire, no record the head does
+    not list, and no replaced contribution the owner still holds. Ignored: idempotency key, revision numbering, assembly
+    metadata, record and reference revisions, replaced contributions the owner no longer holds. Not whether the owner
+    called that head complete: the same content gets the same answer (sidecar-e7's 2026-11-20 rule asked a complete
+    receipt; 22 of 107 deliveries that day were accepted incomplete and each re-judge re-sent them)."""
+    if not records or release or retire or added or not head or head.get('operation') != 'UPSERT' or not last:
         return False
-    if not (last.get('receipt') or {}).get('complete') or str(last.get('revision_id')) != str(head.get('revision_id')):
+    if str(last.get('revision_id')) != str(head.get('revision_id')):
         return False
-    return all(not reference and prior and prior['content_sha256'] == hashed and prior.get('accepted_revision') == revision
-               for prior, revision, hashed, reference in checked)
+    sent = last.get('payload') or {}
+    if version is not None and (str(sent.get('sourceDocumentId')) != str(version['id'])
+                                or sent.get('sourceSha256') != version.get('sha256')):
+        return False
+    human = lambda given: {str(a.get('requestId')) for a in given or () if a.get('kind') == 'HUMAN'}
+    if human(approvals) - human(sent.get('approvals')):
+        return False
+    held = {c['key'] for s in (owner or {}).get('records') or () for c in s.get('contributions') or () if not c.get('withdrawn')}
+    if any(replaced.get('key') in held for record in records for replaced in record.get('replaces') or ()):
+        return False
+    before = {r['id']: _stated(r) for r in sent.get('records') or ()}
+    return set(before) == {r['id'] for r in records} and all(before[r['id']] == _stated(r) for r in records)
 
 
 def unresolved_context_identity(candidate, owner, source_id):
@@ -685,7 +709,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     source_rows = db.execute('SELECT id,sha256 FROM versions WHERE id=ANY(%s::uuid[]) ORDER BY id', (list(sources),)).fetchall()
     if len(source_rows) != len(sources) or any(not r['sha256'] for r in source_rows):
         raise ValueError('climb_source_version_unavailable')
-    records, checked = [], []
+    records = []
     head = next((h for h in owner['heads'] if h['climb_id'] == candidate['id']), None)
     if head:
         # The places a delivered climb sits in keep their records: checked before any revision is written.
@@ -697,32 +721,35 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
             candidate['errors'] = sorted({*candidate['errors'], *changed})
             db.execute('UPDATE climb_assemblies SET state=%s,candidate=%s WHERE id=%s', ('pending', Jsonb(candidate), identifier))
             return
+    release = sorted(set(head['context_ids'] if head else []) - {r['id'] for r in candidate['records']})
+    last = db.execute('''SELECT payload->>'revisionId' revision_id,receipt,payload FROM climb_outbox WHERE source_id=%s AND climb_id=%s
+        AND state='delivered' ORDER BY revision DESC LIMIT 1''', (version['source_id'], candidate['id'])).fetchone() if head else None
+    added = sorted({r['id'] for r in candidate['records']} - set(head['context_ids'] if head else []) - {candidate['id']})
+    # Judged before any record revision is written: an envelope not sent numbers nothing.
+    if owner_holds(candidate['records'], head, last, release, candidate['retireLegacyContext'], added,
+                   owner=owner, version=version, approvals=approvals.values()):
+        # Nothing would change at the owner: no envelope, no revision, one recorded no-op (climb_work: imported, or
+        # pending while the owner holds that head incomplete).
+        candidate['deliveryUnchanged'] = {'revisionId': str(head['revision_id']), 'revision': int(head['revision']),
+                                          'complete': bool((last.get('receipt') or {}).get('complete'))}
+        db.execute('UPDATE climb_assemblies SET candidate=%s WHERE id=%s', (Jsonb(candidate), identifier))
+        if not db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (identifier, UNCHANGED)).fetchone():
+            audit(db, None, UNCHANGED, identifier, {'climbId': candidate['id'], 'headRevisionId': str(head['revision_id']),
+                                                    'records': len(candidate['records']),
+                                                    'complete': candidate['deliveryUnchanged']['complete']})
+        return
     for record in candidate['records']:
         if 'referenceRevision' in record:
-            checked.append((None, record['referenceRevision'], None, True))
             records.append({**record,'revision':record['referenceRevision']});continue
         hashed = wire_digest(record)
         prior = db.execute('SELECT * FROM climb_record_revisions WHERE source_id=%s AND record_id=%s', (version['source_id'], record['id'])).fetchone()
         revision = record_revision(prior, next((s for s in owner['records'] if s['record']['id'] == record['id']), None),
                                    'rocksuite:'+str(version['source_id'])+':'+record['id'], hashed)
-        checked.append((prior, revision, hashed, False))
         if not prior or prior['revision'] != revision or prior['content_sha256'] != hashed:
             db.execute('''INSERT INTO climb_record_revisions(source_id,record_id,revision,content_sha256) VALUES(%s,%s,%s,%s)
                 ON CONFLICT(source_id,record_id) DO UPDATE SET revision=excluded.revision,content_sha256=excluded.content_sha256''',
                 (version['source_id'], record['id'], revision, hashed))
         records.append({**record, 'revision': revision})
-    release = sorted(set(head['context_ids'] if head else []) - {r['id'] for r in records})
-    last = db.execute('''SELECT payload->>'revisionId' revision_id,receipt FROM climb_outbox WHERE source_id=%s AND climb_id=%s
-        AND state='delivered' ORDER BY revision DESC LIMIT 1''', (version['source_id'], candidate['id'])).fetchone() if head else None
-    added = sorted({r['id'] for r in records} - set(head['context_ids'] if head else []) - {candidate['id']})
-    if owner_holds(checked, head, last, release, candidate['retireLegacyContext'], added):
-        # Nothing would change at the owner: no envelope, no revision, one recorded no-op (climb_work: imported).
-        candidate['deliveryUnchanged'] = {'revisionId': str(head['revision_id']), 'revision': int(head['revision'])}
-        db.execute('UPDATE climb_assemblies SET candidate=%s WHERE id=%s', (Jsonb(candidate), identifier))
-        if not db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (identifier, UNCHANGED)).fetchone():
-            audit(db, None, UNCHANGED, identifier, {'climbId': candidate['id'], 'headRevisionId': str(head['revision_id']),
-                                                    'records': len(records)})
-        return
     revision = int(head['revision']) + 1 if head else 1
     delivery_id=delivery_key(db,stable_id(identifier,'delivery',str(revision),wire_digest(records),wire_digest(payload_basis(owner,candidate['id']))))
     payload = {'schemaVersion': 2, 'contract': CONTRACT, 'idempotencyKey': delivery_id,

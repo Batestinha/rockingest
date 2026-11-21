@@ -670,6 +670,12 @@ AGED_SLOTS = 4
 # state Rockingest does not observe, so it retries with backoff like an assembler failure:
 # as a plain blocker, 128 Cabo climbs whose own work was done waited from 11-18 17:49 on.
 OWNER_REFUSALS = frozenset(('climb_assembly_failed',))
+
+
+def unchanged_state(unchanged):
+    """A climb the owner already holds unchanged: imported, or pending while the owner holds that head incomplete, as
+    its receipt said (climb_assembly.accepted). An older no-op without the flag was only ever recorded over a complete head."""
+    return 'imported' if unchanged.get('complete', True) else 'pending'
 # Blockers a change to a climb's sector or source can clear without the climb's own work:
 # a woken climb held only by these is re-judged before one that waits on its own unfinished
 # work and would come back blocked (2026-11-19: 127 Cabo climbs waited on sector access
@@ -1235,7 +1241,7 @@ def _complete(work_id, generation):
         outbox = db.execute("SELECT state,receipt FROM climb_outbox WHERE assembly_id=%s AND state<>'superseded' ORDER BY revision DESC LIMIT 1", (identifier,)).fetchone()
         state = ('imported' if outbox['state']=='delivered' and (outbox.get('receipt') or {}).get('complete') else 'pending' if outbox['state']=='delivered' else 'queued') if outbox else (
             'failed' if any(e.startswith('assembly_failed:') or e in OWNER_REFUSALS for e in candidate['errors'])
-            else 'blocked' if candidate['errors'] else 'imported' if candidate.get('deliveryUnchanged') else 'ready')
+            else 'blocked' if candidate['errors'] else unchanged_state(candidate['deliveryUnchanged']) if candidate.get('deliveryUnchanged') else 'ready')
         changed_input = job['input_sha256']!=candidate['dependencySha256']
         neighbourhood={k:candidate['records'][0]['fields']['climb'].get(k)
             for k in ('rockId','sectorId','areaId','regionId')} if candidate['records'] else {}

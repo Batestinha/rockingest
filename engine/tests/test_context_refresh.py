@@ -10,62 +10,92 @@ from uuid import uuid4
 
 from rockingest_engine import climb_assembly as assembly, climb_work, context_refresh as refresh
 
-PRIOR = {'content_sha256': 'h1', 'revision': 3, 'accepted_revision': 3}
-HEAD = {'climb_id': 'c', 'operation': 'UPSERT', 'revision': 7, 'revision_id': 'r7', 'context_ids': ['area', 'rock']}
-LAST = {'revision_id': 'r7', 'receipt': {'complete': True}}
+def record(id, **over):
+    return {'id': id, 'revision': 3, 'fields': {'kind': 'BOULDER', 'name': 'Bloco ' + id}, 'assertedFields': ['name'],
+            'publicationDate': '2020-01-01', 'aliases': ['climbing_ingest:s:' + id], 'evidenceIds': ['e-' + id], **over}
+
+
+SENT = {'sourceDocumentId': 'v1', 'sourceSha256': 's1', 'approvals': [{'requestId': 'a1', 'kind': 'HUMAN'}],
+        'records': [record('c'), record('area')]}
+HEAD = {'climb_id': 'c', 'operation': 'UPSERT', 'revision': 7, 'revision_id': 'r7', 'context_ids': ['area']}
+LAST = {'revision_id': 'r7', 'receipt': {'complete': True}, 'payload': SENT}
+VERSION = {'id': 'v1', 'sha256': 's1'}
+OWNER = {'records': [{'record': {'id': 'area'}, 'contributions': [{'key': 'held', 'revision': 2, 'withdrawn': False},
+                                                                   {'key': 'withdrawn', 'revision': 1, 'withdrawn': True}]}]}
 
 
 class TheOwnerHoldsItAlready(unittest.TestCase):
-    def holds(self, checked=None, head=HEAD, last=LAST, release=(), retire=False, added=()):
-        return assembly.owner_holds([(PRIOR, 3, 'h1', False)] if checked is None else checked, head, last, list(release), retire,
-                                    list(added))
+    """Owner spec (a2 via sidecar-e7, 2026-11-21): an envelope that only renumbers is never sent."""
+    def holds(self, records=None, head=HEAD, last=LAST, release=(), retire=False, added=(), approvals=SENT['approvals'],
+              version=VERSION, owner=OWNER):
+        return assembly.owner_holds([record('c'), record('area')] if records is None else records, head, last, list(release),
+                                    retire, list(added), owner=owner, version=version, approvals=approvals)
 
-    def test_same_content_at_the_accepted_revision_is_no_delivery(self):
+    def test_the_same_records_are_no_delivery_whatever_their_numbering(self):
         self.assertTrue(self.holds())
-        self.assertTrue(self.holds([(PRIOR, 3, 'h1', False), ({**PRIOR, 'content_sha256': 'h2'}, 3, 'h2', False)]))
+        # Serra da Freita 54775d44, 2026-11-21: rev 4 differed from rev 3 only in its assembly and revision numbering.
+        self.assertTrue(self.holds([record('c', revision=9), record('area', revision=4, referenceRevision=4)]))
+        self.assertTrue(self.holds([record('area'), record('c')]), 'record order is no change')
 
-    def test_a_removed_or_changed_value_is_delivered(self):
-        self.assertFalse(self.holds([(PRIOR, 4, 'h-without-the-value', False)]), 'content changed: a new revision goes out')
+    def test_a_head_the_owner_holds_incomplete_is_not_sent_again_unchanged(self):
+        # 22 of 107 deliveries on 2026-11-21 were accepted incomplete; the 2026-11-20 rule re-sent each on every re-judge.
+        self.assertTrue(self.holds(last={**LAST, 'receipt': {'complete': False}}))
 
-    def test_a_record_no_longer_sent_is_released_by_the_ordinary_rules(self):
+    def test_a_replaced_contribution_is_news_only_while_the_owner_still_holds_it(self):
+        self.assertTrue(self.holds([record('c', replaces=[{'key': 'withdrawn', 'revision': 1}]), record('area')]), 'consumed')
+        self.assertTrue(self.holds([record('c', replaces=[{'key': 'never-held', 'revision': 1}]), record('area')]))
+        self.assertFalse(self.holds([record('c', replaces=[{'key': 'held', 'revision': 2}]), record('area')]))
+
+    def test_anything_a_record_says_is_delivered(self):
+        for change in ({'fields': {'kind': 'BOULDER', 'name': 'Renamed'}}, {'assertedFields': ['name', 'grade']},
+                       {'publicationDate': '2021-01-01'}, {'aliases': []}, {'evidenceIds': ['e-c', 'e-new']},
+                       {'unverified': ['grade']}):
+            with self.subTest(change=sorted(change)):
+                self.assertFalse(self.holds([record('c', **change), record('area')]))
+
+    def test_a_different_record_set_is_delivered(self):
         self.assertFalse(self.holds(release=['rock']))
+        self.assertFalse(self.holds(added=['parking']), 'a record a sibling delivered but this head does not list')
+        self.assertFalse(self.holds([record('c')]), 'one record fewer than sent')
         self.assertFalse(self.holds(retire=True))
-
-    def test_a_record_a_sibling_delivered_but_this_climbs_head_does_not_list_is_delivered(self):
-        # The owner holds the parking at this revision from the sibling's delivery; this climb does not reference it yet.
-        self.assertFalse(self.holds(added=['parking']))
-
-    def test_a_new_record_an_unaccepted_revision_or_a_reference_is_delivered(self):
-        self.assertFalse(self.holds([(None, 1, 'h1', False)]), 'never sent')
-        self.assertFalse(self.holds([({**PRIOR, 'accepted_revision': 2}, 3, 'h1', False)]), 'sent, not accepted')
-        self.assertFalse(self.holds([({**PRIOR, 'accepted_revision': None}, 3, 'h1', False)]))
-        self.assertFalse(self.holds([(None, 2, None, True)]), 'a reference to another source is never judged here')
         self.assertFalse(self.holds([]))
 
-    def test_only_over_this_sources_latest_complete_upsert(self):
+    def test_another_source_document_or_a_new_human_approval_is_delivered(self):
+        self.assertFalse(self.holds(version={'id': 'v2', 'sha256': 's1'}))
+        self.assertFalse(self.holds(version={'id': 'v1', 'sha256': 's2'}))
+        self.assertFalse(self.holds(approvals=[*SENT['approvals'], {'requestId': 'a2', 'kind': 'HUMAN'}]))
+        self.assertTrue(self.holds(approvals=[*SENT['approvals'], {'requestId': 'a3', 'kind': 'SYSTEM'}]),
+                        'provenance alone is no change to the owner')
+
+    def test_only_over_this_sources_last_delivered_upsert_head(self):
         self.assertFalse(self.holds(head=None))
         self.assertFalse(self.holds(head={**HEAD, 'operation': 'WITHDRAW'}))
+        self.assertFalse(self.holds(head={**HEAD, 'operation': 'PENDING_COMPLETION'}))
         self.assertFalse(self.holds(last=None))
-        self.assertFalse(self.holds(last={'revision_id': 'r7', 'receipt': {'complete': False}}), 'incomplete at the owner')
-        self.assertFalse(self.holds(last={'revision_id': 'r6', 'receipt': {'complete': True}}), 'the head is not our last delivery')
+        self.assertFalse(self.holds(last={**LAST, 'revision_id': 'r6'}), 'the head is not our last delivery')
 
 
 class TheNoOpIsRecordedAndTheClimbStaysImported(unittest.TestCase):
-    def test_checked_before_any_revision_or_envelope_and_returns_before_queueing(self):
+    def test_judged_before_any_record_revision_or_envelope_and_returns_before_queueing(self):
         source = inspect.getsource(assembly.persist_candidate)
-        noop = source.index("if owner_holds(checked, head, last, release, candidate['retireLegacyContext'], added)")
+        noop = source.index("if owner_holds(candidate['records'], head, last, release, candidate['retireLegacyContext'], added,")
+        self.assertLess(noop, source.index('climb_record_revisions'), 'an envelope not sent numbers nothing')
         self.assertLess(noop, source.index("revision = int(head['revision']) + 1 if head else 1"))
         self.assertLess(noop, source.index('queue(db, version, payload, owner)'))
         self.assertIn("- set(head['context_ids'] if head else []) - {candidate['id']})", source[:noop])
-        block = source[noop:source.index("revision = int(head['revision']) + 1 if head else 1")]
+        self.assertIn('receipt,payload FROM climb_outbox', source[:noop])
+        block = source[noop:source.index('climb_record_revisions')]
         self.assertIn('audit(db, None, UNCHANGED, identifier', block)
+        self.assertIn("'complete': bool((last.get('receipt') or {}).get('complete'))", block)
         self.assertIn('return', block)
         self.assertNotIn('INSERT INTO climb_outbox', block)
-        self.assertNotIn('climb_record_revisions', block)
 
-    def test_completion_reads_it_as_imported(self):
+    def test_completion_reads_it_as_imported_or_pending_as_the_owner_holds_the_head(self):
         source = inspect.getsource(climb_work._complete)
-        self.assertIn("'imported' if candidate.get('deliveryUnchanged') else 'ready'", source)
+        self.assertIn("unchanged_state(candidate['deliveryUnchanged']) if candidate.get('deliveryUnchanged') else 'ready'", source)
+        self.assertEqual(climb_work.unchanged_state({'complete': True}), 'imported')
+        self.assertEqual(climb_work.unchanged_state({'complete': False}), 'pending')
+        self.assertEqual(climb_work.unchanged_state({}), 'imported', 'recorded before the flag: only over complete heads')
 
 
 class OnePerContextPaced(unittest.TestCase):
