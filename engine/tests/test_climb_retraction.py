@@ -164,7 +164,7 @@ class ItsOwnSealAndNoSideEffects(unittest.TestCase):
 
     def test_a_refused_retraction_is_not_sent_again_unchanged(self):
         source = inspect.getsource(retraction.enqueue_retraction)
-        self.assertIn("SELECT 1 FROM climb_outbox WHERE assembly_id=%s', (envelope['identifier'],)", source)
+        self.assertIn("already_sent(db.execute('SELECT state,error_code FROM climb_outbox WHERE assembly_id=%s', (envelope['identifier'],)).fetchall())", source)
 
     def test_off_until_switched_on_and_run_from_maintenance(self):
         self.assertIn("guarded(db, 'retraction', retract_held_values)", inspect.getsource(climb_work.maintain))
@@ -303,3 +303,105 @@ class ARealHeadThroughTheOwnersRealRules(unittest.TestCase):
         self.assertTrue(judged[0][1].startswith('refused:climb_assembly_failed'))
         self.assertEqual(judged[1][1], 'queued')
         self.assertEqual(len(audit.call_args[0][4]['climbs']), 1, 'the apply carries on after a refused climb')
+
+
+class ARouteOnABoulderGoesOnTheCliffItIs(unittest.TestCase):
+    """2026-11-21 13:41: bb0906f4 / f3153fdf refused climb_rock_kind_mismatch (owner core 2.6.3): their heads carry Gaivota
+    0907132d as a BOULDER (accepted before 4cade20), and the retraction copied it. 7a5e24c5 / d93ae17a carried their rock at
+    its accepted CLIFF revision, and our seal refused them (a context record's kind changed), so they were superseded."""
+    @classmethod
+    def setUpClass(cls):
+        ARealHeadThroughTheOwnersRealRules.setUpClass.__func__(cls)
+
+    def as_boulder(self):
+        """The fixture's real head with its route's rock (cb4871ec) read as a BOULDER, as Gaivota's head is."""
+        fixture = copy.deepcopy(self.fixture)
+        rock = next(r for r in fixture['base']['records'] if r['fields']['kind'] == 'CLIFF')
+        rock['fields']['kind'] = 'BOULDER'
+        fixture['revisions'][rock['id']]['content_sha256'] = wire_digest({k: v for k, v in rock.items() if k != 'revision'})
+        fixture['nextRevisions'][rock['id']] = rock['revision'] + 1
+        return fixture, rock
+
+    def envelope(self, fixture):
+        envelope, reason = retraction.build(
+            fixture['base'], fixture['head'], [tuple(h) for h in fixture['held']], fixture['revisions'],
+            newer={tuple(key): record for key, record in fixture['newer']}, current=fixture['current'],
+            next_revision=lambda record_id, hashed: fixture['nextRevisions'][record_id], stable_id=stable_id, wire_digest=wire_digest)
+        self.assertIsNone(reason)
+        return envelope
+
+    def test_the_rock_goes_as_a_cliff_on_the_same_id_at_its_next_revision(self):
+        fixture, rock = self.as_boulder()
+        envelope = self.envelope(fixture)
+        sent = next(r for r in envelope['payload']['records'] if r['id'] == rock['id'])
+        self.assertEqual((sent['fields']['kind'], sent['revision']), ('CLIFF', rock['revision'] + 1))
+        self.assertEqual({k: v for k, v in sent['fields'].items() if k not in ('kind', 'characteristics')},
+                         {k: v for k, v in rock['fields'].items() if k not in ('kind', 'characteristics')})
+        self.assertEqual(envelope['retraction']['rockAsCliff'], [rock['id']])
+        climb_assembly.compiler('validateGraph', {'payload': envelope['payload'], 'snapshot': fixture['snapshot']})
+
+    def test_the_seal_accepts_exactly_the_converted_rock_and_nothing_else(self):
+        fixture, rock = self.as_boulder()
+        envelope = self.envelope(fixture)
+
+        class Db:
+            def execute(self, sql, params=None):
+                class Rows:
+                    def fetchone(self):
+                        return None
+                return Rows()
+        retraction.verify_context(Db(), envelope['payload'], fixture['base'], envelope['retraction'])
+        tampered = copy.deepcopy(envelope['payload'])
+        sent = next(r for r in tampered['records'] if r['id'] == rock['id'])
+        sent['fields']['name'] = 'Another rock'
+        with self.assertRaises(climb_assembly.EvidenceChanged):
+            retraction.verify_context(Db(), tampered, fixture['base'], envelope['retraction'])
+        other = copy.deepcopy(envelope['payload'])
+        sector = next(r for r in other['records'] if r['fields']['kind'] == 'SECTOR')
+        sector['fields']['kind'] = 'AREA'
+        with self.assertRaises(climb_assembly.EvidenceChanged):
+            retraction.verify_context(Db(), other, fixture['base'], envelope['retraction'])
+
+    def test_the_seal_accepts_the_cliff_revision_the_owner_already_holds(self):
+        # 7a5e24c5: the head had Blocos de Gulliver as BOULDER@1; the owner accepted CLIFF@2 since; the envelope carries it.
+        payload = {'climbId': 'c', 'sourceId': 's', 'records': [
+            {'id': 'c', 'revision': 4, 'fields': {'kind': 'ROUTE', 'parentId': 'rock', 'climb': {'rockId': 'rock'}}},
+            {'id': 'rock', 'revision': 2, 'fields': {'kind': 'CLIFF', 'name': 'Blocos de Gulliver', 'characteristics': []}}]}
+        mine = {'id': 'rock', 'revision': 1, 'fields': {'kind': 'BOULDER', 'name': 'Blocos', 'characteristics': []}}
+        accepted = {'accepted_revision': 2, 'content_sha256': wire_digest({k: v for k, v in payload['records'][1].items() if k != 'revision'})}
+
+        class Db:
+            def __init__(self, row):
+                self.row = row
+
+            def execute(self, sql, params=None):
+                row = self.row
+
+                class Rows:
+                    def fetchone(self):
+                        return row
+                return Rows()
+        self.assertTrue(retraction.rock_kind_corrected(Db(accepted), payload, mine, payload['records'][1], wire_digest))
+        self.assertFalse(retraction.rock_kind_corrected(Db({**accepted, 'accepted_revision': 1}), payload, mine, payload['records'][1], wire_digest))
+        problem = copy.deepcopy(payload)
+        problem['records'][0]['fields']['kind'] = 'PROBLEM'
+        self.assertFalse(retraction.rock_kind_corrected(Db(accepted), problem, mine, problem['records'][1], wire_digest),
+                         'only a route or pitch makes its rock a cliff')
+
+    def test_the_identity_changes_with_the_rock_form(self):
+        fixture, _rock = self.as_boulder()
+        base = ARealHeadThroughTheOwnersRealRules.envelope(self)
+        self.assertNotEqual(self.envelope(fixture)['identifier'], base['identifier'])
+
+
+class SendOnceKnowsWhoSupersededIt(unittest.TestCase):
+    def test_only_a_row_our_own_seal_superseded_lets_the_envelope_go_again(self):
+        self.assertFalse(retraction.already_sent([]))
+        self.assertFalse(retraction.already_sent([{'state': 'superseded', 'error_code': 'climb_evidence_changed'}]),
+                         '7a5e24c5 13:41: our seal, so the next plan may send it')
+        self.assertTrue(retraction.already_sent([{'state': 'superseded', 'error_code': 'climb_rules_refused'}]),
+                        'bb0906f4: the owner refused it; it stays sent until its identity changes')
+        self.assertTrue(retraction.already_sent([{'state': 'delivered', 'error_code': None}]))
+        self.assertTrue(retraction.already_sent([{'state': 'pending', 'error_code': None}]))
+        self.assertTrue(retraction.already_sent([{'state': 'superseded', 'error_code': 'climb_evidence_changed'},
+                                                 {'state': 'waiting', 'error_code': None}]))

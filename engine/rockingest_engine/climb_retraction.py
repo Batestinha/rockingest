@@ -158,6 +158,50 @@ def sector_of(climb):
     return (fields.get('climb') or {}).get('sectorId') or fields.get('sectorId')
 
 
+ROPED = ('ROUTE', 'PITCH')
+# A superseded attempt that the owner never judged (our own seal found something changed) does not make its envelope
+# "sent": the next plan may send it. Every other outcome (delivered, pending, an owner refusal) does (send-once).
+RESENDABLE = ('climb_evidence_changed', 'climb_owner_changed', 'climb_processing_changed', 'climb_processing_pending')
+
+
+def already_sent(rows):
+    """Whether earlier outbox rows of this envelope make it sent (send-once): any row but one our own seal superseded.
+    An owner refusal is also state 'superseded' (bb0906f4, climb_rules_refused): it stays sent, until the identity changes."""
+    return any(not (row['state'] == 'superseded' and (row.get('error_code') or '') in RESENDABLE) for row in rows)
+
+
+def rock_of(climb):
+    """The id of the rock a climb record is on: its climb.rockId, else its parent."""
+    fields = climb.get('fields') or {}
+    return (fields.get('climb') or {}).get('rockId') or fields.get('parentId')
+
+
+def as_cliff(record):
+    """A rock read as a boulder that a route or pitch climbs, as the assembler delivers it (4cade20): kind CLIFF, only the
+    characteristics that apply to a cliff, same id. Its revision is the caller's."""
+    from .climbing_core import characteristic_applies
+    fields = copy.deepcopy(record['fields'])
+    fields['kind'] = 'CLIFF'
+    fields['characteristics'] = [c for c in fields.get('characteristics') or []
+                                 if characteristic_applies('cliff', c.get('key'))]
+    return {**{k: v for k, v in record.items() if k not in ('revision', 'fields')}, 'fields': fields}
+
+
+def rock_kind_corrected(db, payload, mine, record, wire_digest):
+    """At seal: the one kind change a retraction may carry. The climb's own rock, a BOULDER in the head, sent as a CLIFF:
+    either exactly the head's rock converted (as_cliff) or the CLIFF revision the owner has already accepted."""
+    climb = next((r for r in payload['records'] if r['id'] == payload['climbId']), None)
+    if not climb or climb['fields'].get('kind') not in ROPED or rock_of(climb) != record['id']:
+        return False
+    if mine['fields'].get('kind') != 'BOULDER' or record['fields'].get('kind') != 'CLIFF':
+        return False
+    if _unhash(record) == as_cliff(mine):
+        return True
+    row = db.execute('SELECT accepted_revision,content_sha256 FROM climb_record_revisions WHERE source_id=%s AND record_id=%s',
+                     (payload['sourceId'], record['id'])).fetchone()
+    return bool(row and row['accepted_revision'] == record.get('revision') and row['content_sha256'] == wire_digest(_unhash(record)))
+
+
 def build(base, head, held, revisions, *, next_revision, newer=None, current=None, now=None, stable_id, wire_digest,
           delivery_key=None):
     """The re-delivery envelope for one climb (retraction, context refresh, or both), or (None, reason).
@@ -189,6 +233,8 @@ def build(base, head, held, revisions, *, next_revision, newer=None, current=Non
         fields['unverified'] = [u for u in fields['unverified'] if not (
             isinstance(u, dict) and u.get('path') == 'roped.gearNotes' and not (fields.get('roped') or {}).get('gearNotes'))]
     records = []
+    rock_id = rock_of(climb) if climb['fields'].get('kind') in ROPED else None
+    converted = []
     for record in base['records']:
         if record['id'] == climb['id']:
             changed = {**_unhash(record), 'fields': fields}
@@ -202,12 +248,19 @@ def build(base, head, held, revisions, *, next_revision, newer=None, current=Non
         if not row or row.get('accepted_revision') is None or row['revision'] != row['accepted_revision']:
             return None, 'context_unsettled'
         if row['revision'] == record['revision'] and row['content_sha256'] == wire_digest(_unhash(record)):
-            records.append(record)
-            continue
-        moved = (newer or {}).get((record['id'], row['revision']))
-        if moved is None or wire_digest(_unhash(moved)) != row['content_sha256']:
-            return None, 'context_moved'
-        records.append({**_unhash(moved), 'revision': row['revision']})
+            accepted = record
+        else:
+            moved = (newer or {}).get((record['id'], row['revision']))
+            if moved is None or wire_digest(_unhash(moved)) != row['content_sha256']:
+                return None, 'context_moved'
+            accepted = {**_unhash(moved), 'revision': row['revision']}
+        if record['id'] == rock_id and accepted['fields'].get('kind') == 'BOULDER':
+            # The owner refuses a route on a boulder (climb_rock_kind_mismatch, core 2.6.3): the rock goes as the assembler
+            # delivers it since 4cade20, a cliff on the same id at its next revision (Gaivota, 2026-11-21 13:41).
+            cliff = as_cliff(accepted)
+            accepted = {**cliff, 'revision': next_revision(record['id'], wire_digest(cliff))}
+            converted.append(record['id'])
+        records.append(accepted)
     for record in (swap or {}).values():
         # The sibling's records exactly as the owner accepted them: nothing of them is asserted anew.
         row = revisions.get(record['id'])
@@ -220,8 +273,11 @@ def build(base, head, held, revisions, *, next_revision, newer=None, current=Non
     released = sorted(str(i) for i in pinned if str(i) not in sent and str(i) != str(climb['id'])) if swap else []
     held_ids = sorted({str(f) for f, field, value in held
                        if any(r['field'] == field and r['value'] == (value or '').strip() for r in removed)})
+    used = sorted((str(r['id']), (revisions.get(r['id']) or {}).get('accepted_revision'), (revisions.get(r['id']) or {}).get('content_sha256'))
+                  for r in records if r['id'] != climb['id'])
     identifier = stable_id(base['sourceDocumentId'], base['climbId'], 'retraction', str(base['revisionId']),
-                           wire_digest([_unhash(r) | {'revision': r['revision']} for r in records]))
+                           wire_digest([_unhash(r) | {'revision': r['revision']} for r in records]),
+                           wire_digest({'rows': used, 'cliffs': sorted(converted)}))
     revision = int(head['revision']) + 1
     key = stable_id(identifier, 'delivery', str(revision), wire_digest(records))
     key = delivery_key(key) if delivery_key else key
@@ -236,6 +292,7 @@ def build(base, head, held, revisions, *, next_revision, newer=None, current=Non
                                                              **({'context': current['revisionId']} if swap else {})}),
                             'completedAt': (now or datetime.now(timezone.utc)).isoformat()}}
     retraction = {'policy': POLICY, 'baseRevisionId': str(base['revisionId']), 'heldFactIds': held_ids, 'removed': removed,
+                  **({'rockAsCliff': converted} if converted else {}),
                   **({'contextFrom': {'revisionId': str(current['revisionId'])}, 'released': released} if swap else {})}
     return {'identifier': identifier, 'payload': payload, 'retraction': retraction}, None
 
@@ -380,9 +437,9 @@ def enqueue_retraction(db, envelope):
     """Write the retraction's assembly and queue its delivery through the ordinary outbox (owner rules included)."""
     from .climb_assembly import queue, wire_digest
     payload, base_row = envelope['payload'], envelope['base_row']
-    # The same retraction is sent once: refused (seal or owner), it is not sent again until the owner's head or the
-    # held values change, which gives it another identity.
-    if db.execute('SELECT 1 FROM climb_outbox WHERE assembly_id=%s', (envelope['identifier'],)).fetchone():
+    # The same retraction is sent once: delivered, waiting or refused by the owner, it is not sent again until what it was
+    # built from changes, which gives it another identity. Superseded by our own seal, the next plan may send it (already_sent).
+    if already_sent(db.execute('SELECT state,error_code FROM climb_outbox WHERE assembly_id=%s', (envelope['identifier'],)).fetchall()):
         return False
     subject = db.execute('SELECT subject_id FROM climb_assemblies WHERE id=%s', (base_row['assembly_id'],)).fetchone()
     climb = next(r for r in payload['records'] if r['id'] == payload['climbId'])
@@ -433,7 +490,7 @@ def verify_context(db, payload, base, retraction):
     """At seal: every record but the climb is the base delivery's (its own rock, or context at a sibling's newer
     revision), or, for a context refresh, exactly the sibling delivery's access and containers, still delivered; and only
     records the climb's head held are released."""
-    from .climb_assembly import EvidenceChanged
+    from .climb_assembly import EvidenceChanged, wire_digest
     mine = {r['id']: r for r in base['records']}
     theirs = {}
     if retraction.get('contextOutboxId'):
@@ -448,7 +505,8 @@ def verify_context(db, payload, base, retraction):
         if theirs and record['fields']['kind'] in REFRESHED:
             if theirs.get(record['id']) != record:
                 raise EvidenceChanged('refresh_context_content')
-        elif record['id'] not in mine or mine[record['id']]['fields']['kind'] != record['fields']['kind']:
+        elif record['id'] not in mine or (mine[record['id']]['fields']['kind'] != record['fields']['kind']
+                                          and not rock_kind_corrected(db, payload, mine[record['id']], record, wire_digest)):
             raise EvidenceChanged('retraction_context')
     if theirs and sorted(r for r in theirs) != sorted(r['id'] for r in payload['records'] if r['id'] in theirs):
         raise EvidenceChanged('refresh_context_content')
