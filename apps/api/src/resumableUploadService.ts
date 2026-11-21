@@ -59,6 +59,8 @@ export class ResumableUploadService {
 
   async create(ownerId: string, body: unknown): Promise<SourceUploadStatus> {
     const input = CreateSourceUploadSchema.parse(body);
+    // 7z is read by the engine's capture only (16k); this earlier capture pipeline refuses it up front, not after the bytes.
+    if (input.manifest.mediaType === "application/x-7z-compressed") throw new ResumableUploadError("unsupported_format", "Upload 7z archives through the source workspace.", 415);
     const manifestSha256 = createHash("sha256").update(canonicalUploadManifest(input.manifest)).digest("hex");
     return transaction(this.database, async (client) => {
       // Capacity reservation and idempotent creation are serialized independently

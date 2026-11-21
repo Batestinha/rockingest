@@ -26,12 +26,13 @@ import {SourceClimbLedgerPanel} from './SourceClimbLedger.js';
 import {CategoryBadges,CategoryFilter,CategoryManager,CategoryPicker,SourceCategoryEditor,categoryFilterKey,savedCategoryFilter} from './SourceCategories.js';
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,reviewSubjectWindow,secondaryFacts} from './reviewCounts.js';
 import {addEvidence,emptyEvidence,evidenceChunks,pollDelay,withEvidence,type EvidenceCache} from './factEvidence.js';
-import {websiteBlocked} from './websiteBlock.js';
+import {captureBlocked,fileBlocked,websiteBlocked} from './captureBlock.js';
 // Expected waits are explained in the processing details; only defects and
 // external blockers are problems worth flagging on the source card. A website
-// blocking its capture is a settled state the card states instead (16k).
+// blocking its capture, or a file that cannot be read as it is, is a settled
+// state the card states instead (16k).
 const problemCount=(progress:SourceProgress)=>progress.issues
-  .filter(issue=>(issue.kind==='defect'||issue.kind==='external')&&!websiteBlocked(issue)).reduce((sum,issue)=>sum+issue.count,0);
+  .filter(issue=>(issue.kind==='defect'||issue.kind==='external')&&!captureBlocked(issue)).reduce((sum,issue)=>sum+issue.count,0);
 
 const {Title,Text,Paragraph}=Typography;
 const ROW_BATCH=30;
@@ -83,8 +84,8 @@ function SourceIntake({open,onClose,onAdded}:{open:boolean;onClose:()=>void;onAd
       icon={<Plus size={17}/>} onClick={()=>void add()}>{t("Add and process")}</Button>}>
     <Paragraph>{t("Add files or monitored URLs. RockIngest captures, extracts, verifies and recovers unattended. You review and approve the extracted facts.")}</Paragraph>
     {categoryError?<Alert type="warning" message={categoryError} description={t('You can add sources now and assign categories later.')}/>:null}
-    <label className="intake-files"><FilePlus2 size={22}/><strong>{t("Choose files")}</strong><Text type="secondary">{t("PDF, images, DOCX or ZIP")}</Text>
-      <input aria-label={t("Choose source files")} type="file" multiple accept=".pdf,.docx,.zip,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp"
+    <label className="intake-files"><FilePlus2 size={22}/><strong>{t("Choose files")}</strong><Text type="secondary">{t("PDF, images, DOCX, ZIP or 7Z")}</Text>
+      <input aria-label={t("Choose source files")} type="file" multiple accept=".pdf,.docx,.zip,.7z,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp"
         disabled={busy} onChange={event=>{const files=Array.from(event.target.files??[]);setItems(current=>[...current,...files.map(file=>({...make(file.name),file}))]);event.target.value='';}}/>
     </label>
     <Input.TextArea aria-label={t("URLs to monitor")} rows={3} placeholder={t("Paste one URL per line")} value={urls} disabled={busy} onChange={event=>setUrls(event.target.value)} onBlur={()=>{if(!busy&&urls.trim())stageUrls();}}/>
@@ -159,9 +160,10 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
   const open=(row:Overview['items'][number])=><Button type={row.progress.facts.ready?'primary':'default'} onClick={()=>onOpen(row.sourceId)}>{row.progress.facts.ready?t('Review facts'):t('View source')}</Button>;
   const families=data?sourceFamilies(data.items):[];
   const totals=data?.items.reduce((sum,row)=>({ready:sum.ready+row.progress.facts.ready,waiting:sum.waiting+row.progress.facts.awaitingVerification,
-    defects:sum.defects+Number(row.progress.issues.some(issue=>issue.kind==='defect')),
-    external:sum.external+Number(row.progress.issues.some(issue=>issue.kind==='external'&&!websiteBlocked(issue))),
-    website:sum.website+Number(row.progress.issues.some(websiteBlocked))}),{ready:0,waiting:0,defects:0,external:0,website:0});
+    defects:sum.defects+Number(row.progress.issues.some(issue=>issue.kind==='defect'&&!captureBlocked(issue))),
+    external:sum.external+Number(row.progress.issues.some(issue=>issue.kind==='external'&&!captureBlocked(issue))),
+    website:sum.website+Number(row.progress.issues.some(websiteBlocked)),
+    file:sum.file+Number(row.progress.issues.some(fileBlocked))}),{ready:0,waiting:0,defects:0,external:0,website:0,file:0});
   return <div className="sources-workspace">
     <Text type="secondary" className="sources-tab-copy">{t(sourceStatusCopy[workspaceStatus])}</Text>
     {!archiveWorkspace?<CategoryFilter categories={data?.categories??[]} counts={data?.categoryCounts??{}} total={data?.sections?.[workspaceStatus]??0} value={category} onChange={chooseCategory}
@@ -174,6 +176,7 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
       {totals.defects?<Text type="danger">{t('{0} sources with processing failures',totals.defects)}</Text>:null}
       {totals.external?<Text type="warning">{t('{0} sources with external blockers',totals.external)}</Text>:null}
       {totals.website?<Text type="secondary">{t(totals.website===1?'1 source blocked by its website':'{0} sources blocked by their website',totals.website)}</Text>:null}
+      {totals.file?<Text type="secondary">{t(totals.file===1?'1 file cannot be read as uploaded':'{0} files cannot be read as uploaded',totals.file)}</Text>:null}
       <Collapse ghost className="overview-diagnostics" items={[{key:'status',label:t('Processing status'),children:<Space direction="vertical" className="full-width">
         {!archiveWorkspace&&workspaceStatus==='processing'?<WorkingNow/>:null}
         <Text>{t('{0} facts awaiting verification',totals.waiting)}</Text>

@@ -3,35 +3,81 @@ import {t} from './i18n.js';
 import {getPreferences} from './workspace-preferences.js';
 
 type Issue=SourceProgress['issues'][number];
-// A website answering a capture itself (bot challenge, untrusted certificate, refusal) is not a Rockingest failure, and
-// Rockingest never works around it. Engine 16k (30406a15): after the third identical answer the capture settles, records
-// sources.capture_blocked with the answer as its reason, and probes once a week. Any other website answer is asked
-// again within a day (capture.EXTERNAL_RETRY_SECONDS), so a next try more than 36 h away is that settled weekly probe.
+// A capture the website itself answers (bot challenge, untrusted certificate, refusal), or a file that cannot be read
+// the way it is (an archive over the upload limits, unreadable, or holding no supported document), is not a Rockingest
+// failure, and Rockingest never works around it. Engine 16k: such a capture settles on a weekly probe (a website after
+// its third identical answer, a file at once) and records sources.capture_blocked; the source row's issue then carries
+// that settle with the archive's numbers. A row without it (an older engine) is read the same way from its next try:
+// any other website answer is asked again within a day, so a next try more than 36 h away is that weekly probe.
 const SETTLED_AFTER_MS=36*3600_000;
-const reasons={website_bot_challenge:'bot challenge',website_tls_untrusted:'untrusted certificate',
+const websiteReasons={website_bot_challenge:'bot challenge',website_tls_untrusted:'untrusted certificate',
   website_rate_limited:'too many requests'} as const;
+const fileReasons={archive_too_large:'archive too large to read',archive_unreadable:'archive could not be unpacked',
+  archive_has_no_supported_files:'no PDF, image or DOCX file in the archive',unsupported_file_format:'file type not supported',
+  invalid_docx_document:'DOCX file could not be read'} as const;
+// The engine's own words for two archive answers (capture.TOO_MUCH_MEMORY and the stream size check).
+const engineReasons={'needs more memory than allowed; re-pack as zip':'it needs more memory to unpack than a capture may use; re-pack it as ZIP',
+  'expanded past its listed size':'it unpacked past its listed size'} as const;
 const http=(code:string)=>/^website_http_(\d{3})$/u.exec(code)?.[1];
-const date=(value:string)=>new Date(value).toLocaleString(getPreferences().language==='pt'?'pt-PT':'en-GB');
+const language=()=>getPreferences().language==='pt'?'pt-PT':'en-GB';
+const date=(value:string)=>new Date(value).toLocaleString(language());
+export function byteSize(bytes:number){
+  const [unit,scale]=bytes>=1e9?['GB',1e9]:bytes>=1e6?['MB',1e6]:bytes>=1e3?['kB',1e3]:['B',1];
+  return `${(bytes/scale).toLocaleString(language(),{maximumFractionDigits:1})} ${unit}`;
+}
 
-export const websiteBlocked=(issue:Issue)=>issue.code in reasons||http(issue.code)!==undefined;
-export const settledWebsiteBlock=(issue:Issue,now=Date.now())=>websiteBlocked(issue)&&issue.retryAt!==null
-  &&Date.parse(issue.retryAt)-now>SETTLED_AFTER_MS;
-export function websiteBlockReason(code:string){
+export const websiteBlocked=(issue:Issue)=>issue.code in websiteReasons||http(issue.code)!==undefined;
+export const fileBlocked=(issue:Issue)=>issue.code in fileReasons;
+export const captureBlocked=(issue:Issue)=>websiteBlocked(issue)||fileBlocked(issue);
+export const settledCaptureBlock=(issue:Issue,now=Date.now())=>captureBlocked(issue)&&(issue.settled!==undefined
+  ||(issue.retryAt!==null&&Date.parse(issue.retryAt)-now>SETTLED_AFTER_MS));
+
+export function captureBlockReason(code:string){
   const status=http(code);
-  return status?t('refused, HTTP {0}',status):t(reasons[code as keyof typeof reasons]??code.replaceAll('_',' '));
+  if(status)return t('refused, HTTP {0}',status);
+  if(code in fileReasons)return t(fileReasons[code as keyof typeof fileReasons]);
+  return t(websiteReasons[code as keyof typeof websiteReasons]??code.replaceAll('_',' '));
 }
-/** One line for a source whose website blocks its capture, or null when none does. */
-export function websiteBlockText(issues:readonly Issue[],now=Date.now()){
-  const blocked=issues.filter(websiteBlocked);
-  if(!blocked.length)return null;
-  const reason=[...new Set(blocked.map(issue=>websiteBlockReason(issue.code)))].join(', ');
-  if(blocked.every(issue=>settledWebsiteBlock(issue,now)))return t('Blocked by the website ({0}), checked weekly',reason);
-  const next=blocked.map(issue=>issue.retryAt).filter((value):value is string=>value!==null).sort()[0];
-  return next?t('Blocked by the website ({0}), next check {1}',reason,date(next)):t('Blocked by the website ({0})',reason);
+
+/** What an archive's recorded numbers say, or null without them. */
+export function archiveNumbers(issue:Issue){
+  const d=issue.settled?.details;if(!d)return null;
+  const why=d.reason?t(engineReasons[d.reason as keyof typeof engineReasons]??d.reason):null;
+  if(d.memoryLimitBytes!==undefined&&d.entry!==undefined)
+    return t('“{0}” needs more than {1} of memory to unpack; re-pack the archive as ZIP',d.entry,byteSize(d.memoryLimitBytes));
+  if(d.ratio!==undefined&&d.bytes!==undefined)
+    return t('it unpacks to {0}, {1} times its own size; at most 200 times is read',byteSize(d.bytes),d.ratio);
+  if(d.entry!==undefined&&d.entryBytes!==undefined){
+    if(why)return t('“{0}” ({1}): {2}',d.entry,byteSize(d.entryBytes),why);
+    if(d.limits?.entry!==undefined&&d.entryBytes>d.limits.entry)
+      return t('“{0}” unpacks to {1}; one file may unpack to at most {2}',d.entry,byteSize(d.entryBytes),byteSize(d.limits.entry));
+    if(d.entryPacked!==undefined)
+      return t('“{0}” unpacks to {1} from {2}, more than 200 times its packed size',d.entry,byteSize(d.entryBytes),byteSize(d.entryPacked));
+  }
+  if(d.entries!==undefined&&d.bytes!==undefined&&d.limits?.entries!==undefined&&d.limits.bytes!==undefined)
+    return t('{0} files, {1} unpacked; at most {2} files and {3} are read',d.entries,byteSize(d.bytes),d.limits.entries,byteSize(d.limits.bytes));
+  if(d.entry!==undefined)return why?t('“{0}”: {1}',d.entry,why):t('“{0}” could not be unpacked',d.entry);
+  return why;
 }
-export function websiteBlockDetail(issue:Issue,now=Date.now()){
-  const reason=websiteBlockReason(issue.code);
+
+function summary(blocked:Issue[],now:number){
+  const at=blocked.map(issue=>issue.retryAt).filter((value):value is string=>value!==null).sort()[0];
+  return {reason:[...new Set(blocked.map(issue=>captureBlockReason(issue.code)))].join(', '),
+    weekly:blocked.every(issue=>settledCaptureBlock(issue,now)),at:at?date(at):null};
+}
+/** One line for a source whose website blocks its capture, or whose file cannot be read; null when neither. */
+export function captureBlockText(issues:readonly Issue[],now=Date.now()){
+  const parts:string[]=[],website=issues.filter(websiteBlocked),file=issues.filter(fileBlocked);
+  if(website.length){const s=summary(website,now);parts.push(s.weekly?t('Blocked by the website ({0}), checked weekly',s.reason)
+    :s.at?t('Blocked by the website ({0}), next check {1}',s.reason,s.at):t('Blocked by the website ({0})',s.reason));}
+  if(file.length){const s=summary(file,now);parts.push(s.weekly?t('The file cannot be read ({0}), checked weekly',s.reason)
+    :s.at?t('The file cannot be read ({0}), next check {1}',s.reason,s.at):t('The file cannot be read ({0})',s.reason));}
+  return parts.length?parts.join(' · '):null;
+}
+export function captureBlockDetail(issue:Issue,now=Date.now()){
+  const numbers=fileBlocked(issue)?archiveNumbers(issue):null;
+  const reason=numbers?`${captureBlockReason(issue.code)}: ${numbers}`:captureBlockReason(issue.code);
   if(!issue.retryAt)return reason;
-  return settledWebsiteBlock(issue,now)?t('{0} · checked weekly, next check {1}',reason,date(issue.retryAt))
+  return settledCaptureBlock(issue,now)?t('{0} · checked weekly, next check {1}',reason,date(issue.retryAt))
     :t('{0} · next check {1}',reason,date(issue.retryAt));
 }

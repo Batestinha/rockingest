@@ -2,7 +2,7 @@ import {Progress,Tag,Typography} from 'antd';
 import type {SourceProgress} from '@topomare/rockingest-core';
 import {t} from './i18n.js';
 import {getPreferences} from './workspace-preferences.js';
-import {websiteBlockDetail,websiteBlocked} from './websiteBlock.js';
+import {captureBlockDetail,captureBlocked,websiteBlocked} from './captureBlock.js';
 
 const {Text}=Typography;
 const date=(value:string)=>new Date(value).toLocaleString(getPreferences().language==='pt'?'pt-PT':'en-GB');
@@ -87,9 +87,9 @@ export function SourceActivityProgress({progress:p,nextCheckAt}:{progress:Source
     </div>)}
     {p.linkedSources.total>0?<Text>{t('Linked files fully ingested: {0} / {1}',p.linkedSources.complete,p.linkedSources.total)}</Text>:null}
     {p.automatedComplete?<Tag color="green">{t('Initial processing complete')}</Tag>:null}
-    {p.issues.map((issue,index)=>websiteBlocked(issue)?<div key={index} className="source-progress-issue source-progress-issue-website">
-      <Tag color="gold">{t('Blocked by the website')}{issue.count>1?` × ${issue.count}`:''}</Tag>
-      <Text className="source-progress-line">{t(issue.stage)}: {websiteBlockDetail(issue)}</Text>
+    {p.issues.map((issue,index)=>captureBlocked(issue)?<div key={index} className="source-progress-issue source-progress-issue-settled">
+      <Tag color="gold">{t(websiteBlocked(issue)?'Blocked by the website':'File cannot be read')}{issue.count>1?` × ${issue.count}`:''}</Tag>
+      <Text className="source-progress-line">{t(issue.stage)}: {captureBlockDetail(issue)}</Text>
     </div>:<div key={index} className={`source-progress-issue source-progress-issue-${issue.kind}`}>
       <Tag color={issueColors[issue.kind]}>{t(issueLabels[issue.kind])}{issue.count>1?` × ${issue.count}`:''}</Tag>
       <Text className="source-progress-line">{t(issue.stage)}: {t(issue.message)}</Text>

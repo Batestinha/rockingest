@@ -295,7 +295,14 @@ export const SourceProgressSchema=z.object({
   linkedSources:z.object({total:z.number().int().nonnegative(),complete:z.number().int().nonnegative()}).strict().default({total:0,complete:0}),
   remaining:z.array(z.object({stage:z.string(),count:z.number().int().positive()}).strict()),
   issues:z.array(z.object({kind:z.enum(['defect','external','wait','paused']),stage:z.string(),code:z.string(),
-    message:z.string(),count:z.number().int().positive(),retryAt:z.string().datetime({offset:true}).nullable()}).strict())
+    message:z.string(),count:z.number().int().positive(),retryAt:z.string().datetime({offset:true}).nullable(),
+    // A capture settled on this answer (16k sources.capture_blocked): when, its probe interval, and an archive's numbers.
+    settled:z.object({at:z.string().datetime({offset:true}),probeSeconds:z.number().int().nonnegative(),
+      details:z.object({entries:z.number().int().nonnegative(),bytes:z.number().int().nonnegative(),archiveBytes:z.number().int().nonnegative(),
+        limits:z.object({entries:z.number().int().nonnegative(),bytes:z.number().int().nonnegative(),entry:z.number().int().nonnegative()}).partial().strict(),
+        upload:z.boolean(),entry:z.string(),entryBytes:z.number().int().nonnegative(),entryPacked:z.number().int().nonnegative(),
+        ratio:z.number().nonnegative(),exitCode:z.number().int(),reason:z.string(),memoryLimitBytes:z.number().int().nonnegative()}).partial().strict()
+    }).strict().optional()}).strict())
 }).strict();
 // Keep the strict V1 projection available to already-loaded clients.
 export const SourceOverviewV2Schema=SourceOverviewSchema.extend({
