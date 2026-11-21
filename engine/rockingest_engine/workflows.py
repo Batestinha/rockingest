@@ -331,7 +331,11 @@ def perform(unit, source, version):
                 result.update(capture.html_page(blobs.read(result['blob']), result['url']))
         return result
     if kind == 'file':
-        return capture.file_info(version['original_blob'], version['media_type'])
+        # A person's upload (not an attachment a website links to) is read with upload-scale archive limits.
+        with connect() as db:
+            scope = db.execute('SELECT scope FROM sources WHERE id=%s', (version['source_id'],)).fetchone()
+        return capture.file_info(version['original_blob'], version['media_type'],
+                                 upload=bool(scope) and scope['scope'] != 'attachment')
     if kind == 'page':
         return {'blob': version['original_blob'], **capture.render_page(version['original_blob'], version['media_type'], data['number'])}
     if kind == 'locate':
@@ -965,7 +969,8 @@ def attempt_unit(unit_id, attempt):
                         AND details->>'reason'=%s LIMIT 1""", (source['id'], CAPTURE_BLOCKED, str(unit_id), code)).fetchone():
                     from .db import audit
                     audit(db, None, CAPTURE_BLOCKED, source['id'], {'unitId': str(unit_id), 'kind': locked['kind'], 'reason': code,
-                          'attempt': attempt, 'probeSeconds': blocked, 'source': source['display_name']})
+                          'attempt': attempt, 'probeSeconds': blocked, 'source': source['display_name'],
+                          **({'details': error.details} if getattr(error, 'details', None) else {})})
             from .recovery import execution_wait
             if not execution_wait(code):
                 db.execute('UPDATE units SET last_execution_error=%s WHERE id=%s', (code, unit_id))

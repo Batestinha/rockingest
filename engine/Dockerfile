@@ -9,7 +9,7 @@ COPY packages/climb-assembly/src ./src
 RUN npm run build
 FROM python@sha256:2fe5997d249a808b8eeea52c58a1dbffbba28754dc11699ef5c029f2d818ce79
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends chromium bubblewrap libseccomp2 ca-certificates tesseract-ocr tesseract-ocr-eng tesseract-ocr-por libpango-1.0-0 libpangoft2-1.0-0 fonts-dejavu-core poppler-utils && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends chromium bubblewrap libseccomp2 ca-certificates 7zip tesseract-ocr tesseract-ocr-eng tesseract-ocr-por libpango-1.0-0 libpangoft2-1.0-0 fonts-dejavu-core poppler-utils && rm -rf /var/lib/apt/lists/*
 COPY --from=clients /usr/local/bin/node /usr/local/bin/node
 COPY --from=clients /usr/local/lib/node_modules/@openai /usr/local/lib/node_modules/@openai
 COPY --from=clients /usr/local/lib/node_modules/@anthropic-ai /usr/local/lib/node_modules/@anthropic-ai

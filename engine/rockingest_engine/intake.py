@@ -93,7 +93,8 @@ def create_upload(db, actor, body):
     size = manifest.get('sizeBytes', 0)
     if type(size) is not int or not 0 < size <= 10_000_000_000 or manifest.get('chunkSizeBytes') != 8388608:
         fail('invalid_upload_size', 400)
-    if media not in ('application/pdf', 'application/zip', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    if media not in ('application/pdf', 'application/zip', 'application/x-7z-compressed',
+                     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
                      'image/png', 'image/jpeg', 'image/webp', 'image/tiff', 'image/bmp'):
         fail('unsupported_file_format', 415)
     chunks = manifest.get('chunkSha256s', [])

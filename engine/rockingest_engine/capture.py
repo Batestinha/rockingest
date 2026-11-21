@@ -79,8 +79,15 @@ BLOCKED_PROBE_SECONDS = 7 * 86400
 CAPTURE_BLOCKED = 'sources.capture_blocked'
 
 
+# A file that cannot be read the way it is gives the same answer every time: settled at once, tried again when it changes.
+FILE_ANSWERS = frozenset(('archive_too_large', 'archive_unreadable', 'archive_has_no_supported_files', 'unsupported_file_format',
+                          'invalid_docx_document'))
+
+
 def blocked_retry(code, previous, attempt):
-    """BLOCKED_PROBE_SECONDS when this website answer repeats the last one and has done so long enough, else None."""
+    """BLOCKED_PROBE_SECONDS for a file answer, or a website answer repeating the last one long enough; else None."""
+    if code in FILE_ANSWERS:
+        return BLOCKED_PROBE_SECONDS
     if website_answer(code) and previous == code and attempt >= BLOCKED_AFTER_ATTEMPTS:
         return BLOCKED_PROBE_SECONDS
     return None
@@ -89,9 +96,9 @@ MAX_DOWNLOAD = 128 * 1024 * 1024
 
 
 class CaptureError(Exception):
-    def __init__(self, code, retry_after=60):
+    def __init__(self, code, retry_after=60, details=None):
         super().__init__(code)
-        self.code, self.retry_after = code, retry_after
+        self.code, self.retry_after, self.details = code, retry_after, details
 
 
 def normalized_url(url):
@@ -367,12 +374,106 @@ def docx_pages(blob):
         for name, data in entries.items() if name.startswith('word/media/') and (media_type(name) or '').startswith('image/')]
 
 
-def file_info(blob, media):
+# Archives a person uploads carry whole guidebooks (Albarracín, 2026-11-21: 1.19 GB zipped), so they get upload-scale
+# limits; an archive a website links to keeps the small ones. Each entry keeps the compression-ratio guard (zip bombs),
+# and is streamed into the blob store, never read into memory. Over the limits, the capture settles visibly with the
+# numbers (archive_too_large), never an hourly retry. 7z (application/x-7z-compressed) is read with the 7-Zip binary
+# (7zz), as an argv subprocess with resource limits and a timeout, one entry at a time to its stdout. Entry names
+# never become filesystem paths, and only supported documents are kept, so a nested archive is never opened.
+SEVEN_ZIP = 'application/x-7z-compressed'
+ARCHIVES = ('application/zip', SEVEN_ZIP)
+WEB_ARCHIVE_LIMITS = {'entries': 1000, 'bytes': 512 * 1024 * 1024, 'entry': MAX_DOWNLOAD}
+UPLOAD_ARCHIVE_LIMITS = {'entries': 10_000, 'bytes': 10_000_000_000, 'entry': 4 * 1024 * 1024 * 1024}
+ENTRY_RATIO = 200
+SEVEN_ZIP_TIMEOUT = 1800
+
+
+def archive_listing(blob, media):
+    """[(name, size, packed)] of the archive's files (packed None where 7z keeps entries in one solid block)."""
     if media == 'application/zip':
-        members = [{'name': name, 'blob': blobs.put(data), 'media': media_type(name)}
-                   for name, data in archive_entries(blob) if media_type(name) in SUPPORTED]
+        with zipfile.ZipFile(blobs.path(blob)) as archive:
+            return [(i.filename, i.file_size, i.compress_size) for i in archive.infolist() if not i.is_dir()]
+    listed = subprocess.run(['7zz', 'l', '-slt', '-ba', '-sccUTF-8', str(blobs.path(blob))], capture_output=True,
+                            timeout=300, check=False, preexec_fn=_seven_zip_limits)
+    if listed.returncode != 0:
+        raise CaptureError('archive_unreadable', BLOCKED_PROBE_SECONDS)
+    return seven_zip_entries(listed.stdout.decode('utf-8', 'replace'))
+
+
+def seven_zip_entries(listing):
+    """Parse `7zz l -slt -ba`: one block of `Key = value` lines per entry; folders (attribute D) are left out."""
+    entries, block = [], {}
+    for line in listing.splitlines() + ['']:
+        if not line.strip():
+            if block.get('Path') and 'D' not in (block.get('Attributes') or '').split(' ')[0]:
+                size = int(block.get('Size') or 0)
+                packed = block.get('Packed Size')
+                entries.append((block['Path'], size, int(packed) if packed and packed.isdigit() else None))
+            block = {}
+            continue
+        key, separator, value = line.partition(' = ')
+        if separator:
+            block[key.strip()] = value.strip()
+    return entries
+
+
+def check_archive(entries, archive_bytes, upload):
+    limits = UPLOAD_ARCHIVE_LIMITS if upload else WEB_ARCHIVE_LIMITS
+    total = sum(size for _name, size, _packed in entries)
+    numbers = {'entries': len(entries), 'bytes': total, 'archiveBytes': archive_bytes, 'limits': limits, 'upload': upload}
+    if len(entries) > limits['entries'] or total > limits['bytes']:
+        raise CaptureError('archive_too_large', BLOCKED_PROBE_SECONDS, numbers)
+    for name, size, packed in entries:
+        bomb = size > 1024 * 1024 and packed is not None and size > ENTRY_RATIO * max(1, packed)
+        if size > limits['entry'] or bomb:
+            raise CaptureError('archive_too_large', BLOCKED_PROBE_SECONDS, {**numbers, 'entry': name[:300], 'entryBytes': size,
+                                                                            'entryPacked': packed})
+    if total > 1024 * 1024 and total > ENTRY_RATIO * max(1, archive_bytes):
+        raise CaptureError('archive_too_large', BLOCKED_PROBE_SECONDS, {**numbers, 'ratio': round(total / max(1, archive_bytes))})
+
+
+def _seven_zip_limits():
+    import resource
+    resource.setrlimit(resource.RLIMIT_AS, (2 * 1024 ** 3, 2 * 1024 ** 3))
+    resource.setrlimit(resource.RLIMIT_CPU, (SEVEN_ZIP_TIMEOUT, SEVEN_ZIP_TIMEOUT))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))  # it writes nothing; every byte goes to its stdout
+
+
+def archive_members(blob, media, upload=False):
+    """The archive's supported documents, each streamed into the blob store."""
+    entries = archive_listing(blob, media)
+    check_archive(entries, blobs.path(blob).stat().st_size, upload)
+    wanted = [(name, size) for name, size, _packed in entries if media_type(name) in SUPPORTED]
+    members = []
+    if media == 'application/zip':
+        with zipfile.ZipFile(blobs.path(blob)) as archive:
+            for name, size in wanted:
+                with archive.open(name) as entry:
+                    members.append({'name': name, 'blob': blobs.put_stream(entry, size), 'media': media_type(name)})
+        return members
+    for name, size in wanted:
+        process = subprocess.Popen(['7zz', 'x', '-so', '-bd', '-y', '-sccUTF-8', str(blobs.path(blob)), '--', name],
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, preexec_fn=_seven_zip_limits)
+        try:
+            sha = blobs.put_stream(process.stdout, size)
+            if process.wait(timeout=SEVEN_ZIP_TIMEOUT) != 0:
+                raise CaptureError('archive_unreadable', BLOCKED_PROBE_SECONDS, {'entry': name[:300]})
+        except ValueError:
+            raise CaptureError('archive_too_large', BLOCKED_PROBE_SECONDS, {'entry': name[:300], 'entryBytes': size,
+                                                                            'reason': 'expanded past its listed size'})
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        members.append({'name': name, 'blob': sha, 'media': media_type(name)})
+    return members
+
+
+def file_info(blob, media, upload=False):
+    if media in ARCHIVES:
+        members = archive_members(blob, media, upload)
         if not members:
-            raise CaptureError('archive_has_no_supported_files', 3600)
+            raise CaptureError('archive_has_no_supported_files', BLOCKED_PROBE_SECONDS)
         return {'pages': 0, 'members': members}
     if media == DOCX:
         pages, images = docx_pages(blob)
@@ -383,7 +484,7 @@ def file_info(blob, media):
     if media.startswith('image/'):
         with Image.open(blobs.path(blob)) as image:
             return {'pages': getattr(image, 'n_frames', 1)}
-    raise CaptureError('unsupported_file_format', 3600)
+    raise CaptureError('unsupported_file_format', BLOCKED_PROBE_SECONDS)
 
 
 def render_page(blob, media, number, *, recognize_text=True):
