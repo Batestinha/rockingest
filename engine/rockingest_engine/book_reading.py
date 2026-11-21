@@ -32,6 +32,12 @@ OPENING_CHARACTERS = 1200
 MOST_NAMES = 40
 PUBLISH_REGIONS = True
 REGION_REPLACED = 'A later reading of the book names another region.'
+# sidecar-e7's ruling for the user (2026-11-21): at the REGION level the book reading (source_regions) governs, and the
+# verified outline governs from the AREA down. An outline REGION of another name (often the guide's own area, "Pedra do
+# Urso" over AREA "Pedra do Urso") yields: its areas go under the book's region, and its facts stay as history.
+OUTLINE_REGION_YIELDS = 'At the region level the book reading governs; the outline governs from the area down.'
+OUTLINE_REGIONS_SWITCH = 'sources.book_region_governs_switch'
+OUTLINE_REGIONS_RESOURCE = '4b1e0c6f-2f7a-5d4e-9c1b-8a3f6d2e7b10'
 RECIPE = 'source-region-v1'
 REASON = 'Region from what the book covers'
 
@@ -317,7 +323,7 @@ def arrange_region(db, version, region):
     _withdraw_regions(db, version, old)
 
 
-def _withdraw_regions(db, version, keys):
+def _withdraw_regions(db, version, keys, note=REGION_REPLACED):
     """Retract a replaced region and the relations that pointed at it."""
     if not keys:
         return
@@ -325,9 +331,134 @@ def _withdraw_regions(db, version, keys):
     for fact in db.execute("""SELECT f.*,r.observation_id,r.payload->>'sourceSubjectId' AS source_subject_id,r.payload->>'visibility' AS visibility FROM facts f
         JOIN source_fact_revisions r ON r.id=f.delivery_revision_id WHERE f.version_id=%s AND NOT f.removed AND NOT f.superseded
         AND (f.subject_key=ANY(%s) OR (f.field='subject_relation' AND f.value->>'targetSourceSubjectId'=ANY(%s)))""", (version['id'], keys, subjects)).fetchall():
-        db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (REGION_REPLACED, fact['id']))
-        fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': REGION_REPLACED}, subject_id=fact['source_subject_id'],
+        db.execute('UPDATE facts SET removed=true,verification_note=%s WHERE id=%s', (note, fact['id']))
+        fact_revisions.materialize(db, {**fact, 'removed': True, 'verification_note': note}, subject_id=fact['source_subject_id'],
                                    observation=str(fact['observation_id']), visibility=fact['visibility'], successor=True)
+
+
+def book_region(db, version):
+    """The source's book region as the book reading states it: its source_regions row and its region entity, if stated."""
+    row = db.execute('SELECT name,kind,stated FROM source_regions WHERE source_id=%s', (version['source_id'],)).fetchone()
+    if not row or not (row['name'] or '').strip():
+        return None, None
+    entity = db.execute("""SELECT DISTINCT e.* FROM entities e JOIN facts f ON f.subject_key=e.key AND f.version_id=e.version_id
+        WHERE e.version_id=%s AND e.kind='region' AND f.field='name' AND f.recipe='source-guide-v1' AND NOT f.removed AND NOT f.superseded
+        AND lower(e.name)=lower(%s) ORDER BY e.key LIMIT 1""", (version['id'], row['name'])).fetchone()
+    return dict(row), entity
+
+
+def yielding_outline_regions(db, version):
+    """The outline's REGION places that yield to the book's region: named otherwise, still stated by the outline."""
+    row, _entity = book_region(db, version)
+    if not row:
+        return []
+    return [dict(r) for r in db.execute("""SELECT DISTINCT e.* FROM entities e
+        JOIN guide_outline_nodes n ON n.entity_key=e.key AND n.version_id=e.version_id
+        JOIN facts f ON f.subject_key=e.key AND f.version_id=e.version_id AND f.field='name' AND f.recipe='guide-outline-v1'
+            AND NOT f.removed AND NOT f.superseded
+        WHERE e.version_id=%s AND e.kind='region' AND lower(e.name)<>lower(%s) ORDER BY e.key""", (version['id'], row['name'])).fetchall()]
+
+
+def outline_regions_on(db):
+    row = db.execute('SELECT details FROM audit WHERE resource_id=%s AND action=%s ORDER BY created_at DESC LIMIT 1',
+                     (OUTLINE_REGIONS_RESOURCE, OUTLINE_REGIONS_SWITCH)).fetchone()
+    return bool(row and (row['details'] or {}).get('enabled') is True)
+
+
+def switch_outline_regions(db, enabled, by, request_id):
+    if not by or not request_id:
+        raise ValueError('book_region_switch_incomplete')
+    audit(db, None, OUTLINE_REGIONS_SWITCH, OUTLINE_REGIONS_RESOURCE, {'enabled': bool(enabled), 'by': by, 'requestId': request_id})
+
+
+def govern_outline_region(db, version):
+    """Put the outline's top places under the book's region where the outline's own REGION is named otherwise.
+
+    The book region is stated as arrange_region states it, when the source has none yet. Every area or sector filed
+    under a yielding region is filed under the book's region instead, and the yielding region's facts, with the
+    relations that pointed at it, are withdrawn as history. Idempotent: once nothing yields, nothing is written.
+    Returns {'region', 'yielding', 'moved', 'woken'} or None."""
+    from .source_guides import _subject, _system_fact
+    yielding = yielding_outline_regions(db, version)
+    if not yielding:
+        return None
+    row, entity = book_region(db, version)
+    keys = [r['key'] for r in yielding]
+    template = db.execute("""SELECT f.* FROM facts f JOIN pages p ON p.id=f.page_id WHERE f.version_id=%s AND f.field='name'
+        AND f.subject_kind<>'region' AND NOT f.superseded AND NOT f.removed AND f.ready ORDER BY p.number,f.id LIMIT 1""", (version['id'],)).fetchone()
+    if not template:
+        return None
+    visibility = db.execute('SELECT fact_visibility FROM sources WHERE id=%s', (version['source_id'],)).fetchone()['fact_visibility']
+    if not entity:
+        entity = _region_entity(db, version, row, template)
+        if not _system_fact(db, version, entity, 'name', row['name'], template, visibility, 'region'):
+            return None
+        points = positions(db, version['id'])
+        if points:
+            from .place_positions import _store, observation
+            centre = middle(points)
+            value = observation('', '', None, centre[0], centre[1], None, 'the middle of the places in this region', extent=spread(points))
+            value['raw']['relativeLocation'] = 'Calculated from where the places in this region are.'
+            value['normalization']['warnings'] = ['approximate_position_from_places', 'wgs84_datum_assumed']
+            value['positionalUncertainty'] = None
+            value['unknownReasons']['positionalUncertainty'] = 'A region has no single position.'
+            _store(db, version, entity['key'], value, str(version['source_id']), template, template['unit_id'], 'region')
+    target = str(_subject(db, entity['key']))
+    relation = {'contract': 'source.subject-relation.v1', 'relation': 'parent', 'schemaVersion': 1, 'targetSourceSubjectId': target}
+    moved = []
+    for child in db.execute("""SELECT * FROM entities WHERE version_id=%s AND kind IN ('area','sector') AND parent_key=ANY(%s)
+            ORDER BY kind,key""", (version['id'], keys)).fetchall():
+        db.execute('UPDATE entities SET parent_key=%s WHERE key=%s', (entity['key'], child['key']))
+        # Its own origin, so a relation an earlier reading withdrew never blocks this one.
+        _system_fact(db, version, child, 'subject_relation', dict(relation), template, visibility,
+                     'region-parent:' + row['name'].casefold() + ':book-governs')
+        moved.append(child['name'])
+    _withdraw_regions(db, version, keys, OUTLINE_REGION_YIELDS)
+    woken = wake_region_holds(db, version)
+    audit(db, None, 'sources.book_region_governed', version['id'],
+          {'region': row['name'], 'yielding': [r['name'] for r in yielding], 'moved': moved, 'woken': woken})
+    return {'region': row['name'], 'yielding': [r['name'] for r in yielding], 'moved': moved, 'woken': woken}
+
+
+def wake_region_holds(db, version):
+    """Judge again the climbs a region change can release: held on a container outside the outline or on a parent
+    the owner holds that the candidate would leave."""
+    return len(db.execute("""UPDATE climb_work SET generation=generation+1,updated_at=now() WHERE version_id=%s
+        AND state NOT IN ('imported','withdrawn','superseded') AND (blocker::text LIKE '%%container\\_outside\\_outline:%%'
+        OR blocker::text LIKE '%%context\\_parent\\_changed:%%') RETURNING id""", (version['id'],)).fetchall())
+
+
+def maintain_outline_regions(db, version):
+    """From each positions pass, once switched on."""
+    if not outline_regions_on(db):
+        return None
+    from . import guide_outline
+    if not guide_outline.adopted(db, version['id']):
+        return None
+    return govern_outline_region(db, version)
+
+
+def preview_outline_regions(db):
+    """Read-only: per current source with an adopted outline, what govern_outline_region would do."""
+    db.execute('SET TRANSACTION READ ONLY')
+    out = []
+    for version in db.execute("""SELECT v.*,s.display_name FROM versions v JOIN sources s ON s.id=v.source_id JOIN guide_outlines g ON g.version_id=v.id
+            WHERE v.current AND s.retired_at IS NULL ORDER BY s.display_name""").fetchall():
+        yielding = yielding_outline_regions(db, version)
+        if not yielding:
+            continue
+        row, entity = book_region(db, version)
+        keys = [r['key'] for r in yielding]
+        children = [c['name'] for c in db.execute("""SELECT name FROM entities WHERE version_id=%s AND kind IN ('area','sector')
+            AND parent_key=ANY(%s) ORDER BY kind,key""", (version['id'], keys)).fetchall()]
+        held = db.execute("""SELECT count(*) FILTER (WHERE blocker::text LIKE '%%container\\_outside\\_outline:%%') outside,
+            count(*) FILTER (WHERE blocker::text LIKE '%%context\\_parent\\_changed:%%') parent FROM climb_work WHERE version_id=%s
+            AND state NOT IN ('imported','withdrawn','superseded')""", (version['id'],)).fetchone()
+        out.append({'source': version['display_name'], 'bookRegion': row['name'], 'bookKind': row['kind'], 'stated': row['stated'],
+                    'bookRegionExists': bool(entity), 'yielding': [r['name'] for r in yielding], 'moved': children,
+                    'wakeOutsideOutline': held['outside'], 'wakeParentChanged': held['parent']})
+    db.rollback()
+    return out
 
 
 # A finished source's region work is redone only when its facts, decisions, deliveries or region changed,
@@ -363,9 +494,39 @@ def publish(db):
             deliver(db, version, rows, REASON)
             _published.pop(key, None)  # Its own delivery is a change: the next batch goes on the next pass.
         withdrawn = db.execute("""SELECT f.* FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.sha256=f.fact_sha256
-            WHERE f.version_id=%s AND f.removed AND f.verification_note=%s AND r.previous_revision_id IS NOT NULL
+            WHERE f.version_id=%s AND f.removed AND f.verification_note=ANY(%s) AND r.previous_revision_id IS NOT NULL
             AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256) ORDER BY f.id LIMIT 200""",
-            (version['id'], REGION_REPLACED)).fetchall()
+            (version['id'], [REGION_REPLACED, OUTLINE_REGION_YIELDS])).fetchall()
         if withdrawn:
             deliver(db, version, withdrawn, REGION_REPLACED)
             _published.pop(key, None)
+
+
+def main():
+    """python -m rockingest_engine.book_reading --outline-regions preview
+    python -m rockingest_engine.book_reading --outline-regions on --by NAME --request ID (off likewise)"""
+    import argparse
+    from .db import connect
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--outline-regions', choices=('preview', 'on', 'off'), required=True)
+    parser.add_argument('--by')
+    parser.add_argument('--request')
+    args = parser.parse_args()
+    with connect() as db:
+        if args.outline_regions == 'preview':
+            print(json.dumps(preview_outline_regions(db), ensure_ascii=False, indent=1))
+            return
+        switch_outline_regions(db, args.outline_regions == 'on', args.by, args.request)
+        woken = 0
+        if args.outline_regions == 'on':
+            # Climbs held on the book's region are judged again once: where no outline region is left to yield
+            # (sectubaraog: its own was already withdrawn) no pass would otherwise touch them.
+            for version in db.execute('''SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id JOIN guide_outlines g ON g.version_id=v.id
+                    WHERE v.current AND s.retired_at IS NULL''').fetchall():
+                if book_region(db, version)[1]:
+                    woken += wake_region_holds(db, version)
+    print(json.dumps({'enabled': args.outline_regions == 'on', 'woken': woken}))
+
+
+if __name__ == '__main__':
+    main()

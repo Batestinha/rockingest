@@ -1575,6 +1575,9 @@ def _schedule_settled_version(db, version, paused):
         # Readings made after the outline was adopted are assigned in verified follow-up rounds, never orphaned.
         from .guide_outline import maintain_followup
         maintain_followup(db, version)
+        # At the REGION level the book reading governs, once switched on (book_reading.govern_outline_region).
+        from .book_reading import maintain_outline_regions
+        maintain_outline_regions(db, version)
     for wanted in [] if paused else sector_access.due(db, version, eligible_subjects=eligible):
         unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
         dispatch_calibration(db, unit)
@@ -1665,6 +1668,8 @@ def _schedule_version(db, version, paused):
     if not paused:
         from .guide_outline import maintain_followup
         maintain_followup(db, version)
+        from .book_reading import maintain_outline_regions
+        maintain_outline_regions(db, version)
     for wanted in [] if paused else sector_access.due(db, version):
         unit = add_unit(db, version['id'], 'map_calibration', wanted['key'], wanted['input'])
         dispatch_calibration(db, unit)

@@ -12,6 +12,18 @@ from .db import add_unit, connect, stable_id, enqueue
 from .fact_revisions import wire_digest
 
 
+def book_region_subject(db, version):
+    """The subject of the source's book region (book_reading), once the book's region governs; else None."""
+    from .book_reading import book_region, outline_regions_on
+    if not outline_regions_on(db):
+        return None
+    _row, entity = book_region(db, version)
+    if not entity:
+        return None
+    found = db.execute('SELECT source_subject_id FROM source_entity_bindings WHERE entity_key=%s', (entity['key'],)).fetchone()
+    return str(found['source_subject_id']) if found else None
+
+
 def access_gate(candidate):
     """A climb leaves only once its sector's access is established (rules 5).
 
@@ -67,8 +79,12 @@ def prepare(db, version, candidate, rows):
         stated = None
         if outline:
             from .guide_outline import container_maps
-            # With an adopted outline every delivered container is an outline place.
-            stated = container_maps(outline, record, version) or 'container_outside_outline:' + record['id']
+            # With an adopted outline every delivered container is an outline place, except the book's region: at the
+            # REGION level the book reading governs (sidecar-e7's ruling, 2026-11-21). It states its maps as any
+            # container without an outline statement does.
+            stated = container_maps(outline, record, version)
+            if not stated and not (fields['kind'] == 'REGION' and book_region_subject(db, version) in subjects):
+                stated = 'container_outside_outline:' + record['id']
         unresolved = isinstance(stated, str) and stated.startswith('container_outline_maps_unresolved:')
         if isinstance(stated, str) and not unresolved:
             # The verified outline owns this container's map statement; pending
