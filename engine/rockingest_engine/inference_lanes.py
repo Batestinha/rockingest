@@ -160,6 +160,41 @@ def aged_priority(priority, waited_seconds):
     return priority if priority <= AGED_FLOOR else max(AGED_FLOOR, priority - int(max(0, waited_seconds) // AGING_SECONDS))
 
 
+# keep_queue_place writes DBOS's own workflow_status, verified against DBOS 3.2.0 only (2026-11-21). On any DBOS upgrade,
+# re-check in its _sys_db.py before widening this: (1) the unpartitioned dequeue (start_queued_workflows) still orders by
+# priority then created_at with no created_at cursor; (2) the per-key created_at cursors still apply only to partitioned
+# queues, and none of ours is partitioned; (3) recovery, deduplication and timeouts still key on workflow id and their own
+# columns, never on created_at. Until then it is a logged no-op.
+VERIFIED_DBOS = '3.2.'
+QUEUE_PLACE_COLUMNS = frozenset(('workflow_uuid', 'status', 'queue_name', 'priority', 'created_at'))
+_queue_place = {}
+
+
+def _dbos_version():
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        return version('dbos')
+    except PackageNotFoundError:
+        return None
+
+
+def queue_place_verified(db):
+    """Whether keep_queue_place may write: the verified DBOS line and the workflow_status columns it relies on. Decided once
+    per process; a mismatch is logged once and turns keep_queue_place into a no-op."""
+    if 'ok' not in _queue_place:
+        import logging
+        installed = _dbos_version()
+        columns = {r['column_name'] for r in db.execute('''SELECT column_name FROM information_schema.columns
+            WHERE table_schema='dbos' AND table_name='workflow_status' ''').fetchall()}
+        ok = bool(installed and installed.startswith(VERIFIED_DBOS)) and QUEUE_PLACE_COLUMNS <= columns
+        if not ok:
+            logging.getLogger(__name__).warning('keep_queue_place disabled: DBOS %s (verified %sx), workflow_status columns %s;'
+                                                ' re-verify its dequeue order before enabling (inference_lanes)',
+                                                installed, VERIFIED_DBOS, sorted(columns))
+        _queue_place['ok'] = ok
+    return _queue_place['ok']
+
+
 def keep_queue_place(db, unit_id, workflow_id):
     """A unit dispatched again after a wait keeps its place in its tier.
 
@@ -168,7 +203,10 @@ def keep_queue_place(db, unit_id, workflow_id):
     back of its tier on each inference_account_wait: Obélix's climb_inventory_read e68e454b, first tried 2026-11-20 15:03,
     enqueued again at 06:03 the next morning and run at 09:01. Its new workflow takes the time of the unit's first span as
     created_at, only when the unit's last span was a wait and only ever earlier. For an unpartitioned queue created_at
-    orders nothing else in DBOS: recovery and deduplication go by workflow id, listings and metrics only read it."""
+    orders nothing else in DBOS: recovery and deduplication go by workflow id, listings and metrics only read it. Only on the
+    DBOS line that was verified (queue_place_verified)."""
+    if not queue_place_verified(db):
+        return None
     row = db.execute('''UPDATE dbos.workflow_status w SET created_at=s.first FROM (
             SELECT (extract(epoch FROM min(started_at))*1000)::bigint AS first,
                    (array_agg(outcome ORDER BY started_at DESC))[1] AS last

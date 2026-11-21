@@ -3,6 +3,7 @@ import inspect
 import os
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -42,6 +43,9 @@ class AWaitedTierNineUnitGoesFirst(unittest.TestCase):
             self.db.execute('''CREATE SCHEMA dbos; CREATE TABLE dbos.workflow_status(workflow_uuid text PRIMARY KEY,status text,
                 queue_name text,priority integer,created_at bigint)''')
         self.queue = 'inference-test-' + str(uuid4())[:8]
+        verified = patch.object(lanes, 'queue_place_verified', return_value=True)  # the QA image's DBOS line may differ
+        verified.start()
+        self.addCleanup(verified.stop)
 
     def unit(self, spans, enqueued, priority=9, attempt=None):
         unit = str(uuid4())
@@ -80,6 +84,47 @@ class AWaitedTierNineUnitGoesFirst(unittest.TestCase):
         started, started_workflow = self.unit([(T0, 'waiting')], T0 + timedelta(hours=15))
         self.db.execute("UPDATE dbos.workflow_status SET status='PENDING' WHERE workflow_uuid=%s", (started_workflow,))
         self.assertIsNone(lanes.keep_queue_place(self.db, started, started_workflow), 'a started workflow is left alone')
+
+
+class OnlyOnTheVerifiedDbosLine(unittest.TestCase):
+    """It writes DBOS's own workflow_status: verified for DBOS 3.2.x; anything else is a logged no-op (sidecar-e7)."""
+    class Db:
+        def __init__(self, columns):
+            self.columns, self.writes = columns, []
+
+        def execute(self, sql, params=None):
+            if sql.lstrip().startswith('UPDATE'):
+                self.writes.append(sql)
+            rows = [{'column_name': c} for c in self.columns]
+            return type('Result', (), {'fetchall': lambda _self: rows, 'fetchone': lambda _self: None})()
+
+    def setUp(self):
+        lanes._queue_place.clear()
+        self.addCleanup(lanes._queue_place.clear)
+
+    def test_another_dbos_line_or_other_columns_write_nothing_and_say_so_once(self):
+        for installed, columns, why in (('4.0.0', lanes.QUEUE_PLACE_COLUMNS, 'a DBOS upgrade'),
+                                        (None, lanes.QUEUE_PLACE_COLUMNS, 'DBOS not found'),
+                                        ('3.2.0', lanes.QUEUE_PLACE_COLUMNS - {'created_at'}, 'its table changed')):
+            with self.subTest(why=why):
+                lanes._queue_place.clear()
+                db = self.Db(columns)
+                with patch.object(lanes, '_dbos_version', return_value=installed), self.assertLogs(lanes.__name__, 'WARNING'):
+                    self.assertIsNone(lanes.keep_queue_place(db, 'u', 'unit:u:2'))
+                    self.assertIsNone(lanes.keep_queue_place(db, 'u', 'unit:u:3'), 'decided once per process')
+                self.assertEqual(db.writes, [])
+
+    def test_the_verified_line_with_its_columns_may_write(self):
+        db = self.Db(lanes.QUEUE_PLACE_COLUMNS | {'queue_partition_key'})
+        with patch.object(lanes, '_dbos_version', return_value='3.2.7'):
+            self.assertTrue(lanes.queue_place_verified(db))
+            lanes.keep_queue_place(db, 'u', 'unit:u:2')
+        self.assertEqual(len(db.writes), 1)
+
+    def test_the_upgrade_recheck_is_written_where_it_is_needed(self):
+        source = inspect.getsource(lanes)
+        for check in ('start_queued_workflows', 'per-key created_at cursors', 'recovery, deduplication and timeouts'):
+            self.assertIn(check, source)
 
 
 if __name__ == '__main__':
