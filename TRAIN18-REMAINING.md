@@ -1,0 +1,26 @@
+# Train 18: remaining work before e7's batch QA (2026-11-22 morning)
+
+Branch `fix/train18-20261122`, head `03c1a0a1` (on de9de603). Rebase onto main `3460acdf` (hotfix 17a) first:
+`climb_release.py` is byte-identical in both, so only that file's add/add needs `git checkout --theirs`.
+
+## Done (pushed)
+- 58bb5f42: climb_release ranking (within source, preparation order, p5 tier); retry_at consistency in 6 map dispatchers; stale wait codes cleared on ENQUEUED-only units.
+- 6692d705: DOCX read as an archive (check_archive limits, streamed images, text-only page reads).
+- c393ba6a: slow maintenance step log `maintenance step <label> took <s> s` (INFO, >= 2 s).
+- fe392d4a + 46f4bd03: Grok runtime note (read_file only; exact image files; no shell or Python).
+- 03c1a0a1: MAXIMUM = WORKERS documented as the sandbox boundary.
+
+## To build (rulings: sidecar-e7, 2026-11-21)
+1. **Unanswered hold, one pattern for two kinds** (e7 ruling (b), quality agreed):
+   - Bound: N = 5 failed provider calls (agent_attempts failed/partial; `inference_*` / `host_*` waits never count) for `climb_topo_verify` → receipt `{verified: null, unanswered: <code>, failedCalls}` + audit. Coordinate checks keep train 17's bound of 3 and their `{printed: null, unanswered}` receipt.
+   - Climb completion holds the climbs: blocker `topo_verification_unanswered` / `coordinate_check_unanswered`, in the `awaiting_unverified_marking` family, listed in b9's rule-held tally.
+   - Release: automatically, marked unverified, when DOUBTS_MARKED goes live (task #39).
+   - Re-open: an unanswered settle re-opens on a routing-epoch change (a provider returns), so a Grok-only streak is not final.
+   - Sketch / non-photograph topos keep the 11-20 rule (delivered as the guide's original illustration).
+   - Tests: an unanswered receipt holds; a re-opened check releases on a real answer; the tally lists both codes.
+   - Send quality the exact receipt and blocker shapes before QA.
+2. **Grok sandbox hardening** (defense in depth):
+   - Explicit read denies `/tmp/**`, `/usr/**`, `/home/**`, `/app/**`, `/var/**` (plus {home}, /etc, /run, /proc); move the client's prompt file into the call directory so the only allow is `Read({cwd}/**)`.
+   - Remove each call's temp subscription home at call end (check `disposable_codex_directory`; else add it), with a test.
+   - Probe calls in the QA image: a sibling `/tmp/agent-subscription-*`, `/usr/local/bin/python3.12` and `/app` refused by policy; the call's own inputs and images still read.
+3. Optional if time: the general N = 5 bound for `climb_assess` / `climb_verify_absence` (each consumer decides; e7 approved the direction).
