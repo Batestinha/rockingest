@@ -20,8 +20,24 @@ REASON = 'Area from how the guide is arranged'
 
 
 
+SEPARATED = 'sources.book_separated'
+
+
+def separated(db, source_id):
+    """Whether a person decided this source is a guidebook of its own (the user, 2026-11-21: the José Carlos Sousa / Ana
+    Marisa Correia guides are separate books by one author; Penha, Penoita, Serra da Freita… are books of their own).
+    Sticky: no reading groups it. The audit indexes lead with resource_id, so this is an index lookup."""
+    return bool(db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (str(source_id), SEPARATED)).fetchone())
+
+
 def arrange_book(db, name, parts):
-    """Record what a reading found: parts in order, as (source id, area name). What is already arranged stays."""
+    """Record what a reading found: parts in order, as (source id, area name). What is already arranged stays.
+
+    A source a person decided is a book of its own is never a part. A book left with fewer than two parts that is not
+    already arranged is no book: no empty guide row (the stray "1. Obélix, Satã-Satã, Peter Pan.pdf", 11-04)."""
+    parts = [(source_id, area) for source_id, area in parts if not separated(db, source_id)]
+    if len(parts) < 2 and not db.execute('SELECT 1 FROM source_guides WHERE name=%s', (name,)).fetchone():
+        return None
     guide_id = stable_id('source-guide', name)
     db.execute('INSERT INTO source_guides(id,name) VALUES(%s,%s) ON CONFLICT DO NOTHING', (guide_id, name))
     guide_id = db.execute('SELECT id FROM source_guides WHERE name=%s', (name,)).fetchone()['id']
