@@ -196,11 +196,38 @@ class SourceMapAdoptionTests(unittest.TestCase):
     def snapshots(self, *, media=False):
         # Small schema-only test data, never a production scan.
         tables = (*place_positions.TOKEN_TABLES, 'sources', 'versions', 'pages', 'feedback',
-                  'decision_requests', 'dbos.workflow_status')
+                  'decision_requests')
         if media: tables += ('source_maps', 'source_map_plans', 'audit')
         with connect() as db:
-            return {table: db.execute("SELECT count(*) AS n,md5(coalesce(string_agg(row_to_json(t)::text,'' "
+            found = {table: db.execute("SELECT count(*) AS n,md5(coalesce(string_agg(row_to_json(t)::text,'' "
                 "ORDER BY row_to_json(t)::text),'')) AS sha FROM " + table + ' t').fetchone() for table in tables}
+            # The workflows that exist, never their status: a workflow an earlier test started may still finish while
+            # this one runs (sidecar-e7's host QA, 2026-11-21: at 1-2 CPUs a PENDING workflow turned SUCCESS between the
+            # preview's two snapshots). A workflow the preview itself created still changes this.
+            found['dbos.workflow_status'] = db.execute("SELECT count(*) AS n,md5(coalesce(string_agg(workflow_uuid||':'||"
+                "coalesce(name,''),',' ORDER BY workflow_uuid),'')) AS sha FROM dbos.workflow_status").fetchone()
+            return found
+
+    def test_snapshots_ignore_another_test_s_workflow_finishing_but_catch_any_write(self):
+        earlier = 'fixture-earlier-test-' + uid()
+        with connect() as db:
+            db.execute("INSERT INTO dbos.workflow_status(workflow_uuid,status,name) VALUES(%s,'PENDING','fixture')", (earlier,))
+        def forget():
+            with connect() as db:
+                db.execute("DELETE FROM dbos.workflow_status WHERE workflow_uuid LIKE 'fixture-%'")
+        self.addCleanup(forget)
+        before = self.snapshots(media=True)
+        with connect() as db:
+            db.execute("UPDATE dbos.workflow_status SET status='SUCCESS',updated_at=updated_at+1 WHERE workflow_uuid=%s", (earlier,))
+        self.assertEqual(before, self.snapshots(media=True), "another test's workflow finishing is not this preview's write")
+        with connect() as db:
+            db.execute("INSERT INTO dbos.workflow_status(workflow_uuid,status,name) VALUES(%s,'ENQUEUED','fixture')",
+                       ('fixture-preview-' + uid(),))
+        self.assertNotEqual(before, self.snapshots(media=True), 'a workflow created between the snapshots is caught')
+        before = self.snapshots(media=True)
+        with connect() as db:
+            db.execute("UPDATE pages SET title='Fixture, changed' WHERE version_id=%s AND number=3", (self.version,))
+        self.assertNotEqual(before, self.snapshots(media=True), 'a write between the snapshots is still caught')
 
     def test_preview_is_strict_read_only_and_never_writes_evidence_or_calls_bulk_build(self):
         before = self.snapshots(media=True)
