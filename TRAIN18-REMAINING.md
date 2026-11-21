@@ -24,4 +24,5 @@ Branch `fix/train18-20261122`, head `03c1a0a1` (on de9de603). Rebase onto main `
    - Remove each call's temp subscription home at call end (check `disposable_codex_directory`; else add it), with a test.
    - Probe calls in the QA image: a sibling `/tmp/agent-subscription-*`, `/usr/local/bin/python3.12` and `/app` refused by policy; the call's own inputs and images still read.
 3. **Release tier + aged-lift share** (e7, 20:14): climb_release units dispatch at `RELEASE_PRIORITY = 4` (above aged lifts at p5) in extract_priority/media_priority; the aged-lift cap becomes <= 25% of the last hour's provider calls, min 1 per 30 min (16k's 30/h assumed ~125 starts/h; real ~30 AI calls/h).
-4. Optional if time: the general N = 5 bound for `climb_assess` / `climb_verify_absence` (each consumer decides; e7 approved the direction).
+4. **Answer-count ranking** (e7, 20:18): keep p3 for the single-blocker release set; p4 for units whose climbs need <= 2 remaining AI answers, ranked by climbs released / answers still needed (FHM Eden: approach + guidebook_map -> 27 climbs). Answers needed per climb = open AI units of its current blocking requirements; cached with the 120-s release set.
+5. Optional if time: the general N = 5 bound for `climb_assess` / `climb_verify_absence` (each consumer decides; e7 approved the direction).
