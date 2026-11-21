@@ -378,7 +378,8 @@ def sector_context(db, version, structure, place_key, place):
         # section (Vivendas, 2026-11-21: "1.9 VIVENDAS - WALKING TIME: 4 minutes from the parking" is sector Vivendas'; its
         # boulders Visão Distorcida, H2O and Esperanto became sibling sectors with only problem descriptions). The settled
         # access of the siblings that have one is proposed, each item verified for THIS sector (inherited_applies).
-        shared = {**shared, **section_siblings(db, version, structure, place['subject'])}
+        shared = {**shared, **section_siblings(db, version, structure, place['subject'])} \
+            if not settled_own(db, version, place['subject']) else shared
     if shared:
         # Its own whereabouts, within their own budget (never crowded out by long shared text); a line already shown is
         # not repeated.
@@ -462,7 +463,7 @@ def sector_context(db, version, structure, place_key, place):
     listed = parking_refs(parkings, said)
     # Part of the reading's key: a sector the only-parking claim now applies to is read again, once (2026-11-20).
     only = only_parking({'said': said, 'parkings': listed})
-    only_sector = only_sector_of(structure, place['subject'], shared)
+    only_sector = only_sector_of(structure, place['subject'], shared) if not settled_own(db, version, place['subject']) else None
     return {'sector': {'key': place_key, 'subject': place['subject'], 'name': place['name']}, 'said': said,
             **({'onlySectorOf': only_sector} if only_sector else {}),
             'parkings': listed, 'trails': trails, 'drawn': drawn,
@@ -728,6 +729,12 @@ def area_lines(db, version, structure, place, budget):
 ACCESS_WORDS = re.compile(r"\b(?:minut\w*|parking|park|parque\w*|estaciona\w*|walk\w*|trail\w*|path\w*|acesso\w*|access|"
                           r"aproxima\w*|approach\w*|caminh\w*|trilho\w*|chegar)\b")
 MOST_SECTION_SIBLINGS = 2
+
+
+def settled_own(db, version, subject):
+    """Whether this sector's own access is already settled (its reading's or its map's facts): then 16b's offers (a
+    sibling's access, the only-sector hint) change nothing for it and must not change its reading key."""
+    return bool(inherited_access(db, version, {subject: 'own'}))
 
 
 def section_siblings(db, version, structure, me):
