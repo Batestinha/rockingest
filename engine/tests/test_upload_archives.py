@@ -212,3 +212,45 @@ class Resumable(unittest.TestCase):
                 patch.object(capture, 'OWN_IO_PRESSURE', capture.Path(own)):
             self.assertEqual(capture.io_pressure(), (7.25, 0))
         self.clear.start()
+
+
+class AWordDocumentIsReadAsAnArchive(unittest.TestCase):
+    """Train 18: docx_pages read every part into memory under the web limits (1,000 parts, 512 MiB)."""
+    XML = (b'<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+           b'<w:body><w:p><w:r><w:t>Sector Norte: 12 vias</w:t></w:r></w:p></w:body></w:document>')
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        patcher = patch.dict(os.environ, {'ENGINE_EVIDENCE_DIR': self.root})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def docx(self, parts):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+            for name, data in parts:
+                archive.writestr(name, data)
+        return blobs.put(buffer.getvalue())
+
+    def test_text_and_streamed_images_and_a_text_only_page_read(self):
+        photo = os.urandom(300_000)
+        blob = self.docx([('word/document.xml', self.XML), ('word/media/image1.png', photo), ('word/styles.xml', b'<x/>')])
+        pages, images = capture.docx_pages(blob)
+        self.assertEqual(pages, ['Sector Norte: 12 vias'])
+        self.assertEqual([(i['name'], i['media']) for i in images], [('word/media/image1.png', 'image/png')])
+        self.assertEqual(blobs.read(images[0]['blob']), photo, 'streamed into the store intact')
+        self.assertEqual(capture.docx_pages(blob, images=False)[1], [], 'a page read stores no images')
+
+    def test_an_upload_gets_upload_scale_limits_and_a_website_file_keeps_the_small_ones(self):
+        parts = [('word/document.xml', self.XML)] + [(f'customXml/item{n}.xml', b'<x/>') for n in range(1001)]
+        blob = self.docx(parts)
+        self.assertEqual(capture.docx_pages(blob, upload=True)[0], ['Sector Norte: 12 vias'])
+        with self.assertRaises(capture.CaptureError) as refused:
+            capture.docx_pages(blob, upload=False)
+        self.assertEqual(refused.exception.code, 'archive_too_large')
+
+    def test_a_document_without_its_text_part_is_invalid(self):
+        with self.assertRaises(capture.CaptureError) as invalid:
+            capture.docx_pages(self.docx([('word/styles.xml', b'<x/>')]))
+        self.assertEqual(invalid.exception.code, 'invalid_docx_document')

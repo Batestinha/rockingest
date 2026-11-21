@@ -349,29 +349,45 @@ def media_type(name):
             'bmp': 'image/bmp'}.get(extension) or mimetypes.guess_type(name)[0]
 
 
-def archive_entries(blob):
-    with zipfile.ZipFile(blobs.path(blob)) as archive:
-        entries = [item for item in archive.infolist() if not item.is_dir()]
-        if len(entries) > 1000 or sum(item.file_size for item in entries) > 512 * 1024 * 1024:
-            raise CaptureError('archive_expansion_limit', 3600)
-        for item in entries:
-            if item.file_size > MAX_DOWNLOAD or (item.file_size > 1024 * 1024 and item.file_size > 200 * max(1, item.compress_size)):
-                raise CaptureError('archive_expansion_limit', 3600)
-            yield item.filename, archive.read(item)
+DOCX_TEXT_LIMIT = 64 * 1024 * 1024  # word/document.xml, the only part read whole (it is parsed in memory)
 
 
-def docx_pages(blob):
-    entries = dict(archive_entries(blob))
-    xml = entries.get('word/document.xml', b'')
-    if not xml or b'<!ENTITY' in xml or b'<!DOCTYPE' in xml:
-        raise CaptureError('invalid_docx_document', 3600)
+def docx_pages(blob, upload=False, images=True):
+    """A Word document's text pages and, when asked, its embedded images, streamed into the blob store.
+
+    It read every part of the package into memory under the web archive limits (1,000 parts, 512 MiB), so an uploaded
+    guide with large photos was refused or could exhaust the capture job's 768 MiB. Its parts are now checked as any
+    archive is (upload-scale limits for an upload, the compression-ratio guard always); only the text part is read whole,
+    within DOCX_TEXT_LIMIT, and images are streamed with their fsyncs batched (train 18)."""
+    path = blobs.path(blob)
+    with zipfile.ZipFile(path) as archive:
+        items = [item for item in archive.infolist() if not item.is_dir()]
+        check_archive([(item.filename, item.file_size, item.compress_size) for item in items], path.stat().st_size, upload)
+        text_part = next((item for item in items if item.filename == 'word/document.xml'), None)
+        if text_part is not None and text_part.file_size > DOCX_TEXT_LIMIT:
+            raise CaptureError('archive_too_large', BLOCKED_PROBE_SECONDS, {'entry': text_part.filename, 'entryBytes': text_part.file_size,
+                                                                            'reason': 'document text part over its limit'})
+        xml = archive.read(text_part) if text_part is not None else b''
+        if not xml or b'<!ENTITY' in xml or b'<!DOCTYPE' in xml:
+            raise CaptureError('invalid_docx_document', 3600)
+        stored = []
+        for item in items if images else ():
+            if not (item.filename.startswith('word/media/') and (media_type(item.filename) or '').startswith('image/')):
+                continue
+            with archive.open(item) as entry:
+                try:
+                    sha = blobs.put_stream(entry, item.file_size, sync=False)
+                except ValueError:
+                    raise CaptureError('archive_too_large', BLOCKED_PROBE_SECONDS, {'entry': item.filename[:300], 'entryBytes': item.file_size,
+                                                                                    'reason': 'expanded past its listed size'})
+            stored.append({'name': item.filename, 'blob': sha, 'media': media_type(item.filename)})
+        if stored:
+            blobs.sync_blobs([image['blob'] for image in stored])
     root = ElementTree.fromstring(xml)
     namespace = '{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
     paragraphs = [''.join(node.itertext()) for node in root.iter(namespace + 't')]
     from .extract import segments
-    return [text for _, text in segments('\n'.join(paragraphs), 6000)], [
-        {'name': name, 'blob': blobs.put(data), 'media': media_type(name)}
-        for name, data in entries.items() if name.startswith('word/media/') and (media_type(name) or '').startswith('image/')]
+    return [text for _, text in segments('\n'.join(paragraphs), 6000)], stored
 
 
 # Archives a person uploads carry whole guidebooks (Albarracín, 2026-11-21: 1.19 GB zipped), so they get upload-scale
@@ -595,7 +611,7 @@ def file_info(blob, media, upload=False):
             raise CaptureError('archive_has_no_supported_files', BLOCKED_PROBE_SECONDS)
         return {'pages': 0, 'members': members}
     if media == DOCX:
-        pages, images = docx_pages(blob)
+        pages, images = docx_pages(blob, upload)
         return {'pages': len(pages), 'images': images}
     if media == 'application/pdf':
         with pdfium.PdfDocument(str(blobs.path(blob))) as document:
@@ -611,7 +627,8 @@ def render_page(blob, media, number, *, recognize_text=True):
     regions = None
     ocr_performed = False
     if media == DOCX:
-        return {'text': docx_pages(blob)[0][number - 1], 'textPreparation': {'ocrPerformed': False}}
+        # The page's text only: its images were stored when the document was captured (file_info).
+        return {'text': docx_pages(blob, upload=True, images=False)[0][number - 1], 'textPreparation': {'ocrPerformed': False}}
     if media == 'application/pdf':
         with pdfium.PdfDocument(str(blobs.path(blob))) as document:
             with closing(document[number - 1]) as page:
