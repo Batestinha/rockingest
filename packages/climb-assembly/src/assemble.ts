@@ -320,6 +320,24 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       if(identitySubjects.some(id=>input.pendingMediaSubjects.includes(id))&&!fields.media.some(m=>m.kind==='SOURCE_MAP')){
         fields.media.push(...accepted.get(id)?.record.media.filter(m=>m.kind==='SOURCE_MAP'&&m.source?.sourceId===input.sourceId)??[]);
       }
+      // A guide map the owner's catalog already provides on this record goes as the catalog's own media (Altos Picos,
+      // 2026-11-21: the adopted AREA abc1837b holds map adfa16c3 page 5 as provider media 49f143fa; our copy d6c44b29
+      // made the merged map name page 5 twice). Same map, page, role and document: the provider's object, so the
+      // owner keeps one. Another page or document of a map the provider holds cannot share its map: the climb waits.
+      type Media=(typeof fields.media)[number];
+      const provided=(accepted.get(id)?.providerMedia??[]).flatMap(snapshot=>snapshot.media as Media[]).filter(m=>m.source?.mapId);
+      if(provided.length){
+        const page=(m:Media)=>[m.source?.mapId,m.source?.page,m.source?.role,m.source?.sourceDocumentId].join('|');
+        const byPage=new Map(provided.map(m=>[page(m),m]));
+        const providedMaps=new Set(provided.map(m=>String(m.source?.mapId)));
+        fields.media=[...new Map(fields.media.map(m=>{
+          if(m.kind!=='SOURCE_MAP'||!m.source?.mapId||!providedMaps.has(String(m.source.mapId)))return m;
+          const same=byPage.get(page(m));
+          if(same)return same;
+          errors.push('guide_map_provider_conflict:'+id+':'+m.source.mapId);
+          return m;
+        }).map(m=>[m.id,m])).values()];
+      }
       if(['SECTOR','AREA','REGION','BOULDER','CLIFF'].includes(recordKind))fields.grouping={membership:'EXPLICIT',nameComponents:[]};
       if(['BOULDER','CLIFF'].includes(recordKind)){
         const hint=sourceLocationHint([subject,...chain.slice(chain.indexOf(subject)+1)].map(id=>({kind:kinds.get(id)??'',rows:groups.get(id)??[]})));

@@ -287,7 +287,7 @@ describe('producer-owned climb assembly',()=>{
   it("shows the guide's drawing of a rock on each of its climbs, but never a photograph's pending original",()=>{
     const f=fixture(),drawing=randomUUID(),pendingOriginal=randomUUID();
     const topo=(id:string,processing:'READY'|'PENDING')=>({subjectId:f.ids.rock,drawing:null,media:{id,assetId:id,kind:'TOPO' as const,
-      status:'READY' as const,provider:'CATALOG' as const,sha256:f.sha,byteSize:100,mimeType:'image/png',revision:1,problemIds:[],
+      status:'READY' as const,provider:'CATALOG' as const,sha256:f.sha,byteSize:100,mimeType:'image/jpeg',revision:1,problemIds:[],
       imageView:{id,role:'ORIGINAL' as const,originalSha256:f.sha,processing}}});
     f.input.photos=[topo(drawing,'READY'),topo(pendingOriginal,'PENDING')];
     const climbs=assemble(f.input);
@@ -462,6 +462,62 @@ describe('an outline written after delivery keeps the places the owner holds',()
         records:[heldRecord,twin]}});
     const sector=contested.records.find(r=>r.fields.kind==='SECTOR')!;
     expect([held,other]).not.toContain(sector.id);
+  });
+});
+
+describe('a guide map the owner\'s catalog already provides',()=>{
+  // Altos Picos, 2026-11-21: the adopted AREA abc1837b holds map adfa16c3 page 5 as provider media 49f143fa; our copy
+  // d6c44b29 of the same page made the merged map name page 5 twice ("A guide figure must identify every consecutive
+  // original page exactly once") and failed assembly.
+  const setup=(provided:{page:number,doc?:string}|null,ours:{page:number,doc?:string})=>{
+    const f=fixture(),held=randomUUID(),mapId=randomUUID(),doc=randomUUID();
+    const map=(id:string,page:number,documentId:string)=>({id,assetId:id,kind:'SOURCE_MAP' as const,status:'READY' as const,
+      provider:'CATALOG' as const,sha256:f.sha,byteSize:100,mimeType:'image/jpeg',revision:1,problemIds:[],
+      source:{sourceId:f.input.sourceId,sourceDocumentId:documentId,role:'PAGE' as const,mapId,page,crop:null,order:0}});
+    const before=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    const sector=before.records.find(r=>r.fields.kind==='SECTOR')!;
+    const pid=randomUUID(),providerItem=provided?map(pid,provided.page,provided.doc??doc):undefined;
+    // An adopted record: the earlier reading's contribution, not one of ours.
+    const state={...newSourceRecord(held,{key:'climbing_ingest:'+f.input.sourceId+':'+f.ids.sector,revision:2,withdrawn:false,
+      fields:sector.fields,claimIds:sector.evidenceIds}),independent:false,
+      ...(providerItem?{providerMedia:[{provider:'CATALOG' as const,placeId:held,revision:'1',assetIds:[pid],media:[providerItem]}]}:{})};
+    // As the owner resolves it, provider media is part of the record's media too.
+    if(providerItem)state.record={...state.record,media:[...state.record.media,providerItem]};
+    const input={...f.input,climbSubjectId:f.ids.climb,
+      photos:[{subjectId:f.ids.sector,drawing:null,media:map(randomUUID(),ours.page,ours.doc??doc)}],
+      snapshot:{...f.input.snapshot,aliases:[['climbing_ingest:'+f.input.sourceId+':'+f.ids.sector,held] as [string,string]],records:[state]}};
+    return {f,held,mapId,pid,input};
+  };
+  const sectorOf=(c:Candidate)=>c.records.find(r=>r.fields.kind==='SECTOR')!;
+  it('the page the provider holds goes as the provider\'s own media, so the owner keeps one',()=>{
+    const {f,held,mapId,pid,input}=setup({page:5},{page:5});
+    const c=assembleClimb(input);
+    expect(c.errors).toEqual([]);
+    const sector=sectorOf(c);
+    expect(sector.id).toBe(held);
+    expect(sector.fields.media.filter(m=>m.kind==='SOURCE_MAP').map(m=>m.id)).toEqual([pid]);
+    const p=envelope(c,input,f.version,f.sha);
+    const container=p.records.find(r=>r.id===held)!.fields.container!;
+    container.guideMaps={status:'PRESENT',mapIds:[mapId]};
+    expect(()=>validateGraph({payload:p,snapshot:input.snapshot as never})).not.toThrow();
+    // Our own copy of that page, as before: the merged map names page 5 twice.
+    const ours=structuredClone(p);
+    const record=ours.records.find(r=>r.id===held)!;
+    record.fields.media=record.fields.media.map(m=>m.id===pid?input.photos[0]!.media:m);
+    expect(()=>validateGraph({payload:ours,snapshot:input.snapshot as never})).toThrow(/consecutive original page exactly once/);
+  });
+  it('without provider media our map is sent as it is',()=>{
+    const {input}=setup(null,{page:5});
+    const c=assembleClimb(input);
+    expect(c.errors).toEqual([]);
+    const maps=sectorOf(c).fields.media.filter(m=>m.kind==='SOURCE_MAP');
+    expect(maps).toHaveLength(1);
+    expect(maps[0]!.id).toBe(input.photos[0]!.media.id);
+  });
+  it('another page, or the same page of another document, of a map the provider holds waits with its reason',()=>{
+    const page=setup({page:5},{page:6}),other=setup({page:5,doc:randomUUID()},{page:5});
+    for(const {held,mapId,input} of [page,other])
+      expect(assembleClimb(input).errors).toContain('guide_map_provider_conflict:'+held+':'+mapId);
   });
 });
 
