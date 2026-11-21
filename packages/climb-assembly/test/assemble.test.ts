@@ -3,7 +3,7 @@ import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
 import {assemble,assembleClimb,validate,validateGraph,type AssemblyInput,type Candidate} from '../src/assemble.js';
 import type {SourceProjectionFact} from '../src/raw-facts.js';
-import {newSourceRecord} from '@batestinha/rockexplorer/climbing/record-state';
+import {newSourceRecord,contribute} from '@batestinha/rockexplorer/climbing/record-state';
 import {approachLength} from '@batestinha/rockexplorer/climbing/approach-network';
 import {emptySourceFields,sourceRecordContribution} from '../src/source-record.js';
 
@@ -462,6 +462,63 @@ describe('an outline written after delivery keeps the places the owner holds',()
         records:[heldRecord,twin]}});
     const sector=contested.records.find(r=>r.fields.kind==='SECTOR')!;
     expect([held,other]).not.toContain(sector.id);
+  });
+});
+
+describe('an adopted container whose outline another contributor states',()=>{
+  // Serra de Sintra 48a640f1 and Serra da Freita 76286810, 2026-11-21: our honest UNKNOWN container block on a record
+  // whose outline another contributor states resolved beside that outline on vendored core 2.4.4, and every climb under
+  // it failed source_boundary_basis_mismatch. Core 2.4.4-boundary.1 (2.8.7's pairing, as the owner at r287) keeps the
+  // outline with its stater, or with the GUIDEBOOK boundary that states it, and our claim stays strictly checked.
+  // In production (census 2026-11-21: 63 records, 1072 climbs) every such outline is the owner record's own correction
+  // (corrections.spatial), beside our earlier reading that states none.
+  const square={type:'Polygon' as const,coordinates:[[[-9.49,38.78],[-9.48,38.78],[-9.48,38.79],[-9.49,38.79],[-9.49,38.78]]] as [number,number][][]};
+  const setup=(foreign:'outline'|'guidebook'|'corrected')=>{
+    const f=fixture(),held=randomUUID(),other=randomUUID();
+    const before=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    const sector=before.records.find(r=>r.fields.kind==='SECTOR')!;
+    let state=newSourceRecord(held,{key:'climbing_ingest:'+f.input.sourceId+':'+f.ids.sector,revision:2,withdrawn:false,
+      fields:sector.fields,claimIds:sector.evidenceIds});
+    const outlined={...sector.fields,spatial:{...sector.fields.spatial,footprint:square,evidenceIds:['o']},
+      ...(foreign==='guidebook'?{container:{schemaVersion:1 as const,neighbourEvidenceIds:['n'],boundary:{basis:'GUIDEBOOK' as const,evidenceIds:['o']},
+        guideMaps:{status:'PRESENT' as const,mapIds:[randomUUID()]}}}:{})};
+    // The other guide is the older edition: on 2.4.4 our newer UNKNOWN block won `container` while its outline kept `spatial`.
+    if(foreign==='corrected'){const spatial={...state.record.spatial,footprint:square};
+      state={...state,corrections:{...state.corrections,spatial},record:{...state.record,spatial}};}
+    else state=contribute(state,{key:(foreign==='guidebook'?'rocksuite:':'climbing_ingest:')+other+':'+randomUUID(),revision:1,withdrawn:false,
+      fields:outlined as typeof sector.fields,claimIds:[],...(foreign==='guidebook'?{publicationDate:'2010'}:{})});
+    const input={...f.input,climbSubjectId:f.ids.climb,
+      snapshot:{...f.input.snapshot,aliases:[['climbing_ingest:'+f.input.sourceId+':'+f.ids.sector,held] as [string,string]],records:[{...state,independent:false}]}};
+    const c=assembleClimb(input);
+    const payload=envelope(c,input,f.version,f.sha);
+    if(foreign==='guidebook')Object.assign(payload.records.find(r=>r.id===held)!,{publicationDate:'2024'});
+    return {f,held,input,c,payload};
+  };
+  it('another contributor\'s outline beside our UNKNOWN block passes, as the owner resolves it',()=>{
+    const {held,input,c,payload}=setup('outline');
+    expect(c.errors).toEqual([]);
+    expect(payload.records.find(r=>r.id===held)!.fields.container!.boundary.basis).toBe('UNKNOWN');
+    expect(()=>validateGraph({payload,snapshot:input.snapshot as never})).not.toThrow();
+  });
+  it('the owner record\'s corrected outline beside our UNKNOWN block passes',()=>{
+    const {held,input,c,payload}=setup('corrected');
+    expect(c.errors).toEqual([]);
+    expect(payload.records.find(r=>r.id===held)!.fields.spatial.footprint??null).toBeNull();
+    expect(()=>validateGraph({payload,snapshot:input.snapshot as never})).not.toThrow();
+  });
+  it('an older guide\'s GUIDEBOOK boundary keeps its own outline beside our newer UNKNOWN block',()=>{
+    const {input,c,payload}=setup('guidebook');
+    expect(c.errors).toEqual([]);
+    expect(()=>validateGraph({payload,snapshot:input.snapshot as never})).not.toThrow();
+  });
+  it('our own claim stays strict: an UNKNOWN block with its own outline, or GUIDEBOOK without one, is refused',()=>{
+    const {held,input,payload}=setup('outline');
+    const own=structuredClone(payload),record=own.records.find(r=>r.id===held)!;
+    record.fields.spatial={...record.fields.spatial,footprint:square,evidenceIds:['p']};
+    expect(()=>validate(own)).toThrow(/source_boundary_basis_mismatch/);
+    const bare=structuredClone(payload),guide=bare.records.find(r=>r.id===held)!;
+    guide.fields.container!.boundary={basis:'GUIDEBOOK',evidenceIds:guide.evidenceIds.slice(0,1)};
+    expect(()=>validateGraph({payload:bare,snapshot:input.snapshot as never})).toThrow(/source_boundary_basis_mismatch/);
   });
 });
 

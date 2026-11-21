@@ -1,9 +1,19 @@
 {
-  "version": "2.4.4",
-  "artifact": "rockexplorer-2.4.4-fb7f69e38e43062d.tgz",
-  "sha256": "fb7f69e38e43062db9cc065b2bb30da34c1ba11bd7f7ee511a380313f09b62ce",
-  "integrity": "sha512-blKplQmaBKiMzY+QtDjRLLVZ5+o19k8t7kF/53bCwz2cKmwwP8fbXtGQepy1jhVJIxJ4KZ5JV6Z95XPP+Hw5xA==",
+  "version": "2.4.4-boundary.1",
+  "artifact": "rockexplorer-2.4.4-boundary.1-0089888f0a318e58.tgz",
+  "sha256": "0089888f0a318e584b594204d6c28c91eac7a60ff0c41d0091af3f77318f0ce6",
+  "integrity": "sha512-wRTUTcjkNM4TXpCJqNrc43SCYkQWqys7wy5iOPyiYlnwVe7IXaihIfUbVJwKhed0l+H1KeUwu8b1XgkL1WH8fw==",
   "repository": "https://github.com/Batestinha/rockexplorer",
   "commit": "6d66279f3268a4f3fe0c50355a6f681e4aaefe34",
-  "tree": "b195b65a26414be5a0b2bbf1164f37668f662766"
+  "tree": "b195b65a26414be5a0b2bbf1164f37668f662766",
+  "backport": {
+    "summary": "2.4.4-boundary.1 = 6d66279 + d00ede4 + fec4c4a (a2's 2.8.7 boundary pairing), local build, not published",
+    "base": "rockexplorer-2.4.4-fb7f69e38e43062d.tgz",
+    "cherryPicks": ["d00ede4faab0743b5b9745fa25efbb538afffaeb", "fec4c4a7b078d1bbde8d929130f749a115ea7037"],
+    "changedFiles": ["dist/climbing/source-resolution.js", "dist/climbing/imported-boundaries.js",
+      "dist/climbing/imported-boundaries.d.ts", "dist/climbing/climb-delivery.js", "package.json"],
+    "build": "the three src files emitted with TypeScript 5.9.3 per file (the same emit reproduces the 2.4.4 dist byte for byte) into the 2.4.4 package; npm pack --ignore-scripts",
+    "approvedBy": "sidecar-e7 2026-11-21 (hotfix-6; live only after owner r287)",
+    "dropWhen": "train 16 vendors rockexplorer 2.8.7 or later"
+  }
 }
