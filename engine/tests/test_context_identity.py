@@ -190,7 +190,76 @@ class ALivePlaceIsNotMovedUnderANewOne(unittest.TestCase):
 
     def test_checked_with_the_identity_guard(self):
         source = inspect.getsource(climb_assembly.persist_candidate)
-        self.assertIn("unresolved_context_identity(candidate, owner, version['source_id']) + reparented_existing(candidate, owner)", source)
+        self.assertIn("moved = reparented_existing(candidate, owner)", source)
+        self.assertIn("passed = set(approved_moves(db, moved, candidate))", source)
+        self.assertIn("unresolved_context_identity(candidate, owner, version['source_id']) + moved", source)
+
+
+RECORD, OLD_AREA, GROUP, REGION = ('c2b62a3c-0000-5000-8000-000000000001', '261fe570-0000-5000-8000-000000000002',
+                                   '5c145ff8-0000-5000-8000-000000000003', '48a640f1-0000-5000-8000-000000000004')
+
+
+class Decisions:
+    """The audit rows the guard reads: (resource, action, from, to) -> the latest decision's details."""
+
+    def __init__(self, *decisions):
+        self.rows = {(d['record'], d['from'], d['to']): d for d in decisions}
+        self.asked = []
+
+    def execute(self, sql, params):
+        self.asked.append((sql, params))
+        resource, action, old, new = params
+        assert action == climb_assembly.MOVE_DECIDED
+        found = self.rows.get((resource, old, new))
+        return type('Result', (), {'fetchone': lambda self: found and {'details': found}})()
+
+
+class AnApprovedMovePasses(unittest.TestCase):
+    """Purgatório, 2026-11-21: the guide's group "10.5 Prison, Fortaleza & Terraço" becomes an AREA beside Tapada (the
+    user's 11-08 four-level rule, pp. 438-439). The owner holds the sector Prison under Tapada and cannot judge the move;
+    a person's recorded decision on exactly this reading lets it pass (sidecar-e7)."""
+
+    def candidate(self, group_name='Prison, Fortaleza & Terraço', group_parent=REGION):
+        return {'records': [{'id': 'climb', 'fields': {'kind': 'PROBLEM', 'parentId': 'rock'}},
+                            {'id': RECORD, 'fields': {'kind': 'SECTOR', 'name': 'Prison', 'parentId': GROUP}},
+                            {'id': GROUP, 'fields': {'kind': 'AREA', 'name': group_name, 'parentId': group_parent}},
+                            {'id': REGION, 'referenceRevision': 'r1'}]}
+
+    def hold(self):
+        return f'context_parent_changed:{RECORD}:{OLD_AREA}->{GROUP}'
+
+    def decision(self, candidate, decision='approved', digest=None):
+        return {'decision': decision, 'record': RECORD, 'from': OLD_AREA, 'to': GROUP,
+                'digest': digest or climb_assembly.move_digest(candidate, RECORD, GROUP)}
+
+    def test_an_approval_for_this_reading_passes_the_move(self):
+        candidate = self.candidate()
+        self.assertEqual(climb_assembly.approved_moves(Decisions(self.decision(candidate)), [self.hold()], candidate), [self.hold()])
+
+    def test_no_decision_still_holds(self):
+        self.assertEqual(climb_assembly.approved_moves(Decisions(), [self.hold()], self.candidate()), [])
+
+    def test_a_re_read_that_changes_the_move_lapses_the_approval(self):
+        approved = Decisions(self.decision(self.candidate()))
+        for changed in (self.candidate(group_name='Prison & Fortaleza'), self.candidate(group_parent='another-region')):
+            self.assertEqual(climb_assembly.approved_moves(approved, [self.hold()], changed), [], changed)
+
+    def test_other_fields_of_the_records_take_no_part(self):
+        candidate = self.candidate()
+        approved = Decisions(self.decision(candidate))
+        candidate['records'][1]['fields']['servedByParking'] = 'p1'
+        self.assertEqual(climb_assembly.approved_moves(approved, [self.hold()], candidate), [self.hold()])
+
+    def test_the_latest_decision_revoked_holds_again(self):
+        candidate = self.candidate()
+        self.assertEqual(climb_assembly.approved_moves(Decisions(self.decision(candidate, 'revoked')), [self.hold()], candidate), [])
+
+    def test_an_approval_covers_only_its_own_move(self):
+        candidate = self.candidate()
+        other = f'context_parent_changed:{RECORD}:{OLD_AREA}->elsewhere-0000'
+        decided = Decisions(self.decision(candidate))
+        self.assertEqual(climb_assembly.approved_moves(decided, [self.hold(), other], candidate), [self.hold()])
+        self.assertEqual(climb_assembly.approved_moves(decided, ['context_identity_unresolved:x'], candidate), [])
 
 
 if __name__ == '__main__':
