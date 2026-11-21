@@ -16,6 +16,11 @@ from xml.etree import ElementTree
 from contextlib import closing
 from urllib.parse import urljoin, urlsplit, urlunsplit, unquote, unquote_to_bytes
 
+import hashlib
+import logging
+import ssl
+from pathlib import Path
+
 import httpx
 from bs4 import BeautifulSoup
 from PIL import Image, ImageStat
@@ -30,6 +35,33 @@ MAX_HTML = 12 * 1024 * 1024
 REFUSED_STATUSES = frozenset((401, 403, 404, 410, 451))
 EXTERNAL_RETRY_SECONDS = 86400
 WEBSITE_ANSWERS = frozenset(('website_bot_challenge', 'website_tls_untrusted', 'website_rate_limited'))
+
+
+# Intermediate certificates a site leaves out of the chain it serves, pinned by the SHA-256 of their PEM file. A browser
+# fetches such an intermediate from the leaf's AIA address; this client does not, so the capture failed every day.
+# Each is trusted only as a link: the chain must still end at a root of the ordinary bundle, and verification is never
+# turned off. Jamor (IPDJ), 2026-11-21: jamorparatodos.ipdj.gov.pt serves only its leaf, issued by HARICA "GEANT TLS
+# ECC 1", itself issued by HARICA TLS ECC Root CA 2021 (in the bundle); fetched once from http://crt.harica.gr/
+# HARICA-GEANT-TLS-E1.cer, valid 2025-01-03 to 2039-12-31.
+TRUSTED_INTERMEDIATES = {'harica-geant-tls-ecc-1.pem': 'e32edbbcc3b20ea59e834b6c17d2cae2657aa4e460c8cd0c2aa142eb559e7c04'}
+_tls = {'context': None}
+
+
+def tls_context():
+    """The ordinary CA bundle plus TRUSTED_INTERMEDIATES whose file still matches its pin (a changed file is left out)."""
+    if _tls['context'] is None:
+        import certifi
+        context = ssl.create_default_context(cafile=certifi.where())
+        # Never a partial chain: a pinned intermediate is a link, not an anchor; the chain must reach a bundle root.
+        context.verify_flags &= ~ssl.VERIFY_X509_PARTIAL_CHAIN
+        for name, pinned in TRUSTED_INTERMEDIATES.items():
+            data = (Path(__file__).with_name('trust') / name).read_bytes()
+            if hashlib.sha256(data).hexdigest() != pinned:
+                logging.getLogger(__name__).error('pinned intermediate %s changed; not trusted', name)
+                continue
+            context.load_verify_locations(cadata=data.decode('ascii'))
+        _tls['context'] = context
+    return _tls['context']
 
 
 def website_answer(code):
@@ -167,7 +199,7 @@ def fetch(url, *, pdf_consent=False, image_only=False, client=None, validate=pub
     be sniffed; at most 1 KiB is inspected and discarded, never persisted.
     """
     own_client = client is None
-    client = client or httpx.Client(timeout=httpx.Timeout(30, connect=10), follow_redirects=False,
+    client = client or httpx.Client(timeout=httpx.Timeout(30, connect=10), follow_redirects=False, verify=tls_context(),
                                     headers={'User-Agent': 'Rockingest/2 source-capture'})
     try:
         deadline = time.monotonic() + 60
