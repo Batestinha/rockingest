@@ -4,7 +4,7 @@ import {z} from 'zod';
 import {ApprovedFactsEnvelopeSchema, ApprovedFactsEnvelopeV2Schema, canonicalFactsJson, FactDecisionInputSchema, CreateSourceUploadSchema,
   ClimbProposalApprovalEnvelopeV1Schema, ClimbProposalDecisionInputSchema, ClimbProposalEditInputSchema,
   TaskRoutingInputSchema, SourceDefaultsInputSchema, AgentConnectionInputSchema, NativeSettingsSchema,
-  SourceCategoryInputSchema,SourceCategoryAssignmentInputSchema} from '@topomare/rockingest-core';
+  SourceCategoryInputSchema,SourceCategoryAssignmentInputSchema,SourceGroupDecisionInputSchema} from '@topomare/rockingest-core';
 import {authorizeWorkspaceRequest, type WorkspacePermission} from './workspaceAuthorization.js';
 import {TopomareBrowserError, type TopomareBrowserUpstream} from './topomareBrowser.js';
 import {DeliveryAuthorizationSchema} from './approvedDelivery.js';
@@ -26,6 +26,8 @@ const paths:ReadonlyArray<[string, RegExp, WorkspacePermission]> = [
   ['PUT', new RegExp(`^/source-categories/${UUID}$`), 'configure'],
   ['GET', new RegExp(`^/sources/${UUID}/categories$`), 'read'],
   ['PUT', new RegExp(`^/sources/${UUID}/categories$`), 'operate'],
+  // A person groups sources into one guidebook or keeps them separate (engine book grouping, audited with the actor).
+  ['POST', /^\/source-groups\/decisions$/, 'operate'],
   ['POST', new RegExp(`^/pdf-links/${UUID}/decision$`), 'operate'],
   ['POST', new RegExp(`^/sources/${UUID}/fact-decisions$`), 'review'],
   // Human review of climb import proposals (engine climb_proposal_review).
@@ -134,6 +136,7 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
       if(path==='/source-defaults'&&request.method==='PUT')body=SourceDefaultsInputSchema.parse(body);
       if(path.startsWith('/source-categories/')&&request.method==='PUT')body=SourceCategoryInputSchema.parse(body);
       if(path.endsWith('/categories')&&request.method==='PUT')body=SourceCategoryAssignmentInputSchema.parse(body);
+      if(path==='/source-groups/decisions'&&request.method==='POST')body=SourceGroupDecisionInputSchema.parse(body);
       if(path==='/agent-connections'&&request.method==='POST')body=AgentConnectionInputSchema.parse(body);
       if((path.endsWith('/notifications')||path==='/notification-preferences/ai-agent-unavailable')&&request.method==='PUT')body=z.object({email:z.boolean(),whatsapp:z.boolean()}).strict().parse(body);
       if(path.endsWith('/test')&&request.method==='POST')body=z.object({model:z.string().min(1).max(160),reasoningSettings:NativeSettingsSchema,needsVision:z.boolean()}).strict().parse(body);

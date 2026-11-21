@@ -3,6 +3,7 @@ import { z } from "zod";
 import { MAX_SOURCE_UPLOAD_BYTES, SourceUploadStatusSchema, type SourceUploadStatus } from "@topomare/rockingest-core";
 import { ClimbProposalListSchema, ClimbProposalDetailSchema, ClimbProposalDecisionReceiptSchema, ClimbProposalEditReceiptSchema,
   type ClimbProposalDecisionInput, type ClimbProposalEditInput } from "@topomare/rockingest-core";
+import { SourceGroupDecisionResultSchema, type SourceGroupDecisionInput } from "@topomare/rockingest-core";
 import { hashSourceUpload } from "./uploadManifest.js";
 import {SourceClimbLedgerSchema,SourceOverviewV2Schema,FactWorkspaceSchema,FactEvidenceDetailSchema,FactDecisionInputSchema,SourceDefaultsSchema,ProcessingHistorySchema,ProcessingChangesSchema,ProcessingActivitySchema,
   ModelSettingsSchema,TaskRoutingInputSchema,SourceDefaultsInputSchema,RoutingPreviewSchema,ModelResultsSchema,
@@ -673,11 +674,12 @@ export const ingestApi = {
     referrers:z.array(z.object({url:z.string(),label:z.string()}))}))})),
   choosePdf:(id:string,decision:'ingest'|'ignore',monitorMinutes:number|null=null)=>mutationJson('POST',`${WORKSPACE}/pdf-links/${id}/decision`,
     z.object({id:UuidSchema,decision:z.string(),sourceId:UuidSchema.nullable()}),{decision,monitorMinutes}),
-  sourcesOverview:(q='',offset=0,section?:'processing'|'ready_for_review'|'reviewed',category='all')=>requestJson(`${WORKSPACE}/sources-overview/v2?${queryString({q,offset,limit:30,...(section?{section}:{}),...(!archiveWorkspace?{categories:1,...(category!=='all'?{category}:{})}:{}),reviewPageProgress:1,processingDetails:1,interpretation:'v3',reviewedPages:1,humanReview:1,lifecycle:1,captureDetails:1})}`,SourceOverviewV2Schema,{signal:AbortSignal.timeout(45_000)}),
+  sourcesOverview:(q='',offset=0,section?:'processing'|'ready_for_review'|'reviewed',category='all')=>requestJson(`${WORKSPACE}/sources-overview/v2?${queryString({q,offset,limit:30,...(section?{section}:{}),...(!archiveWorkspace?{categories:1,...(category!=='all'?{category}:{})}:{}),reviewPageProgress:1,processingDetails:1,interpretation:'v3',reviewedPages:1,humanReview:1,lifecycle:1,captureDetails:1,bookGroups:1})}`,SourceOverviewV2Schema,{signal:AbortSignal.timeout(45_000)}),
   sourceCategories:()=>requestJson(`${WORKSPACE}/source-categories`,SourceCategoryListSchema),
   saveSourceCategory:(id:string,input:SourceCategoryInput)=>mutationJson('PUT',`${WORKSPACE}/source-categories/${id}`,SourceCategorySchema,input),
   sourceCategoryAssignments:(sourceId:string)=>requestJson(`${WORKSPACE}/sources/${sourceId}/categories`,SourceCategoryAssignmentSchema),
   assignSourceCategories:(sourceId:string,categoryIds:string[],expectedCategoryIds:string[])=>mutationJson('PUT',`${WORKSPACE}/sources/${sourceId}/categories`,SourceCategoryAssignmentSchema,{categoryIds,expectedCategoryIds}),
+  decideSourceGroups:(input:SourceGroupDecisionInput)=>mutationJson('POST',`${WORKSPACE}/source-groups/decisions`,SourceGroupDecisionResultSchema,input),
   processingActivity:(sourceId?:string,signal?:AbortSignal)=>requestJson(`${WORKSPACE}/processing-activity?${queryString({sourceId})}`,ProcessingActivitySchema,signal?{signal}:{}),
   processingHistory:(sourceId:string,documentId:string,offset=0,category='all')=>requestJson(`${WORKSPACE}/sources/${sourceId}/processing-history?${queryString({documentId,offset,category})}`,ProcessingHistorySchema),
   processingChanges:(sourceId:string,entryId:string)=>requestJson(`${WORKSPACE}/sources/${sourceId}/processing-history/${entryId}`,ProcessingChangesSchema),

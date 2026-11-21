@@ -27,6 +27,7 @@ import {CategoryBadges,CategoryFilter,CategoryManager,CategoryPicker,SourceCateg
 import {collapsedFactCount,filterReviewSubjects,needsFactReview,reviewCounts,reviewSubjectWindow,secondaryFacts} from './reviewCounts.js';
 import {addEvidence,emptyEvidence,evidenceChunks,pollDelay,withEvidence,type EvidenceCache} from './factEvidence.js';
 import {captureBlocked,fileBlocked,websiteBlocked} from './captureBlock.js';
+import {BookTag,SourceGroupBar,withGrouping,type GroupableSource} from './SourceGroups.js';
 // Expected waits are explained in the processing details; only defects and
 // external blockers are problems worth flagging on the source card. A website
 // blocking its capture, or a file that cannot be read as it is, is a settled
@@ -140,6 +141,12 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
   const activeRef=useRef(active);activeRef.current=active;
   const [history,setHistory]=useState<{sourceId:string;documentId:string;displayName:string}>();
   const [expanded,setExpanded]=useState(new Set<string>());
+  // Sources chosen for a guidebook decision, kept across pages and searches until decided or cleared.
+  const [chosen,setChosen]=useState(new Map<string,GroupableSource>());
+  const choose=(row:GroupableSource)=>setChosen(current=>{const next=new Map(current);
+    if(!next.delete(row.sourceId))next.set(row.sourceId,{sourceId:row.sourceId,displayName:row.displayName,book:row.book});return next;});
+  const grouped=(result:Parameters<typeof withGrouping>[1])=>{setChosen(new Map());
+    setData(current=>current&&{...current,items:current.items.map(item=>withGrouping(item,result))});void load();};
   const toggle=(sourceId:string)=>setExpanded(current=>{const next=new Set(current);if(!next.delete(sourceId))next.add(sourceId);return next;});
   const generation=useRef(0);
   const load=useCallback(async()=>{const attempt=++generation.current;
@@ -154,11 +161,14 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
   const name=(row:Overview['items'][number])=><div className={row.parentSourceId?'source-child-name':undefined}>
     {row.parentSourceId?<CornerDownRight size={17} className="source-child-branch" aria-hidden="true"/>:null}
     <Button type="link" className="source-name" onClick={()=>onOpen(row.sourceId)}>{row.displayName}</Button>
+    <BookTag book={row.book} sourceId={row.sourceId} names={names} onOpen={onOpen}/>
     {data?.categories?<CategoryBadges ids={row.categoryIds??[]} categories={data.categories}/>:null}
     <Text type="secondary" className="source-origin">{sourceOrigin(row,data?.items??[])}</Text>
   </div>;
   const open=(row:Overview['items'][number])=><Button type={row.progress.facts.ready?'primary':'default'} onClick={()=>onOpen(row.sourceId)}>{row.progress.facts.ready?t('Review facts'):t('View source')}</Button>;
   const families=data?sourceFamilies(data.items):[];
+  const names=new Map((data?.items??[]).map(item=>[item.sourceId,item.displayName]));
+  const canGroup=access.operate&&!archiveWorkspace;
   const totals=data?.items.reduce((sum,row)=>({ready:sum.ready+row.progress.facts.ready,waiting:sum.waiting+row.progress.facts.awaitingVerification,
     defects:sum.defects+Number(row.progress.issues.some(issue=>issue.kind==='defect'&&!captureBlocked(issue))),
     external:sum.external+Number(row.progress.issues.some(issue=>issue.kind==='external'&&!captureBlocked(issue))),
@@ -186,6 +196,7 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
     </div>:null}
     {!data&&!error?<Spin/>:null}
     {data&&data.total===0?<Empty description={q?t("No sources match your search"):category!=='all'?t('No sources in this category and processing state'):t("No sources in this section")}/>:null}
+    {canGroup&&chosen.size?<SourceGroupBar sources={[...chosen.values()]} onClear={()=>setChosen(new Map())} onDecided={grouped}/>:null}
     {data&&[workspaceStatus].map(status=>{
       // Sources with problems sort first, so they are visible without scrolling.
       const inSection=families.filter(family=>familySection(family.rows)===status);
@@ -201,7 +212,8 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
           return <article className={`processing-source-card source-row${row.parentSourceId?' source-child':''}${open_?' source-row-open':''}`} key={row.sourceId} aria-label={row.displayName}>
           <div className="source-row-summary">
             <Button type="text" className="source-row-expand" aria-expanded={open_} aria-label={t('Processing details for {0}',row.displayName)} icon={open_?<ChevronDown size={16}/>:<ChevronRight size={16}/>} onClick={()=>toggle(row.sourceId)}/>
-            <div className="source-row-name">{name(row)}</div>
+            <div className="source-row-name">{canGroup?<Checkbox className="source-row-choose" checked={chosen.has(row.sourceId)}
+              onChange={()=>choose(row)} aria-label={t('Choose {0}',row.displayName)}/>:null}{name(row)}</div>
             <div className="source-row-pages">{pages.total?<><Progress percent={pages.percent} showInfo={false} size="small" aria-label={t('{0} of {1} pages processed',pages.completed,pages.total)}/><Text type="secondary">{t('{0} / {1} pages processed',pages.completed,pages.total)}</Text>{rechecking?<Text type="secondary" className="source-row-rechecks">{t('{0} pages awaiting rechecks',rechecking)}</Text>:null}</>:null}</div>
             <div className="source-row-pages source-row-reviewed">{status!=='reviewed'&&reviewed.total&&!row.progress.proposals?<><Progress percent={reviewed.percent} showInfo={false} size="small" strokeColor="var(--ant-color-success,#4cac8c)" aria-label={t('{0} of {1} pages reviewed',reviewed.completed,reviewed.total)}/><Text type="secondary">{t('{0} / {1} pages reviewed',reviewed.completed,reviewed.total)}</Text></>:null}{reviewed.automatic?<Text type="secondary" className="source-row-automatic">{t(reviewed.automatic===1?'1 page approved automatically':'{0} pages approved automatically',reviewed.automatic)}</Text>:null}</div>
             <div className="source-row-state" title={health.text}>{problemTotal?<Tag color={row.progress.issues.some(issue=>issue.kind==='defect')?'red':'orange'}>

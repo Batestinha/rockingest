@@ -556,3 +556,21 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 .proposal-view-switch{margin:0 0 12px;align-self:flex-start;max-width:100%}
 .proposal-view-switch .ant-segmented-item-label{white-space:normal}
 .proposal-view-body .proposal-review{max-width:1100px}
+/* Guidebook grouping: choose sources, see which guidebook each is a part of (2026-11-21). */
+.source-row-name{display:flex;align-items:flex-start;gap:8px}
+.source-row-name>.source-row-choose{margin-top:2px;flex-shrink:0}
+.source-row-name>div{min-width:0;flex:1}
+.source-book-tag.ant-btn{display:inline-flex;align-items:center;max-width:100%;height:auto;min-height:24px;margin:2px 0;padding:1px 8px;white-space:normal;text-align:start;font-size:12px;line-height:1.35}
+.source-book-popover{display:flex;flex-direction:column;gap:8px;max-width:340px}
+.source-book-parts{margin:0;padding-inline-start:22px;max-height:320px;overflow:auto}
+.source-book-part.ant-btn{height:auto;padding:0;white-space:normal;text-align:start}
+.source-group-bar{position:sticky;top:0;z-index:6;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:12px 0;padding:10px 14px;border:1px solid var(--workspace-c7d0da);border-radius:8px;background:var(--workspace-ffffff)}
+.source-group-title{display:flex;flex-direction:column;gap:6px;margin:12px 0}
+.source-group-order{margin:8px 0;padding:0;list-style:none;max-height:50vh;overflow:auto}
+.source-group-order li{display:flex;align-items:center;gap:4px;padding:4px 0;border-bottom:1px solid var(--workspace-e5e9ee)}
+.source-group-order-name{flex:1;min-width:0;overflow-wrap:anywhere}
+@media(max-width:820px){
+  .source-row-name>.source-row-choose{padding:10px;margin:-8px -4px -8px -8px}
+  .source-group-bar .ant-btn{min-height:44px}
+  .source-group-order li .ant-btn{min-width:44px;min-height:44px}
+}

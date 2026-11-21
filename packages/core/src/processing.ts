@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {NativeSettingsSchema} from './nativeReasoning.js';
 import {SourceCategorySchema} from './sourceCategories.js';
+import {SourceBookSchema} from './sourceGroups.js';
 
 export const FactValueSchema=z.unknown().superRefine((value,ctx)=>{
   let count=0;
@@ -308,7 +309,9 @@ export const SourceProgressSchema=z.object({
 export const SourceOverviewV2Schema=SourceOverviewSchema.extend({
   schemaVersion:z.literal(2),observedAt:z.string().datetime({offset:true}),
   host:z.object({state:z.enum(['idle','busy','paused','unknown']),observedAt:z.string().datetime({offset:true}).nullable()}).strict(),
-  items:z.array(SourceOverviewSchema.shape.items.element.extend({progress:SourceProgressSchema,categoryIds:z.array(z.string().uuid()).optional()})),
+  items:z.array(SourceOverviewSchema.shape.items.element.extend({progress:SourceProgressSchema,categoryIds:z.array(z.string().uuid()).optional(),
+    // The guidebook this source is a part of, when asked for (bookGroups=1); null when it is in none.
+    book:SourceBookSchema.nullable().optional()})),
   categories:z.array(SourceCategorySchema).optional(),categoryCounts:z.record(z.number().int().nonnegative()).optional(),
   // Present when one section is asked for: sources per section, and rows still being built.
   sections:z.object({processing:z.number().int().nonnegative(),ready_for_review:z.number().int().nonnegative(),

@@ -174,3 +174,25 @@ test('the public gateway lets every method the engine facade routes reach it',()
   assert.ok(methods.has('DELETE'));
   for(const method of methods)assert.ok(allowed.includes(method),`${method} is routed but the gateway refuses it`);
 });
+
+test('a guidebook grouping uses operation authority, the signed-in actor, and only a valid decision reaches the engine',async()=>{
+  const calls:unknown[][]=[];const permissions:string[]=[];const upstream=platform();
+  for(const [method,permission] of [['requireViewAuthorization','read'],['requireOperationAuthorization','operate'],['requireReviewAuthorization','review']] as const)
+    upstream[method]=async()=>{permissions.push(permission);return {authorized:true,topomareUserId:actor,accountStatus:'ACTIVE'} as never;};
+  const app=Fastify();await registerEngineFacade(app,upstream,{request:async(...args)=>{calls.push(args);return Response.json({groups:[],separated:[]});}},'http://archive.invalid');
+  const parts=['33333333-3333-4333-8333-333333333333','44444444-4444-4444-8444-444444444444'];
+  const url='/api/workspace/v1/source-groups/decisions',requestId='55555555-5555-4555-8555-555555555555';
+  try{
+    const one={requestId,sourceIds:parts,decision:'one_guidebook',title:'Sintra Boulder Guide',order:[parts[1],parts[0]]};
+    assert.equal((await app.inject({method:'POST',url,headers:{'x-engine-actor':other},payload:one})).statusCode,200);
+    assert.deepEqual(calls[0]?.slice(0,3),['/source-groups/decisions','POST',actor]);
+    assert.deepEqual(JSON.parse(String(calls[0]?.[3])),one);
+    assert.equal((await app.inject({method:'POST',url,payload:{requestId,sourceIds:parts,decision:'separate'}})).statusCode,200);
+    for(const invalid of [{requestId,sourceIds:[parts[0]],decision:'one_guidebook'},{requestId,sourceIds:parts,decision:'separate',title:'Sintra'},
+      {requestId,sourceIds:parts,decision:'one_guidebook',order:[parts[0]]},{requestId,sourceIds:[parts[0],parts[0]],decision:'separate'},
+      {requestId,sourceIds:parts,decision:'one_guidebook',actor:other}])
+      assert.equal((await app.inject({method:'POST',url,payload:invalid})).statusCode,400,JSON.stringify(invalid));
+    assert.equal(calls.length,2);
+    assert.ok(permissions.every(permission=>permission==='operate'));
+  }finally{await app.close();}
+});
