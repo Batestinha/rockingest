@@ -39,20 +39,54 @@ const KINDS:[string,string,string,string][]=[
   ['climb_approach_route','guide-processing','Routing an approach','rockingest-guide-processing'],
 ];
 const kinds=`(VALUES ${KINDS.map(([kind,activity,stage,executor])=>`('${kind}','${activity}','${stage}','${executor}')`).join(',')}) AS k(kind,activity,stage,executor)`;
+// One unit's row, built the same way whichever branch selects the unit.
+const UNIT_ROW=`SELECT 'engine' AS kind,coalesce(k.activity,'web-captures') AS activity,
+      jsonb_build_object('id',u.id,'title',s.display_name,'created_at',v.captured_at,
+        'updated_at',coalesce(u.completed_at,running.created_at,to_timestamp(w.updated_at/1000.0),v.updated_at),
+        'started_at',coalesce(running.created_at,to_timestamp(w.started_at_epoch_ms/1000.0)),'completed_at',u.completed_at,
+        -- Running is a model call under way or an executing workflow: most interpretation units run
+        -- without a DBOS workflow of their own, so the workflow alone showed them as queued.
+        'state',CASE WHEN u.receipt IS NOT NULL THEN 'succeeded' WHEN running.id IS NOT NULL OR w.status='PENDING' THEN 'running'
+          WHEN w.status='DELAYED' THEN 'rate_limited' WHEN w.status='ERROR' THEN 'failed' ELSE 'queued' END,
+        'stage',coalesce(k.stage,'Capturing the source'),'attempts',u.attempt,'error_code',u.error_code,'available_at',u.retry_at,
+        'executor',coalesce(k.executor,'rockingest-capture'),
+        'path','/?view=source&source='||s.id) AS j
+    FROM units u JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
+    LEFT JOIN ${kinds} ON k.kind=u.kind
+    LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+    LEFT JOIN LATERAL (SELECT a.id,a.created_at FROM agent_attempts a WHERE a.unit_id=u.id AND a.state='running'
+      ORDER BY a.created_at DESC LIMIT 1) running ON u.receipt IS NULL`;
 
-// A listing of one view that drops finished tasks (no single task, no filter, view other than all and history) never
-// lists a succeeded unit, yet its total counts every task finished since $6: ~24,700 units on 2026-11-20, each built into
-// JSON only to be counted. Those units are counted by UNCOUNTED instead and added to the total; every task
-// listed and every other count is unchanged (the total is over the window, not the view, so view=all must agree).
-const COUNT_ONLY=`($2::text IS NULL AND $3::text IS NULL AND $4::text IS NULL AND $5='' AND $7 NOT IN('all','history'))`;
-// The same rows the unit branch below would emit for a unit with a receipt (state succeeded), and the same window.
+// An unfiltered read (no single task, source, kind or text) never builds JSON for a succeeded unit only to count it:
+// ~24,700 such units on 2026-11-20, ~37,000 on 2026-11-21. A view that drops finished tasks lists none of them; the
+// browsing views (all, history) list only the first $9 after the cursor (FIRST_SUCCEEDED), all built as before. The rest
+// are counted by UNCOUNTED and added to the total, so every task listed and every count is unchanged (the total is over
+// the window, not the view: every view must agree). A filtered read builds every unit, as before.
+const UNFILTERED=`($2::text IS NULL AND $3::text IS NULL AND $4::text IS NULL AND $5='')`;
+// The succeeded units the unit branch would emit: with a receipt (state succeeded), of a live source, in the window.
 // A unit's workflow is read only when the unit has no completion time, by its key: joined for every unit, the planner
 // hashed all of dbos.workflow_status (872k rows, 0.6 s of each Hub poll, b9's 13 full scans a minute, 2026-11-20 23:45).
-const UNCOUNTED=`SELECT count(*) FROM units u JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
-    WHERE ${COUNT_ONLY} AND u.receipt IS NOT NULL AND s.retired_at IS NULL
+const SUCCEEDED=`units u JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
+    WHERE u.receipt IS NOT NULL AND s.retired_at IS NULL
       AND (u.completed_at>=$6::timestamptz OR (u.completed_at IS NULL AND coalesce(
         (SELECT to_timestamp(w.updated_at/1000.0) FROM dbos.workflow_status w WHERE w.workflow_uuid=u.workflow_id),
         v.updated_at)>=$6::timestamptz))`;
+// A succeeded unit's listing key, from its columns: exactly the key readSqlActivity's keyed CTE builds from its task (and
+// activityKey in activity-contract.ts). Rank 0 in history, else 3 (finished); then the 13-digit time: in history
+// 9999999999999 less its completion (completedAt, else updatedAt: the unit's completion, its workflow's last update,
+// its version's), else its creation (the version's capture); then its task id. Compared in the "C" collation, as there.
+const SUCCEEDED_KEY=`((CASE WHEN $7='history' THEN '0' ELSE '3' END)||':'||lpad((CASE WHEN $7='history'
+      THEN 9999999999999-floor(extract(epoch from coalesce(u.completed_at,
+        (SELECT to_timestamp(w.updated_at/1000.0) FROM dbos.workflow_status w WHERE w.workflow_uuid=u.workflow_id),v.updated_at))*1000)
+      ELSE floor(extract(epoch from v.captured_at)*1000) END)::text,13,'0')||':'||$1||':engine:'||u.id) COLLATE "C"`;
+// The browsing views' first $9 succeeded units after the cursor: any succeeded task the page lists is among them, so the
+// page and its hasMore are those of building every unit.
+const FIRST_SUCCEEDED=`SELECT u.id FROM ${SUCCEEDED} AND ${UNFILTERED} AND $7 IN('all','history')
+      AND ${SUCCEEDED_KEY}>$8 ORDER BY ${SUCCEEDED_KEY} LIMIT $9`;
+// The succeeded units an unfiltered read counts but does not build: all of them, less those FIRST_SUCCEEDED built (in raw,
+// the only engine tasks with state succeeded then). Read in readSqlActivity's statement, where raw is its first CTE.
+const UNCOUNTED=`SELECT count(*)-(SELECT count(*) FROM raw WHERE ${UNFILTERED} AND raw.kind='engine' AND raw.j->>'state'='succeeded')
+    FROM ${SUCCEEDED} AND ${UNFILTERED}`;
 
 // One reading per pool and query, shared by every caller (the Hub's activity provider, /background-work, any poll): concurrent
 // identical queries run the statement once, and a fulfilled reading is reused for ACTIVITY_REUSE_MS. Two callers ran it at the
@@ -101,22 +135,7 @@ export function readEngineActivity(pool:Pool,query:ActivityQuery):Promise<Activi
 
 function readEngineActivityNow(pool:Pool,query:ActivityQuery){
   return readSqlActivity(pool,'climbing-ingest',`
-    SELECT 'engine' AS kind,coalesce(k.activity,'web-captures') AS activity,
-      jsonb_build_object('id',u.id,'title',s.display_name,'created_at',v.captured_at,
-        'updated_at',coalesce(u.completed_at,running.created_at,to_timestamp(w.updated_at/1000.0),v.updated_at),
-        'started_at',coalesce(running.created_at,to_timestamp(w.started_at_epoch_ms/1000.0)),'completed_at',u.completed_at,
-        -- Running is a model call under way or an executing workflow: most interpretation units run
-        -- without a DBOS workflow of their own, so the workflow alone showed them as queued.
-        'state',CASE WHEN u.receipt IS NOT NULL THEN 'succeeded' WHEN running.id IS NOT NULL OR w.status='PENDING' THEN 'running'
-          WHEN w.status='DELAYED' THEN 'rate_limited' WHEN w.status='ERROR' THEN 'failed' ELSE 'queued' END,
-        'stage',coalesce(k.stage,'Capturing the source'),'attempts',u.attempt,'error_code',u.error_code,'available_at',u.retry_at,
-        'executor',coalesce(k.executor,'rockingest-capture'),
-        'path','/?view=source&source='||s.id) AS j
-    FROM units u JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
-    LEFT JOIN ${kinds} ON k.kind=u.kind
-    LEFT JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
-    LEFT JOIN LATERAL (SELECT a.id,a.created_at FROM agent_attempts a WHERE a.unit_id=u.id AND a.state='running'
-      ORDER BY a.created_at DESC LIMIT 1) running ON u.receipt IS NULL
+    ${UNIT_ROW}
     WHERE s.retired_at IS NULL
       -- Succeeded units older than the window are dropped by the shared filter anyway ($2 = one task, $6 = since);
       -- skipping them here avoids building JSON for every unit ever run on each Hub poll.
@@ -128,8 +147,12 @@ function readEngineActivityNow(pool:Pool,query:ActivityQuery){
       -- Planned climb work that no scheduler has admitted is not running or queued for a worker:
       -- ~22,000 such units (2026-11-19) pushed every Hub poll past its 3 s statement timeout.
       AND ($2::text IS NOT NULL OR u.receipt IS NOT NULL OR u.workflow_id IS NOT NULL OR u.kind NOT LIKE 'climb\\_%')
-      -- Succeeded units a view drops are counted, not built (UNCOUNTED).
-      AND NOT (${COUNT_ONLY} AND u.receipt IS NOT NULL)
+      -- An unfiltered read counts its succeeded units (UNCOUNTED) and builds only those it may list, below.
+      AND NOT (${UNFILTERED} AND u.receipt IS NOT NULL)
+    UNION ALL
+    -- The browsing views' first succeeded units after the cursor (FIRST_SUCCEEDED); none for any other read.
+    ${UNIT_ROW}
+    WHERE u.id IN (${FIRST_SUCCEEDED})
     UNION ALL
     -- Photo cleanup writes its unit only when a page is done; while it runs, its progress row shows it.
     SELECT 'topo-repair','guide-processing',jsonb_build_object('id','topo-repair:'||p.version_id||':'||p.page,
