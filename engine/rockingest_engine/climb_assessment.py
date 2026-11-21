@@ -140,6 +140,29 @@ def omissions(db, version, candidate, assembly_id=None, *, plan=True):
     return sorted(complete, key=lambda r: r['element'])
 
 
+def _planned(db, version, subject, element, dependency, index):
+    """Whether one question slice already has its assessment planned under this dependency (answered or not)."""
+    from . import climb_omission_evidence as original
+    key = stable_id(original.POLICY, version['id'], subject, element, dependency, index)
+    return bool(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='climb_assess' AND input_key=%s",
+                           (version['id'], key)).fetchone())
+
+
+def question_dependency(db, version, subject, element, basis, container, indexes):
+    """The digest that keys one question's units.
+
+    A container's map question is about its originals and its members, never its display name: the same 42 pages were
+    asked again for "Sintra mountain range", "Unnamed region" and "Serra de Sintra" as each climb assembled the region's
+    name (2026-11-21). Its key keeps id, kind, members and pages. A question already planned on every slice under its
+    named key keeps that key, answered or not: no paid answer is asked again and no open unit is left orphaned."""
+    named = wire_digest(basis)
+    if not container:
+        return named
+    if indexes and all(_planned(db, version, subject, element, named, index) for index in indexes):
+        return named
+    return wire_digest({**basis, 'climb': {'id': basis['climb']['id'], 'kind': basis['climb']['kind']}})
+
+
 def ask(db, version, candidate, question, *, plan=True):
     """This climb's own question for one element: its verified absence entry, or None."""
     from . import climb_omission_evidence as original
@@ -157,14 +180,15 @@ def ask(db, version, candidate, question, *, plan=True):
                                ('BOULDER','CLIFF') if element=='name' else ('BOULDER','CLIFF','SECTOR','AREA','REGION'))]}
     basis = {'policy': original.POLICY, 'element': element, 'climb': identity,
              'subjectIds': question['subjectIds'], 'originals': original.manifest(question['pages'])}
-    dependency = wire_digest(basis)
+    slices = [(index, *original.evidence(pages)) for index, pages in enumerate(original.batches(question['pages']))]
+    container = element == 'guidebook_map' and not shared and fields['kind'] in ('SECTOR', 'AREA', 'REGION')
+    dependency = question_dependency(db, version, candidate['id'], element, basis, container, [s[0] for s in slices])
     from . import original_signals as signals
     verified = []
     unreadable = []
     located = []
     waiting = False
-    for index, pages in enumerate(original.batches(question['pages'])):
-        evidence, images = original.evidence(pages)
+    for index, evidence, images in slices:
         # An absence is never accepted while the original holds the information, or before its
         # links have been read: the text capture alone cannot establish it (Cabo, 2026-11-19).
         rocks = [r['fields'].get('name') for r in candidate['records'][1:] if r['fields']['kind'] in ('BOULDER', 'CLIFF')]
