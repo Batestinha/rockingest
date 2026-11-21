@@ -2,6 +2,7 @@
 
 Cabo da Roca: 22,868 climb_assess units superseded under stale-omission-questions-v1 in 24 h, none asked, each waking the
 climbs around it; 807 of its 1,422 climbs past generation 50."""
+import contextlib
 import unittest
 from unittest.mock import patch
 
@@ -31,6 +32,20 @@ class Db:
                                    'fetchall': lambda _s: rows})()
 
 
+class SavepointDb:
+    def __init__(self):
+        self.savepoints, self.rolled_back = 0, 0
+
+    @contextlib.contextmanager
+    def transaction(self):
+        self.savepoints += 1
+        try:
+            yield
+        except Exception:
+            self.rolled_back += 1
+            raise
+
+
 class WakePaths(unittest.TestCase):
     def setUp(self):
         work._wakes.update(since=None, counts={})
@@ -53,25 +68,31 @@ class WakePaths(unittest.TestCase):
         self.assertFalse(work.no_evidence_supersede({'superseded': True, 'policy': 'another-policy'}), 'only the stale-question supersede')
 
     def test_counts_are_written_once_an_hour_then_restart(self):
-        written = []
+        written, db = [], SavepointDb()
         with patch('rockingest_engine.db.audit', side_effect=lambda db, actor, action, resource, details: written.append((action, details))):
             clock = iter([0.0, 10.0, work.WAKE_COUNT_SECONDS + 1, work.WAKE_COUNT_SECONDS + 2]).__next__
-            work.count_wake(None, 'region', 40, clock=clock)
-            work.count_wake(None, 'unit:climb_assess', 3, clock=clock)
+            work.count_wake(db, 'region', 40, clock=clock)
+            work.count_wake(db, 'unit:climb_assess', 3, clock=clock)
             self.assertEqual(written, [])
-            work.count_wake(None, 'region', 2, clock=clock)
+            work.count_wake(db, 'region', 2, clock=clock)
             self.assertEqual(len(written), 1)
+            self.assertEqual(db.savepoints, 1, 'the audit row is written in its own savepoint')
             action, details = written[0]
             self.assertEqual(action, work.WAKE_COUNT_ACTION)
             self.assertEqual(details['counts']['region'], 42)
             self.assertEqual(details['counts']['events:region'], 2)
-            work.count_wake(None, 'region', 1, clock=clock)
+            work.count_wake(db, 'region', 1, clock=clock)
             self.assertEqual(work._wakes['counts'], {'region': 1, 'events:region': 1}, 'a new hour')
 
-    def test_a_count_never_breaks_the_wake(self):
-        with patch('rockingest_engine.db.audit', side_effect=RuntimeError('boom')):
+    def test_a_failing_audit_insert_rolls_back_only_its_savepoint_and_never_breaks_the_wake(self):
+        # A database error in the INSERT (here raised from it) is contained by the savepoint, so the caller's transaction is not
+        # left aborted for the wake and everything after it.
+        db = SavepointDb()
+        with patch('rockingest_engine.db.audit', side_effect=RuntimeError('duplicate key value violates unique constraint')):
             work._wakes.update(since=-10_000.0, counts={})
-            work.count_wake(None, 'region', 1, clock=lambda: 0.0)
+            work.count_wake(db, 'region', 1, clock=lambda: 0.0)
+        self.assertEqual((db.savepoints, db.rolled_back), (1, 1))
+        self.assertEqual(work._wakes['counts'], {}, 'the window restarts')
 
 
 if __name__ == '__main__':

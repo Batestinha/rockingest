@@ -365,9 +365,13 @@ def count_wake(db, path, climbs, *, clock=None):
         if now - _wakes['since'] >= WAKE_COUNT_SECONDS:
             import os
             from .db import audit
-            audit(db, None, WAKE_COUNT_ACTION, None, {'seconds': round(now - _wakes['since']), 'counts': dict(sorted(counts.items())),
-                  'process': os.environ.get('HOSTNAME') or str(os.getpid())})
+            details = {'seconds': round(now - _wakes['since']), 'counts': dict(sorted(counts.items())),
+                       'process': os.environ.get('HOSTNAME') or str(os.getpid())}
             _wakes.update(since=now, counts={})
+            # Its own savepoint: a database error in this insert must not abort the caller's transaction (the wake and all
+            # that follows it), which catching the Python exception alone would not prevent (sidecar-e7).
+            with db.transaction():
+                audit(db, None, WAKE_COUNT_ACTION, None, details)
     except Exception:
         import logging
         logging.getLogger(__name__).exception('wake count failed')

@@ -110,9 +110,12 @@ def owner_deliveries_paused(db):
 
 # Deliveries in bursts, then a rest (settings.configuration.ownerDeliveryPacing; ownerDeliveryBurst, ownerDeliveryRestSeconds).
 # The owner's native parse memory is released only after ~5 idle minutes: a steady stream (14 POSTs in 6 min, 2026-11-21)
-# kept it climbing toward its restart line. Once BURST deliveries landed within REST seconds, the next waits until REST
-# seconds after the last, so every full burst is followed by an idle owner. Off unless switched on; read like the pause,
-# so settings.revision is never bumped.
+# kept it climbing toward its restart line. A run is the deliveries since the last gap of at least REST seconds; once a run
+# reaches BURST, the next waits until REST seconds after the last, so every full run is followed by an idle owner. Counting
+# a REST-long window instead let a steady trickle (one every 35 s: 8.6 per 300 s) run forever with no gap (sidecar-e7).
+# climb-delivery runs one delivery at a time (main.py: global_concurrency=1), each checking at its start, so the deliveries
+# released after a rest go one by one and the run closes again at BURST. Off unless switched on; read like the pause, so
+# settings.revision is never bumped.
 PACING_BURST = 10
 PACING_REST_SECONDS = 300
 
@@ -128,11 +131,19 @@ def owner_pacing_wait(db):
         rest = max(1, int(row['rest'] or PACING_REST_SECONDS))
     except (TypeError, ValueError):
         burst, rest = PACING_BURST, PACING_REST_SECONDS
-    seen = db.execute("""SELECT count(*) AS n,extract(epoch FROM now()-max(delivered_at)) AS since FROM climb_outbox
-        WHERE delivered_at>now()-make_interval(secs=>%s)""", (rest,)).fetchone()
-    if not seen or int(seen['n']) < burst:
+    ages = [float(r['age']) for r in db.execute("""SELECT extract(epoch FROM now()-delivered_at) AS age FROM climb_outbox
+        WHERE delivered_at IS NOT NULL ORDER BY delivered_at DESC LIMIT %s""", (burst,)).fetchall()]
+    return run_wait(ages, burst, rest)
+
+
+def run_wait(ages, burst, rest):
+    """The wait for the newest `burst` delivery ages (seconds ago, newest first): 0 unless they form one run (no gap of
+    `rest` between them, the newest under `rest` ago), else until `rest` after the newest."""
+    if len(ages) < burst or ages[0] >= rest:
         return 0
-    return max(1, int(rest - float(seen['since'] or 0)))
+    if any(older - newer >= rest for newer, older in zip(ages, ages[1:])):
+        return 0
+    return max(1, int(rest - ages[0]))
 
 
 @DBOS.step()
