@@ -74,7 +74,16 @@ def lane_serves_climbs(db, row):
 
 def extract_priority(db, row):
     """DBOS priority of a unit the extract dispatcher sends to the inference queue, by the climbs it releases; a unit
-    whose source has live climbs behind its lane takes at least the last waking tier (lane_serves_climbs)."""
+    whose source has live climbs behind its lane takes at least the last waking tier (lane_serves_climbs).
+
+    A gym's facility reading or check releases no climb, but its result is published as it stands and only ONE facility
+    unit may be queued or running at a time (facility_reading.another_in_flight): at the idle tier that one unit never
+    started while climb work refilled the tiers above, and every other gym waited behind it (2026-11-21: 1 reading done
+    since 11-19 17:28, 57 waiting across ~30 gyms, the one in flight queued at p10 from 10:26). It takes the last waking
+    tier; being one at a time, it cannot crowd climb work."""
+    from .facility_reading import KINDS as FACILITY_KINDS
+    if row.get('kind') in FACILITY_KINDS:
+        return LAST_WAKING_TIER
     held = held_climbs(db, row)
     return waking_priority(held if held else (1 if lane_serves_climbs(db, row) else 0))
 
