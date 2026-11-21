@@ -85,7 +85,7 @@ def mark_settled_captures(db, source_id, units, issues):
 
 
 def source_row(db, source, version, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False, lifecycle=False,
-               capture_details=False):
+               capture_details=False, climb_details=False):
     # Refining a finished source happens in the background: it is not the source being processed, and waiting its turn is no problem.
     units = db.execute(f"""SELECT id,kind,receipt,error_code,retry_at,completed_at,workflow_id,input->>'recipe' AS recipe FROM units WHERE version_id=%s
         AND {PRIMARY_WORK_SQL}""", (version['id'],)).fetchall()
@@ -143,6 +143,10 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
     if capture_details:
         # Opt in so already-loaded clients with a strict schema keep working.
         mark_settled_captures(db, source['id'], errors[:30], progress['issues'])
+    if climb_details:
+        # What the source gave and what is on its way, for Sources organised around climbs (user, 2026-11-21).
+        from .climb_reporting import row_summary
+        progress['climbs'] = row_summary(db, source['id'], version['id'])
     from .climb_proposals import enabled as proposal_review
     from .operation_modes import current as operation_mode
     if proposal_review(db) or operation_mode(db) == 'automatic':
@@ -257,7 +261,10 @@ def source_fingerprint_parts(db, version_ids):
           (SELECT concat_ws('/',count(*) FILTER(WHERE state='awaiting_review'),max(updated_at)) FROM climb_proposals WHERE version_id=v.id),
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE i.state NOT IN ('complete','excluded')),max(i.completed_at))
              FROM interpretation_units i WHERE i.version_id=v.id)) AS fingerprint,
-          (SELECT concat_ws('/',sum(u.attempt),count(u.workflow_id),count(u.error_code)) FROM units u WHERE u.version_id=v.id) AS churn
+          (SELECT concat_ws('/',sum(u.attempt),count(u.workflow_id),count(u.error_code)) FROM units u WHERE u.version_id=v.id)
+          -- Climb work moves on every pass; a row shows its counts within the churn interval, not on every change.
+          ||'|'||coalesce((SELECT concat_ws('/',count(*) FILTER(WHERE state IN ('pending','running','waiting','blocked')),
+             count(*) FILTER(WHERE state='failed'),max(updated_at)) FROM climb_work WHERE version_id=v.id),'') AS churn
         FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=ANY(%s::uuid[])''', (list(version_ids),)).fetchall()}
 
 
@@ -424,7 +431,7 @@ def warm_overview():
         log.warning('Overview warm-up skipped: %s', error)
         return
     options = dict(review_page_progress=True, processing_details=True, interpretation='v3', reviewed_pages=True, human_review=True, lifecycle=True,
-                   capture_details=True)
+                   capture_details=True, climb_details=True)
     _queue_rows([str(row['id']) for row in rows], tuple(sorted(options.items())))
     if not _watcher_started.is_set():
         _watcher_started.set()
@@ -460,7 +467,7 @@ def _families(items):
 
 
 def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False, lifecycle=False,
-             section=None, categories=False, category=None, capture_details=False):
+             section=None, categories=False, category=None, capture_details=False, climb_details=False):
     from . import source_categories
     catalog = source_categories.catalog(db) if categories or category else None
     if category and category != 'uncategorised' and category not in {item['id'] for item in catalog}:
@@ -469,7 +476,8 @@ def overview(db, q='', offset=0, *, review_page_progress=False, processing_detai
     matches = '''retired_at IS NULL''' if not q else '''retired_at IS NULL AND (display_name ILIKE %(q)s OR EXISTS(SELECT 1 FROM versions v JOIN pages p ON p.version_id=v.id
           WHERE v.source_id=s.id AND v.current AND p.text ILIKE %(q)s))'''
     options = dict(review_page_progress=review_page_progress, processing_details=processing_details, interpretation=interpretation,
-                   reviewed_pages=reviewed_pages, human_review=human_review, lifecycle=lifecycle, capture_details=capture_details)
+                   reviewed_pages=reviewed_pages, human_review=human_review, lifecycle=lifecycle, capture_details=capture_details,
+                   climb_details=climb_details)
     sections = None
     category_counts = None
     if section in SECTIONS or categories or category:
@@ -498,6 +506,10 @@ def overview(db, q='', offset=0, *, review_page_progress=False, processing_detai
     waiting = processing_details and any(item['processing'] for item in items)
     result = {'schemaVersion': 2, 'observedAt': now, 'host': {'state': 'paused' if paused else 'busy' if busy else 'unknown' if waiting else 'idle',
               'observedAt': now}, 'items': items, 'total': total, 'pollAfterMs': MISSING_ROWS_POLL_MS if missing else 5000}
+    if climb_details:
+        # Sources words review only where a person reviews (user, 2026-11-21): the list needs the mode, as the source page has.
+        from .operation_modes import current as operation_mode
+        result['operationMode'] = operation_mode(db)
     if sections is not None:
         result['sections'] = sections
     if catalog is not None:

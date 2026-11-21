@@ -55,3 +55,28 @@ def summary(db, source_id, version_id):
         'awaitingReview':db.execute('''SELECT count(*) n FROM climb_proposals WHERE version_id=%s
             AND state='awaiting_review' ''',(version_id,)).fetchone()['n'],
         'issues':[{'climbId':r['climb_id'],'name':r['name'],'state':r['state'],'reasons':r['reasons'] or []} for r in issues]}
+
+
+def row_summary(db, source_id, version_id):
+    """The Sources row's climbs, as counts only (user, 2026-11-21: Sources is organised around climbs, facts are evidence):
+    what the source lists, what RockSuite holds from it, what is still on its way, and why, by the reason's code (the
+    first blocker before its first ':'; the web words it). Grouped counts over one version's work and outbox (27 ms over
+    every live version at once, 2026-11-21), cheap enough for every row build."""
+    owner = db.execute('SELECT inventory FROM climb_reconciliation WHERE source_id=%s', (source_id,)).fetchone()
+    imported = [bool(item.get('complete')) for item in owner['inventory']] if owner else None
+    listed = db.execute("""SELECT coalesce(sum(jsonb_array_length(inventory->'climbs')),0) n FROM climb_inventories
+        WHERE version_id=%s""", (version_id,)).fetchone()['n']
+    work = db.execute("""SELECT count(*) FILTER(WHERE state IN ('pending','running','waiting','blocked')) open,
+        count(*) FILTER(WHERE state='failed') failed FROM climb_work WHERE version_id=%s""", (version_id,)).fetchone()
+    delivery = db.execute("""SELECT count(DISTINCT climb_id) n,count(DISTINCT climb_id) FILTER(WHERE error_code IS NOT NULL) failed
+        FROM climb_outbox WHERE version_id=%s AND state IN ('pending','waiting')""", (version_id,)).fetchone()
+    reasons = db.execute("""SELECT CASE WHEN state IN ('pending','running') THEN state
+            ELSE split_part(coalesce(blocker->>0,'unfinished_requirements'),':',1) END code,count(*) n
+        FROM climb_work WHERE version_id=%s AND state IN ('pending','running','waiting','blocked')
+        GROUP BY 1 ORDER BY 2 DESC,1 LIMIT 24""", (version_id,)).fetchall()
+    return {'listed': int(listed), 'imported': len(imported) if imported is not None else None,
+            'complete': sum(imported) if imported is not None else None,
+            'open': int(work['open']), 'delivering': int(delivery['n']), 'failed': int(work['failed']) + int(delivery['failed']),
+            'awaitingReview': db.execute("""SELECT count(*) n FROM climb_proposals WHERE version_id=%s
+                AND state='awaiting_review'""", (version_id,)).fetchone()['n'],
+            'reasons': [{'code': row['code'][:80], 'count': int(row['n'])} for row in reasons]}
