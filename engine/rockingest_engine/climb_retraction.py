@@ -312,14 +312,17 @@ def plan(db, row, owner):
         return None, 'delivery_in_flight'
     base_row = db.execute('''SELECT id,payload,receipt,delivered_at,version_id,assembly_id FROM climb_outbox WHERE source_id=%s
         AND climb_id=%s AND state='delivered' ORDER BY revision DESC LIMIT 1''', (row['source_id'], row['climb_id'])).fetchone()
-    if not base_row or not (base_row['receipt'] or {}).get('complete'):
+    if not base_row:
         return None, 'no_complete_delivery'
-    if _clean.get(row['climb_id']) == str(base_row['id']):
+    # A held value is retracted from a complete delivery only (as designed); an incomplete head still pins its sector's
+    # walks, so its context is refreshed all the same, with nothing retracted.
+    complete = bool((base_row['receipt'] or {}).get('complete'))
+    if complete and _clean.get(row['climb_id']) == str(base_row['id']):
         return None, 'nothing_held'
     base = base_row['payload']
     climb = next((r for r in base['records'] if r['id'] == base['climbId']), None)
     subjects = {s.get('subjectId') for s in ((climb or {}).get('fields') or {}).get('sources') or [] if s.get('subjectId')}
-    held = held_for(db, row['version_id'], subjects) if subjects else []
+    held = held_for(db, row['version_id'], subjects) if subjects and complete else []
     ids = [r['id'] for r in base['records']]
     revisions = {str(r['record_id']): dict(r) for r in db.execute(
         'SELECT * FROM climb_record_revisions WHERE source_id=%s AND record_id=ANY(%s)', (row['source_id'], ids)).fetchall()}
@@ -333,6 +336,8 @@ def plan(db, row, owner):
             record = found['record']
             newer.setdefault((record['id'], record.get('revision')), record)
     current = current_context(db, row['source_id'], base, base_row)
+    if not complete and not current:
+        return None, 'no_complete_delivery'
     if current:
         ids += [r['id'] for r in current['payload']['records'] if r['id'] not in ids]
         revisions.update({str(r['record_id']): dict(r) for r in db.execute(
@@ -345,7 +350,7 @@ def plan(db, row, owner):
         stable_id=stable_id, wire_digest=wire_digest,
         next_revision=lambda record_id, hashed: record_revision(prior, accepted, 'rocksuite:' + row['source_id'] + ':' + record_id, hashed),
         delivery_key=lambda key: delivery_key(db, key))
-    if reason == 'nothing_held':
+    if reason == 'nothing_held' and complete and not current:
         _clean[row['climb_id']] = str(base_row['id'])
     if envelope:
         envelope.update(base_row=base_row, **({'context_row': current} if current and 'contextFrom' in envelope['retraction'] else {}))
