@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 
 from .db import connect, enqueue, stable_id, audit
 from .fact_revisions import wire_digest
-from .delivery import checked_json, token, owner_deliveries_paused, source_copy, retry_delay
+from .delivery import checked_json, token, owner_deliveries_paused, owner_pacing_wait, source_copy, retry_delay
 
 CONTRACT = 'rocksuite.source-contribution.v2'
 # v5: only climbs whose Rockingest work is all done are delivered (user, 2026-11-18).
@@ -1196,6 +1196,10 @@ def deliver_once(delivery_id, attempt):
             return
         if owner_deliveries_paused(db):
             enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:held:{int(time.time())//300}', [delivery_id, attempt], queue='climb-delivery', delay=300)
+            return
+        rest = owner_pacing_wait(db)
+        if rest:
+            enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:paced:{int(time.time())}', [delivery_id, attempt], queue='climb-delivery', delay=rest)
             return
     try:
         # An acknowledgement lost after acceptance is reconciled before source

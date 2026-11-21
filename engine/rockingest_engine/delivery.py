@@ -108,6 +108,33 @@ def owner_deliveries_paused(db):
     return bool(row and row['paused'])
 
 
+# Deliveries in bursts, then a rest (settings.configuration.ownerDeliveryPacing; ownerDeliveryBurst, ownerDeliveryRestSeconds).
+# The owner's native parse memory is released only after ~5 idle minutes: a steady stream (14 POSTs in 6 min, 2026-11-21)
+# kept it climbing toward its restart line. Once BURST deliveries landed within REST seconds, the next waits until REST
+# seconds after the last, so every full burst is followed by an idle owner. Off unless switched on; read like the pause,
+# so settings.revision is never bumped.
+PACING_BURST = 10
+PACING_REST_SECONDS = 300
+
+
+def owner_pacing_wait(db):
+    """Seconds this delivery waits under the pacer, 0 when it may go now (or pacing is off or unreadable)."""
+    row = db.execute("""SELECT coalesce((configuration->>'ownerDeliveryPacing')::boolean,false) AS pacing,
+        configuration->>'ownerDeliveryBurst' AS burst,configuration->>'ownerDeliveryRestSeconds' AS rest FROM settings WHERE id=1""").fetchone()
+    if not row or not row['pacing']:
+        return 0
+    try:
+        burst = max(1, int(row['burst'] or PACING_BURST))
+        rest = max(1, int(row['rest'] or PACING_REST_SECONDS))
+    except (TypeError, ValueError):
+        burst, rest = PACING_BURST, PACING_REST_SECONDS
+    seen = db.execute("""SELECT count(*) AS n,extract(epoch FROM now()-max(delivered_at)) AS since FROM climb_outbox
+        WHERE delivered_at>now()-make_interval(secs=>%s)""", (rest,)).fetchone()
+    if not seen or int(seen['n']) < burst:
+        return 0
+    return max(1, int(rest - float(seen['since'] or 0)))
+
+
 @DBOS.step()
 def deliver_once(delivery_id, attempt):
     """Retained DBOS work can only request reassembly; Raw Facts never leave."""
