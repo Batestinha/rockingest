@@ -958,13 +958,38 @@ def admit_fresh(db, version_id):
     active=db.execute("""SELECT count(DISTINCT input->>'rootId') n FROM units WHERE version_id=%s
         AND kind=ANY(%s) AND receipt IS NULL AND (input->>'lane'='advance'
             OR (kind='understand' AND input ? 'reconciliationProtocol'))""",(version_id,[*KINDS,'parser_components'])).fetchone()['n']
+    awaited=awaited_order(db,version_id) if active<2 else []
     for _ in range(max(0,2-active)):
-        row=db.execute("""SELECT i.* FROM interpretation_units i WHERE i.version_id=%s AND i.state='pending'
+        row=None
+        while awaited and row is None:
+            row=db.execute("""SELECT i.* FROM interpretation_units i WHERE i.id=%s AND i.version_id=%s AND i.state='pending'
+                AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'rootId'=i.id::text AND u.receipt IS NULL)
+                FOR UPDATE OF i SKIP LOCKED""",(awaited.pop(0),version_id)).fetchone()
+        row=row or db.execute("""SELECT i.* FROM interpretation_units i WHERE i.version_id=%s AND i.state='pending'
             AND NOT EXISTS(SELECT 1 FROM units u WHERE u.input->>'rootId'=i.id::text AND u.receipt IS NULL)
             ORDER BY i.ordinal LIMIT 1 FOR UPDATE OF i SKIP LOCKED""",
                        (version_id,)).fetchone()
         if not row:break
         activate(db,row)
+
+
+MOST_AWAITED_TRIED=20
+
+
+def awaited_order(db, version_id):
+    """Pending roots of this version's own linked documents, the one closest to waking a held climb first
+    (climb_work.awaited_readings: fewest remaining roots per climb it wakes). Started by ordinal, a 57-root topo's
+    pages all went before a 13-root document that wakes climbs sooner (Cabo da Roca, 2026-11-21). Asked only where
+    such a root is pending; nothing else changes order. At most MOST_AWAITED_TRIED ids."""
+    pending={str(r['id']) for r in db.execute("""SELECT id FROM interpretation_units WHERE version_id=%s AND state='pending'
+            AND source_key LIKE 'attachment:%%'""",(version_id,)).fetchall()}
+    if not pending:
+        return []
+    from .climb_work import awaited_readings
+    ranks=awaited_readings(db,[str(version_id)])
+    ranked=sorted(((rank,root) for (version,root),rank in (ranks or {}).items() if version==str(version_id) and root in pending),
+                  key=lambda item:item[0])
+    return [root for _rank,root in ranked[:MOST_AWAITED_TRIED]]
 
 
 def refresh_contract(db, version_id):
