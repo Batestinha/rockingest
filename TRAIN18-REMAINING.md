@@ -23,4 +23,5 @@ Branch `fix/train18-20261122`, head `03c1a0a1` (on de9de603). Rebase onto main `
    - Explicit read denies `/tmp/**`, `/usr/**`, `/home/**`, `/app/**`, `/var/**` (plus {home}, /etc, /run, /proc); move the client's prompt file into the call directory so the only allow is `Read({cwd}/**)`.
    - Remove each call's temp subscription home at call end (check `disposable_codex_directory`; else add it), with a test.
    - Probe calls in the QA image: a sibling `/tmp/agent-subscription-*`, `/usr/local/bin/python3.12` and `/app` refused by policy; the call's own inputs and images still read.
-3. Optional if time: the general N = 5 bound for `climb_assess` / `climb_verify_absence` (each consumer decides; e7 approved the direction).
+3. **Release tier + aged-lift share** (e7, 20:14): climb_release units dispatch at `RELEASE_PRIORITY = 4` (above aged lifts at p5) in extract_priority/media_priority; the aged-lift cap becomes <= 25% of the last hour's provider calls, min 1 per 30 min (16k's 30/h assumed ~125 starts/h; real ~30 AI calls/h).
+4. Optional if time: the general N = 5 bound for `climb_assess` / `climb_verify_absence` (each consumer decides; e7 approved the direction).
