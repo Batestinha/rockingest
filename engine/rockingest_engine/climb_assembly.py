@@ -64,6 +64,37 @@ def terminal_refusal(status, refusal):
     return bool(error) and (status == 422 or status == 409 and error == 'approach_valhalla_verification_required')
 
 
+REPEATED_OWNER_CONFLICTS = 3
+OWNER_CONFLICT_BACKOFF_SECONDS = 3600
+OWNER_CONFLICT_EVERY_SECONDS = 300
+_conflicts_checked = {'at': None}
+
+
+def conflict_backoff(conflicts):
+    """Seconds a held owner conflict waits before its envelope is sent again: an hour, doubling per further conflict, a day
+    at most."""
+    return min(86400, OWNER_CONFLICT_BACKOFF_SECONDS * 2 ** max(0, conflicts - REPEATED_OWNER_CONFLICTS))
+
+
+def maintain_owner_conflicts(db, *, clock=None):
+    """From climb_work.maintain: an assembly held for repeated owner conflicts is assembled again once its backoff has
+    passed (the owner's side may have changed; ours did not, so nothing else would wake it). Paced; at most 50 a pass."""
+    now = (clock or time.monotonic)()
+    if _conflicts_checked['at'] is not None and now - _conflicts_checked['at'] < OWNER_CONFLICT_EVERY_SECONDS:
+        return 0
+    _conflicts_checked['at'] = now
+    due = [row for row in db.execute('''SELECT a.version_id,a.climb_id,c.n,c.age FROM climb_assemblies a
+        CROSS JOIN LATERAL (SELECT count(*) n,extract(epoch FROM now()-max(o.created_at)) age FROM climb_outbox o
+            WHERE o.assembly_id=a.id AND o.state='superseded' AND o.error_code='climb_owner_changed') c
+        WHERE a.state='failed' AND a.candidate->'errors' ? 'assembly_failed:owner_conflict_repeated'
+        AND NOT EXISTS(SELECT 1 FROM climb_assemblies newer WHERE newer.version_id=a.version_id AND newer.climb_id=a.climb_id
+            AND newer.id<>a.id AND newer.created_at>a.created_at)
+        ORDER BY a.created_at LIMIT 50''').fetchall() if row['n'] and row['age'] >= conflict_backoff(row['n'])]
+    for row in due:
+        request(db, row['version_id'], climb_id=row['climb_id'])
+    return len(due)
+
+
 def owner_refusal(db, delivery_id):
     """The owner's own error code for a refused delivery, from its superseded audit, or None."""
     row = db.execute('''SELECT details->>'detail' detail FROM audit WHERE resource_id=%s
@@ -561,11 +592,21 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     retire_superseded(db, version['id'], candidate['id'], identifier)
     refused = db.execute('''SELECT id FROM climb_outbox WHERE assembly_id=%s
             AND state='superseded' AND error_code='climb_rules_refused' ORDER BY revision DESC LIMIT 1''', (identifier,)).fetchone()
+    held = 'assembly_failed:owner_rules_refused'
+    if not refused:
+        # An owner conflict is retried by judging the climb again on a fresh snapshot. The same inputs refused as a conflict
+        # REPEATED_OWNER_CONFLICTS times are no race: Serra da Freita, 2026-11-21 01:26-01:40Z, two climbs re-sent the same
+        # envelope every ~60 s into the owner's DELIVERY_CONFLICT ("a delivered alias belongs to another record"). Held, and
+        # sent once more only after a backoff (OWNER_CONFLICT_BACKOFF_SECONDS, doubling; maintain_owner_conflicts wakes it).
+        conflicts = db.execute('''SELECT id,extract(epoch FROM now()-created_at) age FROM climb_outbox WHERE assembly_id=%s
+            AND state='superseded' AND error_code='climb_owner_changed' ORDER BY created_at DESC''', (identifier,)).fetchall()
+        if len(conflicts) >= REPEATED_OWNER_CONFLICTS and conflicts[0]['age'] < conflict_backoff(len(conflicts)):
+            refused, held = conflicts[0], 'assembly_failed:owner_conflict_repeated'
     if not candidate['errors'] and refused:
         # Same inputs, same envelope: the owner refused it already. Hold it as a
         # failure until a dependency changes instead of resending it each pass,
         # and say the owner's own reason (climb_rock_kind_mismatch, ...).
-        candidate['errors'].append('assembly_failed:owner_rules_refused')
+        candidate['errors'].append(held)
         reason = owner_refusal(db, refused['id'])
         if reason:
             candidate['errors'].append('owner_refused:' + reason)

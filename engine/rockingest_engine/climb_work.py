@@ -596,6 +596,9 @@ def maintain(db):
     # Bolt-condition and rebolted cells read as protection, gear or hazard are held from climbs (bolt_cells).
     from .bolt_cells import maintain as hold_bolt_cells
     guarded(db, 'bolt_cells', hold_bolt_cells)
+    # Climbs held for repeated owner conflicts are assembled again once their backoff has passed (climb_assembly).
+    from .climb_assembly import maintain_owner_conflicts
+    guarded(db, 'owner_conflicts', maintain_owner_conflicts)
     # One outstanding invocation per climb. Dependency events coalesce in its
     # generation until that invocation starts; they must not fill the serialized
     # queue with repeated assemblies of the same current evidence.

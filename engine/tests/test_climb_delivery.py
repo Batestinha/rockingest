@@ -865,6 +865,41 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT state,error_code FROM climb_outbox WHERE id=%s',(row['id'],)).fetchone(),
                 {'state':'superseded','error_code':'climb_owner_changed'})
 
+    def test_an_envelope_the_owner_keeps_refusing_as_a_conflict_is_held_then_sent_again_after_its_backoff(self):
+        # Serra da Freita, 2026-11-21: the same envelope re-sent every ~60 s into the owner's DELIVERY_CONFLICT.
+        from rockingest_engine.db import audit
+        f,version,owner,row=self.ready()
+        with connect() as db:
+            candidate=db.execute('SELECT candidate FROM climb_assemblies WHERE id=%s',(row['assembly_id'],)).fetchone()['candidate']
+            rows=assembly.approved_rows(db,f['version'])
+        omissions=row['payload']['records'][0]['fields']['climb']['omissions']
+        pending=lambda db:db.execute("SELECT * FROM climb_outbox WHERE version_id=%s AND state='pending'",(f['version'],)).fetchone()
+        with connect() as db,patch.object(assessment,'omissions',return_value=omissions):
+            # The envelope persist_candidate itself makes (the fixture's first one is assembled another way).
+            db.execute("UPDATE climb_outbox SET state='superseded',error_code='climb_evidence_changed' WHERE id=%s",(row['id'],))
+            assembly.persist_candidate(db,version,copy.deepcopy(candidate),rows,owner)
+            identity=pending(db)['assembly_id']
+            for n in range(assembly.REPEATED_OWNER_CONFLICTS):
+                current=pending(db)
+                self.assertIsNotNone(current,f'conflict {n}: judged again and sent')
+                db.execute("UPDATE climb_outbox SET state='superseded',error_code='climb_owner_changed' WHERE id=%s",(current['id'],))
+                audit(db,None,'rocksuite.climb_delivery.superseded',current['id'],
+                      {'reason':'climb_owner_changed','detail':json.dumps({'error':'DELIVERY_CONFLICT'})})
+                assembly.persist_candidate(db,version,copy.deepcopy(candidate),rows,owner)
+            self.assertIsNone(pending(db),'the same envelope is not sent a fourth time')
+            held=db.execute('SELECT state,candidate FROM climb_assemblies WHERE id=%s',(identity,)).fetchone()
+            self.assertEqual(held['state'],'failed')
+            self.assertIn('assembly_failed:owner_conflict_repeated',held['candidate']['errors'])
+            self.assertIn('owner_refused:DELIVERY_CONFLICT',held['candidate']['errors'])
+            assembly._conflicts_checked['at']=None
+            self.assertEqual(assembly.maintain_owner_conflicts(db,clock=lambda:0),0,'within its backoff nothing wakes it')
+            db.execute("UPDATE climb_outbox SET created_at=created_at-interval '2 hours' WHERE version_id=%s",(f['version'],))
+            assembly._conflicts_checked['at']=None
+            self.assertEqual(assembly.maintain_owner_conflicts(db,clock=lambda:0),1,'after it, the climb is assembled again')
+            assembly.persist_candidate(db,version,copy.deepcopy(candidate),rows,owner)
+            self.assertIsNotNone(pending(db),'and its envelope sent once more')
+            db.rollback()
+
     def test_ready_again_after_supersession_keeps_old_envelopes_and_one_active_attempt(self):
         f,version,owner,row=self.ready()
         with connect() as db:
