@@ -181,6 +181,13 @@ class ALivePlaceIsNotMovedUnderANewOne(unittest.TestCase):
         # A live boulder leaving "Unlocated · sector" (no source alias) for the guide's own new sector.
         self.assertEqual(reparented_existing(self.candidate('804b3083'), self.owner(placeholder_parent=True)), [])
 
+    def test_leaving_a_referenced_region_another_source_read_is_a_move(self):
+        # The live area sits under a region this source only references (not among its records, no alias here).
+        owner = {'aliases': [], 'heads': [], 'records': [
+            {'record': {'id': 'd6923aee', 'kind': 'AREA', 'parentId': 'book-region', 'stage': 'DEVELOPMENT_ADVANCED'}, 'contributions': []}]}
+        self.assertEqual(reparented_existing(self.candidate('804b3083'), owner),
+                         ['context_parent_changed:d6923aee:book-region->804b3083'])
+
     def test_checked_with_the_identity_guard(self):
         source = inspect.getsource(climb_assembly.persist_candidate)
         self.assertIn("unresolved_context_identity(candidate, owner, version['source_id']) + reparented_existing(candidate, owner)", source)
