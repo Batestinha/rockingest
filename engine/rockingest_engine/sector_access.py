@@ -857,28 +857,105 @@ _structures = {}
 STRUCTURE_REUSE_SECONDS = 60
 
 
-def reading_holds(db, unit):
-    """How many held climbs a queued sector-access reading (or its verification) releases when it settles."""
-    import time
+def _outline(db, key, now):
+    """(version, places, structure) of a version's adopted outline, reused for STRUCTURE_REUSE_SECONDS; None without one."""
     from . import map_access
-    from .climb_omission_evidence import sector_members
-    node = (((unit.get('input') or {}).get('context') or {}).get('sector') or {}).get('subject')
-    if not node:
-        return 0
-    key, now = str(unit['version_id']), time.monotonic()
     cached = _structures.get(key)
     if not cached or now - cached[0] >= STRUCTURE_REUSE_SECONDS:
         version = db.execute('SELECT * FROM versions WHERE id=%s', (key,)).fetchone()
         if not version:
-            return 0
-        cached = _structures[key] = (now, version, map_access.outline_places(db, version)[1])
+            return None
+        places, structure = map_access.outline_places(db, version)
+        cached = _structures[key] = (now, version, structure, places)
         if len(_structures) > 200:
             _structures.clear(); _structures[key] = cached
-    _, version, structure = cached
-    if structure is None:
+    _, version, structure, places = cached
+    return (version, places or {}, structure) if structure is not None else None
+
+
+def reading_holds(db, unit):
+    """How many held climbs a queued sector-access reading (or its verification) releases when it settles."""
+    import time
+    from .climb_omission_evidence import sector_members
+    node = (((unit.get('input') or {}).get('context') or {}).get('sector') or {}).get('subject')
+    if not node:
         return 0
+    key = str(unit['version_id'])
+    outline = _outline(db, key, time.monotonic())
+    if not outline:
+        return 0
+    version, _places, structure = outline
     members = sorted(m for m in sector_members(db, version, structure, node) if _UUID.match(str(m)))
     return int(db.execute(_HELD_BY_SECTOR, (key, members)).fetchone()['n']) if members else 0
+
+
+# An open map_calibration unit unsettles every subject with facts on its page, and their descendants
+# (publication_readiness.held_subjects_cte). While a version is read in a branch pass, due() and apply() see only settled
+# sectors, so a sector whose reading is owed waits for that unit to finish. Its input names no blocked climb, so it waited
+# at the idle priority behind every unit that did: 146 coordinate checks queued at 10 from 11-20 19:40 held the re-reads of
+# 214 climbs, São Pedro's Blackwoods 39 and Santa Eufémia 21 among them (ingestion quality, 2026-11-21).
+_PAGE_SUBJECTS = '''WITH RECURSIVE held(k) AS (
+        SELECT DISTINCT f.subject_key FROM facts f WHERE f.version_id=%(version)s AND f.page_id::text=%(page)s
+            AND NOT f.superseded AND NOT f.removed
+        UNION SELECT e.key FROM entities e JOIN held h ON e.parent_key=h.k WHERE e.version_id=%(version)s)
+    SELECT k FROM held'''
+# (b) A climb whose only blocker is required_processing_pending waits for the unfinished work of its open readings' subjects
+# (climb_proposals.mark: publication_readiness.held_subjects_cte): through this page when its subject is one the page holds.
+_PROCESSING_ONLY = '''SELECT count(DISTINCT w.id) n FROM climb_work w JOIN source_entity_bindings b ON b.source_subject_id=w.subject_id
+    WHERE w.version_id=%s AND b.entity_key=ANY(%s) AND w.state='blocked' AND w.blocker='["required_processing_pending"]'::jsonb'''
+_page_holds = {}
+PAGE_HOLDS_REUSE_SECONDS = 300  # Longer than RETIER_EVERY_SECONDS: one count per page per few retier passes.
+
+
+def owed_reading(db, version, structure, place_key, place):
+    """(owed, blocked) for one sector, as due() decides it but without due()'s writes: whether a new reading of it would be
+    planned now (something is said, and no reading of its current evidence exists, or only a superseded one), and how many
+    climbs wait on its access (the context's own count, the one due() ranks by)."""
+    context = sector_context(db, version, structure, place_key, place)
+    blocked = int(context.pop('_blocked') or 0)
+    if not context['said']:
+        return False, blocked  # Nothing said for it: due() records that once and plans no reading.
+    unit_key = sector_key(place['subject'], {k: v for k, v in context.items() if k != 'said'} |
+                          {'said': [(line['field'], line['subject'], line['text']) for line in context['said']]})
+    existing = db.execute('SELECT receipt FROM units WHERE version_id=%s AND input_key=%s', (version['id'], unit_key)).fetchone()
+    return (not existing or bool((existing['receipt'] or {}).get('superseded'))), blocked
+
+
+def page_holds(db, unit):
+    """How many held climbs a queued map unit on a page holds by its open page, one definition for dispatch, retier and the
+    monitor (sidecar-e7, 2026-11-21): (a) while the version is read in a branch pass, the climbs waiting on the access of
+    every outline sector its page unsettles whose re-read is owed (owed_reading; a complete source's pass reads every sector,
+    and a sector whose reading is not owed is held by something else: Dinossauros' map-P parkings); (b) the climbs whose only
+    blocker is required_processing_pending through the subjects its page holds. A sector is found as reading_holds finds its
+    climbs, through sector_members (climbs bind to outline nodes the entities tree under a page never reaches: Mito & Meca's
+    Meca Surrounds, 46 that way, 0 through entities); the costly owed check runs only for sectors that hold a climb."""
+    import time
+    from .climb_omission_evidence import sector_members
+    page = (unit.get('input') or {}).get('pageId')
+    if not page:
+        return 0
+    key, now = str(unit['version_id']), time.monotonic()
+    hit = _page_holds.get((key, str(page)))
+    if hit and now - hit[0] < PAGE_HOLDS_REUSE_SECONDS:
+        return hit[1]
+    unsettled = {r['k'] for r in db.execute(_PAGE_SUBJECTS, {'version': key, 'page': str(page)}).fetchall()}
+    held = int(db.execute(_PROCESSING_ONLY, (key, sorted(unsettled))).fetchone()['n']) if unsettled else 0
+    run = db.execute('SELECT state FROM interpretation_runs WHERE version_id=%s', (key,)).fetchone() if unsettled else None
+    outline = _outline(db, key, now) if run and run['state'] != 'complete' else None
+    if outline:
+        version, places, structure = outline
+        for place_key, place in sorted(places.items()):
+            if place.get('kind') != 'SECTOR' or place_key not in unsettled:
+                continue
+            members = sorted(str(m) for m in sector_members(db, version, structure, place['subject']) if _UUID.match(str(m)))
+            if not members or not db.execute(_HELD_BY_SECTOR, (key, members)).fetchone()['n']:
+                continue
+            owed, blocked = owed_reading(db, version, structure, place_key, place)
+            held += blocked if owed else 0
+    _page_holds[(key, str(page))] = (now, held)
+    if len(_page_holds) > 2000:
+        _page_holds.clear(); _page_holds[(key, str(page))] = (now, held)
+    return held
 
 
 def wake_held(db, version, structure, node, resource, details):

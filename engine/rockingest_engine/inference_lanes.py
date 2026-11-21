@@ -100,10 +100,16 @@ SECTOR_READING_STAGES = ('sector_access', 'sector_access_verify')
 
 def map_priority(db, unit):
     """DBOS priority of direct map work: a sector's access reading by the held climbs its settlement wakes
-    (sector_access.reading_holds), other map work by its input's blockedClimbs."""
-    if ((unit.get('input') or {}).get('stage')) in SECTOR_READING_STAGES:
+    (sector_access.reading_holds); map work on a page also by the held climbs whose sector reading its open page keeps
+    back (sector_access.page_holds); other map work by its input's blockedClimbs."""
+    stage = (unit.get('input') or {}).get('stage')
+    blocked = int((unit.get('input') or {}).get('blockedClimbs') or 0)
+    if stage in SECTOR_READING_STAGES:
         from .sector_access import reading_holds
-        return waking_priority(max(int((unit.get('input') or {}).get('blockedClimbs') or 0), reading_holds(db, unit)))
+        return waking_priority(max(blocked, reading_holds(db, unit)))
+    if (unit.get('input') or {}).get('pageId'):
+        from .sector_access import page_holds
+        return waking_priority(max(blocked, page_holds(db, unit)))
     return direct_priority(unit)
 
 
