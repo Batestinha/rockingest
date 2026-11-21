@@ -621,10 +621,10 @@ def maintain(db):
     # can monopolize admission while shared evidence keeps changing.
     # The lanes rank by blocker count, so a woken climb with a blocker lost every turn to new
     # climbs with none: 15 Cabo climbs held as climb_inventory_mismatch stayed unticketed for 2 h
-    # behind a 1,800-climb first-time wave (2026-11-19). The longest-untouched eligible climb also
+    # behind a 1,800-climb first-time wave (2026-11-19). The eligible climb judged longest ago (LAST_JUDGED) also
     # gets one admission per pass.
     lanes = [(ranked.format(preference=''), '', 1), (ranked.format(preference='NOT'), '', 3),
-             ('w.updated_at,w.id', "AND w.updated_at<now()-interval '%d seconds'" % AGED_ADMISSION_SECONDS, 1)]
+             (LAST_JUDGED+',w.id', "AND "+LAST_JUDGED+"<now()-interval '%d seconds'" % AGED_ADMISSION_SECONDS, 1)]
     for order, aged, limit in lanes:
         rows = db.execute(eligible.format(order=order, aged=aged, dead=DEAD_READING), (POLICY, limit)).fetchall()
         for row in rows:
@@ -658,8 +658,14 @@ DEAD_READING = """(w.state='waiting' AND w.blocker='["source_definition_pending"
 # version again. Ticketed anyway, each woken climb ran once per change while held only to return at the hold: Cabo da
 # Roca, read on while held on 2026-11-20, took 363 completions in an hour at ~9 s each, ~60% of the serial lane.
 HELD_SOURCE = """EXISTS(SELECT 1 FROM climb_source_rebuilds hold WHERE hold.source_id=w.source_id AND hold.released_at IS NULL)"""
-# A woken climb untouched this long is also admitted, one per pass, whatever its blockers.
+# A woken climb not judged for this long is also admitted, one per pass, whatever its blockers.
 AGED_ADMISSION_SECONDS = 1800
+# When a climb was last judged (its latest completion audit; never judged: when it was found). Not updated_at: every
+# wake sets it, so a climb woken on each pass never looked untouched and never got the aged turn (Cabo da Roca,
+# 2026-11-21: 417 woken climbs, ~18 wakes each since their last judgement, 0 admitted while fewer-blocker climbs took
+# every turn). One indexed lookup per eligible climb (audit_resource_action_time): 106 ms for 1,789 on live, cold.
+LAST_JUDGED = """coalesce((SELECT max(judged.created_at) FROM audit judged WHERE judged.resource_id=w.id
+    AND judged.action='rocksuite.climb_work.completed'),w.created_at)"""
 # A retained completion ticket older than this also joins the next batch (AGED_SLOTS per batch).
 AGED_SECONDS = 7200
 # One completion runs at a time (the climbs queue is serial, ~3-5 s each); a batch is admitted per maintenance pass and

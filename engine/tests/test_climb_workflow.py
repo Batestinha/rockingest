@@ -144,6 +144,43 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertEqual(db.execute("SELECT count(*) n FROM dbos.workflow_status WHERE workflow_uuid LIKE %s",(f"complete-climb:{busy['id']}:%",)).fetchone()['n'],1)
             db.rollback()
 
+    def test_a_climb_woken_every_pass_still_gets_the_aged_turn_by_its_last_judgement(self):
+        # Cabo da Roca, 2026-11-21: 417 woken climbs with many blockers, ~18 wakes each since their last judgement. The aged
+        # admission ordered by updated_at, which every wake sets, so they never looked untouched and none was admitted.
+        from rockingest_engine import climb_work as work
+        from rockingest_engine.db import audit
+        from test_engine import save_settings
+        save_settings(self,{'configuration':{},'revision':1})
+        f=self.fixture();others=[self.fixture(f) for _ in range(5)]
+        with connect() as db:
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            jobs={str(r['subject_id']):r for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            assembly=uid()
+            db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,'{}','pending')",
+                       (assembly,f['version'],uid(),f['subject'],'a'*64))
+            woken=jobs[f['subject']]['id'];fresh=[jobs[o['subject']]['id'] for o in others[:4]];found=jobs[others[4]['subject']]['id']
+            # Four climbs judged just now, untouched since an hour ago, with one blocker: the known lane takes three.
+            for job in fresh:
+                db.execute("""UPDATE climb_work SET generation=3,queued_generation=2,completed_generation=2,assembly_id=%s,
+                    blocker='["a"]',updated_at=now()-interval '1 hour',created_at=now()-interval '1 day' WHERE id=%s""",(assembly,job))
+                audit(db,None,'rocksuite.climb_work.completed',job,{'generation':2,'state':'blocked'})
+            # Judged two hours ago, woken on every pass since (updated_at now), four blockers.
+            db.execute("""UPDATE climb_work SET generation=21,queued_generation=2,completed_generation=2,assembly_id=%s,
+                blocker='["a","b","c","d"]',updated_at=now(),created_at=now()-interval '1 day' WHERE id=%s""",(assembly,woken))
+            audit(db,None,'rocksuite.climb_work.completed',woken,{'generation':2,'state':'blocked'})
+            db.execute("UPDATE audit SET created_at=now()-interval '2 hours' WHERE resource_id=%s AND action='rocksuite.climb_work.completed'",(woken,))
+            db.execute('UPDATE climb_work SET generation=1,queued_generation=0 WHERE id=%s',(found,))  # the discovery lane's
+            with patch('rockingest_engine.climb_discovery.maintain'),patch.object(work,'resume_details'):
+                work.maintain(db)
+            queued={r['id'] for r in db.execute('SELECT id FROM climb_work WHERE version_id=%s AND queued_generation=generation',(f['version'],))}
+            self.assertIn(woken,queued,'judged longest ago: the aged turn, however often it was woken since')
+            self.assertEqual(len(queued&set(fresh)),3,'the known lane still takes three; the fourth, judged now, is not aged')
+            self.assertIn(found,queued)
+            db.rollback()
+
     def test_a_reading_with_no_current_fact_waits_without_being_completed_again(self):
         from rockingest_engine import climb_work as work
         f=self.fixture();other=self.fixture(f)
