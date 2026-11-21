@@ -57,19 +57,22 @@ const UNCOUNTED=`SELECT count(*) FROM units u JOIN versions v ON v.id=u.version_
 // One reading per pool and query, shared by every caller (the Hub's activity provider, /background-work, any poll): concurrent
 // identical queries run the statement once, and a fulfilled reading is reused for ACTIVITY_REUSE_MS. Two callers ran it at the
 // same second, each near the 3 s statement timeout on a saturated host: 9 timeouts in pairs, 2026-11-21 01:52-01:55.
-const ACTIVITY_REUSE_MS=15_000;
+export const ACTIVITY_REUSE_MS=15_000;
 // The browsing views (history, all) build every finished task in the window, 1.6-2.0 s on 2026-11-21 against 0.1-0.5 s for the
-// live views, and nobody reads them as live counters: their reading is kept, and their window bucketed, for a minute.
-const BROWSE_REUSE_MS=60_000;
+// live views, and nobody reads them as live counters: their reading is kept, and their window bucketed, for 30 s. Never more
+// than PLATFORM_STALE_MS: Platform's Hub drops a provider page whose observedAt is more than 45 s behind its own read and
+// shows Rockingest as unavailable (hub-activity-service.ts), so a minute's reuse would blank the source a quarter of the time.
+export const PLATFORM_STALE_MS=45_000;
+export const BROWSE_REUSE_MS=30_000;
 const BROWSE_VIEWS=new Set(['history','all']);
 function reuseOf(query:ActivityQuery){return BROWSE_VIEWS.has(query.view)?BROWSE_REUSE_MS:ACTIVITY_REUSE_MS;}
 const ACTIVITY_KEYS=64;
 type ActivityPage=Awaited<ReturnType<typeof readSqlActivity>>;
 const readings=new WeakMap<Pool,Map<string,ReusedReading<ActivityPage>>>();
 // Platform's Hub fills `since` from its own clock to the millisecond (now − 24 h) on every read it sends, so the raw query
-// never repeats. The window's start is floored to ACTIVITY_REUSE_MS (the same default, now − 24 h, standing in when there
+// never repeats. The window's start is floored to its view's reuse period (the same default, now − 24 h, standing in when there
 // is none), and that floored start is both the key and what the statement runs with: a reused reading is exactly what a
-// fresh read of its bucket returns, and the window is at most ACTIVITY_REUSE_MS longer than asked.
+// fresh read of its bucket returns, and the window is at most its reuse period (reuseOf) longer than asked.
 function windowOf(query:ActivityQuery):ActivityQuery{
   const since=query.since?Date.parse(query.since):Date.now()-86_400_000;
   const reuse=reuseOf(query);
