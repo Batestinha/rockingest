@@ -20,6 +20,12 @@ With the switch on, every candidate is ranked by one number (Smith's rule, count
 - age: a root rises by AGE_CREDIT_PER_DAY for every day since it last ran or became eligible, so no eligible unit
   waits for weeks again, whatever it holds.
 
+Seat seconds (16i, 2026-11-21): the one Grok subscription runs one call at a time (provider_admission.exclusive_key),
+so a choice spends time on that seat, not a number of calls. With durations, calls become the expected seconds of the
+remaining call chain (each call's 7-day median, the version's own once it has DURATION_SAMPLES), and value is credit per
+seat-minute: a 12-minute understand costs about twenty 37-second reviews. A long call (over LONG_CALL_SECONDS) also waits
+while climb-lane AI has been queued SHORT_WAIT_SECONDS and long calls already took LONG_SHARE of the last hour.
+
 A retained paid result still replays first, and a starved lane still gets its floor turn (interpretation_schedule).
 Off until switched on: python -m rockingest_engine.root_value --switch on --by NAME --request ID. A failure computing
 credits costs this ranking for that pass and never the pass."""
@@ -40,8 +46,40 @@ SWITCH_SECONDS = 30
 # the rest for this long. The top value would otherwise take each freed slot, wait again and hold the slot meanwhile.
 ACCOUNT_WAIT_BACKOFF_SECONDS = 120
 
+# The calls each kind still needs, in order: a repair is followed by its review, a diagnosis by a repair and a review.
+CHAIN = {'review_interpretation': ('review_interpretation',),
+         'repair_interpretation': ('repair_interpretation', 'review_interpretation'),
+         'diagnose_interpretation': ('diagnose_interpretation', 'repair_interpretation', 'review_interpretation'),
+         'understand': ('understand', 'review_interpretation')}
+DEFAULT_CALL_SECONDS = 120.0
+DURATION_SAMPLES = 5
+# The duty-cycle guard: a call expected longer than LONG_CALL_SECONDS is held while any work has waited on the inference
+# queue SHORT_WAIT_SECONDS and long interpretation calls used LONG_SHARE of the seat in the last hour. Never a ban: below
+# the share, or with nothing waiting, long reads run, so linked documents keep moving.
+LONG_CALL_SECONDS = 300
+SHORT_WAIT_SECONDS = 600
+LONG_SHARE = 1 / 3
+GUARD_SECONDS = 60
+
 _credits = {'at': None, 'value': None}
+_durations = {'at': None, 'value': None}
+_guard = {'at': None, 'value': False}
 _switch = {'at': None, 'value': False}
+
+# 7-day median seconds of a successful call, per kind and per (version, kind); 8,000-odd calls, read with the credits.
+DURATIONS_SQL = '''SELECT u.kind,u.version_id::text AS version_id,count(*) n,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY extract(epoch FROM a.finished_at-a.created_at))::float8 p50
+    FROM agent_attempts a JOIN units u ON u.id=a.unit_id
+    WHERE a.state='succeeded' AND a.reused_from_id IS NULL AND a.finished_at IS NOT NULL
+    AND a.created_at>now()-interval '7 days' GROUP BY GROUPING SETS ((u.kind,u.version_id),(u.kind))'''
+
+# Whether work has waited on the inference queue SHORT_WAIT_SECONDS, and the seat seconds long kinds used in the last hour.
+GUARD_SQL = '''SELECT EXISTS(SELECT 1 FROM dbos.workflow_status q WHERE q.queue_name='inference' AND q.status='ENQUEUED'
+        AND q.created_at<(extract(epoch FROM now())*1000)::bigint-%(wait)s::bigint*1000) AS waiting,
+    coalesce((SELECT sum(extract(epoch FROM coalesce(a.finished_at,now())-greatest(a.created_at,now()-interval '1 hour')))
+        FROM agent_attempts a JOIN units u ON u.id=a.unit_id
+        WHERE a.created_at>now()-interval '3 hours' AND (a.finished_at IS NULL OR a.finished_at>now()-interval '1 hour')
+        AND a.reused_from_id IS NULL AND u.kind=ANY(%(long)s)),0)::float8 AS long_seconds'''
 
 # Per open root of every current version: the held climbs it holds, each counted 1/n over its n holders. The walk goes
 # up from the held climbs (a climb is held by a root holding its subject or any ancestor of it), so it reads only the
@@ -125,6 +163,69 @@ def calls(kind):
     return EXPECTED_CALLS.get(kind, 2)
 
 
+def durations(db, *, clock=time.monotonic):
+    """{'kind': {kind: p50}, 'version': {(version, kind): p50}} (versions with DURATION_SAMPLES calls), reused for
+    ROOT_VALUE_SECONDS. A failed read keeps the last value, or {} (every call then counts DEFAULT_CALL_SECONDS)."""
+    now = clock()
+    if _durations['at'] is not None and now - _durations['at'] < ROOT_VALUE_SECONDS:
+        return _durations['value']
+    try:
+        with db.transaction():
+            rows = db.execute(DURATIONS_SQL).fetchall()
+        value = {'kind': {}, 'version': {}}
+        for r in rows:
+            if r['version_id'] is None:
+                value['kind'][r['kind']] = float(r['p50'])
+            elif int(r['n']) >= DURATION_SAMPLES:
+                value['version'][(r['version_id'], r['kind'])] = float(r['p50'])
+    except Exception:
+        logging.getLogger(__name__).exception('call durations failed; ranking keeps the last value')
+        _durations['at'] = now
+        return _durations['value'] if _durations['value'] is not None else {}
+    _durations.update(at=now, value=value)
+    return value
+
+
+def call_seconds(kind, version, known):
+    """One call's expected seat seconds: the version's own median, else the kind's, else DEFAULT_CALL_SECONDS."""
+    known = known or {}
+    own = (known.get('version') or {}).get((str(version), kind))
+    if own is not None:
+        return own
+    return (known.get('kind') or {}).get(kind, DEFAULT_CALL_SECONDS)
+
+
+def expected_seconds(candidate, known):
+    """The remaining call chain's seat seconds (CHAIN)."""
+    kind = candidate.get('kind')
+    return sum(call_seconds(step, candidate['version_id'], known) for step in CHAIN.get(kind, (kind,)))
+
+
+def long_call(candidate, known):
+    """This candidate's own next call is long (the guard looks at the call about to hold the seat, not its chain)."""
+    return call_seconds(candidate.get('kind'), candidate['version_id'], known) > LONG_CALL_SECONDS
+
+
+def hold_long(db, known, *, clock=time.monotonic):
+    """True while work has waited SHORT_WAIT_SECONDS on the inference queue and long interpretation calls already used
+    LONG_SHARE of the last hour. Reread at most every GUARD_SECONDS; a failed read holds nothing."""
+    now = clock()
+    if _guard['at'] is not None and now - _guard['at'] < GUARD_SECONDS:
+        return _guard['value']
+    long_kinds = sorted(kind for kind, seconds in ((known or {}).get('kind') or {}).items()
+                        if kind in CHAIN and seconds > LONG_CALL_SECONDS)
+    value = False
+    if long_kinds:
+        try:
+            with db.transaction():
+                row = db.execute(GUARD_SQL, {'wait': SHORT_WAIT_SECONDS, 'long': long_kinds}).fetchone()
+            value = bool(row['waiting']) and float(row['long_seconds']) >= LONG_SHARE * 3600
+        except Exception:
+            logging.getLogger(__name__).exception('long-call guard failed; nothing held this pass')
+    _guard.update(at=now, value=value)
+    return value
+
+
 def awaited_credit(rank):
     """Climbs woken per still-unread root of the closest document (climb_work.reading_rank: (unscored, roots/climb, ord))."""
     if not rank or rank[0] or not rank[1]:
@@ -143,11 +244,12 @@ def waited_days(candidate, last_started, now):
     return max(0.0, (now - float(since)) / 86400.0)
 
 
-def value(candidate, held, last_started, now):
-    """The one number choose() ranks by (module docstring)."""
+def value(candidate, held, last_started, now, known=None):
+    """The one number choose() ranks by (module docstring): credit per seat-minute with durations (16i), else per call."""
     key = (str(candidate['version_id']), candidate['input'].get('rootId'))
     credit = (held.get(key) or {}).get('credit', 0.0) + awaited_credit(candidate.get('awaited_rank'))
-    return credit / calls(candidate.get('kind')) + AGE_CREDIT_PER_DAY * waited_days(candidate, last_started, now)
+    cost = expected_seconds(candidate, known) / 60.0 if known is not None else calls(candidate.get('kind'))
+    return credit / cost + AGE_CREDIT_PER_DAY * waited_days(candidate, last_started, now)
 
 
 def backing_off(candidate, now):
@@ -156,17 +258,18 @@ def backing_off(candidate, now):
             and now - eligible.timestamp() < ACCOUNT_WAIT_BACKOFF_SECONDS)
 
 
-def best(candidates, held, last_served, now):
+def best(candidates, held, last_served, now, known=None):
     """The highest value; a unit just back from an account wait after the rest; equal values in source order (ordinal)."""
     last_served = last_served or {}
     return max(candidates, key=lambda c: (not backing_off(c, now),
-                                          value(c, held, last_served.get((str(c['version_id']), c['input'].get('rootId'))), now),
+                                          value(c, held, last_served.get((str(c['version_id']), c['input'].get('rootId'))), now, known),
                                           -int(c.get('ordinal') or 0), str(c['id'])))
 
 
 def preview(db, top=30):
-    """Read-only: the next `top` admissions by the current cascade and by value, from the same eligible candidates (no
-    locks, no writes). Each pick takes its root out, as one scheduling pass does."""
+    """Read-only: the next `top` admissions by value per call (16h, 'before') and by value per seat-minute with the
+    long-call guard (16i, 'after'), from the same eligible candidates (no locks, no writes). Each pick takes its root out,
+    as one scheduling pass does; the cascade's order (switch off) is 'cascade'."""
     from .interpretation import KINDS
     from .climb_work import eligible_units
     from . import interpretation_schedule as schedule
@@ -194,14 +297,18 @@ def preview(db, top=30):
         c['review_after_correction'] = schedule.correction_review(c['kind'], previous)
         c['review_after_partial'] = c['kind'] == 'review_interpretation' and preferred_review(c['input'], previous)
     held = credits(db) or {}
+    known = durations(db)
+    guard = hold_long(db, known)
     now = time.time()
 
     def describe(c, n):
         key = (str(c['version_id']), c['input'].get('rootId'))
         h = held.get(key) or {}
         return {'n': n, 'source': c['source_name'], 'root': str(key[1])[:8], 'kind': c['kind'], 'lane': c['input'].get('lane', 'recovery'),
-                'value': round(value(c, held, last_served.get(key), now), 2), 'credit': round(h.get('credit', 0.0), 2),
-                'heldAny': h.get('held_any', 0), 'heldOnly': h.get('held_only', 0),
+                'value': round(value(c, held, last_served.get(key), now), 2),
+                'valuePerMinute': round(value(c, held, last_served.get(key), now, known), 2),
+                'expectedSeconds': round(expected_seconds(c, known)), 'long': long_call(c, known),
+                'credit': round(h.get('credit', 0.0), 2), 'heldAny': h.get('held_any', 0), 'heldOnly': h.get('held_only', 0),
                 'awaited': round(awaited_credit(c.get('awaited_rank')), 2), 'waitedDays': round(waited_days(c, last_served.get(key), now), 1)}
 
     def order(pick):
@@ -215,10 +322,17 @@ def preview(db, top=30):
             left = [c for c in left if c['input'].get('rootId') != root]
         return out
 
-    before = order(lambda left: schedule.choose(left, {}, last_served, finish_reviews=True, history=history,
-                                                read_awaited=True, awaited_first=bool(readings)))
-    after = order(lambda left: best(left, held, last_served, now))
-    return {'candidates': len(candidates), 'rootsWithCredit': len(held), 'before': before, 'after': after}
+    cascade = order(lambda left: schedule.choose(left, {}, last_served, finish_reviews=True, history=history,
+                                                 read_awaited=True, awaited_first=bool(readings)))
+    before = order(lambda left: best(left, held, last_served, now))
+
+    def seat(left):
+        allowed = [c for c in left if not (guard and long_call(c, known))]
+        return best(allowed, held, last_served, now, known) if allowed else None
+    after = order(seat)
+    return {'candidates': len(candidates), 'rootsWithCredit': len(held), 'holdLong': guard,
+            'callSeconds': {k: round(v) for k, v in sorted((known.get('kind') or {}).items()) if k in CHAIN},
+            'cascade': cascade[:10], 'before': before, 'after': after}
 
 
 def main():

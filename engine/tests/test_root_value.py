@@ -96,6 +96,111 @@ class ChooseWithRanking(unittest.TestCase):
         self.assertEqual(schedule.choose([unit('big'), read], {}, ranked=ranked)['id'], 'big')
 
 
+LIVE = {'kind': {'review_interpretation': 37.0, 'repair_interpretation': 34.0, 'diagnose_interpretation': 64.0,
+                 'understand': 727.0}, 'version': {}}  # 7-day medians on live, 2026-11-21 15:00
+
+
+class SeatSeconds(unittest.TestCase):
+    """One Grok seat (exclusive subscription): a choice spends seat time, not a call (16i)."""
+
+    def test_a_long_read_costs_its_seat_time_where_per_call_it_looked_cheap(self):
+        read = unit('read', kind='understand')
+        review = unit('review')
+        credits = {('v', 'read'): {'credit': 20.0}, ('v', 'review'): {'credit': 3.0}}
+        self.assertIs(root_value.best([read, review], credits, {}, NOW), read, '16h per call: 20/2 beats 3/1')
+        self.assertIs(root_value.best([read, review], credits, {}, NOW, LIVE), review, 'per seat-minute: 3/0.62 beats 20/12.7')
+        self.assertAlmostEqual(root_value.expected_seconds(read, LIVE), 727 + 37)
+        self.assertAlmostEqual(root_value.expected_seconds(unit('d', kind='diagnose_interpretation'), LIVE), 64 + 34 + 37)
+
+    def test_a_versions_own_median_counts_and_unseen_kinds_cost_the_default(self):
+        known = {'kind': dict(LIVE['kind']), 'version': {('fast', 'understand'): 300.0}}
+        self.assertEqual(root_value.call_seconds('understand', 'fast', known), 300.0)
+        self.assertEqual(root_value.call_seconds('understand', 'other', known), 727.0)
+        self.assertEqual(root_value.call_seconds('review_interpretation', 'v', {}), root_value.DEFAULT_CALL_SECONDS)
+        self.assertFalse(root_value.long_call(unit('r', kind='understand', version='fast'), {'kind': {}, 'version': {('fast', 'understand'): 200.0}}))
+        self.assertTrue(root_value.long_call(unit('r', kind='understand'), LIVE))
+
+    def test_while_the_guard_holds_a_long_call_waits_and_the_rest_are_ranked(self):
+        read = unit('read', kind='understand')
+        review = unit('review')
+        ranked = {'held': {('v', 'read'): {'credit': 500.0}, ('v', 'review'): {'credit': 1.0}}, 'now': NOW, 'durations': LIVE}
+        self.assertIs(schedule.choose([read, review], {}, ranked=ranked), read, 'not held: the big read goes')
+        held = dict(ranked, hold_long=True)
+        self.assertIs(schedule.choose([read, review], {}, ranked=held), review)
+        self.assertIsNone(schedule.choose([read], {}, ranked=held), 'only long work: the seat goes to the climb lane')
+
+    def test_the_floor_chooses_among_what_the_guard_leaves(self):
+        read = unit('read', kind='understand', lane='advance')
+        review = unit('review')
+        ranked = {'held': {}, 'now': NOW, 'durations': LIVE}
+        self.assertIs(schedule.choose([read, review], {}, starved={'advance'}, ranked=ranked), read)
+        self.assertIs(schedule.choose([read, review], {}, starved={'advance'}, ranked=dict(ranked, hold_long=True)), review)
+
+
+class GuardDb:
+    def __init__(self, waiting=True, long_seconds=0.0, rows=None, fail=False):
+        self.waiting, self.long_seconds, self.rows, self.fail, self.reads, self.params = waiting, long_seconds, rows, fail, 0, None
+
+    def transaction(self):
+        return contextlib.nullcontext()
+
+    def execute(self, sql, params=None):
+        self.reads += 1
+        if self.fail:
+            raise RuntimeError('canceling statement due to statement timeout')
+        if sql is root_value.GUARD_SQL:
+            self.params = params
+            rows = [{'waiting': self.waiting, 'long_seconds': self.long_seconds}]
+        elif sql is root_value.DURATIONS_SQL:
+            rows = self.rows or []
+        else:
+            raise AssertionError('unexpected query: ' + sql[:60])
+        return type('Result', (), {'fetchone': lambda _s: rows[0] if rows else None, 'fetchall': lambda _s: rows})()
+
+
+class LongCallGuard(unittest.TestCase):
+    def setUp(self):
+        root_value._guard.update(at=None, value=False)
+        root_value._durations.update(at=None, value=None)
+
+    def held(self, db, clock=lambda: 0.0):
+        root_value._guard.update(at=None, value=False)
+        return root_value.hold_long(db, LIVE, clock=clock)
+
+    def test_long_calls_are_held_only_while_work_waits_and_they_already_took_their_share(self):
+        share = root_value.LONG_SHARE * 3600
+        self.assertTrue(self.held(GuardDb(waiting=True, long_seconds=share + 1)))
+        self.assertFalse(self.held(GuardDb(waiting=True, long_seconds=share - 1)), 'under its share a long read still runs')
+        self.assertFalse(self.held(GuardDb(waiting=False, long_seconds=3600)), 'nothing waiting: nothing held')
+        db = GuardDb(waiting=True, long_seconds=share + 1)
+        self.held(db)
+        self.assertEqual(db.params, {'wait': root_value.SHORT_WAIT_SECONDS, 'long': ['understand']})
+
+    def test_no_long_kind_reads_nothing_and_a_failed_read_holds_nothing(self):
+        db = GuardDb()
+        root_value._guard.update(at=None, value=False)
+        self.assertFalse(root_value.hold_long(db, {'kind': {'review_interpretation': 37.0}}, clock=lambda: 0.0))
+        self.assertEqual(db.reads, 0)
+        self.assertFalse(self.held(GuardDb(fail=True)))
+
+    def test_the_guard_is_reread_at_most_every_guard_seconds(self):
+        db = GuardDb(waiting=True, long_seconds=3600)
+        clock = iter([0.0, 10.0, root_value.GUARD_SECONDS + 1]).__next__
+        root_value._guard.update(at=None, value=False)
+        for _ in range(3):
+            root_value.hold_long(db, LIVE, clock=clock)
+        self.assertEqual(db.reads, 2)
+
+    def test_durations_keep_kind_medians_and_a_versions_own_only_with_enough_calls(self):
+        rows = [{'kind': 'understand', 'version_id': None, 'n': 31, 'p50': 727.0},
+                {'kind': 'understand', 'version_id': 'cabo', 'n': 9, 'p50': 760.0},
+                {'kind': 'understand', 'version_id': 'tiny', 'n': 2, 'p50': 90.0}]
+        known = root_value.durations(GuardDb(rows=rows), clock=lambda: 0.0)
+        self.assertEqual(known, {'kind': {'understand': 727.0}, 'version': {('cabo', 'understand'): 760.0}})
+        root_value._durations.update(at=None, value=None)
+        self.assertEqual(root_value.durations(GuardDb(fail=True), clock=lambda: 0.0), {}, 'a failed first read: defaults')
+
+
 class CreditsDb:
     def __init__(self, rows=(), fail=False):
         self.rows, self.fail, self.reads, self.settings = list(rows), fail, 0, []
