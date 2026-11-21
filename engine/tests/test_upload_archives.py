@@ -128,3 +128,87 @@ class Streaming(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Resumable(unittest.TestCase):
+    """A cut run continues where it stopped; between entries it waits out I/O pressure (sidecar-e7)."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        patcher = patch.dict(os.environ, {'ENGINE_EVIDENCE_DIR': self.root})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        buffer = io.BytesIO()
+        self.files = {f'guide-{n}.pdf': (b'%%PDF-1.7 page %d ' % n) * 2000 for n in range(5)}
+        with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
+            for name, data in self.files.items():
+                archive.writestr(name, data)
+        self.blob = blobs.put(buffer.getvalue())
+        self.clear = patch.object(capture, 'io_pressure', return_value=(0.0, 0))
+        self.clear.start()
+        self.addCleanup(self.clear.stop)
+
+    def counted(self):
+        calls = []
+        real = blobs.put_stream
+
+        def put_stream(stream, limit, sync=True):
+            calls.append(limit)
+            return real(stream, limit, sync)
+        return calls, patch.object(blobs, 'put_stream', side_effect=put_stream)
+
+    def test_a_run_stopped_at_its_deadline_after_n_entries_resumes_at_n_plus_one(self):
+        ticks = iter([0.0, 0.0, 1.0, 2.0, capture.ARCHIVE_RUN_SECONDS + 1] + [capture.ARCHIVE_RUN_SECONDS + 2] * 10)
+        calls, counting = self.counted()
+        with counting, self.assertRaises(capture.CaptureError) as cut:
+            capture.archive_members(self.blob, 'application/zip', upload=True, clock=lambda: next(ticks))
+        self.assertEqual(cut.exception.code, 'archive_in_progress')
+        self.assertEqual(cut.exception.details, {'stored': 3, 'of': 5})
+        self.assertEqual(cut.exception.retry_after, 30, 'retried in seconds, not settled')
+        calls2, counting = self.counted()
+        with counting:
+            members = capture.archive_members(self.blob, 'application/zip', upload=True)
+        self.assertEqual(len(calls2), 2, 'the next run stores only entries 4 and 5')
+        self.assertEqual({m['name']: m['blob'] for m in members},
+                         {name: hashlib.sha256(data).hexdigest() for name, data in self.files.items()})
+
+    def test_a_run_killed_mid_way_keeps_every_entry_synced_before_it(self):
+        real = blobs.put_stream
+        calls = []
+
+        def dies_on_the_fourth(stream, limit, sync=True):
+            calls.append(1)
+            if len(calls) == 4:
+                raise RuntimeError('worker stopped')
+            return real(stream, limit, sync)
+        with patch.object(capture, 'SYNC_BYTES', 1), patch.object(blobs, 'put_stream', side_effect=dies_on_the_fourth):
+            with self.assertRaises(RuntimeError):
+                capture.archive_members(self.blob, 'application/zip', upload=True)
+        calls2, counting = self.counted()
+        with counting:
+            capture.archive_members(self.blob, 'application/zip', upload=True)
+        self.assertEqual(len(calls2), 2, 'entries 1-3 were synced and recorded; the run resumes at the 4th')
+
+    def test_io_pressure_pauses_between_entries_and_fsyncs_are_batched(self):
+        self.clear.stop()
+        levels = iter([(6.0, 0), (1.0, 1), (0.5, 0)] + [(0.5, 0)] * 10)
+        naps, syncs = [], []
+        real = blobs.sync_blobs
+        with patch.object(capture, 'io_pressure', side_effect=lambda: next(levels)), \
+                patch.object(blobs, 'sync_blobs', side_effect=lambda shas: (syncs.append(len(shas)), real(shas))):
+            members = capture.archive_members(self.blob, 'application/zip', upload=True, sleep=naps.append)
+        self.clear.start()
+        self.assertEqual(len(members), 5)
+        self.assertEqual(naps, [capture.IO_WAIT_SECONDS] * 2, 'waited out ioFullAvg10 6 and a streak')
+        self.assertEqual(syncs, [5], 'five small entries: one batched fsync')
+
+    def test_the_pressure_state_falls_back_to_the_containers_own_io_pressure(self):
+        self.clear.stop()
+        own = os.path.join(self.root, 'io.pressure')
+        with open(own, 'w') as handle:
+            handle.write('some avg10=9.00 avg60=1.00 avg300=0.50 total=1\nfull avg10=7.25 avg60=0.80 avg300=0.40 total=1\n')
+        with patch.object(capture, 'PRESSURE_STATE', capture.Path(self.root) / 'missing.json'), \
+                patch.object(capture, 'OWN_IO_PRESSURE', capture.Path(own)):
+            self.assertEqual(capture.io_pressure(), (7.25, 0))
+        self.clear.start()

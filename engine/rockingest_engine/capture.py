@@ -445,42 +445,146 @@ def _seven_zip_limits():
     resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))  # it writes nothing; every byte goes to its stdout
 
 
-def archive_members(blob, media, upload=False):
-    """The archive's supported documents, each streamed into the blob store."""
+# Up to 10 GB / 10,000 entries cannot always be stored within one capture run (the light job's runs are 600 s), and a
+# multi-GB write burst on the hot tier competes with everything. So extraction is resumable and gated (sidecar-e7):
+# entries already stored (same name and size, their blob present) are skipped from the archive's progress file; fsyncs
+# are batched every SYNC_BYTES and the progress is written only after them; between entries it pauses while I/O
+# pressure holds (the host's pressure state when mounted, else this container's own io.pressure); and at
+# ARCHIVE_RUN_SECONDS it stops with archive_in_progress, retried in seconds, to continue where it left off.
+SYNC_BYTES = 64 * 1024 * 1024
+ARCHIVE_RUN_SECONDS = 420
+IO_PAUSE_AT = 5.0
+IO_WAIT_SECONDS = 5
+PRESSURE_STATE = Path('/run/topomare/pressure-state.json')
+OWN_IO_PRESSURE = Path('/sys/fs/cgroup/io.pressure')
+
+
+def io_pressure():
+    """(full avg10, streak): the host's pressure state when mounted, else this container's own io.pressure (no streak)."""
+    import json
+    try:
+        state = json.loads(PRESSURE_STATE.read_text())
+        return float(state['ioFullAvg10']), int(state.get('consecutiveIoSamples') or 0)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    try:
+        for line in OWN_IO_PRESSURE.read_text().splitlines():
+            if line.startswith('full '):
+                fields = dict(field.split('=', 1) for field in line.split()[1:])
+                return float(fields.get('avg10', 0)), 0
+    except (OSError, ValueError):
+        pass
+    return 0.0, 0
+
+
+def io_clear(deadline, clock=time.monotonic, sleep=time.sleep):
+    """Wait while I/O pressure holds; False once the run's deadline comes first."""
+    while True:
+        level, streak = io_pressure()
+        if level < IO_PAUSE_AT and streak == 0:
+            return True
+        if clock() >= deadline:
+            return False
+        sleep(IO_WAIT_SECONDS)
+
+
+def _progress_path(blob):
+    return blobs.root() / 'archive-progress' / (blob + '.json')
+
+
+def _load_progress(blob):
+    import json
+    try:
+        return json.loads(_progress_path(blob).read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_progress(blob, progress):
+    import json
+    import os
+    target = _progress_path(blob)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    scratch = target.with_name('.' + target.name + '.tmp')
+    with scratch.open('w') as output:
+        json.dump(progress, output)
+        output.flush()
+        os.fsync(output.fileno())
+    os.replace(scratch, target)
+
+
+def archive_members(blob, media, upload=False, *, clock=time.monotonic, sleep=time.sleep):
+    """The archive's supported documents, each streamed into the blob store; resumable across runs (see above)."""
     entries = archive_listing(blob, media)
     check_archive(entries, blobs.path(blob).stat().st_size, upload)
     wanted = [(name, size) for name, size, _packed in entries if media_type(name) in SUPPORTED]
-    members = []
-    if media == 'application/zip':
-        with zipfile.ZipFile(blobs.path(blob)) as archive:
-            for name, size in wanted:
-                with archive.open(name) as entry:
-                    members.append({'name': name, 'blob': blobs.put_stream(entry, size), 'media': media_type(name)})
-        return members
-    for name, size in wanted:
-        errors = tempfile.TemporaryFile()
-        process = subprocess.Popen(['7zz', 'x', '-so', '-bd', '-y', '-mmt1', '-sccUTF-8', str(blobs.path(blob)), '--', name],
-                                   stdout=subprocess.PIPE, stderr=errors, preexec_fn=_seven_zip_limits)
-        try:
-            sha = blobs.put_stream(process.stdout, size)
-            code = process.wait(timeout=SEVEN_ZIP_TIMEOUT)
-            if code != 0:
-                errors.seek(0)
-                said = errors.read(4096).decode('utf-8', 'replace').lower()
-                memory = code == SEVEN_ZIP_OUT_OF_MEMORY or 'memory' in said
-                raise CaptureError('archive_unreadable', BLOCKED_PROBE_SECONDS,
-                                   {'entry': name[:300], 'exitCode': code, **({'reason': TOO_MUCH_MEMORY,
-                                    'memoryLimitBytes': SEVEN_ZIP_MEMORY} if memory else {})})
-        except ValueError:
-            raise CaptureError('archive_too_large', BLOCKED_PROBE_SECONDS, {'entry': name[:300], 'entryBytes': size,
-                                                                            'reason': 'expanded past its listed size'})
-        finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait()
-            errors.close()
-        members.append({'name': name, 'blob': sha, 'media': media_type(name)})
-    return members
+    progress = _load_progress(blob)
+    deadline = clock() + ARCHIVE_RUN_SECONDS
+    pending, pending_bytes = {}, 0
+
+    def flush():
+        nonlocal pending, pending_bytes
+        if pending:
+            blobs.sync_blobs([item['sha'] for item in pending.values()])
+            progress.update(pending)
+            _save_progress(blob, progress)
+        pending, pending_bytes = {}, 0
+
+    def stored(name, size):
+        done = progress.get(name)
+        return done if done and done.get('size') == size and blobs.path(done['sha']).exists() else None
+
+    archive = zipfile.ZipFile(blobs.path(blob)) if media == 'application/zip' else None
+    try:
+        for name, size in wanted:
+            if stored(name, size):
+                continue
+            if clock() >= deadline or not io_clear(deadline, clock, sleep):
+                flush()
+                raise CaptureError('archive_in_progress', 30, {'stored': len(progress), 'of': len(wanted)})
+            sha = _extract(archive, blob, name, size)
+            pending[name] = {'size': size, 'sha': sha}
+            pending_bytes += size
+            if pending_bytes >= SYNC_BYTES:
+                flush()
+        flush()
+    finally:
+        if archive is not None:
+            archive.close()
+    return [{'name': name, 'blob': progress[name]['sha'], 'media': media_type(name)} for name, _size in wanted]
+
+
+def _extract(archive, blob, name, size):
+    """One entry streamed into the blob store (fsync left to the caller's batch)."""
+    if archive is not None:
+        with archive.open(name) as entry:
+            try:
+                return blobs.put_stream(entry, size, sync=False)
+            except ValueError:
+                raise CaptureError('archive_too_large', BLOCKED_PROBE_SECONDS, {'entry': name[:300], 'entryBytes': size,
+                                                                                'reason': 'expanded past its listed size'})
+    errors = tempfile.TemporaryFile()
+    process = subprocess.Popen(['7zz', 'x', '-so', '-bd', '-y', '-mmt1', '-sccUTF-8', str(blobs.path(blob)), '--', name],
+                               stdout=subprocess.PIPE, stderr=errors, preexec_fn=_seven_zip_limits)
+    try:
+        sha = blobs.put_stream(process.stdout, size, sync=False)
+        code = process.wait(timeout=SEVEN_ZIP_TIMEOUT)
+        if code != 0:
+            errors.seek(0)
+            said = errors.read(4096).decode('utf-8', 'replace').lower()
+            memory = code == SEVEN_ZIP_OUT_OF_MEMORY or 'memory' in said
+            raise CaptureError('archive_unreadable', BLOCKED_PROBE_SECONDS,
+                               {'entry': name[:300], 'exitCode': code, **({'reason': TOO_MUCH_MEMORY,
+                                'memoryLimitBytes': SEVEN_ZIP_MEMORY} if memory else {})})
+        return sha
+    except ValueError:
+        raise CaptureError('archive_too_large', BLOCKED_PROBE_SECONDS, {'entry': name[:300], 'entryBytes': size,
+                                                                        'reason': 'expanded past its listed size'})
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        errors.close()
 
 
 def file_info(blob, media, upload=False):

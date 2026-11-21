@@ -41,9 +41,10 @@ def put(data: bytes):
     return sha
 
 
-def put_stream(stream, limit):
+def put_stream(stream, limit, sync=True):
     """Store what `stream` yields (read in 1 MiB chunks) as one blob, never holding it whole in memory; refuse more than
-    `limit` bytes (an archive entry that expands past what its listing declared). The blob's hash."""
+    `limit` bytes (an archive entry that expands past what its listing declared). The blob's hash. With sync=False the
+    caller makes it durable later (sync_blobs), batching the fsyncs of many entries."""
     directory = root() / 'staging'
     directory.mkdir(parents=True, exist_ok=True)
     scratch = directory / ('.' + str(uuid4()))
@@ -57,7 +58,8 @@ def put_stream(stream, limit):
                 hasher.update(chunk)
                 output.write(chunk)
             output.flush()
-            os.fsync(output.fileno())
+            if sync:
+                os.fsync(output.fileno())
         sha = hasher.hexdigest()
         destination = path(sha)
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -65,14 +67,30 @@ def put_stream(stream, limit):
             os.link(scratch, destination)
         except FileExistsError:
             pass
-        descriptor = os.open(destination.parent, os.O_DIRECTORY)
+        if sync:
+            sync_blobs([sha])
+        return sha
+    finally:
+        scratch.unlink(missing_ok=True)
+
+
+def sync_blobs(shas):
+    """fsync these blobs and their directories (once per directory)."""
+    directories = set()
+    for sha in dict.fromkeys(shas):
+        target = path(sha)
+        descriptor = os.open(target, os.O_RDONLY)
         try:
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
-        return sha
-    finally:
-        scratch.unlink(missing_ok=True)
+        directories.add(target.parent)
+    for directory in directories:
+        descriptor = os.open(directory, os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
 
 
 def read(sha):
