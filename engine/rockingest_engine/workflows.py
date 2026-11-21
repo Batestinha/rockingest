@@ -1213,12 +1213,23 @@ def deliver_source_topos():
         print(f'climb assets retained for the next pass: {type(error).__name__}', flush=True)
 
 
+SLOW_STEP_SECONDS = 2.0
+
+
 def _maintenance_step(db, label, step, *args):
     """One maintenance duty at a time: a statement that times out or fails leaves the
-    other duties of this pass to run, and is tried again on the next pass (2026-11-07)."""
+    other duties of this pass to run, and is tried again on the next pass (2026-11-07).
+
+    A step that takes SLOW_STEP_SECONDS or more logs its name and duration: on 2026-11-21 bursts of up to 105 sequential
+    scans of decisions per 3 s came in ~10-minute waves that no sample could attribute (no per-step timing)."""
+    import time
+    started = time.monotonic()
     try:
         step(db, *args)
         db.commit()
+        elapsed = time.monotonic() - started
+        if elapsed >= SLOW_STEP_SECONDS:
+            logging.getLogger(__name__).info('maintenance step %s took %.1f s', label, elapsed)
         return True
     except Exception as error:
         db.rollback()
