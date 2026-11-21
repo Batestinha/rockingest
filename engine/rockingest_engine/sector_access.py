@@ -1488,9 +1488,18 @@ def read_sectors(db, version):
 
 
 def _line_of(context, quote):
+    """The sector's own line a quote is cited from. A quote joining several of its lines (a walking-time heading and its
+    passage, 16a/16b) is cited from the line holding its longest part (Altos Picos, S. Pedro, Dinossauros, 2026-11-21:
+    18 verified parkings and walks of 14 sectors matched no single line and apply dropped them without a word)."""
     for line in context['said']:
         if quoted(quote, [line['text']]):
             return line
+    if not quoted(quote, [line['text'] for line in context['said']]):
+        return None
+    for part in sorted((plain(part) for part in ELLIPSIS.split(quote or '') if plain(part)), key=len, reverse=True):
+        for line in context['said']:
+            if part in plain(line['text']):
+                return line
     return None
 
 
@@ -1619,6 +1628,8 @@ def wanted_facts(context, reading, confirmed, held=None):
             wanted.append((item['field'], identity, value, {'fact': item['fact'], 'inheritedFrom': item['from']}))
     for field, _identity, value, _line in wanted:
         validate_claim('sector', field, value)
+    # A statement with no line of this sector to cite is held visibly (apply audits access.sector_held), never dropped.
+    held.extend({'kind': 'uncited', 'field': field, 'identity': identity[:300]} for field, identity, _value, line in wanted if not line)
     return [item for item in wanted if item[3]]
 
 

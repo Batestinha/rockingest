@@ -193,3 +193,37 @@ class AnOverSplitSectorIsOfferedItsSiblingsAccess(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class JoinedQuotesAreCitedNotDropped(unittest.TestCase):
+    """2026-11-21: a verified walk quoting the walking-time heading and its passage matched no single line, so apply's
+    wanted_facts dropped it silently (Altos Picos, S. Pedro, Dinossauros: 18 statements of 14 sectors)."""
+    CONTEXT = {'sector': {'key': 'k', 'subject': 's', 'name': 'Altos Picos'}, 'trails': [], 'drawn': [],
+               'parkings': {'P1': {'fact': 'f', 'name': 'Altos Picos', 'basis': 'printed', 'point': [-9.4134, 38.7774],
+                                   'where': 'park on the right side near the gate', 'subject': 'p'}},
+               'said': [{'ref': 'L1', 'fact': 'f1', 'page': 'p', 'subject': 'Altos Picos', 'field': 'access', 'text': '10 minutes from the parking.'},
+                        {'ref': 'L2', 'fact': 'f2', 'page': 'p', 'subject': 'Altos Picos', 'field': 'access', 'text': '< P (350m)'},
+                        {'ref': 'L3', 'fact': 'f3', 'page': 'p', 'subject': 'Altos Picos', 'field': 'access',
+                         'text': 'Pass to the other side of the road and enter "Tapada da Fonte Velha". Follow the same path for 350m and after '
+                                 'passing a boulder on the left, enter the small trail that goes up through the bush.'}]}
+    QUOTE = ('10 minutes from the parking. ... < P (350m) ... Pass to the other side of the road and enter "Tapada da Fonte Velha". '
+             'Follow the same path for 350m')
+
+    def test_a_joined_walk_is_cited_from_its_longest_part_s_line(self):
+        line = access._line_of(self.CONTEXT, self.QUOTE)
+        self.assertEqual(line['ref'], 'L3')
+        reading = {'parkings': [], 'tide': [], 'approaches': [{'quote': self.QUOTE, 'metres': 350, 'minutes': 10, 'parking': 'P1',
+                                                                'safety': None, 'steepness': None}]}
+        held = []
+        wanted = access.wanted_facts(self.CONTEXT, reading, {'A0'}, held)
+        self.assertEqual([(field, line['ref']) for field, _i, _v, line in wanted], [('approach_route', 'L3')])
+        self.assertEqual(held, [])
+
+    def test_a_quote_no_line_holds_is_never_cited_and_is_held_visibly(self):
+        self.assertIsNone(access._line_of(self.CONTEXT, 'Park by the lighthouse and walk down the cliff path for a while.'))
+        context = {**self.CONTEXT, 'said': self.CONTEXT['said'][:1]}
+        reading = {'parkings': [], 'tide': [], 'approaches': [{'quote': self.QUOTE, 'metres': 350, 'minutes': 10, 'parking': 'P1',
+                                                                'safety': None, 'steepness': None}]}
+        held = []
+        self.assertEqual(access.wanted_facts(context, reading, {'A0'}, held), [])
+        self.assertEqual([h['kind'] for h in held], ['uncited'])
