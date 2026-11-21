@@ -10,6 +10,7 @@ import {sourceContextReference,isClimbSourceContribution,protectedClimbContext,m
 import {canonicalValue,newHumanRecord,replaceRecordReferences,newSourceRecord,contribute,withCompletionHold,RecordStateSchema,type RecordState} from '@batestinha/rockexplorer/climbing/record-state';
 import {sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type CurrentSourceFact} from './source-record.js';
 import {estimatedEntry,guideSection,type GuideSectionBasis} from '@batestinha/rockexplorer/climbing/guide-access';
+import {parkingNameKey as placeNameKey} from './source-access.js';
 import {emptySourceFields} from './source-record.js';
 import {sourceAccessContributions} from './source-access.js';
 
@@ -169,7 +170,36 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     const live=[...held].filter(id=>!archived.has(id));
     adopted.set(place,live.length===1?live[0]!:live.length===0&&held.size===1?[...held][0]!:null);
   }
-  const canonical=(subject:string)=>owned(subject)??adopted.get(subject)??
+  // A container with no record of its own and no adopted reading is the owner's record this source already holds under the
+  // same kind, name and parent: the owner's own duplicate predicate (duplicate_container_same_source), which refuses a second
+  // one (Baía do Mexilhoeiro, 2026-11-21: the outline's "Porco Voador" and "Preto e Branco" minted new sectors beside the
+  // ones the source's earlier pipeline delivered, so every boulder showed context_parent_changed). Exactly one live record,
+  // or none. A place whose name differs (Pedra Amarela's "Boulder Caos") keeps its own identity and its name proposal.
+  const placeName=new Map<string,string>(),placeParent=new Map<string,string>();
+  for(const r of [...input.rows].sort((a,b)=>a.sequence-b.sequence)){
+    const f=r.fact;if(f.operation!=='upsert')continue;
+    if(f.field==='name'&&typeof f.value==='string')placeName.set(f.sourceSubjectId,f.value);
+    const v=f.value as {relation?:string;targetSourceSubjectId?:string}|null;
+    if(f.field==='subject_relation'&&v?.relation==='parent'&&v.targetSourceSubjectId)placeParent.set(f.sourceSubjectId,v.targetSourceSubjectId);
+  }
+  for(const [subject,parent] of Object.entries(input.parentOverrides??{}))placeParent.set(subject,parent);
+  const holdsThisSource=(s:RecordState)=>s.record.sources.some(x=>x.sourceId===input.sourceId)||
+    s.contributions.some(c=>!c.withdrawn&&isClimbSourceContribution(c.key,input.sourceId,c.fields));
+  const sameNamed=new Map<string,string>();
+  const containerOf=(subject:string):string|null=>owned(subject)??adopted.get(subject)??sameNamed.get(subject)??null;
+  for(let pass=0;pass<4;pass++){
+    for(const [subject,kind] of placeKind){
+      if(!['REGION','AREA','SECTOR'].includes(kind)||owned(subject)||adopted.get(subject)||sameNamed.has(subject))continue;
+      const key=placeNameKey(placeName.get(subject)??'');if(!key)continue;
+      const parentSubject=placeParent.get(subject);
+      const parent=parentSubject?containerOf(parentSubject):null;
+      if(parentSubject&&!parent)continue;  // its parent is not yet an owner record: a later pass, or none
+      const found=input.snapshot.records.filter(s=>s.record.kind===kind&&s.record.stage!=='ARCHIVED'&&placeNameKey(s.record.name)===key&&
+        (s.record.parentId??null)===parent&&holdsThisSource(s));
+      if(found.length===1)sameNamed.set(subject,found[0]!.record.id);
+    }
+  }
+  const canonical=(subject:string)=>owned(subject)??adopted.get(subject)??sameNamed.get(subject)??
     identity('climbing-source:climbing_ingest:'+input.sourceId+':'+subject);
   // An outline place, not one of its earlier readings, represents a record they share.
   const representative=new Map<string,string>();

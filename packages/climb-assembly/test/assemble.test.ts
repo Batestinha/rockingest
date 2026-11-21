@@ -680,3 +680,36 @@ describe('one parking per source, however many readings name it (sidecar-e7, 202
     expect(sameParking('Place P',null,[live])).toBeUndefined();
   });
 });
+
+describe("a container the owner already holds for this source under the same name and parent is that record",()=>{
+  // Baía do Mexilhoeiro, 2026-11-21: the outline's "Porco Voador" and "Preto e Branco" minted new sectors beside the ones the
+  // source's earlier pipeline delivered under the same area; the owner refuses the second (duplicate_container_same_source).
+  const held=(name:string,twice=false)=>{
+    const f=fixture();
+    const before=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    const byKind=(kind:string)=>before.records.find(r=>r.fields.kind===kind)!;
+    const regionId=randomUUID(),areaId=randomUUID(),sectorId=randomUUID(),other=randomUUID();
+    type Fields=ReturnType<typeof byKind>['fields'];
+    const record=(id:string,_kind:string,fields:Fields,parentId:string|null,label=fields.name)=>
+      ({...newSourceRecord(id,{key:'climbing_ingest:'+f.input.sourceId+':'+randomUUID(),revision:1,withdrawn:false,
+        fields:{...fields,parentId,name:label},claimIds:[]}),independent:false});
+    f.input.snapshot.aliases=[['climbing_ingest:'+f.input.sourceId+':'+f.ids.region,regionId],['climbing_ingest:'+f.input.sourceId+':'+f.ids.area,areaId]];
+    f.input.snapshot.records=[record(regionId,'REGION',byKind('REGION').fields,null),record(areaId,'AREA',byKind('AREA').fields,regionId),
+      record(sectorId,'SECTOR',byKind('SECTOR').fields,areaId,name),...(twice?[record(other,'SECTOR',byKind('SECTOR').fields,areaId,name)]:[])];
+    return {f,sectorId,areaId,newId:byKind('SECTOR').id};
+  };
+  it('the same name under the same parent: the owner record, its boulder under it',()=>{
+    const {f,sectorId}=held('sector');
+    const c=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    expect(c.records.find(r=>r.fields.kind==='SECTOR')!.id).toBe(sectorId);
+    expect(c.records.find(r=>r.fields.kind==='BOULDER')!.fields.parentId).toBe(sectorId);
+  });
+  it('a different name keeps its own identity (its name goes to the owner as a proposal), and so do two same-named records',()=>{
+    for(const [name,twice] of [['Boulder Caos',false],['sector',true]] as const){
+      const {f,sectorId,newId}=held(name,twice);
+      const sector=assembleClimb({...f.input,climbSubjectId:f.ids.climb}).records.find(r=>r.fields.kind==='SECTOR')!;
+      expect(sector.id).not.toBe(sectorId);
+      expect(sector.id).toBe(newId);
+    }
+  });
+});
