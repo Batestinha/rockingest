@@ -300,9 +300,10 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
   // nobody reviews anything, so the facts are read-only evidence there too.
   const proposalMode=Boolean(summary?.proposalReview)&&!automaticMode;
   const evidenceOnly=proposalMode||automaticMode;
-  // The climbs to review lead; the source's pages and facts stay one click away as their evidence.
+  // The source page opens on its climbs: what it gave, what is on its way, what is held and why, and those to review.
+  // Its pages and facts are the evidence, one click away (user, 2026-11-21). A link to a page opens the evidence.
   const [view,setView]=useState<'climbs'|'evidence'>(initialDocumentId?'evidence':'climbs');
-  const climbsView=proposalMode&&!historical&&view==='climbs';
+  const climbsView=evidenceOnly&&!historical&&view==='climbs';
   const reviewable=(fact:ReviewFact)=>needsFactReview(fact)&&!historical&&!evidenceOnly;
   const groups=useMemo(()=>reviewed?reviewPageGroups(reviewed):[],[reviewed]);
   const group=groups.find(item=>item.key===pageKey)??groups.find(item=>item.subjects.some(subject=>subject.facts.length>0))??groups[0];
@@ -532,17 +533,18 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     <div className="page-heading review-heading"><div><Title level={1}>{data?.displayName??t("Source")}</Title><div className="review-status"><Text>{t(data?.guidebook?'{0} guidebook pages':'{0} source pages',groups.length)}</Text>{/* Until the workspace arrives the mode is unknown: no review count, rather than a fact-review one. */}{!data||automaticMode?null:proposalMode?<Tag color={data?.climbs?.awaitingReview?'gold':data?.processing?'blue':'default'}>{t(data?.climbs?.awaitingReview===1?'1 climb awaits your review':'{0} climbs await your review',data?.climbs?.awaitingReview??0)}</Tag>:<Tag color={sourceCounts.readyFacts?'gold':data?.processing?'blue':'default'}>{t(sourceCounts.readyFacts===1?'1 fact to review in this source':'{0} facts to review in this source',sourceCounts.readyFacts)}</Tag>}
       {data&&data.versions.length>1?<Button type="link" size="small" className="review-version-link" onClick={()=>setSourceDetailsOpen(true)}>
         {t(historical?'Previous version from {0}':'Current version from {0}',date(data.versions.find(item=>item.documentId===(version??data.documentId))?.capturedAt??null))}</Button>:null}
-      {data?.processing?<Text className="background-review-status">{t('Still processing · facts are incomplete')}</Text>:null}</div>
+      {data?.processing?<Text className="background-review-status">{t(evidenceOnly?'Still processing · more climbs may follow':'Still processing · facts are incomplete')}</Text>:null}</div>
       </div></div>
-    {proposalMode&&!historical?<Segmented className="proposal-view-switch" value={view} onChange={value=>setView(value as typeof view)} options={[
-      {value:'climbs',label:data?.climbs?.awaitingReview?t('Climbs to review ({0})',data.climbs.awaitingReview):t('Climbs to review')},
-      {value:'evidence',label:t('Source pages and facts')}]}/>:null}
+    {evidenceOnly&&!historical?<Segmented className="proposal-view-switch" value={view} onChange={value=>setView(value as typeof view)} options={[
+      {value:'climbs',label:proposalMode&&data?.climbs?.awaitingReview?t('Climbs ({0} to review)',data.climbs.awaitingReview):t('Climbs')},
+      {value:'evidence',label:t('Evidence')}]}/>:null}
     {error?<Alert type="error" message={error}/>:null}
     {historical?<Alert type="info" message={t("Previous source version. Its approvals remain in the history.")}/>:null}
-    {automaticMode&&!historical?<Alert type="info" showIcon className="proposal-banner" message={t('Automatic mode: climbs are imported without human review')}
-      description={t('Rockingest approves every verified reading itself and imports each climb once its processing is finished. A climb with a reading its checks could not verify waits, saying so, until RockDB and Rockdev can show the reading as unverified. The facts below are the evidence behind each climb.')}/>:null}
-    {proposalMode&&!historical&&!climbsView?<Alert type="info" showIcon className="proposal-banner" message={t('These facts are evidence, not decisions')}
-      description={t('Each climb is reviewed as it would be imported, under Climbs to review. The facts read from this source are the evidence behind those climbs.')}/>:null}
+    {automaticMode&&climbsView?<Alert type="info" showIcon className="proposal-banner" message={t('Automatic mode: climbs are imported without human review')}
+      description={t('Rockingest approves every verified reading itself and imports each climb once its processing is finished. A climb with a reading its checks could not verify waits, saying so, until RockDB and Rockdev can show the reading as unverified.')}/>:null}
+    {evidenceOnly&&!historical&&!climbsView?<Alert type="info" showIcon className="proposal-banner" message={t('These facts are evidence, not decisions')}
+      description={t(proposalMode?'Each climb is reviewed as it would be imported, under Climbs. The facts read from this source are the evidence behind those climbs.'
+        :'Each climb is built from the facts read from this source. Climbs shows what was imported and what is on its way.')}/>:null}
     {data?.guidebook&&!climbsView?<div className="guidebook-navigation"><Select aria-label={t('Guidebook language')} value={data.guidebook.language??edition}
       disabled={Boolean(reject)} options={data.guidebook.editions.map(item=>({value:item.language,label:item.language==='pt'?'Português':item.language==='en'?'English':item.language.toUpperCase()}))}
       onChange={value=>{setEdition(value as typeof edition);setPageKey(undefined);setSelected([]);setActive(undefined);setActiveRow(undefined);}}/>
@@ -568,9 +570,12 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
         {selectable.length>500?t('Select first 500 of {0} facts on this page',selectable.length):t(selectable.length===1?'Select 1 fact on this page':'Select all {0} facts on this page',selectable.length)}</Button>:null}</div>
       </div></>:null}
     </header>
-      {climbsView?<section className="review-grid proposal-view-body" aria-label={t('Climbs to review')}><div className="review-list-content">
-        <ProposalReview sourceId={sourceId} access={access} operationMode={operationMode} onChanged={()=>void load()}/>
-        {data?.climbs?<Collapse ghost items={[{key:'imports',label:t('RockSuite climb imports'),children:<ClimbImports climbs={data.climbs}/>}]}/>:null}
+      {climbsView?<section className="review-grid proposal-view-body" aria-label={t('Climbs')}><div className="review-list-content">
+        {proposalMode?<ProposalReview sourceId={sourceId} access={access} operationMode={operationMode} onChanged={()=>void load()}/>:null}
+        {data?.climbs?<section className="source-climbs" aria-label={t('What this source gave')}><Title level={2} className="source-climbs-title">{t('What this source gave')}</Title>
+          <ClimbImports climbs={data.climbs}/></section>:data?<Empty description={t('No climbs from this source yet')}/>:<Spin/>}
+        {data?.documentId&&!archiveWorkspace?<Collapse ghost items={[{key:'ledger',label:t('Sector inventory'),
+          children:<SourceClimbLedgerPanel key={data.documentId} sourceId={sourceId} versionId={data.documentId}/>}]}/>:null}
         {feedbackHistory}
       </div></section>:
       <section className="review-grid" ref={factList} tabIndex={0} aria-label={t('Facts')}
@@ -595,7 +600,7 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
           {supportingTotal>supportMounted?<div className="review-more-rows"><Button type="text" onClick={()=>setSupport({key:windowKey,open:true,count:supportMounted+ROW_BATCH})}>
             {t('Show more subjects ({0} left on this page)',supportingTotal-supportMounted)}</Button></div>:null}</>:null}
       </section>:null}
-      {data?.climbs?<Collapse ghost items={[{key:'imports',label:t('RockSuite climb imports'),children:<Space direction="vertical"><ClimbImports climbs={data.climbs} {...(proposalMode&&!historical?{onReview:()=>setView('climbs')}:{})}/>{data.documentId && !archiveWorkspace && <SourceClimbLedgerPanel key={data.documentId} sourceId={sourceId} versionId={data.documentId}/>}</Space>}]} />:null}
+      {data?.climbs&&!evidenceOnly?<Collapse ghost items={[{key:'imports',label:t('RockSuite climb imports'),children:<Space direction="vertical"><ClimbImports climbs={data.climbs}/>{data.documentId && !archiveWorkspace && <SourceClimbLedgerPanel key={data.documentId} sourceId={sourceId} versionId={data.documentId}/>}</Space>}]} />:null}
       {feedbackHistory}
     </div></section>}
     {!evidenceOpen?reviewActions:null}</section>

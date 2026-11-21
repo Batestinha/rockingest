@@ -556,3 +556,6 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 .proposal-view-switch{margin:0 0 12px;align-self:flex-start;max-width:100%}
 .proposal-view-switch .ant-segmented-item-label{white-space:normal}
 .proposal-view-body .proposal-review{max-width:1100px}
+/* The source page opens on what the source gave (2026-11-21). */
+.source-climbs{margin:8px 0 16px}
+.source-climbs-title.ant-typography{font-size:18px;margin:0 0 8px}
