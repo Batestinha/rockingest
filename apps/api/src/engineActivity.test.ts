@@ -8,6 +8,7 @@ import { ACTIVITY_REUSE_MS, BROWSE_REUSE_MS, PLATFORM_STALE_MS, readEngineActivi
 function fakePool(timesOut = false) {
   let statements = 0;
   const windows: string[] = [];
+  const sources: unknown[] = [];
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const client = {
@@ -15,13 +16,14 @@ function fakePool(timesOut = false) {
       if (!sql.includes('WITH raw AS MATERIALIZED')) return { rows: [] };
       statements++;
       windows.push(String(params?.[5]));
+      sources.push(params?.[2]);
       await gate;
       if (timesOut) throw new Error('canceling statement due to statement timeout');
       return { rows: [{ tasks: [], counts: { total: statements, running: 0, waiting: 0, attention: 0 } }] };
     },
     release() {},
   };
-  return { pool: { connect: async () => client } as unknown as Pool, statements: () => statements, windows, open: () => release() };
+  return { pool: { connect: async () => client } as unknown as Pool, statements: () => statements, windows, sources, open: () => release() };
 }
 
 test('concurrent identical activity queries run the statement once and share its reading', async () => {
@@ -92,4 +94,23 @@ test('different queries and different pools never share a reading', async () => 
   await readEngineActivity(other.pool, ActivityQuerySchema.parse({ view: 'active', limit: 50 }));
   assert.equal(one.statements(), 2);
   assert.equal(other.statements(), 1);
+});
+
+test('another provider\'s source filter is answered empty without a statement, and this provider\'s own is no filter', async () => {
+  // Platform's background work reads {view: active, source: catalog} and {source: server} from every provider; each one
+  // took the filtered path past the 3 s timeout, two at a time (2026-11-21 17:39:51, 17:41:50).
+  const fake = fakePool();
+  fake.open();
+  const hub = (source?: string) => ActivityQuerySchema.parse({ view: 'active', limit: 50, since: '2026-11-20T01:52:00.000Z',
+    admissionBlocks: [], ...(source ? { source } : {}) });
+  for (const source of ['catalog', 'server', 'rockdev']) {
+    const page = await readEngineActivity(fake.pool, hub(source));
+    assert.equal(page.source, 'climbing-ingest');
+    assert.deepEqual([page.tasks, page.counts, page.hasMore], [[], { total: 0, running: 0, waiting: 0, attention: 0 }, false]);
+  }
+  assert.equal(fake.statements(), 0);
+  await readEngineActivity(fake.pool, hub('climbing-ingest'));
+  assert.deepEqual(fake.sources, [null], 'its own source runs unfiltered, on the fast path');
+  await readEngineActivity(fake.pool, hub());
+  assert.equal(fake.statements(), 1, 'and shares the unfiltered reading');
 });

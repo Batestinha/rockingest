@@ -13,6 +13,14 @@ export async function readSqlActivity(
   // A scalar count of finished tasks the projection leaves out but the total counts (see engineActivity.ts).
   uncounted?: string,
 ) {
+  // Platform sends every provider the same query, a source filter meant for another provider included: its background
+  // work reads {view: active, source: catalog} and {source: server} from all of them (background-work-service.ts). Every
+  // task here is `source`'s, so another source's filter matches nothing and needs no statement, and this source's own
+  // filter is no filter. Passed on, either one took the filtered path (every finished unit in the window built) past the
+  // 3 s timeout, two at a time, whenever RockDB showed its background work (2026-11-21 17:39:51 and 17:41:50).
+  if (query.source !== undefined && query.source !== source)
+    return ActivityProviderPageSchema.parse({ schemaVersion: "topomare.activity-provider.v1", source,
+      observedAt: new Date().toISOString(), tasks: [], counts: { total: 0, running: 0, waiting: 0, attention: 0 }, hasMore: false });
   // Keep JSON projections behind planning fences: inlining every field of each
   // union branch repeatedly can exhaust planner memory before the timeout fires.
   const sql = `WITH raw AS MATERIALIZED (${projection}), base_tasks AS MATERIALIZED (
@@ -65,7 +73,8 @@ export async function readSqlActivity(
     const result = await client.query(sql, [
       source,
       query.id ?? null,
-      query.source ?? null,
+      null, // a source filter is answered above: none for another source, all for this one
+
       query.kind ?? null,
       query.q,
       query.since ?? new Date(Date.now() - 86400000).toISOString(),

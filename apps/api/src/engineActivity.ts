@@ -122,7 +122,10 @@ function windowOf(query:ActivityQuery):ActivityQuery{
 export function readEngineActivity(pool:Pool,query:ActivityQuery):Promise<ActivityPage>{
   let byQuery=readings.get(pool);
   if(!byQuery){byQuery=new Map();readings.set(pool,byQuery);}
-  const asked=windowOf(query);
+  // This provider's own source as a filter is no filter (readSqlActivity): one reading for both.
+  const own:ActivityQuery={...query};
+  if(own.source==='climbing-ingest')delete own.source;
+  const asked=windowOf(own);
   const key=JSON.stringify(asked);
   let reading=byQuery.get(key);
   if(!reading){

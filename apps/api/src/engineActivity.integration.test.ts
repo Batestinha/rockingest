@@ -123,7 +123,9 @@ test('history and all list, page by page, exactly what building every unit lists
         }
         return { listed, counts };
       };
-      const fast = await pages({}), built = await pages({ source: 'climbing-ingest' });
+      // Every engine task is automatic (its row names no person), so kind: automatic is no filter that builds every unit:
+      // the path the fast one must match. (This provider's own source as a filter is now dropped, so it is fast too.)
+      const fast = await pages({}), built = await pages({ kind: 'automatic' });
       assert.ok(built.listed.length > 50, `${view}: enough tasks for several pages`);
       assert.deepEqual(fast.listed, built.listed, `${view}: the same tasks, in the same order, page by page`);
       assert.deepEqual(fast.counts, built.counts, `${view}: the same counts`);
@@ -133,7 +135,7 @@ test('history and all list, page by page, exactly what building every unit lists
       // Cursors that are not the last key of a page: a rank's start, just before a tied time, on a tied unit, past the end.
       const tied = keys.find((key, i) => keys[i + 1]?.slice(0, 16) === key.slice(0, 16))!;
       for (const after of [view === 'all' ? '3' : '0', tied.slice(0, 16), tied, keys[Math.floor(keys.length / 2)]!, keys.at(-1)!, '9']) {
-        const one = await read({ view, after, limit: 5 }), other = await read({ view, after, limit: 5, source: 'climbing-ingest' });
+        const one = await read({ view, after, limit: 5 }), other = await read({ view, after, limit: 5, kind: 'automatic' });
         assert.deepEqual(one.tasks, other.tasks, `${view} after ${after}`);
         assert.equal(one.hasMore, other.hasMore, `${view} after ${after}: hasMore`);
         assert.deepEqual(one.counts, other.counts, `${view} after ${after}: counts`);
