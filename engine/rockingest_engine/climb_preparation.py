@@ -77,13 +77,15 @@ def prepare(db, version, candidate, rows):
                    'boundary': {'basis': 'GUIDEBOOK' if fields['spatial']['footprint'] else 'UNKNOWN',
                                 'evidenceIds': fields['spatial']['evidenceIds'] if fields['spatial']['footprint'] else []}}
         stated = None
+        governed = False
         if outline:
             from .guide_outline import container_maps
             # With an adopted outline every delivered container is an outline place, except the book's region: at the
             # REGION level the book reading governs (sidecar-e7's ruling, 2026-11-21). It states its maps as any
             # container without an outline statement does.
             stated = container_maps(outline, record, version)
-            if not stated and not (fields['kind'] == 'REGION' and book_region_subject(db, version) in subjects):
+            governed = not stated and fields['kind'] == 'REGION' and book_region_subject(db, version) in subjects
+            if not stated and not governed:
                 stated = 'container_outside_outline:' + record['id']
         unresolved = isinstance(stated, str) and stated.startswith('container_outline_maps_unresolved:')
         if isinstance(stated, str) and not unresolved:
@@ -97,6 +99,11 @@ def prepare(db, version, candidate, rows):
             from .climb_omission_evidence import sector_members
             node = next(s['subjectId'] for s in fields['sources'] if s['subjectId'] in outline['nodes'])
             subjects = sorted(sector_members(db, version, outline, node))
+        if governed:
+            # The book region holds the whole guide: ask the targeted question over the originals of every place it
+            # holds, one question per source (never an absence taken from the outline's own UNRESOLVED reading of it).
+            from .climb_omission_evidence import book_members
+            subjects = sorted(book_members(db, version, outline))
         if isinstance(stated, dict):
             context['guideMaps'] = stated
         elif maps:

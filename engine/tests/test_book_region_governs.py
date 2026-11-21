@@ -236,6 +236,49 @@ class BookRegionGoverns(unittest.TestCase):
             self.assertIn(book_subject, on)
             db.rollback()
 
+    def test_the_governed_book_region_asks_its_map_question_over_the_places_it_holds(self):
+        """16e asked the book region's map question over its own subject alone: the one page that prints its name. An
+        absence read from that page says nothing of the guide's other maps (57 climbs of five sources waited on it,
+        2026-11-21). It is asked over every place it holds, once per source."""
+        from rockingest_engine import climb_assessment, climb_omission_evidence as original
+        source, base = self.ready_fact()
+        with connect() as db:
+            version, region, area, book = self.outline(db, base, source, book_entity=True)
+            version = db.execute("UPDATE versions SET capture_closed=true WHERE id=%s RETURNING *", (version['id'],)).fetchone()
+            subject = lambda key: str(db.execute('SELECT source_subject_id FROM source_entity_bindings WHERE entity_key=%s',
+                                                 (key,)).fetchone()['source_subject_id'])
+            book_subject, area_subject = subject(book), subject(area)
+            rejected = subject(region)
+            structure = {'nodes': {}, 'legacy': {book_subject: None, rejected: None}, 'legacyRocks': {}}
+            book_reading.switch_outline_regions(db, True, 'test', uid())
+            record = {'id': uid(), 'evidenceIds': ['e1'], 'fields': {
+                'kind': 'REGION', 'name': 'Serra da Estrela', 'generated': False, 'media': [],
+                'sources': [{'sourceId': str(source['id']), 'subjectId': book_subject}],
+                'spatial': {'footprint': None, 'evidenceIds': []}}}
+            asked = []
+
+            def omissions(db, version, target, assessment_id=None, **_):
+                asked.append(target)
+                return None
+            with unittest.mock.patch('rockingest_engine.climb_work.outline_structure', return_value=structure), \
+                    unittest.mock.patch('rockingest_engine.climb_approach_routing.prepare'), \
+                    unittest.mock.patch('rockingest_engine.access_omission.settle'), \
+                    unittest.mock.patch('rockingest_engine.map_access.untied_note'), \
+                    unittest.mock.patch.object(climb_assessment, 'omissions', omissions):
+                candidate = {'records': [record], 'errors': []}
+                climb_preparation.prepare(db, version, candidate, [])
+            self.assertEqual(candidate['errors'], ['container_map_assessment_pending:' + record['id']])
+            (target,) = asked
+            self.assertIn(area_subject, target['dependencies'], 'the places the book region holds')
+            self.assertNotIn(rejected, target['dependencies'], 'a reading the outline rejected is not one of them')
+            questions = original.questions(db, version, target)
+            self.assertEqual([q['elements'] for q in questions], [['guidebook_map']])
+            self.assertTrue(questions[0]['pages'], 'the question has originals to ask about')
+            self.assertIn(area_subject, questions[0]['subjectIds'], "the guide's places are part of the question")
+            own = original.questions(db, version, {**target, 'dependencies': [book_subject]})
+            self.assertEqual(own[0]['subjectIds'], [book_subject], 'before: only the region itself (16e)')
+            db.rollback()
+
     def test_no_second_relation_when_one_to_the_book_region_is_in_force(self):
         source, base = self.ready_fact()
         with connect() as db:

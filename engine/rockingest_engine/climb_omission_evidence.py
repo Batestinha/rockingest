@@ -155,6 +155,22 @@ def sector_members(db, version, structure, node):
     return members
 
 
+def book_members(db, version, structure):
+    """Every reading of this source the verified outline did not reject: the places the book's region holds.
+
+    At the REGION level the book reading governs (book_reading.govern_outline_region), so the book region holds the
+    whole guide. Its map question is asked over all of their originals, one question per source: with only its own
+    subject it found no original and stayed pending without asking anything (16e, 2026-11-21: 57 climbs of five
+    sources on container_map_assessment_pending)."""
+    members = {str(r['source_subject_id']) for r in db.execute('''SELECT DISTINCT b.source_subject_id
+        FROM facts f JOIN source_entity_bindings b ON b.entity_key=f.subject_key
+        WHERE f.version_id=%s AND NOT f.superseded AND NOT f.removed LIMIT 20001''', (version['id'],)).fetchall()}
+    if len(members) > 20000:
+        raise ValueError('climb_shared_location_bound')
+    # A reading the outline rejected is not part of the book's places.
+    return {s for s in members if (structure.get('legacy') or {}).get(s, 0) is not None}
+
+
 def shared_location(db, version, structure, candidate):
     """One location-absence question shared by every climb of an outline sector.
 
