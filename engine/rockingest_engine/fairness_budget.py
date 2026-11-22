@@ -70,6 +70,30 @@ def reading_room(db, *, clock=time.monotonic):
     return max(0, READING_PER_HOUR - reading_used(db, clock=clock))
 
 
+# Climb-holding work waiting interpretation_schedule.AGED_UNIT_SECONDS has its own reserve too (19e, 2026-11-22: reviews and
+# repairs of three smaller guides held climbs 2-14 h behind Cabo's backlog): up to AGED_PER_HOUR aged-unit picks an hour
+# even when the shared budget is spent.
+AGED_FLOORS = ('aged_unit_floor',)
+AGED_PER_HOUR = 2
+_aged_used = {'at': None, 'value': 0}
+
+
+def aged_used(db, *, clock=time.monotonic):
+    """Aged-unit floor picks in the last hour, from the scheduler's floor-pick audits (resource + action index)."""
+    now = clock()
+    if _aged_used['at'] is not None and now - _aged_used['at'] < USED_SECONDS:
+        return _aged_used['value']
+    row = db.execute("""SELECT count(*) AS n FROM audit WHERE resource_id=%s AND action=%s AND created_at>now()-interval '1 hour'
+        AND details->>'floor'=ANY(%s)""", (RESOURCE, PICK, list(AGED_FLOORS))).fetchone()
+    _aged_used.update(at=now, value=int(row['n']) if row else 0)
+    return _aged_used['value']
+
+
+def aged_room(db, *, clock=time.monotonic):
+    """Aged-unit picks still reserved this hour, whatever the shared budget says."""
+    return max(0, AGED_PER_HOUR - aged_used(db, clock=clock))
+
+
 def record(db, floor, unit):
     """Audit one scheduler floor pick and count it at once."""
     from .db import audit
@@ -78,6 +102,8 @@ def record(db, floor, unit):
     _used['value'] += 1
     if floor in READING_FLOORS:
         _reading_used['value'] += 1
+    if floor in AGED_FLOORS:
+        _aged_used['value'] += 1
 
 
 def spend_one():

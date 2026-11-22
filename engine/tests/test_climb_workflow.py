@@ -656,7 +656,10 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                 job=jobs[fixture['subject']];key=f"complete-climb:{job['id']}:1";tickets.append(key)
                 enqueue(db,'complete_climb',key,[str(job['id']),1],queue='climbs')
                 blocker=['pending_work:line'] if index in (3,4,5) else ['pending_work:line','physical_rock_unresolved'] if index==6 else ['physical_rock_unresolved']
-                db.execute("""UPDATE climb_work SET queued_generation=1,completed_generation=1,generation=2,assembly_id=%s,state='blocked',blocker=%s,
+                # The closing unit woke the climb (generation 5) while its retained ticket stays at the judged generation 1, the
+                # shape of b2314daf (generation 105, ticket 103): the ticket is found by queued_generation, the requirements
+                # by the current generation (between completed and queued).
+                db.execute("""UPDATE climb_work SET queued_generation=1,completed_generation=1,generation=5,assembly_id=%s,state='blocked',blocker=%s,
                     last_progress_at=now()+%s*interval '1 second' WHERE id=%s""",(assembly,Jsonb(blocker),index,job['id']))
                 db.execute("UPDATE dbos.workflow_status SET created_at=(extract(epoch FROM now())*1000)::bigint-3600000+%s WHERE workflow_uuid=%s",(index,key))
                 if index in (3,4,5,6):

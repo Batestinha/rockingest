@@ -132,6 +132,8 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
         if ranked.get('floor_room',1)>0:
             floored=source_floor(candidates,last_served,ranked)
             if floored:return floored
+        # Climb-holding work waiting AGED_UNIT_SECONDS, from the shared budget or its own reserve (fairness_budget.aged_room).
+        if ranked.get('floor_room',1)>0 or ranked.get('aged_floor_room',0)>0:
             aged=aged_unit_floor(candidates,ranked)
             if aged:return aged
         return best(candidates,ranked['held'],last_served,ranked['now'],ranked.get('durations'))
@@ -289,7 +291,9 @@ def source_floor(candidates,last_served,ranked):
 # review a8f9feaf waited from 15:10 on 11-21 with no call. Once per pass, within the fairness budget, a candidate expected
 # to take at most AGED_UNIT_CALL_SECONDS, eligible AGED_UNIT_SECONDS, whose root holds at least one climb, takes the
 # pick: the longest eligible first (sidecar-e7, 2026-11-21 21:00; item 8 of train 18).
-AGED_UNIT_SECONDS=24*3600
+# 24 h until 2026-11-22: Capuchos, Mexilhoeiro and Dinossauros held climbs behind 38 reviews/repairs eligible 2-14 h, none
+# reachable by any floor while Cabo's backlog won every pick (19e). With its own reserve (fairness_budget.AGED_PER_HOUR).
+AGED_UNIT_SECONDS=6*3600
 AGED_UNIT_CALL_SECONDS=300
 
 
@@ -433,9 +437,10 @@ def schedule(db, handover=False):
             if held is not None:
                 import time
                 known=root_value.durations(db)
-                from .fairness_budget import room, reading_room
+                from .fairness_budget import room, reading_room, aged_room
                 ranked={'held':held,'now':time.time(),'durations':known,'hold_long':root_value.hold_long(db,known),
-                        'seats':seats,'floor_room':room(db,known),'reading_floor_room':reading_room(db)}
+                        'seats':seats,'floor_room':room(db,known),'reading_floor_room':reading_room(db),
+                        'aged_floor_room':aged_room(db)}
     except Exception:
         logging.getLogger(__name__).exception('root value unavailable; this pass keeps the cascade order')
     admit_first_in_queue(db)
@@ -540,10 +545,12 @@ def schedule(db, handover=False):
             ranked['reading_floor_used']=True  # one reading pick per pass
         floor=next((f for f in ('first_read_floor','reading_floor','source_floor','aged_unit_floor') if selected.get(f)),None)
         if ranked is not None and floor:
-            from .fairness_budget import record, READING_FLOORS
+            from .fairness_budget import record, READING_FLOORS, AGED_FLOORS
             record(db,floor,selected)
             if floor in READING_FLOORS and ranked.get('floor_room',1)<=0:
                 ranked['reading_floor_room']=max(0,ranked.get('reading_floor_room',0)-1)  # taken from the readings' reserve
+            elif floor in AGED_FLOORS and ranked.get('floor_room',1)<=0:
+                ranked['aged_floor_room']=max(0,ranked.get('aged_floor_room',0)-1)  # taken from the aged reserve
             else:
                 ranked['floor_room']=max(0,ranked.get('floor_room',1)-1)
         closing_review=selected.get('review_after_correction',False) or selected.get('review_after_partial',False)

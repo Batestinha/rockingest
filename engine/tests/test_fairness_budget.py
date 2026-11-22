@@ -64,11 +64,66 @@ class FloorsInsideTheBudget(unittest.TestCase):
         old, new = unit('old'), unit('new', waited=60)
         self.assertIs(schedule.choose([old, new], {}, SERVED, ranked=self.ranked(0)), new, 'ranked by value instead')
 
-    def test_not_for_a_long_call_a_unit_holding_nothing_or_one_under_a_day(self):
+    def test_not_for_a_long_call_a_unit_holding_nothing_or_one_under_six_hours(self):
         new = unit('new', waited=60)
         self.assertIs(schedule.choose([unit('old', kind='understand'), new], {}, SERVED, ranked=self.ranked(1)), new)
         self.assertIs(schedule.choose([unit('old'), new], {}, SERVED, ranked=self.ranked(1, held_any=0)), new)
-        self.assertIs(schedule.choose([unit('old', waited=DAY - 60), new], {}, SERVED, ranked=self.ranked(1)), new)
+        self.assertIs(schedule.choose([unit('old', waited=schedule.AGED_UNIT_SECONDS - 60), new], {}, SERVED, ranked=self.ranked(1)), new)
+
+    def test_six_hours_is_aged_for_climb_holding_work(self):
+        # 19e, 2026-11-22: reviews/repairs of three smaller guides held climbs 2-14 h behind Cabo's backlog (24 h before).
+        self.assertEqual(schedule.AGED_UNIT_SECONDS, 6 * 3600)
+        old, new = unit('old', waited=6 * 3600 + 60), unit('new', waited=60)
+        self.assertIs(schedule.choose([old, new], {}, SERVED, ranked=self.ranked(1)), old)
+
+
+class TheAgedReserve(unittest.TestCase):
+    """19e: climb-holding aged work has its own reserve, as readings have (19c), whatever the shared budget says."""
+    def ranked(self, room, reserve):
+        return {'held': {('v', 'old'): {'credit': 0.1, 'held_any': 2}, ('v', 'cabo'): {'credit': 40.0, 'held_any': 900}},
+                'now': NOW, 'durations': KNOWN, 'floor_room': room, 'aged_floor_room': reserve}
+
+    def test_with_the_shared_budget_spent_the_reserve_still_picks_it(self):
+        old, cabo = unit('old', waited=7 * 3600), unit('cabo', waited=60)
+        self.assertIs(schedule.choose([cabo, old], {}, SERVED, ranked=self.ranked(0, 2)), old)
+        self.assertIs(schedule.choose([cabo, unit('old', waited=7 * 3600)], {}, SERVED, ranked=self.ranked(0, 0)), cabo,
+                      'reserve spent too: ranked by value')
+
+    def test_steady_higher_value_load_cannot_keep_it_waiting_past_its_hour(self):
+        # Every pass Cabo offers more valuable work and the shared budget is spent; the aged reserve takes its two picks.
+        reserve, picked = 2, []
+        for minute in range(0, 60, 5):
+            candidates = [unit('cabo-%d' % minute, waited=60), unit('old-a', waited=7 * 3600), unit('old-b', waited=6.5 * 3600)]
+            candidates = [c for c in candidates if c['id'] not in picked]
+            ranked = dict(self.ranked(0, reserve), held={('v', 'old-a'): {'credit': 0.1, 'held_any': 1},
+                                                          ('v', 'old-b'): {'credit': 0.1, 'held_any': 1},
+                                                          **{('v', c['id']): {'credit': 40.0, 'held_any': 900} for c in candidates if c['id'].startswith('cabo')}})
+            choice = schedule.choose(candidates, {}, SERVED, ranked=ranked)
+            if choice.get('aged_unit_floor'):
+                picked.append(choice['id']); reserve -= 1
+        self.assertEqual(picked, ['old-a', 'old-b'], 'both aged climb-holding units within the hour, oldest first')
+
+    def test_the_reserve_counts_aged_picks_through_the_audit_index(self):
+        class Db:
+            def execute(self, sql, params=None):
+                self.sql, self.params = sql, params
+                return type('R', (), {'fetchone': lambda _s: {'n': 1}})()
+        db = Db()
+        fb._aged_used.update(at=None, value=0)
+        self.addCleanup(fb._aged_used.update, at=None, value=0)
+        self.assertEqual(fb.aged_room(db, clock=lambda: 0.0), 1)
+        self.assertIn("details->>'floor'=ANY(%s)", db.sql)
+        self.assertEqual(db.params[2], ['aged_unit_floor'])
+        from unittest.mock import patch as _patch
+        with _patch('rockingest_engine.db.audit'):
+            fb.record(object(), 'aged_unit_floor', {'id': 'u', 'kind': 'repair_interpretation', 'version_id': 'v'})
+        self.assertEqual(fb.aged_room(db, clock=lambda: 1.0), 0, 'counted at once, cached')
+
+    def test_the_schedule_passes_the_reserve_and_charges_it(self):
+        import inspect
+        source = inspect.getsource(schedule.schedule)
+        self.assertIn("'aged_floor_room':aged_room(db)", source)
+        self.assertIn("ranked['aged_floor_room']=max(0,ranked.get('aged_floor_room',0)-1)", source)
 
     def test_once_per_pass_and_every_floor_pick_is_audited(self):
         ranked = dict(self.ranked(1), aged_unit_floor_used=True)
