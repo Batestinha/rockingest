@@ -23,6 +23,17 @@ const GradeFinding=z.object({kind:z.enum(['overview','misread','unclear']),print
 const ParkingValue=z.object({name:z.string().min(1).max(240),notes:z.string().max(100_000).nullable(),placeSourceId:z.string().min(1).max(240)}).passthrough();
 /** Older reviewed-development payloads bundled scalar fields in one fact. Keep
  * the signed fact intact and resolve its values in this Rockingest assembly adapter. */
+const sameText=(text:string)=>text.normalize('NFC').replace(/\s+/gu,' ').trim().toLocaleLowerCase('pt');
+
+/** The statements kept under one label once `text` is read: a text another already contains is that statement. */
+export function keepStatement(kept:readonly string[],text:string):string[]{
+  const plain=sameText(text);
+  if(kept.some(other=>sameText(other).includes(plain)))return [...kept];
+  const shorter=kept.findIndex(other=>plain.includes(sameText(other)));
+  if(shorter<0)return [...kept,text];
+  return [...kept.slice(0,shorter),text,...kept.slice(shorter+1).filter(other=>!plain.includes(sameText(other)))];
+}
+
 export function sourceScalarFacts(rows:readonly CurrentSourceFact[]):SourceSubjectFact[]{
   rows=rows.filter(row=>!unsupportedSourceGuess(row));
   // A parking symbol extracted as a generic place is an access object. A
@@ -75,14 +86,18 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
   fields.stage=active.length?(input.established?'DEVELOPMENT_ADVANCED':'DEVELOPMENT_STARTED'):'ARCHIVED';
   const statedStage=active.filter(row=>row.fact.field==='development_stage').at(-1);
   if(statedStage)fields.stage=DevelopmentStageSchema.parse(statedStage.fact.value);
-  const descriptions=new Map<string,string>();
+  // Every distinct statement a source makes under one label is kept, each its own "Label: text" paragraph, in reading
+  // order. One text per label lost directions: Baía dos Náufragos's Esquina do Vento states two access paragraphs
+  // (p. 1702 "Do topo da parede, descer pelas lajes…", p. 1704 "Para as vias 1 …") and only the last reached Rockexplorer
+  // (sidecar-e7, 2026-11-22). A statement another one already contains is the same statement.
+  const descriptions=new Map<string,string[]>();
   for(const {fact} of active){
     if(typeof fact.value!=='string'||!fact.value.trim())continue;
     const label=({access:'Access',hazard:'Hazards',history:'History',approach:'Approach',restrictions:'Restrictions',
       source_description:'Description',source_access:'Access',source_hazard:'Hazards',source_notes:'Notes'} as Record<string,string>)[fact.field];
-    if(label)descriptions.set(label,fact.value.trim());
+    if(label)descriptions.set(label,keepStatement(descriptions.get(label)??[],fact.value.trim()));
   }
-  fields.description=[resolved.description,...[...descriptions].map(([label,text])=>label+': '+text)].filter(Boolean).join('\n\n');
+  fields.description=[resolved.description,...[...descriptions].flatMap(([label,texts])=>texts.map(text=>label+': '+text))].filter(Boolean).join('\n\n');
   if(fields.kind==='PROBLEM')fields.printedLabel=resolved.label&&resolved.label.length<=24?resolved.label:null;
   fields.grade=isClimb(fields.kind)&&resolved.grade?{system:'UNSPECIFIED',value:resolved.grade}:null;
   // A grade the reading itself calls unclear is not shown until someone reviews it.
