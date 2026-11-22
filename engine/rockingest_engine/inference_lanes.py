@@ -214,8 +214,10 @@ def retier_queued(db, now=None):
                             'waitedSeconds': int(row['waited'])})
     if changed:
         audit(db, None, 'rocksuite.inference_priority_retiered', None, {'units': changed, 'acceptedCoverage': False})
+    # The climb-lane floor first: when both are due it takes the budget before an aged lift (sidecar-e7, 19k).
+    floor = lift_climb_floor(db, now)
     lifted = lift_aged(db, now)
-    return changed + ([lifted] if lifted else [])
+    return changed + ([floor] if floor else []) + ([lifted] if lifted else [])
 
 
 # A waiting unit keeps the code of its last attempt: a settings pause of 11-14 16:52-18:02 still showed as
@@ -293,7 +295,69 @@ def lift_aged(db, now=None):
               'waitedSeconds': int(pick['waited']), 'aged': True}
     audit(db, None, 'rocksuite.inference_aged_lift', None, {**lifted, 'sourceId': pick['source'], 'waitingAged': len(rows),
           'sourcesWaiting': len(oldest), 'acceptedCoverage': False})
-    fairness_budget.spend_one()
+    fairness_budget.spend_one(pick['kind'])
+    return lifted
+
+
+# The climb lanes' floor (19k, 2026-11-22): interpretation holds one slot by design and leaves the other to direct work,
+# where strict priority gave it to aged-lifted map calibrations (WAKING_PRIORITY, ~196 s each on Grok): from 14:54 climb
+# questions (p9) and photo checks (p6/p8) had no start for over 30 min while 64 and 15 waited and climb completions fell
+# by a third (sidecar-e7). When the climb tiers have had no start for CLIMB_FLOOR_SECONDS, their OLDEST queued workflow is
+# lifted to CLIMB_FLOOR_PRIORITY: below DIRECT_FLOOR, so occupancy() and queued_ahead() count it as holding the next
+# freed slot and interpretation leaves that slot to it; ahead of the aged lifts (WAKING_PRIORITY); behind anything
+# already queued at DBOS's default priority (parser and interpretation work queued for a slot). One at a time, at most
+# one per CLIMB_FLOOR_SECONDS, inside the fairness budget (its picks are charged there) or its own CLIMB_PER_HOUR reserve.
+CLIMB_FLOOR_SECONDS = 900
+CLIMB_FLOOR_TIERS = (WAKING_PRIORITY + 1, LAST_WAKING_TIER)
+CLIMB_FLOOR_PRIORITY = DIRECT_FLOOR - 1
+CLIMB_FLOOR = 'climb_lane_floor'
+
+
+def _climb_floor_queued(db):
+    """Whether a floor-lifted workflow still waits (the floor lifts one at a time)."""
+    return bool(db.execute("""SELECT 1 FROM dbos.workflow_status WHERE queue_name='inference' AND status='ENQUEUED'
+        AND priority=%s LIMIT 1""", (CLIMB_FLOOR_PRIORITY,)).fetchone())
+
+
+def _climb_tiers_served(db, now):
+    """Whether a climb-tier workflow started, or the floor lifted one, within CLIMB_FLOOR_SECONDS (both through indexes:
+    started_at_epoch_ms, and the floor-pick audit's resource + action + created_at)."""
+    from . import fairness_budget
+    row = db.execute("""SELECT EXISTS(SELECT 1 FROM dbos.workflow_status WHERE queue_name='inference'
+            AND started_at_epoch_ms > (extract(epoch FROM coalesce(%s,clock_timestamp()))*1000)::bigint-%s::bigint*1000
+            AND priority BETWEEN %s AND %s) AS started,
+        EXISTS(SELECT 1 FROM audit WHERE resource_id=%s AND action=%s
+            AND created_at > coalesce(%s,clock_timestamp())-make_interval(secs=>%s) AND details->>'floor'=%s) AS lifted""",
+        (now, CLIMB_FLOOR_SECONDS, CLIMB_FLOOR_TIERS[0], CLIMB_FLOOR_TIERS[1], fairness_budget.RESOURCE, fairness_budget.PICK,
+         now, CLIMB_FLOOR_SECONDS, CLIMB_FLOOR)).fetchone()
+    return bool(row['started'] or row['lifted'])
+
+
+def _climb_tiers_oldest(db):
+    """The oldest queued climb-tier workflow whose unit is still open, locked for the lift."""
+    return db.execute("""SELECT w.workflow_uuid,w.priority,w.created_at,u.id,u.kind,u.version_id
+        FROM dbos.workflow_status w JOIN units u ON u.workflow_id=w.workflow_uuid
+        WHERE w.queue_name='inference' AND w.status='ENQUEUED' AND w.priority BETWEEN %s AND %s AND u.receipt IS NULL
+        ORDER BY w.created_at LIMIT 1 FOR UPDATE OF w SKIP LOCKED""", CLIMB_FLOOR_TIERS).fetchone()
+
+
+def lift_climb_floor(db, now=None):
+    """Lift the climb tiers' oldest queued workflow to CLIMB_FLOOR_PRIORITY when they have had no start for
+    CLIMB_FLOOR_SECONDS; the lift's record, or None."""
+    from . import fairness_budget, root_value
+    if _climb_floor_queued(db) or _climb_tiers_served(db, now):
+        return None
+    if fairness_budget.room(db, root_value.durations(db)) <= 0 and fairness_budget.climb_room(db) <= 0:
+        return None
+    pick = _climb_tiers_oldest(db)
+    if not pick:
+        return None
+    db.execute("UPDATE dbos.workflow_status SET priority=%s WHERE workflow_uuid=%s AND status='ENQUEUED'",
+               (CLIMB_FLOOR_PRIORITY, pick['workflow_uuid']))
+    lifted = {'workflowId': pick['workflow_uuid'], 'kind': pick['kind'], 'from': pick['priority'], 'to': CLIMB_FLOOR_PRIORITY,
+              'floor': CLIMB_FLOOR}
+    fairness_budget.record(db, CLIMB_FLOOR, pick, {'workflowId': pick['workflow_uuid'], 'from': pick['priority'],
+                                                   'to': CLIMB_FLOOR_PRIORITY, 'policy': 'climb-lane-floor-v1'})
     return lifted
 
 

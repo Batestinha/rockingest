@@ -36,10 +36,11 @@ class TheBudget(unittest.TestCase):
         class Db:
             def execute(self, sql, params=None):
                 self.sql, self.params = sql, params
-                return type('R', (), {'fetchone': lambda _s: {'n': 5}})()
+                return type('R', (), {'fetchall': lambda _s: [{'kind': 'map_calibration', 'n': 3}, {'kind': None, 'n': 2}]})()
         db = Db()
-        fb._used.update(at=None, value=0)
-        self.addCleanup(fb._used.update, at=None, value=0)
+        fb._used.update(at=None, value=0, kinds={})
+        self.addCleanup(fb._used.update, at=None, value=0, kinds={})
+        # No seconds known: every pick and call counts the default length, so this is the old pick count (7 - 5).
         self.assertEqual(fb.room(db, {'recent_calls': 30}, clock=lambda: 0.0), 2)
         self.assertIn('resource_id IS NULL AND action=%s', db.sql)
         self.assertEqual(db.params, (fb.AGED_LIFT, fb.RESOURCE, fb.PICK))
@@ -48,6 +49,7 @@ class TheBudget(unittest.TestCase):
         rows = [{'kind': 'understand', 'version_id': None, 'provider': 'openai', 'n': 21, 'recent': 14, 'by_kind_only': 1, 'no_provider': 0, 'p50': 112.0},
                 {'kind': 'review_interpretation', 'version_id': None, 'provider': 'openai', 'n': 900, 'recent': 19, 'by_kind_only': 1, 'no_provider': 0, 'p50': 49.0}]
         self.assertEqual(root_value.durations_from(rows)['recent_calls'], 33)
+        self.assertEqual(root_value.durations_from(rows)['recent_seconds'], 14 * 112.0 + 19 * 49.0)
 
 
 class FloorsInsideTheBudget(unittest.TestCase):

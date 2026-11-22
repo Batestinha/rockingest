@@ -195,7 +195,7 @@ def durations_from(rows):
     last hour (else the provider serving most calls of any kind): the median of a 7-day mix of providers made an OpenAI
     understand (p50 112 s) look like Grok's (778 s), so the long-call guard held first reads one at a time (2026-11-21)."""
     value = {'kind': {}, 'version': {}, 'provider': {}, 'primary': {}, 'primary_any': None, 'recent_calls': 0}
-    recent, overall = {}, {}
+    recent, overall, recent_p50 = {}, {}, {}
     for r in rows:
         if r.get('no_provider', 1) == 0:
             if r['provider'] is None:
@@ -204,6 +204,7 @@ def durations_from(rows):
                 value['provider'][(r['kind'], r['provider'])] = float(r['p50'])
             if int(r.get('recent') or 0) > 0:
                 recent.setdefault(r['kind'], {})[r['provider']] = int(r['recent'])
+                recent_p50[(r['kind'], r['provider'])] = float(r['p50'])
                 overall[r['provider']] = overall.get(r['provider'], 0) + int(r['recent'])
         elif r.get('by_kind_only', 1 if r['version_id'] is None else 0) == 1 or r['version_id'] is None:
             value['kind'][r['kind']] = float(r['p50'])
@@ -214,6 +215,11 @@ def durations_from(rows):
     if overall:
         value['primary_any'] = max(sorted(overall), key=lambda p: overall[p])
     value['recent_calls'] = sum(overall.values())  # the fairness budget's base (fairness_budget)
+    # And its seconds (19k): each kind and provider's last-hour calls at that pair's median length, so a 200-s map
+    # calibration weighs four 50-s reviews (fairness_budget charges picks by duration).
+    value['recent_seconds'] = sum(count * float(recent_p50.get((kind, provider)) or value['kind'].get(kind)
+                                                or DEFAULT_CALL_SECONDS)
+                                  for kind, counts in recent.items() for provider, count in counts.items())
     return value
 
 
