@@ -1752,18 +1752,20 @@ UUID_TEXT = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 def continuity_blockers(findings, published, projections):
     """The entities whose identity findings keep continuity from acting.
 
-    An identity finding blocks continuity, except one that asks for exactly the root's last published key: it names that
-    key, and any other key it names is only the one the entity now projects to (sidecar-e7, 2026-11-22: Penoita MAR26's
-    review asked "set existingKey of p1 to bfdf805f" and the repair ignored it; a finding that agrees with continuity must
-    not be the reason continuity steps aside). A finding asking for another key, or for none, still blocks."""
+    An identity finding blocks continuity, except one that reports exactly the drift continuity repairs: it names both the
+    key the entity now projects to and the root's last published key, and no other key (sidecar-e7, 2026-11-22: Penoita
+    MAR26's review said "p1 still projects as 2877fb45, although continuity with bfdf805f is established" and the repair
+    ignored it). A finding naming only the published key may be asking to take it away, as Cabo da Roca's said of sector
+    e1 ("1d95f9c8 identifies the physical Ursa … not the sector"), so it still blocks, as does one naming another key
+    or none."""
     blocked = set()
     for finding in findings or ():
         for ref in k.identity_targets([finding]):
             key = (published.get(ref) or {}).get('key')
             named = set(UUID_TEXT.findall(json.dumps(
                 {field: finding.get(field) for field in ('reason', 'resolution', 'details')}, default=str)))
-            allowed = {key, (projections.get(ref) or {}).get('key')}
-            if not key or key not in named or named - allowed:
+            now = (projections.get(ref) or {}).get('key')
+            if not key or not now or named != {key, now}:
                 blocked.add(ref)
     return blocked
 

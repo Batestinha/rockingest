@@ -71,7 +71,11 @@ class AFindingThatAgreesWithContinuityDoesNotBlockIt(unittest.TestCase):
         # Penoita MAR26, 2026-11-22: the review's finding named the projected key and asked for the published one.
         self.assertEqual(self.blockers(reason=f'p1 still projects as {NOW}, although continuity with {BOUND} is established',
                                        resolution=f'Set existingKey of p1 to {BOUND}'), set())
-        self.assertEqual(self.blockers(details={'reason': f'use {BOUND}'}), set(), 'stored findings keep their text in details')
+        self.assertEqual(self.blockers(details={'reason': f'projects {NOW}; use {BOUND}'}), set(), 'stored findings keep their text in details')
+
+    def test_naming_only_the_published_key_may_be_taking_it_away(self):
+        # Cabo da Roca 846c184d, 2026-11-22: "1d95f9c8 identifies the physical Ursa; the candidate reuses it for the sector".
+        self.assertEqual(self.blockers(reason=f'The key {BOUND} identifies the rock; do not reuse it for the sector'), {'p1'})
 
     def test_asking_for_another_key_or_for_none_still_blocks(self):
         other = 'aaaaaaaa-0000-5000-8000-000000000001'
