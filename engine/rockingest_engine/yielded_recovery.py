@@ -21,18 +21,24 @@ POLICY = 'yielded-recovery-v1'
 WINDOW = 60000          # audit ids: about two days of audit at 2026-11-22 rates
 RETRY_EVERY_SECONDS = 600
 RETRY_BATCH = 10        # roots per pass
+# A busy root re-arms a yield each time it completes another unit; when what it completes cannot satisfy the omission, each
+# re-arm woke the same climbs to no effect (b9, 19e live 2026-11-22: root 0c4bbaf1 retried the same 17 keys at 12:02 and
+# 12:22, waking 4 then 8 climbs, two of them twice). A (root, key) is retried in at most this many idle states.
+MOST_RETRIES = 3
 _checked = [float('-inf')]
 
 
 def due(yields, idle, retried):
-    """The yields to retry now: their root is idle, and this (root, key, newest completed unit) was not retried before.
+    """The yields to retry now: their root is idle, this idle state was not tried for them, and they were tried in fewer
+    than MOST_RETRIES idle states.
 
     ``yields`` are {'root', 'key', 'requestId'}; ``idle`` maps an idle root to its newest completed unit id;
-    ``retried`` is the set of (root, key, after) already woken."""
+    ``retried`` maps (root, key) to the idle states (newest completed unit ids) already woken."""
     out = []
     for item in yields:
         after = idle.get(item['root'])
-        if after is None or (item['root'], item['key'], after) in retried:
+        tried = retried.get((item['root'], item['key']), set())
+        if after is None or after in tried or len(tried) >= MOST_RETRIES:
             continue
         out.append({**item, 'after': after})
     return out
@@ -62,10 +68,10 @@ def maintain(db, *, clock=None):
         idle[root] = last['id'] if last else ''
         if len(idle) >= RETRY_BATCH:
             break
-    retried = set()
+    retried = {}
     for root in idle:
         for row in db.execute("SELECT details FROM audit WHERE resource_id=%s::uuid AND action=%s", (root, RETRIED)).fetchall():
-            retried.add((root, row['details'].get('key'), row['details'].get('after')))
+            retried.setdefault((root, row['details'].get('key')), set()).add(row['details'].get('after'))
     woken = []
     for item in due([r for r in rows if r['root'] in idle], idle, retried):
         try:
