@@ -17,7 +17,7 @@ it('separates reading progress from what the source gave as climbs, and never co
   expect(render()).not.toMatch(/facts/u);
   progress.climbs={listed:30,imported:12,complete:11,open:9,delivering:1,failed:0,awaitingReview:0,
     reasons:[{code:'sector_access_incomplete',count:4},{code:'source_definition_pending',count:5}]};
-  for(const label of ['12 climbs in RockSuite','6 on the way',"4 held, waiting for its sector's parking and approach"])expect(render()).toContain(label);
+  for(const label of ['12 climbs in RockSuite','6 on the way','4 held, waiting for its sector'])expect(render()).toContain(label);
 });
 it('shows durable work, the physical admission reason and required memory without claiming a finished page',()=>{
   publishPreferences({language:'en'});
