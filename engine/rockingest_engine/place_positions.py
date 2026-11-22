@@ -1445,19 +1445,57 @@ TOKEN_REUSE_SECONDS = 10
 _token_cache = {}
 
 
+# A token kept by its change marker is still read again after this long, whatever the marker says (a safety net).
+FULL_REHASH_SECONDS = 1800
+
+
 def version_tokens(db, version_ids, reuse=False):
     """What one source's positions pass reads of its own, summarised (~15 ms per source).
     With reuse, a token the positions pass read moments ago in the same pass is taken as is.
-    A token read before is also kept while none of its tables took a write since."""
+    A token read before is kept while no write touched that version since (token_changes, 19f): under live ingestion the
+    global write counter below moved on every pass, so every pass hashed every current version's facts (2026-11-22: the
+    largest reader in the database). Without the change log (before migration_069) the global counter still applies."""
+    from . import token_changes
     now = time.monotonic()
     wanted = [str(version_id) for version_id in version_ids]
     stale = [key for key in wanted if not reuse or key not in _token_cache or now - _token_cache[key][0] >= TOKEN_REUSE_SECONDS]
+    marks = token_changes.markers(db, stale) if stale else {}
+    if marks is not None:
+        moved = {key for key in stale if key not in _token_cache or _token_cache[key][2] != ('marker', marks.get(key))}
+        stale = [key for key in stale if key in moved or now - _token_cache[key][3] >= FULL_REHASH_SECONDS]
+        for key, token in _read_version_tokens(db, stale).items():
+            # The full rehash doubles as a standing parity check: a token that changed while its marker stood still is an
+            # input the change log does not see. Counted and audited, never silent.
+            if key not in moved and key in _token_cache and _token_cache[key][1] != token:
+                _marker_missed(db, key)
+            _token_cache[key] = (now, token, ('marker', marks.get(key)), now)
+        for key in wanted:
+            if key in _token_cache and key not in stale:
+                cached = _token_cache[key]
+                _token_cache[key] = (now, cached[1], cached[2], cached[3])
+        return {key: _token_cache[key][1] for key in wanted if key in _token_cache}
     writes = _token_writes(db) if stale else None
     if writes is not None:
         stale = [key for key in stale if key not in _token_cache or _token_cache[key][2] != writes]
     for key, token in _read_version_tokens(db, stale).items():
-        _token_cache[key] = (now, token, writes)
+        _token_cache[key] = (now, token, writes, now)
     return {key: _token_cache[key][1] for key in wanted if key in _token_cache}
+
+
+MARKER_MISSED = 'positions.token_marker_missed'
+marker_misses = {'count': 0}
+
+
+def _marker_missed(db, version_id):
+    """A token whose inputs changed while its change marker stood still (19f parity): an unlogged input."""
+    marker_misses['count'] += 1
+    logging.getLogger(__name__).error('positions token changed without its change marker for version %s', version_id)
+    try:
+        from .db import audit
+        with db.transaction():
+            audit(db, None, MARKER_MISSED, str(version_id), {'policy': 'token-changes-v1'})
+    except Exception:
+        logging.getLogger(__name__).exception('token marker miss audit failed')
 
 
 # Every table a token reads: while none of them took a write, no token can have changed.
@@ -1514,6 +1552,12 @@ def schedule_unread_map_links(db):
 def schedule(db):
     """Publish settled positions while other branches reconcile; finish source-wide repairs once complete."""
     paused = db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']
+    try:
+        from . import token_changes
+        with db.transaction():
+            token_changes.prune(db)
+    except Exception:
+        logging.getLogger(__name__).exception('token change log prune failed')
     if not paused:
         try:
             with db.transaction():
