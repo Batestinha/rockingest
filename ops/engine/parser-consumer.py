@@ -51,6 +51,13 @@ PRESSURE_WAIT_SECONDS=1800
 HOST_IO_LIMIT=10
 # A 1-1.5 GiB parser container started into a swapping host makes it worse (2026-11-22 09:46: MemAvailable 4.8 -> 3 GiB).
 MEMORY_FLOOR_MIB=3072
+# The parser's containers run in the rockingest slice, beside the engine and its 3 GiB database: started while that slice
+# sits at its memory.high they make the kernel reclaim the database's cache (2026-11-22 10:49: memory.events high +2,026
+# during the 19d warm-up). A start waits until the slice has SLICE_HEADROOM_MIB below its high and its high events have not
+# grown for SLICE_QUIET_SECONDS.
+SLICE_DIR='/sys/fs/cgroup/topomare.slice/topomare-rockingest.slice'
+SLICE_HEADROOM_MIB=512
+SLICE_QUIET_SECONDS=60
 # PID 1 of the resident container: sleep until no execution has touched /tmp/alive for the idle limit.
 CONTROLLER_KEEPER="""import os,sys,time
 limit=int(sys.argv[1]);open('/tmp/alive','w').close()
@@ -183,6 +190,22 @@ class Consumer:
                     or (state.get('ioFullAvg10') or 0)>=5 or (state.get('hostIoFullAvg10') or 0)>=HOST_IO_LIMIT
                     or ('availableMiB' in state and (state.get('availableMiB') or 0)<MEMORY_FLOOR_MIB))
 
+    def quiet_slice(self):
+        """Whether the rockingest slice has room below its memory.high and has not hit it in the last SLICE_QUIET_SECONDS
+        (an unreadable cgroup counts as quiet)."""
+        root=Path(getattr(self,'slice_dir',SLICE_DIR))
+        try:
+            current=int((root/'memory.current').read_text().strip())
+            high_text=(root/'memory.high').read_text().strip()
+            events={k:int(v) for k,v in (line.split() for line in (root/'memory.events').read_text().splitlines() if line.strip())}
+        except (OSError,ValueError):return True
+        now=time.monotonic();seen=self.__dict__.setdefault('sliceHigh',{})
+        count=events.get('high',0)
+        if seen.get('count')!=count:seen.update(count=count,changed=now if 'count' in seen else now-SLICE_QUIET_SECONDS)
+        if now-seen['changed']<SLICE_QUIET_SECONDS:return False
+        if high_text!='max' and current>int(high_text)-SLICE_HEADROOM_MIB*2**20:return False
+        return True
+
     def keep_lease(self):
         """Renew the running job's lease while a start waits (never from inside a renewal)."""
         lease=getattr(self,'lease',None)
@@ -206,7 +229,7 @@ class Consumer:
                 print('parser one-shot containers paced: %d a minute'%ONE_SHOT_PER_MINUTE,flush=True);warned.add('rate')
             self.keep_lease();sleep(max(1.0,60-(now-starts[0])))
         waited=0
-        while not self.quiet_host():
+        while not (self.quiet_host() and self.quiet_slice()):
             if 'pressure' not in warned:
                 print('parser one-shot containers wait for host I/O pressure to clear',flush=True);warned.add('pressure')
             if waited>=PRESSURE_WAIT_SECONDS:raise RuntimeError('parser_host_pressure')

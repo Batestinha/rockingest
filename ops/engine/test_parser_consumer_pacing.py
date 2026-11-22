@@ -112,6 +112,38 @@ class Pacing(unittest.TestCase):
             self.run_with(c, lambda: c.container('img', ['-c', 'x']))
         self.assertEqual(len(self.starts), 1)
 
+    def slice_dir(self, directory, current, high, events):
+        root = Path(directory) / 'slice'; root.mkdir(exist_ok=True)
+        (root / 'memory.current').write_text(str(current) + '\n')
+        (root / 'memory.high').write_text(str(high) + '\n')
+        (root / 'memory.events').write_text('low 0\nhigh %d\nmax 0\noom 0\noom_kill 0\n' % events)
+        return root
+
+    def test_no_start_while_the_slice_sits_near_its_memory_high(self):
+        gib = 2 ** 30
+        with tempfile.TemporaryDirectory() as d:
+            c = self.consumer(d)
+            c.slice_dir = self.slice_dir(d, int(4.4 * gib), int(4.5 * gib), 100)  # 100 MiB below high: under the headroom
+            with patch.object(consumer, 'PRESSURE_WAIT_SECONDS', 60), self.assertRaisesRegex(RuntimeError, 'parser_host_pressure'):
+                self.run_with(c, lambda: c.container('img', ['-c', 'x']))
+            self.assertEqual(self.starts, [])
+            self.slice_dir(d, int(3.5 * gib), int(4.5 * gib), 100)  # 1 GiB of headroom, high events flat
+            self.run_with(c, lambda: c.container('img', ['-c', 'x']))
+        self.assertEqual(len(self.starts), 1)
+
+    def test_no_start_within_a_minute_of_the_slice_hitting_its_high(self):
+        gib = 2 ** 30
+        with tempfile.TemporaryDirectory() as d:
+            c = self.consumer(d)
+            root = self.slice_dir(d, int(3 * gib), int(4.5 * gib), 100)
+            c.slice_dir = root
+            self.run_with(c, lambda: c.container('img', ['-c', 'x']))  # quiet: starts
+            self.slice_dir(d, int(3 * gib), int(4.5 * gib), 2126)  # the slice hit its high again
+            before = self.clock.now
+            self.run_with(c, lambda: c.container('img', ['-c', 'x']))
+        self.assertEqual(len(self.starts), 2)
+        self.assertGreaterEqual(self.starts[1] - before, consumer.SLICE_QUIET_SECONDS, 'waited a quiet minute first')
+
     def test_an_evaluation_over_budget_is_deferred_whole_before_any_start(self):
         with tempfile.TemporaryDirectory() as d:
             c = self.consumer(d)
