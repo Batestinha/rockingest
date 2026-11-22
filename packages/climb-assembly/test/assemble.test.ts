@@ -1,4 +1,4 @@
-import {sourceAccessContributions,sameParking,type PlannedParkings,pointEntry} from '../src/source-access.js';
+import {sourceAccessContributions,sameParking,type PlannedParkings,pointEntry,LINKED_MAP_WHERE,sourceParkingKey} from '../src/source-access.js';
 import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
 import {assemble,assembleClimb,validate,validateGraph,type AssemblyInput,type Candidate} from '../src/assemble.js';
@@ -678,6 +678,24 @@ describe('one parking per source, however many readings name it (sidecar-e7, 202
     const other=parkingsOf(statement(f.ids.neighbour,[served('Parque da Igreja',P2)],{ownerParkings:[live]}));
     expect(other.map(r=>r.id)).not.toContain(live.id);
     expect(sameParking('Place P',null,[live])).toBeUndefined();
+  });
+});
+
+describe("a linked map's parking pin has no description of ours (sidecar-e7, 2026-11-22: Parking Pirolita)",()=>{
+  const f=fixture(),point=[-9.4977,38.7806] as [number,number];
+  const claim=(where:string|null)=>({schemaVersion:1,evidence:'the trail Pirolita starts here on the map the guide links to',
+    parking:{name:'Parking Pirolita',where,point}});
+  const parkingOf=(where:string|null)=>sourceAccessContributions({sourceId:f.input.sourceId,parentId:f.ids.area,visibility:'PUBLIC',
+    identity:()=>randomUUID(),key:f.ids.sector,subjectId:f.ids.sector,sectorId:f.ids.sector,parkings:new Map(),
+    rows:[f.row('sector','served_by_parking',claim(where))]}).find(r=>r.contribution.fields.kind==='PARKING')!;
+  it('the producer phrase is never the description; the guide\'s own words are',()=>{
+    expect(parkingOf(LINKED_MAP_WHERE).contribution.fields.description).toBe('');
+    expect(parkingOf('Junto ao farol, no fim da estrada.').contribution.fields.description).toBe('Junto ao farol, no fim da estrada.');
+    expect(parkingOf(null).contribution.fields.description).toBe('');
+  });
+  it("the phrase stays in the parking's identity: the same five parkings, not new ones",()=>{
+    expect(sourceParkingKey(f.input.sourceId,claim(LINKED_MAP_WHERE).parking))
+      .not.toBe(sourceParkingKey(f.input.sourceId,claim(null).parking));
   });
 });
 

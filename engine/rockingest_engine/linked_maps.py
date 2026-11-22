@@ -39,6 +39,10 @@ MINIMUM_MATCHES, MINIMUM_SHARE = 3, 0.3
 MAP_METRES, SPOT_METRES = 15.0, 60.0  # A marker someone placed, and the middle of a view they linked to.
 SAME_ROCK_METRES = 60.0  # Marks for climbs on one rock should agree this closely.
 NOTE = 'Where the map the guide links to puts it.'
+# A linked map's parking pin says where it is by this phrase, ours, not the guide's. It stays in the parking claim, where it
+# is part of a subject-less parking's identity, and the assembler never shows it as the parking's description
+# (packages/climb-assembly LINKED_MAP_WHERE, pinned to this value by test; sidecar-e7, 2026-11-22: Parking Pirolita).
+WHERE = 'on the map the guide links to'
 BESIDE = 'the map the guide links to, which places others in this sector'
 
 

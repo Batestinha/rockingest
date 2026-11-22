@@ -27,7 +27,7 @@ import unicodedata
 from psycopg.types.json import Jsonb
 
 RECIPE = 'linked-map-access-v1'
-WHERE = 'on the map the guide links to'
+from .linked_maps import WHERE  # noqa: E402  the same phrase as a linked map's parking pin in the access reading
 NOTE = "Read from the guide's own linked maps."
 GONE = "the guide's linked maps no longer draw this"
 REASON = "what the guide's linked maps draw for reaching its places"

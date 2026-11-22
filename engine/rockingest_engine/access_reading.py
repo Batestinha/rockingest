@@ -117,7 +117,7 @@ def gather(db, version):
     for found in maps:
         for marker in found['markers']:
             if marker['kind'] == 'parking':
-                parkings.append({'name': marker['name'], 'where': 'on the map the guide links to', 'point': marker['point']})
+                parkings.append({'name': marker['name'], 'where': linked_maps.WHERE, 'point': marker['point']})
     parkings = _distinct_parkings(parkings)
     texts = db.execute("""SELECT f.subject_name,f.subject_kind,f.field,f.value FROM facts f WHERE f.version_id=%s AND f.field=ANY(%s)
         AND f.subject_kind IN ('sector','area','place','region') AND NOT f.superseded AND NOT f.removed AND jsonb_typeof(f.value)='string' ORDER BY f.subject_name,f.field""",

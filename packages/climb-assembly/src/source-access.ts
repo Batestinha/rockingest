@@ -54,6 +54,10 @@ export function pointEntry(start:ApproachCoordinate,point:ApproachCoordinate):Ap
 /** A parking this close to the sector's point is at the sector: no walk to estimate. */
 export const SECTOR_POINT_REACHED_METRES=20;
 
+/** A linked map's parking pin says where it is by this phrase: Rockingest's, not the guide's (engine linked_maps.WHERE).
+ * It stays in the claim, part of a subject-less parking's identity, and is never shown as the parking's description
+ * (sidecar-e7, 2026-11-22: Parking Pirolita read "on the map the guide links to" in a Portuguese interface). */
+export const LINKED_MAP_WHERE='on the map the guide links to';
 /** The same parking in one source: the same name, the same description of where it is and the same printed point. */
 export const sourceParkingKey=(sourceId:string,claim:z.infer<typeof ParkingClaimSchema>)=>
   'source_access:'+canonicalHash(claim.sourceSubjectId?[sourceId,'parking-subject',claim.sourceSubjectId]:[sourceId,'parking',plain(claim.name),plain(claim.where),claim.point??null]);
@@ -180,7 +184,7 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
           c.fields.parkingEstimate={basis:'GUIDE_TRACE_START',evidenceIds:[fact.revisionId]};}
         return held.id;
       }
-      const value=fields('PARKING',claim.name);value.description=claim.where??'';value.sectorIds=[input.sectorId];value.parentId=input.parentId;
+      const value=fields('PARKING',claim.name);value.description=claim.where===LINKED_MAP_WHERE?'':claim.where??'';value.sectorIds=[input.sectorId];value.parentId=input.parentId;
       value.spatial.point=claim.point?{type:'Point',coordinates:claim.point}:null;
       value.spatial.precision=claim.point?'APPROXIMATE':'UNKNOWN';
       value.spatial.evidenceIds=[fact.revisionId];
