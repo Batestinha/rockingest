@@ -97,6 +97,12 @@ class AgedLift(unittest.TestCase):
     def setUp(self):
         lanes._aged_lifts.clear()
         self.addCleanup(lanes._aged_lifts.clear)
+        # Room in the one fairness budget (test_fairness_budget covers a spent one).
+        from rockingest_engine import fairness_budget
+        budget = patch.object(fairness_budget, 'room', return_value=10)
+        durations = patch('rockingest_engine.root_value.durations', return_value={})
+        budget.start(); durations.start()
+        self.addCleanup(budget.stop); self.addCleanup(durations.stop)
 
     def db(self, rows):
         class Db:

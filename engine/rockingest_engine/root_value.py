@@ -194,7 +194,7 @@ def durations_from(rows):
     """The durations map from DURATIONS_SQL rows. A kind's `primary` is the provider that served most of its calls in the
     last hour (else the provider serving most calls of any kind): the median of a 7-day mix of providers made an OpenAI
     understand (p50 112 s) look like Grok's (778 s), so the long-call guard held first reads one at a time (2026-11-21)."""
-    value = {'kind': {}, 'version': {}, 'provider': {}, 'primary': {}, 'primary_any': None}
+    value = {'kind': {}, 'version': {}, 'provider': {}, 'primary': {}, 'primary_any': None, 'recent_calls': 0}
     recent, overall = {}, {}
     for r in rows:
         if r.get('no_provider', 1) == 0:
@@ -213,6 +213,7 @@ def durations_from(rows):
         value['primary'][kind] = max(sorted(counts), key=lambda p: counts[p])
     if overall:
         value['primary_any'] = max(sorted(overall), key=lambda p: overall[p])
+    value['recent_calls'] = sum(overall.values())  # the fairness budget's base (fairness_budget)
     return value
 
 

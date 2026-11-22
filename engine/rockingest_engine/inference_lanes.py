@@ -265,9 +265,13 @@ _aged_lifts = {}
 
 
 def lift_aged(db, now=None):
-    """Lift the next aged idle-tier workflow (see AGED_LIFT_SECONDS), audited; the lift's record, or None."""
+    """Lift the next aged idle-tier workflow (see AGED_LIFT_SECONDS), audited; the lift's record, or None. Within the one
+    fairness budget the scheduler's floors share (fairness_budget): at most a quarter of the last hour's provider calls."""
     from .db import audit
     import time
+    from . import fairness_budget, root_value
+    if fairness_budget.room(db, root_value.durations(db)) <= 0:
+        return None
     rows = db.execute('''SELECT w.workflow_uuid,w.priority,u.kind,v.source_id::text source,
             extract(epoch FROM coalesce(%s,clock_timestamp()))-w.created_at/1000.0 AS waited
         FROM dbos.workflow_status w JOIN units u ON u.workflow_id=w.workflow_uuid JOIN versions v ON v.id=u.version_id
@@ -289,6 +293,7 @@ def lift_aged(db, now=None):
               'waitedSeconds': int(pick['waited']), 'aged': True}
     audit(db, None, 'rocksuite.inference_aged_lift', None, {**lifted, 'sourceId': pick['source'], 'waitingAged': len(rows),
           'sourcesWaiting': len(oldest), 'acceptedCoverage': False})
+    fairness_budget.spend_one()
     return lifted
 
 
