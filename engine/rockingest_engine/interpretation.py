@@ -1779,17 +1779,18 @@ def continuity_blockers(findings, published, projections):
     return blocked
 
 
-def keep_published_identities(db, row, graph, packet, findings=()):
-    """identity_continuity for a revision about to be stored, from this root's own publications and open findings."""
+def continuity_plan(db, row, graph, packet, findings=()):
+    """What identity_continuity would keep for this graph: (updated graph, kept), from the root's own publications and
+    open findings. Shared by the revision commit and the supervised restore (published_identity_restore)."""
     keyless = ['entity:' + e['id'] for e in graph['entities'] if not e.get('existingKey')]
     if not keyless:
-        return graph
+        return graph, []
     rows = db.execute("""SELECT DISTINCT ON (p.target) p.target, f.subject_key, e.name, e.source_label, e.parent_key
         FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id LEFT JOIN entities e ON e.key=f.subject_key
         WHERE p.interpretation_id=%s AND p.target=ANY(%s) AND NOT f.removed ORDER BY p.target, f.created_at DESC""",
         (row['id'], keyless)).fetchall()
     if not rows:
-        return graph
+        return graph, []
     published = {r['target'].split(':', 1)[1]: {'key': r['subject_key'], 'name': r['name'], 'label': r['source_label'],
                                                 'parentKey': r['parent_key']} for r in rows}
     open_identity = [{'target': r['target'], 'code': r['code'], 'property': r['property'], 'details': r['details']} for r in db.execute(
@@ -1798,7 +1799,12 @@ def keep_published_identities(db, row, graph, packet, findings=()):
     from .interpretation_publish import projected_identities
     projections = projected_identities(row, graph, packet)
     asked = continuity_blockers([*findings, *open_identity], published, projections)
-    updated, kept = identity_continuity(graph, projections, published, asked)
+    return identity_continuity(graph, projections, published, asked)
+
+
+def keep_published_identities(db, row, graph, packet, findings=()):
+    """identity_continuity for a revision about to be stored (continuity_plan), audited when it keeps anything."""
+    updated, kept = continuity_plan(db, row, graph, packet, findings)
     if kept:
         audit(db, None, 'interpretation.identity_continuity', row['id'], {'revisionOf': str(row['revision_id']), 'kept': kept})
     return updated
