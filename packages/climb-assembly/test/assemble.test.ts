@@ -557,11 +557,13 @@ describe('a guide map the owner\'s catalog already provides',()=>{
     const container=p.records.find(r=>r.id===held)!.fields.container!;
     container.guideMaps={status:'PRESENT',mapIds:[mapId]};
     expect(()=>validateGraph({payload:p,snapshot:input.snapshot as never})).not.toThrow();
-    // Our own copy of that page, as before: the merged map names page 5 twice.
+    // Our own copy of that page, as before core 2.8.9: the merged map then named page 5 twice and was refused. Core 2.8.9
+    // drops a SOURCE_MAP that duplicates a provider snapshot's page (guideMapPage), so the owner keeps one either way; we
+    // still send the provider's own media so it never has to (train 20's core move, a2's delta (d), 2026-11-22).
     const ours=structuredClone(p);
     const record=ours.records.find(r=>r.id===held)!;
     record.fields.media=record.fields.media.map(m=>m.id===pid?input.photos[0]!.media:m);
-    expect(()=>validateGraph({payload:ours,snapshot:input.snapshot as never})).toThrow(/consecutive original page exactly once/);
+    expect(()=>validateGraph({payload:ours,snapshot:input.snapshot as never})).not.toThrow();
   });
   it('without provider media our map is sent as it is',()=>{
     const {input}=setup(null,{page:5});
