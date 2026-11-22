@@ -23,6 +23,12 @@ export function sourceClimbName(rows:readonly CurrentSourceFact[]):string{
   return /^(?:\?+|x{3,}|proj\.?|s\.?\s*n\.?|sem nome|unnamed(?: (?:problem|climb|route|pitch))?)$/iu.test(text)?'':text;
 }
 
+/** User rule 2026-11-22 (e7 in the user's stead, from 032a79's screenshots): a climb inherits a source whereabouts only
+ * from its own rock (boulder or cliff) or its sector, never from an area or region, whose text describes that place, not
+ * where the climb is (Diedrito showed AREA Casa da Pirolita's "stretching from the southern Espinhaço region down to Baía
+ * das Caixas"). A rock inherits only from its sector. Area and region whereabouts stay on their own records. */
+const INHERITS_FROM:ReadonlySet<string>=new Set(['BOULDER','CLIFF','SECTOR']);
+
 /** A containing place is whereabouts, not the climb's own coordinates.
  * No geometry is copied from a sector/area/region and no missing parent is invented. */
 export function sourceLocationHint(branch:readonly {kind:string;rows:readonly CurrentSourceFact[]}[]):NonNullable<ClimbingRecord['climb']>['locationHint']{
@@ -32,7 +38,7 @@ export function sourceLocationHint(branch:readonly {kind:string;rows:readonly Cu
     const rows=subject.rows.filter(r=>r.fact.operation==='upsert'&&!unsupportedSourceGuess(r));
     const description=rows.filter(r=>['location_description','whereabouts','source_whereabouts'].includes(r.fact.field))
       .map(row=>({row,text:whereabouts(row.fact.value)})).filter(item=>item.text&&item.text.length<=4000).at(-1);
-    if(description){
+    if(description&&(index===0||INHERITS_FROM.has(subject.kind))){
       for(const row of rows)evidenceIds.add(row.fact.revisionId);
       return {description:description.text!,evidenceIds:[...evidenceIds]};
     }
