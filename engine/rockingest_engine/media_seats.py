@@ -22,6 +22,7 @@ BACKLOG = 50
 # SETTINGS_SECONDS; a missing or unreadable key keeps SEATS / BACKLOG. Seats are clamped to 1..SEATS: the setting can only
 # narrow the approved width (19g's first hour: media's extra seats took every start from the p9 climb questions).
 SETTINGS_SECONDS = 60
+SETTINGS_SQL = "SELECT configuration->'mediaSeats' AS m FROM settings WHERE id=1"
 _limits = {'at': None, 'value': (SEATS, BACKLOG)}
 # One read per source per process every CACHE_SECONDS (3 processes call _dispatch_media: the engine and both inference workers).
 # On live, Cabo's read is ~19k buffers, 98 % shared hits, 45 ms warm (sidecar-31's EXPLAIN, 2026-11-22 13:5x): every 10 min it
@@ -38,7 +39,10 @@ def limits(db, *, clock=time.monotonic):
         return _limits['value']
     seats, backlog = SEATS, BACKLOG
     try:
-        row = db.execute("SELECT configuration->'mediaSeats' AS m FROM settings WHERE id=1").fetchone()
+        # Its own savepoint: a failed read (a lock or statement timeout) rolls back only itself, so the dispatch's transaction
+        # goes on with the defaults instead of failing its next statement as "current transaction is aborted" (sidecar-e7).
+        with db.transaction():
+            row = db.execute(SETTINGS_SQL).fetchone()
         chosen = row['m'] if row else None
     except Exception:
         chosen = None

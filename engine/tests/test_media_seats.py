@@ -1,5 +1,6 @@
 """A source's photo lane holds up to 3 climb-holding photo checks or topo verifications while many of its photos hold climbs
 (19g, 2026-11-22: 3,444 topo verifications waited, ~2,330 on ~300 photos holding ~1,470 climbs, one in flight per source)."""
+import contextlib
 import inspect
 import unittest
 from unittest.mock import patch
@@ -52,6 +53,9 @@ class _Db:
     def __init__(self, busy):
         self.busy, self.writes = busy, []
 
+    def transaction(self):
+        return contextlib.nullcontext()
+
     def execute(self, sql, params=None):
         if 'count(*) AS n FROM units u JOIN dbos.workflow_status w' in sql and 'w.priority>' not in sql:
             return _Result({'n': self.busy})
@@ -76,6 +80,7 @@ class TheRuntimeWidth(unittest.TestCase):
 
     class Settings:
         def __init__(self, value): self.value, self.reads = value, 0
+        def transaction(self): return contextlib.nullcontext()
         def execute(self, sql, params=None):
             self.reads += 1
             value = self.value
@@ -100,6 +105,42 @@ class TheRuntimeWidth(unittest.TestCase):
         self.assertEqual(media_seats.seats(60, (2, 50)), 2)
         self.assertEqual(media_seats.seats(60, (3, 80)), 1)
         self.assertIn('media_seats.limits(db)', inspect.getsource(engine_db._dispatch_media))
+
+
+class AFailedSettingsRead(unittest.TestCase):
+    """On real Postgres: the read fails inside the caller's open transaction, the defaults stand and the caller's next
+    statement still runs (no "current transaction is aborted")."""
+    @classmethod
+    def setUpClass(cls):
+        import test_engine as fixtures
+        fixtures.PersistenceTests.setUpClass.__func__(cls)
+
+    @classmethod
+    def tearDownClass(cls):
+        import test_engine as fixtures
+        fixtures.PersistenceTests.tearDownClass.__func__(cls)
+
+    def setUp(self):
+        media_seats._limits.update(at=None, value=(media_seats.SEATS, media_seats.BACKLOG))
+
+    tearDown = setUp
+
+    def test_the_defaults_stand_and_the_transaction_goes_on(self):
+        with engine_db.connect() as db:
+            self.assertEqual(db.execute('SELECT 1 AS one').fetchone()['one'], 1)  # the caller's transaction is open
+            with patch.object(media_seats, 'SETTINGS_SQL', 'SELECT configuration->>no_such_column AS m FROM settings WHERE id=1'):
+                self.assertEqual(media_seats.limits(db, clock=lambda: 0.0), (3, 50))
+            self.assertEqual(db.execute('SELECT 2 AS two').fetchone()['two'], 2, 'the next statement still runs')
+            db.rollback()
+
+    def test_a_real_setting_is_read_through_the_savepoint(self):
+        with engine_db.connect() as db:
+            db.execute("INSERT INTO settings(id,configuration) VALUES (1,'{}'::jsonb) ON CONFLICT (id) DO NOTHING")
+            db.execute("UPDATE settings SET configuration=jsonb_set(coalesce(configuration,'{}'::jsonb),'{mediaSeats}',"
+                       "'{\"seats\": 2, \"backlog\": 70}'::jsonb) WHERE id=1")
+            self.assertEqual(media_seats.limits(db, clock=lambda: 0.0), (2, 70))
+            self.assertEqual(db.execute('SELECT 3 AS three').fetchone()['three'], 3)
+            db.rollback()
 
 
 class TheDispatch(unittest.TestCase):
