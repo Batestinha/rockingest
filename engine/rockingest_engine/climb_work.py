@@ -398,8 +398,12 @@ def changed(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb
     asset = str(asset_id) if asset_id else data.get('assetId')
     if not (related or root or climb or asset or unit_id):
         return
+    # A superseded or withdrawn climb is never judged again by a dependency event: the 02:34 outline follow-up on
+    # 2026-11-22 woke 441 superseded Cabo climbs among its 2,416 (an imported climb is still judged: a change can
+    # re-deliver it).
     woken = db.execute(f'''UPDATE climb_work w SET generation=generation+1,updated_at=now()
         WHERE (w.version_id=%s OR %s::text IS NOT NULL AND EXISTS(SELECT 1 FROM versions v WHERE v.id=w.version_id AND v.current))
+        AND w.state NOT IN ('superseded','withdrawn')
         AND (w.subject_id::text=ANY(%s::text[]) OR w.climb_id=%s OR EXISTS(
             SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
             WHERE d.work_id=w.id AND d.generation={requirements.current_generation_sql()}
