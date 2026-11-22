@@ -860,15 +860,16 @@ def reconcile(db,row,*,force=False,restore=False):
         reviewed=db.execute('SELECT work_id FROM interpretation_revisions WHERE id=%s',
                             (current['revision_id'],)).fetchone()
     blocked={f['target'] for f in findings(db,current['id'])}|{f['target'] for f in k.validate(graph,packet)}
-    # A forced pass whose inputs did not change since the last projection of this revision projects nothing new, unless
-    # it restores: a comparison withholds its source readings while it runs, and when it ends (superseded or settled
-    # unresolved) its sources are republished to stand behind their readings again (sidecar-e7's 19e QA, 2026-11-22: since
-    # 8795ed09 those republications returned here and the readings stayed withdrawn).
-    if not restore and db.execute('''SELECT 1 FROM audit a WHERE a.resource_id=%s AND a.action='interpretation.projection_updated'
-            AND a.details->>'recipe'=%s AND a.details->>'revisionId'=%s AND a.details->>'readinessPolicy'=%s
-            AND a.details->>'evidenceSha256'=%s AND a.details->>'inputsSha256'=%s LIMIT 1''',
-            (current['id'],PUBLICATION_RECIPE,str(current['revision_id']),READINESS_POLICY,current['evidence_blob'],
-             reprojection_inputs(deps,checks,blocked,settled_at(current)))).fetchone():
+    # A pass whose inputs did not change since the LAST projection of this root projects nothing new, unless it restores.
+    # Only the last one counts: a comparison withholds its source readings while it runs (a projection with other inputs),
+    # and when it ends the inputs return to an earlier projection's. Matching any earlier projection returned here then,
+    # and the readings stayed withdrawn (sidecar-e7's 19e QA, 2026-11-22; Cabo 01ed6be6's identity comparisons, 12:37Z).
+    marker={'recipe':PUBLICATION_RECIPE,'revisionId':str(current['revision_id']),'readinessPolicy':READINESS_POLICY,
+            'evidenceSha256':current['evidence_blob'],'inputsSha256':reprojection_inputs(deps,checks,blocked,settled_at(current))}
+    last=None if restore else db.execute('''SELECT a.details FROM audit a WHERE a.resource_id=%s
+            AND a.action='interpretation.projection_updated' ORDER BY a.created_at DESC, a.id DESC LIMIT 1''',
+            (current['id'],)).fetchone()
+    if last and all((last['details'] or {}).get(key)==value for key,value in marker.items()):
         return
     publish(db,current,graph,packet,checks,deps,reviewed['work_id'],blocked)
 
