@@ -56,15 +56,28 @@ class TheOwner(unittest.TestCase):
 
 
 class Db:
-    """Answers the few key reads settle() makes: a unit's input (its root) and a root's revision."""
-    def __init__(self, roots_of, revisions):
-        self.roots_of, self.revisions = roots_of, revisions
+    """Answers the few key reads settle() makes: a unit's input (its root), a root's revision, the root's latest
+    revision audit and whether anything on it is still open."""
+    def __init__(self, roots_of, revisions, revised=None, open_units=()):
+        self.roots_of, self.revisions, self.revised, self.open_units = roots_of, revisions, revised, set(open_units)
 
     def execute(self, sql, params=None):
         key = str(params[0]) if params else None
-        row = ({'input': {'interpretationId': self.roots_of.get(key)}} if 'SELECT input FROM units' in sql
-               else {'revision_id': self.revisions.get(key)} if 'FROM interpretation_units' in sql else None)
+        if "action='interpretation.revision'" in sql:
+            row = {'at': self.revised}
+        elif 'receipt IS NULL AND (input' in sql:
+            row = {'open': 1} if key in self.open_units else None
+        elif 'SELECT input FROM units' in sql:
+            row = {'input': {'interpretationId': self.roots_of.get(key)}}
+        elif 'FROM interpretation_units' in sql:
+            row = {'revision_id': self.revisions.get(key)}
+        else:
+            row = None
         return type('R', (), {'fetchone': lambda s: row, 'fetchall': lambda s: []})()
+
+
+def AT(hour, minute):
+    return datetime.datetime(2026, 11, 22, hour, minute, tzinfo=datetime.timezone.utc)
 
 
 def unit(uid, done=True, ordinal=1):
@@ -77,13 +90,15 @@ class Settle(unittest.TestCase):
     VERSION = {'id': '5297c4af', 'source_id': SOURCE}
     ANSWER = {'id': '06fc6077', 'receipt': {'assessments': [{'element': 'location', 'status': 'PRESENT', 'pageIds': ['p35']}]}}
 
-    def run_settle(self, rechecks, roots=('a171f6ce',), roots_of=None, joined=()):
+    def run_settle(self, rechecks, roots=('a171f6ce',), roots_of=None, joined=(), revised=None, open_units=(),
+                   assembled_at=AT(11, 30)):
         units = {u['id']: u for u in [*rechecks, *joined]}
         with mock.patch('rockingest_engine.recovery_stalls._roots', lambda db, v, subjects, pages: list(roots)), \
                 mock.patch('rockingest_engine.recovery_stalls._answer_rechecks', lambda db, v, answers, memo: [u['id'] for u in rechecks]), \
                 mock.patch('rockingest_engine.recovery_stalls._units', lambda db, ids: [units[str(i)] for i in ids if str(i) in units]):
-            return follow.settle(Db(roots_of or {'3b563d0e': 'a171f6ce'}, {'a171f6ce': '85615128'}), self.VERSION, meca(),
-                                 {'id': 'c6d89151', 'work_ids': [u['id'] for u in joined]}, self.ANSWER)
+            return follow.settle(Db(roots_of or {'3b563d0e': 'a171f6ce'}, {'a171f6ce': '85615128'}, revised, open_units),
+                                 self.VERSION, meca(), {'id': 'c6d89151', 'work_ids': [u['id'] for u in joined]}, self.ANSWER,
+                                 assembled_at=assembled_at)
 
     def test_meca_a_completed_recheck_on_the_rocks_reading_is_a_verified_gap(self):
         receipt = self.run_settle([unit('3b563d0e')])
@@ -110,6 +125,18 @@ class Settle(unittest.TestCase):
 
     def test_never_when_no_reading_of_the_rock_holds_the_cited_pages(self):
         self.assertIsNone(self.run_settle([unit('3b563d0e')], roots=()))
+
+    # sidecar-e7's guard: a candidate assembled before the held reading's new revision (Meca: review 10:20, identity
+    # corrections, revision 85615128 at 10:53) still carries the old sketch point.
+    def test_never_on_a_candidate_assembled_before_the_roots_latest_revision(self):
+        self.assertIsNone(self.run_settle([unit('3b563d0e')], revised=AT(11, 40)))
+        self.assertIsNotNone(self.run_settle([unit('3b563d0e')], revised=AT(10, 53)), 'the re-assembled candidate settles')
+
+    def test_never_while_anything_on_the_root_is_still_open(self):
+        self.assertIsNone(self.run_settle([unit('3b563d0e')], open_units=('a171f6ce',)))
+
+    def test_never_on_a_candidate_assembled_before_a_counted_review_completed(self):
+        self.assertIsNone(self.run_settle([unit('3b563d0e')], assembled_at=AT(10, 30)))
 
 
 class OneOpenRecheckPerRoot(unittest.TestCase):

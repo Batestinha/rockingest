@@ -58,8 +58,26 @@ def _root_of(db, unit_id):
     return str(data.get('interpretationId') or data.get('rootId') or '') or None
 
 
-def settle(db, version, candidate, requirement, answer, memo=None):
-    """The receipt that finishes a PRESENT location answer as a verified gap ((a) above), or None."""
+def quiet(db, roots, reviews, assembled_at):
+    """Whether this candidate can speak for the held reading's current state (sidecar-e7's guard, 2026-11-22): it was
+    assembled after each root's latest revision and after every counted review completed, and nothing on those roots is
+    still open (a repair or an identity correction publishing). Meca: review 10:20, 19 identity corrections, revision
+    85615128 at 10:53, requirement 10:58; a candidate assembled in between still carries the old sketch point. The open
+    check uses the pending-unit indexes on the root id, never a scan of inputs."""
+    for root in roots:
+        revised = (db.execute("SELECT max(created_at) AS at FROM audit WHERE resource_id=%s AND action='interpretation.revision'",
+                              (root,)).fetchone() or {}).get('at')
+        if revised is not None and revised >= assembled_at:
+            return False
+        if db.execute("""SELECT 1 AS open FROM units WHERE receipt IS NULL AND (input->>'interpretationId'=%s
+                OR input->>'rootId'=%s) LIMIT 1""", (root, root)).fetchone():
+            return False
+    return all(u['completed_at'] is not None and u['completed_at'] < assembled_at for u, _ in reviews)
+
+
+def settle(db, version, candidate, requirement, answer, memo=None, assembled_at=None):
+    """The receipt that finishes a PRESENT location answer as a verified gap ((a) above), or None. ``assembled_at`` is
+    when the candidate's facts were read: this completion's transaction start unless given."""
     from .interpretation_budget import LOOP_KINDS
     from .recovery_stalls import _answer_rechecks, _roots, _units
     held = owner(candidate)
@@ -77,6 +95,9 @@ def settle(db, version, candidate, requirement, answer, memo=None):
                if (root := _root_of(db, u['id'])) in roots]
     if not reviews or any(u['receipt'] is None for u, _ in reviews):
         return None
+    assembled_at = assembled_at or db.execute('SELECT transaction_timestamp() AS t').fetchone()['t']
+    if not quiet(db, sorted({root for _, root in reviews}), reviews, assembled_at):
+        return None  # the next completion judges again, on a candidate that saw the published revision
     spatial = candidate['records'][0]['fields']['spatial']
     revisions = {r: (db.execute('SELECT revision_id FROM interpretation_units WHERE id=%s', (r,)).fetchone() or {}).get('revision_id')
                  for r in {root for _, root in reviews}}
