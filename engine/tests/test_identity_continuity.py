@@ -50,8 +50,36 @@ class AKeylessPublishedEntityKeepsItsSubject(unittest.TestCase):
         self.assertLess(source.index("keep_published_identities(db,row,result.pop('graph'),packet,data.get('findings',[]))"),
                         source.index("INSERT INTO interpretation_revisions(id,interpretation_id,parent_id,work_id,graph_blob,validation)"))
         helper = inspect.getsource(interpretation.keep_published_identities)
-        self.assertIn('k.identity_targets([*findings, *open_identity])', helper)
-        self.assertIn('interpretation.identity_continuity', helper)
+        self.assertIn('continuity_blockers([*findings, *open_identity], published, projections)', helper)
+        self.assertIn('identity_continuity(graph, projections, published, asked)', helper)
+
+
+BOUND = 'bfdf805f-df41-5728-9f2d-fae4bc725b90'
+NOW = '2877fb45-2c9c-57f6-ba20-aec3f5e2c621'
+
+
+class AFindingThatAgreesWithContinuityDoesNotBlockIt(unittest.TestCase):
+    published = {'p1': {'key': BOUND}}
+    projections = {'p1': {'key': NOW}}
+
+    def blockers(self, **finding):
+        return interpretation.continuity_blockers([{'target': 'entity:p1', 'property': 'record', 'code': 'identity', **finding}],
+                                                  self.published, self.projections)
+
+    def test_asking_for_exactly_the_published_key_does_not_block(self):
+        # Penoita MAR26, 2026-11-22: the review's finding named the projected key and asked for the published one.
+        self.assertEqual(self.blockers(reason=f'p1 still projects as {NOW}, although continuity with {BOUND} is established',
+                                       resolution=f'Set existingKey of p1 to {BOUND}'), set())
+        self.assertEqual(self.blockers(details={'reason': f'use {BOUND}'}), set(), 'stored findings keep their text in details')
+
+    def test_asking_for_another_key_or_for_none_still_blocks(self):
+        other = 'aaaaaaaa-0000-5000-8000-000000000001'
+        self.assertEqual(self.blockers(resolution=f'Set existingKey of p1 to {other}, not {BOUND}'), {'p1'})
+        self.assertEqual(self.blockers(reason='p1 is a different climb from the published one'), {'p1'})
+
+    def test_a_finding_about_another_entity_is_not_about_this_one(self):
+        self.assertEqual(interpretation.continuity_blockers([{'target': 'entity:p2', 'code': 'identity', 'reason': 'x'}],
+                                                            self.published, self.projections), {'p2'})
 
 
 if __name__ == '__main__':
