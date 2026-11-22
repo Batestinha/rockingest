@@ -61,6 +61,15 @@ def climb_name(name):
     return spelled(text)
 
 
+# A grade or start type in a marker's own name: the map marks a climb there ("Anti social 6b+ CS").
+CLIMB_MARK = re.compile(r'\b(CS|SS|SD)\b|\bV(\d+\+?|B|\?)(?=\W|$)|\b\d[abc]\+?(?=\W|$)', re.I)
+
+
+def names_a_climb(name):
+    """Whether a marker's name carries a climb's grade or start type: it then marks that climb, never a sector of its name."""
+    return bool(CLIMB_MARK.search(re.sub(r'\([^)]*\)|\[[^\]]*\]', ' ', re.split(r'\bAKA\b', name or '', flags=re.I)[0])))
+
+
 def marker_kind(name):
     if re.search(r'\((setor|sector)\)|^\s*(?:\[[^\]]*\]\s*)?(setor|sector)\b', name or '', re.I):
         return 'sector'
@@ -399,6 +408,11 @@ def resolve(marker, names, scopes=None, eligible_subjects=None):
     # identify the particular rock that happens to contain that route.
     if climb and climb['parent_kind'] in ROCK_KINDS and not any(found.get(kind) for kind in PLACE_KINDS):
         return climb['parent_key']
+    if names_a_climb(marker['name']):
+        # A graded marker marks a climb (Penoita, 2026-11-22: "Anti social 6b+ CS" beside the sector's own "Anti social"
+        # resolved to the sector too, the two points disagreed, and the sector stayed unplaced; so did four others). It
+        # gives its rock's position when the climb is known, and nothing else: never a sector that shares the name.
+        return climb['parent_key'] if climb and climb['parent_kind'] in ROCK_KINDS else None
     sector = _sector(found.get('sector'))
     return sector['key'] if sector else None
 

@@ -1,4 +1,4 @@
-import {sourceAccessContributions,sameParking,type PlannedParkings,pointEntry,LINKED_MAP_WHERE,sourceParkingKey} from '../src/source-access.js';
+import {sourceAccessContributions,sameParking,type PlannedParkings,pointEntry,rockEntry,sectorEntry,LINKED_MAP_WHERE,sourceParkingKey} from '../src/source-access.js';
 import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
 import {assemble,assembleClimb,validate,validateGraph,type AssemblyInput,type Candidate} from '../src/assemble.js';
@@ -557,11 +557,13 @@ describe('a guide map the owner\'s catalog already provides',()=>{
     const container=p.records.find(r=>r.id===held)!.fields.container!;
     container.guideMaps={status:'PRESENT',mapIds:[mapId]};
     expect(()=>validateGraph({payload:p,snapshot:input.snapshot as never})).not.toThrow();
-    // Our own copy of that page, as before: the merged map names page 5 twice.
+    // Our own copy of that page, as before core 2.8.9: the merged map then named page 5 twice and was refused. Core 2.8.9
+    // drops a SOURCE_MAP that duplicates a provider snapshot's page (guideMapPage), so the owner keeps one either way; we
+    // still send the provider's own media so it never has to (train 20's core move, a2's delta (d), 2026-11-22).
     const ours=structuredClone(p);
     const record=ours.records.find(r=>r.id===held)!;
     record.fields.media=record.fields.media.map(m=>m.id===pid?input.photos[0]!.media:m);
-    expect(()=>validateGraph({payload:ours,snapshot:input.snapshot as never})).toThrow(/consecutive original page exactly once/);
+    expect(()=>validateGraph({payload:ours,snapshot:input.snapshot as never})).not.toThrow();
   });
   it('without provider media our map is sent as it is',()=>{
     const {input}=setup(null,{page:5});
@@ -620,6 +622,23 @@ it('estimates written directions to a sector with no border from its parking to 
   expect(at(null).some(r=>r.contribution.fields.kind==='PATH_SEGMENT')).toBe(false);
   expect(pointEntry([-9.004,38],[-9,38])).toEqual([[-9.004,38],[-9,38]]);
   expect(pointEntry([-9.004,38],[-9.0039,38])).toBeUndefined();
+});
+
+it('aims written directions at the sector\'s nearest real rock when it has neither border nor point (train 20, E′)',()=>{
+  const f=fixture(),parking={name:'Parking P1',where:'Rua da Santa Eufémia',sourceSubjectId:randomUUID(),point:[-9.004,38] as [number,number]};
+  const claim={schemaVersion:1,name:'From P1',parking,directions:'20 minutes from parking P1.',minutes:20,metres:null,
+    steepnessStars:null,safetyStars:null,line:null,lineOrigin:null};
+  const ids=new Map<string,string>();
+  const identity=(key:string)=>{const id=ids.get(key)??randomUUID();ids.set(key,id);return id;};
+  const at=(sectorPoint:[number,number]|null,sectorRocks:[number,number][])=>sourceAccessContributions({sourceId:f.input.sourceId,
+    parentId:f.ids.area,visibility:'PUBLIC',identity,parkings:new Map(),key:f.ids.sector,subjectId:f.ids.sector,sectorId:f.ids.sector,
+    rows:[f.row('sector','approach_route',claim)],sectorFootprint:null,sectorPoint,sectorRocks});
+  const line=(r:ReturnType<typeof at>)=>r.find(x=>x.contribution.fields.kind==='PATH_SEGMENT')?.contribution.fields.line?.coordinates;
+  expect(line(at(null,[[-8.99,38],[-9.001,38.001]]))).toEqual([parking.point,[-9.001,38.001]]);
+  expect(line(at([-9,38],[[-9.001,38.001]])),'the sector\'s own point comes first').toEqual([parking.point,[-9,38]]);
+  expect(line(at(null,[])),'no real rock, no walk').toBeUndefined();
+  expect(rockEntry([-9.004,38],[[-9.0039,38]]),'a rock at the parking needs no walk').toBeUndefined();
+  expect(sectorEntry([-9.004,38],{point:null,rocks:[[-9,38],[-8.9,38]]})).toEqual([[-9.004,38],[-9,38]]);
 });
 
 it('keeps a named guide parking across sectors and estimates only between two established endpoints',()=>{

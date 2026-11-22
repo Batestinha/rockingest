@@ -12,7 +12,7 @@ import {sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type Current
 import {estimatedEntry,guideSection,type GuideSectionBasis} from '@batestinha/rockexplorer/climbing/guide-access';
 import {parkingNameKey as placeNameKey} from './source-access.js';
 import {emptySourceFields} from './source-record.js';
-import {sourceAccessContributions} from './source-access.js';
+import {sourceAccessContributions,sectorEntry} from './source-access.js';
 
 import {SourcePitchSequenceSchema,VariantOfClaimSchema,VARIANT_OF_FIELD} from '@batestinha/rockexplorer/climbing/source-claims';
 import {resolveSourceParents} from './source-integrity.js';
@@ -51,6 +51,10 @@ const AssemblyInputSchema=z.object({sourceId:z.string().uuid(),rows:z.array(z.ob
   outlineEvidence:z.record(z.string().uuid(),z.string().uuid()).optional(),
   /** Access a reading states about a rock or sector, by the outline sector holding it: reading subject -> sector subject. */
   outlineAccess:z.record(z.string().uuid(),z.string().uuid()).optional(),
+  /** The positioned rocks of each sector, by sector subject (its outline node and every reading the outline assigns to it):
+   * where written directions arrive when the sector has neither border nor point (train 20, E′). The same list for every
+   * climb of the sector, so they all state one approach. */
+  sectorRocks:z.record(z.string().uuid(),z.array(z.tuple([z.number().min(-180).max(180),z.number().min(-90).max(90)])).max(2000)).optional(),
   /** Live containers the OTHER parts of this source's declared book hold (source_guide_parts), as the owner shows them. */
   bookRecords:z.array(z.object({id:z.string(),kind:z.string(),name:z.string().nullable(),parentId:z.string().nullable(),
     stage:z.string().nullable()}).strict()).max(5000).optional(),
@@ -92,9 +96,12 @@ function accessPreparation(records:Candidate['records'],sectorId:string){
  * sector border (for written directions only, parking to the sector). Each is a straight estimated connector
  * here; the producer routes every one over Valhalla before any delivery (rules 5). */
 export function finishGuideAccess(raw:unknown){
-  const {records,sectorId}=z.object({records:z.array(z.object({id:z.string(),fields:RecordFieldsSchema}).passthrough()),
-    sectorId:z.string()}).parse(raw);
+  const {records,sectorId,sectorRocks}=z.object({records:z.array(z.object({id:z.string(),fields:RecordFieldsSchema}).passthrough()),
+    sectorId:z.string(),sectorRocks:z.array(z.tuple([z.number(),z.number()])).max(2000).optional()}).parse(raw);
   const byId=new Map(records.map(r=>[r.id,r])),outline=byId.get(sectorId)?.fields.spatial.footprint;
+  // Without a border: the sector's own point (never a sketch-placed one), else its nearest positioned rock (train 20, E′).
+  const spatial=byId.get(sectorId)?.fields.spatial;
+  const sectorPoint=!outline&&spatial?.point&&(spatial.precision==='PRECISE'||spatial.precision==='APPROXIMATE')?spatial.point.coordinates as [number,number]:null;
   const added:Candidate['records']=[],updated=new Map<string,string[]>();
   const line=(id:string)=>byId.get(id)?.fields.line?.coordinates;
   const connector=(a:(typeof records)[number],key:string,coords:[number,number][],basis:GuideSectionBasis)=>{
@@ -116,7 +123,7 @@ export function finishGuideAccess(raw:unknown){
     const parking=r.parkingId?byId.get(r.parkingId)?.fields.spatial.point?.coordinates:undefined;
     const first=r.segmentIds.length?line(r.segmentIds[0]!)?.[0]:undefined;
     const coords=!parking?undefined:first?(approachMetres(parking,first)>.01?[parking,first]:undefined):
-      r.description.trim()&&outline?estimatedEntry(parking,outline):undefined;
+      r.description.trim()&&(outline||sectorPoint||sectorRocks?.length)?sectorEntry(parking,{footprint:outline??null,point:sectorPoint,rocks:sectorRocks??[]}):undefined;
     if(coords)ids.unshift(connector(a,first?'parking':'entry',coords,basis));
     if(canonicalValue(ids)!==canonicalValue(r.segmentIds)){r.segmentIds=ids;updated.set(a.id,ids);}
   }
@@ -464,6 +471,7 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
         sectorPoint:(()=>{const spatial=records.find(r=>r.id===canonical(sector))?.fields.spatial;
           return spatial&&!spatial.footprint&&spatial.point&&(spatial.precision==='PRECISE'||spatial.precision==='APPROXIMATE')
             ?spatial.point.coordinates as ApproachCoordinate:null;})(),
+        sectorRocks:(input.sectorRocks?.[sector]??[]) as ApproachCoordinate[],
         priorParking:id=>{const state=accepted.get(id);const point=state?.corrections.spatial?.point;
           const retained=state?.record;return point?{point:point.coordinates,estimated:false,corrected:true}:retained?.spatial.point?{point:retained.spatial.point.coordinates,estimated:Boolean(retained.parkingEstimate)}:undefined;},
         identity:key=>aliases.get(key)??identity(key),parkings:new Map(),known:key=>aliases.get(key),held:heldApproaches,

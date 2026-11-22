@@ -70,7 +70,22 @@ def quoted(quote, originals):
             at = lines[index].find(part, at) + len(part)
         else:
             return True
-    return walking_time_joined(parts, lines)
+    return walking_time_joined(parts, lines) or closing_walking_time(parts, lines)
+
+
+def closing_walking_time(parts, lines):
+    """The walking-time line closing the quote, in the guide's own order: the sector's walking time printed AFTER the
+    passages quoted before it (Satã-Satã, 2026-11-22: "From the Pedra Amarela Campo Base entrance, take the trail… ... P 300m >
+    ... 4 minutes from the parking." was refused, and its sector kept no walk). A walking time printed before them, quoted
+    last, is out of the guide's order and stays refused; the rest is judged as walking_time_joined judges it."""
+    if len(parts) < 2:
+        return False
+    head, rest = parts[-1], parts[:-1]
+    homes = [i for i, line in enumerate(lines) if head in line and WALKING_TIME.match(line)]
+    found = [next((i for i, line in enumerate(lines) if part in line), None) for part in rest]
+    if not homes or None in found or min(homes) <= max(found):
+        return False
+    return walking_time_joined([head, *rest], lines)
 
 
 # A sector's own walking-time line, as the guide's sector headings print it: "WALKING TIME: 4 minutes from the park.",

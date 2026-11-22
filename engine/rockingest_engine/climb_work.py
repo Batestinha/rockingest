@@ -1314,12 +1314,16 @@ def _complete(work_id, generation):
     phase('owner_snapshot')
     raw = [{'sequence':i+1,'receivedAt':r['created_at'].isoformat(), 'fact':{**r['payload'],
         'approval':{'kind':'system_derivation' if r['automatic'] else 'fact_decision'}}} for i,r in enumerate(rows)]
+    # Where written directions to a sector with neither border nor point arrive: its real rock positions (train 20, E′).
+    from .sector_rocks import for_subjects as sector_rock_targets
+    rocks = sector_rock_targets(db, version['id'], structure, {*subjects, *evidence.values(), *overrides.values()})
     candidate = assembly.compiler('assembleClimb', {'climbSubjectId':str(job['subject_id']),
         'sourceId':str(version['source_id']),'rows':raw,'settledSubjectIds':settled,
         'photos':climb_media,'pendingMediaSubjects':pending_media,
         **({'parentOverrides':overrides} if overrides else {}),
         **({'outlineEvidence':evidence} if evidence else {}),
         **({'outlineAccess':access} if access else {}),
+        **({'sectorRocks':rocks} if rocks else {}),
         **({'bookRecords':book} if book else {}),
         **({'sourceLabel':{k:v for k,v in label.items() if k!='sourceId'}} if label else {})},
         raw={'snapshot':owner_raw})
