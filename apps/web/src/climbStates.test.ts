@@ -20,5 +20,5 @@ it('says nothing about climbs for a source that has none yet, and words its hold
   expect(hasClimbs({...climbs([]),imported:null,complete:null,delivering:0,failed:0})).toBe(false);
   expect(hasClimbs({...climbs([]),imported:0,complete:0,delivering:0,failed:0,open:3})).toBe(true);
   publishPreferences({language:'pt'});
-  expect(climbCounts(climbs([['sector_parking_untied',3]])).holds[0]!.text).toBe('o estacionamento e a aproximação do setor');
+  expect(climbCounts(climbs([['sector_parking_untied',3]])).holds[0]!.text).toBe('do estacionamento e da aproximação do setor');
 });

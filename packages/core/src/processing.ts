@@ -296,6 +296,8 @@ export const SourceProgressSchema=z.object({
   remaining:z.array(z.object({stage:z.string(),count:z.number().int().positive()}).strict()),
   issues:z.array(z.object({kind:z.enum(['defect','external','wait','paused']),stage:z.string(),code:z.string(),
     message:z.string(),count:z.number().int().positive(),retryAt:z.string().datetime({offset:true}).nullable(),
+    // The places a repeated validation error holds (engine 19b, views: repeated_validation_errors), for an operator.
+    entities:z.array(z.string()).optional(),
     // A capture settled on this answer (16k sources.capture_blocked): when, its probe interval, and an archive's numbers.
     settled:z.object({at:z.string().datetime({offset:true}),probeSeconds:z.number().int().nonnegative(),
       details:z.object({entries:z.number().int().nonnegative(),bytes:z.number().int().nonnegative(),archiveBytes:z.number().int().nonnegative(),

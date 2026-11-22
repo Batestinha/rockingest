@@ -69,3 +69,11 @@ it('accepts a 7z upload in the browser and the shared upload manifest',()=>{
   expect(ACCEPTED_UPLOAD_TYPES).toContain('application/x-7z-compressed');
   expect(UPLOAD_MEDIA_TYPES).toContain('application/x-7z-compressed');
 });
+
+it('accepts the places a repeated validation error holds on an issue (engine 19b), so the Done tab loads',()=>{
+  // 2026-11-22: "4. Vivendas.pdf" carried entities on its repeated_validation_errors issue and the whole tab failed to parse.
+  const held={kind:'defect',stage:'verification',code:'repeated_validation_errors',message:'Repeating the same validation error',
+    count:1,retryAt:null,entities:['a652a9f0','b1']};
+  expect(SourceProgressSchema.shape.issues.parse([held])[0]!.entities).toEqual(['a652a9f0','b1']);
+  expect(SourceProgressSchema.shape.issues.safeParse([{...held,unknown:true}]).success).toBe(false);
+});

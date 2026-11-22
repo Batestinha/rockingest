@@ -9,13 +9,26 @@ import portuguese from './pt-PT.json' with {type:'json'};
 const directory=fileURLToPath(new URL('.',import.meta.url));
 const literal=/(['"])((?:\\.|(?!\1).)*?)\1/gu;
 
+// Walks code, skipping string literals, so a comma or a bracket inside a string never ends an argument: the first
+// argument of t('One imported climb counts once. Its parents, …') was cut at its first comma and never checked, and
+// it showed in English in Portuguese mode (2026-11-22).
+function scan(source:string,from:number,stop:(character:string,depth:number)=>boolean){
+  let depth=0,quote:string|undefined;
+  for(let index=from;index<source.length;index++){
+    const character=source[index]!;
+    if(quote){if(character==='\\')index++;else if(character===quote)quote=undefined;continue;}
+    if(character==="'"||character==='"'||character==='`'){quote=character;continue;}
+    if(stop(character,depth))return index;
+    if('([{'.includes(character))depth++;else if(')]}'.includes(character))depth--;
+  }
+  return source.length;
+}
 function keyExpressions(source:string){
   const expressions:string[]=[];
   for(const match of source.matchAll(/\bt\(/gu)){
-    let depth=1,index=match.index!+2;
-    while(index<source.length&&depth){depth+=source[index]==='('?1:source[index]===')'?-1:0;index++;}
-    const argument=source.slice(match.index!+2,index-1);
-    expressions.push(argument.split(/,(?![^()]*\))/u)[0]!);
+    const start=match.index!+2,end=scan(source,start,(character,depth)=>character===')'&&depth===0);
+    const argument=source.slice(start,end);
+    expressions.push(argument.slice(0,scan(argument,0,(character,depth)=>character===','&&depth===0)));
   }
   return expressions;
 }

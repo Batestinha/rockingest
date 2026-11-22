@@ -243,6 +243,10 @@ function SourcesWorkspace({status:workspaceStatus,active,access,onOpen,onCounts,
 const operationModes={review_all:'Every climb is reviewed by a person before it is imported',
   review_doubts:'A person reviews climbs with readings the checks could not settle',automatic:'Automatic: no human review'};
 
+// Any climb at all, imported, listed, on its way, failed or to review; a gym or an archive has none of its own.
+const climbWork=(climbs:NonNullable<FactWorkspace['climbs']>)=>Boolean(climbs.imported||climbs.inventoryEntries||climbs.pendingAssembly||climbs.pendingDelivery
+  ||climbs.failedAssembly||climbs.failedDelivery||climbs.awaitingReview||climbs.issues.length);
+
 const searchable=(text:string)=>text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
 
 export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sourceId:string;initialDocumentId?:string|undefined;access:WorkspaceAccess;onBack:()=>void}){
@@ -572,8 +576,9 @@ export function FactReviewScreen({sourceId,initialDocumentId,access,onBack}:{sou
     </header>
       {climbsView?<section className="review-grid proposal-view-body" aria-label={t('Climbs')}><div className="review-list-content">
         {proposalMode?<ProposalReview sourceId={sourceId} access={access} operationMode={operationMode} onChanged={()=>void load()}/>:null}
-        {data?.climbs?<section className="source-climbs" aria-label={t('What this source gave')}><Title level={2} className="source-climbs-title">{t('What this source gave')}</Title>
-          <ClimbImports climbs={data.climbs}/></section>:data?<Empty description={t('No climbs from this source yet')}/>:<Spin/>}
+        {data?.climbs&&climbWork(data.climbs)?<section className="source-climbs" aria-label={t('What this source gave')}><Title level={2} className="source-climbs-title">{t('What this source gave')}</Title>
+          <ClimbImports climbs={data.climbs}/></section>:data?<Empty description={<><Text>{t('No climbs from this source yet')}</Text>
+            <Paragraph type="secondary" className="source-climbs-none">{t("A gym source gives its venue, not climbs. An archive's climbs show on each of its files, listed under it in Sources.")}</Paragraph></>}/>:<Spin/>}
         {data?.documentId&&!archiveWorkspace?<Collapse ghost items={[{key:'ledger',label:t('Sector inventory'),
           children:<SourceClimbLedgerPanel key={data.documentId} sourceId={sourceId} versionId={data.documentId}/>}]}/>:null}
         {feedbackHistory}

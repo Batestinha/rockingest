@@ -559,3 +559,4 @@ body{margin:0;min-width:320px;color:var(--workspace-24313f);background:var(--wor
 /* The source page opens on what the source gave (2026-11-21). */
 .source-climbs{margin:8px 0 16px}
 .source-climbs-title.ant-typography{font-size:18px;margin:0 0 8px}
+.source-climbs-none.ant-typography{max-width:520px;margin:8px auto 0}
