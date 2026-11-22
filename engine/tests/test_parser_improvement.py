@@ -349,7 +349,9 @@ class ParserPersistenceTests(unittest.TestCase):
             feedback.observe(db,row,graph,packet,checks,set())
             feedback.observe(db,row,graph,packet,checks,set())
             self.assertEqual(db.execute('SELECT count(*) n FROM parser_assessments WHERE revision_id=%s',(row['revision_id'],)).fetchone()['n'],1)
-            self.assertEqual(db.execute('SELECT count(*) n FROM decisions').fetchone()['n'],0)
+            # Parser feedback records no decision of its own (scoped to this reading: the module shares one database).
+            self.assertEqual(db.execute('SELECT count(*) n FROM decisions d JOIN facts f ON f.id=d.fact_id WHERE f.version_id=%s',
+                                        (row['version_id'],)).fetchone()['n'],0)
 
     def test_native_job_shares_queue_keeps_hold_and_retries_three_paid_failures(self):
         job,_,_,_,_=self.setup_job();request,payload=patch_request()
