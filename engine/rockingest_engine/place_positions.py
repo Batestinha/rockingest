@@ -1356,6 +1356,17 @@ def deliver(db, version, facts, reason):
 # sibling sources, guides and time-based dues (calibration retries are dispatched on every pass). 2026-11-08: every pass re-derived every finished source (~20 s of database
 # work every 25 s) because any fact written by a source still being read woke the whole pass.
 POSITIONS_RECHECK_SECONDS = 1800
+# Every version's forced recheck fell due in the same minute after a restart: the whole catalogue re-derived at once every
+# 30 min (2026-11-22 11:18 and 11:47, the database reading ~7 GB/min). Each version's clock is offset by up to
+# RECHECK_SPREAD_SECONDS (fixed per version), and at most RECHECKS_PER_PASS rechecks that only their age forces run per pass.
+RECHECK_SPREAD_SECONDS = 900
+RECHECKS_PER_PASS = 3
+
+
+def recheck_offset(key, seconds=RECHECK_SPREAD_SECONDS):
+    """A fixed per-version offset in [0, seconds): the same version always gets the same one."""
+    import zlib
+    return zlib.crc32(str(key).encode()) % max(1, int(seconds))
 # People's corrected points live in the owner, outside the token: they are read again at most this often
 # (one request per source, as the old five-minute re-derive made), and a change derives the source at once.
 HUMAN_RECHECK_SECONDS = 300
@@ -1462,7 +1473,7 @@ def version_tokens(db, version_ids, reuse=False):
     marks = token_changes.markers(db, stale) if stale else {}
     if marks is not None:
         moved = {key for key in stale if key not in _token_cache or _token_cache[key][2] != ('marker', marks.get(key))}
-        stale = [key for key in stale if key in moved or now - _token_cache[key][3] >= FULL_REHASH_SECONDS]
+        stale = [key for key in stale if key in moved or now - _token_cache[key][3] >= FULL_REHASH_SECONDS + recheck_offset(key)]
         for key, token in _read_version_tokens(db, stale).items():
             # The full rehash doubles as a standing parity check: a token that changed while its marker stood still is an
             # input the change log does not see. Counted and audited, never silent.
@@ -1569,6 +1580,7 @@ def schedule(db):
     versions = db.execute('''SELECT v.*,r.state AS interpretation_state FROM versions v JOIN sources s ON s.id=v.source_id JOIN interpretation_runs r ON r.version_id=v.id
         WHERE v.current AND s.retired_at IS NULL ''').fetchall()
     tokens = version_tokens(db, [version['id'] for version in versions])
+    aged_rechecks = 0
     for version in versions:
         key = str(version['id'])
         checked = _positions_checked.get(key)
@@ -1577,7 +1589,13 @@ def schedule(db):
         except human_positions.Unreachable:
             # Never a pass without the people's corrections (its positions are stored and delivered): asked again next pass.
             continue
-        if checked and checked[1:] == (tokens.get(key), paused, human) and time.monotonic() - checked[0] < POSITIONS_RECHECK_SECONDS:
+        unchanged = bool(checked) and checked[1:] == (tokens.get(key), paused, human)
+        aged = unchanged and time.monotonic() - checked[0] >= POSITIONS_RECHECK_SECONDS + recheck_offset(key)
+        if aged and aged_rechecks >= RECHECKS_PER_PASS:
+            aged = False  # its turn comes on a following pass
+        if aged:
+            aged_rechecks += 1
+        if unchanged and not aged:
             # Calibration retries waiting on a provider come back ready on their own schedule.
             try:
                 with db.transaction():

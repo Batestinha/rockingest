@@ -412,7 +412,8 @@ def cached_input_digest(db, version_id, *, clock=None):
                          (key,)).fetchone()['last']
     stamp = (marks.get(key), adopted)
     hit = _digests.get(key)
-    if hit and hit[0] == stamp and now - hit[2] < DIGEST_FULL_SECONDS:
+    from .place_positions import recheck_offset
+    if hit and hit[0] == stamp and now - hit[2] < DIGEST_FULL_SECONDS + recheck_offset(key):
         return hit[1]
     digest = input_digest(db, version_id)
     _digests[key] = (stamp, digest, now)
