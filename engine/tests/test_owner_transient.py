@@ -38,6 +38,8 @@ def owner(*answers):
             answer = calls.pop(0)
             if isinstance(answer, Exception):
                 raise answer
+            if isinstance(answer, tuple):
+                return Response(*answer)
             return Response(answer)
     return Client
 
@@ -64,6 +66,25 @@ class TheSnapshotFetch(unittest.TestCase):
         self.assertEqual(self.slept, list(assembly.SNAPSHOT_RETRY_WAITS))
         self.assertEqual(str(raised.exception), 'owner_snapshot_unavailable')
         self.assertEqual(raised.exception.detail, 'http_503')
+
+    def test_an_owner_500_naming_its_upstream_restarting_is_retried(self):
+        upstream = (500, '{"statusCode":500,"error":"Internal Server Error","message":"fetch failed: getaddrinfo ENOTFOUND rockexplorer-climbing"}')
+        self.assertEqual(self.fetch(owner(upstream, 200)), '{"sourceId": "s"}')
+        self.assertEqual(self.slept, [2])
+
+    def test_an_owner_500_still_upstream_after_the_waits_is_owner_unavailable(self):
+        closed = (500, '{"message":"terminated: other side closed"}')
+        with self.assertRaises(assembly.OwnerUnavailable) as raised:
+            self.fetch(owner(closed, closed, (500, '{"message":"climbing_unavailable"}'), closed))
+        self.assertEqual(raised.exception.detail, 'http_500')
+
+    def test_any_other_owner_500_fails_at_once_with_its_status(self):
+        with self.assertRaises(RuntimeError) as raised:
+            self.fetch(owner((500, '{"message":"Cannot read properties of undefined (reading \'records\')"}')))
+        self.assertNotIsInstance(raised.exception, assembly.OwnerUnavailable)
+        self.assertEqual(str(raised.exception), 'climb_identity_unavailable')
+        self.assertEqual(raised.exception.detail, 'http_500')
+        self.assertEqual(self.slept, [])
 
     def test_a_refusal_that_is_not_passing_fails_at_once(self):
         with self.assertRaises(RuntimeError) as raised:

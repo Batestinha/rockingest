@@ -364,6 +364,19 @@ class OwnerUnavailable(RuntimeError):
 # source, an oversized body) is not passing and fails at once, as before.
 OWNER_TRANSIENT_STATUS = frozenset({429, 502, 503, 504})
 SNAPSHOT_RETRY_WAITS = (2, 5, 10)
+# The owner API answers 500 while the climbing service behind it is recreated (r2110, 2026-11-22 08:40:15: "fetch failed:
+# getaddrinfo ENOTFOUND rockexplorer-climbing", "terminated: other side closed", climbing_unavailable): one completion's
+# workflow ended in ERROR. A 500 naming such an upstream failure is passing; any other 500 still fails at once.
+UPSTREAM_PASSING = ('climbing_unavailable', 'fetch failed', 'other side closed', 'terminated', 'ECONNREFUSED', 'ECONNRESET',
+                    'ENOTFOUND', 'EAI_AGAIN', 'socket hang up')
+
+
+def passing_upstream(response):
+    """Whether an owner 500 says only that the service behind it was unreachable for a moment."""
+    if response.status_code != 500 or len(response.content) > 65536:
+        return False
+    text = response.text or ''
+    return any(marker in text for marker in UPSTREAM_PASSING)
 
 
 def _snapshot_text(source_id, *, sleep=time.sleep):
@@ -378,11 +391,13 @@ def _snapshot_text(source_id, *, sleep=time.sleep):
         except httpx.TransportError as error:
             passing = type(error).__name__
             continue
-        if response.status_code in OWNER_TRANSIENT_STATUS:
+        if response.status_code in OWNER_TRANSIENT_STATUS or passing_upstream(response):
             passing = 'http_' + str(response.status_code)
             continue
         if not response.is_success or len(response.content) > 32 * 1024 * 1024:
-            raise RuntimeError('climb_identity_unavailable')
+            error = RuntimeError('climb_identity_unavailable')
+            error.detail = 'http_' + str(response.status_code)
+            raise error
         return response.text
     error = OwnerUnavailable('owner_snapshot_unavailable')
     error.detail = passing
