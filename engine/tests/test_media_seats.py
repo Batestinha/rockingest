@@ -59,10 +59,47 @@ class _Db:
             return _Result({'n': 0})
         if sql.lstrip().startswith('SELECT id,attempt,kind,version_id,ordinal FROM units'):
             return _Result({'id': 'u1', 'attempt': 0, 'kind': 'climb_topo_verify', 'version_id': 'v', 'ordinal': 1})
+        if "configuration->'mediaSeats'" in sql:
+            return _Result({'m': None})
         if sql.lstrip().startswith('UPDATE units SET workflow_id'):
             self.writes.append(params)
             return _Result()
         raise AssertionError('unexpected query: ' + sql[:90])
+
+
+class TheRuntimeWidth(unittest.TestCase):
+    """19j: settings.configuration.mediaSeats narrows the width without a rebuild, within a minute."""
+    def setUp(self):
+        media_seats._limits.update(at=None, value=(media_seats.SEATS, media_seats.BACKLOG))
+
+    tearDown = setUp
+
+    class Settings:
+        def __init__(self, value): self.value, self.reads = value, 0
+        def execute(self, sql, params=None):
+            self.reads += 1
+            value = self.value
+            class R:
+                def fetchone(self): return {'m': value}
+            return R()
+
+    def test_a_missing_key_keeps_the_defaults(self):
+        self.assertEqual(media_seats.limits(self.Settings(None), clock=lambda: 0.0), (3, 50))
+
+    def test_a_change_takes_effect_within_a_minute_and_is_clamped(self):
+        db = self.Settings({'seats': 2, 'backlog': 80})
+        self.assertEqual(media_seats.limits(db, clock=lambda: 0.0), (2, 80))
+        db.value = {'seats': 1}
+        self.assertEqual(media_seats.limits(db, clock=lambda: 30.0), (2, 80), 'kept for SETTINGS_SECONDS')
+        self.assertEqual(media_seats.limits(db, clock=lambda: 61.0), (1, 50))
+        db.value = {'seats': 9, 'backlog': 'x'}
+        self.assertEqual(media_seats.limits(db, clock=lambda: 122.0), (3, 50), 'never wider than the approved 3')
+        self.assertEqual(db.reads, 3)
+
+    def test_the_dispatch_uses_the_runtime_width(self):
+        self.assertEqual(media_seats.seats(60, (2, 50)), 2)
+        self.assertEqual(media_seats.seats(60, (3, 80)), 1)
+        self.assertIn('media_seats.limits(db)', inspect.getsource(engine_db._dispatch_media))
 
 
 class TheDispatch(unittest.TestCase):

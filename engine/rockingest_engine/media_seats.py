@@ -18,6 +18,11 @@ import time
 
 SEATS = 3
 BACKLOG = 50
+# Tunable without a rebuild (sidecar-e7, 19j): settings.configuration.mediaSeats {seats, backlog}, read at most every
+# SETTINGS_SECONDS; a missing or unreadable key keeps SEATS / BACKLOG. Seats are clamped to 1..SEATS: the setting can only
+# narrow the approved width (19g's first hour: media's extra seats took every start from the p9 climb questions).
+SETTINGS_SECONDS = 60
+_limits = {'at': None, 'value': (SEATS, BACKLOG)}
 # One read per source per process every CACHE_SECONDS (3 processes call _dispatch_media: the engine and both inference workers).
 # On live, Cabo's read is ~19k buffers, 98 % shared hits, 45 ms warm (sidecar-31's EXPLAIN, 2026-11-22 13:5x): every 10 min it
 # costs ~100 buffer touches a second in all, and the seat count and the photo order need no fresher view.
@@ -26,9 +31,34 @@ SEAT = 'rocksuite.media_lane_seat'
 _held = {}
 
 
-def seats(holding_units):
-    """Media units a source may have queued at once."""
-    return SEATS if holding_units > BACKLOG else 1
+def limits(db, *, clock=time.monotonic):
+    """(seats, backlog) from the runtime settings, else the defaults."""
+    now = clock()
+    if _limits['at'] is not None and now - _limits['at'] < SETTINGS_SECONDS:
+        return _limits['value']
+    seats, backlog = SEATS, BACKLOG
+    try:
+        row = db.execute("SELECT configuration->'mediaSeats' AS m FROM settings WHERE id=1").fetchone()
+        chosen = row['m'] if row else None
+    except Exception:
+        chosen = None
+    if isinstance(chosen, dict):
+        try:
+            seats = max(1, min(SEATS, int(chosen.get('seats', SEATS))))
+        except (TypeError, ValueError):
+            seats = SEATS
+        try:
+            backlog = max(0, int(chosen.get('backlog', BACKLOG)))
+        except (TypeError, ValueError):
+            backlog = BACKLOG
+    _limits.update(at=now, value=(seats, backlog))
+    return _limits['value']
+
+
+def seats(holding_units, limit=None):
+    """Media units a source may have queued at once, under `limit` = (seats, backlog) (limits(); the defaults if omitted)."""
+    width, backlog = limit or (SEATS, BACKLOG)
+    return width if holding_units > backlog else 1
 
 
 def photos(db, version_id, *, clock=time.monotonic):

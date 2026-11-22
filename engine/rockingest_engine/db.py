@@ -398,7 +398,7 @@ def _dispatch_media(db,version_id,kinds):
                      WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL AND u.workflow_id IS NOT NULL
                      AND w.status IN ('ENQUEUED','PENDING')''',(version_id,kinds)).fetchone()['n']
     held=media_seats.photos(db,version_id)
-    if busy and busy>=media_seats.seats(media_seats.holding_units(held)):
+    if busy and busy>=media_seats.seats(media_seats.holding_units(held),media_seats.limits(db)):
         return None
     from .climb_release import units as releasing
     first=db.execute('''SELECT id,attempt,kind,version_id,ordinal FROM units WHERE version_id=%s AND kind=ANY(%s)
