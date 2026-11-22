@@ -382,9 +382,14 @@ def _dispatch_media(db,version_id,kinds):
     """One photo check or topo verification of a source in flight, beside its extract lane, at the tier of the climbs it
     releases. Ranking, the requirement boundary, the pause and source order apply exactly as in the extract lane; a unit
     that releases no climb waits only while fewer than MEDIA_TIER_FREE such units are queued in all."""
-    if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+    # One in flight per source, up to media_seats.SEATS while more than media_seats.BACKLOG of its open media units are on
+    # photos holding a live climb (19g): an extra seat takes only climb-holding work, at its own tier.
+    from . import media_seats
+    busy=db.execute('''SELECT count(*) AS n FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
                      WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
-                     AND w.status IN ('ENQUEUED','PENDING') LIMIT 1''',(version_id,kinds)).fetchone():
+                     AND w.status IN ('ENQUEUED','PENDING')''',(version_id,kinds)).fetchone()['n']
+    held=media_seats.photos(db,version_id)
+    if busy and busy>=media_seats.seats(media_seats.holding_units(held)):
         return None
     from .climb_release import units as releasing
     first=db.execute('''SELECT id,attempt,kind,version_id,ordinal FROM units WHERE version_id=%s AND kind=ANY(%s)
@@ -393,7 +398,7 @@ def _dispatch_media(db,version_id,kinds):
     if not first:
         return None
     from .climb_work_order import preparation,record_admission
-    row=preparation(db,first,kinds)
+    row=preparation(db,first,kinds,held=held)
     if not row:
         return None
     from .inference_admission import dispatch_paused
@@ -402,6 +407,9 @@ def _dispatch_media(db,version_id,kinds):
         return None
     from .inference_lanes import MEDIA_KINDS,MEDIA_TIER_FREE,LAST_WAKING_TIER,media_priority,tier_free
     priority=media_priority(db,row)
+    if busy and tier_free(priority):
+        return None  # An extra seat is for work that releases a climb.
+    seat=busy+1 if busy else 0
     # Only tier-free units queued less than AGED_LIFT_SECONDS count: older ones wait for their aged lift
     # (inference_lanes.lift_aged), and counted they closed this lane for days (2026-11-21: ~1,200 photo checks and topo
     # verifications never queued since 11-14).
@@ -415,6 +423,10 @@ def _dispatch_media(db,version_id,kinds):
     db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(workflow_id,row['id']))
     enqueue(db,'unit',workflow_id,[str(row['id']),row['attempt']],queue='inference',priority=priority)
     record_admission(db,row)
+    if seat:
+        asset=(row.get('input') or {}).get('assetId')
+        audit(db,None,media_seats.SEAT,str(version_id),{'seat':seat,'unitId':str(row['id']),'kind':row['kind'],'assetId':asset,
+              'climbs':held.get(str(asset),(0,0))[0] if asset else 0,'priority':priority,'policy':'media-seats-v1'})
     return workflow_id
 
 
