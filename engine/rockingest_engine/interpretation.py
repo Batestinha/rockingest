@@ -862,6 +862,9 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
         db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
             WHERE id=%s''',(Jsonb({'replacedByIdentityHandoff':str(replacement),
                 'policy':IDENTITY_HANDOFF_POLICY,'acceptedCoverage':False}),unit['id']))
+        # Its requirements now list the replacement, and their climbs are judged again (climb_requirements.relink_replaced).
+        from .climb_requirements import relink_replaced
+        relink_replaced(db,unit['version_id'],unit['id'],replacement)
         audit(db,None,'interpretation.identity_handoff',row['id'],
               {'previousWorkId':str(unit['id']),'workId':str(replacement),
                'previousEvidenceBlob':unit['input']['evidenceBlob'],

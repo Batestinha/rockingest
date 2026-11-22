@@ -67,6 +67,22 @@ def finish(db, identifier, state, *, receipt=None, reason=None):
     return changed or current
 
 
+def relink_replaced(db, version_id, old_unit, new_unit):
+    """A unit closed as replaced (an identity handoff) leaves its requirements to its replacement: they list it too, and
+    their current consumers are judged again. Without this the requirement listed only the closed unit, nothing was open
+    and nothing woke its climb (Vivendas, Pedra Amarela inventory rechecks, 2026-11-22: their requirements carry no
+    rootId, so not even the replacement's completion reached them). Returns the requirement ids relinked."""
+    relinked = [str(r['id']) for r in db.execute('''UPDATE climb_requirements
+        SET work_ids=ARRAY(SELECT DISTINCT x FROM unnest(work_ids||ARRAY[%s::uuid]) x ORDER BY x)
+        WHERE version_id=%s AND %s::uuid=ANY(work_ids) AND NOT %s::uuid=ANY(work_ids) RETURNING id''',
+        (str(new_unit), version_id, str(old_unit), str(new_unit))).fetchall()]
+    if relinked:
+        db.execute(f'''UPDATE climb_work w SET generation=generation+1,updated_at=now()
+            WHERE w.state NOT IN ('superseded','withdrawn') AND EXISTS(SELECT 1 FROM climb_dependencies d WHERE d.work_id=w.id
+                AND d.generation={current_generation_sql()} AND d.requirement_id=ANY(%s::uuid[]))''', (relinked,))
+    return relinked
+
+
 def attach(db, work_id, generation, requirements, *, blocking=True):
     for requirement in requirements:
         db.execute('''INSERT INTO climb_dependencies(work_id,generation,requirement_id,blocking)
