@@ -153,3 +153,12 @@ def same(a,b,path='$'):
 def inspect_source_row():
     import inspect
     return inspect.getsource(views.source_row)
+
+
+class TheOverviewWatcherDisarms(unittest.TestCase):
+    """19g: a closed or hidden Sources tab stops the overview watcher after 90 s (the web polls every 15 s while visible)."""
+    def test_ninety_seconds_after_the_last_view_the_watcher_rests(self):
+        import inspect
+        self.assertEqual(views.VIEW_IDLE_SECONDS, 90)
+        self.assertGreater(views.VIEW_IDLE_SECONDS, 15 * 4, 'a visible tab polling every 15 s keeps it armed')
+        self.assertIn('if time.monotonic() - _last_viewed > VIEW_IDLE_SECONDS:\n            continue', inspect.getsource(views._watch_rows))

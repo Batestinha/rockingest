@@ -246,8 +246,10 @@ MISSING_ROWS_POLL_MS = 2000
 WATCH_SECONDS = 45
 # The watcher keeps saved rows current only while someone looks at the Sources page: with nobody on it,
 # its fingerprint of every source and the row rebuilds it queued were most of a quiet engine's database
-# time (2026-11-09). The first page visit after a quiet spell runs a watch pass at once.
-VIEW_IDLE_SECONDS = 300
+# time (2026-11-09). The first page visit after a quiet spell runs a watch pass at once. The web polls
+# /sources-overview/v2 every 15 s only while the tab is visible (fdd22e, 2026-11-22), so a closed or hidden
+# tab disarms the watcher after 90 s instead of 5 min (each watched minute read ~6-8 GB, b9 13:53).
+VIEW_IDLE_SECONDS = 90
 _last_viewed = 0.0
 CHURN_REBUILD_SECONDS = 180
 _rows = {}
