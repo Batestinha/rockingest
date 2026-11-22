@@ -194,5 +194,27 @@ class ThePass(unittest.TestCase):
         self.assertEqual(self.state(req), {'state': 'pending', 'reason': None})
 
 
+@unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
+class JoiningTheRecoveryKeepsTheAssessment(unittest.TestCase):
+    """climb_requirements.require MERGES work ids (a union), so the requirement keeps its climb_assess unit when ask()
+    joins the recovery: the stall scope and the next judgement read the same requirement (sidecar-e7's 19g2 review)."""
+    def test_a_requirement_that_lists_its_assessment_keeps_it_after_the_recovery_is_joined(self):
+        import psycopg
+        from psycopg.rows import dict_row
+        from rockingest_engine import climb_requirements as requirements
+        db = psycopg.connect(os.environ['ENGINE_DATABASE_URL'], row_factory=dict_row)
+        self.addCleanup(db.close)
+        db.execute('''CREATE TEMP TABLE climb_requirements(id uuid PRIMARY KEY,version_id uuid,resource_key text,kind text,
+            input_sha256 text,input jsonb,work_ids uuid[],state text DEFAULT 'pending',receipt jsonb,reason text,updated_at timestamptz)''')
+        version, assessment, recovery = str(uuid4()), str(uuid4()), str(uuid4())
+        inputs = {'question': {'element': 'location'}, 'slice': 'abc'}
+        first = requirements.require(db, version, 'climb', 'omission:location', inputs, work_ids=[assessment])
+        joined = requirements.require(db, version, 'climb', 'omission:location', inputs, work_ids=[recovery])
+        self.assertEqual(joined['id'], first['id'], 'the same requirement')
+        self.assertEqual(sorted(str(w) for w in joined['work_ids']), sorted([assessment, recovery]))
+        again = requirements.require(db, version, 'climb', 'omission:location', inputs, work_ids=[recovery])
+        self.assertEqual(len(again['work_ids']), 2, 'joining it again changes nothing')
+
+
 if __name__ == '__main__':
     unittest.main()
