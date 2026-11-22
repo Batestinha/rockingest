@@ -67,14 +67,17 @@ class _Queue:
     def floor_queued(self, db):
         return any(p == lanes.CLIMB_FLOOR_PRIORITY for p, _, _ in self.queued.values())
 
-    def served(self, db, now):
-        lo, hi = lanes.CLIMB_FLOOR_TIERS
-        return any(self.now - t < lanes.CLIMB_FLOOR_SECONDS for t, p in self.starts if lo <= p <= hi) or \
-            any(self.now - t < lanes.CLIMB_FLOOR_SECONDS for t in self.lifts)
+    def lifted(self, db, now):
+        return any(self.now - t < lanes.CLIMB_FLOOR_SECONDS for t in self.lifts)
 
-    def oldest(self, db):
+    def starved(self, db, now):
         lo, hi = lanes.CLIMB_FLOOR_TIERS
-        rows = sorted((c, w) for w, (p, c, k) in self.queued.items() if lo <= p <= hi)
+        queued = {p for p, _, _ in self.queued.values() if lo <= p <= hi}
+        started = {p for t, p in self.starts if self.now - t < lanes.CLIMB_FLOOR_SECONDS}
+        return sorted(queued - started)
+
+    def oldest(self, db, tiers):
+        rows = sorted((c, w) for w, (p, c, k) in self.queued.items() if p in tiers)
         if not rows:
             return None
         c, w = rows[0]
@@ -91,7 +94,8 @@ class _Queue:
     def patches(self, room=0, reserve=None):
         reserve_left = (lambda db: fb.CLIMB_PER_HOUR - sum(1 for t in self.lifts if self.now - t < 3600)) if reserve is None else (lambda db: reserve)
         return [patch.object(lanes, '_climb_floor_queued', side_effect=self.floor_queued),
-                patch.object(lanes, '_climb_tiers_served', side_effect=self.served),
+                patch.object(lanes, '_climb_floor_lifted', side_effect=self.lifted),
+                patch.object(lanes, '_climb_tiers_starved', side_effect=self.starved),
                 patch.object(lanes, '_climb_tiers_oldest', side_effect=self.oldest),
                 patch.object(fb, 'room', return_value=room), patch.object(fb, 'climb_room', side_effect=reserve_left),
                 patch.object(fb, 'record', side_effect=self.record),
@@ -121,12 +125,13 @@ class TheClimbFloor(unittest.TestCase):
         q = _Queue()
         q.queued = {'p9-new': [9, 500.0, 'climb_assess'], 'p9-old': [9, 100.0, 'climb_assess'], 'p6': [6, 300.0, 'climb_photo_check'],
                     'mapcal': [5, 10.0, 'map_calibration']}
-        q.starts = [(0.0, 9)]
+        q.starts = [(0.0, 9), (0.0, 6)]
         q.now = 600.0
-        self.assertIsNone(_with(q.patches(room=5), lambda: lanes.lift_climb_floor(q)), 'served 10 min ago')
+        self.assertIsNone(_with(q.patches(room=5), lambda: lanes.lift_climb_floor(q)), 'both tiers served 10 min ago')
         q.now = 901.0
         lifted = _with(q.patches(room=5), lambda: lanes.lift_climb_floor(q))
         self.assertEqual((lifted['workflowId'], lifted['from'], lifted['to']), ('p9-old', 9, lanes.CLIMB_FLOOR_PRIORITY))
+        self.assertEqual(lifted['starvedTiers'], [6, 9], 'the oldest among the starved tiers')
         q.now = 1100.0
         self.assertIsNone(_with(q.patches(room=5), lambda: lanes.lift_climb_floor(q)), 'one waits at the floor already')
         del q.queued['p9-old']
@@ -142,6 +147,24 @@ class TheClimbFloor(unittest.TestCase):
         q.now = 5000.0
         self.assertIsNone(_with(q.patches(room=0, reserve=0), lambda: lanes.lift_climb_floor(q)), 'reserve spent too')
         self.assertEqual(fb.CLIMB_PER_HOUR, 4)
+
+    def test_another_tiers_starts_never_reset_a_tiers_clock(self):
+        # sidecar-e7's review (15:44): p6 started every few minutes while p8 waited 148 min and p9 60 min.
+        q = _Queue()
+        q.queued = {'p9-a': [9, -5000.0, 'climb_assess'], 'p6-x': [6, 0.0, 'climb_topo_verify']}
+        q.starts = [(-60.0, 9)]
+        lifted_at = None
+        while q.now < 3600 and lifted_at is None:
+            if q.now % 300 == 0:  # a p6 start every 5 min, and its tier refilled at once
+                q.starts.append((q.now, 6))
+            if q.now % lanes.RETIER_EVERY_SECONDS == 0:
+                got = _with(q.patches(room=5), lambda: lanes.lift_climb_floor(q))
+                if got:
+                    self.assertEqual((got['workflowId'], got['starvedTiers']), ('p9-a', [9]))
+                    lifted_at = q.now
+            q.now += 10.0
+        self.assertIsNotNone(lifted_at, 'p9 was lifted although p6 kept starting')
+        self.assertLessEqual(lifted_at - (-60.0), lanes.CLIMB_FLOOR_SECONDS + lanes.RETIER_EVERY_SECONDS)
 
     def test_the_floor_takes_the_budget_before_an_aged_lift(self):
         source = inspect.getsource(lanes.retier_queued)
