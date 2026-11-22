@@ -969,6 +969,11 @@ def attempt_unit(unit_id, attempt):
                 if coordinate_failed(db, locked, code):
                     schedule_next(db, unit['version_id'])
                     return {'coordinateCheckUnanswered': code}
+            if locked['kind'] == 'climb_topo_verify':
+                from .topo_unanswered import failed as topo_failed
+                if topo_failed(db, locked, code):
+                    schedule_next(db, unit['version_id'])
+                    return {'topoVerificationUnanswered': code}
             if blocked:
                 from .capture import CAPTURE_BLOCKED
                 source = db.execute('SELECT s.id,s.display_name FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=%s',

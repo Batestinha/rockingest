@@ -659,6 +659,9 @@ def maintain(db):
     from .climb_retraction import maintain as retract_held_values
     # Its candidate read is the heaviest climb maintenance read on a restart wave: 120 s, not the connection's 30 s.
     guarded(db, 'retraction', retract_held_values, timeout_seconds=RETRACTION_TIMEOUT_SECONDS)
+    # An unanswered topo verification reopens once when another provider is available (topo_unanswered).
+    from .topo_unanswered import maintain as reopen_unanswered_topos
+    guarded(db, 'topo_unanswered', reopen_unanswered_topos)
     # A deploy that changes how climbs are judged asks its guard-held climbs again, once and paced (deploy_rejudge).
     from .deploy_rejudge import maintain as rejudge_after_deploy
     guarded(db, 'deploy_rejudge', rejudge_after_deploy)
