@@ -25,7 +25,7 @@ def candidate(payload, result):
     if kind in ('review_interpretation', 'inspect_interpretation', 'diagnose_interpretation'):
         return payload['candidate']
     if kind == 'repair_interpretation':
-        return k.apply_patch(payload['candidate'], result, payload['baseRevision'])
+        return k.apply_patch(payload['candidate'], result, payload['baseRevision'], payload.get('findings', []))
     if kind == 'understand':
         return result
     raise ValueError('unsupported_native_response_kind')
