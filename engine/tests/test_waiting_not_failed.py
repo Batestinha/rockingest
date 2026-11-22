@@ -39,6 +39,25 @@ class WaitingIsNotFailing(unittest.TestCase):
         processing.reflect_failed_work(self.db, candidate)
         self.assertEqual(candidate['errors'], ['required_work_failed:omission'])
 
+    def test_an_operators_hold_waits_and_is_not_a_failure(self):
+        # sidecar-e7, 2026-11-22: the 11-21 REGION map hold made 137 climbs say required_work_failed:omission:guidebook_map.
+        self.requirement('omission:guidebook_map', 'operator_held:container_region_20261121')
+        candidate = {'_workId': self.work, '_generation': 3, 'records': [{}], 'errors': []}
+        processing.reflect_failed_work(self.db, candidate)
+        self.assertEqual(candidate['errors'], [], 'held, not failed')
+        self.requirement('omission:line', 'operator_heldX')
+        processing.reflect_failed_work(self.db, candidate)
+        self.assertEqual(candidate['errors'], ['required_work_failed:omission:line'], 'only the prefix with its colon is a hold')
+
+
+class TheWaitPrefixesAreOneList(unittest.TestCase):
+    def test_every_prefix_is_passed_to_the_query(self):
+        import inspect
+        source = inspect.getsource(processing.reflect_failed_work)
+        self.assertIn('unnest(%s::text[]) p WHERE starts_with(u.error_code,p)', source)
+        self.assertIn('list(WAIT_PREFIXES)', source)
+        self.assertIn('operator_held:', processing.WAIT_PREFIXES)
+
 
 if __name__ == '__main__':
     unittest.main()

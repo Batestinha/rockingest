@@ -66,7 +66,10 @@ def declared_pending(candidate, element):
 # A unit's code that says its work waits its turn (capacity, an account, a worker's recovery), not that it failed
 # (ingestion speed, 2026-11-20: 110 climbs said required_work_failed while every one only waited:
 # inference_account_wait 60, worker_recovery 16, host_capacity_paused 5).
-WAIT_PREFIXES = ('host_', 'inference_')
+# An operator's audited hold (operator_held:<reason>) waits for its fix as well, as the issue views already say (views.py):
+# it is a visible hold, never a failure (sidecar-e7, 2026-11-22: the 11-21 REGION map hold made 137 climbs also say
+# required_work_failed:omission:guidebook_map, and the backlog reports counted it as a failed omission question).
+WAIT_PREFIXES = ('host_', 'inference_', 'operator_held:')
 
 
 def waiting_codes():
@@ -85,8 +88,8 @@ def reflect_failed_work(db, candidate):
         WHERE d.work_id=%s AND d.generation=%s AND d.blocking
           AND r.state NOT IN ('verified','absent') AND
           (r.state='failed' OR EXISTS(SELECT 1 FROM units u WHERE u.id=ANY(r.work_ids) AND u.error_code IS NOT NULL AND u.completed_at IS NULL
-            AND NOT (u.error_code=ANY(%s) OR starts_with(u.error_code,%s) OR starts_with(u.error_code,%s))))
-        ORDER BY r.id LIMIT 513''', (candidate['_workId'], candidate['_generation'], waiting_codes(), *WAIT_PREFIXES)).fetchall()
+            AND NOT (u.error_code=ANY(%s) OR EXISTS(SELECT 1 FROM unnest(%s::text[]) p WHERE starts_with(u.error_code,p)))))
+        ORDER BY r.id LIMIT 513''', (candidate['_workId'], candidate['_generation'], waiting_codes(), list(WAIT_PREFIXES))).fetchall()
     if len(failures) > 512:
         raise ValueError('climb_processing_bound')
     if failures:
