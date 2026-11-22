@@ -384,10 +384,11 @@ if __name__ == '__main__':
 
 
 class OffIn19k(unittest.TestCase):
-    """19k: the pass is off until 19l's incremental cycle map; disabled, it reads nothing."""
+    """19k switched the pass off; 19l turns it on again with the incremental cycle map. Disabled, it reads nothing."""
     def test_disabled_it_touches_no_database(self):
         class NoDb:
             def execute(self, *a, **k):
                 raise AssertionError('a disabled pass must not touch the database')
-        self.assertFalse(stalls.ENABLED)
-        self.assertEqual(stalls.maintain(NoDb(), clock=lambda: 10 ** 9), {'stalled': [], 'released': []})
+        self.assertTrue(stalls.ENABLED, 'on again in 19l')
+        with patch.object(stalls, 'ENABLED', False):
+            self.assertEqual(stalls.maintain(NoDb(), clock=lambda: 10 ** 9), {'stalled': [], 'released': []})

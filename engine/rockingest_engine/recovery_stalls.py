@@ -23,9 +23,10 @@ from .db import stable_id
 
 # Off in 19k (sidecar-e7, 2026-11-22): each judged requirement read its version's recovery rounds with their whole input
 # (_recoveries; ~12,974 Cabo rows, ~25 MB detoasted per requirement), ~4-9 GB of units TOAST per pass, the first pass at
-# process start: 19j's restart minute read units TOAST at 5.95 GB/min (quality). 19l turns it on again with an incremental
-# per-version cycle map. Disabled, a pass touches no database; the marks it wrote stay as labels.
-ENABLED = False
+# process start: 19j's restart minute read units TOAST at 5.95 GB/min (quality). On again in 19l: rounds are read through
+# the incremental per-version cycle map (_cycle_map; only new rounds are detoasted, at most FULL_READS_PER_PASS versions
+# read in full per pass), recovery rows by key without input. Disabled, a pass touches no database.
+ENABLED = True
 PASS_SECONDS = 900
 STALL_MINUTES = 60
 UNDISPATCHED_MINUTES = 120
