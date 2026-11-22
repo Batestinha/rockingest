@@ -671,8 +671,14 @@ def _subject(db, entity_key):
 
 
 def _approved(db, version_id, subject_key):
-    return bool(db.execute('''SELECT 1 FROM facts f JOIN decisions d ON d.fact_id=f.id WHERE f.version_id=%s AND f.subject_key=%s
-        AND d.decision='approved' LIMIT 1''', (version_id, subject_key)).fetchone())
+    """Whether the subject's CURRENT reading carries an approval: on a current fact itself, or inherited by a re-read fact
+    (inherited_decision_id). A superseded or removed fact's approval does not vouch for the current reading (ingestion
+    quality, 2026-11-22: ~340 subjects lost approval by this, all retired identities: 0 person approvals, 0 current facts,
+    0 inheritance gaps; sidecar-e7 approved). The current facts are read through facts_subject_current; the old join of
+    any fact to its decisions was a seq scan of the whole facts heap whenever the subject had none (LIMIT-1 trap)."""
+    return bool(db.execute('''SELECT 1 FROM facts f WHERE f.subject_key=%s AND f.version_id=%s AND NOT f.superseded AND NOT f.removed
+        AND EXISTS(SELECT 1 FROM decisions d WHERE d.decision='approved' AND (d.fact_id=f.id OR d.id=f.inherited_decision_id))
+        LIMIT 1''', (subject_key, version_id)).fetchone())
 
 
 def _store(db, version, entity, value, source, citation_fact, unit_id, origin, note='Approximate position calculated from the source sketch map.'):

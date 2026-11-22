@@ -3,7 +3,7 @@ import inspect
 import unittest
 from pathlib import Path
 
-from rockingest_engine import db, place_positions
+from rockingest_engine import db
 
 MIGRATION = Path(db.__file__).with_name('migration_067.sql').read_text()
 
@@ -20,10 +20,9 @@ class TheIndex(unittest.TestCase):
         self.assertLess(source.index('migration_066.sql'), source.index('migration_067.sql'))
         self.assertIn('installed < 66', source)
 
-    def test_the_approved_probe_needs_it_it_reads_superseded_facts_too(self):
-        source = inspect.getsource(place_positions._approved)
-        self.assertIn('f.subject_key=%s', source)
-        self.assertNotIn('superseded', source)
+    def test_subject_only_reads_remain_that_no_partial_index_serves(self):
+        from rockingest_engine import source_map_figures
+        self.assertIn('EXISTS(SELECT 1 FROM facts f WHERE f.subject_key=e.key) AS has_facts', inspect.getsource(source_map_figures))
 
 
 if __name__ == '__main__':
