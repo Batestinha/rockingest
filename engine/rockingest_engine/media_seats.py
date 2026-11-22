@@ -10,13 +10,18 @@ While more than BACKLOG of a source's open, undispatched, due media units belong
 have up to SEATS media units queued at once. An extra seat takes only climb-holding work: tier-free units keep their one seat
 and MEDIA_TIER_FREE. Each keeps its own tier priority in the shared queue, so interpretation and other sources keep their turns.
 Within a source, the photo whose preparation holds the most climbs goes first (prefer), so the extra share becomes deliveries
-soonest. Counts are one bounded read per source, cached CACHE_SECONDS; every extra-seat dispatch is audited (SEAT).
+soonest. Counts are one bounded read per source, cached CACHE_SECONDS, joining a photo's requirements through their indexed
+resource_key ('photo:' || asset, the same as input.assetId for every photo-preparation requirement on 2026-11-22) rather than
+reading each requirement's input; every extra-seat dispatch is audited (SEAT).
 """
 import time
 
 SEATS = 3
 BACKLOG = 50
-CACHE_SECONDS = 120
+# One read per source per process every CACHE_SECONDS (3 processes call _dispatch_media: the engine and both inference workers).
+# On live, Cabo's read is ~19k buffers, 98 % shared hits, 45 ms warm (sidecar-31's EXPLAIN, 2026-11-22 13:5x): every 10 min it
+# costs ~100 buffer touches a second in all, and the seat count and the photo order need no fresher view.
+CACHE_SECONDS = 600
 SEAT = 'rocksuite.media_lane_seat'
 _held = {}
 
@@ -41,7 +46,7 @@ def photos(db, version_id, *, clock=time.monotonic):
               AND (u.retry_at IS NULL OR u.retry_at<=now()) AND u.input ? 'assetId'
             GROUP BY 1)
         SELECT o.asset, o.n units, count(DISTINCT cw.id) climbs FROM open o
-        JOIN climb_requirements r ON r.version_id=%s AND r.kind='photo-preparation' AND r.input->>'assetId'=o.asset
+        JOIN climb_requirements r ON r.version_id=%s AND r.resource_key='photo:'||o.asset AND r.kind='photo-preparation'
           AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL)
         JOIN climb_dependencies d ON d.requirement_id=r.id AND d.blocking
         JOIN climb_work cw ON cw.id=d.work_id AND d.generation={current_generation_sql('cw')}
