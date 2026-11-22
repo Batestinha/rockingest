@@ -45,9 +45,12 @@ def maintain(db, *, clock=None):
     if now - _checked[0] < RETRY_EVERY_SECONDS:
         return []
     _checked[0] = now
-    rows = db.execute("""SELECT DISTINCT ON (a.resource_id, coalesce(a.details->>'key', a.details->>'requestId'))
+    # The id range first, materialized: with the action in the same scan the planner ANDs it with audit_resource_action_time,
+    # whose leading column is resource_id, and reads that whole index (cost 180k on live, 2026-11-22); this is a pkey range.
+    rows = db.execute("""WITH recent AS MATERIALIZED (SELECT id, action FROM audit WHERE id > (SELECT coalesce(max(id), 0) FROM audit) - %s)
+        SELECT DISTINCT ON (a.resource_id, coalesce(a.details->>'key', a.details->>'requestId'))
             a.resource_id::text root, coalesce(a.details->>'key', a.details->>'requestId') key, a.details->>'requestId' "requestId"
-        FROM audit a WHERE a.id > (SELECT coalesce(max(id), 0) FROM audit) - %s AND a.action=%s AND a.details->>'code'=%s
+        FROM recent r JOIN audit a ON a.id=r.id WHERE r.action=%s AND a.details->>'code'=%s
         ORDER BY a.resource_id, coalesce(a.details->>'key', a.details->>'requestId'), a.id DESC""", (WINDOW, YIELDED, BUSY)).fetchall()
     roots = sorted({r['root'] for r in rows})
     idle = {}
@@ -73,11 +76,15 @@ def maintain(db, *, clock=None):
             WHERE work_ids @> ARRAY[%s::uuid] AND state='pending' AND starts_with(kind, 'omission:')""", (request,)).fetchall()] if request else []
         work = []
         if requirements:
+            # A climb already waiting to be judged again is not bumped a second time (book_reading's rule, sidecar-e7 11-21).
             work = [r['id'] for r in db.execute("""UPDATE climb_work w SET generation=w.generation+1, updated_at=now()
                 FROM (SELECT DISTINCT d.work_id FROM climb_dependencies d JOIN climb_work c ON c.id=d.work_id AND c.generation=d.generation
                       WHERE d.requirement_id=ANY(%s::uuid[]) AND c.state IN ('blocked','waiting')) x
-                WHERE w.id=x.work_id RETURNING w.id::text id""", (requirements,)).fetchall()]
+                WHERE w.id=x.work_id AND w.generation<=w.completed_generation RETURNING w.id::text id""", (requirements,)).fetchall()]
         audit(db, None, RETRIED, item['root'], {'key': item['key'], 'after': item['after'], 'requestId': item['requestId'],
               'requirements': len(requirements), 'woken': work, 'policy': POLICY})
         woken.extend(work)
+    if woken:
+        from .climb_work import count_wake
+        count_wake(db, 'yielded_recovery', len(woken))
     return woken
