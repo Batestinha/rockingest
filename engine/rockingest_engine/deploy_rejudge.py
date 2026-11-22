@@ -26,10 +26,15 @@ RESOURCE = str(uuid.uuid5(uuid.NAMESPACE_URL, 'rockingest:climbs.deploy_rejudge'
 PER_MINUTE = 3
 MAX_WAVE = 20000
 IO_PAUSE_AT = 5.0
+# Paused by host I/O, the wave resumes only after RESUME_CLEAR_SECONDS clear; each pause and resume is audited once (the
+# host-side guard that did this on 2026-11-22 retires with this).
+RESUME_CLEAR_SECONDS = 300
+PAUSED = 'climbs.deploy_rejudge_io_paused'
+RESUMED = 'climbs.deploy_rejudge_io_resumed'
 # Holds an assembler change can lift: identity and parent guards, and statements the assembler decides it owes.
 GUARD_REASONS = ('context_parent_changed', 'context_identity_changed', 'context_identity_unresolved',
                  'source_parent_unresolved', 'source_parent_conflict', 'container_map_assessment_pending')
-_STATE = {'bundle': None, 'last': None}
+_STATE = {'bundle': None, 'last': None, 'paused': None, 'clear_since': None}
 
 
 def marker():
@@ -130,6 +135,27 @@ def finish_if_done(db, started):
     return result
 
 
+def io_allows(db, level, streak, now):
+    """Whether host I/O lets the wave go on now: paused at IO_PAUSE_AT or any streak, resumed after RESUME_CLEAR_SECONDS
+    clear; each transition audited once."""
+    if level >= IO_PAUSE_AT or streak:
+        if _STATE['paused'] is None:
+            _STATE['paused'] = now
+            audit(db, None, PAUSED, RESOURCE, {'level': level, 'streak': streak, 'pauseAt': IO_PAUSE_AT})
+        _STATE['clear_since'] = None
+        return False
+    if _STATE['paused'] is None:
+        return True
+    if _STATE['clear_since'] is None:
+        _STATE['clear_since'] = now
+    if now - _STATE['clear_since'] < RESUME_CLEAR_SECONDS:
+        return False
+    audit(db, None, RESUMED, RESOURCE, {'level': level, 'pausedSeconds': round(now - _STATE['paused']),
+                                        'clearSeconds': RESUME_CLEAR_SECONDS})
+    _STATE['paused'] = _STATE['clear_since'] = None
+    return True
+
+
 def maintain(db, *, clock=time.monotonic, pressure=None):
     """From climb_work.maintain: open the wave for a new marker, ask the next few of it again, close it when done."""
     if not enabled(db):
@@ -148,9 +174,9 @@ def maintain(db, *, clock=time.monotonic, pressure=None):
     if pressure is None:
         from .capture import io_pressure as pressure
     level, streak = pressure()
-    if level >= IO_PAUSE_AT or streak:
-        return None
     now = clock()
+    if not io_allows(db, level, streak, now):
+        return None
     last = _STATE['last']
     allowed = PER_MINUTE if last is None else int((now - last) / 60 * PER_MINUTE)
     if allowed <= 0:

@@ -203,12 +203,47 @@ class Resumable(unittest.TestCase):
         self.assertEqual(naps, [capture.IO_WAIT_SECONDS] * 2, 'waited out ioFullAvg10 6 and a streak')
         self.assertEqual(syncs, [5], 'five small entries: one batched fsync')
 
+    def throttle(self, level, *, age=5):
+        import datetime, json
+        observed = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=age)
+        path = capture.Path(self.root) / 'background-throttle.json'
+        path.write_text(json.dumps({'schemaVersion': 'topomare.background-throttle.v1',
+                                    'observedAt': observed.isoformat().replace('+00:00', 'Z'),
+                                    'signals': {'protectedIo': level}, 'thresholds': {'protectedIoFullAvg10': 10}}))
+        return path
+
+    def test_the_engine_reads_the_mounted_background_throttle_before_its_own_cgroup(self):
+        self.clear.stop()
+        self.addCleanup(self.clear.start)
+        own = capture.Path(self.root) / 'own'
+        own.write_text('some avg10=1.00 avg60=0 avg300=0 total=1\nfull avg10=0.50 avg60=0 avg300=0 total=1\n')
+        with patch.object(capture, 'PRESSURE_STATE', capture.Path(self.root) / 'missing.json'), \
+                patch.object(capture, 'OWN_IO_PRESSURE', own):
+            with patch.object(capture, 'THROTTLE_STATE', self.throttle(6.25)):
+                self.assertEqual(capture.io_pressure(), (6.25, 0))
+            with patch.object(capture, 'THROTTLE_STATE', self.throttle(12.0)):
+                self.assertEqual(capture.io_pressure(), (12.0, 1), 'over its own threshold counts as a guard sample')
+            with patch.object(capture, 'THROTTLE_STATE', self.throttle(9.0, age=capture.THROTTLE_FRESH_SECONDS + 30)), \
+                    self.assertLogs(capture.__name__, 'WARNING'):
+                capture._fallback_warned[0] = float('-inf')
+                self.assertEqual(capture.io_pressure(), (0.5, 0), 'a stale summary falls back to the cgroup, warned')
+
+    def test_the_host_guards_state_still_wins_when_mounted(self):
+        self.clear.stop()
+        self.addCleanup(self.clear.start)
+        import json
+        state = capture.Path(self.root) / 'pressure-state.json'
+        state.write_text(json.dumps({'ioFullAvg10': 3.5, 'consecutiveIoSamples': 2}))
+        with patch.object(capture, 'PRESSURE_STATE', state), patch.object(capture, 'THROTTLE_STATE', self.throttle(9.0)):
+            self.assertEqual(capture.io_pressure(), (3.5, 2))
+
     def test_the_pressure_state_falls_back_to_the_containers_own_io_pressure(self):
         self.clear.stop()
         own = os.path.join(self.root, 'io.pressure')
         with open(own, 'w') as handle:
             handle.write('some avg10=9.00 avg60=1.00 avg300=0.50 total=1\nfull avg10=7.25 avg60=0.80 avg300=0.40 total=1\n')
         with patch.object(capture, 'PRESSURE_STATE', capture.Path(self.root) / 'missing.json'), \
+                patch.object(capture, 'THROTTLE_STATE', capture.Path(self.root) / 'missing-throttle.json'), \
                 patch.object(capture, 'OWN_IO_PRESSURE', capture.Path(own)):
             self.assertEqual(capture.io_pressure(), (7.25, 0))
         self.clear.start()

@@ -472,17 +472,53 @@ ARCHIVE_RUN_SECONDS = 420
 IO_PAUSE_AT = 5.0
 IO_WAIT_SECONDS = 5
 PRESSURE_STATE = Path('/run/topomare/pressure-state.json')
+# The engine mounts the host's workload summary, not the pressure guard's state (2026-11-22: io_pressure fell back to the
+# container's own io.pressure, which has no streak and is not what the host guard judges; a host-side guard switched the
+# deploy re-judge wave instead). The background throttle publishes the protected I/O pressure the guard judges.
+THROTTLE_STATE = Path('/run/topomare/workload-summary/background-throttle.json')
+THROTTLE_FRESH_SECONDS = 120
 OWN_IO_PRESSURE = Path('/sys/fs/cgroup/io.pressure')
+FALLBACK_WARN_SECONDS = 600
+_fallback_warned = [float('-inf')]
 
 
-def io_pressure():
-    """(full avg10, streak): the host's pressure state when mounted, else this container's own io.pressure (no streak)."""
+def throttle_pressure(state, now):
+    """(protected I/O full avg10, streak) from a fresh background-throttle summary, else None. It carries no streak: a
+    reading at or over its own protected-I/O threshold counts as one sample of the guard's."""
+    import datetime
+    if not isinstance(state, dict) or state.get('schemaVersion') != 'topomare.background-throttle.v1':
+        return None
+    observed = datetime.datetime.fromisoformat(str(state['observedAt']).replace('Z', '+00:00'))
+    if (now - observed).total_seconds() > THROTTLE_FRESH_SECONDS:
+        return None
+    level = float(state['signals']['protectedIo'])
+    threshold = float((state.get('thresholds') or {}).get('protectedIoFullAvg10') or 10)
+    return level, 1 if level >= threshold else 0
+
+
+def io_pressure(*, clock=time.monotonic):
+    """(full avg10, streak), from the first that answers: the host guard's state when mounted; the background throttle's
+    fresh summary (mounted in the engine); else this container's own io.pressure (no streak), with a warning at most
+    every FALLBACK_WARN_SECONDS, since it sees only this container's waits."""
+    import datetime
     import json
+    import logging
     try:
         state = json.loads(PRESSURE_STATE.read_text())
         return float(state['ioFullAvg10']), int(state.get('consecutiveIoSamples') or 0)
     except (OSError, ValueError, KeyError, TypeError):
         pass
+    try:
+        found = throttle_pressure(json.loads(THROTTLE_STATE.read_text()), datetime.datetime.now(datetime.timezone.utc))
+        if found is not None:
+            return found
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    now = clock()
+    if now - _fallback_warned[0] >= FALLBACK_WARN_SECONDS:
+        _fallback_warned[0] = now
+        logging.getLogger(__name__).warning('host I/O pressure unavailable (no pressure state, no fresh background '
+                                            'throttle); using this container\'s own io.pressure')
     try:
         for line in OWN_IO_PRESSURE.read_text().splitlines():
             if line.startswith('full '):

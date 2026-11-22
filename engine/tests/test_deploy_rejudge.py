@@ -60,7 +60,7 @@ def climb(state='blocked', reasons=('container_map_assessment_pending',), judged
 
 class ADeployAsksItsGuardHeldClimbsAgain(unittest.TestCase):
     def setUp(self):
-        dr._STATE.update(bundle=None, last=None)
+        dr._STATE.update(bundle=None, last=None, paused=None, clear_since=None)
         self.clock = [1000.0]
         self.asked = []
 
@@ -108,6 +108,33 @@ class ADeployAsksItsGuardHeldClimbsAgain(unittest.TestCase):
         self.assertEqual(self.asked, [])
         self.run_pass(s, pressure=(1.0, 2))
         self.assertEqual(self.asked, [], 'a streak still holds')
+
+    def test_a_pause_is_audited_once_and_resumes_only_after_five_clear_minutes(self):
+        s = self.store()
+        self.run_pass(s, pressure=(8.5, 0))
+        self.clock[0] += 60
+        self.run_pass(s, pressure=(6.0, 1))
+        self.assertEqual([a['action'] for a in s.audits if a['action'] in (dr.PAUSED, dr.RESUMED)], [dr.PAUSED])
+        self.clock[0] += 60
+        self.run_pass(s)
+        self.clock[0] += dr.RESUME_CLEAR_SECONDS - 1
+        self.run_pass(s)
+        self.assertEqual(self.asked, [], 'not before five clear minutes')
+        self.clock[0] += 1
+        self.run_pass(s)
+        self.assertEqual(len(self.asked), dr.PER_MINUTE)
+        self.assertEqual([a['action'] for a in s.audits if a['action'] in (dr.PAUSED, dr.RESUMED)], [dr.PAUSED, dr.RESUMED])
+
+    def test_pressure_during_the_clear_minutes_restarts_them(self):
+        s = self.store()
+        self.run_pass(s, pressure=(8.5, 0))
+        self.clock[0] += 200
+        self.run_pass(s)
+        self.clock[0] += 10
+        self.run_pass(s, pressure=(5.5, 0))
+        self.clock[0] += dr.RESUME_CLEAR_SECONDS - 10
+        self.run_pass(s)
+        self.assertEqual(self.asked, [], 'the clear minutes start again after new pressure')
 
     def test_switched_off_does_nothing(self):
         s = self.store()
