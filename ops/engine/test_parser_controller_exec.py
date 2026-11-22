@@ -13,6 +13,17 @@ spec=importlib.util.spec_from_file_location('consumer_exec',Path(__file__).with_
 consumer=importlib.util.module_from_spec(spec);spec.loader.exec_module(consumer)
 
 
+
+def setUpModule():
+    # These tests are not about the slice memory gate (test_parser_consumer_pacing is): a quiet slice, as on a calm host.
+    global _quiet_slice
+    _quiet_slice = patch.object(consumer.Consumer, 'quiet_slice', return_value=True)
+    _quiet_slice.start()
+
+
+def tearDownModule():
+    _quiet_slice.stop()
+
 class FakeDocker:
     """Just enough of the Docker CLI for the resident controller: one fixed-name container."""
     def __init__(self):

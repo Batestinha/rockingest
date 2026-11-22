@@ -12,6 +12,17 @@ spec=importlib.util.spec_from_file_location('consumer',Path(__file__).with_name(
 consumer=importlib.util.module_from_spec(spec);spec.loader.exec_module(consumer)
 
 
+
+def setUpModule():
+    # These tests are not about the slice memory gate (test_parser_consumer_pacing is): a quiet slice, as on a calm host.
+    global _quiet_slice
+    _quiet_slice = patch.object(consumer.Consumer, 'quiet_slice', return_value=True)
+    _quiet_slice.start()
+
+
+def tearDownModule():
+    _quiet_slice.stop()
+
 class ConsumerTests(unittest.TestCase):
     def test_private_service_umask_does_not_make_candidate_checkout_unreadable(self):
         with tempfile.TemporaryDirectory() as directory:

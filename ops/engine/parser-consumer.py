@@ -191,14 +191,22 @@ class Consumer:
                     or ('availableMiB' in state and (state.get('availableMiB') or 0)<MEMORY_FLOOR_MIB))
 
     def quiet_slice(self):
-        """Whether the rockingest slice has room below its memory.high and has not hit it in the last SLICE_QUIET_SECONDS
-        (an unreadable cgroup counts as quiet)."""
+        """Whether the rockingest slice has room below its memory.high and has not hit it in the last SLICE_QUIET_SECONDS.
+        An unreadable cgroup is NOT quiet: a protection gate that failed open would hide its own breakage (sidecar-e7). One
+        line when the gate goes blind and one when it sees again."""
         root=Path(getattr(self,'slice_dir',SLICE_DIR))
         try:
             current=int((root/'memory.current').read_text().strip())
             high_text=(root/'memory.high').read_text().strip()
             events={k:int(v) for k,v in (line.split() for line in (root/'memory.events').read_text().splitlines() if line.strip())}
-        except (OSError,ValueError):return True
+            if high_text!='max':int(high_text)
+        except (OSError,ValueError) as error:
+            if not getattr(self,'sliceBlind',False):
+                print('parser slice gate blind: %s (%s); one-shot starts wait'%(root,type(error).__name__),flush=True)
+                self.sliceBlind=True
+            return False
+        if getattr(self,'sliceBlind',False):
+            print('parser slice gate sees %s again'%root,flush=True);self.sliceBlind=False
         now=time.monotonic();seen=self.__dict__.setdefault('sliceHigh',{})
         count=events.get('high',0)
         if seen.get('count')!=count:seen.update(count=count,changed=now if 'count' in seen else now-SLICE_QUIET_SECONDS)

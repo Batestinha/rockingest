@@ -40,6 +40,7 @@ class Pacing(unittest.TestCase):
         self.pressure.write_text(json.dumps(pressure or {'ioFullAvg10': 0.5, 'consecutiveIoSamples': 0, 'emergencyMode': False}))
         self.starts = []
         self.renewals = []
+        c.slice_dir = self.slice_dir(directory, 1, 2 ** 40, 0)  # a quiet, roomy slice unless a test says otherwise
         return c
 
     def run_with(self, c, fn):
@@ -143,6 +144,23 @@ class Pacing(unittest.TestCase):
             self.run_with(c, lambda: c.container('img', ['-c', 'x']))
         self.assertEqual(len(self.starts), 2)
         self.assertGreaterEqual(self.starts[1] - before, consumer.SLICE_QUIET_SECONDS, 'waited a quiet minute first')
+
+    def test_an_unreadable_slice_cgroup_blocks_starts_and_says_so_once(self):
+        gib = 2 ** 30
+        with tempfile.TemporaryDirectory() as d:
+            c = self.consumer(d)
+            c.slice_dir = Path(d) / 'no-such-slice'
+            with patch.object(consumer, 'PRESSURE_WAIT_SECONDS', 60), self.assertRaisesRegex(RuntimeError, 'parser_host_pressure'), \
+                    patch('builtins.print') as printed:
+                self.run_with(c, lambda: c.container('img', ['-c', 'x']))
+            self.assertEqual(self.starts, [])
+            blind = [call for call in printed.call_args_list if 'slice gate blind' in str(call)]
+            self.assertEqual(len(blind), 1, 'one line per transition, not one per poll')
+            c.slice_dir = self.slice_dir(d, int(3 * gib), int(4.5 * gib), 7)
+            with patch('builtins.print') as printed:
+                self.run_with(c, lambda: c.container('img', ['-c', 'x']))
+            self.assertTrue(any('sees' in str(call) for call in printed.call_args_list))
+        self.assertEqual(len(self.starts), 1)
 
     def test_an_evaluation_over_budget_is_deferred_whole_before_any_start(self):
         with tempfile.TemporaryDirectory() as d:
