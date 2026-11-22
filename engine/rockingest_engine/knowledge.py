@@ -275,6 +275,9 @@ def geometry_bounds(geometry):
     return dict(x=left,y=top,width=right-left,height=bottom-top)
 
 
+CONTEXT_CONTAINER_KINDS=('region','area','sector')
+
+
 def validate(graph, bundle):
     """Return all independent defects; one invalid claim cannot erase siblings."""
     try:
@@ -354,10 +357,20 @@ def validate(graph, bundle):
         # A source identity is stable; its previously inferred kind/parent is
         # fallible. The independent semantic review must judge corrections.
         # Freezing old attributes here made a correct repair impossible.
-        if source and all(anchors.get(ref,{}).get('kind')=='text' for ref in entity['evidence']):
+        # A container the reading names from its context, reusing the version's supplied identity of that name (the area
+        # "Farol Sul" a Cabo da Roca page sits in, 2026-11-22), is that identity: its name is the identity's own, cited
+        # where that identity was read, not a new claim the page must print. Only the container kinds, only the
+        # identity's exact name (normalised), and only a supplied identity.
+        supplied=existing.get(entity['existingKey']) if entity['existingKey'] else None
+        named_by_identity=(entity['kind'] in CONTEXT_CONTAINER_KINDS and supplied is not None and supplied.get('kind')==entity['kind']
+                           and normalize(supplied.get('name') or '').casefold()==normalize(entity['name']).casefold())
+        if source and not named_by_identity and all(anchors.get(ref,{}).get('kind')=='text' for ref in entity['evidence']):
             for name in ('name','label'):
                 if entity[name] and normalize(entity[name]).casefold() not in normalize(source).casefold():
                     reason='The source citation does not contain this identity.'
+                    if entity['kind'] in CONTEXT_CONTAINER_KINDS and name=='name':
+                        reason+=(' A container this page only sits in reuses the supplied identity of that name (existingKey); '
+                                 'when none is supplied, remove the container and keep its records on the parent the source supports.')
                     if name=='label':
                         reason+=' Use only the printed local identifier in label; keep the name separate and omit table headings.'
                     issues.append(finding(key,name,'identity_not_in_evidence',reason,entity['evidence']))

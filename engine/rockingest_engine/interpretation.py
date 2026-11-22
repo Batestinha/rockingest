@@ -473,6 +473,27 @@ def anonymous_keys(db, version_id):
         "AND identity_path->>(jsonb_array_length(identity_path)-1) LIKE '%%:anonymous:%%'", (version_id,)).fetchall())
 
 
+def named_containers(db, version_id, graph):
+    """The version's live identity of the same container kind and exact (normalised) name as a container the graph
+    names without an existing key, when the version holds exactly one: what a reading reuses for an area or sector its
+    page only sits in."""
+    from .semantics import normalize
+    wanted={(e['kind'],normalize(e['name']).casefold()) for e in graph.get('entities',[])
+            if e['kind'] in k.CONTEXT_CONTAINER_KINDS and (e.get('name') or '').strip() and not e.get('existingKey')}
+    if not wanted:
+        return {}
+    rows=db.execute('''SELECT e.key,e.kind,e.name,e.source_label AS label,e.parent_key,e.identity_path AS path,e.citation FROM entities e
+        WHERE e.version_id=%s AND e.kind=ANY(%s) AND EXISTS(SELECT 1 FROM facts f WHERE f.subject_key=e.key AND NOT f.superseded
+          AND NOT f.removed)''',(version_id,sorted({kind for kind,_ in wanted}))).fetchall()
+    groups={}
+    for r in rows:
+        group=(r['kind'],normalize(r['name'] or '').casefold())
+        if group in wanted:groups.setdefault(group,[]).append(r)
+    # Only a container the version holds ONCE: with twins (121 roots on 2026-11-22, e.g. Cabo's two "Farol Sul" areas)
+    # the reading could bind either and spread the duplicate; twins wait for the supervised merge.
+    return {str(found[0]['key']):compact_identity({**found[0],'key':str(found[0]['key'])}) for found in groups.values() if len(found)==1}
+
+
 def ambiguous_identity_targets(graph, packet):
     """Locate decisions made with indistinguishable identity suggestions."""
     groups={}
@@ -706,6 +727,12 @@ def handoff_context(db, row, packet,identity_scope=None,evidence_scope=None):
     current=independent_views(db,row,packet,current,projected&independent)
     available=current
     current={key:item for key,item in available.items() if key not in own_only}
+    # A container the reading names from its context (an area or sector its page sits in, printed elsewhere) is offered
+    # as the version's identity of that kind and name, so the reading reuses it instead of declaring an unsupported one
+    # (Cabo da Roca 7ae826d1, 2026-11-22: "Farol Sul", printed on pp. 2/26/30/…, not in that root's evidence; ten repairs
+    # could neither cite nor reuse it).
+    for key,item in named_containers(db,row['version_id'],graph).items():
+        if key not in own_only and key not in current:current[key]=item
     # An independently supplied child still needs its known physical ancestry.
     for item in list(current.values()):
         parent=item['parent_key'];seen=set()
