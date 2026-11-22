@@ -167,7 +167,7 @@ class ItsOwnSealAndNoSideEffects(unittest.TestCase):
         self.assertIn("already_sent(db.execute('SELECT state,error_code FROM climb_outbox WHERE assembly_id=%s', (envelope['identifier'],)).fetchall())", source)
 
     def test_off_until_switched_on_and_run_from_maintenance(self):
-        self.assertIn("guarded(db, 'retraction', retract_held_values)", inspect.getsource(climb_work.maintain))
+        self.assertIn("guarded(db, 'retraction', retract_held_values, timeout_seconds=RETRACTION_TIMEOUT_SECONDS)", inspect.getsource(climb_work.maintain))
         source = inspect.getsource(retraction.maintain)
         self.assertLess(source.index('if not enabled(db):'), source.index('_checked'))
         with self.assertRaises(ValueError):

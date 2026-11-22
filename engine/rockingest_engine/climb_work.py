@@ -657,7 +657,8 @@ def maintain(db):
     guarded(db, 'bolt_cells', hold_bolt_cells)
     # A delivered climb still carrying a held value is re-delivered without it, whatever else it waits for (climb_retraction).
     from .climb_retraction import maintain as retract_held_values
-    guarded(db, 'retraction', retract_held_values)
+    # Its candidate read is the heaviest climb maintenance read on a restart wave: 120 s, not the connection's 30 s.
+    guarded(db, 'retraction', retract_held_values, timeout_seconds=RETRACTION_TIMEOUT_SECONDS)
     # A deploy that changes how climbs are judged asks its guard-held climbs again, once and paced (deploy_rejudge).
     from .deploy_rejudge import maintain as rejudge_after_deploy
     guarded(db, 'deploy_rejudge', rejudge_after_deploy)
@@ -696,15 +697,44 @@ def maintain(db):
     prioritize_pending(db)
 
 
-def guarded(db, name, step):
+# A step that fails FAILING_AFTER passes in a row says so once (an error log and an audit b9 can alert on): the
+# retraction candidates timed out at 17:54 and 21:04 on 2026-11-21, both restart waves, and nothing counted it.
+FAILING_AFTER = 3
+RETRACTION_TIMEOUT_SECONDS = 120
+FAILING = 'rocksuite.climb_maintenance_step_failing'
+_failures = {}
+
+
+def guarded(db, name, step, timeout_seconds=None):
     """One maintenance step in its own savepoint. Its failure is logged and rolled back alone: never the admission that
-    follows in the same completion pass, which runs in one transaction."""
+    follows in the same completion pass, which runs in one transaction. ``timeout_seconds`` gives this step its own
+    statement timeout (the connection's is 30 s), restored for the rest of the pass."""
     import logging
+    prior = None
     try:
         with db.transaction():
+            if timeout_seconds:
+                prior = db.execute("SELECT current_setting('statement_timeout') AS t").fetchone()['t']
+                db.execute("SELECT set_config('statement_timeout',%s,true)", ('%ds' % int(timeout_seconds),))
             step(db)
+        _failures.pop(name, None)
     except Exception:  # noqa: BLE001 - a failing step must not take climb admission with it
-        logging.getLogger(__name__).warning('climb maintenance step %s failed', name, exc_info=True)
+        count = _failures[name] = _failures.get(name, 0) + 1
+        logging.getLogger(__name__).warning('climb maintenance step %s failed (%d in a row)', name, count, exc_info=True)
+        if count == FAILING_AFTER:
+            logging.getLogger(__name__).error('climb maintenance step %s failed %d passes in a row', name, count)
+            try:
+                from .db import audit
+                with db.transaction():
+                    audit(db, None, FAILING, None, {'step': name, 'consecutiveFailures': count})
+            except Exception:  # noqa: BLE001 - the alert must not take the pass with it either
+                logging.getLogger(__name__).warning('could not record %s for %s', FAILING, name)
+    finally:
+        if prior is not None:
+            try:
+                db.execute("SELECT set_config('statement_timeout',%s,true)", (prior,))
+            except Exception:  # noqa: BLE001
+                pass
 
 
 # A reading with no current fact at all, waiting for a definition it can never get
