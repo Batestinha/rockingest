@@ -804,6 +804,51 @@ def page_parkings(db, version, said, listed):
 OWN_PARKING_WORDS = re.compile(r'\b(?:estacion\w*|parque\w*|parking|park|parked|aparca\w*|car\s*park)\b')
 
 
+# A walk said to start "from the parking", in the guide's languages (plain(): no case, no accents).
+FROM_THE_PARKING = re.compile(r"\bfrom (?:the )?(?:parking(?: lot| area| place)?|car ?park)\b"
+                              r"|\b(?:desde o|a partir do) (?:parque|estacionamento)\b"
+                              r"|\b\d+\s*(?:min\w*|m|km)\b[^.]{0,12}?\bdo (?:parque|estacionamento)\b"
+                              r"|\b(?:desde el|del) (?:parking|aparcamiento)\b")
+# "Visible from the parking", "vista a partir do estacionamento": where it is seen from, not where the walk starts.
+SEEN_FROM = re.compile(r"(?:visib\w*|visiv\w*|seen|vist[oa]s?|avista\w*)\s*$")
+
+
+def starts_from_the_parking(quote):
+    return any(not SEEN_FROM.search(quote[:m.start()].rstrip()) for m in FROM_THE_PARKING.finditer(quote))
+RULE_CONFIRMED = 'access.sector_rule_confirmed'
+
+
+def rule_confirmed(context, claims):
+    """{claim id: reason} for the approach_parking claims a rule settles without the verifier (sidecar-e7, 2026-11-22).
+
+    A walk the guide says starts "from the parking" starts at the only parking in the sector's scope: exactly one positioned
+    place (its own, or its area's printed one; points within SAME_PARKING_METRES are one place), never a looked-up
+    landmark, and a quote naming another parking's label is not this one. Vale das Acácias' Merlin, Vietcong and Pico
+    ("N minutes from the parking", their area page printing one parking) waited on parking_connection because the verifier
+    read the phrase as naming no parking. With two or more in scope the claim stays the verifier's."""
+    positioned = {ref: p for ref, p in (context.get('parkings') or {}).items()
+                  if p.get('point') and p.get('basis') != 'geocoded_landmark'}
+    if not positioned:
+        return {}
+    first = positioned[sorted(positioned)[0]]
+    if not all(_near(first['point'], other['point']) for other in positioned.values()):
+        return {}
+    found = {}
+    for claim in claims or ():
+        ref = claim.get('parking')
+        if claim.get('kind') != 'approach_parking' or ref not in positioned:
+            continue
+        quote = plain(claim.get('quote') or '')
+        named = {label for label in labels_in(quote)}
+        own = {label for label in labels_in(plain(positioned[ref].get('name') or ''))} | {ref.lstrip('PK').lower()}
+        if not starts_from_the_parking(quote) or named - own:
+            continue
+        parking = positioned[ref]
+        found[claim['id']] = {'rule': 'only parking in scope', 'parking': ref, 'name': parking.get('name'),
+                              'where': parking.get('sharedFrom') or parking.get('where')}
+    return found
+
+
 def only_parking(context):
     """(ref, parking) when the area holding this sector states exactly one parking place, as the only positioned parking
     listed, and no line of this sector's own speaks of parking; else None (contract session, 2026-11-20). Points within
@@ -1558,6 +1603,8 @@ def settled_reading(db, version, place_key):
         return None  # Its late questions are still being verified: the sector is left as it stands.
     for late in rounds:
         confirmed |= {c['claim'] for c in late['receipt']['checks'] if c['verdict'] == 'confirmed'}
+    # What a rule settles without the verifier: a walk "from the parking" with exactly one parking in scope (rule_confirmed).
+    confirmed |= set(rule_confirmed((read.get('input') or {}).get('context') or {}, read['receipt'].get('claims')))
     return read, confirmed
 
 
@@ -1829,6 +1876,10 @@ def apply(db, version, eligible_subjects=None):
                                                     {'reading': str(unit['id']), 'confirmed': len(confirmed)}) is not None:
             woke += 1
         context = unit['input']['context']
+        ruled = rule_confirmed(context, unit['receipt'].get('claims'))
+        if ruled and not db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (unit['id'], RULE_CONFIRMED)).fetchone():
+            from .db import audit
+            audit(db, None, RULE_CONFIRMED, unit['id'], {'sector': key, 'claims': ruled, 'policy': UNIT_VERSION})
         keep, held, collisions, uncited = set(), [], [], []
         wanted = wanted_facts(context, unit['receipt']['reading'], confirmed, held)
         if held and not db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='access.sector_held' LIMIT 1''',
