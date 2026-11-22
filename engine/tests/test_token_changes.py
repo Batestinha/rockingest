@@ -190,6 +190,73 @@ class TheFirstPassAfterARestart(unittest.TestCase):
 
 
 @unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
+class TheMigrationOnALiveDatabase(unittest.TestCase):
+    """069 runs at every engine start, beside the api, the web and monitors reading and writing. DROP TRIGGER would lock each
+    table ACCESS EXCLUSIVE and queue every reader and writer behind the longest read (found before the 19f deploy)."""
+    def holder(self, table='facts'):
+        import psycopg
+        conn = psycopg.connect(os.environ['ENGINE_DATABASE_URL'])
+        conn.execute(f'LOCK TABLE {table} IN ROW EXCLUSIVE MODE')  # what a writer holds
+        return conn
+
+    def triggers(self, table='facts'):
+        with engine_db.connect() as db:
+            return {r['tgname'] for r in db.execute("SELECT tgname FROM pg_trigger WHERE tgrelid=%s::regclass AND NOT tgisinternal",
+                                                    (table,)).fetchall()}
+
+    def as_schema_68(self):
+        # migrate() returns early at schema 69: without its row, 069 itself runs again, as on the 19f deploy's first start.
+        with engine_db.connect() as db:
+            db.execute('DELETE FROM engine_schema WHERE version=69')
+            db.commit()
+
+    def test_running_069_again_takes_no_table_lock(self):
+        import time
+        engine_db.migrate()
+        self.as_schema_68()
+        writer = self.holder()
+        try:
+            start = time.monotonic()
+            engine_db.migrate()  # a CREATE or DROP TRIGGER on facts would wait 2 s slices behind the writer
+            self.assertLess(time.monotonic() - start, 1.5)
+        finally:
+            writer.rollback(); writer.close()
+        with engine_db.connect() as db:
+            self.assertEqual(db.execute('SELECT max(version) AS v FROM engine_schema').fetchone()['v'], 69)
+        self.assertLessEqual({'facts_token_ins', 'facts_token_upd', 'facts_token_del'}, self.triggers())
+
+    def test_a_first_install_waits_for_a_writer_in_short_slices_then_creates_the_trigger(self):
+        import threading
+        import time
+        engine_db.migrate()
+        with engine_db.connect() as db:
+            db.execute('DROP TRIGGER facts_token_ins ON facts')
+            db.commit()
+        self.as_schema_68()
+        writer = self.holder()
+        release = threading.Timer(3.0, lambda: (writer.rollback()))
+        try:
+            start = time.monotonic()
+            release.start()
+            engine_db.migrate()
+            waited = time.monotonic() - start
+        finally:
+            release.cancel(); writer.close()
+        self.assertGreaterEqual(waited, 2.0, 'it waited for the writer')
+        self.assertLess(waited, 15.0)
+        self.assertIn('facts_token_ins', self.triggers())
+        with engine_db.connect() as db:
+            self.assertEqual(db.execute("SELECT current_setting('lock_timeout') AS t").fetchone()['t'], '0', 'the timeout was local')
+
+    def test_the_migration_has_no_drop_and_no_unguarded_index(self):
+        sql = Path(engine_db.__file__).with_name('migration_069.sql').read_text()
+        code = '\n'.join(line for line in sql.splitlines() if not line.lstrip().startswith('--'))
+        self.assertNotIn('DROP TRIGGER', code)
+        self.assertNotIn('IF NOT EXISTS', code)
+        self.assertIn("IF to_regclass('version_token_changes') IS NULL", code)
+
+
+@unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
 class OnADatabase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

@@ -7,20 +7,27 @@
 -- version id, or the source id (tables a source owns), or a decision's request id / a binding's entity key (resolved by the
 -- reader, token_changes.markers). The function does no lookup and nothing in it can fail an ingestion write: no constraint
 -- beyond the generated id, NULL keys skipped, no exception block (a subtransaction per statement). Append-only: writers share
--- no row lock. Pruned in bounded batches by token_changes.prune. CREATE TRIGGER takes a short lock per table and rewrites
--- nothing; it runs at engine start with the engine's writers stopped.
-CREATE TABLE IF NOT EXISTS version_token_changes(
-  id bigserial PRIMARY KEY,
-  version_id uuid,
-  source_id uuid,
-  request_id uuid,
-  entity_key text,
-  logged_at timestamptz NOT NULL DEFAULT now());
-CREATE INDEX IF NOT EXISTS version_token_changes_version ON version_token_changes(version_id, id) WHERE version_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS version_token_changes_source ON version_token_changes(source_id, id) WHERE source_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS version_token_changes_request ON version_token_changes(request_id, id) WHERE request_id IS NOT NULL;
-CREATE INDEX IF NOT EXISTS version_token_changes_entity ON version_token_changes(entity_key, id) WHERE entity_key IS NOT NULL;
-CREATE INDEX IF NOT EXISTS version_token_changes_logged ON version_token_changes(logged_at);
+-- no row lock. Pruned in bounded batches by token_changes.prune. CREATE TRIGGER rewrites nothing; see below for its locks.
+-- Every engine start runs this file: once installed it takes no lock on any table. DROP TRIGGER (even IF EXISTS) locks its
+-- table ACCESS EXCLUSIVE, and CREATE INDEX IF NOT EXISTS locks the log SHARE (every write's trigger inserts into it), so
+-- neither runs again: a start that queued behind a long read would have blocked every reader and writer of that table.
+DO $$
+BEGIN
+  IF to_regclass('version_token_changes') IS NULL THEN
+    CREATE TABLE version_token_changes(
+      id bigserial PRIMARY KEY,
+      version_id uuid,
+      source_id uuid,
+      request_id uuid,
+      entity_key text,
+      logged_at timestamptz NOT NULL DEFAULT now());
+    CREATE INDEX version_token_changes_version ON version_token_changes(version_id, id) WHERE version_id IS NOT NULL;
+    CREATE INDEX version_token_changes_source ON version_token_changes(source_id, id) WHERE source_id IS NOT NULL;
+    CREATE INDEX version_token_changes_request ON version_token_changes(request_id, id) WHERE request_id IS NOT NULL;
+    CREATE INDEX version_token_changes_entity ON version_token_changes(entity_key, id) WHERE entity_key IS NOT NULL;
+    CREATE INDEX version_token_changes_logged ON version_token_changes(logged_at);
+  END IF;
+END $$;
 
 CREATE OR REPLACE FUNCTION version_token_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -51,9 +58,17 @@ BEGIN
   RETURN NULL;
 END $$;
 
+-- Each trigger is created once, when missing. CREATE TRIGGER locks its table SHARE ROW EXCLUSIVE (writers wait, readers do
+-- not): the first install waits for a writer in 2-second slices, at most 20 times, and then fails the start loudly rather
+-- than building a lock queue in front of the table.
 DO $$
 DECLARE
   t record;
+  op text;
+  trigger_name text;
+  definition text;
+  tries int;
+  previous text := current_setting('lock_timeout');
 BEGIN
   FOR t IN SELECT * FROM (VALUES ('facts','version'),('entities','version'),('source_map_calibrations','version'),
       ('deliveries','version'),('units','version'),('interpretation_units','version'),('interpretation_runs','version'),
@@ -61,13 +76,31 @@ BEGIN
       ('decision_requests','source'),('source_subject_identities','source'),('decisions','decision'),
       ('source_entity_bindings','binding')) AS x(name, mode)
   LOOP
-    EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', t.name||'_token_ins', t.name);
-    EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', t.name||'_token_upd', t.name);
-    EXECUTE format('DROP TRIGGER IF EXISTS %I ON %I', t.name||'_token_del', t.name);
-    EXECUTE format('CREATE TRIGGER %I AFTER INSERT ON %I REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION version_token_changed(%L)', t.name||'_token_ins', t.name, t.mode);
-    EXECUTE format('CREATE TRIGGER %I AFTER UPDATE ON %I REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION version_token_changed(%L)', t.name||'_token_upd', t.name, t.mode);
-    EXECUTE format('CREATE TRIGGER %I AFTER DELETE ON %I REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION version_token_changed(%L)', t.name||'_token_del', t.name, t.mode);
+    FOREACH op IN ARRAY ARRAY['ins','upd','del'] LOOP
+      trigger_name := t.name||'_token_'||op;
+      CONTINUE WHEN EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid=to_regclass(t.name) AND tgname=trigger_name AND NOT tgisinternal);
+      definition := CASE op
+        WHEN 'ins' THEN format('CREATE TRIGGER %I AFTER INSERT ON %I REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION version_token_changed(%L)', trigger_name, t.name, t.mode)
+        WHEN 'upd' THEN format('CREATE TRIGGER %I AFTER UPDATE ON %I REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION version_token_changed(%L)', trigger_name, t.name, t.mode)
+        ELSE format('CREATE TRIGGER %I AFTER DELETE ON %I REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION version_token_changed(%L)', trigger_name, t.name, t.mode)
+      END;
+      tries := 0;
+      LOOP
+        BEGIN
+          PERFORM set_config('lock_timeout', '2s', true);
+          EXECUTE definition;
+          EXIT;
+        EXCEPTION WHEN lock_not_available THEN
+          tries := tries + 1;
+          IF tries >= 20 THEN
+            RAISE EXCEPTION 'migration 069: % on % still locked by a writer after % tries', trigger_name, t.name, tries;
+          END IF;
+          PERFORM pg_sleep(1);
+        END;
+      END LOOP;
+    END LOOP;
   END LOOP;
+  PERFORM set_config('lock_timeout', previous, true);
 END $$;
 
 INSERT INTO engine_schema(version) SELECT 69 WHERE NOT EXISTS(SELECT 1 FROM engine_schema WHERE version=69);
