@@ -521,6 +521,13 @@ def book_records(source_id, *, db=None):
 UNCHANGED = 'rocksuite.climb_delivery.unchanged'
 
 
+def released_context(head, records):
+    """Exactly the context records the climb's last head carried that this delivery no longer does (the owner refuses any
+    other set, 409 climb_context_withdrawal_required). A walk 19h stops delivering leaves this way; the owner withdraws this
+    source's contribution and archives the record once no other head of the source carries it."""
+    return sorted(set(head['context_ids'] if head else []) - {r['id'] for r in records})
+
+
 def owner_holds(checked, head, last, release, retire, added=()):
     """Whether the owner already holds exactly what this assembly would send for its climb, so a delivery would change
     nothing there (sidecar-e7, 2026-11-20: a lapsed approval reconfirmed with the same value, a context refresh): every
@@ -947,7 +954,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
                 ON CONFLICT(source_id,record_id) DO UPDATE SET revision=excluded.revision,content_sha256=excluded.content_sha256''',
                 (version['source_id'], record['id'], revision, hashed))
         records.append({**record, 'revision': revision})
-    release = sorted(set(head['context_ids'] if head else []) - {r['id'] for r in records})
+    release = released_context(head, records)
     last = db.execute('''SELECT payload->>'revisionId' revision_id,receipt FROM climb_outbox WHERE source_id=%s AND climb_id=%s
         AND state='delivered' ORDER BY revision DESC LIMIT 1''', (version['source_id'], candidate['id'])).fetchone() if head else None
     added = sorted({r['id'] for r in records} - set(head['context_ids'] if head else []) - {candidate['id']})
