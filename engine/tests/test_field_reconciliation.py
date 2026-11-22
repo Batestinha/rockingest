@@ -499,9 +499,11 @@ class FieldReconciliationTests(unittest.TestCase):
         return row,comparison
 
     def republish_sources(self,db,comparison):
+        # As the end of a comparison republishes them (field_reconciliation_work.refresh, completion_policy.settle_blocked):
+        # restore=True, past the once-per-input re-projection marker (8795ed09).
         from rockingest_engine.interpretation_publish import reconcile
         for identifier in sorted({s['interpretationId'] for s in comparison['input_snapshot']}):
-            reconcile(db,db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone(),force=True)
+            reconcile(db,db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone(),force=True,restore=True)
 
     def comparisons(self,db,version):
         return db.execute('SELECT count(*) n FROM interpretation_reconciliations WHERE version_id=%s',(version,)).fetchone()['n']
@@ -1111,7 +1113,8 @@ class FieldReconciliationTests(unittest.TestCase):
             settings=db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()['configuration']
             settings.setdefault('routing',{}).setdefault('tasks',{})['fixture_task']={'primary':None,'fallbacks':[]}
             db.execute('UPDATE settings SET configuration=%s WHERE id=1',(Jsonb(settings),))
-            self.assertEqual(reopen_on_routing_change(db),[identifier])
+            # The class shares one database: other tests' roots settled for lack of a route are reopened too.
+            self.assertIn(identifier,reopen_on_routing_change(db))
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'verifying')
             db.rollback()
 

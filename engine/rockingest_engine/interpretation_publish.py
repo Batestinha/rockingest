@@ -428,16 +428,26 @@ def verification_closure(graph,packet,accepted):
     return ready
 
 
-def reprojection_inputs(deps,checks,blocked):
+def settled_at(row):
+    """The revision a root is settled at, when that is its current one: publication then emits its unaccepted records as
+    uncertain (interpretation_budget.settled_notes), so it is part of what a re-projection reads."""
+    settled=row.get('settled_revision_id')
+    return str(settled) if settled and str(settled)==str(row.get('revision_id')) else None
+
+
+def reprojection_inputs(deps,checks,blocked,settled=None):
     """The digest of what one re-projection reads beyond its revision and evidence: dependencies, check statuses and
     blocked targets. Two passes with the same digest project the same thing."""
     from .fact_revisions import wire_digest
+    # A root's settlement changes what it publishes (sidecar-e7's 19e QA, 2026-11-22: since 8795ed09, a root settled in
+    # 'settle' mode re-projected with the same deps, checks and blocked targets as before it settled, so the forced pass
+    # returned early and the settled root published nothing). Only a settled root's digest carries it: no other changes.
     return wire_digest({'deps':{str(k):v for k,v in (deps or {}).items()},'checks':{str(k):v for k,v in (checks or {}).items()},
-                        'blocked':sorted(str(b) for b in (blocked or ()))})
+                        'blocked':sorted(str(b) for b in (blocked or ())),**({'settled':settled} if settled else {})})
 
 
 def publish(db,row,graph,packet,checks,deps,work_id,blocked):
-    inputs=reprojection_inputs(deps,checks,blocked)
+    inputs=reprojection_inputs(deps,checks,blocked,settled_at(row))
     version_id=row['version_id'];index=k.index_graph(graph)
     strict_blocked=set(blocked)
     from .field_reconciliation import is_packet
@@ -822,7 +832,7 @@ def pending(db,version_id):
         pending_sql()+' LIMIT 1',(version_id,PUBLICATION_RECIPE,READINESS_POLICY)).fetchone())
 
 
-def reconcile(db,row,*,force=False):
+def reconcile(db,row,*,force=False,restore=False):
     """Withdraw obsolete readiness before a changed native input is observable.
 
     Historical native checks can still prove unchanged portions of a corrected
@@ -850,12 +860,15 @@ def reconcile(db,row,*,force=False):
         reviewed=db.execute('SELECT work_id FROM interpretation_revisions WHERE id=%s',
                             (current['revision_id'],)).fetchone()
     blocked={f['target'] for f in findings(db,current['id'])}|{f['target'] for f in k.validate(graph,packet)}
-    # A forced pass whose inputs did not change since the last projection of this revision projects nothing new.
-    if db.execute('''SELECT 1 FROM audit a WHERE a.resource_id=%s AND a.action='interpretation.projection_updated'
+    # A forced pass whose inputs did not change since the last projection of this revision projects nothing new, unless
+    # it restores: a comparison withholds its source readings while it runs, and when it ends (superseded or settled
+    # unresolved) its sources are republished to stand behind their readings again (sidecar-e7's 19e QA, 2026-11-22: since
+    # 8795ed09 those republications returned here and the readings stayed withdrawn).
+    if not restore and db.execute('''SELECT 1 FROM audit a WHERE a.resource_id=%s AND a.action='interpretation.projection_updated'
             AND a.details->>'recipe'=%s AND a.details->>'revisionId'=%s AND a.details->>'readinessPolicy'=%s
             AND a.details->>'evidenceSha256'=%s AND a.details->>'inputsSha256'=%s LIMIT 1''',
             (current['id'],PUBLICATION_RECIPE,str(current['revision_id']),READINESS_POLICY,current['evidence_blob'],
-             reprojection_inputs(deps,checks,blocked))).fetchone():
+             reprojection_inputs(deps,checks,blocked,settled_at(current)))).fetchone():
         return
     publish(db,current,graph,packet,checks,deps,reviewed['work_id'],blocked)
 
