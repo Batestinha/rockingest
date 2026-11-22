@@ -1010,12 +1010,24 @@ def _prepare(db, version, call):
     # first-pass chains per source may be admitted; recovery has its own
     # measured allocation and cannot block the rest of a source's inventory.
     call(admit_fresh,db,version['id'])
+    hold_legacy_projections(db, version['id'])
+    return True
+
+
+def hold_legacy_projections(db, version_id):
     # Hold unapproved legacy projections during requalification. They remain
     # reusable input, with their exact values and receipts intact.
     from .interpretation_publish import protected_sql
-    db.execute(f'''UPDATE facts f SET ready=false WHERE version_id=%s AND recipe<>%s AND ready
-        AND NOT ({protected_sql()})''',(version['id'],k.RECIPE))
-    return True
+    from .source_guides import RECIPE as ARRANGEMENT
+    db.execute(f'''UPDATE facts f SET ready=false WHERE version_id=%s AND recipe<>%s AND recipe<>%s AND ready
+        AND NOT ({protected_sql()})''',(version_id,k.RECIPE,ARRANGEMENT))
+    # The guide's own arrangement (source_guides) is no legacy projection: never held here, and one this hold caught before
+    # its approval is ready again once approved. Peninha's area 2996e7f9 (2026-11-21 13:21, approved 13:50) stayed not ready
+    # and, through publication_readiness's held subtree, kept its three sectors' verified parking out of every positions
+    # pass while the run was active: 52 climbs on sector_access_incomplete (ingestion quality, 2026-11-22).
+    db.execute('''UPDATE facts f SET ready=true WHERE version_id=%s AND recipe=%s AND NOT ready AND NOT superseded
+        AND NOT removed AND EXISTS(SELECT 1 FROM decisions d WHERE d.decision='approved' AND d.fact_id=f.id)''',
+               (version_id,ARRANGEMENT))
 
 
 def admit_fresh(db, version_id):
