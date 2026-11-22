@@ -125,7 +125,8 @@ class ThePass(unittest.TestCase):
             CREATE TEMP TABLE units(id uuid PRIMARY KEY,version_id uuid,kind text,input jsonb,receipt jsonb,error_code text,
                 workflow_id text,attempt integer DEFAULT 0,eligible_at timestamptz,completed_at timestamptz,ordinal bigserial);
             CREATE TEMP TABLE climb_requirements(id uuid PRIMARY KEY,version_id uuid,kind text,resource_key text,input jsonb,
-                state text,receipt jsonb,reason text,work_ids uuid[],updated_at timestamptz);
+                state text CHECK(state IN ('pending','running','waiting','verified','absent','blocked','failed')),
+                receipt jsonb,reason text,work_ids uuid[],updated_at timestamptz);
             CREATE TEMP TABLE climb_dependencies(work_id uuid,requirement_id uuid,generation integer,blocking boolean);
             CREATE TEMP TABLE climb_work(id uuid PRIMARY KEY,version_id uuid,climb_id uuid,generation integer,
                 completed_generation integer,queued_generation integer DEFAULT 0,state text,blocker jsonb,updated_at timestamptz);''')
@@ -156,7 +157,7 @@ class ThePass(unittest.TestCase):
             FROM climb_dependencies d JOIN climb_work w ON w.id=d.work_id WHERE d.generation=w.completed_generation""")
         self.db.execute("""UPDATE climb_work w SET completed_generation=generation, blocker=CASE WHEN EXISTS(
             SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
-            WHERE d.work_id=w.id AND d.generation=w.generation AND r.state='stalled')
+            WHERE d.work_id=w.id AND d.generation=w.generation AND r.reason LIKE 'recovery_stalled:%')
             THEN '["recovery_stalled:location"]'::jsonb ELSE blocker END""")
 
     def state(self, req):
@@ -168,9 +169,9 @@ class ThePass(unittest.TestCase):
         held, _ = self.requirement(held=True)
         done = stalls.maintain(self.db, clock=lambda: 0)
         self.assertEqual(sorted(done['stalled']), sorted([unplanned, ran]))
-        self.assertEqual(self.state(unplanned), {'state': 'stalled', 'reason': 'recovery_stalled:unplanned'})
+        self.assertEqual(self.state(unplanned), {'state': 'pending', 'reason': 'recovery_stalled:unplanned'})
         self.assertEqual(self.state(ran)['reason'], 'recovery_stalled:ran_not_reassessed')
-        self.assertEqual(self.state(held)['state'], 'pending', 'an operator hold is visible already')
+        self.assertEqual(self.state(held), {'state': 'pending', 'reason': None}, 'an operator hold is visible already')
         self.assertEqual(self.db.execute('SELECT generation FROM climb_work WHERE id=%s', (work,)).fetchone()['generation'], 5)
         audits = self.db.execute("SELECT resource_id::text r, details->>'cause' c FROM audit WHERE action=%s", (stalls.STALLED_AUDIT,)).fetchall()
         self.assertEqual(sorted(a['c'] for a in audits), ['ran_not_reassessed', 'unplanned'])
@@ -214,6 +215,47 @@ class JoiningTheRecoveryKeepsTheAssessment(unittest.TestCase):
         self.assertEqual(sorted(str(w) for w in joined['work_ids']), sorted([assessment, recovery]))
         again = requirements.require(db, version, 'climb', 'omission:location', inputs, work_ids=[recovery])
         self.assertEqual(len(again['work_ids']), 2, 'joining it again changes nothing')
+
+
+class TheTestTableKeepsTheProductionCheck(unittest.TestCase):
+    def test_the_temp_tables_state_check_is_schema_sqls(self):
+        # 19g wrote state 'stalled', which the production CHECK refuses; the hand-made table above had none (sidecar-e7).
+        from pathlib import Path
+        schema = (Path(stalls.__file__).parent / 'schema.sql').read_text()
+        self.assertIn("CHECK(state IN ('pending','running','waiting','verified','absent','blocked','failed'))", schema)
+        self.assertIn("CHECK(state IN ('pending','running','waiting','verified','absent','blocked','failed'))",
+                      inspect.getsource(ThePass.setUp))
+
+
+@unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
+class OnTheRealSchema(unittest.TestCase):
+    """The mark against the migrated climb_requirements: its state CHECK and its input-retaining trigger."""
+    @classmethod
+    def setUpClass(cls):
+        from rockingest_engine import db as engine_db
+        url = urlsplit(os.environ['ENGINE_DATABASE_URL'])
+        assert url.hostname in ('localhost', '127.0.0.1', 'database-test') and url.path == '/rockingest_test'
+        engine_db.migrate()
+
+    def test_a_requirement_is_marked_and_cleared_without_leaving_pending(self):
+        from rockingest_engine import db as engine_db
+        from rockingest_engine import climb_requirements as requirements
+        db = engine_db.connect().__enter__()
+        self.addCleanup(db.rollback)
+        source, version = str(uuid4()), str(uuid4())
+        db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file',%s)", (source, source, 'stall ' + source[:8]))
+        db.execute('INSERT INTO versions(id,source_id,number) VALUES(%s,%s,1)', (version, source))
+        row = requirements.require(db, version, 'climb', 'omission:name', {'question': 'q'}, work_ids=[str(uuid4())])
+        self.assertTrue(stalls._set(db, row['id'], stalls.MARK + 'unplanned'))
+        marked = db.execute('SELECT state,reason FROM climb_requirements WHERE id=%s', (row['id'],)).fetchone()
+        self.assertEqual(marked, {'state': 'pending', 'reason': 'recovery_stalled:unplanned'})
+        self.assertTrue(stalls.stalled({**row, **marked}))
+        self.assertFalse(stalls._set(db, row['id'], stalls.MARK + 'unplanned'), 'marked once')
+        self.assertTrue(stalls._set(db, row['id'], None))
+        self.assertEqual(db.execute('SELECT state,reason FROM climb_requirements WHERE id=%s', (row['id'],)).fetchone(),
+                         {'state': 'pending', 'reason': None})
+        db.execute("UPDATE climb_requirements SET reason='native_proof_revoked' WHERE id=%s", (row['id'],))
+        self.assertFalse(stalls._set(db, row['id'], None), 'only a stall mark is ever cleared')
 
 
 if __name__ == '__main__':

@@ -9,10 +9,12 @@ review was queued but never admitted ('undispatched', Dinossauros 4da582c3 / be4
 to a busy root had used every retry ('yield_exhausted'), or no recovery was ever planned ('unplanned').
 
 Every PASS_SECONDS, a requirement that blocks a judged climb, is 'pending', has seen no change for STALL_MINUTES and has
-no live recovery (no open unit, no operator hold, no yield still being retried) becomes 'stalled' with its cause; its
-climbs then say recovery_stalled:<element> and one audit (STALLED) names the cause. Nothing is decided for the climb:
-a stalled requirement goes back to 'pending' the moment a recovery is live again, and a 'bounded' one is planned again
-once its root's bound no longer refuses it (interpretation_budget.review_loop).
+no live recovery (no open unit, no operator hold, no yield still being retried) is marked stalled with its cause: its
+reason becomes recovery_stalled:<cause>, its state stays 'pending' (it IS owed work; climb_requirements' state CHECK and
+every reader of state stay as they are: 19g's first version wrote state 'stalled', which the CHECK refuses, and the step
+failed every pass, sidecar-e7 / ingestion speed 2026-11-22). Its climbs then say recovery_stalled:<element> and one audit
+(STALLED) names the cause. Nothing is decided for the climb: the mark is cleared the moment a recovery is live again, and
+a 'bounded' one is planned again once its root's bound no longer refuses it (interpretation_budget.review_loop).
 """
 import datetime
 import time
@@ -23,7 +25,7 @@ PASS_SECONDS = 900
 STALL_MINUTES = 60
 UNDISPATCHED_MINUTES = 120
 BATCH = 200
-STALLED = 'stalled'
+MARK = 'recovery_stalled:'
 STALLED_AUDIT = 'rocksuite.recovery_stalled'
 UNSTALLED_AUDIT = 'rocksuite.recovery_unstalled'
 CAUSES = ('bounded', 'ran_not_reassessed', 'undispatched', 'yield_exhausted', 'unplanned')
@@ -70,12 +72,18 @@ def cause(units, recoveries, yields, retries, now, most_retries=3):
     return 'unplanned'
 
 
-def _set(db, requirement_id, state, reason):
-    """Change a requirement's state without a receipt and judge its current climbs again (climb_requirements.finish)."""
+def stalled(requirement):
+    """Whether a requirement is marked stalled (its reason), and so its climbs say recovery_stalled:<element>."""
+    return requirement['state'] == 'pending' and str(requirement.get('reason') or '').startswith(MARK)
+
+
+def _set(db, requirement_id, reason):
+    """Mark (reason MARK + cause) or clear (None) a pending requirement's stall, and judge its current climbs again."""
     from .climb_requirements import current_generation_sql
-    changed = db.execute('''UPDATE climb_requirements SET state=%s,reason=%s,updated_at=now()
-        WHERE id=%s AND receipt IS NULL AND state IS DISTINCT FROM %s RETURNING id''',
-        (state, reason, requirement_id, state)).fetchone()
+    changed = db.execute('''UPDATE climb_requirements SET reason=%s,updated_at=now()
+        WHERE id=%s AND receipt IS NULL AND state='pending' AND reason IS DISTINCT FROM %s
+        AND (%s::text IS NOT NULL OR reason LIKE 'recovery_stalled:%%') RETURNING id''',
+        (reason, requirement_id, reason, reason)).fetchone()
     if changed:
         db.execute(f'''UPDATE climb_work w SET generation=generation+1,updated_at=now()
             WHERE w.state NOT IN ('superseded','withdrawn') AND EXISTS(SELECT 1 FROM climb_dependencies d WHERE d.work_id=w.id
@@ -129,6 +137,7 @@ STALE_SQL = """WITH judged AS MATERIALIZED (SELECT w.id, w.climb_id, w.completed
     FROM judged j JOIN climb_dependencies d ON d.work_id=j.id AND d.generation=j.completed_generation AND d.blocking
     JOIN climb_requirements r ON r.id=d.requirement_id
     WHERE starts_with(r.kind,'omission:') AND r.state='pending' AND r.receipt IS NULL AND r.updated_at < now()-make_interval(mins=>%s)
+        AND coalesce(r.reason,'') NOT LIKE 'recovery_stalled:%%'
     GROUP BY r.id ORDER BY r.updated_at LIMIT %s"""
 
 STALLED_SQL = """WITH judged AS MATERIALIZED (SELECT w.id, w.completed_generation FROM climb_work w
@@ -137,7 +146,7 @@ STALLED_SQL = """WITH judged AS MATERIALIZED (SELECT w.id, w.completed_generatio
     SELECT DISTINCT r.id, r.version_id, r.kind, r.resource_key, r.input, r.work_ids, r.reason, r.updated_at
     FROM judged j JOIN climb_dependencies d ON d.work_id=j.id AND d.generation=j.completed_generation AND d.blocking
     JOIN climb_requirements r ON r.id=d.requirement_id
-    WHERE r.state='stalled' AND r.receipt IS NULL ORDER BY r.updated_at LIMIT %s"""
+    WHERE r.state='pending' AND r.reason LIKE 'recovery_stalled:%%' AND r.receipt IS NULL ORDER BY r.updated_at LIMIT %s"""
 
 
 def replan(db, requirement, recoveries):
@@ -182,7 +191,7 @@ def maintain(db, *, clock=None, now=None):
     stalled, released = [], []
     for requirement in db.execute(STALE_SQL, (STALL_MINUTES, BATCH)).fetchall():
         found, units, recoveries = judge(db, requirement, yields, retries, now)
-        if found and _set(db, requirement['id'], STALLED, 'recovery_stalled:' + found):
+        if found and _set(db, requirement['id'], MARK + found):
             audit(db, None, STALLED_AUDIT, str(requirement['id']), {
                 'cause': found, 'kind': requirement['kind'], 'versionId': str(requirement['version_id']),
                 'climbs': sorted(str(c) for c in requirement['climbs']),
@@ -192,11 +201,11 @@ def maintain(db, *, clock=None, now=None):
     for requirement in db.execute(STALLED_SQL, (BATCH,)).fetchall():
         units = _units(db, requirement['work_ids'] or [])
         recoveries = _recoveries(db, requirement['version_id'], [u['id'] for u in recovering(units)])
-        joined = replan(db, requirement, recoveries) if requirement['reason'] == 'recovery_stalled:bounded' else []
+        joined = replan(db, requirement, recoveries) if requirement['reason'] == MARK + 'bounded' else []
         if joined:
             units = _units(db, list(requirement['work_ids'] or []) + joined)
         if joined or cause(units, recoveries, yields, retries, now) is None:
-            if _set(db, requirement['id'], 'pending', None):
+            if _set(db, requirement['id'], None):
                 audit(db, None, UNSTALLED_AUDIT, str(requirement['id']), {
                     'was': requirement['reason'], 'replanned': [str(j) for j in joined]})
                 released.append(str(requirement['id']))
