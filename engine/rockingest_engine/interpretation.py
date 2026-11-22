@@ -1012,6 +1012,11 @@ def refresh_contract(db, version_id):
     from .field_reconciliation import is_packet,validation_packet
     for row in rows:
         graph=graph_for(db,row);packet=json.loads(blobs.read(row['evidence_blob']))
+        # The graph's existing keys are this version's identities, as when a response is checked: a key a repair or a
+        # person's binding supplies outside the stored packet's identity selection is not "unknown". Validated against
+        # the stored selection only, Penoita b1ccd3a3's bound p9/p10/p11 (eec1bb5e, 2eff9258, 39700960) were refused,
+        # a repair cleared them to satisfy that, and the review asked for them again (2026-11-22).
+        packet=resolve_existing_references(db,row['version_id'],packet,graph)
         # A published field closure answers only for the anchors it cites.
         issues=k.validate(graph,validation_packet(graph,packet) if is_packet(packet) else packet)
         pending=db.execute("SELECT id FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL LIMIT 1",
