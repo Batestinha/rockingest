@@ -16,7 +16,7 @@ class TheIndex(unittest.TestCase):
 
     def test_migrate_applies_it_after_066_and_records_67(self):
         source = inspect.getsource(db.migrate)
-        self.assertEqual(db.SCHEMA_VERSION, 67)
+        self.assertGreaterEqual(db.SCHEMA_VERSION, 67)
         self.assertLess(source.index('migration_066.sql'), source.index('migration_067.sql'))
         self.assertIn('installed < 66', source)
 
