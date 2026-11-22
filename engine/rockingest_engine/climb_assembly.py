@@ -353,13 +353,39 @@ def bound_rows(db, version_id, candidate):
             *outline_rows(db, version_id, outlined, candidate.get('outlineEvidence') or {}, candidate.get('outlineAccess') or {})]
 
 
-def _snapshot_text(source_id):
-    with httpx.Client(timeout=30, follow_redirects=False) as client:
-        response = client.get(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'] + '/v1/climbing/sources/' + source_id + '/assembly-snapshot',
-                              headers={'authorization': 'Bearer ' + token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')})
+class OwnerUnavailable(RuntimeError):
+    """The owner's assembly snapshot could not be read for a passing reason: its API restarting, overloaded or slow."""
+
+
+# The owner's API restarts for its own releases (2026-11-22 05:55:27Z, ~7 s): two climb completions fetching the
+# snapshot then failed as RuntimeError and their workflows ended in ERROR. A connection failure, a timeout or a
+# gateway/overload status is retried after SNAPSHOT_RETRY_WAITS; a refusal of another kind (unauthorized, unknown
+# source, an oversized body) is not passing and fails at once, as before.
+OWNER_TRANSIENT_STATUS = frozenset({429, 502, 503, 504})
+SNAPSHOT_RETRY_WAITS = (2, 5, 10)
+
+
+def _snapshot_text(source_id, *, sleep=time.sleep):
+    url = os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'] + '/v1/climbing/sources/' + source_id + '/assembly-snapshot'
+    passing = None
+    for wait in (0, *SNAPSHOT_RETRY_WAITS):
+        if wait:
+            sleep(wait)
+        try:
+            with httpx.Client(timeout=30, follow_redirects=False) as client:
+                response = client.get(url, headers={'authorization': 'Bearer ' + token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')})
+        except httpx.TransportError as error:
+            passing = type(error).__name__
+            continue
+        if response.status_code in OWNER_TRANSIENT_STATUS:
+            passing = 'http_' + str(response.status_code)
+            continue
         if not response.is_success or len(response.content) > 32 * 1024 * 1024:
             raise RuntimeError('climb_identity_unavailable')
         return response.text
+    error = OwnerUnavailable('owner_snapshot_unavailable')
+    error.detail = passing
+    raise error
 
 
 def _snapshot_body(source_id, text):

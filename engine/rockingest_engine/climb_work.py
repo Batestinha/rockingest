@@ -1371,21 +1371,40 @@ def _complete(work_id, generation):
             'climbId':candidate['id'],'requirements':len(subjects),'errors':candidate['errors']})
 
 
+# The owner unreachable for a moment (its API restarting) is a wait, never a failure: the climb waits OWNER_RETRY_SECONDS
+# and is judged again, its workflow ends normally, nothing is counted (sidecar-e7, 2026-11-22).
+OWNER_UNAVAILABLE = 'owner_snapshot_unavailable'
+OWNER_RETRY_SECONDS = 60
+
+
+def record_failure(db, work_id, generation, error):
+    """Record a completion that raised; True when the error must propagate (a failure), False for a passing wait."""
+    from .climb_assembly import OwnerUnavailable
+    if isinstance(error, OwnerUnavailable):
+        db.execute('''UPDATE climb_work SET state='pending',blocker=%s,generation=greatest(generation,%s+1),
+            completed_generation=greatest(completed_generation,%s),retry_at=now()+make_interval(secs=>%s),
+            updated_at=now() WHERE id=%s''', (Jsonb([OWNER_UNAVAILABLE]), generation, generation, OWNER_RETRY_SECONDS, work_id))
+        return False
+    code = str(error)[:200] if isinstance(error,ValueError) else type(error).__name__
+    db.execute('''UPDATE climb_work SET state='failed',blocker=%s,updated_at=now(),
+        completed_generation=greatest(completed_generation,%s),generation=generation+1,
+        attempts=attempts+1,retry_at=now()+least(3600,30*power(2,least(attempts,7)))*interval '1 second'
+        WHERE id=%s''',
+        (Jsonb([code]), generation, work_id))
+    audit(db,None,'rocksuite.climb_work.failed',work_id,{'generation':generation,'reason':code,
+          **({'detail':error.detail} if getattr(error,'detail',None) else {})})
+    return True
+
+
 @DBOS.step(name='complete_climb_once')
 def complete_once(work_id, generation):
     try:
         complete(work_id, generation)
     except Exception as error:
-        code = str(error)[:200] if isinstance(error,ValueError) else type(error).__name__
         with connect() as db:
-            db.execute('''UPDATE climb_work SET state='failed',blocker=%s,updated_at=now(),
-                completed_generation=greatest(completed_generation,%s),generation=generation+1,
-                attempts=attempts+1,retry_at=now()+least(3600,30*power(2,least(attempts,7)))*interval '1 second'
-                WHERE id=%s''',
-                (Jsonb([code]), generation, work_id))
-            audit(db,None,'rocksuite.climb_work.failed',work_id,{'generation':generation,'reason':code,
-                  **({'detail':error.detail} if getattr(error,'detail',None) else {})})
-        raise
+            failure = record_failure(db, work_id, generation, error)
+        if failure:
+            raise
 
 
 @DBOS.workflow(name='complete_climb',max_recovery_attempts=None)
