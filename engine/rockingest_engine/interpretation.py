@@ -452,10 +452,18 @@ def work(db, row, kind, packet, *, _prepared_handoff=None, _native_inspection=No
 
 
 def compact_identity(item):
-    return {**{key:item[key] for key in ('key','kind','name','label','parent_key')},
-            'citation':{**{key:item['citation'].get(key) for key in ('pageId','pageNumber')},
-                        **{key:value for key,value in item['citation'].get('locator',{}).items()
-                           if key in ('anchorId','sourceBlock','sourcePart') and value is not None}}}
+    compact={**{key:item[key] for key in ('key','kind','name','label','parent_key')},
+             'citation':{**{key:item['citation'].get(key) for key in ('pageId','pageNumber')},
+                         **{key:value for key,value in item['citation'].get('locator',{}).items()
+                            if key in ('anchorId','sourceBlock','sourcePart') and value is not None}}}
+    # An unnamed, unlabelled place or climb (its path ends in an anonymous token) carries what lets a later reading adopt
+    # it instead of minting another identity: its stored path tail and where it is drawn (interpretation_publish).
+    tail=(item.get('path') or [None])[-1]
+    if isinstance(tail,str) and ':anonymous:' in tail:
+        compact['anonymous']=True;compact['anonymousTail']=tail
+        region=item['citation'].get('locator',{}).get('region')
+        if region:compact['citation']['region']=region
+    return compact
 
 
 def ambiguous_identity_targets(graph, packet):
@@ -620,7 +628,7 @@ def resolve_existing_references(db, version_id, packet, graph,extra_keys=()):
         {candidate['key'] for question in packet.get('identityComparisons',{}).get('questions',[])
          for candidate in question['candidates']}) - set(known)
     while needed:
-        rows=db.execute('''SELECT key,kind,name,source_label AS label,parent_key,citation FROM entities
+        rows=db.execute('''SELECT key,kind,name,source_label AS label,parent_key,identity_path AS path,citation FROM entities
             WHERE version_id=%s AND key=ANY(%s)''',(version_id,list(needed))).fetchall()
         if not rows:break
         for item in rows:known[item['key']]=compact_identity(item)

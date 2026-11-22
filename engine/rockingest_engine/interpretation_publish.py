@@ -59,6 +59,49 @@ def area_number(item,path):
             and len(path)>1 and path[-2].startswith(('area:','place:')))
 
 
+ADOPTION_IOU=.5
+
+
+def _iou(a,b):
+    left,top=max(a['x'],b['x']),max(a['y'],b['y'])
+    right,bottom=min(a['x']+a['width'],b['x']+b['width']),min(a['y']+a['height'],b['y']+b['height'])
+    inner=max(0,right-left)*max(0,bottom-top)
+    outer=a['width']*a['height']+b['width']*b['height']-inner
+    return inner/outer if outer>0 else 0
+
+
+def anonymous_identity(item,graph,packet,parent_key,offered,taken):
+    """(identity, adoption) for an unnamed, unlabelled entity: the existing anonymous identity this reading of it is.
+
+    An anonymous identity's key once came from the reading that first drew it (its root id and graph ref), so a later
+    reading, or the same place after a version copy, projected another key, and two readings of one boulder rewrote its
+    path in turn (Penoita f53ffbdf, 2026-11-22; 1,267 anonymous records, 105 delivered climbs beneath them). In order:
+    the key the reading supplies (existingKey), its stored path tail kept; else the one offered anonymous identity of the
+    same kind under the same parent, cited on a page this entity is drawn or described on, not taken by another entity
+    of this graph; with several, the one whose drawn box overlaps this entity's at IoU >= ADOPTION_IOU, if exactly one
+    does (sidecar-e7). Otherwise None: a first identity is minted, and an ambiguous choice is reported, never guessed."""
+    if item['existingKey']:
+        return offered.get(item['existingKey']),None
+    anchors={a['id']:a for a in packet.get('anchors',[])}
+    features=k.anonymous_identity_features(item,graph,packet)
+    pages={anchors[f['anchorId']].get('pageNumber') for f in features if f['anchorId'] in anchors}
+    for claim in k.anonymous_identity_claims(item,graph,packet):
+        pages|={anchors[e].get('pageNumber') for e in claim['evidence'] if e in anchors}
+    pages.discard(None)
+    found=[i for i in offered.values() if i['key'] not in taken and i['kind']==item['kind']
+           and i.get('parent_key')==parent_key and i['citation'].get('pageNumber') in pages]
+    if len(found)==1:
+        return found[0],None
+    if len(found)>1:
+        boxes=[k.geometry_bounds(f['geometry']) for f in features if f.get('geometry')]
+        overlapping=[i for i in found if i['citation'].get('region')
+                     and any(_iou(box,i['citation']['region'])>=ADOPTION_IOU for box in boxes)]
+        if len(overlapping)==1:
+            return overlapping[0],None
+        return None,{'reason':'ambiguous','candidates':sorted(i['key'] for i in found),'overlapping':len(overlapping)}
+    return None,None
+
+
 def projected_identities(row,graph,packet):
     """Describe the publisher's exact technical IDs, without accepting identity.
 
@@ -67,6 +110,8 @@ def projected_identities(row,graph,packet):
     null. These derived identifiers do not prove names or physical relationships.
     """
     index=k.index_graph(graph)['entities'];result={};resolving=set()
+    offered={i['key']:i for i in packet.get('identities',[]) if i.get('anonymous') and i.get('anonymousTail')}
+    taken={item['existingKey'] for item in graph['entities'] if item['existingKey']}
     def resolve(ref):
         if ref in result:return result[ref]
         if ref in resolving or ref not in index:return None
@@ -74,16 +119,19 @@ def projected_identities(row,graph,packet):
         parent=resolve(item['parentId']) if item['parentId'] else None
         if item['parentId'] and parent is None:
             resolving.remove(ref);return None
-        token=semantics.identity(item['label'] or item['name'])
+        token=semantics.identity(item['label'] or item['name']);adopted=None;adoption=None
         if not token and (k.anonymous_identity_features(item,graph,packet) or k.anonymous_identity_claims(item,graph,packet)):
+            adopted,adoption=anonymous_identity(item,graph,packet,parent['key'] if parent else None,offered,taken)
+            if adopted:taken.add(adopted['key'])
+            # Only a FIRST identity is minted from this reading; every later reading and version adopts it.
             token='anonymous:'+str(row['id'])+':'+ref
         if item['label'] and item['kind'] in ('problem','route','pitch'):
             token+=':'+semantics.identity(item['name'])
         if item['kind']=='boulder' and not item['label']:token=re.sub(r'^boulder\s+','',token)
-        path=[*(parent['path'] if parent else []),item['kind']+':'+token]
-        key=entity_key(row['version_id'],row['id'],item,path)
+        path=[*(parent['path'] if parent else []),adopted['anonymousTail'] if adopted else item['kind']+':'+token]
+        key=adopted['key'] if adopted else entity_key(row['version_id'],row['id'],item,path)
         if unparented_climb(item) or area_number(item,path):path.insert(0,'source-record:'+key)
-        result[ref]={'key':key,'parentKey':parent['key'] if parent else None,'path':path}
+        result[ref]={'key':key,'parentKey':parent['key'] if parent else None,'path':path,**({'adoption':adoption} if adoption else {})}
         resolving.remove(ref);return result[ref]
     for ref in index:resolve(ref)
     return result
@@ -386,6 +434,12 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
     pages={str(p['id']):p for p in db.execute('SELECT * FROM pages WHERE id=ANY(%s::uuid[])',
         (list({a['pageId'] for a in packet['anchors']}),)).fetchall()}
     entities={};resolving=set();projections=projected_identities(row,graph,packet)
+    ambiguous={ref:p['adoption'] for ref,p in projections.items() if p.get('adoption')}
+    if ambiguous:
+        # Several existing anonymous identities fit and their boxes do not single one out: a first identity is minted
+        # and the choice left to review, never guessed (sidecar-e7, 2026-11-22).
+        audit(db,None,'interpretation.anonymous_identity_ambiguous',row['id'],
+              {'revisionId':str(row['revision_id']),'entities':{ref:{**a,'minted':projections[ref]['key']} for ref,a in sorted(ambiguous.items())}})
 
     def entity(ref):
         if ref in entities: return entities[ref]
