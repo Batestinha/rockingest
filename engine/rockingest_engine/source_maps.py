@@ -392,6 +392,33 @@ def input_digest(db, version_id):
                       (RECIPE + ':' + PUBLICATION_RECIPE, *([version_id] * 8))).fetchone()['sha']
 
 
+# A version's digest is read again only when a write touched its inputs (token_changes, 19f) or its map-spread adoption
+# audit moved, and at most every DIGEST_FULL_SECONDS regardless: reading it for every current version on every pass
+# detoasted every map reading's receipt (2026-11-22, units TOAST ~0.7 GB in 180 s with the positions tokens).
+DIGEST_FULL_SECONDS = 1800
+_digests = {}
+
+
+def cached_input_digest(db, version_id, *, clock=None):
+    """input_digest, kept while the version's change marker and its spread-adoption audit stand still."""
+    import time
+    from . import token_changes
+    now = (clock or time.monotonic)()
+    key = str(version_id)
+    marks = token_changes.markers(db, [key])
+    if marks is None:
+        return input_digest(db, version_id)
+    adopted = db.execute('''SELECT max(id) AS last FROM audit WHERE resource_id=%s AND action='source.map_spread_adopted' ''',
+                         (key,)).fetchone()['last']
+    stamp = (marks.get(key), adopted)
+    hit = _digests.get(key)
+    if hit and hit[0] == stamp and now - hit[2] < DIGEST_FULL_SECONDS:
+        return hit[1]
+    digest = input_digest(db, version_id)
+    _digests[key] = (stamp, digest, now)
+    return digest
+
+
 def _decisions(planned):
     """What a plan decides: its spread classifications and retained maps (the sets build makes follow from these)."""
     return {'classifications': [dict(place=key, **chosen['spread'])
@@ -425,7 +452,7 @@ def maintain(db):
     for version in db.execute("""SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
             WHERE v.current AND s.retired_at IS NULL
             AND """+unattended_sql()+""" ORDER BY v.id""").fetchall():
-        inputs = input_digest(db, version['id'])
+        inputs = cached_input_digest(db, version['id'])
         if not inputs:
             continue
         seen = db.execute('SELECT inputs_sha FROM source_map_plans WHERE version_id=%s', (version['id'],)).fetchone()

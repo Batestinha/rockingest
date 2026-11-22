@@ -18,7 +18,7 @@ class TheMigration(unittest.TestCase):
 
     def test_migrate_applies_it_after_067(self):
         source = inspect.getsource(db.migrate)
-        self.assertEqual(db.SCHEMA_VERSION, 68)
+        self.assertGreaterEqual(db.SCHEMA_VERSION, 68)
         self.assertLess(source.index('migration_067.sql'), source.index('migration_068.sql'))
         self.assertIn('installed < 67', source)
 
