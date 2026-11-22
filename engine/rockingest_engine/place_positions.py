@@ -129,8 +129,14 @@ def reanchored(located, page, ground, metres):
 
 
 def sketch_located(found):
-    """What a stored sketch fit gives: where the page is, and how sure that is at each point of it."""
-    from .sketch_inference import locator
+    """What a stored sketch fit gives: where the page is, and how sure that is at each point of it.
+
+    A fit hung on the sector the guide locates, stored before its doubt was bounded honestly, is bounded the same way now:
+    without the page's own frame and a known extent, it is unknown-frame (sketch_inference.honest_sector_bound)."""
+    from .sketch_inference import SECTOR_SKETCH_METHOD, UNKNOWN_FRAME_METRES, framed, locator
+    if found.get('level') == 'rough' and 'bound' not in found and str(found.get('method') or '').endswith(SECTOR_SKETCH_METHOD) \
+            and not framed(found):
+        found = {**found, 'uncertainty': max(float(found.get('uncertainty') or 0.0), UNKNOWN_FRAME_METRES), 'bound': 'unknown_frame'}
     located = {'locate': locator(found), 'residual': found['residual'], 'method': found['method'],
                'controls': len(found['matched']), 'textAnchors': 0, 'uncertainty': found['uncertainty'], 'level': found.get('level', 'fitted')}
     if found.get('anchorPage') and found.get('scaleError'):

@@ -523,8 +523,9 @@ def conclude(reading, features, locality, fallback, width, height, *, printed_an
         return rough_placement(printed_anchor, width, height, printed_anchor.get('point'),
                                method='printed coordinates on this page; exact map anchor, scale and direction are unknown', **rough)
     if sector_anchor:
-        return rough_placement(sector_anchor, width, height, sector_anchor.get('point'),
-                               method=f'the sector {sector_anchor["name"]}, which the guide locates', **rough)
+        return honest_sector_bound(rough_placement(sector_anchor, width, height, sector_anchor.get('point'),
+                                                   method=f'the sector {sector_anchor["name"]}, which the guide locates', **rough),
+                                   sector_anchor)
     for feature in features:
         if feature['kind'] in ('point', 'sector') and feature['lines']:
             lon, lat = feature['lines'][0][0][:2]
@@ -595,10 +596,54 @@ def page_sector_anchor(db, version_id, page_id):
     if mark and mark['points']:
         point = {'x': sum(p['x'] for p in mark['points']) / len(mark['points']), 'y': sum(p['y'] for p in mark['points']) / len(mark['points'])}
     return {'name': rows['name'], 'longitude': rows['point'][0], 'latitude': rows['point'][1],
-            'uncertainty': round(max(float(rows['metres']), 15.0) + SECTOR_SKETCH_REACH_METRES, 1), 'point': point}
+            'uncertainty': round(max(float(rows['metres']), 15.0) + SECTOR_SKETCH_REACH_METRES, 1), 'point': point,
+            'ownMetres': round(max(float(rows['metres']), 15.0), 1), 'extentMetres': sector_extent(db, rows['key'], rows['point'])}
+
+
+def sector_extent(db, sector_key, point):
+    """The radius of the sector's real footprint around its located point, in metres; None without one.
+
+    Only an outline the guide gives as geometry counts: never one placed from a sketch, and never words describing it."""
+    found = None
+    for row in db.execute("""SELECT value FROM facts WHERE subject_key=%s AND field='spatial_observation' AND NOT superseded AND NOT removed
+            AND value->>'role'='boundary' AND value#>>'{normalized,geometry,type}'='Polygon'""", (sector_key,)).fetchall():
+        value = row['value']
+        if 'approximate_position_from_sketch' in ((value.get('normalization') or {}).get('warnings') or []):
+            continue
+        ring = ((value.get('normalized') or {}).get('geometry') or {}).get('coordinates') or [[]]
+        radius = max((_distance((lon, lat), tuple(point)) for lon, lat in ring[0][:2000]), default=None)
+        if radius is not None:
+            found = radius if found is None else max(found, radius)
+    return round(found, 1) if found is not None else None
 
 
 SECTOR_SKETCH_REACH_METRES = 150.0
+# A sketch whose scale or direction is a guess places its boulders only as an arrangement: how far one may be from the truth is
+# then not known, like a sketch hung on one named place (sidecar-e7, 2026-11-22: 121 such positions stated 166-273 m).
+UNKNOWN_FRAME_METRES = 1000.0
+SECTOR_SKETCH_METHOD = ', which the guide locates'
+
+
+def framed(placement):
+    """Whether a rough placement's frame is the page's own: its printed scale bar and its north arrow."""
+    transform = placement.get('transform') or {}
+    return placement.get('scaleError') == SCALE_ERROR['bar'] and bool(transform.get('b'))
+
+
+def honest_sector_bound(placement, anchor):
+    """A sketch hung on the sector the guide locates, with a stated doubt that is a real bound.
+
+    Its boulders lie IN that sector, so with the page's own frame the doubt grows from the anchor as measured; without it, a
+    real bound is the anchor's own doubt plus the sector's real extent (its footprint's radius, never an assumed reach),
+    the same everywhere on the page. With no real extent the arrangement is unknown-frame: UNKNOWN_FRAME_METRES, so it shows
+    as very rough. An assumed scale converting a sketch span to metres is no bound (sidecar-e7, 2026-11-22: 121 positions on
+    two guides' sheets stated 166-273 m around the sector they were hung on, scale and direction unknown)."""
+    if framed(placement):
+        return {**placement, 'bound': 'page_frame'}
+    if anchor.get('extentMetres'):
+        own = float(anchor.get('ownMetres') or 0.0)
+        return {**placement, 'uncertainty': round(own + float(anchor['extentMetres']), 1), 'scaleError': 0.0, 'bound': 'sector_extent'}
+    return {**placement, 'uncertainty': max(float(placement.get('uncertainty') or 0.0), UNKNOWN_FRAME_METRES), 'bound': 'unknown_frame'}
 
 
 def source_prose(db, version_id, page_id):
