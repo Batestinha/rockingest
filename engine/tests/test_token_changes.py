@@ -54,6 +54,97 @@ class TheSpreadRechecks(unittest.TestCase):
         self.assertIn('DIGEST_FULL_SECONDS + recheck_offset(key)', inspect.getsource(source_maps.cached_input_digest))
 
 
+class _PassDb:
+    """Just enough of a connection for place_positions.schedule(): the settings row and the current versions."""
+    def __init__(self, versions):
+        self.versions = versions
+
+    def execute(self, sql, params=None):
+        rows = {'one': {'paused': False}} if 'FROM settings' in sql else {'all': self.versions} if 'FROM versions v JOIN sources' in sql else None
+        if rows is None:
+            raise AssertionError('unexpected query: ' + sql[:80])
+
+        class Result:
+            def fetchone(self):
+                return rows.get('one')
+
+            def fetchall(self):
+                return rows.get('all')
+        return Result()
+
+    def transaction(self):
+        import contextlib
+        return contextlib.nullcontext()
+
+    def commit(self):
+        pass
+
+    def rollback(self):
+        pass
+
+
+class TheFirstPassAfterARestart(unittest.TestCase):
+    """A restart empties the positions caches; the first pass re-derived every version at once (2026-11-22 12:02-12:09)."""
+    def setUp(self):
+        self.versions = [{'id': uuid4(), 'interpretation_state': 'complete' if i >= 5 else 'reading'} for i in range(47)]
+        self.passed, self.tokened, self.dispatched = [], [], []
+        place_positions._seen.clear()
+        place_positions._positions_checked.clear()
+        def run(db, version, paused):
+            self.passed[-1].append(str(version['id']))
+        def tokens(db, ids):
+            self.tokened[-1].extend(str(i) for i in ids)
+            return {str(i): 't' for i in ids}
+        from unittest.mock import patch
+        self.patches = [patch.object(place_positions, '_schedule_version', side_effect=run),
+                        patch.object(place_positions, '_schedule_settled_version', side_effect=run),
+                        patch.object(place_positions, 'version_tokens', side_effect=tokens),
+                        patch.object(place_positions, '_human_digest', return_value='h'),
+                        patch.object(place_positions, 'dispatch_ready_calibrations',
+                                     side_effect=lambda db, version_id, paused: self.dispatched[-1].append(str(version_id))),
+                        patch.object(place_positions, 'schedule_unread_map_links'),
+                        patch('rockingest_engine.token_changes.prune'),
+                        patch('rockingest_engine.sector_access.wake_more', new=set())]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+        place_positions._seen.clear()
+        place_positions._positions_checked.clear()
+
+    def one_pass(self):
+        self.passed.append([]); self.tokened.append([]); self.dispatched.append([])
+        place_positions.schedule(_PassDb(self.versions))
+        return self.passed[-1]
+
+    def test_pass_one_checks_at_most_twenty_and_every_version_is_checked_within_the_passes_it_needs(self):
+        import math
+        cap = place_positions.FIRST_CHECKS_PER_PASS
+        self.assertEqual(cap, 20)
+        first = self.one_pass()
+        self.assertEqual(len(first), cap)
+        self.assertLessEqual(set(str(v['id']) for v in self.versions[:5]), set(first), 'sources still being read go first')
+        self.assertEqual(len(self.tokened[-1]), cap, 'and only their tokens are read')
+        self.assertEqual(len(self.dispatched[-1]), len(self.versions) - cap, 'the others keep their calibration dispatch')
+        passes = 1
+        while len(place_positions._seen) < len(self.versions):
+            self.assertLessEqual(len(self.one_pass()), cap)
+            passes += 1
+        self.assertEqual(passes, math.ceil(len(self.versions) / cap))
+        self.assertEqual(sorted(sum(self.passed, [])), sorted(str(v['id']) for v in self.versions), 'each first pass once')
+        self.assertEqual(self.one_pass(), [], 'then nothing changed, nothing re-derived')
+
+    def test_a_re_read_is_not_a_first_pass(self):
+        while len(place_positions._seen) < len(self.versions):
+            self.one_pass()
+        dropped = [str(v['id']) for v in self.versions[:25]]
+        for key in dropped:  # a failed pass or wake_more: read again next pass, all of them
+            place_positions._positions_checked.pop(key)
+        self.assertEqual(sorted(self.one_pass()), sorted(dropped))
+
+
 @unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
 class OnADatabase(unittest.TestCase):
     @classmethod
