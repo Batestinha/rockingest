@@ -288,6 +288,21 @@ def source_citation(version_id,anchor,page,quote,feature=None):
     return cite
 
 
+def keep_pending_region(previous,current,pending):
+    """The projected citation keeps the region it had while the drawing that gave it is only re-opened for checking.
+
+    A citation carries a region only while the subject's drawing is accepted (subject_feature). A recheck re-opens that
+    check, so each review cycle wrote the citation without its region and then with it again: Gigante 115bf674 was
+    corrected 6 times in 5 h with no change in the reading, and since 19b an anonymous entity's region is part of the
+    identity context other readings are handed (sidecar-e7, 2026-11-22). Rejection, removal, another page or another
+    anchor still change it."""
+    if not previous or not current or not pending: return current
+    old,new=previous.get('locator') or {},current.get('locator') or {}
+    if new.get('region') or not old.get('region'): return current
+    if previous.get('pageId')!=current.get('pageId') or old.get('anchorId')!=new.get('anchorId'): return current
+    return {**current,'locator':{**new,'region':old['region']}}
+
+
 def subject_feature(graph,anchor_id,subject_id,verified):
     """Subject metadata has the same geometry authority as visible topo facts.
 
@@ -519,8 +534,12 @@ def publish(db,row,graph,packet,checks,deps,work_id,blocked):
         # while an area's parent readings conflicted). The entity's own last path element
         # still follows its corrected kind and name.
         prefix=list(previous['identity_path'] or [])[:-1] if previous else []
+        anchor_id=((item['citation'] or {}).get('locator') or {}).get('anchorId')
+        pending=any(f['anchorId']==anchor_id and ref in f['subjectIds'] and checks.get('feature:'+f['id'])!='rejected'
+                    for f in graph['features'])
         fields={'kind':item['kind'],'name':item['name'],'source_label':item['label'],
-                'identity_path':[*prefix,*item['path'][-1:]],'citation':item['citation']}
+                'identity_path':[*prefix,*item['path'][-1:]],
+                'citation':keep_pending_region(previous['citation'] if previous else None,item['citation'],pending)}
         if not field_scope and previous and any(previous[key]!=value for key,value in fields.items()) and owns_identity_projection(
                 db,row,item['key'],publishable('entity:'+ref)):
             # This table is the current candidate display/retrieval index.
