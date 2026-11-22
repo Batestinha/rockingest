@@ -123,9 +123,13 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
             floor=[c for c in candidates if c['input'].get('lane','recovery') in starved]
             if floor:return min(floor,key=lambda c:(c['ordinal'],str(c['id'])))
         # The first-read, source and aged-unit floors share one budget with the aged lifts (fairness_budget).
-        if ranked.get('floor_room',1)>0:
+        # Readings first, from the shared budget or their own reserve (fairness_budget.reading_room).
+        if ranked.get('floor_room',1)>0 or ranked.get('reading_floor_room',0)>0:
             first=first_read_floor(candidates,last_served,ranked)
             if first:return first
+            reading=reading_floor(candidates,ranked)
+            if reading:return reading
+        if ranked.get('floor_room',1)>0:
             floored=source_floor(candidates,last_served,ranked)
             if floored:return floored
             aged=aged_unit_floor(candidates,ranked)
@@ -235,6 +239,29 @@ def first_read_floor(candidates,last_served,ranked):
 # stopped since 11-04). Once per scheduling pass, a source with a candidate eligible SOURCE_FLOOR_SECONDS whose roots have
 # had no call in as long gets the pick, least recently served first, its best unit by value.
 SOURCE_FLOOR_SECONDS=6*3600
+
+
+# A partly read guide's next reading had no floor: the first-read floor starts only sources never read, and the aged-unit
+# floor needs a climb its root holds, which an unread page has none of (2026-11-22: Figueirinha 2, Azoia, Outão, AMN,
+# Varandas and Sintra x2 waited 2-8 h behind higher-value roots). Once per pass, an understand unit of a version already
+# read, eligible READING_FLOOR_SECONDS, takes the pick: the longest waiting first (sidecar-e7 approved).
+READING_FLOOR_SECONDS=2*3600
+
+
+def reading_floor(candidates,ranked):
+    if ranked.get('reading_floor_used'):return None
+    now=ranked['now'];read=ranked.get('read_versions')
+    if read is None:return None
+    waiting=[]
+    for candidate in candidates:
+        if candidate.get('kind')!='understand' or str(candidate['version_id']) not in read:continue
+        eligible=candidate.get('eligible_at')
+        since=eligible.timestamp() if hasattr(eligible,'timestamp') else None
+        if since is not None and now-since>=READING_FLOOR_SECONDS:waiting.append((since,candidate['ordinal'],str(candidate['id']),candidate))
+    if not waiting:return None
+    pick=min(waiting,key=lambda item:item[:3])[3]
+    pick['reading_floor']=True
+    return pick
 
 
 def source_floor(candidates,last_served,ranked):
@@ -406,9 +433,9 @@ def schedule(db, handover=False):
             if held is not None:
                 import time
                 known=root_value.durations(db)
-                from .fairness_budget import room
+                from .fairness_budget import room, reading_room
                 ranked={'held':held,'now':time.time(),'durations':known,'hold_long':root_value.hold_long(db,known),
-                        'seats':seats,'floor_room':room(db,known)}
+                        'seats':seats,'floor_room':room(db,known),'reading_floor_room':reading_room(db)}
     except Exception:
         logging.getLogger(__name__).exception('root value unavailable; this pass keeps the cascade order')
     admit_first_in_queue(db)
@@ -509,11 +536,16 @@ def schedule(db, handover=False):
             ranked['first_read_floor_used']=True  # one first-read pick per pass
         if ranked is not None and selected.get('aged_unit_floor'):
             ranked['aged_unit_floor_used']=True  # one aged-unit pick per pass
-        floor=next((f for f in ('first_read_floor','source_floor','aged_unit_floor') if selected.get(f)),None)
+        if ranked is not None and selected.get('reading_floor'):
+            ranked['reading_floor_used']=True  # one reading pick per pass
+        floor=next((f for f in ('first_read_floor','reading_floor','source_floor','aged_unit_floor') if selected.get(f)),None)
         if ranked is not None and floor:
-            from .fairness_budget import record
+            from .fairness_budget import record, READING_FLOORS
             record(db,floor,selected)
-            ranked['floor_room']=max(0,ranked.get('floor_room',1)-1)
+            if floor in READING_FLOORS and ranked.get('floor_room',1)<=0:
+                ranked['reading_floor_room']=max(0,ranked.get('reading_floor_room',0)-1)  # taken from the readings' reserve
+            else:
+                ranked['floor_room']=max(0,ranked.get('floor_room',1)-1)
         closing_review=selected.get('review_after_correction',False) or selected.get('review_after_partial',False)
         awaited=selected.get('awaited_reading',False)
         # Preparation and human review lock the source before its records.
