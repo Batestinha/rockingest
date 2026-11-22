@@ -20,6 +20,9 @@ class WhichYieldsAreDue(unittest.TestCase):
         self.assertEqual([d['after'] for d in yielded.due(items, {'r1': 'last-2'}, {('r1', 'k', 'last-1')})], ['last-2'],
                          'a new idle state after more work is retried again')
 
+    def test_the_audit_window_is_a_pkey_range_before_the_action(self):
+        self.assertIn('WITH recent AS MATERIALIZED (SELECT id, action FROM audit WHERE id >', inspect.getsource(yielded.maintain))
+
     def test_the_pass_runs_in_climb_maintenance(self):
         self.assertIn("guarded(db, 'yielded_recovery', retry_yielded_recoveries)", inspect.getsource(climb_work.maintain))
 
@@ -39,13 +42,13 @@ class AYieldedRecoveryWakesItsClimbsOnce(unittest.TestCase):
             CREATE TEMP TABLE units(id uuid PRIMARY KEY,input jsonb,receipt jsonb,completed_at timestamptz);
             CREATE TEMP TABLE climb_requirements(id uuid PRIMARY KEY,kind text,state text,work_ids uuid[]);
             CREATE TEMP TABLE climb_dependencies(work_id uuid,requirement_id uuid,generation integer,blocking boolean);
-            CREATE TEMP TABLE climb_work(id uuid PRIMARY KEY,generation integer,state text,updated_at timestamptz);''')
+            CREATE TEMP TABLE climb_work(id uuid PRIMARY KEY,generation integer,completed_generation integer,state text,updated_at timestamptz);''')
         self.root, self.assess, self.requirement = str(uuid4()), str(uuid4()), str(uuid4())
         self.waiting, self.done = str(uuid4()), str(uuid4())
         self.db.execute("INSERT INTO units VALUES(%s,%s,%s,now())", (str(uuid4()), Jsonb({'interpretationId': self.root}), Jsonb({})))
         self.db.execute("INSERT INTO climb_requirements VALUES(%s,'omission:location','pending',%s::uuid[])", (self.requirement, [self.assess]))
         for work, state in ((self.waiting, 'blocked'), (self.done, 'imported')):
-            self.db.execute('INSERT INTO climb_work VALUES(%s,3,%s,now())', (work, state))
+            self.db.execute('INSERT INTO climb_work VALUES(%s,3,3,%s,now())', (work, state))
             self.db.execute('INSERT INTO climb_dependencies VALUES(%s,%s,3,true)', (work, self.requirement))
         self.db.execute("INSERT INTO audit(action,resource_id,details) VALUES(%s,%s,%s)", (yielded.YIELDED, self.root,
                         Jsonb({'code': yielded.BUSY, 'key': 'k1', 'requestId': self.assess})))
@@ -62,6 +65,15 @@ class AYieldedRecoveryWakesItsClimbsOnce(unittest.TestCase):
         self.db.execute("INSERT INTO units VALUES(%s,%s,%s,now()+interval '1 minute')",
                         (str(uuid4()), Jsonb({'interpretationId': self.root}), Jsonb({})))
         self.assertEqual(yielded.maintain(self.db, clock=lambda: 2 * 10 ** 6), [], 'its climb now waits at generation 4')
+
+    def test_a_climb_already_waiting_to_be_judged_is_not_bumped_again(self):
+        self.db.execute('UPDATE climb_work SET generation=4 WHERE id=%s', (self.waiting,))
+        self.db.execute('UPDATE climb_dependencies SET generation=4 WHERE work_id=%s', (self.waiting,))
+        self.assertEqual(yielded.maintain(self.db, clock=lambda: 0), [])
+        self.assertEqual(self.generation(self.waiting), 4)
+
+    def test_the_wakes_are_counted_like_every_other_path(self):
+        self.assertIn("count_wake(db, 'yielded_recovery', len(woken))", inspect.getsource(yielded.maintain))
 
     def test_a_root_still_busy_wakes_nothing(self):
         self.db.execute("INSERT INTO units VALUES(%s,%s,NULL,NULL)", (str(uuid4()), Jsonb({'interpretationId': self.root})))
