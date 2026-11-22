@@ -386,7 +386,7 @@ def _dispatch_media(db,version_id,kinds):
     # photos holding a live climb (19g): an extra seat takes only climb-holding work, at its own tier.
     from . import media_seats
     busy=db.execute('''SELECT count(*) AS n FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
-                     WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
+                     WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL AND u.workflow_id IS NOT NULL
                      AND w.status IN ('ENQUEUED','PENDING')''',(version_id,kinds)).fetchone()['n']
     held=media_seats.photos(db,version_id)
     if busy and busy>=media_seats.seats(media_seats.holding_units(held)):
