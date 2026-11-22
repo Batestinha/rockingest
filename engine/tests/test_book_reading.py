@@ -78,7 +78,7 @@ class Script:
     def execute(self, sql, params=()):
         if 'SELECT paused' in sql:
             self.rows = [{'paused': False}]
-        elif 'workflow_id IS NULL AND retry_at IS NULL' in sql:
+        elif 'workflow_id IS NULL AND (retry_at IS NULL OR retry_at<=now())' in sql:  # a due retry counts (train 18)
             self.rows = self.units
         elif 'FROM sources WHERE id=ANY' in sql:
             self.rows = [{'id': i} for i in params[0] if i not in self.attachments]

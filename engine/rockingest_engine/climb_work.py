@@ -717,7 +717,8 @@ def guarded(db, name, step, timeout_seconds=None):
     try:
         with db.transaction():
             if timeout_seconds:
-                prior = db.execute("SELECT current_setting('statement_timeout') AS t").fetchone()['t']
+                row = db.execute("SELECT current_setting('statement_timeout') AS t").fetchone()
+                prior = row['t'] if row else None
                 db.execute("SELECT set_config('statement_timeout',%s,true)", ('%ds' % int(timeout_seconds),))
             step(db)
         _failures.pop(name, None)
