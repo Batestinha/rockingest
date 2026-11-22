@@ -407,7 +407,9 @@ class SupportScopePersistenceTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT state FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()['state'],'blocked')
             self.assertEqual(settle_blocked(db,version),[str(identifier)])
             settled=db.execute('SELECT state,settled_reason FROM interpretation_units WHERE id=%s',(identifier,)).fetchone()
-            self.assertEqual((settled['state'],settled['settled_reason']),('complete','interpretation_budget_exhausted'))
+            # Settlement holds by default (interpretation_budget.settlement_mode, the user's "hold until marked").
+            from rockingest_engine.interpretation_budget import HELD_PREFIX
+            self.assertEqual((settled['state'],settled['settled_reason']),('complete',HELD_PREFIX+'interpretation_budget_exhausted'))
             # The settled root keeps its unaccepted checks; refresh must not reopen it.
             self.assertEqual(scope.refresh(db,version),0)
             self.assertFalse(db.execute("SELECT 1 FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL",(identifier,)).fetchone())

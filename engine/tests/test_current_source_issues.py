@@ -56,8 +56,9 @@ class SourceIssuePersistenceTests(unittest.TestCase):
         source,fact=self.ready_fact()
         with connect() as db:
             version=db.execute('SELECT * FROM versions WHERE id=%s',(fact['version_id'],)).fetchone()
-            db.execute('UPDATE versions SET complete_at=NULL,capture_closed=true WHERE id=%s',(version['id'],))
-            version.update(complete_at=None,capture_closed=True)
+            # Not yet ready for review: neither complete nor review-ready (views.source_row reads either).
+            db.execute('UPDATE versions SET complete_at=NULL,review_ready_at=NULL,capture_closed=true WHERE id=%s',(version['id'],))
+            version.update(complete_at=None,review_ready_at=None,capture_closed=True)
             recovered=add_unit(db,version['id'],'repair_interpretation',uid(),{})
             db.execute("UPDATE units SET error_code='provider_rate_limited',retry_at=NULL,workflow_id=NULL WHERE id=%s",(recovered,))
             before=db.execute('SELECT * FROM units WHERE id=%s',(recovered,)).fetchone()

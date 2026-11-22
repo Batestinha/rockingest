@@ -12,6 +12,9 @@ class Rows:
     def fetchall(self):
         return self.rows
 
+    def fetchone(self):
+        return self.rows[0] if self.rows else None
+
 
 class Db:
     def __init__(self, rows):
@@ -32,6 +35,9 @@ class AutoPublishTests(unittest.TestCase):
         # The operation mode names the decisions' note (operation_modes); these tests are about when a source is read.
         reason = patch.object(auto_publish, 'reason', return_value=auto_publish.REASON)
         reason.start(); self.addCleanup(reason.stop)
+        # The operation mode decides whose facts a batch approves (operation_modes); these tests are about when it reads.
+        mode = patch.object(auto_publish, 'current_mode', return_value='review_doubts')
+        mode.start(); self.addCleanup(mode.stop)
         auto_publish._checked.clear()
 
     def test_an_unchanged_source_is_not_read_again_until_it_changes_or_is_due(self):

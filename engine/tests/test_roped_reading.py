@@ -65,7 +65,9 @@ class RopedReadingPersistence(unittest.TestCase):
 
     def test_an_older_multipitch_reading_gets_one_guided_review_of_its_route(self):
         def multipitch(graph):
-            graph['entities'][0]['kind'] = 'sector'
+            # Routes stand on cliffs (the user's rule, 2026-11-20; validation refuses a route directly under a sector):
+            # an older multipitch reading still needs the guided review for its route's style (roped_reading._needs).
+            graph['entities'][0]['kind'] = 'cliff'
             graph['entities'][1]['kind'] = 'route'
             graph['claims'].append({'id': 'style3', 'subjectId': '3', 'field': 'discipline', 'sourceField': '', 'value': 'multipitch',
                                     'targetId': None, 'evidence': ['t1'], 'featureId': None, 'uncertain': False, 'note': '', 'alternatives': []})
