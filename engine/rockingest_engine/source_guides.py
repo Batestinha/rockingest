@@ -17,6 +17,7 @@ from .place_positions import BATCH, deliver
 CONTEXT_FIELDS = ('access', 'approach', 'parking', 'description', 'rock_type', 'source_landing', 'source_style', 'source_drying_time')
 CONTEXT_BUDGET = 12000
 REASON = 'Area from how the guide is arranged'
+RECIPE = 'source-guide-v1'
 
 
 
