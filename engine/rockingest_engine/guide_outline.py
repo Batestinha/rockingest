@@ -71,6 +71,13 @@ Rules (standing decisions of the RockSuite owner):
 - When a named subdivision of a sector describes one physical rock face or rock (a wall, slab, pillar, tower, block,
   boulder, "placa", "parede", "pilar", "penedo", "calhau", "bloco"...), it is a CLIFF or BOULDER in that sector, not a sector.
   A subdivision with the same name as its sector and no separate rocks is that sector, not another level.
+- Containers are named only by the guide's headings, banners, numbered titles, sector lists, index and navigation entries,
+  and grey spaced capitals across a map. A name printed ON a map or topo beside or over drawn rocks (an italic label, a
+  label with its own coordinates, a label inside a large drawn rock mass, a label with a dot beside an isolated rock) names
+  a rock, a group of rocks or a landmark, never a SECTOR, AREA or REGION. Such a label over drawn climbing rocks is a
+  BOULDER or CLIFF node in the sector whose heading or page it is on (one node per physical rock it names); a label over a
+  landmark rock mass that holds no climbs of its own is no node. A numbered heading or banner (for example "6.2 VIETCONG",
+  "3.1 KALASH") names a sector even when its map also labels one of its rocks with the same name.
 - A guide may print one place in several languages or spellings: that is ONE node with aliases. A shared name alone never
   merges two places, and different printed names alone never split one place: decide from the guide's structure.
 - Never invent a place, parent, map, coordinate or name. A place the guide only mentions as context (a beach next to a

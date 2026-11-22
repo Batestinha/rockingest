@@ -67,6 +67,15 @@ class ARuleFixNeverUndoesTheReview(unittest.TestCase):
         self.assertIn('ONE climbing area', outline.RULES)
         self.assertIn('never invent a different name for the AREA', outline.RULES)
 
+    def test_a_map_label_over_rocks_is_never_a_container(self):
+        # W1 / W3 (2026-11-21/22): Pedra Amarela's "Boulder Caos" (a rock-mass landmark, pp. 135, 143), Vivendas' "Visão
+        # Distorcida" / "H2O", Vale's "Bombástico" / "Iludências", Capuchos' "Spetsnaz" and Monte Rodel's "Mar de Graça" were
+        # read as sectors and held 112 climbs; Vale's "6.2 VIETCONG" heading is a real sector whose map also labels a rock.
+        for phrase in ('never a SECTOR, AREA or REGION', 'landmark rock mass that holds no climbs of its own is no node',
+                       'names a sector even when its map also labels one of its rocks with the same name'):
+            self.assertIn(phrase, outline.RULES)
+        self.assertLess(outline.RULES.index('grey spaced capitals'), outline.RULES.index('Earlier readings'))
+
 
 class GuideOutlineRulesTests(unittest.TestCase):
     def test_correction_patch_replaces_adds_and_removes_without_touching_the_rest(self):
