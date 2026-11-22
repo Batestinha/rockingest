@@ -253,7 +253,9 @@ class AFailingMaintenanceStepNeverTakesAdmission(unittest.TestCase):
                 patch('rockingest_engine.climb_proposals.expire_prepared'), patch.object(climb_work, 'prioritize_pending'), \
                 patch('rockingest_engine.climb_refresh.maintain', side_effect=RuntimeError('refresh')), \
                 patch('rockingest_engine.source_identity.maintain', side_effect=ValueError('detector')), \
+                patch('rockingest_engine.deploy_rejudge.maintain'), patch('rockingest_engine.topo_unanswered.maintain'), \
                 patch.object(climb_work, 'enqueue') as enqueue, self.assertLogs('rockingest_engine.climb_work', 'WARNING'):
+            # Steps added since (train 18) read rows this fake does not answer: only the two failures under test fail.
             climb_work.maintain(db)
         self.assertEqual(db.rolled_back, 2, 'Each failure rolled back only its own savepoint')
         self.assertTrue(any(call.args[1] == 'complete_climb' for call in enqueue.call_args_list), 'Admission still ran')
