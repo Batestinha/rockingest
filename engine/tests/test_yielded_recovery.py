@@ -103,5 +103,31 @@ class AYieldedRecoveryWakesItsClimbsOnce(unittest.TestCase):
         self.assertEqual(yielded.maintain(self.db, clock=lambda: 0), [])
 
 
+
+class TheBusyCaboRoot(unittest.TestCase):
+    """The case the cap was made for (b9 and sidecar-e7, 19e live 2026-11-22): Cabo root 0c4bbaf1 completed a review between
+    every pass (75764935 11:45, dd66f5bb 11:51, 244999cb 11:53, 64f9d152 12:15), so its newest completed unit, the dedupe's
+    `after`, changed each time and the same 17 yielded keys were retried on every 10-minute pass to no effect."""
+    ROOT = '0c4bbaf1-7678-5e8e-a59f-c41f69e57215'
+    KEYS = ['08fe6e01', '0e57317d', '1885b9a7', '1b784dd3', '1d84f2da', '2a8b7083', '2fd81c07', '3dca462b', '5552670c',
+            '5b6de1ee', '7d4963de', '8b4af25b', '8ed1ba40', '9f868599', 'a0b5b99d', 'bc82f900', 'd71ed3e7']
+
+    def test_each_key_is_retried_in_three_idle_states_then_never_again(self):
+        yields = [{'root': self.ROOT, 'key': k, 'requestId': k} for k in self.KEYS]
+        retried, per_pass = {}, []
+        for after in ('244999cb', '64f9d152', 'c3a1e7f0', 'd4b2f8a1', 'e5c3a9b2'):  # a new completed unit before each pass
+            due = yielded.due(yields, {self.ROOT: after}, retried)
+            per_pass.append(len(due))
+            for item in due:
+                retried.setdefault((item['root'], item['key']), set()).add(item['after'])
+        self.assertEqual(per_pass, [17, 17, 17, 0, 0])
+        self.assertTrue(all(len(states) == yielded.MOST_RETRIES for states in retried.values()))
+
+    def test_the_same_idle_state_is_never_retried_twice(self):
+        yields = [{'root': self.ROOT, 'key': self.KEYS[0], 'requestId': self.KEYS[0]}]
+        retried = {(self.ROOT, self.KEYS[0]): {'244999cb'}}
+        self.assertEqual(yielded.due(yields, {self.ROOT: '244999cb'}, retried), [])
+
+
 if __name__ == '__main__':
     unittest.main()
