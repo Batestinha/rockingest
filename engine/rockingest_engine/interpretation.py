@@ -1922,6 +1922,14 @@ def commit(db,unit,version,result):
         packet=inherit_questions(db,row,packet)
         data={**data,'evidenceBlob':blobs.put(canonical(packet))}
         graph=result.pop('graph')
+        # Defense in depth (sidecar-e7, 2026-11-22: 24 production repairs had dropped keys their base carried, e.g.
+        # Dinossauros d19bac78's 11 problems): a revision that still drops an existing key no finding asked about is never
+        # written; the root is blocked, and so held at its current, keyed revision, saying existing_key_dropped.
+        dropped=k.dropped_keys(previous,graph,data.get('findings',[]))
+        if dropped:
+            from .completion_policy import block
+            block(db,row,unit,'existing_key_dropped',{'entities':dropped,'baseRevision':data['revisionId']})
+            return
         revision=stable_id(row['id'],unit['id'],'revision')
         blob=blobs.put(canonical(graph))
         db.execute('''INSERT INTO interpretation_revisions(id,interpretation_id,parent_id,work_id,graph_blob,validation)

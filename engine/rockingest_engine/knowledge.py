@@ -173,6 +173,15 @@ def identity_targets(findings):
             and (f.get('property') == 'existingKey' or 'identity' in str(f.get('code', '')))}
 
 
+def dropped_keys(base, graph, findings=()):
+    """Entities whose existing key the base revision carried and this graph no longer does, though no finding asked about
+    their identity (identity_targets). A removed entity is not counted: removal is its own operation."""
+    asked = identity_targets(findings)
+    now = {item['id']: item.get('existingKey') for item in graph.get('entities', [])}
+    return sorted(item['id'] for item in base.get('entities', [])
+                  if item.get('existingKey') and item['id'] in now and not now[item['id']] and item['id'] not in asked)
+
+
 def apply_patch(graph, patch, revision, findings=()):
     """Apply a repair patch. An upserted entity keeps the base revision's existing identity unless a finding of the repair
     asks about that identity (sidecar-e7, 2026-11-22: Penoita b1ccd3a3's containment repair re-emitted p9/p10/p11 to
