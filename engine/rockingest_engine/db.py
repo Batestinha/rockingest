@@ -358,9 +358,16 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
                 ORDER BY id=ANY(%s::uuid[]) DESC,ordinal LIMIT 1''', (version_id, climb_kinds, list(releasing(db)))).fetchone()
             if climb and (row is None or climb['ordinal'] < row['ordinal']):
                 row = climb
+        aged = None
+        if queue == 'extract' and climb_kinds and (row is None or row.get('dispatch_rank', 5) == 5):
+            # An old climb-holding question takes the turn now and then (climb_aged, 19g): never ahead of a source prerequisite.
+            from . import climb_aged
+            aged = climb_aged.pick(db, version_id, climb_kinds)
+            if aged:
+                row = aged
         if row:
             from .climb_work_order import preparation,record_admission
-            row=preparation(db,row,kinds)
+            row=row if aged else preparation(db,row,kinds)
             if not row:continue
             if queue=='extract':
                 from .inference_admission import dispatch_paused
@@ -373,6 +380,8 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
             enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue='inference' if queue=='extract' else queue,
                     priority=extract_priority(db, row) if queue=='extract' else None)
             record_admission(db,row)
+            if aged:
+                climb_aged.record(db, row)
             if extra_seat:
                 from .climb_lane import record as record_seat
                 record_seat(db, row, extra_seat)
