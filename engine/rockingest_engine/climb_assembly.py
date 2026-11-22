@@ -790,6 +790,20 @@ def reference_book_region(db, version, candidate, owner):
     return referenced
 
 
+# The missing parent a parentless container states, by kind (a REGION has none; nothing else has a parent to miss).
+PARENT_OMISSION_ELEMENT = {'SECTOR': 'area', 'AREA': 'region', 'BOULDER': 'sector', 'CLIFF': 'sector'}
+
+
+def state_parent_omissions(candidate, assessed):
+    """Each parentless container of the candidate states the assessed omission of its missing parent. Only a container
+    does: a walk, an approach or a parking the envelope carries has no parent (2026-11-22 09:35: KeyError 'PATH_SEGMENT'
+    failed two Mito & Meca climbs on every generation)."""
+    for record in candidate['records'][1:]:
+        element = PARENT_OMISSION_ELEMENT.get(record['fields']['kind'])
+        if record['fields']['parentId'] is None and element:
+            record['fields']['parentOmission'] = next(o for o in assessed if o['element'] == element)
+
+
 def persist_candidate(db, version, candidate, raw_rows, owner):
     from .climb_preparation import assessment_ids
     reference_book_region(db, version, candidate, owner)
@@ -842,10 +856,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
                 pending_element(candidate, element, 'Source absence has not yet been established')
         else:
             candidate['records'][0]['fields']['climb']['omissions'] = assessed
-            for record in candidate['records'][1:]:
-                if record['fields']['parentId'] is None and record['fields']['kind'] != 'REGION':
-                    element = {'SECTOR': 'area', 'AREA': 'region', 'BOULDER': 'sector', 'CLIFF': 'sector'}[record['fields']['kind']]
-                    record['fields']['parentOmission'] = next(o for o in assessed if o['element'] == element)
+            state_parent_omissions(candidate, assessed)
     if candidate.get('_workId') and not candidate['errors']:
         from .climb_requirements import manifest
         try:
