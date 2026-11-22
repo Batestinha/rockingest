@@ -22,6 +22,10 @@ ARRANGEMENT_ONLY = 'sketch_arrangement_only'
 FROM_SKETCH = 'approximate_position_from_sketch'
 UNKNOWN_FRAME = 'scale and direction are unknown'
 FITTED_METRES = 100.0
+# A sector's own label on a sheet fitted for real (scale bar, north arrow, a mapped road) sits beside its drawn rocks, not on
+# their centre: when none of its rocks qualifies, that label qualifies as the walk's target, at its stated doubt plus this
+# allowance, under the same FITTED_METRES bar (sidecar-e7, 2026-11-22: Pedra do Urso's sheets).
+LABEL_OFFSET_METRES = 50.0
 VERY_ROUGH_METRES = 500.0
 ROCK_KINDS = ('boulder', 'cliff')
 DEPTH = 3            # a rock may sit under a place or sub-sector inside its sector
@@ -57,6 +61,15 @@ def classify(value):
     return tier, [round(float(point[0]), 7), round(float(point[1]), 7)]
 
 
+def label_target(value):
+    """A sector's own position from a FITTED sheet that may be a walk's target: [lon, lat], else None."""
+    found = classify(value)
+    if not found or found[0] != 'fitted':
+        return None  # A non-sketch sector point is the assembler's own sectorPoint; an arrangement never qualifies.
+    metres = (value.get('positionalUncertainty') or {}).get('horizontalMetres')
+    return found[1] if isinstance(metres, (int, float)) and metres + LABEL_OFFSET_METRES <= FITTED_METRES else None
+
+
 def best(points):
     """The points a walk may aim at, from (tier, point) pairs: the non-sketch ones when there are any, else the fitted."""
     for tier in ('non_sketch', 'fitted'):
@@ -87,18 +100,26 @@ def rocks_by_entity(entities, positions):
 
 
 def version_map(db, version_id, *, clock=None):
-    """(container key -> {(tier, point)}, subject -> entity keys, rock key -> (tier, point), sector subjects), cached."""
+    """(container key -> {(tier, point)}, subject -> entity keys, rock key -> (tier, point), sector subjects,
+    sector key -> its own fitted label point), cached."""
     now = (clock or time.monotonic)()
     hit = _cache.get(str(version_id))
     if hit and now - hit[0] < TTL_SECONDS:
         return hit[1]
     rows = db.execute('''SELECT e.key::text AS key, e.parent_key::text AS parent, e.kind, b.source_subject_id::text AS subject
         FROM entities e LEFT JOIN source_entity_bindings b ON b.entity_key=e.key WHERE e.version_id=%s''', (version_id,)).fetchall()
-    positions = {}
-    # Newest first per rock; its first observation a walk may aim at is its position.
-    for row in db.execute('''SELECT f.subject_key::text AS key, f.value FROM facts f WHERE f.version_id=%s AND f.field='spatial_observation'
-            AND f.subject_kind=ANY(%s) AND NOT f.superseded AND NOT f.removed ORDER BY f.subject_key, f.created_at DESC, f.id''',
-                          (version_id, list(ROCK_KINDS))).fetchall():
+    positions, labels, seen = {}, {}, set()
+    # Newest first per subject; its first observation a walk may aim at is its position.
+    for row in db.execute('''SELECT f.subject_key::text AS key, f.subject_kind AS kind, f.value FROM facts f WHERE f.version_id=%s
+            AND f.field='spatial_observation' AND f.subject_kind=ANY(%s) AND NOT f.superseded AND NOT f.removed
+            ORDER BY f.subject_key, f.created_at DESC, f.id''', (version_id, [*ROCK_KINDS, 'sector'])).fetchall():
+        if row['kind'] == 'sector':
+            if row['key'] not in seen:
+                target = label_target(row['value'])
+                if target:
+                    labels[row['key']] = target
+                    seen.add(row['key'])
+            continue
         if row['key'] not in positions:
             found = classify(row['value'])
             if found:
@@ -109,7 +130,7 @@ def version_map(db, version_id, *, clock=None):
         if row['subject']:
             subjects.setdefault(row['subject'], set()).add(row['key'])
     sectors = {r['subject'] for r in rows if r['subject'] and r['kind'] == 'sector'}
-    result = (rocks_by_entity(entities, positions), subjects, positions, sectors)
+    result = (rocks_by_entity(entities, positions), subjects, positions, sectors, labels)
     _cache[str(version_id)] = (now, result)
     return result
 
@@ -130,7 +151,7 @@ def sector_groups(structure, subjects):
 
 def for_subjects(db, version_id, structure, subjects, *, clock=None):
     """{subject: the rock points a walk to that sector may aim at} for those of ``subjects`` that have any; {} otherwise."""
-    by_container, entity_keys, positions, sectors = version_map(db, version_id, clock=clock)
+    by_container, entity_keys, positions, sectors, labels = version_map(db, version_id, clock=clock)
     rocks_of = (structure or {}).get('legacyRocks') or {}
     nodes = (structure or {}).get('nodes') or {}
     # Only a sector's walk arrives at rocks: an area above them would only enlarge every climb's input.
@@ -148,6 +169,10 @@ def for_subjects(db, version_id, structure, subjects, *, clock=None):
                     if key in positions:
                         points.add((positions[key][0], tuple(positions[key][1])))
         chosen = best(points)
+        if not chosen:
+            # No qualifying rock: the sector's own label on a sheet fitted for real (LABEL_OFFSET_METRES).
+            chosen = sorted({tuple(labels[key]) for member in group for key in entity_keys.get(member, ()) if key in labels})
+            chosen = [list(p) for p in chosen][:MOST]
         if chosen:
             out[subject] = chosen
     return out

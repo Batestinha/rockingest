@@ -55,16 +55,33 @@ class TheSectorsRocks(unittest.TestCase):
 
     def test_only_sector_subjects_get_a_list(self):
         rocks._cache['v'] = (0.0, ({'sector-key': {('fitted', (1.0, 2.0))}, 'area-key': {('fitted', (1.0, 2.0))}},
-                                   {'sector-subject': {'sector-key'}, 'area-subject': {'area-key'}}, {}, {'sector-subject'}))
+                                   {'sector-subject': {'sector-key'}, 'area-subject': {'area-key'}}, {}, {'sector-subject'}, {}))
         self.addCleanup(rocks._cache.pop, 'v', None)
         self.assertEqual(rocks.for_subjects(None, 'v', None, ['sector-subject', 'area-subject'], clock=lambda: 1.0),
                          {'sector-subject': [[1.0, 2.0]]})
 
     def test_a_rock_the_outline_placed_in_the_sector_counts(self):
         structure = {'nodes': {'node': {'kind': 'SECTOR'}}, 'legacy': {}, 'legacyRocks': {'rock-subject': 'node'}}
-        rocks._cache['w'] = (0.0, ({}, {'rock-subject': {'rock-key'}}, {'rock-key': ('non_sketch', [5.0, 6.0])}, set()))
+        rocks._cache['w'] = (0.0, ({}, {'rock-subject': {'rock-key'}}, {'rock-key': ('non_sketch', [5.0, 6.0])}, set(), {}))
         self.addCleanup(rocks._cache.pop, 'w', None)
         self.assertEqual(rocks.for_subjects(None, 'w', structure, ['node'], clock=lambda: 1.0), {'node': [[5.0, 6.0]]})
+
+
+class ASectorsOwnFittedLabel(unittest.TestCase):
+    def test_qualifies_only_from_a_fitted_sheet_within_the_bar_with_its_offset(self):
+        sketch = (rocks.FROM_SKETCH,)
+        self.assertEqual(rocks.label_target(observation(warnings=sketch, metres=40)), [-7.53, 40.3])
+        self.assertIsNone(rocks.label_target(observation(warnings=sketch, metres=60)), '60 + 50 > 100')
+        self.assertIsNone(rocks.label_target(observation(warnings=(rocks.FROM_SKETCH, rocks.ARRANGEMENT_ONLY), metres=20)))
+        self.assertIsNone(rocks.label_target(observation(metres=5)), 'a non-sketch point is the assembler\'s own sectorPoint')
+
+    def test_it_is_the_target_only_when_no_rock_qualifies(self):
+        rocks._cache['x'] = (0.0, ({'s-key': {('fitted', (1.0, 2.0))}}, {'s': {'s-key'}}, {}, {'s'}, {'s-key': [9.0, 9.0]}))
+        self.addCleanup(rocks._cache.pop, 'x', None)
+        self.assertEqual(rocks.for_subjects(None, 'x', None, ['s'], clock=lambda: 1.0), {'s': [[1.0, 2.0]]}, 'its rock first')
+        rocks._cache['y'] = (0.0, ({}, {'s': {'s-key'}}, {}, {'s'}, {'s-key': [9.0, 9.0]}))
+        self.addCleanup(rocks._cache.pop, 'y', None)
+        self.assertEqual(rocks.for_subjects(None, 'y', None, ['s'], clock=lambda: 1.0), {'s': [[9.0, 9.0]]})
 
 
 class BothAssemblerCallsCarryThem(unittest.TestCase):
