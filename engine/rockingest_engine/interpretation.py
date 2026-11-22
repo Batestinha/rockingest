@@ -1793,7 +1793,8 @@ def commit(db,unit,version,result):
     if result.get('retainedCheckCompletion'):
         live=json.loads(blobs.read(row['evidence_blob']))
         deps,checks=check_status(db,row,previous,live)
-        save_findings(db,row,row['revision_id'],k.validate(previous,live),'structural')
+        # Existing keys are judged against the version's identities, as everywhere else (contract_identities).
+        save_findings(db,row,row['revision_id'],k.validate(previous,resolve_existing_references(db,row['version_id'],live,previous)),'structural')
         issues=findings(db,row['id'])
         from .climb_plan_checkpoint import resume as resume_native_plan
         if resume_native_plan(db,row,previous,live,unit,checks,issues):
@@ -1912,7 +1913,10 @@ def commit(db,unit,version,result):
         return
     assessment=result['assessment'];deps=before_deps
     canonical_packet=json.loads(blobs.read(row['evidence_blob']))
-    structural=k.validate(previous,canonical_packet)
+    # A completed review re-validates the reviewed graph. Its existing keys are this version's identities, as in the
+    # response checks, refresh_contract and the review preflight: against the stored packet's bounded selection alone,
+    # Penoita b1ccd3a3's bound p9/p10/p11 were refused again after its person's recheck (2026-11-22 03:51, 19a″ live).
+    structural=k.validate(previous,resolve_existing_references(db,row['version_id'],canonical_packet,previous))
     from .identity_comparisons import resolution_issues
     from .interpretation_publish import projected_identities
     reference_issues=resolution_issues(packet,previous,assessment,before_findings,

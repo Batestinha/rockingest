@@ -63,6 +63,15 @@ class TheContractCheckKnowsTheReusedIdentities(unittest.TestCase):
         self.assertIn("findings(previous,json.loads(blobs.read(native['parent_graph'])),validation)", start)
         self.assertIn('queue_repair(db,row,packet,graph', start, 'the repair is still shown the handoff selection')
 
+    def test_a_completed_review_validates_existing_keys_against_the_version(self):
+        # The third path (b1ccd3a3, 2026-11-22 03:51, after 19a″): commit re-validated the reviewed graph against the
+        # stored packet and re-raised the bound p9/p10/p11 as unknown, so the next repair could clear them again.
+        import inspect, re
+        source = inspect.getsource(interpretation.commit)
+        self.assertIn("structural=k.validate(previous,resolve_existing_references(db,row['version_id'],canonical_packet,previous))", source)
+        self.assertIn("k.validate(previous,resolve_existing_references(db,row['version_id'],live,previous))", source)
+        self.assertIsNone(re.search(r"k\.validate\(previous,(canonical_packet|live)\)", source), 'no completion validates against the stored packet alone')
+
     def test_resolved_before_it_is_validated(self):
         import inspect
         source = inspect.getsource(interpretation.refresh_contract)
