@@ -6,7 +6,9 @@ marker it saw when it computed a token and computes the token again only when th
 well as the last id, so a writer that committed late (after a row with a higher id was seen) still moves it. Rows older than
 KEEP_SECONDS are pruned in bounded batches; a version whose rows were pruned moves once (its count drops): one extra
 recompute, never a missed change."""
+import logging
 import time
+import uuid
 
 KEEP_SECONDS = 2 * 3600  # older than the readers' 30-minute full rehash, whichever is older
 PRUNE_EVERY_SECONDS = 600
@@ -14,8 +16,43 @@ PRUNE_BATCH = 20000
 _pruned = {'at': None}
 
 
+MISSING = 'rocksuite.token_change_log_missing'
+MISSING_RESOURCE = str(uuid.uuid5(uuid.NAMESPACE_URL, 'rockingest:' + MISSING))
+_schema_checked = [False]
+
+
 def installed(db):
-    return bool(db.execute("SELECT to_regclass('version_token_changes') AS name").fetchone()['name'])
+    """Whether migration 069's log exists; anything else (a database before 069, a stand-in) reads as not installed, and
+    the readers keep their pre-19f paths. On a database at schema 69 or later that is a fault, not a fallback: 19f would
+    look deployed while every reader rehashed everything, so it is logged as an ERROR and audited, once per process."""
+    row = db.execute("SELECT to_regclass('version_token_changes') AS name").fetchone()
+    try:
+        present = bool(row and row['name'])
+    except (KeyError, TypeError, IndexError):
+        present = False
+    if not present and not _schema_checked[0]:
+        _schema_checked[0] = True
+        _report_missing(db)
+    return present
+
+
+def _report_missing(db):
+    try:
+        with db.transaction():
+            schema = db.execute('SELECT max(version) AS version FROM engine_schema').fetchone()
+        version = int(schema['version'])
+    except Exception:
+        return  # no schema to compare with (a stand-in): nothing to report
+    if version < 69:
+        return
+    logging.getLogger(__name__).error('version_token_changes is missing on engine schema %s: the positions tokens and the '
+                                      'source maps digest fall back to rehashing every version', version)
+    try:
+        from .db import audit
+        with db.transaction():
+            audit(db, None, MISSING, MISSING_RESOURCE, {'schema': version, 'policy': 'token-changes-v1'})
+    except Exception:
+        logging.getLogger(__name__).exception('token change log missing audit failed')
 
 
 def markers(db, version_ids):

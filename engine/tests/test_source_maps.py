@@ -122,7 +122,10 @@ class UnchangedPlanTests(unittest.TestCase):
                 if 'FROM audit' in sql: return Result([{'action': last[0], 'details': details}])
                 writes.append((sql.split()[0], params)); return Result([])
             def transaction(self): return contextlib.nullcontext()
-        with patch.object(source_maps, 'input_digest', return_value='new'), \
+        # This stand-in records every statement it does not know as a write: it has no change log (19f), so the digest
+        # is the pre-19f one, as on a database before migration 069.
+        with patch('rockingest_engine.token_changes.markers', return_value=None), \
+                patch.object(source_maps, 'input_digest', return_value='new'), \
                 patch.object(source_maps, 'plan', return_value=planned), \
                 patch.object(source_maps, 'lock_version', side_effect=lambda db, v: calls.append('lock')), \
                 patch.object(source_maps, 'build', side_effect=lambda db, v, p: calls.append('build') or 0), \

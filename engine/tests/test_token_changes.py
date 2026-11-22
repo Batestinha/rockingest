@@ -83,6 +83,50 @@ class _PassDb:
         pass
 
 
+class _SchemaDb:
+    """A database at the given schema whose to_regclass check finds no log."""
+    def __init__(self, schema):
+        self.schema = schema
+
+    def execute(self, sql, params=None):
+        row = {'name': None} if 'to_regclass' in sql else {'version': self.schema} if 'engine_schema' in sql else None
+
+        class Result:
+            def fetchone(self):
+                return row
+        return Result()
+
+    def transaction(self):
+        import contextlib
+        return contextlib.nullcontext()
+
+
+class AMissingLogOnSchema69(unittest.TestCase):
+    """A quirk in the check must not silently put live back on the full rehash while 19f looks deployed (sidecar-e7)."""
+    def setUp(self):
+        token_changes._schema_checked[0] = False
+
+    tearDown = setUp
+
+    def test_is_an_error_and_an_audit_once_per_process(self):
+        from unittest.mock import patch
+        audits = []
+        with patch('rockingest_engine.db.audit', side_effect=lambda *a: audits.append(a)):
+            with self.assertLogs(token_changes.__name__, 'ERROR') as logged:
+                self.assertFalse(token_changes.installed(_SchemaDb(69)))
+            self.assertFalse(token_changes.installed(_SchemaDb(69)))
+        self.assertEqual(len(logged.records), 1)
+        self.assertIn('schema 69', logged.output[0])
+        self.assertEqual([a[2] for a in audits], [token_changes.MISSING])
+
+    def test_before_schema_69_it_is_the_expected_fallback(self):
+        from unittest.mock import patch
+        with patch('rockingest_engine.db.audit') as audit, patch.object(token_changes.logging.getLogger(token_changes.__name__), 'error') as error:
+            self.assertFalse(token_changes.installed(_SchemaDb(68)))
+        audit.assert_not_called()
+        error.assert_not_called()
+
+
 class TheFirstPassAfterARestart(unittest.TestCase):
     """A restart empties the positions caches; the first pass re-derived every version at once (2026-11-22 12:02-12:09)."""
     def setUp(self):
@@ -164,7 +208,7 @@ class OnADatabase(unittest.TestCase):
 
     def make_source(self):
         identity = str(uuid4())
-        self.x("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'pdf',%s)", identity, identity, 'token ' + identity[:8])
+        self.x("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file',%s)", identity, identity, 'token ' + identity[:8])
         return identity
 
     def make_version(self, source):
@@ -196,9 +240,9 @@ class OnADatabase(unittest.TestCase):
         self.x("INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES(%s,%s)", entity, identity)
         self.x("INSERT INTO decision_requests(id,source_id,actor_id,input_sha256,input) VALUES(%s,%s,%s,'i','{}')", request, s, str(uuid4()))
         self.x("""INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
-                  VALUES(%s,%s,%s,%s,'approve','f','e','{}')""", str(uuid4()), request, fact, str(uuid4()))
+                  VALUES(%s,%s,%s,%s,'approved','f','e','{}')""", str(uuid4()), request, fact, str(uuid4()))
         self.x("INSERT INTO deliveries(id,version_id,payload,payload_sha256,authorization_id) VALUES(%s,%s,'{}','p',%s)", request, v, str(uuid4()))
-        self.x("INSERT INTO source_map_calibrations(page_id,version_id,work_id,calibration,status,detail) VALUES(%s,%s,%s,'{}','ok','{}')", page, v, unit)
+        self.x("INSERT INTO source_map_calibrations(page_id,version_id,work_id,calibration,status,detail) VALUES(%s,%s,%s,'{}','fitted','{}')", page, v, unit)
         self.x("INSERT INTO interpretation_runs(version_id,recipe) VALUES(%s,'r')", v)
         self.x("""INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
                   VALUES(%s,%s,'sk','eb','[]',1)""", str(uuid4()), v)
@@ -218,9 +262,9 @@ class OnADatabase(unittest.TestCase):
             ('source_entity_bindings', lambda: self.x("INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES(%s,%s)", entity, identity)),
             ('decision_requests', lambda: self.x("INSERT INTO decision_requests(id,source_id,actor_id,input_sha256,input) VALUES(%s,%s,%s,'i','{}')", request, s, str(uuid4()))),
             ('decisions', lambda: self.x("""INSERT INTO decisions(id,request_id,fact_id,actor_id,decision,fact_sha256,evidence_sha256,value)
-                VALUES(%s,%s,%s,%s,'approve','f','e','{}')""", str(uuid4()), request, fact, str(uuid4()))),
+                VALUES(%s,%s,%s,%s,'approved','f','e','{}')""", str(uuid4()), request, fact, str(uuid4()))),
             ('deliveries', lambda: self.x("INSERT INTO deliveries(id,version_id,payload,payload_sha256,authorization_id) VALUES(%s,%s,'{}','p',%s)", request, v, str(uuid4()))),
-            ('source_map_calibrations', lambda: self.x("INSERT INTO source_map_calibrations(page_id,version_id,work_id,calibration,status,detail) VALUES(%s,%s,%s,'{}','ok','{}')", page, v, unit)),
+            ('source_map_calibrations', lambda: self.x("INSERT INTO source_map_calibrations(page_id,version_id,work_id,calibration,status,detail) VALUES(%s,%s,%s,'{}','fitted','{}')", page, v, unit)),
             ('interpretation_runs', lambda: self.x("INSERT INTO interpretation_runs(version_id,recipe) VALUES(%s,'r')", v)),
             ('interpretation_units', lambda: self.x("""INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal)
                 VALUES(%s,%s,'sk','eb','[]',1)""", str(uuid4()), v)),
@@ -239,8 +283,8 @@ class OnADatabase(unittest.TestCase):
             'entities': ("UPDATE entities SET name='C' WHERE key=%s", rows['entity']),
             'units': ("UPDATE units SET receipt='{}' WHERE id=%s", rows['unit']),
             'pages': ("UPDATE pages SET title='q' WHERE id=%s", rows['page']),
-            'source_map_calibrations': ("UPDATE source_map_calibrations SET status='redo' WHERE page_id=%s", rows['page']),
-            'decisions': ("UPDATE decisions SET decision='reject' WHERE fact_id=%s", rows['fact']),
+            'source_map_calibrations': ("UPDATE source_map_calibrations SET status='unusable' WHERE page_id=%s", rows['page']),
+            'decisions': ("UPDATE decisions SET decision='rejected' WHERE fact_id=%s", rows['fact']),
             'decision_requests': ("UPDATE decision_requests SET input_sha256='j' WHERE id=%s", rows['request']),
             'deliveries': ("UPDATE deliveries SET payload_sha256='q' WHERE id=%s", rows['request']),
             'source_entity_bindings': ("UPDATE source_entity_bindings SET source_subject_id=source_subject_id WHERE entity_key=%s", rows['entity']),
