@@ -91,7 +91,7 @@ class TheAgedShare(unittest.TestCase):
 
     def test_the_extract_lane_takes_it_only_where_no_source_prerequisite_ranks_first(self):
         from rockingest_engine import db as engine_db
-        source = inspect.getsource(engine_db._schedule_next)
+        source = inspect.getsource(engine_db._dispatch_units)
         self.assertIn("if queue == 'extract' and climb_kinds and (row is None or row.get('dispatch_rank', 5) == 5):", source)
         self.assertIn('row=row if aged else preparation(db,row,kinds)', source)
         self.assertIn('climb_aged.record(db, row)', source)
