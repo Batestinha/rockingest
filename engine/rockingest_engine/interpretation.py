@@ -787,6 +787,15 @@ def planned_verification_targets(db,unit,row,graph,packet,evidence_scope):
     return sorted(set(data['scope'])&set(k.dependencies(graph,packet)))
 
 
+def inherit_position(db, replacement, original):
+    """A replacement takes the original's queue place (ordinal) and its age (the earlier eligible_at), so a handoff never
+    costs a unit its wait: every floor reads eligible_at (first-read, source, the 24 h aged-unit floor) and picks by ordinal
+    (sidecar-e7, 2026-11-22: handoffs ran ~1 per root an hour, 280 units replaced once and 38 twice in 24 h, each sent to
+    the back with a fresh ordinal and eligible_at now()). A chain of replacements keeps the first unit's wait."""
+    db.execute('''UPDATE units n SET ordinal=o.ordinal,eligible_at=least(n.eligible_at,o.eligible_at)
+        FROM units o WHERE n.id=%s AND o.id=%s AND n.id<>o.id''',(str(replacement),str(original)))
+
+
 def refresh_pending_handoffs(db, version_id,unit_id=None):
     """Replace stale unstarted work with a fresh immutable input and receipt.
 
@@ -859,6 +868,8 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
                 'candidateChanged':False,'nativeChecksAuthored':False})
         else:replacement=work(db,row,unit['kind'],packet,_prepared_handoff=refreshed,**extra)
         replacements[str(unit['id'])]=str(replacement)
+        # The replacement keeps the original's place and age in the queue (inherit_position).
+        inherit_position(db,replacement,unit['id'])
         db.execute('''UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL
             WHERE id=%s''',(Jsonb({'replacedByIdentityHandoff':str(replacement),
                 'policy':IDENTITY_HANDOFF_POLICY,'acceptedCoverage':False}),unit['id']))
