@@ -92,6 +92,16 @@ class Pacing(unittest.TestCase):
                 self.run_with(c, lambda: c.container('img', ['-c', 'x']))
         self.assertEqual(self.starts, [])
 
+    def test_host_wide_io_pressure_gates_too_even_when_the_slices_are_calm(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = self.consumer(d, pressure={'ioFullAvg10': 2.58, 'hostIoFullAvg10': 38, 'consecutiveIoSamples': 0, 'emergencyMode': False})
+            with patch.object(consumer, 'PRESSURE_WAIT_SECONDS', 60), self.assertRaisesRegex(RuntimeError, 'parser_host_pressure'):
+                self.run_with(c, lambda: c.container('img', ['-c', 'x']))
+            self.assertEqual(self.starts, [])
+            self.pressure.write_text(json.dumps({'ioFullAvg10': 2.58, 'hostIoFullAvg10': 4, 'consecutiveIoSamples': 0}))
+            self.run_with(c, lambda: c.container('img', ['-c', 'x']))
+        self.assertEqual(len(self.starts), 1)
+
     def test_an_evaluation_over_budget_is_deferred_whole_before_any_start(self):
         with tempfile.TemporaryDirectory() as d:
             c = self.consumer(d)
