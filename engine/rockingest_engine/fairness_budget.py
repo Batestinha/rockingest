@@ -45,12 +45,39 @@ def room(db, known, *, clock=time.monotonic):
     return max(0, budget(recent_calls(known)) - used(db, clock=clock))
 
 
+# Readings have their own reserve inside the budget (sidecar-e7, 2026-11-22): on 2026-11-22 seven partly read guides' next
+# readings waited 2-8 h with no floor while the aged-unit floor took the budget. The first-read and reading floors may
+# take up to READING_PER_HOUR picks an hour even when the shared budget is spent (a pick happens only when one waits, so
+# it is min(waiting, READING_PER_HOUR)).
+READING_FLOORS = ('first_read_floor', 'reading_floor')
+READING_PER_HOUR = 2
+_reading_used = {'at': None, 'value': 0}
+
+
+def reading_used(db, *, clock=time.monotonic):
+    """Reading-floor picks in the last hour, from the scheduler's floor-pick audits (resource + action index)."""
+    now = clock()
+    if _reading_used['at'] is not None and now - _reading_used['at'] < USED_SECONDS:
+        return _reading_used['value']
+    row = db.execute("""SELECT count(*) AS n FROM audit WHERE resource_id=%s AND action=%s AND created_at>now()-interval '1 hour'
+        AND details->>'floor'=ANY(%s)""", (RESOURCE, PICK, list(READING_FLOORS))).fetchone()
+    _reading_used.update(at=now, value=int(row['n']) if row else 0)
+    return _reading_used['value']
+
+
+def reading_room(db, *, clock=time.monotonic):
+    """Reading picks still reserved this hour, whatever the shared budget says."""
+    return max(0, READING_PER_HOUR - reading_used(db, clock=clock))
+
+
 def record(db, floor, unit):
     """Audit one scheduler floor pick and count it at once."""
     from .db import audit
     audit(db, None, PICK, RESOURCE, {'floor': floor, 'unitId': str(unit['id']), 'kind': unit.get('kind'),
                                       'versionId': str(unit.get('version_id'))})
     _used['value'] += 1
+    if floor in READING_FLOORS:
+        _reading_used['value'] += 1
 
 
 def spend_one():
