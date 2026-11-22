@@ -218,6 +218,7 @@ def ask(db, version, candidate, question, *, plan=True):
         inputs = {'question': {'policy': original.POLICY, 'element': element, 'dependencySha256': dependency},
                   'slice': wire_digest(evidence)}
         requirement = None
+        previous = None
         if plan:
             unit_id = add_unit(db, version['id'], 'climb_assess', key, data)
             from .climb_preparation import reopen_superseded
@@ -240,6 +241,25 @@ def ask(db, version, candidate, question, *, plan=True):
                 if recovered:
                     # The requirement lists its recovery: the scheduler admits it and the stall watchdog sees it live.
                     requirement=requirements.require(db,version['id'],candidate['id'],'omission:'+element,inputs,work_ids=recovered)
+        if element == 'location' and requirement is not None:
+            # The follow-through of a PRESENT location answer (location_follow_through, 19l): once its recovery has
+            # completed on the climb's own rock / sector reading and the climb still holds that reading's sketch point,
+            # the requirement is a verified gap, reused by every later completion.
+            from . import location_follow_through as follow
+            gap = (requirement.get('receipt') if requirement['state'] == 'verified'
+                   and (requirement.get('receipt') or {}).get('policy') == follow.POLICY else None)
+            if (gap is None and plan and previous is not None and requirement['state'] == 'pending' and not refused
+                    and any(a.get('element') == 'location' and a.get('status') == 'PRESENT'
+                            for a in previous['receipt'].get('assessments', []))):
+                gap = follow.settle(db, version, candidate, requirement, previous)
+                if gap:
+                    requirements.finish(db, requirement['id'], 'verified', receipt=gap)
+                    follow.record(db, requirement, gap, candidate['id'])
+            if gap:
+                verified.append(follow.entry(gap))
+                if plan and candidate.get('_workId'):
+                    requirements.attach(db, candidate['_workId'], candidate['_generation'], [requirement])
+                continue
         valid = bool(receipt and receipt.get('absenceVerified')
             and receipt.get('dependencySha256') == dependency
             and receipt.get('evidenceSha256') == wire_digest(evidence)
@@ -622,6 +642,13 @@ def recover_missing(db,unit,result,*,request_id=None,climb_id=None):
         root=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(row['interpretation_id'],)).fetchone()
         selected=recovery_targets(graph_for(db,root),data['elements'],set(row['targets'])) if root and root['revision_id'] else []
         if selected:
+            if 'location' in data['elements']:
+                # At most one open location recheck per root (19l): a second question on it joins the open one.
+                from .location_follow_through import open_location_recheck
+                current=open_location_recheck(db,row['interpretation_id'])
+                if current:
+                    joined.append(current)
+                    continue
             work=recheck(db,row['interpretation_id'],selected,reason,request_id or str(unit['id']),climb_id=climb_id)
             if work:joined.append(str(work))
     return joined
