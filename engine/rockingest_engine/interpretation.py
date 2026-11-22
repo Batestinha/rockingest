@@ -1388,7 +1388,7 @@ Context variant photographs are read-only: map features on the primary target on
         return {'graph':graph,'responseBlob':raw_blob,'provider':response['provider'],
                 'validation':k.validate(graph,packet),'salvaged':salvaged,'contextBlob':blobs.put(canonical(packet))}
     if response_kind=='repair_interpretation':
-        try: updated=locate_entries(k.bind_coverage(k.apply_patch(graph,output,data['revisionId']),packet),packet)
+        try: updated=locate_entries(k.bind_coverage(k.apply_patch(graph,output,data['revisionId'],data.get('findings',[])),packet),packet)
         except (ValueError,KeyError,TypeError,jsonschema.ValidationError):
             return {'formatFailure':True,'rawResponseBlob':blobs.put(canonical(output)),
                     'responseSchema':k.PATCH_SCHEMA,'responseKind':response_kind,'provider':response['provider']}

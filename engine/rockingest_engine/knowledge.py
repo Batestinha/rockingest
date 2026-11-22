@@ -166,10 +166,26 @@ def anonymous_identity_claims(entity, graph, bundle):
             and defining & set(c['evidence'])]
 
 
-def apply_patch(graph, patch, revision):
+def identity_targets(findings):
+    """The entities whose identity binding a repair was asked about: only these may change or clear their existingKey."""
+    return {f['target'].split(':', 1)[1] for f in findings or ()
+            if str(f.get('target', '')).startswith('entity:')
+            and (f.get('property') == 'existingKey' or 'identity' in str(f.get('code', '')))}
+
+
+def apply_patch(graph, patch, revision, findings=()):
+    """Apply a repair patch. An upserted entity keeps the base revision's existing identity unless a finding of the repair
+    asks about that identity (sidecar-e7, 2026-11-22: Penoita b1ccd3a3's containment repair re-emitted p9/p10/p11 to
+    re-parent their boulders and dropped their bound keys eec1bb5e / 2eff9258 / 39700960, with no identity finding)."""
     jsonschema.validate(patch, PATCH_SCHEMA)
     if patch['baseRevision'] != revision:
         raise ValueError('interpretation_patch_stale_revision')
+    asked = identity_targets(findings)
+    base_keys = {item['id']: item.get('existingKey') for item in graph.get('entities', []) if item.get('existingKey')}
+    patch = copy.deepcopy(patch)
+    for item in patch.get('upsertEntities', []):
+        if not item.get('existingKey') and item['id'] in base_keys and item['id'] not in asked:
+            item['existingKey'] = base_keys[item['id']]
     result = copy.deepcopy(graph)
     for collection in COLLECTIONS:
         current = {item_key(collection,item):item for item in result[collection]}

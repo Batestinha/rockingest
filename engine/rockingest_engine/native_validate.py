@@ -34,7 +34,7 @@ def validate(payload, output, schema):
         graph = output
     elif kind == 'repair_interpretation':
         try:
-            graph = k.apply_patch(payload['candidate'], output, payload['baseRevision'])
+            graph = k.apply_patch(payload['candidate'], output, payload['baseRevision'], payload.get('findings', []))
         except (ValueError, KeyError, TypeError, jsonschema.ValidationError) as error:
             return [k.finding('output', 'baseRevision', 'invalid_patch', str(error))]
     elif kind in ('review_interpretation', 'inspect_interpretation'):
