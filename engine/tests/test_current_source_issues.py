@@ -92,3 +92,45 @@ class InterpretationPageIssueTests(unittest.TestCase):
             db.execute("UPDATE units SET retry_at=now()+interval '5 minutes' WHERE id=%s",(work,))
             self.assertEqual(page_status(db,unit['version_id'])[0]['issues'],1)
             db.rollback()
+
+
+class TheOverviewReadsNoReceiptContent(unittest.TestCase):
+    """19g (A): source_row's units query reads whether each unit has a receipt, never the receipt (the overview's units TOAST,
+    1.65 GB/min while the Sources page was watched, 2026-11-22). Its output must be byte-identical to reading the receipts."""
+    setUpClass=classmethod(lambda cls:fixtures.PersistenceTests.setUpClass.__func__(cls))
+    tearDownClass=classmethod(lambda cls:fixtures.PersistenceTests.tearDownClass.__func__(cls))
+    setUp=fixtures.PersistenceTests.setUp
+    source=fixtures.PersistenceTests.source
+    ready_fact=fixtures.PersistenceTests.ready_fact
+
+    class Unpatched:
+        """The same session, with source_row's units query reading every receipt as before 19g."""
+        def __init__(self,db):self.db=db
+        def execute(self,sql,*args,**kwargs):
+            return self.db.execute(sql.replace(views.RECEIPT_PRESENT,'receipt'),*args,**kwargs)
+        def __getattr__(self,name):return getattr(self.db,name)
+
+    def test_the_source_row_is_byte_identical_without_reading_receipts(self):
+        import json
+        source,fact=self.ready_fact()
+        with connect() as db:
+            version=db.execute('SELECT * FROM versions WHERE id=%s',(fact['version_id'],)).fetchone()
+            done=add_unit(db,version['id'],'repair_interpretation',uid(),{})
+            db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s',(Jsonb({'pages':[1,2],'text':'x'*20000}),done))
+            failing=add_unit(db,version['id'],'repair_interpretation',uid(),{})
+            db.execute("UPDATE units SET error_code='processing_error',retry_at=now()+interval '5 minutes',workflow_id=%s WHERE id=%s",
+                       ('retry:'+failing+':1',failing))
+            add_unit(db,version['id'],'seal_source',uid(),{})
+            self.assertIn(views.RECEIPT_PRESENT,inspect_source_row())
+            for options in ({},dict(review_page_progress=True,processing_details=True,interpretation='v3',reviewed_pages=True,
+                                    human_review=True,lifecycle=True,capture_details=True,climb_details=True)):
+                new=views.source_row(db,source,version,**options)
+                old=views.source_row(self.Unpatched(db),source,version,**options)
+                self.assertEqual(json.dumps(new,sort_keys=True,default=str),json.dumps(old,sort_keys=True,default=str),options)
+            self.assertTrue(any(i['code']=='processing_error' for i in new['progress']['issues']))
+            db.rollback()
+
+
+def inspect_source_row():
+    import inspect
+    return inspect.getsource(views.source_row)
