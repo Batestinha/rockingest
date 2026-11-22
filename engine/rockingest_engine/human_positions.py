@@ -17,6 +17,14 @@ LOG = logging.getLogger(__name__)
 TIMEOUT_SECONDS = 30
 # One maintenance pass asks the owner once per source; a person's move shows up on the next pass.
 CACHE_SECONDS = 120
+# The owner unreachable for a moment (RockDB recreated for a release, 2026-11-22 09:38:46-09:39:18) is a wait, never a fit
+# without the people's corrections: a fit's positions are stored and delivered (place_positions.derive), so one made
+# blind would publish positions that ignore a person's correction until the next fit with them. One line, no traceback.
+OWNER_PASSING_STATUS = frozenset({429, 502, 503, 504})
+
+
+class Unreachable(RuntimeError):
+    """The owner's corrected positions could not be read for a passing reason: the positions pass waits."""
 # Only a point whose precision is known anchors a map: PRECISE (≤ 10 m) or APPROXIMATE with a stated uncertainty up
 # to this. A point placed with no stated precision (UNKNOWN: "added at home from memory") never bends a map, and a
 # rougher one would loosen the fit more than it steadies it (user decision 2026-11-10).
@@ -40,6 +48,8 @@ def fetch(source_id):
     with httpx.Client(timeout=TIMEOUT_SECONDS, follow_redirects=False) as client:
         response = client.get(f'{origin}/v2/catalog/sources/{source_id}/corrected-positions',
                               headers={'authorization': 'Bearer ' + token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')})
+    if response.status_code in OWNER_PASSING_STATUS:
+        raise Unreachable(f'corrected_positions_unreachable:{response.status_code}')
     if not response.is_success:
         raise RuntimeError(f'corrected_positions_unavailable:{response.status_code}')
     if len(response.content) > RESPONSE_LIMIT:
@@ -60,7 +70,8 @@ def fetch(source_id):
 def corrected(db, version_id):
     """Human-corrected points for the source of this version, cached for a short while.
 
-    Trouble reaching the owner is logged and means no human anchors this pass; it never stops a fit.
+    The owner unreachable for a passing reason raises Unreachable (nothing cached): the positions pass waits for it
+    instead of fitting without people's corrections. Any other trouble is logged and means no human anchors this pass.
     """
     key, now = str(version_id), time.monotonic()
     hit = _cache.get(key)
@@ -71,6 +82,13 @@ def corrected(db, version_id):
         row = db.execute('SELECT source_id FROM versions WHERE id=%s', (version_id,)).fetchone()
         if row:
             found = fetch(str(row['source_id']))
+    except httpx.TransportError as error:
+        LOG.warning('owner unreachable for human-corrected positions of source version %s (%s); its positions wait',
+                    key, type(error).__name__)
+        raise Unreachable('corrected_positions_unreachable') from error
+    except Unreachable as error:
+        LOG.warning('owner unreachable for human-corrected positions of source version %s (%s); its positions wait', key, error)
+        raise
     except Exception:
         LOG.warning('human-corrected positions unavailable for source version %s; fitting its pages without them', key, exc_info=True)
     _cache[key] = (now + CACHE_SECONDS, found)

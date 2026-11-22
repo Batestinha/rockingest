@@ -1528,7 +1528,11 @@ def schedule(db):
     for version in versions:
         key = str(version['id'])
         checked = _positions_checked.get(key)
-        human = _human_digest(db, version['id'])
+        try:
+            human = _human_digest(db, version['id'])
+        except human_positions.Unreachable:
+            # Never a pass without the people's corrections (its positions are stored and delivered): asked again next pass.
+            continue
         if checked and checked[1:] == (tokens.get(key), paused, human) and time.monotonic() - checked[0] < POSITIONS_RECHECK_SECONDS:
             # Calibration retries waiting on a provider come back ready on their own schedule.
             try:
@@ -1554,6 +1558,10 @@ def schedule(db):
             from .sector_access import wake_more
             if key in wake_more:
                 _positions_checked.pop(key, None)  # More settled sectors to wake: read again next round.
+        except human_positions.Unreachable:
+            # The owner went away during the pass: nothing it derived is kept; the next pass fits with the corrections.
+            db.rollback()
+            _positions_checked.pop(key, None)
         except Exception:
             db.rollback()
             _positions_checked.pop(key, None)
