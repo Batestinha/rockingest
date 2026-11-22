@@ -1361,6 +1361,12 @@ POSITIONS_RECHECK_SECONDS = 1800
 # RECHECK_SPREAD_SECONDS (fixed per version), and at most RECHECKS_PER_PASS rechecks that only their age forces run per pass.
 RECHECK_SPREAD_SECONDS = 900
 RECHECKS_PER_PASS = 3
+# A restart empties _positions_checked and the token cache, so the first pass re-derived every current version at once
+# (2026-11-22 12:02-12:09 after 19e's deploy: ~7 min at slice io avg60 ~5, as after each of the day's deploys). At most
+# FIRST_CHECKS_PER_PASS versions get their first full pass (and their token) per pass, sources still being read first; the
+# rest keep their stored positions and their calibration dispatch until their turn (sidecar-e7, 19f, 2026-11-22).
+FIRST_CHECKS_PER_PASS = 20
+_seen = set()  # versions given a full pass since this process started; a re-read (wake_more, a failure) is not a first
 
 
 def recheck_offset(key, seconds=RECHECK_SPREAD_SECONDS):
@@ -1579,7 +1585,11 @@ def schedule(db):
             logging.getLogger(__name__).exception('map links scheduling failed')
     versions = db.execute('''SELECT v.*,r.state AS interpretation_state FROM versions v JOIN sources s ON s.id=v.source_id JOIN interpretation_runs r ON r.version_id=v.id
         WHERE v.current AND s.retired_at IS NULL ''').fetchall()
-    tokens = version_tokens(db, [version['id'] for version in versions])
+    unseen = sorted((v for v in versions if str(v['id']) not in _seen),
+                    key=lambda v: (v.get('interpretation_state', 'complete') == 'complete', str(v['id'])))
+    first = {str(v['id']) for v in unseen[:FIRST_CHECKS_PER_PASS]}
+    waiting = {str(v['id']) for v in unseen} - first
+    tokens = version_tokens(db, [version['id'] for version in versions if str(version['id']) not in waiting])
     aged_rechecks = 0
     for version in versions:
         key = str(version['id'])
@@ -1595,7 +1605,7 @@ def schedule(db):
             aged = False  # its turn comes on a following pass
         if aged:
             aged_rechecks += 1
-        if unchanged and not aged:
+        if (unchanged and not aged) or key in waiting:
             # Calibration retries waiting on a provider come back ready on their own schedule.
             try:
                 with db.transaction():
@@ -1604,6 +1614,7 @@ def schedule(db):
                 logging.getLogger(__name__).exception('calibration dispatch failed for source version %s', version['id'])
             db.commit()
             continue
+        _seen.add(key)
         # One source's trouble is that source's: the other sources carry on and this one is tried again next pass.
         try:
             with db.transaction():
