@@ -66,7 +66,8 @@ class NumberScopePersistenceTests(unittest.TestCase):
         # compiler. That is the very shape the area-number scope exists for (area_number: parent path area:/place:), and
         # today's containment rule (a route belongs to its boulder or cliff) refuses it as a new reading. These tests
         # reproduce the stored legacy shape, so only that containment finding is set aside; every other check applies.
-        # Re-filing the routes under a sector and cliff would stop them being area numbers at all.
+        # Re-filing the routes under a sector and cliff would stop them being area numbers at all. Containment itself is
+        # tested elsewhere (invalid_containment in test_interpretation_v2, test_review_preflight, test_review_loop_bound).
         Helpers.setUp(self)
         real=k.validate
         legacy=patch.object(k,'validate',side_effect=lambda graph,packet,*args,**kwargs:[
