@@ -379,13 +379,15 @@ def resolve(marker, names, scopes=None, eligible_subjects=None):
             candidates = {key: row for key, row in candidates.items() if row['parent_key'] == scope}
         return _one(candidates)
     rock_candidates = {key: row for kind in ROCK_KINDS for key, row in (found.get(kind) or {}).items()}
+    kinds = {key: kind for kind in ROCK_KINDS for key in (found.get(kind) or {})}
     rocks = rock_candidates
     if scope:
         rocks = {key: row for key, row in rocks.items() if row['parent_key'] == scope}
     # As for sectors (_sector): a rock that is both a reading's and the adopted outline's place is that one place
     # (Cabo da Roca, 2026-11-22: "Boulder Moedinhas" on the Espinhaço map met the reading's rock 42e4e8d3 and the outline's
-    # 2c207882, positioned neither, and the climb on it waited on pending_work:location after its recovery ran).
-    rock = _sector(rocks) if rocks and len({row['kind'] for row in rocks.values()}) == 1 else _one(rocks)
+    # 2c207882, positioned neither, and the climb on it waited on pending_work:location after its recovery ran). The kind
+    # is where the name was found: callers' rows need not carry it.
+    rock = _sector(rocks) if rocks and len({kinds[key] for key in rocks}) == 1 else _one(rocks)
     if rock:
         return rock['key']
     if rock_candidates:
