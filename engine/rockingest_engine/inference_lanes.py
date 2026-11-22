@@ -323,8 +323,9 @@ def _climb_floor_queued(db):
 def _climb_floor_lifted(db, now):
     """Whether the floor lifted one within CLIMB_FLOOR_SECONDS (the floor-pick audit's resource + action + created_at)."""
     from . import fairness_budget
+    # now(), a stable bound: a volatile clock keeps created_at out of the index condition (EXPLAIN on live, 16:2x).
     return bool(db.execute("""SELECT 1 FROM audit WHERE resource_id=%s AND action=%s
-        AND created_at > coalesce(%s,clock_timestamp())-make_interval(secs=>%s) AND details->>'floor'=%s LIMIT 1""",
+        AND created_at > coalesce(%s,now())-make_interval(secs=>%s) AND details->>'floor'=%s LIMIT 1""",
         (fairness_budget.RESOURCE, fairness_budget.PICK, now, CLIMB_FLOOR_SECONDS, CLIMB_FLOOR)).fetchone())
 
 
@@ -332,11 +333,13 @@ def _climb_tiers_starved(db, now):
     """The climb tiers that are starved, each on its own: open work queued AT the tier and no start AT the tier within
     CLIMB_FLOOR_SECONDS (sidecar-e7's review: p6 starting every few minutes left p8 148 min and p9 60 min without a start,
     2026-11-22 15:44, so another tier's starts never reset a tier's clock). Queued through the in-flight index, starts
-    through started_at_epoch_ms."""
-    rows = db.execute("""WITH queued AS (SELECT DISTINCT w.priority FROM dbos.workflow_status w JOIN units u ON u.workflow_id=w.workflow_uuid
-            WHERE w.queue_name='inference' AND w.status='ENQUEUED' AND w.priority BETWEEN %s AND %s AND u.receipt IS NULL),
+    through started_at_epoch_ms. Both read workflow_status alone (EXPLAIN on live, 2026-11-22 16:2x: with a volatile clock
+    the starts were a sequential scan of 920 k rows, and the units join cost ~0.8 s a pass). A tier whose only queued tickets
+    hold finished units may look starved; _climb_tiers_oldest still takes only an open unit, or none."""
+    rows = db.execute("""WITH queued AS (SELECT DISTINCT priority FROM dbos.workflow_status
+            WHERE queue_name='inference' AND status='ENQUEUED' AND priority BETWEEN %s AND %s),
         started AS (SELECT DISTINCT priority FROM dbos.workflow_status WHERE queue_name='inference'
-            AND started_at_epoch_ms > (extract(epoch FROM coalesce(%s,clock_timestamp()))*1000)::bigint-%s::bigint*1000
+            AND started_at_epoch_ms > (extract(epoch FROM coalesce(%s,now()))*1000)::bigint-%s::bigint*1000
             AND priority BETWEEN %s AND %s)
         SELECT q.priority FROM queued q WHERE q.priority NOT IN (SELECT priority FROM started) ORDER BY 1""",
         (*CLIMB_FLOOR_TIERS, now, CLIMB_FLOOR_SECONDS, *CLIMB_FLOOR_TIERS)).fetchall()

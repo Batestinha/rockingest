@@ -168,7 +168,15 @@ class TheClimbFloor(unittest.TestCase):
 
     def test_the_floor_takes_the_budget_before_an_aged_lift(self):
         source = inspect.getsource(lanes.retier_queued)
-        self.assertLess(source.index('lift_climb_floor(db, now)'), source.index('lift_aged(db, now)'))
+        self.assertLess(source.index('_climb_floor_guarded(db, now)'), source.index('lift_aged(db, now)'))
+        self.assertIn('lift_climb_floor(db, now)', inspect.getsource(lanes._climb_floor_guarded))
+        self.assertIn('with db.transaction():', inspect.getsource(lanes._climb_floor_guarded))
+
+    def test_its_time_bounds_are_stable_so_the_indexes_apply(self):
+        # clock_timestamp() is volatile: on live it kept started_at_epoch_ms / created_at out of the index conditions.
+        for fn in (lanes._climb_tiers_starved, lanes._climb_floor_lifted):
+            self.assertNotIn('clock_timestamp()', inspect.getsource(fn))
+        self.assertNotIn('JOIN units', inspect.getsource(lanes._climb_tiers_starved))
 
     def test_a_saturated_p0_and_aged_lifts_still_yield_a_climb_start(self):
         # Two slots: interpretation holds one throughout (by design it leaves the other to direct work). The other serves
