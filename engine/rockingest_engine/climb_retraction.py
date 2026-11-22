@@ -424,8 +424,53 @@ def plan(db, row, owner):
     if reason == 'nothing_held' and complete and not current:
         _clean[row['climb_id']] = str(base_row['id'])
     if envelope:
+        lost = lost_directions(base['records'], envelope['payload']['records'],
+                               lambda text: still_read(db, row['version_id'], text))
+        if lost:
+            # Directions the reading still states and nothing in this delivery carries stay where the owner holds them
+            # (sidecar-e7, 2026-11-22: Baía dos Náufragos's five "Approach" records hold guide directions; one of them,
+            # L.S.D.'s "Através do caminho de acesso, contornando a parede.", is carried by no current candidate).
+            return None, 'directions_not_carried'
         envelope.update(base_row=base_row, **({'context_row': current} if current and 'contextFrom' in envelope['retraction'] else {}))
     return envelope, reason
+
+
+DIRECTION_KINDS = ('APPROACH', 'PARKING')
+DIRECTION_FIELDS = ('access', 'source_access', 'approach', 'description', 'source_description', 'source_notes')
+LABEL = re.compile(r'^(?:Access|Approach|Description|Notes|Hazards|History|Restrictions): ')
+
+
+def _plain(text):
+    return re.sub(r'\s+', ' ', text).strip().lower()
+
+
+def lost_directions(before, after, read):
+    """Ids of walk and parking records the owner holds in ``before`` that ``after`` drops while their written directions
+    are still read (``read(text)``) and no record of ``after`` carries them. A text the reading no longer states may go."""
+    kept = {record['id'] for record in after}
+    carried = _plain(' \n '.join(((record.get('fields') or {}).get('description') or '') for record in after))
+    lost = []
+    for record in before:
+        fields = record.get('fields') or {}
+        if record['id'] in kept or fields.get('kind') not in DIRECTION_KINDS:
+            continue
+        paragraphs = [LABEL.sub('', p).strip() for p in (fields.get('description') or '').split('\n\n')]
+        if any(p and _plain(p) not in carried and read(p) for p in paragraphs):
+            lost.append(record['id'])
+    return lost
+
+
+def still_read(db, version_id, text):
+    """The current reading of the version still states this text as a place's written statement."""
+    plain = _plain(text)
+    probe = plain[:60]
+    for row in db.execute('''SELECT f.value#>>'{}' text FROM facts f WHERE f.version_id=%s AND f.field=ANY(%s)
+            AND NOT f.superseded AND NOT f.removed AND jsonb_typeof(f.value)='string'
+            AND regexp_replace(lower(f.value#>>'{}'),'\\s+',' ','g') LIKE %s LIMIT 20''',
+            (version_id, list(DIRECTION_FIELDS), '%' + probe.replace('%', r'\%').replace('_', r'\_') + '%')).fetchall():
+        if plain in _plain(row['text']):
+            return True
+    return False
 
 
 def current_context(db, source_id, base, base_row):
