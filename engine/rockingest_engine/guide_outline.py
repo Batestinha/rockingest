@@ -588,9 +588,17 @@ def commit(db, unit, result):
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s',
                (Jsonb(result), unit['id']))
     if data.get('mode') == FOLLOWUP:
-        commit_followup(db, unit, version, result)
+        applied = commit_followup(db, unit, version, result)
         requirement(db, version)
-        request(db, unit['version_id'], unit_id=unit['id'])
+        # A follow-up round leaves the settled outline's requirement as it is; its adoption wakes the climbs citing a
+        # changed reading itself (apply_followup). Every outline unit is listed on every climb's outline requirement, so
+        # waking by this unit re-judged the whole guide: 1,437 Cabo da Roca climbs at 08:58:15 on 2026-11-22 for a round
+        # that changed nothing (8 rounds a day). Only a round that changed outline places wakes the guide.
+        if followup_wakes_guide(applied):
+            request(db, unit['version_id'], unit_id=unit['id'])
+        else:
+            from .climb_work import count_wake
+            count_wake(db, 'outline_followup_skipped', 0)
         return
     if unit['kind'] == READ:
         proposal = merge(data['previous'], result) if data.get('previous') else \
@@ -1235,7 +1243,15 @@ def _followup_patch(result):
     return {k: result[k] for k in ('changedNodes', 'removedNodeIds', 'changedLegacy', 'summary')}
 
 
+def followup_wakes_guide(applied):
+    """Whether an outline follow-up round must judge the whole guide's climbs again: only when its adoption changed outline
+    places (nodes). A proposal, a rejection, an unapplied verified patch or a readings-only adoption (whose citing climbs
+    apply_followup wakes itself) leaves every other climb's inputs as they were."""
+    return bool(applied and applied.get('nodes'))
+
+
 def commit_followup(db, unit, version, result):
+    """One follow-up round's result. Returns apply_followup's counts when this round adopted a patch, else None."""
     data = unit['input']
     row = adopted(db, version['id'])
     if not row or row['outline_sha256'] != data['base']:
@@ -1285,7 +1301,8 @@ def commit_followup(db, unit, version, result):
         return
     db.execute('UPDATE units SET receipt=receipt||%s WHERE id=%s', (Jsonb({'adoptablePatch': final}), unit['id']))
     if followup_apply_enabled(db, version['source_id']):
-        apply_followup(db, version, final, data['readUnitId'], unit['id'])
+        return apply_followup(db, version, final, data['readUnitId'], unit['id'])
+    return None
 
 
 def followup_apply_enabled(db, source_id):
