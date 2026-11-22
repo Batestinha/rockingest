@@ -126,9 +126,28 @@ class TheOverviewReadsNoReceiptContent(unittest.TestCase):
                                     human_review=True,lifecycle=True,capture_details=True,climb_details=True)):
                 new=views.source_row(db,source,version,**options)
                 old=views.source_row(self.Unpatched(db),source,version,**options)
-                self.assertEqual(json.dumps(new,sort_keys=True,default=str),json.dumps(old,sort_keys=True,default=str),options)
+                # Identical except a timestamp the row stamps with the clock as it is built (two builds, a few ms apart).
+                self.assertEqual(same(json.loads(json.dumps(new,default=str)),json.loads(json.dumps(old,default=str))),[],options)
             self.assertTrue(any(i['code']=='processing_error' for i in new['progress']['issues']))
             db.rollback()
+
+
+def same(a,b,path='$'):
+    """Where two rows differ, other than two ISO timestamps less than 5 s apart (a clock read): [] when identical."""
+    from datetime import datetime
+    if isinstance(a,dict) and isinstance(b,dict):
+        if sorted(a)!=sorted(b):return [path+' keys']
+        return [d for k in sorted(a) for d in same(a[k],b[k],path+'.'+k)]
+    if isinstance(a,list) and isinstance(b,list):
+        if len(a)!=len(b):return [path+' length']
+        return [d for i,(x,y) in enumerate(zip(a,b)) for d in same(x,y,'%s[%d]'%(path,i))]
+    if a==b:return []
+    if isinstance(a,str) and isinstance(b,str):
+        try:
+            if abs((datetime.fromisoformat(a)-datetime.fromisoformat(b)).total_seconds())<5:return []
+        except ValueError:
+            pass
+    return [path]
 
 
 def inspect_source_row():
