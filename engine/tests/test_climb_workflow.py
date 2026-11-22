@@ -1135,8 +1135,8 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
             db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
         compiler=assembly.compiler
-        def concurrent_input(operation,value):
-            result=compiler(operation,value)
+        def concurrent_input(operation,value,raw=None):
+            result=compiler(operation,value,raw)
             if operation=='assembleClimb':self.add_fact(f,'description','Additional independently approved synthetic description')
             return result
         with patch.object(assembly,'snapshot',return_value=owner),patch.object(assembly,'compiler',side_effect=concurrent_input):

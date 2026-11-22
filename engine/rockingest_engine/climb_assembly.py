@@ -5,6 +5,7 @@ code. Raw Facts and their approvals stay internal; only assembled records leave.
 """
 import threading
 import uuid
+import copy
 import json
 import logging
 from copy import deepcopy
@@ -418,6 +419,13 @@ def outbox_marker(db, source_id):
 
 def cached_snapshot(source_id, *, db=None, clock=time.monotonic):
     """The owner snapshot for a completion: shared briefly per source, never across sources."""
+    return cached_snapshot_raw(source_id, db=db, clock=clock)[0]
+
+
+def cached_snapshot_raw(source_id, *, db=None, clock=time.monotonic):
+    """(the snapshot parsed, the same snapshot as JSON bytes). The bytes go to compiler(raw=) unparsed: re-encoding the
+    parsed snapshot for the assembler cost 1.38 s and +102 MiB per completion on Cabo da Roca (13.3 MB, 1,912 records,
+    2026-11-22), on top of its 0.73 s / 39 MiB parse."""
     if db is None:
         with connect() as fresh:
             marker = outbox_marker(fresh, source_id)
@@ -426,11 +434,41 @@ def cached_snapshot(source_id, *, db=None, clock=time.monotonic):
     with _SNAPSHOT_LOCK:
         hit = _SNAPSHOTS.get(source_id)
         if hit and hit[1] == marker and clock() - hit[0] < SNAPSHOT_TTL_SECONDS:
-            return _snapshot_body(source_id, hit[2])  # parsed anew: no caller shares a mutable copy
+            text = hit[2]
+        else:
+            text = None
+    if text is not None:
+        return _snapshot_body(source_id, text), text.encode()  # parsed anew: no caller shares a mutable copy
     body = snapshot(source_id)  # the one fetch seam
+    text = json.dumps(body)
     with _SNAPSHOT_LOCK:
-        _SNAPSHOTS[source_id] = (clock(), marker, json.dumps(body))
-    return body
+        _SNAPSHOTS[source_id] = (clock(), marker, text)
+        _SHARED.pop(source_id, None)
+    return body, text.encode()
+
+
+# One read-only parse per cache entry for a climb completion's own readers (owner_references, persist_candidate,
+# proposals.refresh, reconcile_inventory, climb_owner_watch.observe): dropped with its entry.
+_SHARED = {}
+
+
+def completion_snapshot(source_id, *, db=None, clock=time.monotonic):
+    """(the snapshot as shared read-only containers, its JSON bytes) for a climb completion."""
+    from .snapshot_view import frozen
+    body, raw = cached_snapshot_raw(source_id, db=db, clock=clock)
+    with _SNAPSHOT_LOCK:
+        entry = _SNAPSHOTS.get(source_id)
+        shared = _SHARED.get(source_id)
+        if shared and entry and shared[0] is entry:
+            return shared[1], raw
+    view = frozen(raw)
+    if view.get('sourceId') != source_id:
+        raise RuntimeError('climb_identity_mismatch')
+    with _SNAPSHOT_LOCK:
+        entry = _SNAPSHOTS.get(source_id)
+        if entry is not None:
+            _SHARED[source_id] = (entry, view)
+    return view, raw
 
 
 BOOK_CONTAINER_KINDS = ('REGION', 'AREA', 'SECTOR')
@@ -693,7 +731,8 @@ def label_held_roots(db, version_id, candidate):
 def context_reference(record):
     """The owner's record as a context reference, exactly as core's sourceContextReference builds one: its accepted
     revision and placement, asserting nothing of its own (no sources, media, container statement or information)."""
-    fields = {k: v for k, v in record.items() if k not in ('id', 'revision', 'container', 'information', 'sourceResolution')}
+    # Its own copy: the owner's snapshot is shared read-only between completions (completion_snapshot).
+    fields = copy.deepcopy({k: v for k, v in record.items() if k not in ('id', 'revision', 'container', 'information', 'sourceResolution')})
     fields.update(media=[], sources=[], establishment=[], characteristics=[])
     return {'id': record['id'], 'referenceRevision': record['revision'], 'fields': fields, 'aliases': [], 'evidenceIds': [],
             'replaces': []}

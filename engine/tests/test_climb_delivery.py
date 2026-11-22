@@ -852,9 +852,9 @@ class ClimbDeliveryTests(unittest.TestCase):
 
     def test_owner_changes_supersede_the_sealed_revision_before_any_post(self):
         f,version,owner,row=self.ready();compile_original=assembly.compiler
-        def changed(operation,value):
+        def changed(operation,value,raw=None):
             if operation=='validateGraph':raise ValueError('climb_assembly_failed')
-            return compile_original(operation,value)
+            return compile_original(operation,value,raw)
         with patch.dict(os.environ,{'ROCKDB_APPROVED_DELIVERY_ORIGIN':'https://synthetic.invalid'}),patch.object(assembly,'token',return_value='synthetic'), \
              patch.object(assembly,'owner_deliveries_paused',return_value=False),patch.object(assembly,'snapshot',return_value=owner), \
              patch.object(assembly,'compiler',side_effect=changed),patch.object(assembly.httpx,'Client') as client:
@@ -929,9 +929,9 @@ class ClimbDeliveryTests(unittest.TestCase):
             work.discover(db,f['version'])
             db.execute('UPDATE climb_work SET climb_id=%s WHERE subject_id=%s',(row['climb_id'],f['subject']))
             before=db.execute('SELECT generation FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()['generation']
-        def changed(operation,value):
+        def changed(operation,value,raw=None):
             if operation=='validateGraph':raise ValueError('climb_assembly_failed')
-            return compile_original(operation,value)
+            return compile_original(operation,value,raw)
         busy=psycopg.errors.QueryCanceled('canceling statement due to statement timeout')
         with patch.dict(os.environ,{'ROCKDB_APPROVED_DELIVERY_ORIGIN':'https://synthetic.invalid'}),patch.object(assembly,'token',return_value='synthetic'), \
              patch.object(assembly,'owner_deliveries_paused',return_value=False),patch.object(assembly,'snapshot',return_value=owner), \
@@ -1011,8 +1011,8 @@ class ClimbDeliveryTests(unittest.TestCase):
         _,_,owner,_=self.candidate(other);compile_original=assembly.compiler;persist_original=assembly.persist_candidate
         def source_progress():
             with connect() as db: assembly.request(db,f['version'])
-        def compile_and_progress(operation,value):
-            result=compile_original(operation,value)
+        def compile_and_progress(operation,value,raw=None):
+            result=compile_original(operation,value,raw)
             if operation=='assemble': source_progress()
             return result
         def persist_and_progress(db,version,candidate,rows,snapshot):
