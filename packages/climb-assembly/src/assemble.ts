@@ -196,6 +196,12 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
   for(const s of input.snapshot.records)if(holdsThisSource(s))held.set(s.record.id,{id:s.record.id,kind:s.record.kind,
     name:s.record.name??null,parentId:s.record.parentId??null,stage:s.record.stage??null});
   for(const r of input.bookRecords??[])if(!held.has(r.id))held.set(r.id,r);
+  // The places this source holds (its own readings and the owner's records of it and of its book): a place's name with a
+  // distance is a map's direction label, not a description paragraph (source-record placeDistanceLabel).
+  const PLACE_KINDS=['REGION','AREA','SECTOR','CLIFF','BOULDER','PARKING'];
+  const placeNames=new Set([...[...placeKind].filter(([,kind])=>PLACE_KINDS.includes(kind)).map(([subject])=>placeName.get(subject)??''),
+    ...[...held.values()].filter(r=>PLACE_KINDS.includes(r.kind)).map(r=>r.name??'')].map(name=>placeNameKey(name)).filter(Boolean));
+  const isPlaceName=(name:string)=>placeNames.has(placeNameKey(name));
   const sameNamed=new Map<string,string>();
   const containerOf=(subject:string):string|null=>owned(subject)??adopted.get(subject)??sameNamed.get(subject)??null;
   for(let pass=0;pass<4;pass++){
@@ -344,6 +350,7 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
         kind:recordKind,parentId:parentSubject?canonical(parentSubject):null,rows,established:true,
         // A rock made a cliff by the rule keeps only what applies to a cliff (a boulder's characteristics are refused).
         dropInapplicableCharacteristics:cliffs.has(subject),
+        isPlaceName,
         resolveRelatedProblem:reference=>{
           const target=accepted.get(canonical(subjectFor(reference)))?.record;
           if(recordKind!=='PROBLEM'||!parentSubject||!target||target.id===id||target.kind!=='PROBLEM'||target.stage==='ARCHIVED')return undefined;

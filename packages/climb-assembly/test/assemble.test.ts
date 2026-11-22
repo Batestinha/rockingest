@@ -681,6 +681,17 @@ describe('one parking per source, however many readings name it (sidecar-e7, 202
   });
 });
 
+describe("a place this source holds, with a distance, is no description paragraph (sidecar-e7, 2026-11-22)",()=>{
+  it("the sector's access keeps the guide's words and drops the map's 'rock (350m)' label",()=>{
+    const f=fixture();
+    // The fixture's boulder is named "rock": "rock (350m)" names a place this source holds; "Rappel (30 mts)" names none.
+    f.input.rows.push(f.row('sector','access','rock (350m)'),f.row('sector','access','Rappel (30 mts)'),f.row('sector','access','Seguir o trilho até à praia.'));
+    const sector=assembleClimb({...f.input,climbSubjectId:f.ids.climb}).records.find(r=>r.fields.kind==='SECTOR')!;
+    expect(sector.fields.description.split('\n\n').filter(p=>p.startsWith('Access: ')))
+      .toEqual(['Access: Rappel (30 mts)','Access: Seguir o trilho até à praia.']);
+  });
+});
+
 describe("a linked map's parking pin has no description of ours (sidecar-e7, 2026-11-22: Parking Pirolita)",()=>{
   const f=fixture(),point=[-9.4977,38.7806] as [number,number];
   const claim=(where:string|null)=>({schemaVersion:1,evidence:'the trail Pirolita starts here on the map the guide links to',

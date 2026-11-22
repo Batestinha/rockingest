@@ -36,6 +36,24 @@ export function mapDirectionLabel(text:string):boolean{
   return ARROWS.test(bare)&&(bare.match(/[\p{L}\p{N}_]+/gu)??[]).length<=6&&bare.length<=60||PARKING_DISTANCE.test(text.trim());
 }
 
+/** A place this source holds with its distance ("Éden (350m)", "Grande Chefe (40m)", "Purgatório 200m") is a map's
+ * direction label (sidecar-e7, 2026-11-22). The same shape naming no place is text: "Rappel (30 mts)", "Acesso 15mts". */
+const PLACE_DISTANCE=/^(.+?)\s*\(?\s*\d+(?:[.,]\d+)?\s*(?:m|km|mts)\s*\)?$/iu;
+export function placeDistanceLabel(text:string,isPlaceName?:(name:string)=>boolean):boolean{
+  const found=isPlaceName?PLACE_DISTANCE.exec(text.trim()):null;
+  return Boolean(found&&isPlaceName!(found[1]!.trim()));
+}
+
+/** The reader's own description of a map ("Map shows road N9-1 …", "From P1, the mapped track runs north …",
+ * "O mapa assinala …", "Covilhã - 7Km, no sentido da seta … no mapa"): not the guide's words, so no description
+ * paragraph; it stays a fact for the access reading (sidecar-e7, 2026-11-22: 21 of 22 marker hits read and confirmed). A
+ * guide sentence that mentions its map ("tal como sinalizado no mapa", "see the approach map", "marked on the map") stays.
+ * Train 20's quote check (description text only from statements verbatim in their anchor) is the general rule. */
+const MAP_PARAPHRASE=new RegExp(['\\bmapped\\b','\\bdrawn\\b','\\blabell?ed\\b','\\broad network shown\\b','\\bsector map\\s*[:;]',
+  '\\bmap shows\\b','\\b(?:path|trail|track|road) on the map\\b','\\bis marked\\s*[\'"«‘“<]',
+  '\\bo mapa(?: de situação)? (?:mostra|assinala)\\b','\\bseta\\b[^.]*\\bno mapa\\b','\\bsector map\\b[^.]*\\bruns\\b'].join('|'),'iu');
+export function mapParaphrase(text:string):boolean{return MAP_PARAPHRASE.test(text);}
+
 const sameText=(text:string)=>text.normalize('NFC').replace(/\s+/gu,' ').trim().toLocaleLowerCase('pt');
 
 /** The statements kept under one label once `text` is read: a text another already contains is that statement. */
@@ -80,6 +98,8 @@ export function emptySourceFields(kind:ClimbingKind,name:string):RecordFields{
 export function sourceRecordContribution(input:{key:string;sourceId:string;subjectId:string;kind:ClimbingKind;parentId:string|null;
   rows:readonly CurrentSourceFact[];established:boolean;generated?:boolean;dropInapplicableCharacteristics?:boolean;
   resolveRelatedProblem?:ResolveRelatedProblem;
+  /** Whether a name is a place this source holds: "Éden (350m)" is then a map's direction label, not text. */
+  isPlaceName?:(name:string)=>boolean;
   display?:Pick<RecordFields['spatial'],'point'|'footprint'>&{sketch?:boolean|undefined}}):Contribution{
   const rows=[...input.rows].sort((a,b)=>a.sequence-b.sequence),active=rows.filter(r=>r.fact.operation==='upsert'&&!unsupportedSourceGuess(r));
   const scalar=sourceScalarFacts(rows),resolved=sourceSubjectPlace(scalar);
@@ -108,7 +128,8 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
     if(typeof fact.value!=='string'||!fact.value.trim())continue;
     const label=({access:'Access',hazard:'Hazards',history:'History',approach:'Approach',restrictions:'Restrictions',
       source_description:'Description',source_access:'Access',source_hazard:'Hazards',source_notes:'Notes'} as Record<string,string>)[fact.field];
-    if(label&&!mapDirectionLabel(fact.value))descriptions.set(label,keepStatement(descriptions.get(label)??[],fact.value.trim()));
+    if(label&&!mapDirectionLabel(fact.value)&&!mapParaphrase(fact.value)&&!placeDistanceLabel(fact.value,input.isPlaceName))
+      descriptions.set(label,keepStatement(descriptions.get(label)??[],fact.value.trim()));
   }
   fields.description=[resolved.description,...[...descriptions].flatMap(([label,texts])=>texts.map(text=>label+': '+text))].filter(Boolean).join('\n\n');
   if(fields.kind==='PROBLEM')fields.printedLabel=resolved.label&&resolved.label.length<=24?resolved.label:null;
