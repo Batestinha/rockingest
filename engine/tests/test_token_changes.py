@@ -35,6 +35,25 @@ class TheMigration(unittest.TestCase):
         self.assertEqual(source_maps.DIGEST_FULL_SECONDS, 1800)
 
 
+class TheSpreadRechecks(unittest.TestCase):
+    """Every version's 30-min recheck fell due in the same minute after a restart (2026-11-22 11:18 and 11:47: ~7 GB/min)."""
+    def test_each_version_has_a_fixed_offset_and_the_offsets_spread(self):
+        keys = [str(uuid4()) for _ in range(200)]
+        offsets = [place_positions.recheck_offset(k) for k in keys]
+        self.assertEqual(offsets, [place_positions.recheck_offset(k) for k in keys], 'fixed per version')
+        self.assertTrue(all(0 <= o < place_positions.RECHECK_SPREAD_SECONDS for o in offsets))
+        buckets = {o * 6 // place_positions.RECHECK_SPREAD_SECONDS for o in offsets}
+        self.assertEqual(len(buckets), 6, 'spread over the whole window')
+
+    def test_age_alone_forces_at_most_a_few_rechecks_per_pass(self):
+        source = inspect.getsource(place_positions.schedule)
+        self.assertIn('POSITIONS_RECHECK_SECONDS + recheck_offset(key)', source)
+        self.assertIn('if aged and aged_rechecks >= RECHECKS_PER_PASS:', source)
+        self.assertEqual(place_positions.RECHECKS_PER_PASS, 3)
+        self.assertIn('FULL_REHASH_SECONDS + recheck_offset(key)', inspect.getsource(place_positions.version_tokens))
+        self.assertIn('DIGEST_FULL_SECONDS + recheck_offset(key)', inspect.getsource(source_maps.cached_input_digest))
+
+
 @unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
 class OnADatabase(unittest.TestCase):
     @classmethod
@@ -212,7 +231,8 @@ class OnADatabase(unittest.TestCase):
         self.x('ALTER TABLE facts DISABLE TRIGGER facts_token_upd')  # rolled back with the test
         self.x('UPDATE facts SET ready=true WHERE version_id=%s', self.version)
         cached = place_positions._token_cache[self.version]
-        place_positions._token_cache[self.version] = (cached[0], cached[1], cached[2], cached[3] - place_positions.FULL_REHASH_SECONDS - 1)
+        place_positions._token_cache[self.version] = (cached[0], cached[1], cached[2],
+                                                      cached[3] - place_positions.FULL_REHASH_SECONDS - place_positions.RECHECK_SPREAD_SECONDS - 1)
         before = place_positions.marker_misses['count']
         place_positions.version_tokens(self.db, [self.version])
         self.assertEqual(place_positions.marker_misses['count'], before + 1)
