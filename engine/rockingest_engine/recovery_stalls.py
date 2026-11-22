@@ -29,7 +29,10 @@ ENABLED = False
 PASS_SECONDS = 900
 STALL_MINUTES = 60
 UNDISPATCHED_MINUTES = 120
-BATCH = 200
+# Candidates judged per pass. The scan walks every candidate through a keyset cursor (_cursor) and wraps, so live
+# requirements at the front never starve the rest (19l: 19j's first passes re-read the 200 oldest of 8,123 candidates
+# and never reached Meca's location requirements, ingestion speed / sidecar-e7, 2026-11-22).
+BATCH = 600
 MARK = 'recovery_stalled:'
 STALLED_AUDIT = 'rocksuite.recovery_stalled'
 UNSTALLED_AUDIT = 'rocksuite.recovery_unstalled'
@@ -37,6 +40,21 @@ CAUSES = ('bounded', 'ran_not_reassessed', 'undispatched', 'yield_exhausted', 'u
 REFUSED = ('reviewLoop', 'budgetSettled')
 REPLAN = 'recovery-replan-v1'
 _checked = [float('-inf')]
+# (updated_at, id) of the last candidate judged; None starts a new sweep. Per process: a restart starts a fresh sweep.
+_cursor = [None]
+# {version id: {'ordinal': newest unit ordinal read, 'by_cycle': {cycle: [unit ids]}}}: which review / repair / diagnose
+# rounds belong to which assessment's cycle. Read once per version, then only units newer than the last read: 19g2
+# read units.input->>'cycle' over every round of the version for EACH requirement judged, ~25 MB of TOAST per Cabo
+# requirement and ~4-9 GB per pass (19l; ingestion quality, 2026-11-22).
+_cycles = {}
+RECHECK_AUDIT = 'interpretation.claim_recheck_requested'
+# Versions whose cycle map is read in full per pass. The first passes after a restart load a few versions each instead
+# of all at once (sidecar-e7, 2026-11-22: the watchdog's first pass ran at process start and was the restart burst).
+FULL_READS_PER_PASS = 2
+
+
+class NotLoaded(Exception):
+    """A version's cycle map is not read yet and this pass's full reads are spent: judge its requirements later."""
 
 
 def _held(unit):
@@ -116,22 +134,81 @@ def _yields(db):
     return yields, {k: len(v) for k, v in retried.items()}
 
 
+UNIT_COLUMNS = 'id,kind,receipt,error_code,workflow_id,attempt,eligible_at,completed_at,ordinal'
+
+
 def _units(db, ids):
-    return db.execute('''SELECT id,kind,receipt,error_code,workflow_id,attempt,eligible_at,completed_at,ordinal,input
-        FROM units WHERE id=ANY(%s::uuid[]) ORDER BY ordinal''', ([str(i) for i in ids],)).fetchall() if ids else []
+    """Units by primary key, without their input (read by key only where a step needs it)."""
+    return db.execute(f'''SELECT {UNIT_COLUMNS} FROM units WHERE id=ANY(%s::uuid[]) ORDER BY ordinal''',
+                      ([str(i) for i in ids],)).fetchall() if ids else []
 
 
-def _recoveries(db, version_id, assessment_ids):
+def _cycle_map(db, version_id, budget=None):
+    """cycle -> round ids for one version, read incrementally: the filter on ordinal runs before the projection, so
+    only rounds newer than the last read are detoasted. A version not read yet spends one of the pass's full reads
+    (``budget``: a one-item list), or raises NotLoaded when none is left."""
     from .interpretation_budget import LOOP_KINDS
-    return db.execute('''SELECT id,kind,receipt,error_code,workflow_id,attempt,eligible_at,completed_at,ordinal,input
-        FROM units WHERE version_id=%s AND kind=ANY(%s) AND input->>'cycle'=ANY(%s) ORDER BY ordinal''',
-        (version_id, list(LOOP_KINDS), [str(i) for i in assessment_ids])).fetchall() if assessment_ids else []
+    if str(version_id) not in _cycles and budget is not None:
+        if budget[0] <= 0:
+            raise NotLoaded(str(version_id))
+        budget[0] -= 1
+    entry = _cycles.setdefault(str(version_id), {'ordinal': 0, 'by_cycle': {}})
+    for row in db.execute('''SELECT id, ordinal, input->>'cycle' AS cycle FROM units
+            WHERE version_id=%s AND kind=ANY(%s) AND ordinal>%s ORDER BY ordinal''',
+            (version_id, list(LOOP_KINDS), entry['ordinal'])).fetchall():
+        entry['ordinal'] = max(entry['ordinal'], row['ordinal'])
+        if row['cycle']:
+            entry['by_cycle'].setdefault(row['cycle'], []).append(str(row['id']))
+    return entry['by_cycle']
 
 
-def judge(db, requirement, yields, retries, now):
+def _roots(db, version_id, subjects, pages):
+    """Roots publishing these subjects' live facts on these pages: the readings recover_missing asks."""
+    from .current_publications import active_sql
+    return [r['interpretation_id'] for r in db.execute('''SELECT DISTINCT p.interpretation_id
+        FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id
+        JOIN source_entity_bindings b ON b.entity_key=f.subject_key
+        WHERE f.version_id=%s AND b.source_subject_id=ANY(%s::uuid[]) AND NOT f.superseded AND NOT f.removed
+        AND '''+active_sql()+''' AND (f.page_id=ANY(%s::uuid[]) OR EXISTS(SELECT 1 FROM fact_evidence e
+            WHERE e.fact_id=f.id AND e.page_id=ANY(%s::uuid[])))''',
+        (version_id, subjects, pages, pages)).fetchall()] if subjects and pages else []
+
+
+def _answer_rechecks(db, version_id, answer_ids, memo):
+    """Work ids of the claim rechecks an answer itself requested (audit requestId = the answer, at or after its
+    completion, which is the same transaction), on the roots its recovery targets (19l): recover_missing asks them,
+    and they were never a cycle of it (Meca, 2026-11-22: 06fc6077's recheck 3b563d0e ran and completed, and its 27
+    requirements read 'unplanned'). The audit is read by resource and action only (its index); details only for those
+    rows."""
+    found = []
+    for answer_id in answer_ids:
+        key = str(answer_id)
+        if key not in memo:
+            answer = db.execute('SELECT input, receipt, completed_at FROM units WHERE id=%s', (key,)).fetchone()
+            pages = sorted({p for a in ((answer or {}).get('receipt') or {}).get('assessments', []) for p in a.get('pageIds', [])})
+            roots = _roots(db, version_id, ((answer or {}).get('input') or {}).get('subjectIds') or [], pages) if answer else []
+            memo[key] = [r['details']['workId'] for r in db.execute('''SELECT details FROM audit
+                WHERE resource_id=ANY(%s::uuid[]) AND action=%s AND created_at>=%s ORDER BY id''',
+                ([str(r) for r in roots], RECHECK_AUDIT, answer['completed_at'])).fetchall()
+                if (r['details'] or {}).get('requestId') == key and (r['details'] or {}).get('workId')] if roots else []
+        found.extend(memo[key])
+    return found
+
+
+def _recoveries(db, version_id, assessment_ids, memo=None, budget=None):
+    """The recovery rounds of these assessments: their cycles' rounds and the rechecks they requested, by key."""
+    if not assessment_ids:
+        return []
+    by_cycle = _cycle_map(db, version_id, budget)
+    ids = {i for a in assessment_ids for i in by_cycle.get(str(a), [])}
+    ids.update(_answer_rechecks(db, version_id, assessment_ids, {} if memo is None else memo))
+    return _units(db, sorted(ids))
+
+
+def judge(db, requirement, yields, retries, now, memo=None, budget=None):
     """(cause or None, its units, its recoveries) for one requirement."""
     units = _units(db, requirement['work_ids'] or [])
-    recoveries = _recoveries(db, requirement['version_id'], [u['id'] for u in recovering(units)])
+    recoveries = _recoveries(db, requirement['version_id'], [u['id'] for u in recovering(units)], memo, budget)
     newest = max([u['completed_at'] for u in [*units, *recoveries] if u.get('completed_at')], default=None)
     if newest and newest > now - datetime.timedelta(minutes=STALL_MINUTES):
         return None, units, recoveries
@@ -145,8 +222,8 @@ STALE_SQL = """WITH judged AS MATERIALIZED (SELECT w.id, w.climb_id, w.completed
     FROM judged j JOIN climb_dependencies d ON d.work_id=j.id AND d.generation=j.completed_generation AND d.blocking
     JOIN climb_requirements r ON r.id=d.requirement_id
     WHERE starts_with(r.kind,'omission:') AND r.state='pending' AND r.receipt IS NULL AND r.updated_at < now()-make_interval(mins=>%s)
-        AND r.reason IS NULL
-    GROUP BY r.id ORDER BY r.updated_at LIMIT %s"""
+        AND r.reason IS NULL AND (%s::timestamptz IS NULL OR (r.updated_at, r.id) > (%s::timestamptz, %s::uuid))
+    GROUP BY r.id ORDER BY r.updated_at, r.id LIMIT %s"""
 
 STALLED_SQL = """WITH judged AS MATERIALIZED (SELECT w.id, w.completed_generation FROM climb_work w
         JOIN versions v ON v.id=w.version_id AND v.current
@@ -170,7 +247,8 @@ def replan(db, requirement, recoveries):
     from .interpretation import held_marker
     from .interpretation_budget import LOOP_REASON, review_loop
     refused = recoveries[-1] if recoveries else None
-    root_id = refused and (refused['input'].get('interpretationId') or refused['input'].get('rootId'))
+    data = refused and (db.execute('SELECT input FROM units WHERE id=%s', (str(refused['id']),)).fetchone() or {}).get('input') or {}
+    root_id = refused and (data.get('interpretationId') or data.get('rootId'))
     root = root_id and db.execute('SELECT * FROM interpretation_units WHERE id=%s', (root_id,)).fetchone()
     if not root or review_loop(db, root):
         return []
@@ -198,9 +276,20 @@ def maintain(db, *, clock=None, now=None):
     _checked[0] = tick
     now = now or db.execute('SELECT now() AS t').fetchone()['t']
     yields, retries = _yields(db)
-    stalled, released = [], []
-    for requirement in db.execute(STALE_SQL, (STALL_MINUTES, BATCH)).fetchall():
-        found, units, recoveries = judge(db, requirement, yields, retries, now)
+    stalled, released, memo, budget = [], [], {}, [FULL_READS_PER_PASS]
+    after = _cursor[0] or (None, None)
+    candidates = db.execute(STALE_SQL, (STALL_MINUTES, after[0], after[0], after[1], BATCH)).fetchall()
+    # The next pass continues after the last candidate judged; a short page ends the sweep and the next one restarts.
+    _cursor[0] = (candidates[-1]['updated_at'], str(candidates[-1]['id'])) if len(candidates) == BATCH else None
+    last = after if after[0] is not None else None
+    for requirement in candidates:
+        try:
+            found, units, recoveries = judge(db, requirement, yields, retries, now, memo, budget)
+        except NotLoaded:
+            # Its version's rounds are read on a later pass: the next pass resumes right before this requirement.
+            _cursor[0] = last
+            break
+        last = (requirement['updated_at'], str(requirement['id']))
         if found and _set(db, requirement['id'], MARK + found):
             audit(db, None, STALLED_AUDIT, str(requirement['id']), {
                 'cause': found, 'kind': requirement['kind'], 'versionId': str(requirement['version_id']),
@@ -210,7 +299,10 @@ def maintain(db, *, clock=None, now=None):
             stalled.append(str(requirement['id']))
     for requirement in db.execute(STALLED_SQL, (BATCH,)).fetchall():
         units = _units(db, requirement['work_ids'] or [])
-        recoveries = _recoveries(db, requirement['version_id'], [u['id'] for u in recovering(units)])
+        try:
+            recoveries = _recoveries(db, requirement['version_id'], [u['id'] for u in recovering(units)], memo, budget)
+        except NotLoaded:
+            continue  # released on a later pass, once its version's rounds are read
         joined = replan(db, requirement, recoveries) if requirement['reason'] == MARK + 'bounded' else []
         if joined:
             units = _units(db, list(requirement['work_ids'] or []) + joined)

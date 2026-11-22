@@ -5,6 +5,7 @@ import datetime
 import inspect
 import os
 import unittest
+from unittest import mock
 from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -74,6 +75,9 @@ class WhatIsStillLive(unittest.TestCase):
                 class R:
                     def fetchall(self):
                         return [{**assess(), 'completed_at': NOW - datetime.timedelta(minutes=10), 'ordinal': 1}] if 'id=ANY' in sql else []
+
+                    def fetchone(self):
+                        return None  # the answer's own row: no recheck to find here
                 return R()
         found, _units, _recoveries = stalls.judge(Db(), {'work_ids': ['a1'], 'version_id': 'v'}, {}, {}, NOW)
         self.assertIsNone(found)
@@ -137,6 +141,8 @@ class ThePass(unittest.TestCase):
         self.version = str(uuid4())
         self.db.execute('INSERT INTO versions VALUES(%s,true)', (self.version,))
         stalls._checked[0] = float('-inf')
+        stalls._cursor[0] = None
+        stalls._cycles.clear()
 
     def requirement(self, recovery_receipt=None, held=False):
         unit, req, work, climb = str(uuid4()), str(uuid4()), str(uuid4()), str(uuid4())
@@ -219,6 +225,101 @@ class JoiningTheRecoveryKeepsTheAssessment(unittest.TestCase):
         self.assertEqual(sorted(str(w) for w in joined['work_ids']), sorted([assessment, recovery]))
         again = requirements.require(db, version, 'climb', 'omission:location', inputs, work_ids=[recovery])
         self.assertEqual(len(again['work_ids']), 2, 'joining it again changes nothing')
+
+
+class TheSweep(ThePass):
+    """19l: the pass walks every candidate (a keyset cursor that wraps), reads each version's rounds once and then only
+    new ones, spreads the full reads after a restart, and counts a recheck its answer requested as its recovery."""
+
+    def live(self):
+        """A requirement whose assessment is still queued and recent: nothing stalls it."""
+        unit, req, work = str(uuid4()), str(uuid4()), str(uuid4())
+        self.db.execute("INSERT INTO units(id,version_id,kind,input,eligible_at) VALUES(%s,%s,'climb_assess',%s,now())",
+                        (unit, self.version, Jsonb({})))
+        self.db.execute('''INSERT INTO climb_requirements VALUES(%s,%s,'omission:location','climb',%s,'pending',NULL,NULL,
+            %s::uuid[],now()-interval '5 hours')''', (req, self.version, Jsonb({}), [unit]))
+        self.db.execute('''INSERT INTO climb_work(id,version_id,climb_id,generation,completed_generation,state,blocker,updated_at)
+            VALUES(%s,%s,%s,4,4,'blocked',%s,now())''', (work, self.version, str(uuid4()), Jsonb(['pending_work:location'])))
+        self.db.execute('INSERT INTO climb_dependencies VALUES(%s,%s,4,true)', (work, req))
+        return req
+
+    def test_live_candidates_ahead_never_starve_a_stalled_one_and_the_cursor_wraps(self):
+        for _ in range(7):
+            self.live()
+        stalled, _ = self.requirement()  # updated 3 hours ago: after the 7 live ones
+        with mock.patch.object(stalls, 'BATCH', 5):
+            first = stalls.maintain(self.db, clock=lambda: 0)
+            self.assertEqual(first['stalled'], [])
+            self.assertIsNotNone(stalls._cursor[0], 'a full page leaves the cursor after its last row')
+            second = stalls.maintain(self.db, clock=lambda: 10 ** 6)
+            self.assertEqual(second['stalled'], [stalled])
+            self.assertIsNone(stalls._cursor[0], 'a short page ends the sweep: the next pass starts again at the front')
+
+    def test_a_second_pass_with_no_new_rounds_reads_no_inputs(self):
+        self.requirement({'assessment': {'checks': []}})
+        reads = []
+        real = self.db.execute
+
+        def execute(sql, params=None):
+            result = real(sql, params)
+            if "input->>'cycle' AS cycle" in sql:
+                reads.append(result.rowcount)
+            return result
+        with mock.patch.object(self.db, 'execute', side_effect=execute):
+            stalls._cycle_map(self.db, self.version)
+            stalls._cycle_map(self.db, self.version)
+        self.assertEqual(reads, [1, 0], 'the first read takes the round once; the second reads nothing new')
+
+    def test_a_pass_loads_a_few_versions_and_resumes_before_the_next(self):
+        first, _ = self.requirement({'assessment': {'checks': []}})
+        other = str(uuid4())
+        self.db.execute('INSERT INTO versions VALUES(%s,true)', (other,))
+        mine = self.version
+        self.version = other
+        second, _ = self.requirement({'assessment': {'checks': []}})
+        self.db.execute("UPDATE climb_requirements SET updated_at=now()-interval '2 hours' WHERE id=%s", (second,))
+        self.version = mine
+        with mock.patch.object(stalls, 'FULL_READS_PER_PASS', 1):
+            done = stalls.maintain(self.db, clock=lambda: 0)
+            self.assertEqual(done['stalled'], [first])
+            self.assertEqual(set(stalls._cycles), {mine}, 'the other version waits for the next pass')
+            again = stalls.maintain(self.db, clock=lambda: 10 ** 6)
+        self.assertEqual(again['stalled'], [second])
+
+    def test_a_recheck_its_answer_requested_and_completed_reads_ran_not_reassessed(self):
+        # Meca (2026-11-22): the shared sector question 06fc6077 requested recheck 3b563d0e in its own transaction; the
+        # recheck completed; its requirements listed only the answer and read 'unplanned'.
+        req, _ = self.requirement()
+        answer = self.db.execute('SELECT unnest(work_ids) a FROM climb_requirements WHERE id=%s', (req,)).fetchone()['a']
+        root, work, early = str(uuid4()), str(uuid4()), str(uuid4())
+        completed = self.db.execute('SELECT completed_at FROM units WHERE id=%s', (answer,)).fetchone()['completed_at']
+        self.db.execute("INSERT INTO units(id,version_id,kind,input,receipt,completed_at) VALUES(%s,%s,'review_interpretation',%s,%s,now()-interval '2 hours')",
+                        (work, self.version, Jsonb({'interpretationId': root}), Jsonb({'progress': {}})))
+        for request, at, w in ((str(answer), completed, work), (str(uuid4()), completed, early),
+                               (str(answer), completed - datetime.timedelta(minutes=1), early)):
+            self.db.execute('INSERT INTO audit(action,resource_id,details,created_at) VALUES(%s,%s,%s,%s)',
+                            (stalls.RECHECK_AUDIT, root, Jsonb({'requestId': request, 'workId': w}), at))
+        with mock.patch.object(stalls, '_roots', lambda db, version, subjects, pages: [root]), \
+                mock.patch.object(stalls, '_answer_rechecks', wraps=stalls._answer_rechecks) as spy:
+            self.db.execute("UPDATE units SET input=%s WHERE id=%s", (Jsonb({'subjectIds': [str(uuid4())]}), answer))
+            done = stalls.maintain(self.db, clock=lambda: 0)
+        self.assertEqual(done['stalled'], [req])
+        self.assertEqual(self.state(req)['reason'], 'recovery_stalled:ran_not_reassessed')
+        self.assertTrue(spy.called)
+
+    def test_only_the_answers_own_request_at_or_after_it_counts(self):
+        req, _ = self.requirement()
+        answer = str(self.db.execute('SELECT unnest(work_ids) a FROM climb_requirements WHERE id=%s', (req,)).fetchone()['a'])
+        self.db.execute("UPDATE units SET input=%s WHERE id=%s", (Jsonb({'subjectIds': [str(uuid4())]}), answer))
+        completed = self.db.execute('SELECT completed_at FROM units WHERE id=%s', (answer,)).fetchone()['completed_at']
+        root = str(uuid4())
+        rows = (('same', answer, completed), ('other request', str(uuid4()), completed),
+                ('before the answer', answer, completed - datetime.timedelta(seconds=1)))
+        for work, request, at in rows:
+            self.db.execute('INSERT INTO audit(action,resource_id,details,created_at) VALUES(%s,%s,%s,%s)',
+                            (stalls.RECHECK_AUDIT, root, Jsonb({'requestId': request, 'workId': work}), at))
+        with mock.patch.object(stalls, '_roots', lambda db, version, subjects, pages: [root]):
+            self.assertEqual(stalls._answer_rechecks(self.db, self.version, [answer], {}), ['same'])
 
 
 class TheTestTableKeepsTheProductionCheck(unittest.TestCase):
