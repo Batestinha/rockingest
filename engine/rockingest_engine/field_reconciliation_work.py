@@ -400,4 +400,4 @@ def refresh(db,version_id):
             completed_at=now() WHERE id=%s""",(comparison['interpretation_id'],))
         audit(db,None,'interpretation.reconciliation_superseded',comparison['interpretation_id'],{'sourceDependenciesChecked':True})
     for identifier in sorted(republish):
-        reproject(db,db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone(),force=True)
+        reproject(db,db.execute('SELECT * FROM interpretation_units WHERE id=%s',(identifier,)).fetchone(),force=True,restore=True)
