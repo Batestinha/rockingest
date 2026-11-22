@@ -5,9 +5,11 @@ use the same bounded ink removal and independent quality check. Originals are
 immutable. A failed/unrun job never becomes a preservation decision.
 """
 import copy
+from datetime import datetime
 import hashlib
 import io
 import json
+import math
 import time
 
 import jsonschema
@@ -198,29 +200,52 @@ def original_pdf_photo(original):
 PASS_LIMIT = 16  # versions one selection may pass over before the run ends
 
 
-PRESSURE_STATE = '/run/topomare/pressure-state.json'
+BACKGROUND_THROTTLE = '/run/topomare/workload-summary/background-throttle.json'
 IO_BUSY_AT = 5.0
+PRESSURE_MAX_AGE_SECONDS = 30
 
 
-def host_busy(*, load=None, state_path=PRESSURE_STATE):
-    """Why the host is too busy for the next cleanup, or None (19m, 2026-11-22: the live lane checked only its deadline and
-    ran at 113-146 % CPU through load 11-12, 17:09-17:34, beside the positions pass and Rockdev's renders; the load check
-    lived only in topo_repair.legacy_work). Busy when the 1-min load reaches topo_repair.WORK_LOAD_LIMIT, or the host
-    pressure gate reads ioFullAvg10 >= IO_BUSY_AT, any consecutive high sample, or an emergency. A missing or unreadable
-    gate file leaves the load check alone."""
+def _fresh_observation(value, now):
+    if not isinstance(value, str):
+        return False
+    try:
+        observed = datetime.fromisoformat(value)
+        return observed.tzinfo is not None and abs(now - observed.timestamp()) <= PRESSURE_MAX_AGE_SECONDS
+    except (ValueError, OverflowError, OSError):
+        return False
+
+
+def host_busy(*, load=None, state_path=BACKGROUND_THROTTLE, now=None):
+    """Admit the next cleanup only with a fresh public guard reading and room under the configured load limit."""
     import os
     from .topo_repair import WORK_LOAD_LIMIT
     load1 = (load or os.getloadavg)()[0]
     if load1 >= WORK_LOAD_LIMIT:
         return 'load %.2f >= %.2f' % (load1, WORK_LOAD_LIMIT)
     try:
+        # Open by name on each admission: Platform atomically replaces this file.
         with open(state_path) as handle:
             state = json.load(handle)
     except (OSError, ValueError):
-        return None
-    io10 = float(state.get('ioFullAvg10') or 0)
-    if io10 >= IO_BUSY_AT or int(state.get('consecutiveIoSamples') or 0) or state.get('emergency'):
-        return 'io %.2f, consecutive %s, emergency %s' % (io10, state.get('consecutiveIoSamples'), bool(state.get('emergency')))
+        return 'host pressure summary unavailable'
+    now = time.time() if now is None else now
+    if (not isinstance(state, dict) or state.get('schemaVersion') != 'topomare.background-throttle.v1'
+            or not _fresh_observation(state.get('observedAt'), now)):
+        return 'host pressure summary invalid or stale'
+    signals = state.get('signals')
+    guard = signals.get('pressureGuard') if isinstance(signals, dict) else None
+    if not isinstance(guard, dict) or not _fresh_observation(guard.get('observedAt'), now):
+        return 'host pressure guard unavailable or stale'
+    io10, streak, emergency = signals.get('protectedIo'), guard.get('consecutiveIoSamples'), guard.get('emergencyMode')
+    starving, throttled = state.get('starving'), state.get('throttled')
+    if (type(io10) not in (int, float) or not 0 <= io10 <= 100 or not math.isfinite(io10)
+            or type(streak) is not int or streak < 0
+            or any(type(flag) is not bool for flag in (emergency, starving, throttled))):
+        return 'host pressure guard invalid'
+    if io10 >= IO_BUSY_AT or streak or emergency:
+        return f'io {io10:.2f}, consecutive {streak}, emergency {emergency}'
+    if starving or throttled:
+        return 'host background work is being held'
     return None
 
 
