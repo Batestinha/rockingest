@@ -254,6 +254,7 @@ class AFailingMaintenanceStepNeverTakesAdmission(unittest.TestCase):
                 patch('rockingest_engine.climb_refresh.maintain', side_effect=RuntimeError('refresh')), \
                 patch('rockingest_engine.source_identity.maintain', side_effect=ValueError('detector')), \
                 patch('rockingest_engine.deploy_rejudge.maintain'), patch('rockingest_engine.topo_unanswered.maintain'), \
+                patch('rockingest_engine.recovery_stalls.maintain'), \
                 patch.object(climb_work, 'enqueue') as enqueue, self.assertLogs('rockingest_engine.climb_work', 'WARNING'):
             # Steps added since (train 18) read rows this fake does not answer: only the two failures under test fail.
             climb_work.maintain(db)

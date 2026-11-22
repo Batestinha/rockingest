@@ -160,6 +160,8 @@ class TheFirstDigestsAfterARestart(unittest.TestCase):
         from rockingest_engine import source_maps
         self.maps = source_maps
         source_maps._digests.clear()
+        source_maps._first_digests.clear()
+        self.clock = [0.0]
         self.versions = [{'id': 'v%02d' % i, 'source_id': 's'} for i in range(47)]
         self.digested = []
 
@@ -187,7 +189,8 @@ class TheFirstDigestsAfterARestart(unittest.TestCase):
             return None  # nothing to plan: the pass goes on to the next version
         db = Db()
         with patch.object(maps, 'cached_input_digest', side_effect=digest):
-            maps.maintain(db)
+            maps.maintain(db, clock=lambda: self.clock[0])
+        self.clock[0] += 61  # passes a minute apart: only the per-pass cap applies
         self.digested.append(digested)
         return db
 
@@ -212,3 +215,14 @@ class TheFirstDigestsAfterARestart(unittest.TestCase):
         firsts = [v for v in self.digested[-1] if v not in [x['id'] for x in self.versions[:40]]]
         self.assertEqual(len(firsts), 7, 'the 7 uncached ones fit under the cap')
         self.assertEqual(len(self.digested[-1]), 47, 'cached versions are still looked at every pass')
+
+    def test_passes_seconds_apart_still_read_at_most_twenty_first_digests_a_minute(self):
+        cap = self.maps.FIRST_DIGESTS_PER_MINUTE
+        self.assertEqual(cap, 20)
+        for _ in range(3):  # three restart passes a few seconds apart
+            self.one_pass()
+            self.clock[0] -= 61 - 5
+        self.assertEqual(len(self.maps._digests), cap, 'first digests in the first minute')
+        self.clock[0] += 61
+        self.one_pass()
+        self.assertEqual(len(self.maps._digests), 2 * cap, 'the next minute reads the next twenty')

@@ -103,8 +103,9 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
     # Refining a finished source happens in the background: it is not the source being processed, and waiting its turn is no problem.
     # Only whether each unit has a receipt is used here (source_row's `receipt is None`, work_issues.current_unit_issue;
     # mark_settled_captures reads ids and codes), never its content: reading every receipt was the overview's units TOAST
-    # (1.65 GB/min while the Sources page was watched, 2026-11-22 13:53). IS NULL reads only the null bitmap.
-    units = db.execute(f"""SELECT id,kind,CASE WHEN receipt IS NULL THEN NULL ELSE true END AS receipt,error_code,retry_at,completed_at,workflow_id,input->>'recipe' AS recipe FROM units WHERE version_id=%s
+    # (1.65 GB/min while the Sources page was watched, 2026-11-22 13:53). IS NULL reads only the null bitmap. Nor is the unit's
+    # input read: its recipe was selected and never used, and inputs average ~9 kB (19g's restart: units TOAST 4.7 GB/min).
+    units = db.execute(f"""SELECT id,kind,CASE WHEN receipt IS NULL THEN NULL ELSE true END AS receipt,error_code,retry_at,completed_at,workflow_id FROM units WHERE version_id=%s
         AND {PRIMARY_WORK_SQL}""", (version['id'],)).fetchall()
     counts = db.execute('''SELECT count(*) AS total,
         count(*) FILTER(WHERE d.id IS NULL OR d.decision='corrected' OR (d.decision='approved' AND delivery.state='revoked')) AS pending,

@@ -107,7 +107,9 @@ class TheOverviewReadsNoReceiptContent(unittest.TestCase):
         """The same session, with source_row's units query reading every receipt as before 19g."""
         def __init__(self,db):self.db=db
         def execute(self,sql,*args,**kwargs):
-            return self.db.execute(sql.replace(views.RECEIPT_PRESENT,'receipt'),*args,**kwargs)
+            sql=sql.replace(views.RECEIPT_PRESENT,'receipt').replace('workflow_id FROM units WHERE version_id=%s',
+                                                                     "workflow_id,input->>'recipe' AS recipe FROM units WHERE version_id=%s")
+            return self.db.execute(sql,*args,**kwargs)
         def __getattr__(self,name):return getattr(self.db,name)
 
     def test_the_source_row_is_byte_identical_without_reading_receipts(self):
