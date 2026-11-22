@@ -97,7 +97,7 @@ def settle_blocked(db, version_id):
     for identifier in sorted(republish):
         source = db.execute("SELECT * FROM interpretation_units WHERE id=%s AND state='complete'", (identifier,)).fetchone()
         if source:
-            reproject(db, source, force=True)
+            reproject(db, source, force=True, restore=True)
     return settled
 
 
