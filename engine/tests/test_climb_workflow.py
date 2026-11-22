@@ -635,6 +635,45 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertEqual(len(chosen&set(tickets[7:])),1,'first-time climbs keep their discovery slot')
             self.assertEqual(len(chosen),4)
 
+    def test_a_climb_whose_owed_work_is_all_answered_jumps_the_retained_backlog(self):
+        # 2026-11-22 10:10-10:20: climbs whose blocking units had all closed waited in the priority-100 FIFO (245 -> 312)
+        # because their requirements finish only at their own next judgement.
+        from rockingest_engine import climb_work as work,climb_requirements as requirements
+        from rockingest_engine.db import enqueue,add_unit
+        f=self.fixture();fixtures=[f,*[self.fixture(f) for _ in range(6)]]
+        with connect() as db,db.transaction(force_rollback=True):
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
+            work.discover(db,f['version'])
+            jobs={str(r['subject_id']):r for r in db.execute('SELECT * FROM climb_work WHERE version_id=%s',(f['version'],))}
+            assembly=uid()
+            db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,'{}','pending')",
+                       (assembly,f['version'],uid(),f['subject'],'a'*64))
+            # 0-2 wait on their rock (rank by age); 3: its line unit answered; 4: its line unit still open;
+            # 5: an unfinished requirement that lists no unit; 6: answered, but also held by its rock.
+            tickets=[]
+            for index,fixture in enumerate(fixtures):
+                job=jobs[fixture['subject']];key=f"complete-climb:{job['id']}:1";tickets.append(key)
+                enqueue(db,'complete_climb',key,[str(job['id']),1],queue='climbs')
+                blocker=['pending_work:line'] if index in (3,4,5) else ['pending_work:line','physical_rock_unresolved'] if index==6 else ['physical_rock_unresolved']
+                db.execute("""UPDATE climb_work SET queued_generation=1,completed_generation=1,generation=2,assembly_id=%s,state='blocked',blocker=%s,
+                    last_progress_at=now()+%s*interval '1 second' WHERE id=%s""",(assembly,Jsonb(blocker),index,job['id']))
+                db.execute("UPDATE dbos.workflow_status SET created_at=(extract(epoch FROM now())*1000)::bigint-3600000+%s WHERE workflow_uuid=%s",(index,key))
+                if index in (3,4,5,6):
+                    units=[] if index==5 else [add_unit(db,f['version'],'climb_assess','line-'+str(index),{'n':index})]
+                    if index in (3,6):
+                        db.execute("UPDATE units SET receipt='{}'::jsonb,completed_at=now() WHERE id=%s",(units[0],))
+                    requirement=requirements.require(db,f['version'],'line-'+str(index),'line',{'n':index},work_ids=units)
+                    requirements.attach(db,job['id'],1,[requirement])
+            # One known slot and nothing else: only the admission hint can put the answered climb ahead of the older ones.
+            from unittest.mock import patch as _patch
+            with _patch.multiple(work, KNOWN_SLOTS=1, DISCOVERY_SLOTS=0, AGED_SLOTS=0): work.prioritize_pending(db)
+            chosen={r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=1",(tickets,))}
+            self.assertEqual(chosen,{tickets[3]},'all its owed work answered: it takes the one slot over older tickets')
+            self.assertNotIn(tickets[4],chosen,'its unit is still open')
+            self.assertNotIn(tickets[5],chosen,'a requirement listing no unit is a question not asked yet')
+            self.assertNotIn(tickets[6],chosen,'also held by something other than owed work')
+
     def test_a_climb_approved_after_its_last_judgement_jumps_the_retained_backlog(self):
         from rockingest_engine import climb_work as work
         from rockingest_engine.db import enqueue

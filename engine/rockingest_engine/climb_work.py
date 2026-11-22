@@ -891,6 +891,24 @@ def prioritize_pending(db):
             WHERE NOT (e.code LIKE ANY(%s)))
         LIMIT 64''',(QUEUE,POLICY,list(WORK_BLOCKERS))).fetchall()
     fresh_ids+=[r['workflow_uuid'] for r in unblocked if r['workflow_uuid'] not in fresh_ids]
+    # A climb whose owed work is all ANSWERED (every unit its current blocking requirements list has a receipt) whose
+    # requirements only its own next judgement finishes: the closing unit woke it, but its retained ticket kept its place
+    # in the priority-100 FIFO (2026-11-22 10:10-10:20: such climbs 245 -> 312 behind ~890 tickets, ~10 h). Same
+    # admission hint as above; an unfinished requirement listing no unit (a question not asked yet) does not count.
+    answered=db.execute(f'''SELECT q.workflow_uuid '''+scope+f''' AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
+        AND w.state NOT IN ('running','superseded') AND (w.retry_at IS NULL OR w.retry_at<=now())
+        AND EXISTS(SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
+            WHERE d.work_id=w.id AND d.generation={requirements.current_generation_sql()} AND d.blocking
+            AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL))
+        AND NOT EXISTS(SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
+            WHERE d.work_id=w.id AND d.generation={requirements.current_generation_sql()} AND d.blocking
+            AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL)
+            AND (cardinality(r.work_ids)=0 OR EXISTS(SELECT 1 FROM unnest(r.work_ids) x(id) JOIN units u ON u.id=x.id
+                WHERE u.receipt IS NULL)))
+        AND jsonb_array_length(w.blocker)>0 AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) e(code)
+            WHERE NOT (e.code LIKE ANY(%s)))
+        LIMIT 64''',(QUEUE,POLICY,list(WORK_BLOCKERS))).fetchall()
+    fresh_ids+=[r['workflow_uuid'] for r in answered if r['workflow_uuid'] not in fresh_ids]
     # A climb held only for a person's review, whose proposal that person approved after
     # its last judgement, may now deliver. The approval wakes it, but its old review
     # blocker ranks it like owed work, behind the retained backlog (1,890 tickets on
