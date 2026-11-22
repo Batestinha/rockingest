@@ -666,6 +666,9 @@ def maintain(db):
     # An unanswered topo verification reopens once when another provider is available (topo_unanswered).
     from .topo_unanswered import maintain as reopen_unanswered_topos
     guarded(db, 'topo_unanswered', reopen_unanswered_topos)
+    # An omission recovery that yielded to a busy root is tried again once that root is idle (yielded_recovery).
+    from .yielded_recovery import maintain as retry_yielded_recoveries
+    guarded(db, 'yielded_recovery', retry_yielded_recoveries)
     # A deploy that changes how climbs are judged asks its guard-held climbs again, once and paced (deploy_rejudge).
     from .deploy_rejudge import maintain as rejudge_after_deploy
     guarded(db, 'deploy_rejudge', rejudge_after_deploy)
