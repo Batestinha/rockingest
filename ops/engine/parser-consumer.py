@@ -37,6 +37,15 @@ CONTROLLER_IDLE_SECONDS=600
 CONTROLLER_FAILURES=2
 CONTROLLER_FALLBACK_SECONDS=3600
 CONTROLLER_MARGIN=10
+# One-shot containers are paced (2026-11-22 09:42: one evaluation started ~50 in 45 s, two per visual fixture; each
+# teardown makes dockerd sync the whole hot filesystem, the 11-10 outage). At most ONE_SHOT_PER_MINUTE starts in any
+# rolling minute of a run; none while the host is under I/O pressure; an evaluation that would need more than
+# EVALUATION_START_BUDGET starts is deferred whole (deferring it midway would re-claim and start again: a livelock).
+ONE_SHOT_PER_MINUTE=4
+EVALUATION_START_BUDGET=60
+PRESSURE_FILE='/run/topomare/pressure-state.json'
+PRESSURE_POLL_SECONDS=15
+PRESSURE_WAIT_SECONDS=1800
 # PID 1 of the resident container: sleep until no execution has touched /tmp/alive for the idle limit.
 CONTROLLER_KEEPER="""import os,sys,time
 limit=int(sys.argv[1]);open('/tmp/alive','w').close()
@@ -161,7 +170,45 @@ class Consumer:
         for value in environment:args+=['-e',value]
         return args
 
+    def quiet_host(self):
+        """Whether the host-wide pressure state allows a container start (an unreadable state counts as quiet)."""
+        try:state=json.loads(Path(PRESSURE_FILE).read_text())
+        except (OSError,ValueError):return True
+        return not (state.get('emergencyMode') or (state.get('consecutiveIoSamples') or 0)>0
+                    or (state.get('ioFullAvg10') or 0)>=5)
+
+    def keep_lease(self):
+        """Renew the running job's lease while a start waits (never from inside a renewal)."""
+        lease=getattr(self,'lease',None)
+        if not lease or lease.get('renewing') or time.monotonic()-lease['renewed']<RENEW_SECONDS:return
+        lease['renewing']=True
+        try:self.rpc('renew',**lease['binding']);lease['renewed']=time.monotonic()
+        except Exception as error:
+            # A lost lease ends the evaluation at its next own renewal; the paced start itself goes on.
+            print('parser lease renewal while paced failed: %s'%str(error)[:200],flush=True);self.lease=None
+        finally:lease['renewing']=False
+
+    def pace(self):
+        """Wait until a one-shot container may start: the rolling-minute limit, then a quiet host."""
+        starts=self.__dict__.setdefault('starts',[])
+        warned=self.__dict__.setdefault('paceWarned',set())
+        sleep=getattr(self,'sleep',time.sleep)
+        while True:
+            now=time.monotonic();starts[:]=[t for t in starts if now-t<60]
+            if len(starts)<ONE_SHOT_PER_MINUTE:break
+            if 'rate' not in warned:
+                print('parser one-shot containers paced: %d a minute'%ONE_SHOT_PER_MINUTE,flush=True);warned.add('rate')
+            self.keep_lease();sleep(max(1.0,60-(now-starts[0])))
+        waited=0
+        while not self.quiet_host():
+            if 'pressure' not in warned:
+                print('parser one-shot containers wait for host I/O pressure to clear',flush=True);warned.add('pressure')
+            if waited>=PRESSURE_WAIT_SECONDS:raise RuntimeError('parser_host_pressure')
+            self.keep_lease();sleep(PRESSURE_POLL_SECONDS);waited+=PRESSURE_POLL_SECONDS
+        starts.append(time.monotonic())
+
     def container(self,image,command, *, data=None, mounts=(), network='none', environment=(), timeout=180, trusted=False, visual=False):
+        self.pace()
         name='rockingest-parser-'+uuid4().hex
         self.record('containers',{'name':name,'id':None,'removed':False})
         entry=self.resources['containers'][-1]
@@ -295,6 +342,13 @@ class Consumer:
         # the trusted oracle run in a separate installed-image container.
         mounts=[(source/'workers/ingestion/src/climbing_ingest_worker','/app/adapters/climbing_ingest_worker','ro')] if source else []
         output=[];text=[];renewed=None
+        # Two one-shot containers per visual fixture (staging, execution) and one per run of text fixtures.
+        needed=2*sum(1 for f in fixtures if f.get('schemaVersion')=='extraction-component-fixture.v2')+(
+            1 if any(f.get('schemaVersion')!='extraction-component-fixture.v2' for f in fixtures) else 0)
+        if needed>EVALUATION_START_BUDGET:
+            print('parser evaluation deferred: %d one-shot containers needed, budget %d'%(needed,EVALUATION_START_BUDGET),flush=True)
+            raise RuntimeError('parser_evaluation_over_budget')
+        self.lease={'binding':binding,'renewed':time.monotonic()} if binding else None
         def sandbox():
             # One unprivileged container per run of text fixtures, in order; the
             # sandbox already isolates each fixture's exceptions.
@@ -306,6 +360,7 @@ class Consumer:
         for fixture in fixtures:
             if binding and (renewed is None or time.monotonic()-renewed>=RENEW_SECONDS):
                 self.rpc('renew',**binding);renewed=time.monotonic()
+                if getattr(self,'lease',None):self.lease['renewed']=renewed
             if fixture.get('schemaVersion')=='extraction-component-fixture.v2':
                 sandbox()
                 request=fixture['request']
@@ -316,6 +371,7 @@ class Consumer:
             else:
                 text.append({k:v for k,v in fixture.items() if k in ('sourceDocumentId','ingestionRunId','mediaType','sourceSha256','page')})
         sandbox()
+        self.lease=None
         return self.rpc('judge',fixtures=fixtures,outputs=output)
 
     def tests(self,source,job=None):
