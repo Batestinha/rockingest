@@ -208,7 +208,9 @@ export const FactWorkspaceSchema=z.object({sourceId:z.string().uuid(),documentId
     incomplete:z.number().int().nonnegative().nullable(),pendingAssembly:z.number().int().nonnegative(),failedAssembly:z.number().int().nonnegative(),
     pendingDelivery:z.number().int().nonnegative(),failedDelivery:z.number().int().nonnegative(),reconciledAt:z.string().nullable(),
     awaitingReview:z.number().int().nonnegative().optional(),
-    issues:z.array(z.object({climbId:z.string(),name:z.string(),state:z.enum(['pending','failed']),reasons:z.array(z.string())}).strict()).max(25)}).strict().optional(),
+    issues:z.array(z.object({climbId:z.string(),name:z.string(),state:z.enum(['pending','failed']),reasons:z.array(z.string())}).strict()).max(25),
+    findings:z.array(z.object({climbId:z.string(),recordId:z.string().uuid(),name:z.string(),
+      code:z.enum(['rock_printed_label_conflict','rock_printed_label_invalid']),labels:z.array(z.string()).max(100)}).strict()).max(25).optional()}).strict().optional(),
   deliveries:z.array(z.object({id:z.string().uuid(),state:z.string(),errorCode:z.string().nullable(),receipt:z.unknown().nullable()}).strict())}).strict();
 export const FactEvidenceDetailSchema=z.object({subjects:z.array(z.object({key:z.string(),
   facts:z.array(ReviewFactSchema.pick({key:true,citation:true,supportingCitations:true,sourceLocations:true}).strict())}).strict())}).strict();

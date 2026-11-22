@@ -52,6 +52,46 @@ function envelope(candidate:Candidate,input:AssemblyInput,version:string,sha:str
     sources:[{sourceDocumentId:version,sha256:sha}],releaseContextIds:[],retireLegacyContext:candidate.retireLegacyContext};
 }
 describe('producer-owned climb assembly',()=>{
+  it('prints the canonical rock label without changing a climb label, including a route on a cliff',()=>{
+    const f=fixture();
+    f.input.rows.push(f.row('rock','source_label','E'),f.row('climb','source_label','7'));
+    const problem=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    expect(problem.errors).toEqual([]);
+    expect(problem.records.find(r=>r.fields.kind==='BOULDER')!.fields.printedLabel).toBe('E');
+    expect(problem.records[0]!.fields.printedLabel).toBe('7');
+    expect(()=>validate(envelope(problem,f.input,f.version,f.sha))).not.toThrow();
+    for(const row of f.input.rows)if(row.fact.sourceSubjectId===f.ids.climb)row.fact.subjectKind='route';
+    const route=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    expect(route.errors).toEqual([]);
+    expect(route.records.find(r=>r.fields.kind==='CLIFF')!.fields.printedLabel).toBe('E');
+    expect(route.records[0]!.fields.printedLabel).toBeUndefined();
+  });
+  it('uses agreeing mapped legacy rock labels and exposes a conflict instead of choosing one',()=>{
+    const f=fixture(),first=randomUUID(),second=randomUUID();
+    const legacy=(subject:string,label:string)=>{
+      const row=f.row('rock','source_label',label);row.fact.sourceSubjectId=subject;
+      return row;
+    };
+    f.input.rows.push(legacy(first,'L'),legacy(second,'L'));
+    const outlineEvidence={[first]:f.ids.rock,[second]:f.ids.rock};
+    const candidate=()=>assembleClimb({...f.input,climbSubjectId:f.ids.climb,outlineEvidence});
+    const agreed=candidate();
+    expect(agreed.errors).toEqual([]);
+    expect(agreed.records.find(r=>r.fields.kind==='BOULDER')!.fields.printedLabel).toBe('L');
+    expect(agreed.records[0]!.fields.printedLabel).toBeNull();
+    expect(()=>validate(envelope(agreed,f.input,f.version,f.sha))).not.toThrow();
+    f.input.rows.push(legacy(second,'N'));
+    const conflicted=candidate();
+    const rock=conflicted.records.find(r=>r.fields.kind==='BOULDER')!;
+    expect(rock.fields.printedLabel).toBeNull();
+    expect(conflicted.errors).toEqual([]);
+    expect(conflicted.findings).toEqual([{code:'rock_printed_label_conflict',recordId:rock.id,name:rock.fields.name,labels:['L','N']}]);
+    expect(()=>validate(envelope(conflicted,f.input,f.version,f.sha))).not.toThrow();
+    f.input.rows.push(f.row('rock','source_label','E'));
+    const canonical=candidate();
+    expect(canonical.errors).toEqual([]);
+    expect(canonical.records.find(r=>r.fields.kind==='BOULDER')!.fields.printedLabel).toBe('E');
+  });
   it('keeps sector observations on the sector instead of giving every climb the same conditions',()=>{
     const f=fixture();f.input.rows.push(f.row('sector','drying_time','Two or three days after winter rain.'));
     for(const candidate of assemble(f.input)){

@@ -52,3 +52,19 @@ it('offers proposal review when climbs await it and names what each climb waits 
   publishPreferences({language:'pt'});
   expect(render(data)).toContain('2 escaladas aguardam a sua revisão');
 });
+
+it('shows nonblocking rock-label findings to the source operator',()=>{
+  publishPreferences({language:'en'});
+  const data=summary();data.issues=[];data.pendingAssembly=0;data.pendingDelivery=0;
+  data.findings=[{climbId:'climb-1',recordId:'11111111-1111-4111-8111-111111111111',name:'Pie Face',
+    code:'rock_printed_label_conflict',labels:['L','N']}];
+  const text=render(data);
+  expect(text).toContain('Rock printed label findings');
+  expect(text).toContain('Pie Face');
+  expect(text).toContain('Source rock printed labels disagree. The printed label was omitted.');
+  expect(text).toContain('L / N');
+  expect(text).toContain('0 awaiting assembly');
+  expect(text).not.toContain('Required work is unfinished');
+  publishPreferences({language:'pt'});
+  expect(render(data)).toContain('rótulos impressos divergentes');
+});
