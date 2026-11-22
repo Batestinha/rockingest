@@ -448,11 +448,23 @@ def already_planned(db, version, planned):
                 and _comparable(last['details'] or {}) == _comparable(_decisions(planned)))
 
 
+# After a restart _digests is empty, so the first pass digested every current version's map readings' receipts at once (19f+h's
+# start, 2026-11-22 13:40: units TOAST read 4.7 GB/min, outside place_positions' FIRST_CHECKS_PER_PASS). At most this many versions
+# with no cached digest are read per pass, never planned and oldest planned first; the rest keep their stored plans until their turn.
+FIRST_DIGESTS_PER_PASS = 20
+
+
 def maintain(db):
     """Plan one finished version per pass whose map readings changed since its last plan."""
+    first = 0
     for version in db.execute("""SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
             WHERE v.current AND s.retired_at IS NULL
-            AND """+unattended_sql()+""" ORDER BY v.id""").fetchall():
+            AND """+unattended_sql()+"""
+            ORDER BY (SELECT p.planned_at FROM source_map_plans p WHERE p.version_id=v.id) NULLS FIRST, v.id""").fetchall():
+        if str(version['id']) not in _digests:
+            if first >= FIRST_DIGESTS_PER_PASS:
+                continue  # Its stored plan stands; its first digest comes on a following pass.
+            first += 1
         inputs = cached_input_digest(db, version['id'])
         if not inputs:
             continue

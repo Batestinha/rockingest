@@ -151,3 +151,64 @@ class UnchangedPlanTests(unittest.TestCase):
     def test_a_version_never_planned_is_always_planned(self):
         _, calls = self.run_pass(seen=False)
         self.assertEqual(calls, ['lock', 'build', 'source.maps_planned'])
+
+
+class TheFirstDigestsAfterARestart(unittest.TestCase):
+    """19g: after a restart every current version's first digest was read in one pass (2026-11-22 13:40: units TOAST 4.7 GB/min,
+    outside place_positions' first-pass cap). At most FIRST_DIGESTS_PER_PASS per pass, never planned first."""
+    def setUp(self):
+        from rockingest_engine import source_maps
+        self.maps = source_maps
+        source_maps._digests.clear()
+        self.versions = [{'id': 'v%02d' % i, 'source_id': 's'} for i in range(47)]
+        self.digested = []
+
+    def tearDown(self):
+        self.maps._digests.clear()
+
+    def one_pass(self):
+        import contextlib
+        from unittest.mock import patch
+        maps, versions, digested = self.maps, self.versions, []
+        class Result:
+            def __init__(self, rows): self.rows = rows
+            def fetchall(self): return self.rows
+            def fetchone(self): return self.rows[0] if self.rows else None
+        class Db:
+            def execute(self, sql, params=()):
+                if 'FROM versions v' in sql:
+                    self.order_sql = sql
+                    return Result(list(versions))
+                return Result([])
+            def transaction(self): return contextlib.nullcontext()
+        def digest(db, version_id, clock=None):
+            digested.append(version_id)
+            maps._digests[str(version_id)] = (None, 'd', 0.0)
+            return None  # nothing to plan: the pass goes on to the next version
+        db = Db()
+        with patch.object(maps, 'cached_input_digest', side_effect=digest):
+            maps.maintain(db)
+        self.digested.append(digested)
+        return db
+
+    def test_at_most_twenty_first_digests_a_pass_and_every_version_within_its_passes(self):
+        import math
+        cap = self.maps.FIRST_DIGESTS_PER_PASS
+        self.assertEqual(cap, 20)
+        db = self.one_pass()
+        self.assertEqual(len(self.digested[-1]), cap)
+        self.assertIn('ORDER BY (SELECT p.planned_at FROM source_map_plans p WHERE p.version_id=v.id) NULLS FIRST', db.order_sql)
+        passes = 1
+        while len(self.maps._digests) < len(self.versions):
+            self.one_pass(); passes += 1
+        self.assertEqual(passes, math.ceil(len(self.versions) / cap))
+        firsts = [v for run in self.digested for v in run]
+        self.assertEqual(sorted(set(firsts)), sorted(v['id'] for v in self.versions))
+
+    def test_a_version_with_a_cached_digest_is_not_a_first_digest(self):
+        for v in self.versions[:40]:
+            self.maps._digests[v['id']] = (None, 'd', 0.0)
+        self.one_pass()
+        firsts = [v for v in self.digested[-1] if v not in [x['id'] for x in self.versions[:40]]]
+        self.assertEqual(len(firsts), 7, 'the 7 uncached ones fit under the cap')
+        self.assertEqual(len(self.digested[-1]), 47, 'cached versions are still looked at every pass')
