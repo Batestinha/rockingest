@@ -1,0 +1,83 @@
+"""A recovery that yielded to a root's work in progress is tried again once that root is idle (ingestion quality, 2026-11-22).
+
+A PRESENT or UNRESOLVED omission answer recovers through the roots that read its pages (climb_assessment.recover_missing).
+While such a root is busy the recheck yields (climb_recovery.recheck: recheck_work_in_progress, audited once per pending
+key as rocksuite.recheck_pending), and it is retried only when the climb itself is judged again. When the root's work then
+finishes without touching the climb's facts, nothing judges the climb again: Dinossauros' 5 climbs waited on
+pending_work:location from 11-21 21:36, the sector answer PRESENT (printed rock coordinates, pp. 88/89) while its three
+roots were busy, and on 2026-11-22 889 such omission requirements stood pending on 29 idle roots, 41 climbs waiting.
+
+Every RETRY_EVERY_SECONDS, the yields among the last WINDOW audit ids whose root has no open unit wake the climbs of
+their still-pending omission requirements, once per (root, pending key, the root's newest completed unit): the re-judge
+retries the same idempotent recovery, and a root that is busy again yields again without a second wake.
+"""
+import time
+import uuid
+
+YIELDED = 'rocksuite.recheck_pending'
+BUSY = 'recheck_work_in_progress'
+RETRIED = 'rocksuite.yielded_recovery_retried'
+POLICY = 'yielded-recovery-v1'
+WINDOW = 60000          # audit ids: about two days of audit at 2026-11-22 rates
+RETRY_EVERY_SECONDS = 600
+RETRY_BATCH = 10        # roots per pass
+_checked = [float('-inf')]
+
+
+def due(yields, idle, retried):
+    """The yields to retry now: their root is idle, and this (root, key, newest completed unit) was not retried before.
+
+    ``yields`` are {'root', 'key', 'requestId'}; ``idle`` maps an idle root to its newest completed unit id;
+    ``retried`` is the set of (root, key, after) already woken."""
+    out = []
+    for item in yields:
+        after = idle.get(item['root'])
+        if after is None or (item['root'], item['key'], after) in retried:
+            continue
+        out.append({**item, 'after': after})
+    return out
+
+
+def maintain(db, *, clock=None):
+    """Wake, once per idle state, the climbs whose omission recovery yielded to a root that is now idle; the woken work ids."""
+    from .db import audit
+    now = (clock or time.monotonic)()
+    if now - _checked[0] < RETRY_EVERY_SECONDS:
+        return []
+    _checked[0] = now
+    rows = db.execute("""SELECT DISTINCT ON (a.resource_id, coalesce(a.details->>'key', a.details->>'requestId'))
+            a.resource_id::text root, coalesce(a.details->>'key', a.details->>'requestId') key, a.details->>'requestId' "requestId"
+        FROM audit a WHERE a.id > (SELECT coalesce(max(id), 0) FROM audit) - %s AND a.action=%s AND a.details->>'code'=%s
+        ORDER BY a.resource_id, coalesce(a.details->>'key', a.details->>'requestId'), a.id DESC""", (WINDOW, YIELDED, BUSY)).fetchall()
+    roots = sorted({r['root'] for r in rows})
+    idle = {}
+    for root in roots:
+        if db.execute("SELECT 1 FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL LIMIT 1", (root,)).fetchone():
+            continue
+        last = db.execute("""SELECT id::text FROM units WHERE input->>'interpretationId'=%s AND receipt IS NOT NULL
+            ORDER BY completed_at DESC NULLS LAST, id DESC LIMIT 1""", (root,)).fetchone()
+        idle[root] = last['id'] if last else ''
+        if len(idle) >= RETRY_BATCH:
+            break
+    retried = set()
+    for root in idle:
+        for row in db.execute("SELECT details FROM audit WHERE resource_id=%s::uuid AND action=%s", (root, RETRIED)).fetchall():
+            retried.add((root, row['details'].get('key'), row['details'].get('after')))
+    woken = []
+    for item in due([r for r in rows if r['root'] in idle], idle, retried):
+        try:
+            request = str(uuid.UUID(str(item['requestId'])))
+        except ValueError:
+            request = None  # A request id that is not a unit's has no omission requirement to wake.
+        requirements = [r['id'] for r in db.execute("""SELECT id FROM climb_requirements
+            WHERE work_ids @> ARRAY[%s::uuid] AND state='pending' AND starts_with(kind, 'omission:')""", (request,)).fetchall()] if request else []
+        work = []
+        if requirements:
+            work = [r['id'] for r in db.execute("""UPDATE climb_work w SET generation=w.generation+1, updated_at=now()
+                FROM (SELECT DISTINCT d.work_id FROM climb_dependencies d JOIN climb_work c ON c.id=d.work_id AND c.generation=d.generation
+                      WHERE d.requirement_id=ANY(%s::uuid[]) AND c.state IN ('blocked','waiting')) x
+                WHERE w.id=x.work_id RETURNING w.id::text id""", (requirements,)).fetchall()]
+        audit(db, None, RETRIED, item['root'], {'key': item['key'], 'after': item['after'], 'requestId': item['requestId'],
+              'requirements': len(requirements), 'woken': work, 'policy': POLICY})
+        woken.extend(work)
+    return woken
