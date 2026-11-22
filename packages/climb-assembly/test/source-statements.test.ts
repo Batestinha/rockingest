@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
-import {sourceRecordContribution,keepStatement,type CurrentSourceFact} from '../src/source-record.js';
+import {sourceRecordContribution,keepStatement,mapDirectionLabel,type CurrentSourceFact} from '../src/source-record.js';
 import type {SourceProjectionFact} from '../src/raw-facts.js';
 
 // Every distinct statement a source makes under one label reaches Rockexplorer (sidecar-e7, 2026-11-22: Baía dos
@@ -36,6 +36,17 @@ describe('statements under one label',()=>{
     expect(keepStatement(['Do topo da parede, descer pelas lajes do lado sul.'],TOP)).toEqual([TOP]);
     expect(keepStatement(['a b','x'],'A  B c x'),'a longer text replaces every text it contains').toEqual(['A  B c x']);
     expect(description([row('access',TOP),row('access',' '+TOP.toUpperCase()+' ')])).toBe('Access: '+TOP);
+  });
+
+  it("a map's direction label is no description paragraph; the guide's directions are",()=>{
+    for(const label of ['< P1 (950m)','Cavaleiro Monge >','< Vale das Acácias','P1 (800m) >','Dinossauros ↗','Purgatório 80m > (thick vegetation)','< P 300m',
+      'P1 (550m)','P1 (1,1Km)','P 300m','P2 (90 m)'])
+      expect(mapDirectionLabel(label),label).toBe(true);
+    for(const text of [TOP,'Rappel de acesso à Casa Norte (50 mts)','Rappel (30 mts)','Acesso 15mts','Grande Chefe (40m)','20 minutes from parking P1.','Éden (350m)',
+      'P1 (550m) junto à igreja','Parking P1 (550m)',
+      'From P1 pass through the gate and walk South on the dirt road for about 300m > then turn left at the big pine tree'])
+      expect(mapDirectionLabel(text),text).toBe(false);
+    expect(description([row('access','< P1 (950m)'),row('access',TOP),row('access','Cavaleiro Monge >')])).toBe('Access: '+TOP);
   });
 
   it('one statement per label reads as before',()=>{

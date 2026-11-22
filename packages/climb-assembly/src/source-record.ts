@@ -23,6 +23,19 @@ const GradeFinding=z.object({kind:z.enum(['overview','misread','unclear']),print
 const ParkingValue=z.object({name:z.string().min(1).max(240),notes:z.string().max(100_000).nullable(),placeSourceId:z.string().min(1).max(240)}).passthrough();
 /** Older reviewed-development payloads bundled scalar fields in one fact. Keep
  * the signed fact intact and resolve its values in this Rockingest assembly adapter. */
+/** A map's arrow to a neighbouring place ("Cavaleiro Monge >", "< P1 (950m)", "Dinossauros ↗"): read from a map as
+ * access, but no direction a person reads as text. It stays a fact for the access reading (sector_access.direction_label,
+ * which refuses it as a walk) and is never a description paragraph (sidecar-e7, 2026-11-22). An arrow, at most six words
+ * and sixty characters outside brackets. */
+const ARROWS=/[<>←→⟵⟶↗↖↘↙⇒⇐]/u;
+// A parking's distance printed on a map ("P1 (550m)", "P 300m", "P2 (1,1Km)") is a map label by construction. Any other
+// "Name (distance)" stays text: the guide prints that same shape as text ("Éden (350m)", "Rappel (30 mts)").
+const PARKING_DISTANCE=/^P\d{0,2}\s*\(?\s*\d+(?:[.,]\d+)?\s*(?:m|km|mts)\s*\)?$/iu;
+export function mapDirectionLabel(text:string):boolean{
+  const bare=text.replace(/\([^)]*\)/gu,' ').trim();
+  return ARROWS.test(bare)&&(bare.match(/[\p{L}\p{N}_]+/gu)??[]).length<=6&&bare.length<=60||PARKING_DISTANCE.test(text.trim());
+}
+
 const sameText=(text:string)=>text.normalize('NFC').replace(/\s+/gu,' ').trim().toLocaleLowerCase('pt');
 
 /** The statements kept under one label once `text` is read: a text another already contains is that statement. */
@@ -95,7 +108,7 @@ export function sourceRecordContribution(input:{key:string;sourceId:string;subje
     if(typeof fact.value!=='string'||!fact.value.trim())continue;
     const label=({access:'Access',hazard:'Hazards',history:'History',approach:'Approach',restrictions:'Restrictions',
       source_description:'Description',source_access:'Access',source_hazard:'Hazards',source_notes:'Notes'} as Record<string,string>)[fact.field];
-    if(label)descriptions.set(label,keepStatement(descriptions.get(label)??[],fact.value.trim()));
+    if(label&&!mapDirectionLabel(fact.value))descriptions.set(label,keepStatement(descriptions.get(label)??[],fact.value.trim()));
   }
   fields.description=[resolved.description,...[...descriptions].flatMap(([label,texts])=>texts.map(text=>label+': '+text))].filter(Boolean).join('\n\n');
   if(fields.kind==='PROBLEM')fields.printedLabel=resolved.label&&resolved.label.length<=24?resolved.label:null;
