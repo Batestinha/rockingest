@@ -79,6 +79,8 @@ def recheck_climb(db,version_id,candidate,reason,kind):
         if not targets:continue
         request_id=stable_id('climb-'+kind+'-recovery-v2',version_id,candidate['subjectId'],
                             row['interpretation_id'],[(target,deps[target]) for target in targets])
+        if covered_original(db,source,targets):
+            continue
         recheck(db,row['interpretation_id'],targets,
             'Assembly finding for source climb '+candidate['subjectId']+' at native targets '
             +', '.join(targets)+': '+reason,request_id,climb_id=candidate['id'])
@@ -111,6 +113,43 @@ def recheck_whereabouts(db,version_id,candidate):
         'This climb has no supported whereabouts. Inspect the source for a containing place, '
         'approach description or sketch association. A vague location is enough; a name is not required. '
         'Preserve genuine unknowns and never invent coordinates or missing ancestors.','whereabouts')
+
+
+# One recovery recheck per (root, coverage original) per root revision (19l; ingestion speed / sidecar-e7, 2026-11-22):
+# Penoita MAR26's 23 climbs on one original each asked their own rock recheck over the same
+# coverage:icbbd35127eb0cf0 + entity:a + entity:s on root 1dd5ecb3 (four reviews of the page in 30 min, revision
+# 45b8b18e unchanged); each review woke every sibling (82 complete-climb runs an hour, none moved). A coverage review
+# covers every record on its original, so a sibling's finding asks nothing while the root has an open recheck over that
+# original, or a completed one with no revision since. At most once a day the original is asked again regardless, in
+# case outside evidence changed (another root's map page, a correction elsewhere).
+COVERED_RECHECKS = 50
+REALLOW_HOURS = 24
+
+
+def covered_original(db,root,targets,now=None):
+    """Whether these targets' coverage originals are already being, or were at this revision, rechecked on this root."""
+    import datetime
+    originals={t for t in targets if t.startswith('coverage:')}
+    if not originals:
+        return False
+    from .recovery_stalls import RECHECK_AUDIT
+    now=now or datetime.datetime.now(datetime.timezone.utc)
+    revised=(db.execute("SELECT max(created_at) AS at FROM audit WHERE resource_id=%s AND action='interpretation.revision'",
+                        (str(root['id']),)).fetchone() or {}).get('at')
+    for row in db.execute("SELECT details,created_at FROM audit WHERE resource_id=%s AND action=%s ORDER BY id DESC LIMIT %s",
+                          (str(root['id']),RECHECK_AUDIT,COVERED_RECHECKS)).fetchall():
+        details=row['details'] or {}
+        if not originals & set(details.get('targets') or []) or not details.get('workId'):
+            continue
+        work=db.execute('SELECT receipt IS NULL AS open, completed_at FROM units WHERE id=%s',(details['workId'],)).fetchone()
+        if not work:
+            continue
+        if work['open']:
+            return True
+        fresh=row['created_at']>now-datetime.timedelta(hours=REALLOW_HOURS)
+        if fresh and (revised is None or work['completed_at'] is None or revised<=work['completed_at']):
+            return True
+    return False
 
 
 def recheck_rock(db,version_id,candidate):
