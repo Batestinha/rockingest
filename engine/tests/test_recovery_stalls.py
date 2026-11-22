@@ -5,6 +5,7 @@ import datetime
 import inspect
 import os
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -113,6 +114,9 @@ class TheClimbSaysIt(unittest.TestCase):
 class ThePass(unittest.TestCase):
     """The pass on real SQL: shadowing temp tables with the columns it reads."""
     def setUp(self):
+        enabled = patch.object(stalls, 'ENABLED', True)  # off in 19k; its pass is what these test
+        enabled.start()
+        self.addCleanup(enabled.stop)
         import psycopg
         from psycopg.rows import dict_row
         url = urlsplit(os.environ['ENGINE_DATABASE_URL'])
@@ -276,3 +280,13 @@ class OnTheRealSchema(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class OffIn19k(unittest.TestCase):
+    """19k: the pass is off until 19l's incremental cycle map; disabled, it reads nothing."""
+    def test_disabled_it_touches_no_database(self):
+        class NoDb:
+            def execute(self, *a, **k):
+                raise AssertionError('a disabled pass must not touch the database')
+        self.assertFalse(stalls.ENABLED)
+        self.assertEqual(stalls.maintain(NoDb(), clock=lambda: 10 ** 9), {'stalled': [], 'released': []})

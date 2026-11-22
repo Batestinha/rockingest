@@ -21,6 +21,11 @@ import time
 
 from .db import stable_id
 
+# Off in 19k (sidecar-e7, 2026-11-22): each judged requirement read its version's recovery rounds with their whole input
+# (_recoveries; ~12,974 Cabo rows, ~25 MB detoasted per requirement), ~4-9 GB of units TOAST per pass, the first pass at
+# process start: 19j's restart minute read units TOAST at 5.95 GB/min (quality). 19l turns it on again with an incremental
+# per-version cycle map. Disabled, a pass touches no database; the marks it wrote stay as labels.
+ENABLED = False
 PASS_SECONDS = 900
 STALL_MINUTES = 60
 UNDISPATCHED_MINUTES = 120
@@ -184,6 +189,8 @@ def replan(db, requirement, recoveries):
 
 def maintain(db, *, clock=None, now=None):
     """Mark stalled requirements, release the ones live again; {'stalled': [...], 'released': [...]}."""
+    if not ENABLED:
+        return {'stalled': [], 'released': []}
     from .db import audit
     tick = (clock or time.monotonic)()
     if tick - _checked[0] < PASS_SECONDS:
