@@ -84,6 +84,16 @@ def mark_settled_captures(db, source_id, units, issues):
                                 'details': settled_detail(row['details'].get('details') or {})}
 
 
+def validation_hold_issue(rows):
+    """Readings held for repeating the same validation error, with the entities it names (sidecar-e7, 2026-11-22)."""
+    entities=sorted({str(e) for r in rows for e in ((r['details'] or {}).get('entities') or [])})
+    named=', '.join(entities[:6])+(f' and {len(entities)-6} more' if len(entities)>6 else '')
+    return {'kind':'defect','stage':'verification','code':'repeated_validation_errors',
+            'message':'Repeating the same validation error'+(f' on {named}' if named else '')
+                +'; held until the code, the evidence or a person changes it',
+            'count':len(rows),'retryAt':None,'entities':entities}
+
+
 def source_row(db, source, version, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False, lifecycle=False,
                capture_details=False, climb_details=False):
     # Refining a finished source happens in the background: it is not the source being processed, and waiting its turn is no problem.
@@ -198,6 +208,12 @@ def source_row(db, source, version, *, review_page_progress=False, processing_de
                 else 'Automatic re-check changed nothing; this item will finish unverified and stay visible for review' if r['code']=='repeated_recovery_plan'
                 else 'The sources for this comparison have no automatic checks left; it will finish unverified and stay visible for review' if r['code']=='reconciliation_sources_spent'
                 else r['code'].replace('_',' '),'count':r['n'],'retryAt':None} for r in blockers)
+    from .interpretation_budget import HELD_PREFIX, REPEATED_VALIDATION, VALIDATION_HELD
+    repeating=db.execute('''SELECT a.details FROM interpretation_units i CROSS JOIN LATERAL (SELECT details FROM audit a
+        WHERE a.resource_id=i.id AND a.action=%s ORDER BY a.created_at DESC LIMIT 1) a
+        WHERE i.version_id=%s AND i.state='complete' AND i.settled_reason=%s''',
+        (VALIDATION_HELD,version['id'],HELD_PREFIX+REPEATED_VALIDATION)).fetchall()
+    if repeating:progress['issues'].append(validation_hold_issue(repeating))
     if processing_details:
         from .processing import details
         progress['details'] = details(db, source, version, progress, page_stages=stages)

@@ -35,6 +35,8 @@ class Db:
                 return None if person else {'total': me.total, 'epoch': me.epoch, 'other': 0}
 
             def fetchall(self):
+                if "u.kind='repair_interpretation'" in sql:  # recovery_validation_loop: no repairs in these roots
+                    return []
                 return [{'completed_at': when, 'findings': found} for when, found in me.reviews[:params[-1]]]
         return R()
 

@@ -11,7 +11,8 @@ SINCE = datetime.datetime(2026, 11, 21, 22, 57, tzinfo=datetime.timezone.utc)
 
 
 class Root:
-    """The three reads review_loop makes: the round counts, the newest reviews, and the epoch's opening audit."""
+    """The reads review_loop makes: the round counts, the newest reviews, the epoch's opening audit and the newest repairs
+    (none here: test_validation_loop covers them)."""
 
     def __init__(self, total, epoch, other, person, reviews=()):
         self.counts = {'total': total, 'epoch': epoch, 'other': other}
@@ -25,6 +26,8 @@ class Root:
             rows = self.reviews
         elif "action='interpretation.claim_recheck_requested'" in sql:
             rows = [{'?column?': 1}] if self.person else []
+        elif "u.kind='repair_interpretation'" in sql:
+            rows = []
         else:
             raise AssertionError(sql[:60])
         return type('Result', (), {'fetchone': lambda self: rows[0] if rows else None, 'fetchall': lambda self: rows})()

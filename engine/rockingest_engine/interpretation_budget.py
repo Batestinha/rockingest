@@ -56,7 +56,17 @@ def spent_root(row):
 # ever: Cabo da Roca's 88515cbe asked for a route-table row outside its slice and a region key the comparison rejects,
 # 66 reviews and 67 repairs over 13 epochs; the 13 roots of 10 rounds or more took 24% of a day's interpretation calls.
 LOOP_REASON = 'interpretation_review_loop'
-SPENT = ('interpretation_budget_exhausted', LOOP_REASON)
+# Recovery repairs whose own validation keeps failing the same way, while the reviews between them raise nothing, loop
+# unseen by repeated_findings (it reads review findings only), by the recovery-plan digest (strategy and revision change
+# each lap) and by the cycle id (each review opens a new one): Cabo da Roca 7ae826d1 took 7 recovery repairs 03:25-03:57
+# on 2026-11-22, every one ending with identity_not_in_evidence on entity:farolsul and invalid_identity on
+# entity:fendaboi_cliff, every review
+# between them with 0 findings, and LIFETIME_ROUNDS would have allowed ~8 more (held by hand, audit 1799303).
+REPEATED_VALIDATION = 'repeated_validation_errors'
+VALIDATION_WINDOW = 3
+RECOVERY_LANE = 'recovery'
+VALIDATION_HELD = 'interpretation.validation_loop_held'
+SPENT = ('interpretation_budget_exhausted', LOOP_REASON, REPEATED_VALIDATION)
 # How a source reading that cannot finish ends (completion_policy.settle_root): an exhausted budget, a review loop, a
 # repeated recovery plan. 'settle' hands its unverified records over as uncertain; 'hold' (the user, 2026-11-20:
 # "hold until marked") publishes none of them and holds the reading visibly, because an uncertain record imports as a
@@ -103,6 +113,41 @@ def repeated_findings(reviews):
     return set.intersection(*window)
 
 
+def validation_signature(validation):
+    """The (target, code) errors a repair's own validation left (its receipt's 'validation' list)."""
+    if not isinstance(validation, list):
+        return frozenset()
+    return frozenset((str(v.get('target')), str(v.get('code'))) for v in validation if isinstance(v, dict) and v.get('code'))
+
+
+def repeated_validation(signatures):
+    """The errors every one of the newest VALIDATION_WINDOW repairs left, newest first; empty when any of them validated
+    clean, or while the newest reaches a new low (fewer errors than any earlier one in the window: it cleared something).
+    Errors that come and go beside ones that stay (Cabo's c10 / c152) do not make it progress."""
+    window = [set(s) for s in signatures[:VALIDATION_WINDOW]]
+    if len(window) < VALIDATION_WINDOW or not all(window):
+        return set()
+    if len(window[0]) < min(len(s) for s in window[1:]):
+        return set()
+    return set.intersection(*window)
+
+
+def recovery_validation_loop(db, row, since, person):
+    """The errors the root's newest VALIDATION_WINDOW repairs all left, when every one of them was a recovery repair.
+
+    Per root, whatever their revision, cycle or strategy. In a person's epoch only the epoch's repairs count; otherwise the
+    newest must be in the current epoch, so new feedback is always tried once (as for repeated_findings)."""
+    repairs = db.execute('''SELECT u.completed_at,u.input->>'lane' AS lane,u.receipt->'validation' AS validation FROM units u
+        WHERE u.input->>'interpretationId'=%s AND u.kind='repair_interpretation' AND u.receipt ? 'validation'
+        AND (NOT %s OR u.completed_at>=%s) ORDER BY u.completed_at DESC LIMIT %s''',
+        (str(row['id']), bool(person and since is not None), since, VALIDATION_WINDOW)).fetchall()
+    if len(repairs) < VALIDATION_WINDOW or any(r['lane'] != RECOVERY_LANE for r in repairs):
+        return set()
+    if since is not None and repairs[0]['completed_at'] < since:
+        return set()
+    return repeated_validation([validation_signature(r['validation']) for r in repairs])
+
+
 def review_loop(db, row):
     """Why this root's review and repair rounds stop before another paid call, or None.
 
@@ -130,6 +175,11 @@ def review_loop(db, row):
     repeated = repeated_findings([r['findings'] for r in reviews])
     if repeated and (since is None or reviews[0]['completed_at'] >= since):
         return {**found, 'reason': 'repeated_findings', 'findings': [list(f) for f in sorted(repeated)][:20]}
+    errors = recovery_validation_loop(db, row, since, person)
+    if errors:
+        return {**found, 'reason': REPEATED_VALIDATION, 'findings': [list(e) for e in sorted(errors)][:20],
+                'errors': [list(e) for e in sorted(errors)][:200],
+                'entities': sorted({t.split(':', 1)[1] for t, _ in errors if t.startswith('entity:')})}
     if counts['total'] >= LIFETIME_ROUNDS:
         if person:
             other = counts.get('other') or 0
@@ -149,9 +199,12 @@ def settle_loop(db, row, unit, loop):
     never published (guarded_targets), and climbs that need it say identity_unresolved."""
     from . import blobs
     from .completion_policy import enabled, block, hold_root
+    reason = REPEATED_VALIDATION if loop.get('reason') == REPEATED_VALIDATION else LOOP_REASON
+    if reason == REPEATED_VALIDATION:
+        record_validation_hold(db, row, unit, loop)
     if not enabled(db, row['version_id']):
         if settlement_mode(db) == 'hold':
-            return hold_root(db, row, LOOP_REASON)
+            return hold_root(db, row, reason)
         return settle(db, row, unit, loop)
     from .interpretation import check_status, findings, graph_for
     from .interpretation_publish import publish
@@ -160,7 +213,41 @@ def settle_loop(db, row, unit, loop):
     publish(db, row, graph, packet, checks, deps, unit['id'], {f['target'] for f in findings(db, row['id'])})
     # Settled or held in the same maintenance pass (completion_policy.settle_blocked -> settle_root); budget recovery
     # never reopens it.
-    block(db, row, unit, LOOP_REASON, loop)
+    block(db, row, unit, reason, loop)
+
+
+def engine_revision():
+    import os
+    return os.environ.get('ROCKINGEST_ENGINE_REVISION') or 'development'
+
+
+def current_validation(db, row):
+    """The (target, code) errors validation gives the root's current reading now: the repair's own check
+    (interpretation.run_unit: existing keys resolved against the version first)."""
+    from . import blobs, knowledge as k
+    from .interpretation import graph_for, resolve_existing_references
+    graph = graph_for(db, row); packet = json.loads(blobs.read(row['evidence_blob']))
+    return validation_signature(k.validate(graph, resolve_existing_references(db, row['version_id'], packet, graph)))
+
+
+def validation_state(row):
+    """What a repeated validation error is judged against: a change in any of them can change the verdict."""
+    return {'engineRevision': engine_revision(), 'evidenceBlob': row.get('evidence_blob'),
+            'revisionId': str(row['revision_id']) if row.get('revision_id') else None}
+
+
+def record_validation_hold(db, row, unit, loop):
+    """One audit naming the repeated errors, the entities and the state they were judged in, with the errors the
+    current reading gives now (the baseline completion_policy.reopen_validation_holds compares against)."""
+    import logging
+    from .db import audit
+    try:
+        baseline = [list(e) for e in sorted(current_validation(db, row))]
+    except Exception:
+        logging.getLogger(__name__).exception('validation baseline unavailable; the hold keeps the repairs\' errors')
+        baseline = None
+    audit(db, None, VALIDATION_HELD, row['id'], {'workId': str(unit['id']), 'errors': loop.get('errors') or [],
+          'entities': loop.get('entities') or [], 'baseline': baseline, **validation_state(row)})
 
 
 # Roots whose next round is queued are checked here too, not only when dispatched: behind a long queue a loop would

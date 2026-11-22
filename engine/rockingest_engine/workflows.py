@@ -1333,13 +1333,18 @@ def maintain_once():
         schedule_quota_refresh(db)
         from .connection_health import keepalive
         keepalive(db)
-        from .completion_policy import reopen_on_routing_change, reopen_technical_holds
+        from .completion_policy import reopen_on_routing_change, reopen_technical_holds, reopen_validation_holds
         reopen_on_routing_change(db)
         try:
             with db.transaction():
                 reopen_technical_holds(db)
         except Exception:
             logging.getLogger(__name__).exception('reopen_technical_holds failed; this pass continues')
+        try:
+            with db.transaction():
+                reopen_validation_holds(db)
+        except Exception:
+            logging.getLogger(__name__).exception('reopen_validation_holds failed; this pass continues')
         from .notifications import maintain as maintain_notices
         maintain_notices(db)
         from .web_documents import upgrade

@@ -379,6 +379,72 @@ def reopen_technical_holds(db, *, clock=None):
     return reopened
 
 
+# A root held for repeating the same validation error (interpretation_budget.REPEATED_VALIDATION) is never stuck for
+# good (sidecar-e7, 2026-11-22): a person's recheck or a new revision already release it (interpretation.stays_held);
+# here, when the engine revision or its evidence changed since it was last judged, its current reading is validated
+# again without any provider call, and it reopens (reopen_settled: a fresh allowance) when the errors differ. Unchanged,
+# the check is recorded so it is not repeated until something changes again.
+VALIDATION_CHECKED = 'interpretation.validation_loop_checked'
+VALIDATION_REOPENED = 'interpretation.validation_loop_reopened'
+VALIDATION_REOPEN_EVERY_SECONDS = 600
+VALIDATION_HOLDS_READ = 50
+VALIDATION_CHECKS_PER_PASS = 5
+_validation_checked = [float('-inf')]
+
+
+def validation_recheck_due(last_state, now_state):
+    """Whether a held root is validated again: something its verdict depends on changed since it was last judged."""
+    return any((last_state or {}).get(key) != value for key, value in now_state.items())
+
+
+def validation_reopen_due(held, fresh):
+    """Whether the errors the reading gives now differ from those it was held for (the baseline, else the repairs')."""
+    expected = held.get('baseline')
+    if expected is None:
+        expected = held.get('errors') or []
+    return {tuple(e) for e in expected} != {tuple(e) for e in fresh}
+
+
+def reopen_validation_holds(db, *, clock=None):
+    """Reopen roots held for a repeated validation error whose current reading now validates differently."""
+    import time
+    from .db import audit
+    from .interpretation_budget import (HELD_PREFIX, REPEATED_VALIDATION, VALIDATION_HELD, current_validation,
+                                        validation_state)
+    now = (clock or time.monotonic)()
+    if now - _validation_checked[0] < VALIDATION_REOPEN_EVERY_SECONDS:
+        return []
+    _validation_checked[0] = now
+    roots = db.execute("""SELECT i.* FROM interpretation_units i JOIN versions v ON v.id=i.version_id AND v.current
+        JOIN sources s ON s.id=v.source_id AND s.retired_at IS NULL
+        WHERE i.state='complete' AND i.settled_reason=%s ORDER BY i.completed_at LIMIT %s""",
+        (HELD_PREFIX + REPEATED_VALIDATION, VALIDATION_HOLDS_READ)).fetchall()
+    reopened, checked = [], 0
+    for root in roots:
+        if checked >= VALIDATION_CHECKS_PER_PASS:
+            break
+        key = str(root['id'])
+        held = db.execute('SELECT details FROM audit WHERE resource_id=%s AND action=%s ORDER BY created_at DESC LIMIT 1',
+                          (key, VALIDATION_HELD)).fetchone()
+        if not held:
+            continue
+        last = db.execute('SELECT details FROM audit WHERE resource_id=%s AND action=ANY(%s) ORDER BY created_at DESC LIMIT 1',
+                          (key, [VALIDATION_HELD, VALIDATION_CHECKED])).fetchone()
+        state = validation_state(root)
+        if not validation_recheck_due(last['details'] if last else None, state):
+            continue
+        checked += 1
+        fresh = [list(e) for e in sorted(current_validation(db, root))]
+        if not validation_reopen_due(held['details'] or {}, fresh):
+            audit(db, None, VALIDATION_CHECKED, key, {'errors': fresh, 'same': True, **state})
+            continue
+        done = reopen_settled(db, root['version_id'], (REPEATED_VALIDATION,), only=[key])
+        audit(db, None, VALIDATION_REOPENED, key, {'before': (held['details'] or {}).get('baseline') or
+              (held['details'] or {}).get('errors'), 'after': fresh, 'reopened': bool(done), **state})
+        reopened += done
+    return reopened
+
+
 ORPHANED = 'active_without_work'
 ACTIVE_STATES = ('interpreting', 'verifying', 'repairing', 'diagnosing')
 
