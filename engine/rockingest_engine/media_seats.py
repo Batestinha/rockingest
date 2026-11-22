@@ -19,8 +19,8 @@ import time
 SEATS = 3
 BACKLOG = 50
 # Tunable without a rebuild (sidecar-e7, 19j): settings.configuration.mediaSeats {seats, backlog}, read at most every
-# SETTINGS_SECONDS; a missing or unreadable key keeps SEATS / BACKLOG. Seats are clamped to 1..SEATS: the setting can only
-# narrow the approved width (19g's first hour: media's extra seats took every start from the p9 climb questions).
+# SETTINGS_SECONDS; a missing or unreadable key keeps SEATS / BACKLOG. Seats are clamped to 1..SEATS and the backlog to at
+# least BACKLOG (a lower backlog would give more sources the width): the setting can only narrow the approved width (19g's first hour: media's extra seats took every start from the p9 climb questions).
 SETTINGS_SECONDS = 60
 SETTINGS_SQL = "SELECT configuration->'mediaSeats' AS m FROM settings WHERE id=1"
 _limits = {'at': None, 'value': (SEATS, BACKLOG)}
@@ -52,7 +52,7 @@ def limits(db, *, clock=time.monotonic):
         except (TypeError, ValueError):
             seats = SEATS
         try:
-            backlog = max(0, int(chosen.get('backlog', BACKLOG)))
+            backlog = max(BACKLOG, int(chosen.get('backlog', BACKLOG)))
         except (TypeError, ValueError):
             backlog = BACKLOG
     _limits.update(at=now, value=(seats, backlog))

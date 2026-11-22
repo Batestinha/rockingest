@@ -99,7 +99,11 @@ class TheRuntimeWidth(unittest.TestCase):
         self.assertEqual(media_seats.limits(db, clock=lambda: 61.0), (1, 50))
         db.value = {'seats': 9, 'backlog': 'x'}
         self.assertEqual(media_seats.limits(db, clock=lambda: 122.0), (3, 50), 'never wider than the approved 3')
-        self.assertEqual(db.reads, 3)
+        db.value = {'seats': 2, 'backlog': 10}
+        self.assertEqual(media_seats.limits(db, clock=lambda: 183.0), (2, 50), 'a lower backlog never widens: clamped to 50')
+        db.value = {'seats': 2, 'backlog': 70}
+        self.assertEqual(media_seats.limits(db, clock=lambda: 244.0), (2, 70), 'a higher backlog narrows')
+        self.assertEqual(db.reads, 5)
 
     def test_the_dispatch_uses_the_runtime_width(self):
         self.assertEqual(media_seats.seats(60, (2, 50)), 2)
