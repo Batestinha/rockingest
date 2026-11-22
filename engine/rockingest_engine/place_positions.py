@@ -1648,7 +1648,7 @@ def _schedule_version(db, version, paused):
     for page in [] if paused else pages:
         unit = add_unit(db, version['id'], 'map_calibration', CALIBRATION_VERSION + ':' + str(page['page_id']), {'pageId': str(page['page_id'])})
         dispatch_calibration(db, unit)
-    from .sketch_inference import UNIT_VERSION, STAGE, refit_from_siblings, reanchor_due
+    from .sketch_inference import UNIT_VERSION, STAGE, refit_from_siblings, refit_from_roads, reanchor_due
     # A guide whose sketches hang on a town (too wide for whereabouts) is looked up by its own area name once.
     wanted = None if paused else reanchor_due(db, version)
     if wanted:
@@ -1674,6 +1674,8 @@ def _schedule_version(db, version, paused):
         unit = add_unit(db, version['id'], 'map_calibration', REREAD_VERSION + ':' + str(page['page_id']), {'pageId': str(page['page_id']), 'stage': REREAD_STAGE})
         dispatch_calibration(db, unit)
     refit_from_siblings(db, version)
+    # A sheet with its own scale bar and north arrow that draws a road is fitted to that road (train 20).
+    refit_from_roads(db, version)
     dispatch_ready_calibrations(db, version['id'], paused)
     from . import linked_maps, source_integrity
     source_integrity.repair(db, version)

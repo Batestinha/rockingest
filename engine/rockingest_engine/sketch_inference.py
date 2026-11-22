@@ -421,6 +421,96 @@ def fit_sketch(features, width, height):
             'method': 'the guide sketch matched to ' + ', '.join(sorted({f['name'] or f['kind'] for f in usable}))}
 
 
+# A sheet that prints its own scale bar and north arrow and draws a named road is fitted to that road's mapped line: scale and
+# direction are the page's, so only where it sits is solved, and its residual is measured on the road (train 20; sidecar-e7,
+# 2026-11-22: some guides' sheets were placed only by their arrangement around a place's name, though each draws a numbered
+# road with a scale bar and a north arrow).
+ROAD_FIT_MOST_RESIDUAL = 15.0     # metres: the drawn road against its mapped line
+ROAD_FIT_SHORTEST_METRES = 80.0   # a shorter drawn stretch cannot fix where the sheet is
+ROAD_FIT_SEARCH_METRES = 3000.0   # around the guide's own named place
+ROAD_FIT_DISTINCT_METRES = 40.0   # two answers this far apart that fit nearly as well: ambiguous (a straight road)
+ROAD_FIT_STEP_METRES = 25.0      # starts along the mapped road
+ROAD_FIT_BEND = 0.15             # the drawn stretch's minor / major extent: below it, a straight road
+
+
+def _road_frame(printed, width, height):
+    """(a, b) from the page's printed scale bar and north arrow, or None when either is a guess."""
+    if not printed.get('north') or printed.get('scale_error') != SCALE_ERROR['bar'] or not printed.get('scale'):
+        return None
+    north = printed['north']
+    dx, dy = north['x2'] - north['x1'], -(north['y2'] - north['y1'])
+    length = math.hypot(dx * width, dy * height)
+    if not length:
+        return None
+    nx, ny = dx * width / length, dy * height / length
+    return printed['scale'] * ny, printed['scale'] * nx
+
+
+def fit_to_road(road_points, road_lines, width, height, printed, anchor, name):
+    """A fitted sketch from the page's own frame and one drawn road, or None.
+
+    ``road_points`` are the drawn road's page fractions, ``road_lines`` its mapped [lon, lat] lines, ``printed`` the page's own
+    scale and north (_printed_guess), ``anchor`` the guide's named place the road must lie near. Only a printed bar AND north
+    arrow make this a fit; with either guessed the sheet stays an arrangement. A straight road, which cannot say where along
+    it the sheet sits, gives two equally good answers and so none."""
+    frame_ab = _road_frame(printed, width, height)
+    if not frame_ab or len(road_points) < 3 or not road_lines:
+        return None
+    a, b = frame_ab
+    frame = _Frame(anchor['longitude'], anchor['latitude'])
+    segments = [s for s in _segments(road_lines, frame)
+                if min(math.hypot(*s[0]), math.hypot(*s[1])) <= ROAD_FIT_SEARCH_METRES]
+    if not segments:
+        return None
+    page = [(p['x'] * width, -p['y'] * height) for p in road_points]
+    drawn = [(a * u - b * v, b * u + a * v) for u, v in page]
+    length = sum(math.hypot(q[0] - p[0], q[1] - p[1]) for p, q in zip(drawn, drawn[1:]))
+    if length < ROAD_FIT_SHORTEST_METRES:
+        return None
+    cx, cy = sum(p[0] for p in drawn) / len(drawn), sum(p[1] for p in drawn) / len(drawn)
+    # A nearly straight drawn stretch cannot say where along the road the sheet sits.
+    sxx = sum((x - cx) ** 2 for x, _ in drawn) / len(drawn)
+    syy = sum((y - cy) ** 2 for _, y in drawn) / len(drawn)
+    sxy = sum((x - cx) * (y - cy) for x, y in drawn) / len(drawn)
+    spread = math.sqrt(max(((sxx + syy) / 2) ** 2 - (sxx * syy - sxy ** 2), 0.0))
+    major, minor = (sxx + syy) / 2 + spread, (sxx + syy) / 2 - spread
+    if major <= 0 or math.sqrt(max(minor, 0.0) / major) < ROAD_FIT_BEND:
+        return None
+    # Starts every ROAD_FIT_STEP_METRES along the mapped road, so every way of laying the drawn road on it is tried.
+    starts = []
+    for (ax, ay), (bx, by) in segments:
+        steps = max(1, int(math.hypot(bx - ax, by - ay) // ROAD_FIT_STEP_METRES))
+        starts += [(ax + (bx - ax) * i / steps, ay + (by - ay) * i / steps) for i in range(steps + 1)]
+    starts = starts[::max(1, len(starts) // 400)]
+
+    def score(tx, ty):
+        return math.sqrt(sum(_nearest((x + tx, y + ty), segments)[1] for x, y in drawn) / len(drawn))
+
+    solutions = []
+    for sx, sy in starts:
+        tx, ty = sx - cx, sy - cy
+        for _ in range(20):
+            nearest = [_nearest((x + tx, y + ty), segments)[0] for x, y in drawn]
+            tx += sum(q[0] - (x + tx) for q, (x, _y) in zip(nearest, drawn)) / len(drawn)
+            ty += sum(q[1] - (y + ty) for q, (_x, y) in zip(nearest, drawn)) / len(drawn)
+        solutions.append((score(tx, ty), tx, ty))
+    solutions.sort()
+    residual, tx, ty = solutions[0]
+    if residual > ROAD_FIT_MOST_RESIDUAL:
+        return None
+    if any(other <= max(residual * 1.3, residual + 5) and math.hypot(ox - tx, oy - ty) > ROAD_FIT_DISTINCT_METRES
+           for other, ox, oy in solutions[1:]):
+        return None
+    uncertainty = max(2 * residual, 15.0)
+    middle = (sum(p['x'] for p in road_points) / len(road_points), sum(p['y'] for p in road_points) / len(road_points))
+    return {'transform': {'a': a, 'b': b, 'tx': tx, 'ty': ty, 'width': width, 'height': height,
+                          'longitude': frame.longitude, 'latitude': frame.latitude},
+            'uncertainty': round(uncertainty, 1), 'residual': round(max(residual, 0.1), 1), 'level': 'fitted',
+            'anchorPage': {'x': middle[0], 'y': middle[1]}, 'scaleError': SCALE_ERROR['bar'],
+            'matched': [name, "the page's scale bar", "the page's north arrow"],
+            'method': f"the guide sketch's road {name} matched to its mapped line, with the page's scale bar and north arrow"}
+
+
 # How far off a rough sketch's scale may be, as a share of the distance from its anchor: unknown, from the
 # drawn boulders, or from a printed bar.
 SCALE_ERROR = {'nominal': 0.5, 'boulders': 0.35, 'bar': 0.05}
@@ -727,6 +817,51 @@ def refit_from_siblings(db, version):
             calibration = {**row['calibration'], 'sketchFit': sketch, 'landmarksRead': [_stored(f) for f in features]}
             db.execute('UPDATE source_map_calibrations SET calibration=%s,detail=%s WHERE page_id=%s',
                        (Jsonb(calibration), Jsonb({'method': sketch['method'], 'residualMetres': sketch['residual']}), row['page_id']))
+
+
+def refit_from_roads(db, version):
+    """Fit retained rough sheets that print their own scale bar and north arrow to the road they draw (fit_to_road).
+
+    The road's mapped line is the one its reading already resolved (landmarksRead keeps it), so nothing is looked up again.
+    A sheet the guide hangs on a sector or printed coordinates keeps that anchor; one placed only around a named place is
+    fitted when a drawn road fits unambiguously. Its first fit is kept beside it (beforeRoadFit)."""
+    from psycopg.types.json import Jsonb
+    rows = db.execute("""SELECT c.*,p.width,p.height FROM source_map_calibrations c JOIN pages p ON p.id=c.page_id WHERE c.version_id=%s
+        AND c.calibration#>>'{sketchFit,level}'='rough' AND NOT c.calibration ? 'printedCoordinateAnchor'""", (version['id'],)).fetchall()
+    from .fact_revisions import wire_digest
+    fitted = 0
+    for row in rows:
+        calibration = row['calibration']
+        if str(calibration['sketchFit'].get('method') or '').endswith(SECTOR_SKETCH_METHOD):
+            continue
+        roads = [f for f in calibration.get('landmarksRead') or [] if f.get('kind') == 'road' and f.get('lines') and len(f.get('points') or []) >= 3]
+        if not roads or not (calibration.get('scaleBar') and calibration.get('scaleBarMetres') and calibration.get('north')):
+            continue
+        # Tried once per input: a sheet whose road does not fit is not fitted again every pass.
+        tried = wire_digest([roads, calibration.get('scaleBar'), calibration.get('scaleBarMetres'), calibration.get('north'),
+                             calibration['sketchFit'].get('transform')])
+        if calibration.get('roadFitTried') == tried:
+            continue
+        width, height = row['width'] or 1000, row['height'] or 1000
+        rough = _printed_guess(page_prints(db, row['page_id'], calibration), width, height)
+        transform = row['calibration']['sketchFit'].get('transform') or {}
+        anchor = {'longitude': transform.get('longitude'), 'latitude': transform.get('latitude')}
+        if anchor['longitude'] is None:
+            continue
+        best = None
+        for road in roads:
+            fit = fit_to_road(road['points'], road['lines'], width, height, rough, anchor, road.get('name') or 'road')
+            if fit and (best is None or fit['residual'] < best['residual']):
+                best = fit
+        if best:
+            updated = {**calibration, 'sketchFit': best, 'beforeRoadFit': calibration['sketchFit']}
+            db.execute('UPDATE source_map_calibrations SET calibration=%s,detail=%s WHERE page_id=%s',
+                       (Jsonb(updated), Jsonb({'method': best['method'], 'residualMetres': best['residual']}), row['page_id']))
+            fitted += 1
+        else:
+            db.execute('UPDATE source_map_calibrations SET calibration=%s WHERE page_id=%s',
+                       (Jsonb({**calibration, 'roadFitTried': tried}), row['page_id']))
+    return fitted
 
 
 REANCHOR_STAGE, REANCHOR_VERSION = 'reanchor', 'reanchor-v1'
