@@ -49,9 +49,10 @@ class AKeylessPublishedEntityKeepsItsSubject(unittest.TestCase):
         source = inspect.getsource(interpretation.commit)
         self.assertLess(source.index("keep_published_identities(db,row,result.pop('graph'),packet,data.get('findings',[]))"),
                         source.index("INSERT INTO interpretation_revisions(id,interpretation_id,parent_id,work_id,graph_blob,validation)"))
-        helper = inspect.getsource(interpretation.keep_published_identities)
+        helper = inspect.getsource(interpretation.continuity_plan)
         self.assertIn('continuity_blockers([*findings, *open_identity], published, projections)', helper)
         self.assertIn('identity_continuity(graph, projections, published, asked)', helper)
+        self.assertIn('continuity_plan(db, row, graph, packet, findings)', inspect.getsource(interpretation.keep_published_identities))
 
 
 BOUND = 'bfdf805f-df41-5728-9f2d-fae4bc725b90'
