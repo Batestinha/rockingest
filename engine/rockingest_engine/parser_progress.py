@@ -1,7 +1,29 @@
 """Parser usefulness, version adoption and outstanding improvement work."""
+import time
+
+# A source's parser summary is read for its Sources row, which the overview watcher rebuilds every round while the page is
+# open; its native-cost join over agent_attempts and units was the watcher's busiest statement (15 of 40 samples, b9 2026-11-22
+# 13:53). Kept per version for SNAPSHOT_SECONDS: parser work moves over hours. The whole-system summary is not kept.
+SNAPSHOT_SECONDS = 600
+MAX_KEPT = 500
+_kept = {}
 
 
-def snapshot(db,version_id=None):
+def snapshot(db, version_id=None, *, clock=time.monotonic):
+    if version_id is None:
+        return _snapshot(db, None)
+    now, key = clock(), str(version_id)
+    hit = _kept.get(key)
+    if hit and now - hit[0] < SNAPSHOT_SECONDS:
+        return hit[1]
+    value = _snapshot(db, version_id)
+    if len(_kept) >= MAX_KEPT:
+        _kept.clear()
+    _kept[key] = (now, value)
+    return value
+
+
+def _snapshot(db,version_id=None):
     condition='WHERE e.version_id=%s' if version_id else ''
     args=(version_id,) if version_id else ()
     rows=db.execute('''SELECT e.parser_version,e.parser_code_sha256,count(*) extractions,sum(e.candidate_count) candidates,

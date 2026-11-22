@@ -1,5 +1,6 @@
 from collections import OrderedDict
 from datetime import datetime, timezone, timedelta
+import json
 import logging
 import threading
 import time
@@ -268,8 +269,41 @@ def source_fingerprints(db, version_ids):
 
 
 def source_fingerprint_parts(db, version_ids):
-    """(stable, churn) per version. Churn is retry bookkeeping: it flips on every provider
-    wait while the counts a reader sees stay the same."""
+    """(stable, churn) per version. A stable change refreshes a saved row on the next watch round, a churn change at most
+    every CHURN_REBUILD_SECONDS.
+
+    19j (2026-11-22): with the token change log (migration_069) the facts, units, decisions and deliveries aggregates, which
+    re-read every fact and unit of every current source on every watch round while the Sources page was open (b9's statio
+    13:53: facts 2.3 GB/min, decisions 0.7), become the version's change-log marker, in churn: a fact-only change shows within
+    CHURN_REBUILD_SECONDS (fdd22e: the rows show no fact counts). The fast path stays stable, so it shows on the next round:
+    the version and source fields (status, In progress / Done), whether any of its units is still open (the 'processing'
+    state), its open units' error codes and retry times (issues, website and file blocks), its interpretation roots, climb
+    deliveries, reconciliation, assemblies and proposals. Before migration_069 the full read stands (_fingerprint_parts_full)."""
+    from . import token_changes
+    marks = token_changes.markers(db, [str(v) for v in version_ids])
+    if marks is None:
+        return _fingerprint_parts_full(db, version_ids)
+    return {str(row['id']): (row['fingerprint'], json.dumps(marks.get(str(row['id'])), default=str) + '|' + row['churn'])
+            for row in db.execute('''SELECT v.id,concat_ws('|',v.updated_at,v.complete_at,v.review_ready_at,v.capture_closed,v.sha256,
+          s.display_name,s.next_check_at,s.fact_visibility,
+          EXISTS(SELECT 1 FROM units u WHERE u.version_id=v.id AND u.receipt IS NULL),
+          (SELECT concat_ws('/',count(*),sum(hashtext(concat_ws(':',u.kind,u.error_code,u.retry_at)))::bigint)
+             FROM units u WHERE u.version_id=v.id AND u.receipt IS NULL AND u.error_code IS NOT NULL),
+          (SELECT concat_ws('/',count(*),max(delivered_at),sum(attempt)) FROM climb_outbox WHERE version_id=v.id),
+          (SELECT checked_at FROM climb_reconciliation WHERE source_id=s.id),
+          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE state<>'ready')) FROM climb_assemblies WHERE version_id=v.id),
+          (SELECT concat_ws('/',count(*) FILTER(WHERE state='awaiting_review'),max(updated_at)) FROM climb_proposals WHERE version_id=v.id),
+          (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE i.state NOT IN ('complete','excluded')),max(i.completed_at))
+             FROM interpretation_units i WHERE i.version_id=v.id)) AS fingerprint,
+          -- Climb work moves on every pass; a row shows its counts within the churn interval, not on every change.
+          coalesce((SELECT concat_ws('/',count(*) FILTER(WHERE state IN ('pending','running','waiting','blocked')),
+             count(*) FILTER(WHERE state='failed'),max(updated_at)) FROM climb_work WHERE version_id=v.id),'') AS churn
+        FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=ANY(%s::uuid[])''', (list(version_ids),)).fetchall()}
+
+
+def _fingerprint_parts_full(db, version_ids):
+    """(stable, churn) per version from the full aggregates, for a database before migration_069. Churn is retry
+    bookkeeping: it flips on every provider wait while the counts a reader sees stay the same."""
     return {str(row['id']): (row['fingerprint'], row['churn']) for row in db.execute('''SELECT v.id,concat_ws('|',v.updated_at,v.complete_at,v.review_ready_at,v.capture_closed,v.sha256,
           s.display_name,s.next_check_at,s.fact_visibility,
           (SELECT concat_ws('/',count(*),count(*) FILTER(WHERE u.receipt IS NULL),max(u.completed_at))
