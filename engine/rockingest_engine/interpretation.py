@@ -466,6 +466,13 @@ def compact_identity(item):
     return compact
 
 
+def anonymous_keys(db, version_id):
+    """The version's anonymous entity keys: a projection adopts an anonymous identity only where its own would be new
+    (interpretation_publish.anonymous_identity)."""
+    return sorted(str(r['key']) for r in db.execute("SELECT key FROM entities WHERE version_id=%s "
+        "AND identity_path->>(jsonb_array_length(identity_path)-1) LIKE '%%:anonymous:%%'", (version_id,)).fetchall())
+
+
 def ambiguous_identity_targets(graph, packet):
     """Locate decisions made with indistinguishable identity suggestions."""
     groups={}
@@ -720,6 +727,10 @@ def handoff_context(db, row, packet,identity_scope=None,evidence_scope=None):
             'identityCitationPolicy':IDENTITY_CITATION_POLICY,
             'identityContextSha256':digest({'identities':selected,'citationPolicy':IDENTITY_CITATION_POLICY})}
     result.pop('pendingIdentityContext',None)
+    # Refreshed only where the packet already offers them: adding the field to every pending handoff would rewrite every
+    # stored packet once and re-plan its unit, for roots that project as before without it.
+    if 'anonymousKeys' in packet:
+        result['anonymousKeys']=anonymous_keys(db,row['version_id'])
     if pending_origins:result['pendingIdentityContext']={
         'authority':'unverified_current_source_candidates','sources':pending_origins}
     from .source_retrieval import from_identity_source,from_legend_source
@@ -865,6 +876,7 @@ def activate(db, row):
     from .source_retrieval import from_source
     packet=from_source(db,row['version_id'],packet)
     packet['identities']=identities(db,row['version_id'],packet)
+    packet['anonymousKeys']=anonymous_keys(db,row['version_id'])
     packet['reusedWork']=prior_work(db,row,packet)
     from .parser_feedback import prepare as prepare_parser_candidates
     deterministic=prepare_parser_candidates(db,row,packet)
@@ -1396,6 +1408,7 @@ def expanded_context(db, row, packet):
     from .source_retrieval import from_source
     enriched=from_source(db,row['version_id'],packet,graph=graph_for(db,row),maximum=90000)
     enriched['identities']=identities(db,row['version_id'],enriched)
+    enriched['anonymousKeys']=anonymous_keys(db,row['version_id'])
     return enriched
 
 

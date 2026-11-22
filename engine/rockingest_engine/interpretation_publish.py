@@ -70,18 +70,23 @@ def _iou(a,b):
     return inner/outer if outer>0 else 0
 
 
-def anonymous_identity(item,graph,packet,parent_key,offered,taken):
-    """(identity, adoption) for an unnamed, unlabelled entity: the existing anonymous identity this reading of it is.
+def tail_root(tail):
+    """The interpretation root an anonymous path tail was minted by ('boulder:anonymous:<root>:<ref>')."""
+    parts=tail.split(':anonymous:',1)
+    return parts[1].split(':',1)[0] if len(parts)==2 else None
 
-    An anonymous identity's key once came from the reading that first drew it (its root id and graph ref), so a later
-    reading, or the same place after a version copy, projected another key, and two readings of one boulder rewrote its
-    path in turn (Penoita f53ffbdf, 2026-11-22; 1,267 anonymous records, 105 delivered climbs beneath them). In order:
-    the key the reading supplies (existingKey), its stored path tail kept; else the one offered anonymous identity of the
-    same kind under the same parent, cited on a page this entity is drawn or described on, not taken by another entity
-    of this graph; with several, the one whose drawn box overlaps this entity's at IoU >= ADOPTION_IOU, if exactly one
-    does (sidecar-e7). Otherwise None: a first identity is minted, and an ambiguous choice is reported, never guessed."""
-    if item['existingKey']:
-        return offered.get(item['existingKey']),None
+
+def anonymous_identity(item,graph,packet,parent_key,offered,taken,root_id):
+    """(identity, adoption): the existing anonymous identity another reading minted for this unnamed, unlabelled entity.
+
+    Asked only where this root would otherwise MINT a new identity (sidecar-e7, 2026-11-22, after the parity): an
+    identity this root already holds keeps its key, and a supplied existingKey is used as it is, its path untouched,
+    because an unkeyed child's key is derived from its parent's path. The one offered anonymous identity of the same kind
+    under the same parent, minted by ANOTHER root, cited on a page this entity is drawn or described on, not taken by
+    another entity of this graph; with several, the one whose drawn box overlaps this entity's at IoU >= ADOPTION_IOU,
+    if exactly one does. Otherwise None: a first identity is minted, and an ambiguous choice is reported, never guessed.
+    A version copy is the case this exists for: copy_entity keys the copied entity from its stored path, and the new
+    version's first root, with its own id and refs, takes that key and its children follow onto theirs."""
     anchors={a['id']:a for a in packet.get('anchors',[])}
     features=k.anonymous_identity_features(item,graph,packet)
     pages={anchors[f['anchorId']].get('pageNumber') for f in features if f['anchorId'] in anchors}
@@ -89,6 +94,7 @@ def anonymous_identity(item,graph,packet,parent_key,offered,taken):
         pages|={anchors[e].get('pageNumber') for e in claim['evidence'] if e in anchors}
     pages.discard(None)
     found=[i for i in offered.values() if i['key'] not in taken and i['kind']==item['kind']
+           and tail_root(i['anonymousTail'])!=str(root_id)
            and i.get('parent_key')==parent_key and i['citation'].get('pageNumber') in pages]
     if len(found)==1:
         return found[0],None
@@ -111,6 +117,7 @@ def projected_identities(row,graph,packet):
     """
     index=k.index_graph(graph)['entities'];result={};resolving=set()
     offered={i['key']:i for i in packet.get('identities',[]) if i.get('anonymous') and i.get('anonymousTail')}
+    existing_anonymous=set(packet.get('anonymousKeys') or ())
     taken={item['existingKey'] for item in graph['entities'] if item['existingKey']}
     def resolve(ref):
         if ref in result:return result[ref]
@@ -121,10 +128,13 @@ def projected_identities(row,graph,packet):
             resolving.remove(ref);return None
         token=semantics.identity(item['label'] or item['name']);adopted=None;adoption=None
         if not token and (k.anonymous_identity_features(item,graph,packet) or k.anonymous_identity_claims(item,graph,packet)):
-            adopted,adoption=anonymous_identity(item,graph,packet,parent['key'] if parent else None,offered,taken)
-            if adopted:taken.add(adopted['key'])
-            # Only a FIRST identity is minted from this reading; every later reading and version adopts it.
             token='anonymous:'+str(row['id'])+':'+ref
+            minted=entity_key(row['version_id'],row['id'],item,[*(parent['path'] if parent else []),item['kind']+':'+token])
+            # Adopt only where this root would mint an identity the version does not hold yet: a packet built before the
+            # version's anonymous keys were offered (no 'anonymousKeys') projects as before.
+            if not item['existingKey'] and 'anonymousKeys' in packet and minted not in existing_anonymous:
+                adopted,adoption=anonymous_identity(item,graph,packet,parent['key'] if parent else None,offered,taken,row['id'])
+                if adopted:taken.add(adopted['key'])
         if item['label'] and item['kind'] in ('problem','route','pitch'):
             token+=':'+semantics.identity(item['name'])
         if item['kind']=='boulder' and not item['label']:token=re.sub(r'^boulder\s+','',token)
