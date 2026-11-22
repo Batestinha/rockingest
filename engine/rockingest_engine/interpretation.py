@@ -5,6 +5,7 @@ candidate revisions and verification receipts, not a second lease system.
 """
 from __future__ import annotations
 
+import copy
 import json
 
 import jsonschema
@@ -1718,6 +1719,55 @@ def settle_model_rejection(db, unit, code):
     return True
 
 
+def identity_continuity(graph, projections, published, asked):
+    """Keyless entities whose new path would mint another identity keep the subject key this root last published for them.
+
+    A keyless entity's identity is its path (projected_identities). A re-parent or rename by a later revision would mint a
+    new subject, split its facts and leave a twin at the owner (sidecar-e7, 2026-11-22: Penoita b1ccd3a3's re-parented
+    p9/p10/p11 would project to de0bf3ac / bd6d3f79 / 81b8af7d instead of their published eec1bb5e / 2eff9258 / 39700960).
+    Entity ids are graph-local and a full re-read can reuse one for another place, so the published key is kept only while
+    one identity anchor is unchanged (printed label, normalized name or parent subject) and no identity finding asks about
+    the entity. Returns the updated graph and what it kept."""
+    from .semantics import normalize
+    same = lambda a, b: bool(normalize(a or '').strip()) and normalize(a or '').casefold() == normalize(b or '').casefold()
+    taken = {e['existingKey'] for e in graph['entities'] if e.get('existingKey')}
+    result, kept = copy.deepcopy(graph), []
+    for entity in result['entities']:
+        prior, now = published.get(entity['id']), projections.get(entity['id'])
+        if entity.get('existingKey') or entity['id'] in asked or not prior or not now or now['key'] == prior['key'] or prior['key'] in taken:
+            continue
+        if not (same(entity.get('label'), prior.get('label')) or same(entity.get('name'), prior.get('name'))
+                or (now.get('parentKey') and now['parentKey'] == prior.get('parentKey'))):
+            continue
+        entity['existingKey'] = prior['key']
+        taken.add(prior['key'])
+        kept.append({'entity': entity['id'], 'key': prior['key'], 'insteadOf': now['key']})
+    return result, kept
+
+
+def keep_published_identities(db, row, graph, packet, findings=()):
+    """identity_continuity for a revision about to be stored, from this root's own publications and open findings."""
+    keyless = ['entity:' + e['id'] for e in graph['entities'] if not e.get('existingKey')]
+    if not keyless:
+        return graph
+    rows = db.execute("""SELECT DISTINCT ON (p.target) p.target, f.subject_key, e.name, e.source_label, e.parent_key
+        FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id LEFT JOIN entities e ON e.key=f.subject_key
+        WHERE p.interpretation_id=%s AND p.target=ANY(%s) AND NOT f.removed ORDER BY p.target, f.created_at DESC""",
+        (row['id'], keyless)).fetchall()
+    if not rows:
+        return graph
+    published = {r['target'].split(':', 1)[1]: {'key': r['subject_key'], 'name': r['name'], 'label': r['source_label'],
+                                                'parentKey': r['parent_key']} for r in rows}
+    open_identity = [{'target': r['target'], 'code': r['code']} for r in db.execute(
+        "SELECT target, code FROM interpretation_findings WHERE interpretation_id=%s AND state='open'", (row['id'],)).fetchall()]
+    asked = k.identity_targets([*findings, *open_identity])
+    from .interpretation_publish import projected_identities
+    updated, kept = identity_continuity(graph, projected_identities(row, graph, packet), published, asked)
+    if kept:
+        audit(db, None, 'interpretation.identity_continuity', row['id'], {'revisionOf': str(row['revision_id']), 'kept': kept})
+    return updated
+
+
 def recover_technical_failure(db, unit, code):
     """A second exhausted call changes the work instead of repeating it forever."""
     from .recovery import should_replan, MODEL_REJECTIONS
@@ -1921,7 +1971,7 @@ def commit(db,unit,version,result):
         from .identity_comparisons import inherit_questions
         packet=inherit_questions(db,row,packet)
         data={**data,'evidenceBlob':blobs.put(canonical(packet))}
-        graph=result.pop('graph')
+        graph=keep_published_identities(db,row,result.pop('graph'),packet,data.get('findings',[]))
         revision=stable_id(row['id'],unit['id'],'revision')
         blob=blobs.put(canonical(graph))
         db.execute('''INSERT INTO interpretation_revisions(id,interpretation_id,parent_id,work_id,graph_blob,validation)
