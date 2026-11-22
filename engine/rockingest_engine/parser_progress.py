@@ -23,6 +23,9 @@ def snapshot(db, version_id=None, *, clock=time.monotonic):
     return value
 
 
+OBSERVATION_KINDS = ('parser_observe', 'parser_verify_observation')
+
+
 def _snapshot(db,version_id=None):
     condition='WHERE e.version_id=%s' if version_id else ''
     args=(version_id,) if version_id else ()
@@ -53,11 +56,18 @@ def _snapshot(db,version_id=None):
                       'GROUP BY state',args).fetchall()
     observations=db.execute('''SELECT o.state,count(*) n FROM parser_component_observations o
         JOIN parser_extractions e ON e.id=o.extraction_id '''+condition+' GROUP BY o.state',args).fetchall()
+    # Driven from the observation units only (19l, 2026-11-22): joined from every agent attempt, the observationId lookup
+    # detoasted every called unit's input (~1 GB, a sequential scan of units) once per source row, and warm_overview builds
+    # every row at start: 19k's restart minute read units TOAST at 3.75 GB/min with this statement on top (sampler 16:35).
+    # Only these two kinds carry input.observationId (live, 2026-11-22: 1,967 + 1,163, no other kind); the version's units
+    # through units_version_id_kind_input_key_key, their attempts by unit id: 21 ms for Cabo.
     native=db.execute('''SELECT e.component,count(*) attempts,
         coalesce(sum(extract(epoch FROM a.finished_at-a.created_at)),0)::float seconds
-        FROM agent_attempts a JOIN units u ON u.id=a.unit_id
+        FROM units u JOIN agent_attempts a ON a.unit_id=u.id
         JOIN parser_component_observations o ON o.id::text=u.input->>'observationId'
-        JOIN parser_extractions e ON e.id=o.extraction_id '''+condition+' GROUP BY e.component',args).fetchall()
+        JOIN parser_extractions e ON e.id=o.extraction_id
+        WHERE u.kind=ANY(%s)'''+(' AND u.version_id=%s AND e.version_id=%s' if version_id else '')+' GROUP BY e.component',
+        (list(OBSERVATION_KINDS),)+((version_id, version_id) if version_id else ())).fetchall()
     return {'enabled':db.execute('SELECT parser_improvement_enabled FROM settings WHERE id=1').fetchone()['parser_improvement_enabled'],
             'versions':rows,'jobs':{r['state']:r['n'] for r in jobs},'activeRelease':release,
             'components':components,'visualRuns':{r['state']:r['n'] for r in visual},

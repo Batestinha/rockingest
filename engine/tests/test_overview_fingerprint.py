@@ -67,6 +67,18 @@ class TheFingerprint(unittest.TestCase):
         self.assertIn('FROM climb_work WHERE version_id=v.id', source)
 
 
+class TheParserNativeCalls(unittest.TestCase):
+    """19l: the parser summary's native-call counts read only the observation units (not every called unit's input)."""
+    def test_it_is_driven_from_the_observation_units(self):
+        import inspect
+        source = inspect.getsource(parser_progress._snapshot)
+        self.assertIn('FROM units u JOIN agent_attempts a ON a.unit_id=u.id', source)
+        self.assertIn('WHERE u.kind=ANY(%s)', source)
+        self.assertIn('u.version_id=%s AND e.version_id=%s', source)
+        self.assertNotIn('FROM agent_attempts a JOIN units u', source)
+        self.assertEqual(parser_progress.OBSERVATION_KINDS, ('parser_observe', 'parser_verify_observation'))
+
+
 class TheParserSummary(unittest.TestCase):
     def setUp(self):
         parser_progress._kept.clear()
