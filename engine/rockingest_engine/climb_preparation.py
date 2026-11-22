@@ -33,13 +33,15 @@ def access_gate(candidate):
     The sector already recorded its access as incomplete; nothing held the climbs back. Now the
     sector needs a parking with a position and an approach that starts at that parking and reaches
     the sector. Written directions alone are enough only where the approach left the routing
-    graph's coverage (user, 2026-11-18).
+    graph's coverage (user, 2026-11-18), or where routing yielded nothing for the walk: the user's 2026-11-21 rule keeps
+    the parking, the guide's words and its original maps rather than an invented straight line (19h; the owner accepts
+    the sector's access as stated, complete:false).
     """
     access = candidate.get('access')
     if not access:
         return
     missing = set(access.get('missing') or [])
-    if candidate.get('accessOutsideCoverage'):
+    if candidate.get('accessOutsideCoverage') or candidate.get('accessRoutingYieldedNothing'):
         missing -= {'parking_connection', 'sector_border'}
     sector = next((r for r in candidate.get('records', []) if r['id'] == access['sectorId']), None)
     if not (((sector or {}).get('fields') or {}).get('spatial') or {}).get('footprint'):

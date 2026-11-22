@@ -306,6 +306,37 @@ def route_connectors(db, version, candidate, skip=frozenset()):
     return pending, withheld, routed
 
 
+# A walk the router could not route is never delivered as a straight line (19h; user 2026-11-21: "make the approach stack
+# not work where there is no routing … keeping just the parking and original guidebook maps. this is better than
+# inventing"; sidecar-e7 2026-11-22, after Mito's 620 m straight connector from its parking). The approach keeps the guide's
+# words and its parking, the sector its original maps. Only a short gap between routed or traced stretches stays an
+# unverified connector.
+GAP_CONNECTOR_METRES = 50
+
+
+def _no_route(segment):
+    comparisons = segment['fields'].get('traceComparisons') or []
+    return len(comparisons) == 1 and comparisons[0].get('mode') == 'ROUTE' and comparisons[0].get('outcome') == 'NO_ROUTE'
+
+
+def unrouted_walks(candidate):
+    """The segments of every approach the router left straight: all its segments NO_ROUTE connectors (the whole walk a
+    line from the parking to the sector, at any length), or one NO_ROUTE connector longer than GAP_CONNECTOR_METRES
+    between its compared stretches."""
+    records = {r['id']: r for r in candidate['records']}
+    found = set()
+    for approach in candidate['records']:
+        ids = approach['fields'].get('segmentIds') or [] if approach['fields']['kind'] == 'APPROACH' else []
+        segments = [records[i] for i in ids if i in records]
+        if not ids or len(segments) != len(ids):
+            continue
+        straight = [s for s in segments if _no_route(s)]
+        if straight and (len(straight) == len(segments) or any(
+                _length((s['fields'].get('line') or {}).get('coordinates') or []) > GAP_CONNECTOR_METRES for s in straight)):
+            found |= set(ids)
+    return found
+
+
 # A walk routed for written directions to a sector with no border must agree with what the guide says of it (contract
 # session, 2026-11-20): a stated distance D within [0.5 D, 2 D] (guides round, and often understate), a stated time of M
 # minutes within [25 M, 100 M] metres (1.5 to 6 km/h, a steep path to a brisk flat walk).
@@ -394,6 +425,12 @@ def prepare(db, version, candidate):
     if routing:
         return
     withheld |= gaps
+    unrouted = unrouted_walks(candidate)
+    if unrouted:
+        # Written directions and the parking only; a straight line is never measured against the guide's words either.
+        withhold(candidate, unrouted)
+        withheld |= unrouted
+        candidate['accessRoutingYieldedNothing'] = True
     for approach, segments, measured in disagreeing_walks(candidate):
         # The routed walk contradicts the guide's own distance or time: a visible finding, never delivered geometry.
         withheld |= set(segments)
