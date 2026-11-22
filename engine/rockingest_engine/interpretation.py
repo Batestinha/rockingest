@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 
 import jsonschema
 from psycopg.types.json import Jsonb
@@ -1745,6 +1746,28 @@ def identity_continuity(graph, projections, published, asked):
     return result, kept
 
 
+UUID_TEXT = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
+
+
+def continuity_blockers(findings, published, projections):
+    """The entities whose identity findings keep continuity from acting.
+
+    An identity finding blocks continuity, except one that asks for exactly the root's last published key: it names that
+    key, and any other key it names is only the one the entity now projects to (sidecar-e7, 2026-11-22: Penoita MAR26's
+    review asked "set existingKey of p1 to bfdf805f" and the repair ignored it; a finding that agrees with continuity must
+    not be the reason continuity steps aside). A finding asking for another key, or for none, still blocks."""
+    blocked = set()
+    for finding in findings or ():
+        for ref in k.identity_targets([finding]):
+            key = (published.get(ref) or {}).get('key')
+            named = set(UUID_TEXT.findall(json.dumps(
+                {field: finding.get(field) for field in ('reason', 'resolution', 'details')}, default=str)))
+            allowed = {key, (projections.get(ref) or {}).get('key')}
+            if not key or key not in named or named - allowed:
+                blocked.add(ref)
+    return blocked
+
+
 def keep_published_identities(db, row, graph, packet, findings=()):
     """identity_continuity for a revision about to be stored, from this root's own publications and open findings."""
     keyless = ['entity:' + e['id'] for e in graph['entities'] if not e.get('existingKey')]
@@ -1758,11 +1781,13 @@ def keep_published_identities(db, row, graph, packet, findings=()):
         return graph
     published = {r['target'].split(':', 1)[1]: {'key': r['subject_key'], 'name': r['name'], 'label': r['source_label'],
                                                 'parentKey': r['parent_key']} for r in rows}
-    open_identity = [{'target': r['target'], 'code': r['code']} for r in db.execute(
-        "SELECT target, code FROM interpretation_findings WHERE interpretation_id=%s AND state='open'", (row['id'],)).fetchall()]
-    asked = k.identity_targets([*findings, *open_identity])
+    open_identity = [{'target': r['target'], 'code': r['code'], 'property': r['property'], 'details': r['details']} for r in db.execute(
+        "SELECT target, code, property, details FROM interpretation_findings WHERE interpretation_id=%s AND state='open'",
+        (row['id'],)).fetchall()]
     from .interpretation_publish import projected_identities
-    updated, kept = identity_continuity(graph, projected_identities(row, graph, packet), published, asked)
+    projections = projected_identities(row, graph, packet)
+    asked = continuity_blockers([*findings, *open_identity], published, projections)
+    updated, kept = identity_continuity(graph, projections, published, asked)
     if kept:
         audit(db, None, 'interpretation.identity_continuity', row['id'], {'revisionOf': str(row['revision_id']), 'kept': kept})
     return updated
