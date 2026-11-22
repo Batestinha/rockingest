@@ -236,7 +236,10 @@ def ask(db, version, candidate, question, *, plan=True):
                 # A prior recovery may have yielded to an active paid call.
                 # Retry the same idempotent recovery after a dependency event;
                 # never buy the unchanged question again or infer absence.
-                recover_missing(db,previous,previous['receipt'])
+                recovered=recover_missing(db,previous,previous['receipt'],climb_id=candidate['id'])
+                if recovered:
+                    # The requirement lists its recovery: the scheduler admits it and the stall watchdog sees it live.
+                    requirement=requirements.require(db,version['id'],candidate['id'],'omission:'+element,inputs,work_ids=recovered)
         valid = bool(receipt and receipt.get('absenceVerified')
             and receipt.get('dependencySha256') == dependency
             and receipt.get('evidenceSha256') == wire_digest(evidence)
@@ -246,6 +249,10 @@ def ask(db, version, candidate, question, *, plan=True):
             and not refused)
         if refused and plan:
             candidate['errors'] = sorted({*candidate.get('errors', []), *refused})
+        if requirement and requirement['state'] == 'stalled':
+            # Nothing live recovers what the source states (recovery_stalls): said, never left as owed work.
+            candidate['errors'] = sorted({*candidate.get('errors', []), 'recovery_stalled:' + element})
+            candidate.setdefault('pendingWork', []).append({'element': element, 'reason': requirement['reason']})
         if not valid:
             waiting = True
         else:
@@ -586,12 +593,21 @@ def recover_shared(db, unit, receipt):
         recover_missing(db, scoped, {'assessments': entries})
 
 
-def recover_missing(db,unit,result):
+def recover_missing(db,unit,result,*,request_id=None,climb_id=None):
+    """Ask the readings that hold what an answered question says the source states to recover it; the recovery work ids.
+
+    The ids are returned so the omission requirement lists its own recovery (19g2): without it the scheduler admitted a
+    recovery review of an omission only through an active climbContext, and Dinossauros' 4da582c3 / be4de6a4 waited
+    from 2026-11-21 22:46 without ever being dispatched (ingestion speed's eligible_units reading)."""
     from .climb_recovery import recheck
     from .current_publications import active_sql
     from .climb_omission_evidence import recovery_targets
     from .interpretation import graph_for
     data=unit['input']
+    # The climb the recovery serves. A verified-outline sector asks one location question for all its climbs, and that
+    # question's identity is the SECTOR: never a climb context (Dinossauros 4da582c3 / be4de6a4 named Monte da Cruz
+    # 9f71b32b, so recovery_context_units rejected them; ingestion speed, 2026-11-22). The climb being judged says it.
+    climb_id=climb_id or (data['climb']['id'] if data['climb'].get('kind') not in ('SECTOR','AREA','REGION') else None)
     page_ids = sorted({p for a in result['assessments'] for p in a['pageIds']})
     targets = db.execute('''SELECT p.interpretation_id,array_agg(DISTINCT p.target) targets FROM interpretation_publications p
             JOIN facts f ON f.id=p.fact_id JOIN source_entity_bindings b ON b.entity_key=f.subject_key
@@ -601,7 +617,11 @@ def recover_missing(db,unit,result):
                 WHERE e.fact_id=f.id AND e.page_id=ANY(%s::uuid[])))
             GROUP BY p.interpretation_id''', (unit['version_id'], data['subjectIds'], page_ids, page_ids)).fetchall()
     reason = 'RockSuite assembly found unresolved information: '+json.dumps(result['assessments'], ensure_ascii=False)
+    joined = []
     for row in targets:
         root=db.execute('SELECT * FROM interpretation_units WHERE id=%s',(row['interpretation_id'],)).fetchone()
         selected=recovery_targets(graph_for(db,root),data['elements'],set(row['targets'])) if root and root['revision_id'] else []
-        if selected:recheck(db,row['interpretation_id'],selected,reason,str(unit['id']),climb_id=data['climb']['id'])
+        if selected:
+            work=recheck(db,row['interpretation_id'],selected,reason,request_id or str(unit['id']),climb_id=climb_id)
+            if work:joined.append(str(work))
+    return joined

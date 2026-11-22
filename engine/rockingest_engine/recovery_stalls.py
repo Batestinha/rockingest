@@ -1,0 +1,203 @@
+"""Omission recoveries that stopped without a word end visibly (19g2; the user, 2026-11-09: never let something fail
+repeatedly or idle while failing; sidecar-e7, 2026-11-22).
+
+A climb whose source does state a missing element (its omission question answered PRESENT or UNRESOLVED) waits on
+pending_work:<element> while the source reading that holds the element is recovered (climb_assessment.recover_missing).
+On 2026-11-22 about 85 climbs waited so with nothing live behind them: the review-loop bound had refused the recovery
+(Cabo 0c4bbaf1, 'bounded'), the recovery had run and the element was still missing ('ran_not_reassessed'), the recovery
+review was queued but never admitted ('undispatched', Dinossauros 4da582c3 / be4de6a4 since 11-21 22:46), the yields
+to a busy root had used every retry ('yield_exhausted'), or no recovery was ever planned ('unplanned').
+
+Every PASS_SECONDS, a requirement that blocks a judged climb, is 'pending', has seen no change for STALL_MINUTES and has
+no live recovery (no open unit, no operator hold, no yield still being retried) becomes 'stalled' with its cause; its
+climbs then say recovery_stalled:<element> and one audit (STALLED) names the cause. Nothing is decided for the climb:
+a stalled requirement goes back to 'pending' the moment a recovery is live again, and a 'bounded' one is planned again
+once its root's bound no longer refuses it (interpretation_budget.review_loop).
+"""
+import datetime
+import time
+
+from .db import stable_id
+
+PASS_SECONDS = 900
+STALL_MINUTES = 60
+UNDISPATCHED_MINUTES = 120
+BATCH = 200
+STALLED = 'stalled'
+STALLED_AUDIT = 'rocksuite.recovery_stalled'
+UNSTALLED_AUDIT = 'rocksuite.recovery_unstalled'
+CAUSES = ('bounded', 'ran_not_reassessed', 'undispatched', 'yield_exhausted', 'unplanned')
+REFUSED = ('reviewLoop', 'budgetSettled')
+REPLAN = 'recovery-replan-v1'
+_checked = [float('-inf')]
+
+
+def _held(unit):
+    return str(unit.get('error_code') or '').startswith('operator_held:')
+
+
+def _undispatched(unit, now):
+    eligible = unit.get('eligible_at')
+    return (unit.get('workflow_id') is None and not unit.get('attempt') and eligible is not None
+            and eligible < now - datetime.timedelta(minutes=UNDISPATCHED_MINUTES))
+
+
+def recovering(assessment):
+    """The answered assessments that owe a recovery: any element the source states (not ABSENT)."""
+    return [u for u in assessment if u['kind'] == 'climb_assess' and u.get('receipt')
+            and any(a.get('status') != 'ABSENT' for a in u['receipt'].get('assessments') or [])]
+
+
+def cause(units, recoveries, yields, retries, now, most_retries=3):
+    """Why a pending omission requirement has nothing live behind it, or None while something is.
+
+    ``units`` are its own work units, ``recoveries`` the review / repair rounds whose cycle is one of its assessments
+    (newest last), ``yields`` maps an assessment id to the (root, key) it yielded under, ``retries`` maps (root, key)
+    to how many idle states retried it."""
+    for unit in [*units, *recoveries]:
+        if unit.get('receipt') is None:
+            if _held(unit):
+                return None
+            return 'undispatched' if _undispatched(unit, now) else None
+    answered = recovering(units)
+    if not answered:
+        return None
+    if recoveries:
+        return 'bounded' if any(key in (recoveries[-1].get('receipt') or {}) for key in REFUSED) else 'ran_not_reassessed'
+    tried = [yields[str(a['id'])] for a in answered if str(a['id']) in yields]
+    if tried:
+        return 'yield_exhausted' if all(retries.get(t, 0) >= most_retries for t in tried) else None
+    return 'unplanned'
+
+
+def _set(db, requirement_id, state, reason):
+    """Change a requirement's state without a receipt and judge its current climbs again (climb_requirements.finish)."""
+    from .climb_requirements import current_generation_sql
+    changed = db.execute('''UPDATE climb_requirements SET state=%s,reason=%s,updated_at=now()
+        WHERE id=%s AND receipt IS NULL AND state IS DISTINCT FROM %s RETURNING id''',
+        (state, reason, requirement_id, state)).fetchone()
+    if changed:
+        db.execute(f'''UPDATE climb_work w SET generation=generation+1,updated_at=now()
+            WHERE w.state NOT IN ('superseded','withdrawn') AND EXISTS(SELECT 1 FROM climb_dependencies d WHERE d.work_id=w.id
+                AND d.generation={current_generation_sql()} AND d.requirement_id=%s)''', (requirement_id,))
+    return bool(changed)
+
+
+def _yields(db):
+    """(assessment id -> (root, key)) of recent yields and ((root, key) -> idle states retried), from a pkey range."""
+    from .yielded_recovery import WINDOW, YIELDED, BUSY, RETRIED
+    rows = db.execute("""WITH recent AS MATERIALIZED (SELECT id, action FROM audit WHERE id > (SELECT coalesce(max(id), 0) FROM audit) - %s)
+        SELECT a.action, a.resource_id::text root, a.details FROM recent r JOIN audit a ON a.id=r.id
+        WHERE r.action=ANY(%s)""", (WINDOW, [YIELDED, RETRIED])).fetchall()
+    yields, retried = {}, {}
+    for row in rows:
+        details = row['details'] or {}
+        key = details.get('key') or details.get('requestId')
+        if row['action'] == YIELDED and details.get('code') == BUSY and details.get('requestId'):
+            yields[str(details['requestId'])] = (row['root'], key)
+        elif row['action'] == RETRIED:
+            retried.setdefault((row['root'], key), set()).add(details.get('after'))
+    return yields, {k: len(v) for k, v in retried.items()}
+
+
+def _units(db, ids):
+    return db.execute('''SELECT id,kind,receipt,error_code,workflow_id,attempt,eligible_at,completed_at,ordinal,input
+        FROM units WHERE id=ANY(%s::uuid[]) ORDER BY ordinal''', ([str(i) for i in ids],)).fetchall() if ids else []
+
+
+def _recoveries(db, version_id, assessment_ids):
+    from .interpretation_budget import LOOP_KINDS
+    return db.execute('''SELECT id,kind,receipt,error_code,workflow_id,attempt,eligible_at,completed_at,ordinal,input
+        FROM units WHERE version_id=%s AND kind=ANY(%s) AND input->>'cycle'=ANY(%s) ORDER BY ordinal''',
+        (version_id, list(LOOP_KINDS), [str(i) for i in assessment_ids])).fetchall() if assessment_ids else []
+
+
+def judge(db, requirement, yields, retries, now):
+    """(cause or None, its units, its recoveries) for one requirement."""
+    units = _units(db, requirement['work_ids'] or [])
+    recoveries = _recoveries(db, requirement['version_id'], [u['id'] for u in recovering(units)])
+    newest = max([u['completed_at'] for u in [*units, *recoveries] if u.get('completed_at')], default=None)
+    if newest and newest > now - datetime.timedelta(minutes=STALL_MINUTES):
+        return None, units, recoveries
+    return cause(units, recoveries, yields, retries, now), units, recoveries
+
+
+STALE_SQL = """WITH judged AS MATERIALIZED (SELECT w.id, w.climb_id, w.completed_generation FROM climb_work w
+        JOIN versions v ON v.id=w.version_id AND v.current
+        WHERE w.state IN ('blocked','waiting') AND w.blocker::text LIKE '%%pending_work:%%')
+    SELECT r.id, r.version_id, r.kind, r.resource_key, r.input, r.work_ids, r.updated_at, array_agg(DISTINCT j.climb_id) climbs
+    FROM judged j JOIN climb_dependencies d ON d.work_id=j.id AND d.generation=j.completed_generation AND d.blocking
+    JOIN climb_requirements r ON r.id=d.requirement_id
+    WHERE starts_with(r.kind,'omission:') AND r.state='pending' AND r.receipt IS NULL AND r.updated_at < now()-make_interval(mins=>%s)
+    GROUP BY r.id ORDER BY r.updated_at LIMIT %s"""
+
+STALLED_SQL = """WITH judged AS MATERIALIZED (SELECT w.id, w.completed_generation FROM climb_work w
+        JOIN versions v ON v.id=w.version_id AND v.current
+        WHERE w.state IN ('blocked','waiting') AND w.blocker::text LIKE '%%recovery_stalled:%%')
+    SELECT DISTINCT r.id, r.version_id, r.kind, r.resource_key, r.input, r.work_ids, r.reason, r.updated_at
+    FROM judged j JOIN climb_dependencies d ON d.work_id=j.id AND d.generation=j.completed_generation AND d.blocking
+    JOIN climb_requirements r ON r.id=d.requirement_id
+    WHERE r.state='stalled' AND r.receipt IS NULL ORDER BY r.updated_at LIMIT %s"""
+
+
+def replan(db, requirement, recoveries):
+    """Plan a bounded recovery again once its root no longer refuses it, once per assessment.
+
+    The root the bound held (held:interpretation_review_loop) is reopened through the explicit reopening the routing fix
+    uses (completion_policy.reopen_settled: a fresh allowance from its current revision), then the recovery is asked
+    under a new request id, because request_claim_recheck returns the refused round for the old one. Returns the work ids
+    it joined to the requirement; [] while the bound still refuses."""
+    from .climb_assessment import recover_missing
+    from .climb_requirements import require
+    from .completion_policy import reopen_settled
+    from .interpretation import held_marker
+    from .interpretation_budget import LOOP_REASON, review_loop
+    refused = recoveries[-1] if recoveries else None
+    root_id = refused and (refused['input'].get('interpretationId') or refused['input'].get('rootId'))
+    root = root_id and db.execute('SELECT * FROM interpretation_units WHERE id=%s', (root_id,)).fetchone()
+    if not root or review_loop(db, root):
+        return []
+    if held_marker(db, root['id']):
+        reopen_settled(db, root['version_id'], [LOOP_REASON], only=[str(root['id'])])
+        if held_marker(db, root['id']):
+            return []
+    joined = []
+    for unit in recovering(_units(db, requirement['work_ids'] or [])):
+        joined += recover_missing(db, unit, unit['receipt'], request_id=stable_id(REPLAN, str(unit['id'])))
+    if joined:
+        require(db, requirement['version_id'], requirement['resource_key'], requirement['kind'], requirement['input'],
+                work_ids=joined)
+    return joined
+
+
+def maintain(db, *, clock=None, now=None):
+    """Mark stalled requirements, release the ones live again; {'stalled': [...], 'released': [...]}."""
+    from .db import audit
+    tick = (clock or time.monotonic)()
+    if tick - _checked[0] < PASS_SECONDS:
+        return {'stalled': [], 'released': []}
+    _checked[0] = tick
+    now = now or db.execute('SELECT now() AS t').fetchone()['t']
+    yields, retries = _yields(db)
+    stalled, released = [], []
+    for requirement in db.execute(STALE_SQL, (STALL_MINUTES, BATCH)).fetchall():
+        found, units, recoveries = judge(db, requirement, yields, retries, now)
+        if found and _set(db, requirement['id'], STALLED, 'recovery_stalled:' + found):
+            audit(db, None, STALLED_AUDIT, str(requirement['id']), {
+                'cause': found, 'kind': requirement['kind'], 'versionId': str(requirement['version_id']),
+                'climbs': sorted(str(c) for c in requirement['climbs']),
+                'assessments': [str(u['id']) for u in recovering(units)],
+                'recoveries': [str(u['id']) for u in recoveries][-5:]})
+            stalled.append(str(requirement['id']))
+    for requirement in db.execute(STALLED_SQL, (BATCH,)).fetchall():
+        units = _units(db, requirement['work_ids'] or [])
+        recoveries = _recoveries(db, requirement['version_id'], [u['id'] for u in recovering(units)])
+        joined = replan(db, requirement, recoveries) if requirement['reason'] == 'recovery_stalled:bounded' else []
+        if joined:
+            units = _units(db, list(requirement['work_ids'] or []) + joined)
+        if joined or cause(units, recoveries, yields, retries, now) is None:
+            if _set(db, requirement['id'], 'pending', None):
+                audit(db, None, UNSTALLED_AUDIT, str(requirement['id']), {
+                    'was': requirement['reason'], 'replanned': [str(j) for j in joined]})
+                released.append(str(requirement['id']))
+    return {'stalled': stalled, 'released': released}

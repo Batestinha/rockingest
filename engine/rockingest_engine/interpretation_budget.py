@@ -93,6 +93,29 @@ OTHER_EPOCH_ROUNDS = 8
 NOT_PERSON_ROUND = '''(u.input ? 'climbContext' OR u.input ? 'handoffFrom'
     OR u.receipt ?| array['replacedByIdentityHandoff','replacedByClimbRecovery','replacedByPersonRecheck']
     OR NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id))'''
+# A recovery round that advanced is progress, not a loop (sidecar-e7, 2026-11-22): Cabo da Roca's 0c4bbaf1 recovers its
+# climbs' omissions one part of the guide at a time, every review resolving or newly verifying findings with no
+# regression (Ursa, Biscaia, Tornadinho, Cinzentos, Guincho, Espinhaço), and LIFETIME_ROUNDS refused its 61st round at
+# 12:15Z, leaving the climbs that asked for it waiting with nothing scheduled. Such a review, and the repair or diagnosis
+# its cycle opened, count toward neither LIFETIME_ROUNDS nor OTHER_EPOCH_ROUNDS; repeated_findings and
+# repeated_validation_errors still stop a real loop, and ABSOLUTE_ROUNDS bounds every root whatever it does.
+ABSOLUTE_ROUNDS = 300
+# Numbers are compared as jsonb or behind a type CASE, so an odd receipt can never make the bound's read fail.
+POSITIVE = "CASE WHEN jsonb_typeof({u}.receipt#>'{{progress,{field}}}')='number' THEN ({u}.receipt#>>'{{progress,{field}}}')::numeric>0 ELSE false END"
+ADVANCED_REVIEW = '''({u}.kind='review_interpretation' AND {u}.input->>'lane'='recovery'
+    AND {u}.receipt#>'{{progress,advanced}}'='true'::jsonb
+    AND coalesce({u}.receipt#>'{{progress,regressions}}','0'::jsonb)='0'::jsonb
+    AND ({resolved} OR {verified}))'''
+UUID_TEXT = "'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'"
+def _advanced(u):
+    return ADVANCED_REVIEW.format(u=u, resolved=POSITIVE.format(u=u, field='resolved'),
+                                  verified=POSITIVE.format(u=u, field='newlyVerified'))
+
+
+ADVANCING_ROUND = ('(' + _advanced('u') + '''
+    OR (u.input->>'lane'='recovery' AND u.kind<>'review_interpretation' AND EXISTS(SELECT 1 FROM units r
+        WHERE r.id=CASE WHEN u.input->>'cycle' ~ ''' + UUID_TEXT + ''' THEN (u.input->>'cycle')::uuid END
+        AND ''' + _advanced('r') + ''')))''')
 
 
 def person_epoch(db, row):
@@ -155,17 +178,21 @@ def review_loop(db, row):
     so new human feedback is always tried once, or it has taken LIFETIME_ROUNDS rounds over all its epochs and
     REOPEN_ROUNDS in this one. A root that resolves findings, or raises fewer each review, continues."""
     since = row.get('budget_from')
-    counts = db.execute('''SELECT count(*) total,count(*) FILTER (WHERE %s::timestamptz IS NULL OR u.completed_at>=%s) epoch,
-        count(*) FILTER (WHERE (%s::timestamptz IS NULL OR u.completed_at>=%s) AND '''+NOT_PERSON_ROUND+''') other
+    counts = db.execute('''SELECT count(*) FILTER (WHERE NOT '''+ADVANCING_ROUND+''') total,count(*) all_total,
+        count(*) FILTER (WHERE NOT '''+ADVANCING_ROUND+''' AND (%s::timestamptz IS NULL OR u.completed_at>=%s)) epoch,
+        count(*) FILTER (WHERE NOT '''+ADVANCING_ROUND+''' AND (%s::timestamptz IS NULL OR u.completed_at>=%s)
+            AND '''+NOT_PERSON_ROUND+''') other
         FROM units u WHERE u.input->>'interpretationId'=%s AND u.kind=ANY(%s) AND u.receipt IS NOT NULL''',
         (since, since, since, since, str(row['id']), list(LOOP_KINDS))).fetchone()
+    all_rounds = counts.get('all_total', counts['total'])
     reviews = db.execute('''SELECT u.completed_at,u.receipt->'assessment'->'findings' findings FROM units u
         WHERE u.input->>'interpretationId'=%s AND u.kind='review_interpretation' AND u.receipt ? 'assessment'
         -- A review that checked nothing and found nothing says nothing either way (88515cbe had three such).
         AND (jsonb_array_length(coalesce(u.receipt->'assessment'->'findings','[]'::jsonb))>0
              OR jsonb_array_length(coalesce(u.receipt->'assessment'->'checks','[]'::jsonb))>0)
         ORDER BY u.completed_at DESC LIMIT %s''', (str(row['id']), LOOP_WINDOW)).fetchall()
-    found = {'rounds': counts['total'], 'epochRounds': counts['epoch'], 'lifetimeRounds': LIFETIME_ROUNDS}
+    found = {'rounds': counts['total'], 'epochRounds': counts['epoch'], 'lifetimeRounds': LIFETIME_ROUNDS,
+             'allRounds': all_rounds, 'advancingRounds': all_rounds - counts['total']}
     person = person_epoch(db, row)
     if person:
         # A person's recheck restates what earlier, unapplied reviews raised (Capuchos 60965838, 2026-11-21: the binding
@@ -180,6 +207,11 @@ def review_loop(db, row):
         return {**found, 'reason': REPEATED_VALIDATION, 'findings': [list(e) for e in sorted(errors)][:20],
                 'errors': [list(e) for e in sorted(errors)][:200],
                 'entities': sorted({t.split(':', 1)[1] for t, _ in errors if t.startswith('entity:')})}
+    if all_rounds >= ABSOLUTE_ROUNDS:
+        own = counts['epoch'] - (counts.get('other') or 0)
+        if not (person and own < REOPEN_ROUNDS):
+            # A person's own recheck is still tried; nothing else runs past the ceiling, advancing or not.
+            return {**found, 'reason': 'absolute_rounds', 'absoluteRounds': ABSOLUTE_ROUNDS}
     if counts['total'] >= LIFETIME_ROUNDS:
         if person:
             other = counts.get('other') or 0

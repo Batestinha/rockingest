@@ -20,7 +20,7 @@ class Root:
         self.reviews = list(reviews)
 
     def execute(self, sql, params=()):
-        if 'count(*) total' in sql:
+        if 'count(*) total' in sql or ' all_total' in sql:  # the round counts (19g2: advancing recovery rounds left out)
             rows = [self.counts]
         elif "u.kind='review_interpretation'" in sql:
             rows = self.reviews
