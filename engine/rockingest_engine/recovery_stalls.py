@@ -78,10 +78,13 @@ def stalled(requirement):
 
 
 def _set(db, requirement_id, reason):
-    """Mark (reason MARK + cause) or clear (None) a pending requirement's stall, and judge its current climbs again."""
+    """Mark (reason MARK + cause) or clear (None) a pending requirement's stall, and judge its current climbs again.
+    Only a requirement without a reason, or with a stall mark, is ever touched: a reason some other step gave a pending
+    requirement is never overwritten nor cleared by the watchdog (sidecar-e7, 2026-11-22)."""
     from .climb_requirements import current_generation_sql
     changed = db.execute('''UPDATE climb_requirements SET reason=%s,updated_at=now()
         WHERE id=%s AND receipt IS NULL AND state='pending' AND reason IS DISTINCT FROM %s
+        AND (reason IS NULL OR reason LIKE 'recovery_stalled:%%')
         AND (%s::text IS NOT NULL OR reason LIKE 'recovery_stalled:%%') RETURNING id''',
         (reason, requirement_id, reason, reason)).fetchone()
     if changed:
@@ -137,7 +140,7 @@ STALE_SQL = """WITH judged AS MATERIALIZED (SELECT w.id, w.climb_id, w.completed
     FROM judged j JOIN climb_dependencies d ON d.work_id=j.id AND d.generation=j.completed_generation AND d.blocking
     JOIN climb_requirements r ON r.id=d.requirement_id
     WHERE starts_with(r.kind,'omission:') AND r.state='pending' AND r.receipt IS NULL AND r.updated_at < now()-make_interval(mins=>%s)
-        AND coalesce(r.reason,'') NOT LIKE 'recovery_stalled:%%'
+        AND r.reason IS NULL
     GROUP BY r.id ORDER BY r.updated_at LIMIT %s"""
 
 STALLED_SQL = """WITH judged AS MATERIALIZED (SELECT w.id, w.completed_generation FROM climb_work w
