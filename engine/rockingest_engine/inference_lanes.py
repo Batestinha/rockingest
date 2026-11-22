@@ -308,7 +308,10 @@ def lift_aged(db, now=None):
 # freed slot and interpretation leaves that slot to it; ahead of the aged lifts (WAKING_PRIORITY); behind anything
 # already queued at DBOS's default priority (parser and interpretation work queued for a slot). One at a time, at most
 # one per CLIMB_FLOOR_SECONDS, inside the fairness budget (its picks are charged there) or its own CLIMB_PER_HOUR reserve.
-CLIMB_FLOOR_SECONDS = 900
+# 300, not 900 (sidecar-e7, 2026-11-22 16:5x): once the re-deliveries and 19j's Peninha burst were sent, every completion
+# ended blocked on climb questions queued at p8 / p9 (pending_work:line / location / photograph), and one lift per 15 min
+# left new deliveries at a trickle. At most 12 climb-tier lifts an hour, ~720 of the hour's 7,200 slot-seconds.
+CLIMB_FLOOR_SECONDS = 300
 CLIMB_FLOOR_TIERS = (WAKING_PRIORITY + 1, LAST_WAKING_TIER)
 CLIMB_FLOOR_PRIORITY = DIRECT_FLOOR - 1
 CLIMB_FLOOR = 'climb_lane_floor'

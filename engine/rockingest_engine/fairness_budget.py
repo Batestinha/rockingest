@@ -151,7 +151,7 @@ def aged_room(db, *, clock=time.monotonic):
 # and photo checks waited behind them): up to CLIMB_PER_HOUR picks an hour even when the shared budget is spent. Its picks
 # still count in the shared budget, so they come out of the aged lifts' room first.
 CLIMB_FLOORS = ('climb_lane_floor',)
-CLIMB_PER_HOUR = 4
+CLIMB_PER_HOUR = 12  # one per CLIMB_FLOOR_SECONDS (300 s) at most (19l)
 _climb_used = {'at': None, 'value': 0}
 
 

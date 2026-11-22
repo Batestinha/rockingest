@@ -119,23 +119,23 @@ class TheClimbFloor(unittest.TestCase):
         self.assertGreater(lanes.CLIMB_FLOOR_PRIORITY, 0, 'behind work queued at DBOS default priority')
         self.assertIn('<%s' % lanes.DIRECT_FLOOR, lanes._HELD, 'a queued one counts as holding a slot (occupancy)')
         self.assertEqual(lanes.CLIMB_FLOOR_TIERS, (6, 9))
-        self.assertEqual(lanes.CLIMB_FLOOR_SECONDS, 900)
+        self.assertEqual(lanes.CLIMB_FLOOR_SECONDS, 300)
 
-    def test_after_fifteen_minutes_without_a_start_the_oldest_is_lifted_once(self):
+    def test_after_a_window_without_a_start_the_oldest_is_lifted_once(self):
         q = _Queue()
         q.queued = {'p9-new': [9, 500.0, 'climb_assess'], 'p9-old': [9, 100.0, 'climb_assess'], 'p6': [6, 300.0, 'climb_photo_check'],
                     'mapcal': [5, 10.0, 'map_calibration']}
         q.starts = [(0.0, 9), (0.0, 6)]
-        q.now = 600.0
-        self.assertIsNone(_with(q.patches(room=5), lambda: lanes.lift_climb_floor(q)), 'both tiers served 10 min ago')
-        q.now = 901.0
+        q.now = lanes.CLIMB_FLOOR_SECONDS * 2 / 3
+        self.assertIsNone(_with(q.patches(room=5), lambda: lanes.lift_climb_floor(q)), 'both tiers served within the window')
+        q.now = lanes.CLIMB_FLOOR_SECONDS + 1.0
         lifted = _with(q.patches(room=5), lambda: lanes.lift_climb_floor(q))
         self.assertEqual((lifted['workflowId'], lifted['from'], lifted['to']), ('p9-old', 9, lanes.CLIMB_FLOOR_PRIORITY))
         self.assertEqual(lifted['starvedTiers'], [6, 9], 'the oldest among the starved tiers')
-        q.now = 1100.0
+        q.now = lanes.CLIMB_FLOOR_SECONDS + 200.0
         self.assertIsNone(_with(q.patches(room=5), lambda: lanes.lift_climb_floor(q)), 'one waits at the floor already')
         del q.queued['p9-old']
-        self.assertIsNone(_with(q.patches(room=5), lambda: lanes.lift_climb_floor(q)), 'one lift per 15 min')
+        self.assertIsNone(_with(q.patches(room=5), lambda: lanes.lift_climb_floor(q)), 'one lift per CLIMB_FLOOR_SECONDS')
 
     def test_a_budget_spent_by_aged_lifts_still_leaves_the_floor_its_reserve(self):
         q = _Queue()
@@ -146,7 +146,8 @@ class TheClimbFloor(unittest.TestCase):
         q.queued = {'p9': [9, 100.0, 'climb_assess']}
         q.now = 5000.0
         self.assertIsNone(_with(q.patches(room=0, reserve=0), lambda: lanes.lift_climb_floor(q)), 'reserve spent too')
-        self.assertEqual(fb.CLIMB_PER_HOUR, 4)
+        self.assertEqual(fb.CLIMB_PER_HOUR, 12)
+        self.assertEqual(fb.CLIMB_PER_HOUR, 3600 // lanes.CLIMB_FLOOR_SECONDS, 'the reserve equals the floor\'s max rate')
 
     def test_another_tiers_starts_never_reset_a_tiers_clock(self):
         # sidecar-e7's review (15:44): p6 started every few minutes while p8 waited 148 min and p9 60 min.
