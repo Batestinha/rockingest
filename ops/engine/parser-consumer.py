@@ -49,6 +49,8 @@ PRESSURE_WAIT_SECONDS=1800
 # A teardown's sync waits on the whole host's dirty pages, so the host-wide figure gates too (2026-11-22 09:47-09:50: a
 # build thrashed swap at hostIoFullAvg10 36-46 while the most-stalled topomare slice read 2.58).
 HOST_IO_LIMIT=10
+# A 1-1.5 GiB parser container started into a swapping host makes it worse (2026-11-22 09:46: MemAvailable 4.8 -> 3 GiB).
+MEMORY_FLOOR_MIB=3072
 # PID 1 of the resident container: sleep until no execution has touched /tmp/alive for the idle limit.
 CONTROLLER_KEEPER="""import os,sys,time
 limit=int(sys.argv[1]);open('/tmp/alive','w').close()
@@ -178,7 +180,8 @@ class Consumer:
         try:state=json.loads(Path(PRESSURE_FILE).read_text())
         except (OSError,ValueError):return True
         return not (state.get('emergencyMode') or (state.get('consecutiveIoSamples') or 0)>0
-                    or (state.get('ioFullAvg10') or 0)>=5 or (state.get('hostIoFullAvg10') or 0)>=HOST_IO_LIMIT)
+                    or (state.get('ioFullAvg10') or 0)>=5 or (state.get('hostIoFullAvg10') or 0)>=HOST_IO_LIMIT
+                    or ('availableMiB' in state and (state.get('availableMiB') or 0)<MEMORY_FLOOR_MIB))
 
     def keep_lease(self):
         """Renew the running job's lease while a start waits (never from inside a renewal)."""
