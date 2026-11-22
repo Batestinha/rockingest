@@ -261,6 +261,21 @@ class MatchingMarkers(unittest.TestCase):
         names = {'bigwall': {'problem': {'p': rock('p', 'problem', 's', 'sector')}, 'sector': {'s': rock('s', 'sector', 'a', 'area')}}}
         self.assertEqual(maps.resolve({'name': 'Big Wall', 'kind': 'place'}, names), 's')
 
+    def test_a_graded_marker_marks_its_climb_never_the_sector_that_shares_the_name(self):
+        # Penoita, 2026-11-22: "Anti social" (the sector) and "Anti social 6b+ CS" (a climb) both resolved to the sector, the
+        # two points disagreed, and the sector stayed unplaced; so did Bom Teton, Bosque Encantado, Kings of Fighter and more.
+        names = {'antisocial': {'sector': {'s1': {**rock('s1', 'sector', 'a', 'area'), 'outline_node': True},
+                                           's2': rock('s2', 'sector', 'a', 'area')},
+                                'problem': {'p1': rock('p1', 'problem', 'b1', 'boulder'), 'p2': rock('p2', 'problem', 'b2', 'boulder')}},
+                 'kingkonglines': {'sector': {'k': {**rock('k', 'sector', 'a', 'area'), 'outline_node': True}},
+                                   'problem': {'q': rock('q', 'problem', 'b3', 'boulder')}}}
+        self.assertIsNone(maps.resolve({'name': 'Anti social 6b+ CS', 'kind': 'place'}, names), 'which of two climbs is unknown')
+        self.assertEqual(maps.resolve({'name': 'Anti social', 'kind': 'place'}, names), 's1', 'the sector keeps its own marker')
+        self.assertEqual(maps.resolve({'name': 'King Kong Lines 7a CS', 'kind': 'place'}, names), 'b3', 'a known climb gives its rock')
+        self.assertEqual(maps.resolve({'name': 'King Kong Lines', 'kind': 'place'}, names), 'k')
+        self.assertTrue(maps.names_a_climb('Natal à vista 6b (CS proj.)'))
+        self.assertFalse(maps.names_a_climb('Parque de Merendas Da Penoita'))
+
     def test_a_climb_on_no_rock_and_a_shared_name_say_nothing(self):
         self.assertIsNone(maps.resolve({'name': 'Loose V1', 'kind': 'place'}, NAMES))
         self.assertIsNone(maps.resolve({'name': 'Twice', 'kind': 'place'}, NAMES))
