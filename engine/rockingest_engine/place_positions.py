@@ -1018,10 +1018,21 @@ def source_anchor(db, version, known):
     return None
 
 
+def approved_here(alias):
+    """SQL: this fact has an approval, read through decisions' fact index one fact at a time (OFFSET 0 keeps the probe).
+
+    Joined to a version's facts, decisions was hashed whole: every per-version read of the positions pass did one seq
+    scan of ~268k decisions, ~211 MB from disk (26,375 pages for Cabo's unplaced_subjects, 634 ms; 900 pages, 144 ms
+    probed, same rows), and a pass over ~57 versions read ~12 GB: the 84-100 scans/min bursts of 2026-11-21 (b9, trapped
+    by ingestion speed at 23:54 and 23:56, +57 scans in one 0.5 s sample, measured per function on live)."""
+    return f"EXISTS(SELECT 1 FROM (SELECT 1 FROM decisions d WHERE d.fact_id={alias}.id AND d.decision='approved' OFFSET 0) approved)"
+
+
 def unplaced_subjects(db, version_id, known):
     """Approved subjects that would otherwise be on the list and not on the map."""
-    rows = db.execute("""SELECT DISTINCT e.key,e.kind,e.parent_key FROM facts f JOIN entities e ON e.key=f.subject_key
-        JOIN decisions d ON d.fact_id=f.id AND d.decision='approved' WHERE f.version_id=%s AND NOT f.superseded AND NOT f.removed
+    # Each fact's decisions by its index (APPROVED_HERE): joined, the planner read all ~268k decisions from disk per call.
+    rows = db.execute(f"""SELECT DISTINCT e.key,e.kind,e.parent_key FROM facts f JOIN entities e ON e.key=f.subject_key
+        WHERE f.version_id=%s AND NOT f.superseded AND NOT f.removed AND {approved_here('f')}
         ORDER BY e.key""", (version_id,)).fetchall()
     approved = {row['key']: row for row in rows}
     def appears_at(key):
@@ -1258,9 +1269,9 @@ def pending_system_facts(db, version_id, eligible_subjects=None):
     return db.execute('''SELECT f.* FROM facts f WHERE f.version_id=%s AND f.field='spatial_observation' AND f.ready
         AND (%s::text[] IS NULL OR f.subject_key=ANY(%s::text[]))
         AND NOT f.superseded AND NOT f.removed AND f.delivery_revision_id IS NOT NULL AND f.value->'normalized'<>'null'::jsonb
-        AND NOT EXISTS(SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256)
-        AND EXISTS(SELECT 1 FROM facts other JOIN decisions d ON d.fact_id=other.id WHERE other.version_id=f.version_id
-            AND other.subject_key=f.subject_key AND d.decision='approved') ORDER BY f.id LIMIT %s''', (version_id, list(eligible_subjects) if eligible_subjects is not None else None,
+        AND NOT EXISTS(SELECT 1 FROM (SELECT 1 FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256 OFFSET 0) decided)
+        AND EXISTS(SELECT 1 FROM facts other WHERE other.version_id=f.version_id
+            AND other.subject_key=f.subject_key AND '''+approved_here('other')+''') ORDER BY f.id LIMIT %s''', (version_id, list(eligible_subjects) if eligible_subjects is not None else None,
             list(eligible_subjects) if eligible_subjects is not None else None, BATCH)).fetchall()
 
 
@@ -1273,16 +1284,18 @@ def deliver(db, version, facts, reason):
     # (retired_reviewers) stands in only when no current decider and no uploader exists: Cabo da Roca's every human
     # decision came from six retired cohort accounts and it records no uploader (2026-11-20), and its deliveries never
     # stop for that. That case is audited once per version and actor; the real fix is a service submitter (contract).
-    stand_in = db.execute('''SELECT coalesce((SELECT d.actor_id FROM decisions d JOIN facts f ON f.id=d.fact_id
-            WHERE f.version_id=%(version)s AND d.note NOT LIKE 'Automatic:%%'
-            AND NOT EXISTS(SELECT 1 FROM retired_reviewers rr WHERE rr.user_id=d.actor_id) ORDER BY d.created_at DESC LIMIT 1),
+    stand_in = db.execute('''SELECT coalesce((SELECT d.actor_id FROM facts f CROSS JOIN LATERAL (SELECT d.actor_id,d.created_at
+            FROM decisions d WHERE d.fact_id=f.id AND d.note NOT LIKE 'Automatic:%%'
+            AND NOT EXISTS(SELECT 1 FROM retired_reviewers rr WHERE rr.user_id=d.actor_id) OFFSET 0) d
+            WHERE f.version_id=%(version)s ORDER BY d.created_at DESC LIMIT 1),
         (SELECT actor_id FROM sources WHERE id=%(source)s)) AS actor''',
         {'version': version['id'], 'source': version['source_id']}).fetchone()
     actor = stand_in['actor']
     # The newest decider, retired or not, is read only when no current one or uploader exists (a second scan of the
     # version's decisions on every automatic delivery otherwise, ingestion speed 2026-11-20).
-    newest = db.execute('''SELECT d.actor_id FROM decisions d JOIN facts f ON f.id=d.fact_id
-            WHERE f.version_id=%s AND d.note NOT LIKE 'Automatic:%%' ORDER BY d.created_at DESC LIMIT 1''',
+    newest = db.execute('''SELECT d.actor_id FROM facts f CROSS JOIN LATERAL (SELECT d.actor_id,d.created_at FROM decisions d
+            WHERE d.fact_id=f.id AND d.note NOT LIKE 'Automatic:%%' OFFSET 0) d
+            WHERE f.version_id=%s ORDER BY d.created_at DESC LIMIT 1''',
         (version['id'],)).fetchone() if actor is None else None
     if actor is None and newest and newest.get('actor_id') is not None:
         actor = newest['actor_id']
