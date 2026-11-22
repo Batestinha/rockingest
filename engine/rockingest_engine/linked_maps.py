@@ -309,6 +309,10 @@ def subject_spellings(row):
         if found:
             other = 'Boulder' if found[1].lower() == 'bloco' else 'Bloco'
             originals.add(other + ' ' + found[2])
+        else:
+            # A map names a boulder with its type: Cabo's Espinhaço map says "Boulder Moedinhas" for the guide's boulder
+            # "Moedinhas" (2026-11-22). Only for boulders; a shared spelling stays ambiguous as any other.
+            originals.update({'Boulder ' + row['name'], 'Bloco ' + row['name']})
     spellings = {climb_name(name) for name in originals}
     for parent in row.get('parent_names') or []:
         for name in originals:
@@ -378,7 +382,10 @@ def resolve(marker, names, scopes=None, eligible_subjects=None):
     rocks = rock_candidates
     if scope:
         rocks = {key: row for key, row in rocks.items() if row['parent_key'] == scope}
-    rock = _one(rocks)
+    # As for sectors (_sector): a rock that is both a reading's and the adopted outline's place is that one place
+    # (Cabo da Roca, 2026-11-22: "Boulder Moedinhas" on the Espinhaço map met the reading's rock 42e4e8d3 and the outline's
+    # 2c207882, positioned neither, and the climb on it waited on pending_work:location after its recovery ran).
+    rock = _sector(rocks) if rocks and len({row['kind'] for row in rocks.values()}) == 1 else _one(rocks)
     if rock:
         return rock['key']
     if rock_candidates:

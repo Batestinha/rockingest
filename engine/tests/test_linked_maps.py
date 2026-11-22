@@ -335,6 +335,30 @@ class OneSectorTwoEntities(unittest.TestCase):
             self.assertEqual(linked_maps.resolve(marker, self.names(('only', False))), 'only')
 
 
+class OneRockTwoEntities(unittest.TestCase):
+    """Cabo da Roca (2026-11-22): the Espinhaço map's "Boulder Moedinhas" met the reading's boulder 42e4e8d3 and the adopted
+    outline's 2c207882, positioned neither, and the climb on it waited on pending_work:location after its recovery ran."""
+
+    def names(self, *rows):
+        return maps.subjects_by_name(type('D', (), {'execute': lambda s, sql, params: CapturedWebMaps.Result([
+            {**rock(key, 'boulder'), 'name': 'Moedinhas', 'parent_names': [], 'outline_node': outline} for key, outline in rows])})(),
+            'source-version')
+
+    def test_the_outline_rock_is_the_one_a_map_marker_positions(self):
+        marker = {'name': 'Boulder Moedinhas', 'kind': 'place', 'point': [-9.4936, 38.7698]}
+        self.assertEqual(maps.resolve(marker, self.names(('reading', False), ('outline', True))), 'outline')
+        self.assertIsNone(maps.resolve(marker, self.names(('a', True), ('b', True))), 'two outline rocks: says nothing')
+        self.assertIsNone(maps.resolve(marker, self.names(('a', False), ('b', False))), 'two readings: says nothing')
+
+    def test_a_map_may_name_a_boulder_with_its_type(self):
+        names = self.names(('only', False))
+        for name in ('Boulder Moedinhas', 'Bloco Moedinhas', 'Moedinhas'):
+            self.assertEqual(maps.resolve({'name': name, 'kind': 'place'}, names), 'only', name)
+        route = maps.subjects_by_name(type('D', (), {'execute': lambda s, sql, params: CapturedWebMaps.Result([
+            {**rock('r', 'route', 'c', 'cliff'), 'name': 'Moedinhas', 'parent_names': []}])})(), 'v')
+        self.assertIsNone(maps.resolve({'name': 'Boulder Moedinhas', 'kind': 'place'}, route), 'only boulders take the type')
+
+
 def _linked_pdf(path, pages, linked):
     """A real PDF with `pages` blank pages and one map link annotation on each page number in `linked` (1-based)."""
     import ctypes
