@@ -818,7 +818,22 @@ def starts_from_the_parking(quote):
 RULE_CONFIRMED = 'access.sector_rule_confirmed'
 
 
-def rule_confirmed(context, claims):
+# A verifier's rejection the rule may answer: it argues only that "the parking" names no particular parking. One that states
+# something else (the walk starts elsewhere, another parking, access or sector, a quote not in the guide's own words) stands.
+GENERIC_REJECTION = re.compile(r"generic|does not (?:name|identify|pick out|tie)|doesn't (?:name|identify)|never names?|names? no "
+                               r"|do(?:es)? not identify|could (?:be|mean) (?:any|another)|nao (?:nomeia|identifica)")
+OTHER_REJECTION = re.compile(r"starts? (?:elsewhere|at another|from another|at a different|from a different)|another parking is (?:named|stated|printed)"
+                             r"|names? (?:another|a different) parking|different (?:access|approach|start|sector)|another sector"
+                             r"|not (?:this|the) sector'?s (?:own )?(?:line|access|words)|quote (?:is not|isn't|does not appear|is not in)"
+                             r"|not in the guide'?s (?:own )?(?:words|lines)|misquot|doubtful|invented")
+
+
+def rejection_answered(reason):
+    text = plain(reason or '')
+    return bool(GENERIC_REJECTION.search(text)) and not OTHER_REJECTION.search(text)
+
+
+def rule_confirmed(context, claims, verdicts=None):
     """{claim id: reason} for the approach_parking claims a rule settles without the verifier (sidecar-e7, 2026-11-22).
 
     A walk the guide says starts "from the parking" starts at the only parking in the sector's scope: exactly one positioned
@@ -843,6 +858,9 @@ def rule_confirmed(context, claims):
         own = {label for label in labels_in(plain(positioned[ref].get('name') or ''))} | {ref.lstrip('PK').lower()}
         if not starts_from_the_parking(quote) or named - own:
             continue
+        verdict, reason = (verdicts or {}).get(claim['id']) or (None, '')
+        if verdict == 'rejected' and not rejection_answered(reason):
+            continue  # The verifier rejected it for another reason than the words naming no parking: that stands.
         parking = positioned[ref]
         found[claim['id']] = {'rule': 'only parking in scope', 'parking': ref, 'name': parking.get('name'),
                               'where': parking.get('sharedFrom') or parking.get('where')}
@@ -1596,6 +1614,7 @@ def settled_reading(db, version, place_key):
     if not check:
         return None
     confirmed = {c['claim'] for c in check['receipt']['checks'] if c['verdict'] == 'confirmed'}
+    verdicts = {c['claim']: (c['verdict'], c.get('reason') or '') for c in check['receipt']['checks']}
     # Every round of its late questions (':verify-late', then ':verify-late:<digest>' for each later round, train 16a).
     rounds = db.execute('''SELECT receipt FROM units WHERE version_id=%s AND (input_key=%s OR starts_with(input_key, %s))''',
                         (version['id'], read['input_key'] + ':verify-late', read['input_key'] + ':verify-late:')).fetchall()
@@ -1603,8 +1622,10 @@ def settled_reading(db, version, place_key):
         return None  # Its late questions are still being verified: the sector is left as it stands.
     for late in rounds:
         confirmed |= {c['claim'] for c in late['receipt']['checks'] if c['verdict'] == 'confirmed'}
+        verdicts.update({c['claim']: (c['verdict'], c.get('reason') or '') for c in late['receipt']['checks']})
     # What a rule settles without the verifier: a walk "from the parking" with exactly one parking in scope (rule_confirmed).
-    confirmed |= set(rule_confirmed((read.get('input') or {}).get('context') or {}, read['receipt'].get('claims')))
+    read = {**read, '_verdicts': verdicts}
+    confirmed |= set(rule_confirmed((read.get('input') or {}).get('context') or {}, read['receipt'].get('claims'), verdicts))
     return read, confirmed
 
 
@@ -1876,7 +1897,7 @@ def apply(db, version, eligible_subjects=None):
                                                     {'reading': str(unit['id']), 'confirmed': len(confirmed)}) is not None:
             woke += 1
         context = unit['input']['context']
-        ruled = rule_confirmed(context, unit['receipt'].get('claims'))
+        ruled = rule_confirmed(context, unit['receipt'].get('claims'), unit.get('_verdicts'))
         if ruled and not db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (unit['id'], RULE_CONFIRMED)).fetchone():
             from .db import audit
             audit(db, None, RULE_CONFIRMED, unit['id'], {'sector': key, 'claims': ruled, 'policy': UNIT_VERSION})

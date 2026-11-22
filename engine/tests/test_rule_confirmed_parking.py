@@ -54,11 +54,39 @@ class AWalkFromTheParkingStartsAtTheOnlyParking(unittest.TestCase):
 
     def test_the_settled_reading_counts_them_and_the_writer_records_why(self):
         settled = inspect.getsource(sa.settled_reading)
-        self.assertIn("confirmed |= set(rule_confirmed((read.get('input') or {}).get('context') or {}, read['receipt'].get('claims')))", settled)
+        self.assertIn("confirmed |= set(rule_confirmed((read.get('input') or {}).get('context') or {}, read['receipt'].get('claims'), verdicts))", settled)
         source = inspect.getsource(sa)
-        self.assertLess(source.index("ruled = rule_confirmed(context, unit['receipt'].get('claims'))"),
+        self.assertLess(source.index("ruled = rule_confirmed(context, unit['receipt'].get('claims'), unit.get('_verdicts'))"),
                         source.index("wanted = wanted_facts(context, unit['receipt']['reading'], confirmed, held)"))
         self.assertIn('audit(db, None, RULE_CONFIRMED, unit', source)
+
+
+KALASH = ('The quote is Kalash’s own access line, “5 minutes from the parking.” It does not name Place P or any landmark or place '
+          'that identifies the parking shared from area Peninha. “The parking” is generic and could mean another parking. The pin at a '
+          'bicycle parking called Home in Colares is never named in the guide, so it does not tie this pin to those words.')
+MERLIN = ('Those words never name Vale das Acácias, nor any landmark or place that parking is at. “The parking” could be any car park; '
+          'the pin on Estrada dos Capuchos is a public-map finding, not the guide’s words, and does not identify the parking.')
+
+
+class AVerifierRejectionTheRuleAnswersAndOneItDoesNot(unittest.TestCase):
+    def ruled(self, reason):
+        return sa.rule_confirmed({'parkings': {'P1': AREA}}, claim('5 minutes from the parking.'), {'A0P1': ('rejected', reason)})
+
+    def test_a_rejection_only_for_the_words_naming_no_parking_is_answered(self):
+        # Peninha Kalash and Vale das Acácias Merlin, 2026-11-22: the verifier's own reasons.
+        self.assertIn('A0P1', self.ruled(KALASH))
+        self.assertIn('A0P1', self.ruled(MERLIN))
+
+    def test_a_rejection_for_another_reason_stands(self):
+        for reason in ('The walk starts at the Capuchos parking, a different start from the area parking; the words are generic.',
+                       'The quote is not in the sector’s own lines: it is the generic line of another sector.',
+                       'It names another parking: the sector is reached from a different access by the road.'):
+            self.assertEqual(self.ruled(reason), {}, reason)
+        self.assertEqual(sa.rule_confirmed({'parkings': {'P1': AREA}}, claim('5 minutes from the parking.'), {'A0P1': ('rejected', '')}), {},
+                         'a rejection with no reason stands')
+
+    def test_an_unanswered_or_confirmed_claim_is_unaffected(self):
+        self.assertIn('A0P1', sa.rule_confirmed({'parkings': {'P1': AREA}}, claim('5 minutes from the parking.'), {}))
 
 
 if __name__ == '__main__':
