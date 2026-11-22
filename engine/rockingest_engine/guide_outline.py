@@ -35,6 +35,12 @@ POLICY = 'guide-outline-v1'
 READ = 'climb_outline_read'
 VERIFY = 'climb_outline_verify'
 KINDS = (READ, VERIFY)
+# A dry read (ingestion quality / sidecar-e7, 2026-11-22): the outline READ with the current rules over a version's current
+# inputs, for a parity before any re-adoption. It runs the normal prompt and provider path; its commit keeps the receipt
+# and one audit only. Every query that plans, holds or requires outline work leaves it out (NOT_DRY).
+DRY = 'dryRun'
+DRY_AUDIT = 'guide_outline.dry_read'
+NOT_DRY = "NOT coalesce((u.input->>'dryRun')::boolean,false)"  # on units aliased u
 MAX_ROUNDS = 12
 MAP_IMAGES = 8
 REQUIREMENT = 'guide-outline'
@@ -491,8 +497,8 @@ def _expand(ranges):
 
 def requirement(db, version):
     from . import climb_requirements as requirements
-    work = [r['id'] for r in db.execute('''SELECT id FROM units WHERE version_id=%s AND kind=ANY(%s)
-        ORDER BY ordinal''', (version['id'], list(KINDS))).fetchall()]
+    work = [r['id'] for r in db.execute('''SELECT u.id FROM units u WHERE u.version_id=%s AND u.kind=ANY(%s)
+        AND '''+NOT_DRY+''' ORDER BY u.ordinal''', (version['id'], list(KINDS))).fetchall()]
     return requirements.require(db, version['id'], 'source-outline:' + str(version['id']), REQUIREMENT,
                                 {'policy': POLICY, 'sourceDocumentId': str(version['id'])}, work_ids=work)
 
@@ -506,7 +512,7 @@ def held(db, version_id):
     Blairwitch Woods, 91 climbs). None while a round is open or the outline was never held."""
     row = db.execute('''SELECT 1 FROM climb_requirements r WHERE r.version_id=%s AND r.kind=%s AND r.state='blocked'
         AND r.reason=%s AND r.receipt IS NULL AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=r.version_id
-            AND u.kind=ANY(%s) AND u.receipt IS NULL) LIMIT 1''', (version_id, REQUIREMENT, UNVERIFIED, list(KINDS))).fetchone()
+            AND u.kind=ANY(%s) AND u.receipt IS NULL AND '''+NOT_DRY+''') LIMIT 1''', (version_id, REQUIREMENT, UNVERIFIED, list(KINDS))).fetchone()
     return f'{UNVERIFIED}:{version_id}' if row else None
 
 
@@ -533,7 +539,7 @@ def retry(db, version, by, request_id):
                             (version['id'], RETRIED)).fetchone()['n']
     data = inputs(db, version)
     key = wire_digest(data)
-    previous = db.execute('''SELECT input->>'inputSha256' sha FROM units WHERE version_id=%s AND kind=%s
+    previous = db.execute('''SELECT input->>'inputSha256' sha FROM units u WHERE version_id=%s AND kind=%s AND '''+NOT_DRY+'''
         ORDER BY ordinal DESC LIMIT 1''', (version['id'], READ)).fetchone()
     unit = add_unit(db, version['id'], READ, round_key({'inputSha256': key, 'retry': number}, 0),
                     {'policy': POLICY, 'round': 0, 'outlineInput': data, 'inputSha256': key, 'retry': number})
@@ -543,6 +549,63 @@ def retry(db, version, by, request_id):
         AND state NOT IN ('imported','withdrawn','superseded') AND blocker @> %s::jsonb''',
         (version['id'], json.dumps([f"{UNVERIFIED}:{version['id']}"])))
     return unit
+
+
+def _dry_key(data):
+    """A dry read's unit key: its own key space, and the rules it reads with (a rules change asks again)."""
+    return 'dry:' + wire_digest(data) + ':' + wire_digest(RULES)[:16]
+
+
+def plan_dry(db, version_ids, by, request_id, *, apply=False, plan_hash=None):
+    """The next dry read of the given versions, one at a time: none is planned while one is open, and a version whose dry
+    read with the current rules has its receipt is done. Read-only unless ``apply`` with the preview's ``plan_hash``."""
+    if not by or not request_id:
+        raise ValueError('guide_outline_dry_read_needs_by_and_request')
+    done, nxt = [], None
+    for version_id in version_ids:
+        version = db.execute('SELECT * FROM versions WHERE id=%s AND current', (version_id,)).fetchone()
+        if not version:
+            raise ValueError('guide_outline_version_not_current')
+        units = db.execute("""SELECT u.id,u.receipt FROM units u WHERE u.version_id=%s AND u.kind=%s AND u.input_key LIKE 'dry:%%'
+            AND u.input->>'rulesSha256'=%s ORDER BY u.ordinal""", (version_id, READ, wire_digest(RULES))).fetchall()
+        if any(u['receipt'] is None for u in units):
+            return {'waiting': str(version_id), 'unitId': str(next(u['id'] for u in units if u['receipt'] is None)),
+                    'done': done, 'planned': None}
+        if units:
+            done.append(str(version_id))
+        elif nxt is None:
+            nxt = version
+    plan = {'next': str(nxt['id']) if nxt else None, 'done': done, 'rulesSha256': wire_digest(RULES)}
+    if nxt:
+        data = inputs(db, nxt)
+        plan['key'] = _dry_key(data)
+    plan['planHash'] = wire_digest(plan)
+    if not apply or not nxt:
+        return {**plan, 'planned': None}
+    if plan_hash != plan['planHash']:
+        raise ValueError('guide_outline_dry_read_plan_changed')
+    unit = add_unit(db, nxt['id'], READ, plan['key'], {'policy': POLICY, 'round': 0, 'outlineInput': data,
+                                                        'inputSha256': wire_digest(data), DRY: True,
+                                                        'rulesSha256': plan['rulesSha256']})
+    audit(db, None, 'guide_outline.dry_read_planned', nxt['id'], {'by': by, 'requestId': request_id, 'unitId': str(unit),
+                                                                 'planHash': plan['planHash']})
+    return {**plan, 'planned': str(unit)}
+
+
+def dry_diff(db, version_id):
+    """The newest current-rules dry read of a version against its adopted outline: places by (kind, name, parent name)."""
+    def places(nodes):
+        names = {n['id']: n.get('name') for n in nodes}
+        return {(n['kind'], n.get('name'), names.get(n.get('parentId'))) for n in nodes}
+    dry = db.execute("""SELECT u.id,u.receipt FROM units u WHERE u.version_id=%s AND u.kind=%s AND u.input_key LIKE 'dry:%%'
+        AND u.input->>'rulesSha256'=%s AND u.receipt IS NOT NULL ORDER BY u.ordinal DESC LIMIT 1""",
+                     (version_id, READ, wire_digest(RULES))).fetchone()
+    row = adopted(db, version_id)
+    if not dry or not row:
+        return {'versionId': str(version_id), 'dryRead': bool(dry), 'adopted': bool(row)}
+    before, after = places(row['outline'].get('nodes') or []), places(dry['receipt'].get('nodes') or [])
+    return {'versionId': str(version_id), 'unitId': str(dry['id']), 'identical': before == after,
+            'removed': sorted(before - after, key=str), 'added': sorted(after - before, key=str)}
 
 
 HELD_EVERY_SECONDS = 600
@@ -563,7 +626,8 @@ def maintain_held(db, *, clock=None):
         SELECT w.id FROM climb_work w JOIN climb_requirements r ON r.version_id=w.version_id AND r.kind=%s AND r.state='blocked'
             AND r.reason=%s AND r.receipt IS NULL
         WHERE w.state='waiting' AND w.blocker @> '["guide_outline_pending"]'::jsonb AND w.completed_generation>=w.generation
-        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=w.version_id AND u.kind=ANY(%s) AND u.receipt IS NULL)
+        AND NOT EXISTS(SELECT 1 FROM units u WHERE u.version_id=w.version_id AND u.kind=ANY(%s) AND u.receipt IS NULL
+            AND '''+NOT_DRY+''')
         LIMIT %s) RETURNING id''', (REQUIREMENT, UNVERIFIED, list(KINDS), HELD_PER_PASS)).fetchall() or ())
 
 
@@ -572,7 +636,7 @@ def ensure(db, version, candidate=None):
     from . import climb_requirements as requirements
     row = adopted(db, version['id'])
     if not row:
-        if not db.execute('SELECT 1 FROM units WHERE version_id=%s AND kind=%s LIMIT 1', (version['id'], READ)).fetchone():
+        if not db.execute('SELECT 1 FROM units u WHERE version_id=%s AND kind=%s AND '+NOT_DRY+' LIMIT 1', (version['id'], READ)).fetchone():
             data = inputs(db, version)
             key = wire_digest(data)
             add_unit(db, version['id'], READ, key + ':0', {'policy': POLICY, 'round': 0, 'outlineInput': data,
@@ -594,6 +658,11 @@ def commit(db, unit, result):
     version = db.execute('SELECT * FROM versions WHERE id=%s', (unit['version_id'],)).fetchone()
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s',
                (Jsonb(result), unit['id']))
+    if data.get(DRY):
+        # A dry read is a parity sample (dry_read): its receipt and one audit, nothing planned, adopted or woken.
+        audit(db, None, DRY_AUDIT, unit['version_id'], {'unitId': str(unit['id']), 'rulesSha256': data.get('rulesSha256'),
+              'inputSha256': data.get('inputSha256'), 'nodes': len(result.get('nodes') or [])})
+        return
     if data.get('mode') == FOLLOWUP:
         applied = commit_followup(db, unit, version, result)
         requirement(db, version)
@@ -1463,9 +1532,17 @@ if __name__ == '__main__':
     parser.add_argument('--followup', action='store_true',
                         help='preview the follow-up of readings made after adoption; with --apply, switch follow-ups on')
     parser.add_argument('--disable', action='store_true', help='with --followup: switch automatic follow-up apply off')
+    parser.add_argument('--dry-read', dest='dry_read', help='comma-separated version ids: plan the next dry read (one at a time)')
+    parser.add_argument('--plan-hash', dest='plan_hash', help='with --dry-read --apply: the preview\'s planHash')
+    parser.add_argument('--dry-diff', dest='dry_diff', help='comma-separated version ids: each dry read against its adopted outline')
     args = parser.parse_args()
     with connect() as db:
-        if args.retry:
+        if args.dry_read:
+            print(json.dumps(plan_dry(db, args.dry_read.split(','), args.by, args.request, apply=args.apply,
+                                      plan_hash=args.plan_hash), default=str))
+        elif args.dry_diff:
+            print(json.dumps([dry_diff(db, v) for v in args.dry_diff.split(',')], default=str, ensure_ascii=False))
+        elif args.retry:
             # An operator's fresh reading of a held outline (retry): --apply writes it, otherwise it only says whether it is held.
             version = db.execute('SELECT * FROM versions WHERE source_id=%s AND id=%s AND current', (args.source, args.version)).fetchone()
             preview = {'requestId': args.request, 'versionId': args.version, 'held': bool(version and held(db, version['id']))}
