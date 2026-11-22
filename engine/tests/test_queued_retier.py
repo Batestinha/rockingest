@@ -7,6 +7,10 @@ from rockingest_engine import inference_lanes as lanes
 
 
 class FakeDb:
+    def transaction(self):  # the floor's savepoint (retier_queued); the floor itself is patched out below
+        import contextlib
+        return contextlib.nullcontext()
+
     def __init__(self, rows):
         self.rows, self.updates = rows, []
 
@@ -34,7 +38,8 @@ class RetierTests(unittest.TestCase):
         db = FakeDb(rows)
         # lift_aged (the aged-unit lift after the re-tier) reads its own rows; this fake answers only the re-tier query.
         with patch.object(lanes, 'live_priority', side_effect=lambda db, r: live[r['workflow_uuid']]), \
-                patch.object(lanes, 'lift_aged', return_value=None), patch('rockingest_engine.db.audit') as audited:
+                patch.object(lanes, 'lift_aged', return_value=None), patch.object(lanes, 'lift_climb_floor', return_value=None), \
+                patch('rockingest_engine.db.audit') as audited:
             changed = lanes.retier_queued(db)
         return changed, audited
 
@@ -81,6 +86,28 @@ class RetierTests(unittest.TestCase):
             self.assertEqual(lanes.retier_queued(FakeDb([stale])), [], 'at most one pass per RETIER_EVERY_SECONDS')
             live.assert_not_called()
 
+
+
+class AFloorFault(unittest.TestCase):
+    """19k: a climb-floor failure never aborts the re-tier or the aged lift; it is audited at most once an hour."""
+    def setUp(self):
+        lanes._retiered_at[0] = 0.0
+        lanes._climb_floor_failed_at[0] = float('-inf')
+
+    def test_the_retier_and_the_aged_lift_still_run(self):
+        aged = {'workflowId': 'w-aged', 'aged': True}
+        with patch.object(lanes, 'lift_climb_floor', side_effect=RuntimeError('starved-tiers query failed')), \
+                patch.object(lanes, 'lift_aged', return_value=aged) as lift_aged, \
+                patch('rockingest_engine.db.audit') as audited:
+            result = lanes.retier_queued(FakeDb([]))
+            lanes._retiered_at[0] = 0.0
+            again = lanes.retier_queued(FakeDb([]))
+        self.assertEqual(result, [aged], 'the aged lift still ran and is returned')
+        self.assertEqual(again, [aged])
+        self.assertEqual(lift_aged.call_count, 2)
+        failed = [c for c in audited.call_args_list if c.args[2] == lanes.CLIMB_FLOOR_FAILED]
+        self.assertEqual(len(failed), 1, 'audited once within the hour')
+        self.assertIn('starved-tiers query failed', failed[0].args[4]['error'])
 
 
 class SectorReadingPriorityTests(unittest.TestCase):

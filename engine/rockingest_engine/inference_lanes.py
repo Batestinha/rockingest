@@ -214,8 +214,9 @@ def retier_queued(db, now=None):
                             'waitedSeconds': int(row['waited'])})
     if changed:
         audit(db, None, 'rocksuite.inference_priority_retiered', None, {'units': changed, 'acceptedCoverage': False})
-    # The climb-lane floor first: when both are due it takes the budget before an aged lift (sidecar-e7, 19k).
-    floor = lift_climb_floor(db, now)
+    # The climb-lane floor first: when both are due it takes the budget before an aged lift (sidecar-e7, 19k). In its own
+    # savepoint: a fault in it never aborts the re-tier above or the aged lift (_climb_floor_guarded).
+    floor = _climb_floor_guarded(db, now)
     lifted = lift_aged(db, now)
     return changed + ([floor] if floor else []) + ([lifted] if lifted else [])
 
@@ -348,6 +349,34 @@ def _climb_tiers_oldest(db, tiers):
         FROM dbos.workflow_status w JOIN units u ON u.workflow_id=w.workflow_uuid
         WHERE w.queue_name='inference' AND w.status='ENQUEUED' AND w.priority=ANY(%s) AND u.receipt IS NULL
         ORDER BY w.created_at LIMIT 1 FOR UPDATE OF w SKIP LOCKED""", (list(tiers),)).fetchone()
+
+
+CLIMB_FLOOR_FAILED = 'rocksuite.climb_floor_failed'
+CLIMB_FLOOR_FAILED_AUDIT_SECONDS = 3600
+_climb_floor_failed_at = [float('-inf')]
+
+
+def _climb_floor_guarded(db, now):
+    """lift_climb_floor in its own savepoint. A failure rolls back only the floor's own writes, is logged
+    (climb_floor_failed) and audited at most once per CLIMB_FLOOR_FAILED_AUDIT_SECONDS; the retier pass goes on."""
+    import logging
+    import time
+    try:
+        with db.transaction():
+            return lift_climb_floor(db, now)
+    except Exception as error:
+        logging.getLogger(__name__).exception('climb_floor_failed')
+        clock = time.monotonic()
+        if clock - _climb_floor_failed_at[0] >= CLIMB_FLOOR_FAILED_AUDIT_SECONDS:
+            _climb_floor_failed_at[0] = clock
+            try:
+                from .db import audit
+                with db.transaction():
+                    audit(db, None, CLIMB_FLOOR_FAILED, None, {'error': str(error)[:500], 'type': type(error).__name__,
+                                                               'policy': 'climb-lane-floor-v2'})
+            except Exception:
+                logging.getLogger(__name__).exception('climb_floor_failed audit')
+        return None
 
 
 def lift_climb_floor(db, now=None):
