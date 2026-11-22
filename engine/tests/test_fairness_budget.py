@@ -77,6 +77,23 @@ class FloorsInsideTheBudget(unittest.TestCase):
         self.assertIs(schedule.choose([old, new], {}, SERVED, ranked=self.ranked(1)), old)
 
 
+    def test_once_per_pass_and_every_floor_pick_is_audited(self):
+        ranked = dict(self.ranked(1), aged_unit_floor_used=True)
+        old, new = unit('old'), unit('new', waited=60)
+        self.assertIs(schedule.choose([old, new], {}, SERVED, ranked=ranked), new)
+        import inspect
+        source = inspect.getsource(schedule.schedule)
+        self.assertIn("record(db,floor,selected)", source)
+        self.assertIn("'floor_room':room(db,known)", source)
+
+    def test_the_aged_lift_stops_when_the_budget_is_spent(self):
+        class Db:
+            def execute(self, sql, params=None):
+                raise AssertionError('no lift query when the budget is spent')
+        with patch.object(fb, 'room', return_value=0), patch.object(root_value, 'durations', return_value={}):
+            self.assertIsNone(lanes.lift_aged(Db()))
+
+
 class TheAgedReserve(unittest.TestCase):
     """19e: climb-holding aged work has its own reserve, as readings have (19c), whatever the shared budget says."""
     def ranked(self, room, reserve):
@@ -124,22 +141,6 @@ class TheAgedReserve(unittest.TestCase):
         source = inspect.getsource(schedule.schedule)
         self.assertIn("'aged_floor_room':aged_room(db)", source)
         self.assertIn("ranked['aged_floor_room']=max(0,ranked.get('aged_floor_room',0)-1)", source)
-
-    def test_once_per_pass_and_every_floor_pick_is_audited(self):
-        ranked = dict(self.ranked(1), aged_unit_floor_used=True)
-        old, new = unit('old'), unit('new', waited=60)
-        self.assertIs(schedule.choose([old, new], {}, SERVED, ranked=ranked), new)
-        import inspect
-        source = inspect.getsource(schedule.schedule)
-        self.assertIn("record(db,floor,selected)", source)
-        self.assertIn("'floor_room':room(db,known)", source)
-
-    def test_the_aged_lift_stops_when_the_budget_is_spent(self):
-        class Db:
-            def execute(self, sql, params=None):
-                raise AssertionError('no lift query when the budget is spent')
-        with patch.object(fb, 'room', return_value=0), patch.object(root_value, 'durations', return_value={}):
-            self.assertIsNone(lanes.lift_aged(Db()))
 
 
 if __name__ == '__main__':
