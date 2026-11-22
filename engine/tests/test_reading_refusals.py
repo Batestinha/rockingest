@@ -47,6 +47,22 @@ class AWalkingTimeHeadingJoinsItsWalk(unittest.TestCase):
         self.assertTrue(access.quoted('15 minutes from parking P2 ... From P2, take the dirt road uphill',
                                       ['15 minutes from parking P2.', 'Overhangs.', 'Landings.', 'From P2, take the dirt road uphill for 350m.']))
 
+    def test_a_walking_time_closing_the_quote_joins_its_walk_too(self):
+        # Satã-Satã, 2026-11-22: the area's directions and the map's label first, the sector's own walking time last.
+        lines = ['Campo Base N >', 'From Malveira da Serra towards Lagoa Azul, drive for about 3km on Estrada da Serra (N9-1) and park at '
+                 'the Pedra Amarela Campo Base entrance.', 'From the Pedra Amarela Campo Base entrance, take the trail on the opposite side '
+                 'of the road N9-1. After 120m take the right path. After 180m you arrive to a dirt road and the boulders are on the slope '
+                 'behind.', 'P 300m >', '< Obélix', '< Peter Pan (200m)', '< Satã-Satã (60m)', '4 minutes from the parking.']
+        self.assertTrue(access.quoted('From the Pedra Amarela Campo Base entrance, take the trail on the opposite side of the road N9-1. '
+                                      'After 120m take the right path. After 180m you arrive to a dirt road and the boulders are on the '
+                                      'slope behind. ... P 300m > ... 4 minutes from the parking.', lines))
+        self.assertFalse(access.quoted('From the Pedra Amarela Campo Base entrance, take the trail ... 9 minutes from the parking.', lines),
+                         'a walking time the guide does not print')
+        self.assertFalse(access.quoted('Overhangs with crimps and pockets on the slope ... 4 minutes from the parking.',
+                                       lines + ['Overhangs with crimps and pockets.']), 'words not in its lines')
+        other = ['15 minutes from parking P2.', 'Overhangs.', 'From P1, take the dirt road uphill for 350m.']
+        self.assertFalse(access.quoted('From P1, take the dirt road uphill ... 15 minutes from parking P2', other), 'another parking\'s time')
+
     def test_only_a_walking_time_heading_joins_from_afar(self):
         far = ['Overhangs with crimps and pockets.', 'Landing mostly good.', 'Sit starts.', 'Morning sun.',
                'From the parking lot, walk for 250m on the dirt road.']
