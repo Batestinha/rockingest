@@ -35,13 +35,16 @@ def findings(unit,graph,packet):
     return issues
 
 
-def start(db,row,packet,graph,issues,previous):
+def start(db,row,packet,graph,issues,previous,validation=None):
+    """``packet`` is what the repair is shown; ``validation`` (the packet with the graph's existing references resolved)
+    is what the contract is judged against, so a key the version holds is never an unknown identity."""
     from .interpretation import save_findings,queue_repair
     from .climb_context_work import active,carry
+    validation=validation or packet
     scoped=active(previous['input'].get('climbContext'))
     # Structural reconciliation must retain unrelated failures even when this
     # request corrects only the selected climb's actual dependency closure.
-    save_findings(db,row,row['revision_id'],k.validate(graph,packet) if scoped else issues,'structural')
+    save_findings(db,row,row['revision_id'],k.validate(graph,validation) if scoped else issues,'structural')
     db.execute('UPDATE interpretation_units SET evidence_blob=%s,completed_at=NULL WHERE id=%s',
                (blobs.put(canonical(packet)),row['id']))
     # A paid native patch which still fails its own validation has not repaired
@@ -54,7 +57,7 @@ def start(db,row,packet,graph,issues,previous):
     failed_patch=(native and native['input'].get('responseKind',native['kind'])=='repair_interpretation'
         and bool({key(f) for f in native['validation']}&{key(f) for f in issues}))
     mechanical_progress=(failed_patch and native['parent_graph'] and bool(
-        {key(f) for f in findings(previous,json.loads(blobs.read(native['parent_graph'])),packet)}
+        {key(f) for f in findings(previous,json.loads(blobs.read(native['parent_graph'])),validation)}
         -{key(f) for f in issues}))
     charged=db.execute('''SELECT 1 FROM audit WHERE resource_id=%s
         AND action='interpretation.mechanical_review_preflight'

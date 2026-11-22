@@ -51,6 +51,18 @@ class TheContractCheckKnowsTheReusedIdentities(unittest.TestCase):
         packet = interpretation.resolve_existing_references(Db(), VERSION, STORED, graph)
         self.assertEqual(packet['identities'], [], 'an invented key stays unknown, and the validator still refuses it')
 
+    def test_the_review_preflight_judges_keys_against_the_version_and_shows_the_handoff_selection(self):
+        import inspect
+        from rockingest_engine import review_preflight
+        source = inspect.getsource(interpretation.refresh_pending_handoffs)
+        resolved = source.index("validation=resolve_existing_references(db,row['version_id'],refreshed,graph)")
+        self.assertLess(resolved, source.index('mechanical=preflight_findings(unit,graph,validation)'))
+        self.assertIn('repair_before_review(db,row,refreshed,graph,mechanical,unit,validation=validation)', source)
+        start = inspect.getsource(review_preflight.start)
+        self.assertIn('k.validate(graph,validation)', start)
+        self.assertIn("findings(previous,json.loads(blobs.read(native['parent_graph'])),validation)", start)
+        self.assertIn('queue_repair(db,row,packet,graph', start, 'the repair is still shown the handoff selection')
+
     def test_resolved_before_it_is_validated(self):
         import inspect
         source = inspect.getsource(interpretation.refresh_contract)
