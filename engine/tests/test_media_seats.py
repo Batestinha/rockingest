@@ -1,0 +1,107 @@
+"""A source's photo lane holds up to 3 climb-holding photo checks or topo verifications while many of its photos hold climbs
+(19g, 2026-11-22: 3,444 topo verifications waited, ~2,330 on ~300 photos holding ~1,470 climbs, one in flight per source)."""
+import inspect
+import unittest
+from unittest.mock import patch
+
+from rockingest_engine import db as engine_db, climb_work_order, media_seats
+
+
+class TheSeats(unittest.TestCase):
+    def test_a_large_climb_holding_backlog_gets_three_seats_a_small_one_keeps_one(self):
+        self.assertEqual(media_seats.seats(media_seats.BACKLOG + 1), 3)
+        self.assertEqual(media_seats.seats(media_seats.BACKLOG), 1)
+        self.assertEqual(media_seats.seats(0), 1)
+        self.assertEqual((media_seats.SEATS, media_seats.BACKLOG), (3, 50))
+
+    def test_holding_units_count_only_photos_that_hold_a_climb(self):
+        self.assertEqual(media_seats.holding_units({'a': (12, 40), 'b': (1, 11)}), 51)
+        self.assertEqual(media_seats.holding_units({}), 0)
+
+
+class TheOrderWithinASource(unittest.TestCase):
+    def rows(self):
+        return [{'id': 1, 'input': {'assetId': 'few'}}, {'id': 2, 'input': {'assetId': 'many'}},
+                {'id': 3, 'input': {'assetId': None}}, {'id': 4, 'input': {'assetId': 'many'}}]
+
+    def test_the_photo_holding_the_most_climbs_goes_first(self):
+        picked = media_seats.prefer(self.rows(), {'few': (3, 5), 'many': (40, 9)})
+        self.assertEqual([r['id'] for r in picked], [2, 4])
+
+    def test_with_no_photo_holding_a_climb_every_candidate_stays(self):
+        self.assertEqual([r['id'] for r in media_seats.prefer(self.rows(), {})], [1, 2, 3, 4])
+        self.assertEqual([r['id'] for r in media_seats.prefer(self.rows(), {'other': (5, 1)})], [1, 2, 3, 4])
+
+    def test_preparation_applies_it_before_choosing(self):
+        source = inspect.getsource(climb_work_order.preparation)
+        self.assertIn('def preparation(db, first, kinds, held=None):', source)
+        self.assertLess(source.index('rows = prefer(rows, held)'), source.index('selected = choose(rows) or rows[0]'))
+
+
+class _Result:
+    def __init__(self, one=None):
+        self.one = one
+
+    def fetchone(self):
+        return self.one
+
+
+class _Db:
+    """The queries _dispatch_media makes: the source's queued media count, its first eligible unit, the global tier-free
+    count, and the dispatch write."""
+    def __init__(self, busy):
+        self.busy, self.writes = busy, []
+
+    def execute(self, sql, params=None):
+        if 'count(*) AS n FROM units u JOIN dbos.workflow_status w' in sql and 'w.priority>' not in sql:
+            return _Result({'n': self.busy})
+        if 'w.priority>' in sql:
+            return _Result({'n': 0})
+        if sql.lstrip().startswith('SELECT id,attempt,kind,version_id,ordinal FROM units'):
+            return _Result({'id': 'u1', 'attempt': 0, 'kind': 'climb_topo_verify', 'version_id': 'v', 'ordinal': 1})
+        if sql.lstrip().startswith('UPDATE units SET workflow_id'):
+            self.writes.append(params)
+            return _Result()
+        raise AssertionError('unexpected query: ' + sql[:90])
+
+
+class TheDispatch(unittest.TestCase):
+    """_dispatch_media under steady load: each call is one dispatch attempt with `busy` media units already queued."""
+    def attempt(self, busy, held, priority=5):
+        row = {'id': 'u1', 'attempt': 0, 'kind': 'climb_topo_verify', 'version_id': 'v', 'ordinal': 1, 'input': {'assetId': 'a'}}
+        db, audits = _Db(busy), []
+        with patch.object(media_seats, 'photos', return_value=held), \
+                patch('rockingest_engine.climb_release.units', return_value=[]), \
+                patch('rockingest_engine.climb_work_order.preparation', return_value=row), \
+                patch('rockingest_engine.climb_work_order.record_admission'), \
+                patch('rockingest_engine.inference_admission.dispatch_paused', return_value=False), \
+                patch('rockingest_engine.source_inference_order.blocked', return_value=False), \
+                patch('rockingest_engine.inference_lanes.media_priority', return_value=priority), \
+                patch.object(engine_db, 'enqueue'), \
+                patch.object(engine_db, 'audit', side_effect=lambda *a: audits.append(a)):
+            dispatched = engine_db._dispatch_media(db, 'v', ['climb_topo_verify', 'climb_photo_check'])
+        return dispatched, audits
+
+    def test_a_big_backlog_source_fills_three_seats_and_no_more(self):
+        big = {'a': (120, 60)}
+        results = [self.attempt(busy, big) for busy in range(4)]
+        self.assertEqual([bool(d) for d, _ in results], [True, True, True, False])
+        self.assertEqual([len(a) for _, a in results], [0, 1, 1, 0], 'only extra seats are audited')
+        self.assertEqual(results[1][1][0][2], media_seats.SEAT)
+        self.assertEqual(results[2][1][0][4]['seat'], 3)
+        self.assertEqual(results[2][1][0][4]['climbs'], 120)
+
+    def test_a_small_backlog_source_keeps_one_seat(self):
+        small = {'a': (4, 10)}
+        self.assertTrue(self.attempt(0, small)[0])
+        self.assertIsNone(self.attempt(1, small)[0])
+
+    def test_an_extra_seat_never_takes_work_that_releases_no_climb(self):
+        from rockingest_engine.inference_lanes import LAST_WAKING_TIER
+        big = {'a': (120, 60)}
+        self.assertIsNone(self.attempt(1, big, priority=LAST_WAKING_TIER + 1)[0])
+        self.assertTrue(self.attempt(0, big, priority=LAST_WAKING_TIER + 1)[0], 'its own first seat as before')
+
+
+if __name__ == '__main__':
+    unittest.main()

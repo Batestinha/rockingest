@@ -50,7 +50,7 @@ def shared_questions(db, version_id, *, clock=None):
     return value
 
 
-def preparation(db, first, kinds):
+def preparation(db, first, kinds, held=None):
     """Use the same preference in independent media/access resource lanes.
 
     Capture and source categorisation retain their existing prerequisite order.
@@ -144,6 +144,10 @@ def preparation(db, first, kinds):
     if structure:
         selected = structure[0]
     else:
+        if held:
+            # Photo work (media_seats.prefer): the photo whose preparation holds the most live climbs first.
+            from .media_seats import prefer
+            rows = prefer(rows, held)
         annotate(db, rows)
         selected = choose(rows) or rows[0]
     # Callers executing cleanup need the exact original input, not the hints.
