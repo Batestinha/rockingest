@@ -95,11 +95,29 @@ class Rules(unittest.TestCase):
         self.assertIsNone(sc.apply_rules(fake, source(categories_manual=True)))
         self.assertEqual(fake.calls, [])
 
+    def test_a_manual_edit_committed_after_the_sweep_snapshot_wins_at_the_write_boundary(self):
+        stale = source(version_id='V')
+        db = FakeDb([('FOR UPDATE OF s', [{**stale, 'categories_manual': True}])])
+        with patch.object(sc, 'rule_categories', return_value=([GYMS], 'rules:public_climbing_facility')), \
+                patch.object(sc.source_categories, 'assignments', return_value={'categoryIds': [TOPOS]}):
+            self.assertIsNone(sc.apply_rules(db, stale))
+        self.assertEqual(len(db.calls), 2)
+        self.assertIn('rockingest-source-categories', db.calls[0][0])
+        self.assertIn('FOR UPDATE OF s', db.calls[1][0])
+
+    def test_an_unchanged_sweep_takes_no_category_or_source_write_locks(self):
+        db = FakeDb([])
+        decision = ([GYMS], 'rules:public_climbing_facility')
+        with patch.object(sc, 'rule_categories', return_value=decision), \
+                patch.object(sc.source_categories, 'assignments', return_value={'categoryIds': [GYMS]}):
+            self.assertEqual(sc.apply_rules(db, source(version_id='V')), decision)
+        self.assertEqual(db.calls, [])
+
 
 class Sweep(unittest.TestCase):
     def sweep(self, rows, last, pages=True, assigned=(), decided=None):
-        fake = FakeDb([('pg_try_advisory_xact_lock', [{'acquired': True}]), ('JOIN versions v ON v.source_id=s.id AND v.current', rows),
-                       ('ORDER BY (receipt IS NULL) DESC', [last] if last else []), ('FROM pages WHERE', [{'?': 1}] if pages else []),
+        fake = FakeDb([signals(), ('pg_try_advisory_xact_lock', [{'acquired': True}]), ('JOIN versions v ON v.source_id=s.id AND v.current', rows),
+                       ('FOR UPDATE OF s', rows), ('ORDER BY (receipt IS NULL) DESC', [last] if last else []), ('FROM pages WHERE', [{'?': 1}] if pages else []),
                        ('SELECT count(*) n FROM units', [{'n': 1 if last else 0}])])
         with patch.object(sc, 'apply_rules', return_value=decided), \
                 patch.object(sc.source_categories, 'assignments', return_value={'categoryIds': list(assigned)}), \
@@ -138,7 +156,7 @@ class Sweep(unittest.TestCase):
 class Wiring(unittest.TestCase):
     def test_rules_run_before_any_ai_input_is_frozen_and_the_sweep_runs_in_maintenance(self):
         prepare = inspect.getsource(sc.prepare)
-        self.assertLess(prepare.index('apply_rules(db, source)'), prepare.index('source_categories.catalog(db)'))
+        self.assertLess(prepare.index('_apply_locked_rules(db, source)'), prepare.index('source_categories.catalog(db)'))
         self.assertIn("_maintenance_step(db, 'maintain_categories', maintain_categories)", inspect.getsource(workflows))
 
     def test_the_migration_names_the_starters_once_and_rewords_gyms_only_from_the_starter_text(self):

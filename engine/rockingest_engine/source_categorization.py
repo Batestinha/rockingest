@@ -74,6 +74,14 @@ def backfill(db, *, limit=100, source_ids=None):
     return queued
 
 
+def _lock_category_source(db, *, source_id=None, version_id=None):
+    # Match category edits and manual assignments: catalogue first, then the source row.
+    db.execute("SELECT pg_advisory_xact_lock(hashtext('rockingest-source-categories'))")
+    predicate, identifier = ('v.id', version_id) if version_id is not None else ('s.id', source_id)
+    return db.execute(f"""SELECT s.*,v.id AS version_id FROM sources s JOIN versions v ON v.source_id=s.id
+        WHERE {predicate}=%s AND v.current AND s.retired_at IS NULL FOR UPDATE OF s""", (identifier,)).fetchone()
+
+
 def prepare(db, version_id):
     """Called under source arbitration. Freeze a small input once content exists.
 
@@ -84,12 +92,11 @@ def prepare(db, version_id):
         AND receipt IS NULL ORDER BY ordinal LIMIT 1''', (version_id, KIND)).fetchone()
     if not unit or unit['workflow_id'] or 'catalog' in unit['input']:
         return
-    source = db.execute('''SELECT s.*,v.current FROM sources s JOIN versions v ON v.source_id=s.id
-        WHERE v.id=%s''', (version_id,)).fetchone()
-    if source['categories_manual'] or source['retired_at'] or not source['current']:
+    source = _lock_category_source(db, version_id=version_id)
+    if not source or source['categories_manual']:
         finish(db, unit, {'status': 'skipped', 'reason': 'source_selection_preserved'})
         return
-    decided = apply_rules(db, source)
+    decided = _apply_locked_rules(db, source)
     if decided is not None:
         # The source's own structure settles it; no AI call (user, 2026-11-21: person > rules > AI).
         finish(db, unit, {'status': 'assigned' if decided[0] else 'uncategorised', 'categoryIds': decided[0],
@@ -171,14 +178,18 @@ def perform(unit):
 
 def commit(db, unit, result):
     """Manual edits and archive/rename operations win races with provider calls."""
-    db.execute("SELECT pg_advisory_xact_lock(hashtext('rockingest-source-categories'))")
-    source = db.execute('''SELECT s.* FROM sources s JOIN versions v ON v.source_id=s.id
-        WHERE v.id=%s AND v.current AND s.retired_at IS NULL FOR UPDATE OF s''', (unit['version_id'],)).fetchone()
+    source = _lock_category_source(db, version_id=unit['version_id'])
     if not source or source['categories_manual']:
         finish(db, unit, {**result, 'status': 'skipped', 'reason': 'source_selection_preserved'})
         return
     if result.get('status'):
         finish(db, unit, result)
+        return
+    decided = _apply_locked_rules(db, source)
+    if decided is not None:
+        selected, reason = decided
+        finish(db, unit, {'status': 'assigned' if selected else 'uncategorised', 'categoryIds': selected,
+                          'reason': reason, 'by': 'rules'})
         return
     # Defend the write boundary too, including replayed/model-produced identifiers.
     try:
@@ -269,6 +280,18 @@ def apply_rules(db, source):
     decided = rule_categories(db, source)
     if decided is None:
         return None
+    if source_categories.assignments(db, source['id'])['categoryIds'] == decided[0]:
+        return decided  # An unchanged sweep need not take any write locks.
+    fresh = _lock_category_source(db, source_id=source['id'], version_id=source.get('version_id'))
+    if not fresh or fresh['categories_manual']:
+        return None
+    return _apply_locked_rules(db, fresh)
+
+
+def _apply_locked_rules(db, source):
+    decided = rule_categories(db, source)
+    if decided is None:
+        return None
     selected, reason = decided
     current = source_categories.assignments(db, source['id'])['categoryIds']
     if current != selected:
@@ -326,6 +349,14 @@ def maintain(db, *, force=False):
         if not db.execute("""SELECT 1 FROM pages WHERE version_id=%s AND container_page_id IS NULL
             AND (coalesce(length(text),0)>0 OR image_blob IS NOT NULL) LIMIT 1""", (source['version_id'],)).fetchone() and last:
             done['waiting'] += 1  # Still nothing to read: a wait, not an answer.
+            continue
+        fresh = _lock_category_source(db, version_id=source['version_id'])
+        if not fresh or fresh['categories_manual']:
+            continue
+        if _apply_locked_rules(db, fresh) is not None:
+            done['ruled'] += 1
+            continue
+        if source_categories.assignments(db, fresh['id'])['categoryIds']:
             continue
         attempt = db.execute('SELECT count(*) n FROM units WHERE version_id=%s AND kind=%s',
                              (source['version_id'], KIND)).fetchone()['n']
