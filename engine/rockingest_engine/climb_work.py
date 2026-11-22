@@ -669,6 +669,9 @@ def maintain(db):
     # An omission recovery that yielded to a busy root is tried again once that root is idle (yielded_recovery).
     from .yielded_recovery import maintain as retry_yielded_recoveries
     guarded(db, 'yielded_recovery', retry_yielded_recoveries)
+    # An omission recovery with nothing live behind it ends visibly, and is released or planned again (recovery_stalls).
+    from .recovery_stalls import maintain as mark_recovery_stalls
+    guarded(db, 'recovery_stalls', mark_recovery_stalls)
     # A deploy that changes how climbs are judged asks its guard-held climbs again, once and paced (deploy_rejudge).
     from .deploy_rejudge import maintain as rejudge_after_deploy
     guarded(db, 'deploy_rejudge', rejudge_after_deploy)

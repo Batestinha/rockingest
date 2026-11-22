@@ -22,17 +22,20 @@ def review(*findings):
 
 class Db:
     """Answers review_loop's two reads: the root's round counts and its newest informative reviews."""
-    def __init__(self, reviews=(), total=0, epoch=0):
+    def __init__(self, reviews=(), total=0, epoch=0, all_total=None, person=False, other=0):
         self.reviews, self.total, self.epoch, self.sql = list(reviews), total, epoch, []
+        self.all_total, self.person, self.other = (total if all_total is None else all_total), person, other
 
     def execute(self, sql, params=None):
         self.sql.append((sql, params))
         me = self
-        person = "action='interpretation.claim_recheck_requested'" in sql  # no person's epoch in these roots
+        person = "action='interpretation.claim_recheck_requested'" in sql  # a person's epoch only where asked
 
         class R:
             def fetchone(self):
-                return None if person else {'total': me.total, 'epoch': me.epoch, 'other': 0}
+                if person:
+                    return {'?column?': 1} if me.person else None
+                return {'total': me.total, 'epoch': me.epoch, 'other': me.other, 'all_total': me.all_total}
 
             def fetchall(self):
                 if "u.kind='repair_interpretation'" in sql:  # recovery_validation_loop: no repairs in these roots
@@ -92,6 +95,73 @@ class TheLoopStopsAcrossEpochs(unittest.TestCase):
         db = Db([(at(3), review(('a', 'x'))), (at(2), review(('a', 'x'), ('b', 'y'))), (at(1), review(('a', 'x'), ('b', 'y'), ('c', 'z')))],
                 total=20, epoch=20)
         self.assertIsNone(budget.review_loop(db, ROOT))
+
+
+class AdvancingRecoveryRoundsAreProgress(unittest.TestCase):
+    """Cabo 0c4bbaf1 (2026-11-22 12:15Z): 61 rounds, 42 of them recovery rounds that advanced; the 61st was refused."""
+    def test_a_converging_recovery_series_past_sixty_rounds_keeps_running(self):
+        self.assertIsNone(budget.review_loop(Db([], total=19, epoch=19, all_total=61), ROOT))
+
+    def test_a_series_that_does_not_advance_still_stops_at_the_bound(self):
+        loop = budget.review_loop(Db([], total=budget.LIFETIME_ROUNDS, epoch=budget.REOPEN_ROUNDS), ROOT)
+        self.assertEqual((loop['reason'], loop['advancingRounds']), ('lifetime_rounds', 0))
+
+    def test_every_root_stops_at_the_absolute_ceiling(self):
+        loop = budget.review_loop(Db([], total=5, epoch=5, all_total=budget.ABSOLUTE_ROUNDS), ROOT)
+        self.assertEqual((loop['reason'], loop['advancingRounds']), ('absolute_rounds', budget.ABSOLUTE_ROUNDS - 5))
+        self.assertIsNone(budget.review_loop(Db([], total=5, epoch=5, all_total=budget.ABSOLUTE_ROUNDS - 1), ROOT))
+
+    def test_a_persons_recheck_epoch_still_bounds_its_own_rounds(self):
+        own = budget.REOPEN_ROUNDS
+        loop = budget.review_loop(Db([], total=budget.LIFETIME_ROUNDS, epoch=own, person=True), ROOT)
+        self.assertEqual((loop['reason'], loop['personEpoch']), ('lifetime_rounds', True))
+        self.assertIsNone(budget.review_loop(Db([], total=budget.LIFETIME_ROUNDS, epoch=own - 1, person=True), ROOT))
+        self.assertIsNone(budget.review_loop(Db([], total=5, epoch=own - 1, all_total=budget.ABSOLUTE_ROUNDS, person=True), ROOT),
+                          "a person's own recheck is still tried past the ceiling")
+
+    def test_the_counts_leave_advancing_rounds_out(self):
+        db = Db([], total=1, epoch=1)
+        budget.review_loop(db, ROOT)
+        counts = db.sql[1][0] if 'count(*)' in db.sql[1][0] else db.sql[0][0]
+        self.assertEqual(counts.count('NOT ' + budget.ADVANCING_ROUND), 3)
+
+
+@unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
+class AdvancingRoundsOnRealSql(unittest.TestCase):
+    def setUp(self):
+        import psycopg
+        from psycopg.rows import dict_row
+        from psycopg.types.json import Jsonb
+        url = urlsplit(os.environ['ENGINE_DATABASE_URL'])
+        self.assertIn(url.hostname, ('localhost', '127.0.0.1', 'database-test'))
+        self.db = psycopg.connect(os.environ['ENGINE_DATABASE_URL'], row_factory=dict_row)
+        self.addCleanup(self.db.close)
+        self.db.execute('''CREATE TEMP TABLE units(id uuid PRIMARY KEY,kind text,input jsonb,receipt jsonb,completed_at timestamptz);
+            CREATE TEMP TABLE audit(id bigserial,resource_id text,action text,details jsonb,created_at timestamptz DEFAULT now());
+            CREATE TEMP TABLE agent_attempts(unit_id uuid);''')
+        self.root, self.Jsonb = str(uuid4()), Jsonb
+
+    def round(self, kind, receipt, **extra):
+        unit = str(uuid4())
+        self.db.execute('INSERT INTO units VALUES(%s,%s,%s,%s,now())',
+                        (unit, kind, self.Jsonb({'interpretationId': self.root, 'lane': 'recovery', **extra}), self.Jsonb(receipt)))
+        self.db.execute('INSERT INTO agent_attempts VALUES(%s)', (unit,))
+        return unit
+
+    def test_advancing_reviews_and_their_repairs_are_not_counted(self):
+        advanced = {'assessment': {'checks': [{'target': 'x'}]}, 'progress': {'advanced': True, 'resolved': 2, 'regressions': 0, 'newlyVerified': 1}}
+        for _ in range(40):
+            review = self.round('review_interpretation', advanced, climbContext={})
+            self.round('repair_interpretation', {'patch': {}}, cycle=review)
+        for _ in range(10):
+            self.round('review_interpretation', {'assessment': {'checks': [{'target': 'y'}]}, 'progress': {'advanced': False, 'resolved': 0}})
+        self.round('review_interpretation', {'progress': {'advanced': True, 'resolved': 'two', 'regressions': 0}})
+        self.round('repair_interpretation', {'patch': {}}, cycle='requirements-v1')
+        row = {'id': self.root, 'budget_from': None}
+        self.assertIsNone(budget.review_loop(self.db, row))
+        counts = self.db.execute('''SELECT count(*) FILTER (WHERE NOT ''' + budget.ADVANCING_ROUND + ''') total, count(*) all_total
+            FROM units u WHERE u.input->>'interpretationId'=%s''', (self.root,)).fetchone()
+        self.assertEqual((counts['total'], counts['all_total']), (12, 92), 'an odd receipt value counts, it never fails the read')
 
 
 class TheBoundSettlesLikeAnExhaustedBudget(unittest.TestCase):

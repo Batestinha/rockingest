@@ -860,7 +860,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         assessed = omissions(db, version, candidate, identifier)
         if assessed is None:
             for element in candidate['missing']:
-                pending_element(candidate, element, 'Source absence has not yet been established')
+                if 'recovery_stalled:' + element not in candidate['errors']:
+                    pending_element(candidate, element, 'Source absence has not yet been established')
         else:
             candidate['records'][0]['fields']['climb']['omissions'] = assessed
             state_parent_omissions(candidate, assessed)

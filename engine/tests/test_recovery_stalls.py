@@ -1,0 +1,198 @@
+"""Omission recoveries that stopped without a word end visibly (19g2; sidecar-e7 2026-11-22: about 85 climbs waited on
+pending_work with nothing live behind them: Cabo 0c4bbaf1's bounded recovery, recoveries that ran and left the element
+missing, Dinossauros' never dispatched reviews, exhausted yields, recoveries never planned)."""
+import datetime
+import inspect
+import os
+import unittest
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from psycopg.types.json import Jsonb
+
+from rockingest_engine import climb_assessment, climb_processing, climb_work
+from rockingest_engine import recovery_stalls as stalls
+
+NOW = datetime.datetime(2026, 11, 22, 14, tzinfo=datetime.timezone.utc)
+HOURS = lambda h: NOW - datetime.timedelta(hours=h)
+
+
+def assess(status='PRESENT', unit_id='a1'):
+    return {'id': unit_id, 'kind': 'climb_assess', 'receipt': {'assessments': [{'element': 'location', 'status': status}]},
+            'completed_at': HOURS(5)}
+
+
+def review(receipt, **unit):
+    return {'id': 'r1', 'kind': 'review_interpretation', 'receipt': receipt, 'completed_at': HOURS(3), **unit}
+
+
+class EachCause(unittest.TestCase):
+    def test_bounded_the_newest_recovery_was_refused_by_the_review_loop(self):
+        # Cabo 0c4bbaf1, 12:15Z: 64f9d152 is {'reviewLoop': {'reason': 'lifetime_rounds', ...}} with no assessment.
+        self.assertEqual(stalls.cause([assess()], [review({'reviewLoop': {'reason': 'lifetime_rounds'}})], {}, {}, NOW), 'bounded')
+        self.assertEqual(stalls.cause([assess()], [review({'budgetSettled': {}})], {}, {}, NOW), 'bounded')
+
+    def test_ran_not_reassessed_the_recovery_ran_and_the_element_is_still_missing(self):
+        self.assertEqual(stalls.cause([assess()], [review({'assessment': {'checks': []}, 'progress': {'advanced': True}})], {}, {}, NOW),
+                         'ran_not_reassessed')
+
+    def test_undispatched_a_recovery_eligible_for_hours_that_no_worker_took(self):
+        # Dinossauros 4da582c3: eligible since 11-21 22:46, attempt 0, no workflow.
+        queued = review(None, workflow_id=None, attempt=0, eligible_at=HOURS(15))
+        self.assertEqual(stalls.cause([assess()], [queued], {}, {}, NOW), 'undispatched')
+        recent = review(None, workflow_id=None, attempt=0, eligible_at=HOURS(1))
+        self.assertIsNone(stalls.cause([assess()], [recent], {}, {}, NOW), 'not yet long enough')
+
+    def test_yield_exhausted_and_unplanned(self):
+        yields = {'a1': ('root', 'k')}
+        self.assertEqual(stalls.cause([assess()], [], yields, {('root', 'k'): 3}, NOW), 'yield_exhausted')
+        self.assertEqual(stalls.cause([assess()], [], {}, {}, NOW), 'unplanned')
+
+    def test_every_cause_is_named(self):
+        self.assertEqual(set(stalls.CAUSES), {'bounded', 'ran_not_reassessed', 'undispatched', 'yield_exhausted', 'unplanned'})
+
+
+class WhatIsStillLive(unittest.TestCase):
+    def test_an_operator_held_recovery_is_not_stalled(self):
+        # Dinossauros b54fb740: operator_held:key_drop_20261122, a visible hold already.
+        held = review(None, error_code='operator_held:key_drop_20261122', workflow_id=None, attempt=0, eligible_at=HOURS(20))
+        self.assertIsNone(stalls.cause([assess()], [held], {}, {}, NOW))
+
+    def test_a_yield_still_being_retried_is_not_stalled(self):
+        self.assertIsNone(stalls.cause([assess()], [], {'a1': ('root', 'k')}, {('root', 'k'): 2}, NOW))
+        self.assertIsNone(stalls.cause([assess()], [], {'a1': ('root', 'k')}, {}, NOW))
+
+    def test_a_running_recovery_or_an_absence_path_is_not_stalled(self):
+        running = review(None, workflow_id='wf', attempt=1, eligible_at=HOURS(9))
+        self.assertIsNone(stalls.cause([assess()], [running], {}, {}, NOW))
+        self.assertIsNone(stalls.cause([assess('ABSENT')], [], {}, {}, NOW), 'an absence is verified, not recovered')
+
+    def test_recent_activity_waits_for_the_stall_minutes(self):
+        class Db:
+            def execute(self, sql, params=None):
+                class R:
+                    def fetchall(self):
+                        return [{**assess(), 'completed_at': NOW - datetime.timedelta(minutes=10), 'ordinal': 1}] if 'id=ANY' in sql else []
+                return R()
+        found, _units, _recoveries = stalls.judge(Db(), {'work_ids': ['a1'], 'version_id': 'v'}, {}, {}, NOW)
+        self.assertIsNone(found)
+
+
+class TheClimbSaysIt(unittest.TestCase):
+    def test_a_stalled_requirement_is_said_and_never_left_as_owed_work(self):
+        self.assertEqual(climb_processing.WORK['recovery_stalled'], 'stalled', 'preparation still runs beside it')
+        source = inspect.getsource(climb_assessment.ask)
+        self.assertIn("'recovery_stalled:' + element", source)
+        self.assertIn("work_ids=recovered", source, 'the requirement lists its recovery, so the scheduler admits it')
+
+    def test_a_shared_sector_question_recovers_for_the_judged_climb_never_the_sector(self):
+        from unittest import mock
+        asked = []
+        unit = {'id': 'u1', 'version_id': 'v', 'input': {'subjectIds': ['s'], 'elements': ['location'],
+                                                         'climb': {'id': 'sector-9f71b32b', 'kind': 'SECTOR'}}}
+        result = {'assessments': [{'element': 'location', 'status': 'PRESENT', 'pageIds': ['p']}]}
+
+        class Db:
+            def execute(self, sql, params=None):
+                rows = [{'interpretation_id': 'root', 'targets': ['entity:x']}] if 'interpretation_publications' in sql else \
+                       [{'id': 'root', 'revision_id': 'r'}]
+                return type('R', (), {'fetchall': lambda s: rows, 'fetchone': lambda s: rows[0]})()
+        with mock.patch('rockingest_engine.climb_recovery.recheck', lambda *a, climb_id=None, **k: asked.append(climb_id) or 'w1'), \
+                mock.patch('rockingest_engine.climb_omission_evidence.recovery_targets', lambda g, e, t: sorted(t)), \
+                mock.patch('rockingest_engine.interpretation.graph_for', lambda db, root: {}), \
+                mock.patch('rockingest_engine.current_publications.active_sql', lambda: 'true'):
+            self.assertEqual(climb_assessment.recover_missing(Db(), unit, result), ['w1'])
+            self.assertEqual(climb_assessment.recover_missing(Db(), unit, result, climb_id='climb-1'), ['w1'])
+        self.assertEqual(asked, [None, 'climb-1'], 'a sector is never the climb context; the judged climb is')
+
+    def test_the_pass_runs_in_climb_maintenance(self):
+        self.assertIn("guarded(db, 'recovery_stalls', mark_recovery_stalls)", inspect.getsource(climb_work.maintain))
+
+
+@unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
+class ThePass(unittest.TestCase):
+    """The pass on real SQL: shadowing temp tables with the columns it reads."""
+    def setUp(self):
+        import psycopg
+        from psycopg.rows import dict_row
+        url = urlsplit(os.environ['ENGINE_DATABASE_URL'])
+        self.assertIn(url.hostname, ('localhost', '127.0.0.1', 'database-test'))
+        self.db = psycopg.connect(os.environ['ENGINE_DATABASE_URL'], row_factory=dict_row)
+        self.addCleanup(self.db.close)
+        self.db.execute('''CREATE TEMP TABLE audit(id bigserial PRIMARY KEY,actor_id uuid,action text,resource_id uuid,details jsonb,
+                created_at timestamptz DEFAULT now());
+            CREATE TEMP TABLE versions(id uuid PRIMARY KEY,current boolean);
+            CREATE TEMP TABLE units(id uuid PRIMARY KEY,version_id uuid,kind text,input jsonb,receipt jsonb,error_code text,
+                workflow_id text,attempt integer DEFAULT 0,eligible_at timestamptz,completed_at timestamptz,ordinal bigserial);
+            CREATE TEMP TABLE climb_requirements(id uuid PRIMARY KEY,version_id uuid,kind text,resource_key text,input jsonb,
+                state text,receipt jsonb,reason text,work_ids uuid[],updated_at timestamptz);
+            CREATE TEMP TABLE climb_dependencies(work_id uuid,requirement_id uuid,generation integer,blocking boolean);
+            CREATE TEMP TABLE climb_work(id uuid PRIMARY KEY,version_id uuid,climb_id uuid,generation integer,
+                completed_generation integer,queued_generation integer DEFAULT 0,state text,blocker jsonb,updated_at timestamptz);''')
+        self.version = str(uuid4())
+        self.db.execute('INSERT INTO versions VALUES(%s,true)', (self.version,))
+        stalls._checked[0] = float('-inf')
+
+    def requirement(self, recovery_receipt=None, held=False):
+        unit, req, work, climb = str(uuid4()), str(uuid4()), str(uuid4()), str(uuid4())
+        self.db.execute("INSERT INTO units(id,version_id,kind,input,receipt,completed_at) VALUES(%s,%s,'climb_assess',%s,%s,now()-interval '5 hours')",
+                        (unit, self.version, Jsonb({}), Jsonb(assess()['receipt'])))
+        if recovery_receipt is not None or held:
+            self.db.execute('''INSERT INTO units(id,version_id,kind,input,receipt,error_code,eligible_at,completed_at)
+                VALUES(%s,%s,'review_interpretation',%s,%s,%s,now()-interval '20 hours',%s)''',
+                (str(uuid4()), self.version, Jsonb({'cycle': unit, 'interpretationId': str(uuid4())}),
+                 None if held else Jsonb(recovery_receipt), 'operator_held:key_drop' if held else None,
+                 None if held else datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=3)))
+        self.db.execute('''INSERT INTO climb_requirements VALUES(%s,%s,'omission:location','climb',%s,'pending',NULL,NULL,%s::uuid[],
+            now()-interval '3 hours')''', (req, self.version, Jsonb({}), [unit]))
+        self.db.execute('''INSERT INTO climb_work(id,version_id,climb_id,generation,completed_generation,state,blocker,updated_at)
+            VALUES(%s,%s,%s,4,4,'blocked',%s,now())''', (work, self.version, climb, Jsonb(['pending_work:location'])))
+        self.db.execute('INSERT INTO climb_dependencies VALUES(%s,%s,4,true)', (work, req))
+        return req, work
+
+    def rejudged(self):
+        """The woken climbs' next judgement: their requirements attached at the new generation, the stall said."""
+        self.db.execute("""INSERT INTO climb_dependencies SELECT d.work_id, d.requirement_id, w.generation, d.blocking
+            FROM climb_dependencies d JOIN climb_work w ON w.id=d.work_id WHERE d.generation=w.completed_generation""")
+        self.db.execute("""UPDATE climb_work w SET completed_generation=generation, blocker=CASE WHEN EXISTS(
+            SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
+            WHERE d.work_id=w.id AND d.generation=w.generation AND r.state='stalled')
+            THEN '["recovery_stalled:location"]'::jsonb ELSE blocker END""")
+
+    def state(self, req):
+        return self.db.execute('SELECT state,reason FROM climb_requirements WHERE id=%s', (req,)).fetchone()
+
+    def test_each_requirement_is_marked_once_with_its_cause_and_its_climb_judged_again(self):
+        unplanned, work = self.requirement()
+        ran, _ = self.requirement({'assessment': {'checks': []}})
+        held, _ = self.requirement(held=True)
+        done = stalls.maintain(self.db, clock=lambda: 0)
+        self.assertEqual(sorted(done['stalled']), sorted([unplanned, ran]))
+        self.assertEqual(self.state(unplanned), {'state': 'stalled', 'reason': 'recovery_stalled:unplanned'})
+        self.assertEqual(self.state(ran)['reason'], 'recovery_stalled:ran_not_reassessed')
+        self.assertEqual(self.state(held)['state'], 'pending', 'an operator hold is visible already')
+        self.assertEqual(self.db.execute('SELECT generation FROM climb_work WHERE id=%s', (work,)).fetchone()['generation'], 5)
+        audits = self.db.execute("SELECT resource_id::text r, details->>'cause' c FROM audit WHERE action=%s", (stalls.STALLED_AUDIT,)).fetchall()
+        self.assertEqual(sorted(a['c'] for a in audits), ['ran_not_reassessed', 'unplanned'])
+        # The climb now says it (its next judgement): the pass marks nothing twice.
+        self.rejudged()
+        stalls._checked[0] = float('-inf')
+        again = stalls.maintain(self.db, clock=lambda: 10 ** 6)
+        self.assertEqual(again['stalled'], [])
+        self.assertEqual(self.db.execute('SELECT count(*) n FROM audit WHERE action=%s', (stalls.STALLED_AUDIT,)).fetchone()['n'], 2)
+
+    def test_a_stalled_requirement_whose_recovery_is_live_again_is_released(self):
+        req, work = self.requirement()
+        stalls.maintain(self.db, clock=lambda: 0)
+        self.rejudged()
+        assessment = self.db.execute('SELECT work_ids[1] w FROM climb_requirements WHERE id=%s', (req,)).fetchone()['w']
+        self.db.execute('''INSERT INTO units(id,version_id,kind,input,workflow_id,attempt,eligible_at)
+            VALUES(%s,%s,'review_interpretation',%s,'wf',1,now())''', (str(uuid4()), self.version, Jsonb({'cycle': str(assessment)})))
+        stalls._checked[0] = float('-inf')
+        done = stalls.maintain(self.db, clock=lambda: 10 ** 6)
+        self.assertEqual(done['released'], [req])
+        self.assertEqual(self.state(req), {'state': 'pending', 'reason': None})
+
+
+if __name__ == '__main__':
+    unittest.main()
