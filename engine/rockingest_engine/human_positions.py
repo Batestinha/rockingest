@@ -17,6 +17,9 @@ LOG = logging.getLogger(__name__)
 TIMEOUT_SECONDS = 30
 # One maintenance pass asks the owner once per source; a person's move shows up on the next pass.
 CACHE_SECONDS = 120
+# The owner unreachable for a moment (RockDB recreated for a release, 2026-11-22 09:38:46-09:39:18) is asked again on the
+# next pass, not answered "no human anchors" for CACHE_SECONDS, and logged as one line rather than a traceback.
+UNREACHABLE_CACHE_SECONDS = 10
 # Only a point whose precision is known anchors a map: PRECISE (≤ 10 m) or APPROXIMATE with a stated uncertainty up
 # to this. A point placed with no stated precision (UNKNOWN: "added at home from memory") never bends a map, and a
 # rougher one would loosen the fit more than it steadies it (user decision 2026-11-10).
@@ -66,14 +69,18 @@ def corrected(db, version_id):
     hit = _cache.get(key)
     if hit and hit[0] > now:
         return hit[1]
-    found = {}
+    found, keep = {}, CACHE_SECONDS
     try:
         row = db.execute('SELECT source_id FROM versions WHERE id=%s', (version_id,)).fetchone()
         if row:
             found = fetch(str(row['source_id']))
+    except httpx.TransportError as error:
+        LOG.warning('owner unreachable for human-corrected positions of source version %s (%s); fitting its pages without them',
+                    key, type(error).__name__)
+        keep = UNREACHABLE_CACHE_SECONDS
     except Exception:
         LOG.warning('human-corrected positions unavailable for source version %s; fitting its pages without them', key, exc_info=True)
-    _cache[key] = (now + CACHE_SECONDS, found)
+    _cache[key] = (now + keep, found)
     return found
 
 
