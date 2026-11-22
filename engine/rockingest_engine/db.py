@@ -301,11 +301,20 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
             kinds=[kind for kind in kinds if kind not in MEDIA_KINDS]
             if media:
                 _dispatch_media(db,version_id,media)
-        if db.execute('''SELECT 1 FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
+        busy = db.execute('''SELECT count(*) FILTER (WHERE left(u.kind,6)='climb_') AS climbs,
+                                    count(*) FILTER (WHERE left(u.kind,6)<>'climb_') AS others
+                         FROM units u JOIN dbos.workflow_status w ON w.workflow_uuid=u.workflow_id
                          WHERE version_id=%s AND kind=ANY(%s) AND receipt IS NULL
-                         AND w.status IN ('ENQUEUED','PENDING') LIMIT 1''',
-                      (version_id, kinds)).fetchone():
-            continue
+                         AND w.status IN ('ENQUEUED','PENDING')''',
+                      (version_id, kinds)).fetchone()
+        extra_seat = 0
+        if busy['others'] or busy['climbs']:
+            # One unit of a version in flight per lane, except climb work of a large climb backlog (climb_lane).
+            from .climb_lane import room
+            if busy['others'] or queue != 'extract' or not room(db, version_id, busy['climbs']):
+                continue
+            kinds = [k for k in kinds if k.startswith('climb_')]
+            extra_seat = busy['climbs'] + 1
         fresh_due = queue == 'extract' and fresh_extraction_due(db, version_id)
         # Climb work never carries the routing keys ranked below (its rank is always 5),
         # and preparation() picks climb work again from its own window. Ranking every
@@ -360,6 +369,9 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
             enqueue(db, 'unit', workflow_id, [str(row['id']), row['attempt']], queue='inference' if queue=='extract' else queue,
                     priority=extract_priority(db, row) if queue=='extract' else None)
             record_admission(db,row)
+            if extra_seat:
+                from .climb_lane import record as record_seat
+                record_seat(db, row, extra_seat)
 
 
 def _dispatch_media(db,version_id,kinds):
