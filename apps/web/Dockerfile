@@ -13,6 +13,9 @@ RUN npm ci --workspace @topomare/rockingest-web --include-workspace-root
 
 COPY packages/core packages/core
 COPY apps/web apps/web
+# The shared guarded builder has no memory limit of its own (2026-11-22: memory.max=max, lifetime peak 5.9 GiB across
+# every build): this build's Node heap is capped so it can never be the one that swaps the host.
+ENV NODE_OPTIONS=--max-old-space-size=2048
 RUN npm --workspace @topomare/rockingest-core run build \
   && npm --workspace @topomare/rockingest-web run build
 
