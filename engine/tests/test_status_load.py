@@ -100,12 +100,29 @@ class TokenWriteGuardTests(unittest.TestCase):
         self.positions = place_positions
         place_positions._token_cache.clear()
 
+    def test_with_the_change_log_a_token_is_read_again_only_after_its_marker_moved(self):
+        # 19f (migration_069): per version, the count and last id of its change-log rows.
+        positions, marks, reads = self.positions, {'v1': (3, 10), 'v2': (1, 4)}, []
+        def read(_db, ids):
+            reads.append(sorted(ids))
+            return {key: 'token-' + key for key in ids}
+        with patch('rockingest_engine.token_changes.markers', side_effect=lambda _db, ids: {k: marks.get(k) for k in ids}), \
+                patch.object(positions, '_read_version_tokens', side_effect=read):
+            self.assertEqual(positions.version_tokens(None, ['v1', 'v2']), {'v1': 'token-v1', 'v2': 'token-v2'})
+            positions.version_tokens(None, ['v1', 'v2'])
+            self.assertEqual(reads, [['v1', 'v2'], []], 'no marker moved: both tokens stand')
+            marks['v1'] = (4, 12)
+            positions.version_tokens(None, ['v1', 'v2'])
+            self.assertEqual(reads[-1], ['v1'], 'only the written version is read again')
+
     def test_a_token_is_read_again_only_after_its_tables_took_a_write(self):
+        # Without the change log (before migration_069) the global write counter still guards every token.
         positions, writes, reads = self.positions, [(1, 'r')], []
         def read(_db, ids):
             reads.append(list(ids))
             return {key: 'token-' + key for key in ids}
-        with patch.object(positions, '_token_writes', side_effect=lambda _db: writes[0]), \
+        with patch('rockingest_engine.token_changes.markers', return_value=None), \
+                patch.object(positions, '_token_writes', side_effect=lambda _db: writes[0]), \
                 patch.object(positions, '_read_version_tokens', side_effect=read):
             self.assertEqual(positions.version_tokens(None, ['v1']), {'v1': 'token-v1'})
             self.assertEqual(positions.version_tokens(None, ['v1']), {'v1': 'token-v1'})

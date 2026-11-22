@@ -441,6 +441,16 @@ class CatalogueUpkeepTests(unittest.TestCase):
                     retry_at=now()+interval '30 seconds' WHERE id=%s""",(work,))
                 self.flushed(db);later(61)
                 self.assertFalse(workflows.catalogue_upkeep(db),'a provider wait does not wake upkeep')
+                # The token change log (migration_069) mirrors that write, and its prune deletes rows: neither is a change
+                # upkeep reads (version_token_changes is churn).
+                self.assertIn('version_token_changes',workflows.CATALOGUE_CHURN_TABLES)
+                if db.execute("SELECT to_regclass('version_token_changes') AS t").fetchone()['t']:
+                    db.execute("UPDATE version_token_changes SET logged_at=now()-interval '3 hours'")
+                    from rockingest_engine import token_changes
+                    token_changes._pruned['at']=None
+                    token_changes.prune(db)
+                    self.flushed(db);later(61)
+                    self.assertFalse(workflows.catalogue_upkeep(db),'pruning the change log does not wake upkeep')
                 # A write to a table upkeep reads does, though not twice within the minimum interval.
                 db.execute("UPDATE interpretation_units SET state=state WHERE id=%s",(identifier,))
                 self.flushed(db);later(61)
@@ -493,10 +503,13 @@ class CatalogueUpkeepTests(unittest.TestCase):
                 self.assertEqual(ran[-1],True,'a pause is a change')
                 db.execute("UPDATE settings SET paused=false WHERE id=1")
                 positions.schedule(db);count=len(ran)
-                due=positions.time.monotonic()+positions.POSITIONS_RECHECK_SECONDS+1
+                # 19f: each version's safety net falls due at POSITIONS_RECHECK_SECONDS plus its own offset (< RECHECK_SPREAD_SECONDS),
+                # at most RECHECKS_PER_PASS of them per pass: a source is positioned again at the latest ~45 min after its last pass.
+                due=positions.time.monotonic()+positions.POSITIONS_RECHECK_SECONDS+positions.RECHECK_SPREAD_SECONDS+1
                 with patch.object(positions.time,'monotonic',return_value=due):
                     positions.schedule(db)
                 self.assertEqual(len(ran),count+1,'the safety-net pass still runs once due')
+                self.assertLessEqual(len(ran)-count,positions.RECHECKS_PER_PASS,'within the per-pass cap')
                 # A person's corrected point in the owner is outside the token: it is read again within
                 # HUMAN_RECHECK_SECONDS and a change derives the source long before the safety net.
                 from rockingest_engine import human_positions

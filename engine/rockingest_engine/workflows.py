@@ -1252,8 +1252,10 @@ CATALOGUE_RECHECK_SECONDS = 300
 CATALOGUE_MIN_INTERVAL_SECONDS = 60
 # Retry and progress bookkeeping that keeps changing while nothing catalogue upkeep reads does.
 # The upkeep's own view of them is summarised directly in catalogue_token().
+# version_token_changes (migration_069, 19f) only mirrors writes to tables counted here or deliberately excluded, and its
+# prune deletes rows: counted, every churn write and every prune woke upkeep (sidecar-e7's 19f+h QA, 2026-11-22).
 CATALOGUE_CHURN_TABLES = ('units', 'execution_spans', 'inference_workers', 'provider_admissions', 'versions',
-                          'interpretation_runs', 'agent_attempts', 'audit', 'deliveries', 'settings')
+                          'interpretation_runs', 'agent_attempts', 'audit', 'deliveries', 'settings', 'version_token_changes')
 _catalogue_checked = None
 
 
