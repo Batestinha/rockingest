@@ -157,5 +157,85 @@ class OneOpenRecheckPerRoot(unittest.TestCase):
         self.assertIsNone(follow.open_location_recheck(FakeDb(), 'root'), 'only a location question')
 
 
+class AssemblySeal(unittest.TestCase):
+    def test_reuses_exact_verified_location_proof_without_writing_at_seal(self):
+        from contextlib import ExitStack
+        from rockingest_engine import (climb_approach_routing, climb_assembly, climb_assessment,
+            climb_omission_evidence, climb_preparation, climb_proposals, climb_requirements,
+            climb_work, original_signals)
+        from rockingest_engine.fact_revisions import wire_digest
+
+        version = {**Settle.VERSION, 'capture_closed': True, 'sha256': 'source-hash'}
+        candidate = {**meca(), 'missing': ['location'], 'dependencies': [],
+                     'evidenceRevisionIds': [], 'mediaSha256': wire_digest([])}
+        question = {'elements': ['location'], 'subjectIds': ['rock-subject'], 'pages': ['p35']}
+        receipt = {'policy': follow.POLICY, 'held': {'id': 'rock', 'kind': 'BOULDER', 'name': 'Rock'},
+                   'precision': 'SKETCH', 'reviews': [{'workId': 'completed-review'}]}
+        requirements = {}
+        row = {}
+        assembled = {'state': 'ready', 'candidate': candidate, 'dependency_sha256': 'dependency-hash'}
+        db = mock.Mock()
+        phase = 'plan'
+
+        def execute(sql, params=()):
+            result = mock.Mock()
+            result.fetchone.return_value = None
+            if sql.startswith('INSERT INTO climb_requirements') and phase == 'plan':
+                req_id, _, _, _, fingerprint, _, _ = params
+                requirements[req_id] = {'id': req_id, 'state': 'verified', 'receipt': receipt,
+                                        'input_sha256': fingerprint}
+            elif sql.startswith('UPDATE climb_requirements') and phase == 'plan':
+                pass
+            elif 'FROM climb_requirements WHERE id=%s' in sql:
+                result.fetchone.return_value = requirements.get(params[0])
+            elif 'FROM climb_requirements WHERE id=ANY' in sql:
+                result.fetchall.return_value = [requirements[i] for i in params[0]]
+            elif 'FROM climb_outbox' in sql:
+                result.fetchone.return_value = row
+            elif 'FROM climb_assemblies' in sql:
+                result.fetchone.return_value = assembled
+            elif 'FROM versions' in sql:
+                result.fetchone.return_value = version
+            elif 'FROM units' not in sql and 'FROM climb_withdrawal_requests' not in sql:
+                self.fail(sql)
+            return result
+
+        db.execute.side_effect = execute
+        with ExitStack() as patches:
+            for module, overrides in (
+                (climb_omission_evidence, {'questions': [question], 'manifest': ['p35'],
+                    'batches': [['p35']], 'evidence': ([{'id': 'p35'}], [])}),
+                (climb_work, {'outline_structure': None, 'media': ([], [])}),
+                (original_signals, {'absence_blockers': [], 'unreadable_note': '', 'unattributed_note': ''}),
+                (climb_assessment, {'add_unit': 'assessment'}),
+                (climb_preparation, {'reopen_superseded': None}),
+                (climb_assembly, {'snapshot': {}, 'compiler': None, 'source_rebuild_held': False,
+                    'processing_gate': True, 'inventory_current': True, 'bound_rows': []}),
+                (climb_proposals, {'review_held': False}),
+                (climb_approach_routing, {'verify_receipts': None}),
+            ):
+                for name, value in overrides.items():
+                    patches.enter_context(mock.patch.object(module, name, return_value=value))
+
+            omissions = climb_assessment.omissions(db, version, candidate, 'assembly')
+            self.assertEqual(omissions[0]['assessmentId'], 'completed-review')
+            candidate['requirementProofs'] = climb_requirements.proofs(db, requirements)
+            payload = {'operation': 'UPSERT', 'approvals': [],
+                       'records': [{'fields': {'climb': {'omissions': omissions}}}]}
+            digest = wire_digest(payload)
+            row.update(id='outbox', state='pending', source_id=SOURCE, version_id=version['id'],
+                       assembly_id='assembly', payload=payload, payload_sha256=digest)
+            request = {'schemaVersion': 1, 'contract': 'rocksuite.climb-seal.request.v1',
+                       'idempotencyKey': 'outbox', 'payloadSha256': digest}
+            phase = 'seal'
+            self.assertEqual(climb_assembly.proof(db, request, recent=False)['payloadSha256'], digest)
+
+            # A different question snapshot must not retrieve the old answer.
+            question['subjectIds'] = ['changed-subject']
+            with self.assertRaises(climb_assembly.EvidenceChanged) as error:
+                climb_assembly.proof(db, request, recent=False)
+            self.assertEqual(error.exception.check, 'omissions')
+
+
 if __name__ == '__main__':
     unittest.main()

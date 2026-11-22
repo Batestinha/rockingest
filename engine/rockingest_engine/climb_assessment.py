@@ -225,6 +225,8 @@ def ask(db, version, candidate, question, *, plan=True):
             reopen_superseded(db, unit_id)
             requirement = requirements.require(db, version['id'], candidate['id'],
                 'omission:'+element, inputs, work_ids=[unit_id])
+        elif element == 'location':
+            requirement = requirements.lookup(db, version['id'], candidate['id'], 'omission:'+element, inputs)
         check = db.execute("SELECT id,receipt FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",
                            (version['id'], key)).fetchone()
         receipt = check['receipt'] if check else None
@@ -269,7 +271,7 @@ def ask(db, version, candidate, question, *, plan=True):
             and not refused)
         if refused and plan:
             candidate['errors'] = sorted({*candidate.get('errors', []), *refused})
-        if requirement and str(requirement.get('reason') or '').startswith('recovery_stalled:') and requirement['state'] == 'pending':
+        if plan and requirement and str(requirement.get('reason') or '').startswith('recovery_stalled:') and requirement['state'] == 'pending':
             # Nothing live recovers what the source states (recovery_stalls): said, never left as owed work.
             candidate['errors'] = sorted({*candidate.get('errors', []), 'recovery_stalled:' + element})
             candidate.setdefault('pendingWork', []).append({'element': element, 'reason': requirement['reason']})

@@ -27,9 +27,20 @@ def current_generation_sql(work='w'):
         ORDER BY current_edge.generation DESC LIMIT 1)'''
 
 
-def require(db, version_id, resource, kind, inputs, *, work_ids=()):
+def identity(version_id, resource, kind, inputs):
     fingerprint = wire_digest({'policy': POLICY, 'kind': kind, 'input': inputs})
     identifier = stable_id(POLICY, version_id, resource, kind, fingerprint)
+    return identifier, fingerprint
+
+
+def lookup(db, version_id, resource, kind, inputs):
+    """Read the exact requirement without planning or relinking its work."""
+    identifier, _ = identity(version_id, resource, kind, inputs)
+    return db.execute('SELECT * FROM climb_requirements WHERE id=%s', (identifier,)).fetchone()
+
+
+def require(db, version_id, resource, kind, inputs, *, work_ids=()):
+    identifier, fingerprint = identity(version_id, resource, kind, inputs)
     # A freshly added unit's id is text; one read back from the database is a UUID.
     work_ids = [str(work) for work in work_ids]
     db.execute('''INSERT INTO climb_requirements(id,version_id,resource_key,kind,input_sha256,input,work_ids)
