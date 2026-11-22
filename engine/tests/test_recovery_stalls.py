@@ -257,6 +257,22 @@ class OnTheRealSchema(unittest.TestCase):
         db.execute("UPDATE climb_requirements SET reason='native_proof_revoked' WHERE id=%s", (row['id'],))
         self.assertFalse(stalls._set(db, row['id'], None), 'only a stall mark is ever cleared')
 
+    def test_a_reason_another_step_gave_a_pending_requirement_is_never_marked_over_nor_cleared(self):
+        from rockingest_engine import db as engine_db
+        from rockingest_engine import climb_requirements as requirements
+        db = engine_db.connect().__enter__()
+        self.addCleanup(db.rollback)
+        source, version = str(uuid4()), str(uuid4())
+        db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file',%s)", (source, source, 'stall ' + source[:8]))
+        db.execute('INSERT INTO versions(id,source_id,number) VALUES(%s,%s,1)', (version, source))
+        row = requirements.require(db, version, 'climb', 'omission:name', {'question': 'q'}, work_ids=[str(uuid4())])
+        db.execute("UPDATE climb_requirements SET reason='awaiting_operator' WHERE id=%s", (row['id'],))
+        self.assertFalse(stalls._set(db, row['id'], stalls.MARK + 'unplanned'), 'a foreign reason is never marked over')
+        self.assertFalse(stalls._set(db, row['id'], None), 'nor cleared')
+        self.assertEqual(db.execute('SELECT state,reason FROM climb_requirements WHERE id=%s', (row['id'],)).fetchone(),
+                         {'state': 'pending', 'reason': 'awaiting_operator'})
+        self.assertIn('AND r.reason IS NULL', stalls.STALE_SQL, 'and the scan never judges it')
+
 
 if __name__ == '__main__':
     unittest.main()
