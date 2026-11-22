@@ -1,6 +1,10 @@
 import unittest
 
-from rockingest_engine.roped_grades import aid_only, free_and_aid, french, printed_values, roman
+import datetime
+
+from rockingest_engine.roped_grades import aid_only, free_and_aid, french, printed_values, roman, scale_note
+
+CONVENTION = {'created_at': datetime.datetime(2026, 11, 12, 14, 0, tzinfo=datetime.timezone.utc)}
 
 
 class RopedGradeNotation(unittest.TestCase):
@@ -46,6 +50,31 @@ class RopedGradeNotation(unittest.TestCase):
         # A qualifier, a third grade or two aid grades keep the cell as printed.
         for printed in ('6b/A1 (1 passo)', '6c/A1 (7a+/b)', 'A3+/A4', 'IV, V/A1', 'A1', '6b', '6b?/A1', None):
             self.assertIsNone(free_and_aid(printed), printed)
+
+
+class TheScaleIsJudgedOnCertainReadings(unittest.TestCase):
+    """Cabo da Roca's Diedro mentiroso (2026-11-22): the table's "V+" and an uncertain image alternative "V+I"."""
+
+    table = {'id': 'g1', 'value': 'V+', 'uncertain': False}
+    image = {'id': 'g2', 'uncertain': True, 'value': {'type': 'source_alternatives', 'value': None,
+             'alternatives': [{'value': 'V+I'}, {'value': 'V+'}]}}
+
+    def test_an_uncertain_alternative_does_not_veto_the_stated_convention(self):
+        note, cited = scale_note([self.image, self.table, dict(self.table, id='g3')], CONVENTION)
+        self.assertIn('«V+»', note)
+        self.assertIn('2026-11-12', note)
+        self.assertEqual(cited['id'], 'g1', 'the statement cites a certain reading')
+
+    def test_all_uncertain_readings_are_judged_as_before(self):
+        self.assertEqual(scale_note([self.image], CONVENTION), (None, None))
+        alternatives = dict(self.image, value={'type': 'source_alternatives', 'value': None,
+                                                'alternatives': [{'value': '6a'}, {'value': '6a+'}]})
+        self.assertIn('«6a / 6a+»', scale_note([alternatives], None)[0])
+
+    def test_certain_readings_still_must_all_qualify(self):
+        self.assertEqual(scale_note([self.table, {'id': 'g4', 'value': 'V+I', 'uncertain': False}], CONVENTION), (None, None))
+        self.assertEqual(scale_note([self.table], None), (None, None), 'Roman numerals need the stated convention')
+        self.assertIn('a number with a, b or c', scale_note([{'id': 'g5', 'value': '6b+', 'uncertain': False}, self.image], None)[0])
 
 
 if __name__ == '__main__':

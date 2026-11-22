@@ -149,6 +149,24 @@ def restore(db, version):
     return [str(row['id']) for row in restored]
 
 
+def scale_note(free, convention):
+    """(note, the grade it cites) stating one climb's grade scale from its free-grade readings, or (None, None).
+
+    A climb with certain readings is judged on them: an uncertain alternative is a doubt about the value, not about the
+    scale. Cabo da Roca's Diedro mentiroso (2026-11-22): the text table prints "Grade V+" and the image an unexplained
+    "V+I"; the alternative kept the source's stated Roman-numeral convention from its V+, so it was delivered unscaled and
+    Rockexplorer showed no grade. A climb whose readings are all uncertain is judged on all of them, as before."""
+    judged = [grade for grade in free if not grade.get('uncertain')] or free
+    values = [value for grade in judged for value in printed_values(grade['value'])]
+    complete = bool(judged) and len(values) == sum(len(printed_values(grade['value'])) or 1 for grade in judged)
+    printed = ' / '.join(dict.fromkeys(values))
+    if complete and french(values):
+        return SYSTEM_NOTE.format(printed=printed), judged[0]
+    if complete and convention and all(french([value]) or roman(value) for value in values):
+        return ROMAN_NOTE.format(printed=printed, stated=convention['created_at'].date().isoformat()), judged[0]
+    return None, None
+
+
 def apply(db, version):
     """State the scale of French-notation roped grades and the aid grade of aid cells; deliver only what left before."""
     from .source_integrity import _deliver_batches, _withdraw_fact
@@ -180,16 +198,9 @@ def apply(db, version):
                     changed.extend(item for item in made if item)
             else:
                 free.append(grade)
-        values = [value for grade in free for value in printed_values(grade['value'])]
-        complete = free and len(values) == sum(len(printed_values(grade['value'])) or 1 for grade in free)
-        printed = ' / '.join(dict.fromkeys(values))
-        note = None
-        if complete and french(values):
-            note = SYSTEM_NOTE.format(printed=printed)
-        elif complete and convention and all(french([value]) or roman(value) for value in values):
-            note = ROMAN_NOTE.format(printed=printed, stated=convention['created_at'].date().isoformat())
+        note, cited = scale_note(free, convention)
         if note:
-            made = _stated(db, version, free[0], 'grade_system', SYSTEM, note)
+            made = _stated(db, version, cited, 'grade_system', SYSTEM, note)
             if made and any(grade['delivered'] for grade in free):
                 changed.append(made)
     if changed:
