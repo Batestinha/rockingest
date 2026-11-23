@@ -35,6 +35,8 @@ import logging
 import time
 import uuid
 
+from .climb_requirements import current_generation_sql
+
 ROOT_VALUE_SECONDS = 600
 AGE_CREDIT_PER_DAY = 0.5
 # Per seat-minute values run ~1.6x the per-call ones (a review is ~37 s), so age weighs 0.8 a day there: the 27-day Cabo
@@ -93,16 +95,22 @@ GUARD_SQL = '''SELECT EXISTS(SELECT 1 FROM dbos.workflow_status q WHERE q.queue_
 # Per open root of every current version: the held climbs it holds, each counted 1/n over its n holders. The walk goes
 # up from the held climbs (a climb is held by a root holding its subject or any ancestor of it), so it reads only the
 # held climbs' chains, not every root's descendants: 3.6 s for all sources on live (2026-11-21 13:45).
-CREDITS_SQL = r'''WITH RECURSIVE vs AS MATERIALIZED (SELECT DISTINCT i.version_id id FROM interpretation_units i
+CREDITS_SQL = rf'''WITH RECURSIVE vs AS MATERIALIZED (SELECT DISTINCT i.version_id id FROM interpretation_units i
         JOIN versions v ON v.id=i.version_id AND v.current JOIN sources s ON s.id=v.source_id AND s.retired_at IS NULL
         WHERE i.state NOT IN ('complete','excluded')),
     open_roots AS MATERIALIZED (SELECT i.id,i.version_id FROM interpretation_units i
         WHERE i.version_id IN (SELECT id FROM vs) AND i.state NOT IN ('complete','excluded')),
-    held AS MATERIALIZED (SELECT DISTINCT w.id climb,w.version_id,b.entity_key AS key FROM climb_work w
-        JOIN source_entity_bindings b ON b.source_subject_id=w.subject_id
-        WHERE w.version_id IN (SELECT id FROM vs) AND w.state NOT IN ('imported','withdrawn','superseded')
-        AND jsonb_typeof(w.blocker)='array' AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) c
-            WHERE c LIKE 'unfinished\_subject:%%' OR c='required_processing_pending')),
+    relevant_work AS MATERIALIZED (
+        SELECT w.id,w.version_id,w.source_id,w.subject_id,w.completed_generation,w.queued_generation,
+            w.blocker='["recovery_stalled:location"]'::jsonb location_recovery
+        FROM climb_work w WHERE w.version_id IN (SELECT id FROM vs)
+        AND w.state NOT IN ('imported','withdrawn','superseded')
+        AND jsonb_typeof(w.blocker)='array' AND (
+            (w.state='blocked' AND w.blocker='["recovery_stalled:location"]'::jsonb) OR
+            EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) c
+                WHERE c LIKE 'unfinished\_subject:%%' OR c='required_processing_pending'))),
+    held AS MATERIALIZED (SELECT DISTINCT w.id climb,w.version_id,b.entity_key AS key FROM relevant_work w
+        JOIN source_entity_bindings b ON b.source_subject_id=w.subject_id WHERE NOT w.location_recovery),
     up(climb,version_id,key,depth) AS (SELECT climb,version_id,key,0 FROM held
         UNION SELECT u.climb,u.version_id,e.parent_key,u.depth+1 FROM up u
             JOIN entities e ON e.version_id=u.version_id AND e.key=u.key WHERE e.parent_key IS NOT NULL AND u.depth<12),
@@ -120,8 +128,27 @@ CREDITS_SQL = r'''WITH RECURSIVE vs AS MATERIALIZED (SELECT DISTINCT i.version_i
                 FROM interpretation_findings f JOIN open_roots r ON r.id=f.interpretation_id
                 WHERE f.code='identity' AND f.state='open') x
             JOIN keys k ON k.version_id=x.version_id AND k.key=x.key),
-    pairs AS (SELECT DISTINCT u.climb,rk.root,rk.version_id FROM up u
-        JOIN root_keys rk ON rk.version_id=u.version_id AND rk.key=u.key),
+    pairs AS (SELECT u.climb,rk.root,rk.version_id FROM up u
+        JOIN root_keys rk ON rk.version_id=u.version_id AND rk.key=u.key
+        -- Direct current omission dependencies do not necessarily publish a
+        -- fact on the held subject or its ancestors. Credit only still-owed
+        -- native reviews, sharing one climb's credit across all holding roots.
+        UNION SELECT w.id,i.id,w.version_id FROM relevant_work w
+        JOIN sources s ON s.id=w.source_id AND s.climb_workflow='requirements-v1'
+        JOIN climb_dependencies d ON d.work_id=w.id AND d.generation={current_generation_sql()} AND d.blocking
+        JOIN climb_requirements r ON r.id=d.requirement_id AND r.version_id=w.version_id
+        JOIN LATERAL unnest(r.work_ids) native(id) ON true
+        JOIN LATERAL (SELECT u.input FROM units u WHERE u.id=native.id
+            AND u.version_id=w.version_id AND u.kind='review_interpretation'
+            AND u.receipt IS NULL AND u.completed_at IS NULL AND u.workflow_id IS NULL AND u.error_code IS NULL
+            AND u.eligible_at<=now() AND (u.retry_at IS NULL OR u.retry_at<=now()) OFFSET 0) u ON true
+        JOIN open_roots o ON o.id::text=u.input->>'rootId' AND o.version_id=w.version_id
+        JOIN interpretation_units i ON i.id=o.id AND i.state='verifying'
+        WHERE w.location_recovery AND r.kind='omission:location' AND r.state='pending' AND r.receipt IS NULL
+        AND r.reason='recovery_stalled:undispatched'
+        AND i.revision_id::text=u.input->>'revisionId'
+        AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
+        AND NOT EXISTS(SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=w.source_id AND h.released_at IS NULL)),
     counted AS (SELECT climb,root,version_id,count(*) OVER (PARTITION BY climb) n FROM pairs)
     SELECT version_id,root,sum(1.0/n)::float8 credit,count(*) held_any,count(*) FILTER (WHERE n=1) held_only
     FROM counted GROUP BY 1,2'''

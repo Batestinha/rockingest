@@ -326,3 +326,62 @@ class Credits(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class CurrentOmissionCredit(unittest.TestCase):
+    def test_direct_unanswered_location_reviews_gain_shared_credit_and_an_aged_turn(self):
+        import os
+
+        from psycopg.types.json import Jsonb
+        from rockingest_engine import climb_requirements, climb_work
+        from rockingest_engine.db import add_unit, connect, uid
+
+        if os.environ.get('ENGINE_DATABASE_URL') != 'postgres://postgres@127.0.0.1/rockingest_test':
+            self.skipTest('isolated PostgreSQL required')
+        source, version = uid(), uid()
+        root4, root6, stale = uid(), uid(), uid()
+        with connect() as db:
+            db.execute("INSERT INTO sources(id,identity,kind,display_name,climb_workflow) VALUES(%s,%s,'file','Fixture',%s)",
+                       (source,source,climb_work.POLICY))
+            db.execute("INSERT INTO versions(id,source_id,number) VALUES(%s,%s,1)",(version,source))
+            db.execute("INSERT INTO interpretation_runs(version_id,recipe) VALUES(%s,'fixture')",(version,))
+
+            def review(root, label, outdated=False):
+                revision = uid()
+                db.execute("""INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state,revision_id)
+                    VALUES(%s,%s,%s,'fixture','[]',1,'verifying',%s)""",(root,version,label,revision))
+                return add_unit(db,version,'review_interpretation',label,
+                                {'rootId':root,'revisionId':uid() if outdated else revision,'lane':'recovery'})
+
+            p4, p6 = review(root4,'pdf:4'), review(root6,'pdf:6')
+            stale_review = review(stale,'pdf:7',outdated=True)
+            work_ids = []
+            for n in range(8):
+                work, subject = uid(), uid()
+                work_ids.append(work)
+                db.execute("""INSERT INTO climb_work(id,source_id,version_id,subject_id,state,generation,queued_generation,
+                    completed_generation,blocker) VALUES(%s,%s,%s,%s,'blocked',7,7,7,%s)""",
+                    (work,source,version,subject,Jsonb(['recovery_stalled:location'])))
+                req = climb_requirements.require(db,version,f'fixture:{n}','omission:location',{},work_ids=[p4,p6,stale_review])
+                db.execute("UPDATE climb_requirements SET reason='recovery_stalled:undispatched' WHERE id=%s",(req['id'],))
+                climb_requirements.attach(db,work,7,[req])
+
+            def live():
+                return {(str(r['version_id']),str(r['root'])):{key:r[key] for key in ('credit','held_any','held_only')}
+                        for r in db.execute(root_value.CREDITS_SQL).fetchall() if str(r['version_id'])==version}
+
+            expected={'credit':4.,'held_any':8,'held_only':0}
+            values=live()
+            self.assertEqual(values,{(version,root4):expected,(version,root6):expected})
+            reviews=[unit(root4,version=version,waited=.51),unit(root6,version=version,waited=.86)]
+            ranked={'now':NOW,'held':values,'durations':None,'floor_room':0,'aged_floor_room':1}
+            self.assertEqual(schedule.choose(reviews,{},ranked=ranked)['id'],root6)
+            self.assertTrue(reviews[1]['aged_unit_floor'])
+
+            db.execute("UPDATE units SET error_code='operator_held:fixture' WHERE id=%s",(p6,))
+            db.execute("""UPDATE climb_work SET completed_generation=8 WHERE id=%s""",(work_ids[0],))
+            self.assertEqual(live(),{(version,root4):{'credit':7.,'held_any':7,'held_only':7}})
+            db.execute("""INSERT INTO climb_source_rebuilds(id,source_id,actor_id,reason)
+                VALUES(%s,%s,%s,'fixture')""",(uid(),source,uid()))
+            self.assertEqual(live(),{})
+            db.rollback()
