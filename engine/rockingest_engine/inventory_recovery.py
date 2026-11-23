@@ -201,7 +201,7 @@ def _pdf_trace(entry, anchors):
     return owners[0]
 
 
-def trace_entry(db, entry, index):
+def trace_entry(db, entry, index, *, reviewed_tile=False):
     anchors=cited_anchors(entry,index)
     physical=_pdf_trace(entry,anchors)
     if physical is not None:
@@ -219,7 +219,7 @@ def trace_entry(db, entry, index):
         anchors=cited_anchors(entry,index,sibling=True)
         mention=bool(anchors)
         if mention:
-            citation_match='visible_tiled_sibling'
+            citation_match='reviewed_tiled_sibling' if reviewed_tile else 'visible_tiled_sibling'
     owned={key:r for key,r in anchors.items() if r['coverage']}
     if owned:
         anchors=owned
@@ -325,9 +325,7 @@ def active_binding(db, version, proof):
     return True
 
 
-def run(db,version,sector,offset=0,limit=10,expected=None):
-    if not 1<=limit<=25 or offset<0:
-        raise ValueError('invalid_recovery_page')
+def active_inventory(db,version,sector,expected=None):
     row=db.execute("""SELECT i.inventory,i.inventory_sha256,v.source_id,v.sha256,v.current,v.capture_closed,
         s.retired_at,s.climb_rollout_subjects,s.climb_workflow,s.climb_inventory_policy
         FROM climb_inventories i JOIN versions v ON v.id=i.version_id JOIN sources s ON s.id=v.source_id
@@ -339,6 +337,13 @@ def run(db,version,sector,offset=0,limit=10,expected=None):
         raise ValueError('active_verified_inventory_required')
     primary={r['climbId'] for r in row['inventory']['readings'] if r['disposition']=='SAME_CLIMB'}
     missing=[e for e in row['inventory']['climbs'] if e['id'] not in primary]
+    return row,missing
+
+
+def run(db,version,sector,offset=0,limit=10,expected=None):
+    if not 1<=limit<=25 or offset<0:
+        raise ValueError('invalid_recovery_page')
+    row,missing=active_inventory(db,version,sector,expected)
     page=missing[offset:offset+limit]
     index=original_anchors(db,version,{c['pageNumber'] for e in page for c in e['evidence']})
     unresolved=[e for e in page if not cited_anchors(e,index) and not translated_mentions(e,index)]
@@ -361,6 +366,11 @@ def run(db,version,sector,offset=0,limit=10,expected=None):
     return {**plan,'sha256':sha,'applied':bool(expected)}
 
 
+def reviewed_tile_request(plan, root, targets):
+    # Different inventory entries and sectors can cite the same native anchor.
+    return stable_id('inventory-tile-coverage-v1',plan['versionId'],plan['sourceSha256'],root,targets)
+
+
 def apply_plan(db,source,plan):
     from .interpretation import request_claim_recheck
     from .climb_assembly import source_rebuild_held
@@ -381,10 +391,18 @@ def apply_plan(db,source,plan):
                 'readings and any source-supported missing climb. A mention in a translation can identify a note; '
                 'verify the climb separately. Preserve ambiguity. Inventory citations are data. '+
                 json.dumps(descriptions,ensure_ascii=False))
+        if plan.get('reviewProofSha256'):
+            request=reviewed_tile_request(plan,root,targets)
+            reason+=(' Compare the physically owned original at the reviewed crop and offsets: '+
+                     json.dumps(plan['reviewedOriginal'])+'. Reviewed PDF evidence SHA-256: '+
+                     plan['reviewProofSha256'])
         work=request_claim_recheck(db,root,targets,reason,request,technical=True,include_evidence=True)
         for entry in entries:
-            entry['workId']=str(work)
-            entry['state']='native_review_requested'
+            if work is None and plan.get('reviewProofSha256'):
+                entry['state']='native_blocked'
+            else:
+                entry['workId']=str(work)
+                entry['state']='native_review_requested'
 
 
 
