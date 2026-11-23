@@ -1070,12 +1070,14 @@ def advance_source_once(version_id,unit_id):
         # All progress reconciliation takes the source lock before page locks.
         call(db.execute,'SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version_id,))
         from .throughput import record_pages
-        unit=db.execute('SELECT input FROM units WHERE id=%s',(unit_id,)).fetchone()
+        unit=db.execute('SELECT input,kind FROM units WHERE id=%s',(unit_id,)).fetchone()
         interpretation_id=unit['input'].get('interpretationId') if unit else None
         row=db.execute('SELECT page_ids FROM interpretation_units WHERE id=%s',
                        (interpretation_id,)).fetchone() if interpretation_id else None
         if row:call(record_pages,db,version_id,row['page_ids'])
-        if unit_id:
+        # Topo work still advances scheduling. The final verifier owns its
+        # exact photo-preparation wake, and intermediate rounds owe no wake.
+        if unit_id and (unit is None or unit['kind'] not in ('climb_topo_cleanup', 'climb_topo_verify')):
             from .climb_assembly import request
             call(request,db,version_id,unit_id=unit_id)
         call(schedule_next,db,version_id)
