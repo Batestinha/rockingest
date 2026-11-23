@@ -5,9 +5,11 @@ use the same bounded ink removal and independent quality check. Originals are
 immutable. A failed/unrun job never becomes a preservation decision.
 """
 import copy
+from datetime import datetime
 import hashlib
 import io
 import json
+import math
 import time
 
 import jsonschema
@@ -198,6 +200,55 @@ def original_pdf_photo(original):
 PASS_LIMIT = 16  # versions one selection may pass over before the run ends
 
 
+BACKGROUND_THROTTLE = '/run/topomare/workload-summary/background-throttle.json'
+IO_BUSY_AT = 5.0
+PRESSURE_MAX_AGE_SECONDS = 30
+
+
+def _fresh_observation(value, now):
+    if not isinstance(value, str):
+        return False
+    try:
+        observed = datetime.fromisoformat(value)
+        return observed.tzinfo is not None and abs(now - observed.timestamp()) <= PRESSURE_MAX_AGE_SECONDS
+    except (ValueError, OverflowError, OSError):
+        return False
+
+
+def host_busy(*, load=None, state_path=BACKGROUND_THROTTLE, now=None):
+    """Admit the next cleanup only with a fresh public guard reading and room under the configured load limit."""
+    import os
+    from .topo_repair import WORK_LOAD_LIMIT
+    load1 = (load or os.getloadavg)()[0]
+    if load1 >= WORK_LOAD_LIMIT:
+        return 'load %.2f >= %.2f' % (load1, WORK_LOAD_LIMIT)
+    try:
+        # Open by name on each admission: Platform atomically replaces this file.
+        with open(state_path) as handle:
+            state = json.load(handle)
+    except (OSError, ValueError):
+        return 'host pressure summary unavailable'
+    now = time.time() if now is None else now
+    if (not isinstance(state, dict) or state.get('schemaVersion') != 'topomare.background-throttle.v1'
+            or not _fresh_observation(state.get('observedAt'), now)):
+        return 'host pressure summary invalid or stale'
+    signals = state.get('signals')
+    guard = signals.get('pressureGuard') if isinstance(signals, dict) else None
+    if not isinstance(guard, dict) or not _fresh_observation(guard.get('observedAt'), now):
+        return 'host pressure guard unavailable or stale'
+    io10, streak, emergency = signals.get('protectedIo'), guard.get('consecutiveIoSamples'), guard.get('emergencyMode')
+    starving, throttled = state.get('starving'), state.get('throttled')
+    if (type(io10) not in (int, float) or not 0 <= io10 <= 100 or not math.isfinite(io10)
+            or type(streak) is not int or streak < 0
+            or any(type(flag) is not bool for flag in (emergency, starving, throttled))):
+        return 'host pressure guard invalid'
+    if io10 >= IO_BUSY_AT or streak or emergency:
+        return f'io {io10:.2f}, consecutive {streak}, emergency {emergency}'
+    if starving or throttled:
+        return 'host background work is being held'
+    return None
+
+
 def work(model, deadline):
     """Native timer lane; no provider call or long transaction while inpainting."""
     from .topo_repair import RepairYielded
@@ -211,6 +262,11 @@ def work(model, deadline):
             # Versions whose cleanups preparation() admitted none of in this run (see below).
             passed = []
             while time.monotonic() < deadline:
+                busy = host_busy()
+                if busy:
+                    # Background work yields to the people using the apps (user rule 2026-11-09); the timer starts it again.
+                    print('photo cleanup stops for this run:', busy, flush=True)
+                    return
                 with connect() as db:
                     if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']: return
                     from .climb_work import preparation_sql
