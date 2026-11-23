@@ -385,3 +385,40 @@ class CurrentOmissionCredit(unittest.TestCase):
                 VALUES(%s,%s,%s,'fixture')""",(uid(),source,uid()))
             self.assertEqual(live(),{})
             db.rollback()
+
+    def test_open_identity_finding_alone_credits_its_held_root(self):
+        import os
+
+        from psycopg.types.json import Jsonb
+        from rockingest_engine.db import add_unit, connect, uid
+
+        if os.environ.get('ENGINE_DATABASE_URL') != 'postgres://postgres@127.0.0.1/rockingest_test':
+            self.skipTest('isolated PostgreSQL required')
+        source, version, root, revision, finding, key, subject = (uid() for _ in range(7))
+        with connect() as db:
+            db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file','Fixture')",(source,source))
+            db.execute("INSERT INTO versions(id,source_id,number) VALUES(%s,%s,1)",(version,source))
+            db.execute("INSERT INTO interpretation_runs(version_id,recipe) VALUES(%s,'fixture')",(version,))
+            db.execute("""INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state)
+                VALUES(%s,%s,'pdf:1','fixture','[]',1,'verifying')""",(root,version))
+            native = add_unit(db,version,'understand','fixture',{'rootId':root})
+            db.execute("""INSERT INTO interpretation_revisions(id,interpretation_id,work_id,graph_blob,validation)
+                VALUES(%s,%s,%s,'fixture','{}')""",(revision,root,native))
+            db.execute("""INSERT INTO interpretation_findings(id,interpretation_id,target,property,code,details,state,
+                first_revision_id,last_revision_id) VALUES(%s,%s,'target','identity','identity',%s,'open',%s,%s)""",
+                (finding,root,Jsonb({'subjectKey':key}),revision,revision))
+            db.execute("INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)",(subject,source))
+            db.execute("""INSERT INTO entities(key,version_id,kind,name,source_label,identity_path,citation)
+                VALUES(%s,%s,'problem','Fixture','','[]','{}')""",(key,version))
+            db.execute("INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES(%s,%s)",(key,subject))
+            db.execute("INSERT INTO climb_work(id,source_id,version_id,subject_id,state,blocker) VALUES(%s,%s,%s,%s,'blocked',%s)",
+                       (uid(),source,version,subject,Jsonb([f'unfinished_subject:{key}'])))
+
+            def credits():
+                return [{k: row[k] for k in ('credit','held_any','held_only')}
+                        for row in db.execute(root_value.CREDITS_SQL).fetchall() if str(row['root'])==root]
+
+            self.assertEqual(credits(),[{'credit':1.,'held_any':1,'held_only':1}])
+            db.execute("UPDATE interpretation_findings SET state='resolved' WHERE id=%s",(finding,))
+            self.assertEqual(credits(),[])
+            db.rollback()

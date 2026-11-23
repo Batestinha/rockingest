@@ -95,7 +95,7 @@ GUARD_SQL = '''SELECT EXISTS(SELECT 1 FROM dbos.workflow_status q WHERE q.queue_
 # Per open root of every current version: the held climbs it holds, each counted 1/n over its n holders. The walk goes
 # up from the held climbs (a climb is held by a root holding its subject or any ancestor of it), so it reads only the
 # held climbs' chains, not every root's descendants: 3.6 s for all sources on live (2026-11-21 13:45).
-CREDITS_SQL = rf'''WITH RECURSIVE vs AS MATERIALIZED (SELECT DISTINCT i.version_id id FROM interpretation_units i
+CREDITS_SQL = r'''WITH RECURSIVE vs AS MATERIALIZED (SELECT DISTINCT i.version_id id FROM interpretation_units i
         JOIN versions v ON v.id=i.version_id AND v.current JOIN sources s ON s.id=v.source_id AND s.retired_at IS NULL
         WHERE i.state NOT IN ('complete','excluded')),
     open_roots AS MATERIALIZED (SELECT i.id,i.version_id FROM interpretation_units i
@@ -135,7 +135,7 @@ CREDITS_SQL = rf'''WITH RECURSIVE vs AS MATERIALIZED (SELECT DISTINCT i.version_
         -- native reviews, sharing one climb's credit across all holding roots.
         UNION SELECT w.id,i.id,w.version_id FROM relevant_work w
         JOIN sources s ON s.id=w.source_id AND s.climb_workflow='requirements-v1'
-        JOIN climb_dependencies d ON d.work_id=w.id AND d.generation={current_generation_sql()} AND d.blocking
+        JOIN climb_dependencies d ON d.work_id=w.id AND d.generation=__CURRENT_EDGE_GENERATION__ AND d.blocking
         JOIN climb_requirements r ON r.id=d.requirement_id AND r.version_id=w.version_id
         JOIN LATERAL unnest(r.work_ids) native(id) ON true
         JOIN LATERAL (SELECT u.input FROM units u WHERE u.id=native.id
@@ -151,7 +151,7 @@ CREDITS_SQL = rf'''WITH RECURSIVE vs AS MATERIALIZED (SELECT DISTINCT i.version_
         AND NOT EXISTS(SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=w.source_id AND h.released_at IS NULL)),
     counted AS (SELECT climb,root,version_id,count(*) OVER (PARTITION BY climb) n FROM pairs)
     SELECT version_id,root,sum(1.0/n)::float8 credit,count(*) held_any,count(*) FILTER (WHERE n=1) held_only
-    FROM counted GROUP BY 1,2'''
+    FROM counted GROUP BY 1,2'''.replace('__CURRENT_EDGE_GENERATION__', current_generation_sql(), 1)
 
 
 def enabled(db, *, clock=time.monotonic):
