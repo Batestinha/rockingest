@@ -501,7 +501,7 @@ describe('an outline written after delivery keeps the places the owner holds',()
         records:[archived,{...archived,record:{...archived.record,id:twin}}],
         heads:[{climb_id:climb,revision:2,revision_id:revision,operation:'WITHDRAW' as const,context_ids:[]}]}};
     const proof={climbId:climb,withdrawRevisionId:revision,contextIds:[held]};
-    const sector=(value:typeof base & {archivedContext?:typeof proof})=>
+    const sector=(value:Parameters<typeof assembleClimb>[0])=>
       assembleClimb(value).records.find(r=>r.fields.kind==='SECTOR')!.id;
     expect(sector({...base,archivedContext:proof})).toBe(held);
     expect(sector(base)).toBe(newId);
