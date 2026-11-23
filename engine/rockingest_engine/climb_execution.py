@@ -104,6 +104,7 @@ def hand_off(version_id):
 
 def stages():
     from .climb_assembly import maintain, resume_deliveries
+    from .climb_release import dispatch_final_question
     from .interpretation_schedule import schedule
     from .topo_cleanup_recovery import sweep
     from .topo_pixel_cleanup import sweep as recover_pixels
@@ -111,7 +112,8 @@ def stages():
     from .topo_clean_reuse import sweep as reuse_clean_pixels
     from .climb_inventory_coverage import maintain as inventory_coverage
     from .inventory_recovery import maintain as recover_entries
-    return [('completion',maintain),('inventory_coverage',inventory_coverage),('inventory_entries',recover_entries),('preparation',preparation),('native_admission',schedule),('deliveries',resume_deliveries),
+    return [('completion',maintain),('inventory_coverage',inventory_coverage),('inventory_entries',recover_entries),
+            ('final_question',dispatch_final_question),('preparation',preparation),('native_admission',schedule),('deliveries',resume_deliveries),
             ('topo_escalations',sweep),('topo_pixels',recover_pixels),('topo_masks',recover_masks),('topo_clean_reuse',reuse_clean_pixels)]
 
 

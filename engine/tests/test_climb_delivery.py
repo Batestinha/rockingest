@@ -365,6 +365,65 @@ class ClimbDeliveryTests(unittest.TestCase):
             climb_topos.wake_prepared(db, unit, receipt)
         self.assertEqual(generations(), expected)
 
+    def test_final_omission_question_admission_uses_current_evidence_and_normal_queue(self):
+        from rockingest_engine import climb_execution, climb_release, climb_requirements
+        from rockingest_engine.db import enqueue
+
+        fixtures.save_settings(self, {'configuration': {}, 'revision': 1})
+        f = self.fixture()
+        self.assertIn('final_question', dict(climb_execution.stages()))
+        dispatch = dict(climb_execution.stages())['final_question']
+        with connect() as db, db.transaction(force_rollback=True):
+            db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=%s", (f['source'],))
+            work, subject = uid(), uid()
+            db.execute("""INSERT INTO climb_work(id,source_id,version_id,subject_id,state,generation,queued_generation,
+                          completed_generation,blocker) VALUES(%s,%s,%s,%s,'blocked',3,3,2,'["pending_work:name"]')""",
+                       (work, f['source'], f['version'], subject))
+            ordinary = add_unit(db, f['version'], 'climb_assess', 'ordinary', {})
+            ordinary_workflow = f'unit:{ordinary}:0'
+            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (ordinary_workflow, ordinary))
+            enqueue(db, 'unit', ordinary_workflow, [ordinary, 0], queue='inference', priority=9)
+            unit = add_unit(db, f['version'], 'climb_verify_absence', 'last-name-question', {'elements': ['name']})
+            req = climb_requirements.require(db, f['version'], subject, 'omission:name', {'element': 'name'}, work_ids=[unit])
+            climb_requirements.attach(db, work, 2, [req])
+            # An already populated cache must not authorize stale work or bypass a hold.
+            with patch.dict(climb_release._cache, {'at': None, 'tiers': {}}):
+                self.assertEqual(climb_release.release_priority(db, unit), climb_release.ONE_ANSWER_PRIORITY)
+            with patch.object(climb_release, '_current', return_value={'one_answer_climbs': [work]}):
+                for gated, args in [
+                    ('UPDATE settings SET paused=true WHERE id=1', ()),
+                    ('UPDATE sources SET climb_rollout_subjects=ARRAY[]::uuid[] WHERE id=%s', (f['source'],)),
+                    ('UPDATE versions SET current=false WHERE id=%s', (f['version'],)),
+                    ("UPDATE units SET error_code='operator_held:review' WHERE id=%s", (unit,)),
+                    ("UPDATE units SET retry_at=now()+interval '1 hour' WHERE id=%s", (unit,)),
+                    ("UPDATE climb_work SET blocker='[\"operator_held:location\"]' WHERE id=%s", (work,)),
+                    ("UPDATE climb_work SET completed_generation=3 WHERE id=%s", (work,)),
+                    ("INSERT INTO climb_source_rebuilds(id,source_id,reason) VALUES(%s,%s,'test hold')", (uid(), f['source'])),
+                ]:
+                    with self.subTest(gate=gated), db.transaction(force_rollback=True):
+                        db.execute(gated, args)
+                        self.assertIsNone(dispatch(db))
+                other = climb_requirements.require(db, f['version'], subject, 'photo-preparation', {'assetId': uid()})
+                with db.transaction(force_rollback=True):
+                    climb_requirements.attach(db, work, 2, [other])
+                    self.assertIsNone(dispatch(db))
+                with db.transaction(force_rollback=True):
+                    sibling = add_unit(db, f['version'], 'climb_assess', 'unanswered-sibling', {})
+                    db.execute('UPDATE climb_requirements SET work_ids=array_append(work_ids,%s::uuid) WHERE id=%s',
+                               (sibling, req['id']))
+                    self.assertIsNone(dispatch(db))
+                self.assertEqual(dispatch(db), f'unit:{unit}:0')
+                self.assertIsNone(dispatch(db))
+            rows = db.execute("""SELECT workflow_uuid,priority,status FROM dbos.workflow_status
+                    WHERE workflow_uuid=ANY(%s) ORDER BY priority""", ([ordinary_workflow, f'unit:{unit}:0'],)).fetchall()
+            self.assertEqual([(r['priority'], r['status']) for r in rows], [(3, 'ENQUEUED'), (9, 'ENQUEUED')])
+            self.assertEqual(db.execute('SELECT input,receipt FROM units WHERE id=%s', (unit,)).fetchone(),
+                             {'input': {'elements': ['name']}, 'receipt': None})
+            self.assertEqual(db.execute('SELECT state,receipt FROM climb_requirements WHERE id=%s', (req['id'],)).fetchone(),
+                             {'state': 'pending', 'receipt': None})
+            self.assertEqual(db.execute("SELECT count(*) n FROM audit WHERE resource_id=%s AND action='rocksuite.final_question_enqueued'",
+                                        (work,)).fetchone()['n'], 1)
+
     def test_old_trace_failure_retries_technical_cleanup_before_reopening_source_evidence(self):
         from rockingest_engine import topo_cleanup_recovery as recovery
         f=self.fixture();root='old-trace-'+uid()

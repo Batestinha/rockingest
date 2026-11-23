@@ -22,7 +22,7 @@ RELEASE_SECONDS = 120
 FEW = 5
 ONE_ANSWER_PRIORITY = 3
 FEW_ANSWERS_PRIORITY = 4
-_cache = {'at': None, 'tiers': {}}
+_cache = {'at': None, 'tiers': {}, 'one_answer_climbs': []}
 
 NEEDED_SQL = f'''SELECT cw.id AS climb, array_agg(DISTINCT u.id::text) FILTER (WHERE u.receipt IS NULL) AS open_units
     FROM climb_work cw
@@ -49,13 +49,18 @@ def tiers_from(rows):
     return tiers
 
 
-def tiers(db, *, clock=time.monotonic):
-    """{open unit id (text): priority} for the units whose answers release climbs, cached for RELEASE_SECONDS."""
+def _current(db, clock=time.monotonic):
     now = clock()
     if _cache['at'] is None or now - _cache['at'] >= RELEASE_SECONDS:
-        _cache['tiers'] = tiers_from(db.execute(NEEDED_SQL).fetchall())
-        _cache['at'] = now
-    return _cache['tiers']
+        rows = db.execute(NEEDED_SQL).fetchall()
+        _cache.update(at=now, tiers=tiers_from(rows),
+                      one_answer_climbs=[str(r['climb']) for r in rows if len(r['open_units'] or []) == 1])
+    return _cache
+
+
+def tiers(db, *, clock=time.monotonic):
+    """{open unit id (text): priority} for the units whose answers release climbs, cached for RELEASE_SECONDS."""
+    return _current(db, clock)['tiers']
 
 
 def units(db, *, clock=time.monotonic):
@@ -70,3 +75,60 @@ def releases(db, unit_id):
 def release_priority(db, unit_id):
     """ONE_ANSWER_PRIORITY / FEW_ANSWERS_PRIORITY for a releasing unit, else None."""
     return tiers(db).get(str(unit_id))
+
+
+# A source's ordinary extract seat can be held for hours by a queued question
+# at priority 9. A priority-3 final question behind it never reaches DBOS.
+# Use the cached tiers as a shortlist only. Recheck the current generation and
+# every remaining blocking requirement before using one shared queue position.
+FINAL_QUESTION_SQL = f'''SELECT u.id,u.kind,u.attempt,w.id work_id,r.id requirement_id
+    FROM climb_work w JOIN versions v ON v.id=w.version_id AND v.source_id=w.source_id AND v.current
+    JOIN sources s ON s.id=v.source_id AND s.climb_workflow='requirements-v1' AND s.retired_at IS NULL
+    JOIN climb_dependencies d ON d.work_id=w.id AND d.blocking AND d.generation={current_generation_sql('w')}
+    JOIN climb_requirements r ON r.id=d.requirement_id AND r.version_id=v.id
+    -- Look up the listed unit IDs. A source can have 20,000 open questions.
+    -- Its version is an integrity check after that lookup.
+    JOIN units u ON u.id=ANY(r.work_ids) AND u.version_id IS NOT DISTINCT FROM r.version_id
+    WHERE w.id=ANY(%s::uuid[]) AND w.state='blocked' AND (w.retry_at IS NULL OR w.retry_at<=now())
+    AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
+    AND starts_with(r.kind,'omission:') AND r.state='pending' AND r.receipt IS NULL
+    AND w.blocker IN (jsonb_build_array('pending_work:'||split_part(r.kind,':',2)),
+                      jsonb_build_array('recovery_stalled:'||split_part(r.kind,':',2)))
+    AND NOT EXISTS (SELECT 1 FROM climb_dependencies other JOIN climb_requirements pending ON pending.id=other.requirement_id
+        WHERE other.work_id=w.id AND other.generation=d.generation AND other.blocking AND other.requirement_id<>r.id
+        AND NOT (pending.state IN ('verified','absent') AND pending.receipt IS NOT NULL))
+    AND NOT EXISTS (SELECT 1 FROM units sibling WHERE sibling.id=ANY(r.work_ids) AND sibling.id<>u.id AND sibling.receipt IS NULL)
+    AND u.kind IN ('climb_verify_absence','climb_assess')
+    AND u.receipt IS NULL AND u.workflow_id IS NULL AND u.error_code IS NULL
+    AND u.eligible_at<=now() AND (u.retry_at IS NULL OR u.retry_at<=now())
+    AND NOT EXISTS (SELECT 1 FROM climb_source_rebuilds hold WHERE hold.source_id=s.id AND hold.released_at IS NULL)
+    AND NOT EXISTS (SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id AND a.state='running')
+    ORDER BY (u.kind='climb_verify_absence') DESC,u.eligible_at,u.ordinal,w.id
+    LIMIT 1 FOR NO KEY UPDATE OF v,w,u SKIP LOCKED'''
+
+
+def dispatch_final_question(db):
+    """Expose one ready omission question to the normal two-slot inference queue."""
+    from .db import audit, enqueue
+    from .inference_admission import dispatch_paused
+    if dispatch_paused() or db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
+        return None
+    if not db.execute("SELECT pg_try_advisory_xact_lock(hashtext('rockingest-final-question')) AS locked").fetchone()['locked']:
+        return None
+    if db.execute("""SELECT 1 FROM dbos.workflow_status WHERE queue_name='inference'
+            AND status IN ('ENQUEUED','PENDING') AND priority BETWEEN %s AND %s LIMIT 1""",
+            (ONE_ANSWER_PRIORITY, FEW_ANSWERS_PRIORITY)).fetchone():
+        return None
+    shortlist = _current(db)['one_answer_climbs']
+    if not shortlist:
+        return None
+    row = db.execute(FINAL_QUESTION_SQL, (shortlist,)).fetchone()
+    if not row:
+        return None
+    workflow = f"unit:{row['id']}:{row['attempt']}"
+    db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, row['id']))
+    enqueue(db, 'unit', workflow, [str(row['id']), row['attempt']], queue='inference', priority=ONE_ANSWER_PRIORITY)
+    audit(db, None, 'rocksuite.final_question_enqueued', row['work_id'],
+          {'unitId': str(row['id']), 'requirementId': str(row['requirement_id']), 'workflowId': workflow,
+           'kind': row['kind'], 'priority': ONE_ANSWER_PRIORITY})
+    return workflow
