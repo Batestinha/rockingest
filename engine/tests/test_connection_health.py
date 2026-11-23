@@ -43,25 +43,22 @@ class ConnectionHealthTests(unittest.TestCase):
         settings={'revision':1,'configuration':config}
         with connect() as db:
             db.execute('UPDATE settings SET configuration=%s WHERE id=1',(Jsonb(config),))
-        from climbing_ingest_worker.task_routing import ordered_choices
-        keys={}
-        while len(keys)<2:
-            key=uid();keys.setdefault(ordered_choices(config['routing']['tasks']['topo_verification'],key)[0]['provider'],key)
         with patch.object(provider,'native_api',return_value=('{"ok":true}',{})) as native:
-            for name,job in keys.items():
-                self.assertEqual(provider.invoke('topo_verification',job,{},job,0,settings)['provider']['provider'],name)
+            # Configured prior, not a work-id hash: OpenAI, then Claude, then Grok.
+            job=uid()
+            self.assertEqual(provider.invoke('topo_verification',job,{},job,0,settings)['provider']['provider'],'openai')
             with connect() as db:health.failed(db,accounts[1],'agent_auth_revoked')
             job=uid()
-            self.assertEqual(provider.invoke('topo_verification',job,{},job,7,settings)['provider']['provider'],'openai')
+            self.assertEqual(provider.invoke('topo_verification',job,{},job,0,settings)['provider']['provider'],'openai')
             with connect() as db:
                 db.execute("INSERT INTO cooldowns VALUES(%s,now()+interval '1 hour','subscription_rate_limited')",
                            ('provider:'+accounts[0]['id'],))
             job=uid()
-            self.assertEqual(provider.invoke('topo_verification',job,{},job,8,settings)['provider']['provider'],'xai')
-            self.assertEqual(native.call_count,4)
+            self.assertEqual(provider.invoke('topo_verification',job,{},job,0,settings)['provider']['provider'],'xai')
+            self.assertEqual(native.call_count,3)
 
     def test_equal_primaries_take_a_route_offset_but_not_an_attempt(self):
-        # With equal primaries a work item always started on its own primary.
+        # Equal primaries share a configured order. A route offset moves past an unanswered route; the attempt does not.
         from rockingest_engine import provider_admission as admission
         from climbing_ingest_worker.task_routing import ordered_choices
         names=('openai','anthropic','xai')

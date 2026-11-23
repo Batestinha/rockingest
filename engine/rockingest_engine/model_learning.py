@@ -171,6 +171,7 @@ def maintain(db):
 
 def decorate(db, configuration, requests):
     """Called under the existing global admission lock; no experiment races."""
+    from climbing_ingest_worker.task_routing import ordered_choices
     for request in requests:
         task = request['task']
         if request.get('health_probe') or request.get('pinned') or not request.get('unit_id'):
@@ -183,21 +184,23 @@ def decorate(db, configuration, requests):
         if not pool:
             continue
         by_key = {p.key(c): c for c in pool}
-        order = [p.key(c) for c in saved['ordering'] if p.key(c) in by_key] if saved else []
-        order += [k for k in by_key if k not in order]
+        policy = configuration['routing']['tasks'][task]
+        configured = [c for c in ordered_choices(policy, request['work_id']) if p.key(c) in by_key]
+        stats = (saved or {}).get('statistics') or {}
+        order = [k for k in p.performance_order(configured, pool, stats) if k in by_key]
         blocked={r['challenger'] for r in db.execute("SELECT challenger FROM model_routing_trials WHERE task=%s AND state='reverted'",(task,))}
         order=[k for k in order if k not in blocked]
-        if request['quality_first'] and (not saved or not order or not db.execute(
-                """SELECT 1 FROM model_routing_trials WHERE task=%s AND challenger=%s AND state='promoted'""",
-                (task,order[0])).fetchone()):
+        if not order:
             continue
-        offset = 0 if request['quality_first'] else request['route_offset'] or request['attempt']
-        if order:
-            offset %= len(order); order = order[offset:] + order[:offset]
-        # Subscriptions first; within each access tier Grok stays the last resort (owner
-        # decision 2026-10-24). Neither a learned order nor attempt rotation may make it
-        # primary: on 2026-11-18 it led topo verification and timed out at 240 s per call.
-        order.sort(key=lambda k: (by_key[k]['accessType'] != 'subscription', by_key[k]['provider'] == LAST_RESORT))
+        # Quality-first reads use the same order and do not rotate away from it.
+        if not request['quality_first']:
+            offset = request['route_offset'] or request['attempt'] or 0
+            offset %= len(order)
+            order = order[offset:] + order[:offset]
+        # Grok stayed last after it led topo verification and timed out at 240 s (2026-11-18).
+        # That hold is only the no-measurement prior. Measurements may rank it first.
+        if not p.any_measured(stats):
+            order.sort(key=lambda k: by_key[k]['provider'] == LAST_RESORT)
         prior = db.execute('SELECT * FROM model_routing_decisions WHERE work_id=%s AND attempt=%s AND task=%s',
                            (request['work_id'], request['attempt'], task)).fetchone()
         challenger = None
@@ -207,7 +210,7 @@ def decorate(db, configuration, requests):
             k = prior['configuration_key']
             # A replay may not silently switch configurations if access changed.
             order = [k] if k in order else []
-        elif order:
+        elif order and not request['quality_first']:
             used = model_trials.allowance(db)
             cap = min(12, config['maxDailyExplorations'])
             preferred_access = by_key[order[0]]['accessType']

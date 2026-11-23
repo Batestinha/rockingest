@@ -16,16 +16,18 @@ def policies(primary=None,fallbacks=None):
 
 
 class EqualPrimaryTests(unittest.TestCase):
-    def test_equal_primaries_rotate_deterministically_before_grok(self):
+    def test_configured_order_does_not_hash_the_work_id(self):
+        # The prior with no measurements: gpt-6.1-sol, claude-opus-5-5, grok-4.7.
+        # sha256(work_id) % primaryCount used to ask some units for Claude first.
         policy={'primary':configuration('gpt-6.1-sol'),'fallbacks':[
             configuration('claude-opus-5-5',provider='anthropic'),configuration('grok-4.7',provider='xai')],
             'primaryCount':2}
-        seen=set()
+        expect=['openai','anthropic','xai']
         for work in range(50):
-            ordered=routing.ordered_choices(policy,str(work));seen.add(ordered[0]['provider'])
-            self.assertEqual(ordered[-1]['provider'],'xai')
+            ordered=routing.ordered_choices(policy,str(work))
+            self.assertEqual([item['provider'] for item in ordered],expect)
+            self.assertEqual([item['model'] for item in ordered],['gpt-6.1-sol','claude-opus-5-5','grok-4.7'])
             self.assertEqual(ordered,routing.ordered_choices(policy,str(work)))
-        self.assertEqual(seen,{'openai','anthropic'})
         with self.assertRaises(ValueError):routing.ordered_choices({**policy,'primaryCount':4},'work')
 
 def account(id,model='gpt-6-luna',settings=None,vision=True,**values):
@@ -135,15 +137,13 @@ class SubscriptionsFirst(unittest.TestCase):
         api,subscription=self.configuration('api','a'),self.configuration('subscription','s')
         self.assertEqual(ordered_choices({'primary':api,'fallbacks':[subscription]},'work'),[subscription,api])
 
-    def test_rotation_among_equal_primaries_never_puts_api_first(self):
+    def test_equal_primaries_keep_subscription_order_and_do_not_hash_the_work(self):
         from climbing_ingest_worker.task_routing import ordered_choices
         api,one,two=self.configuration('api','a'),self.configuration('subscription','1'),self.configuration('subscription','2')
-        seen=set()
-        for work in range(20):
-            order=ordered_choices({'primary':api,'fallbacks':[one,two],'primaryCount':3},str(work))
-            self.assertEqual(order[-1],api)
-            seen.add(order[0]['model'])
-        self.assertEqual(seen,{'1','2'},'subscriptions still share the work')
+        policy={'primary':api,'fallbacks':[one,two],'primaryCount':3}
+        order=ordered_choices(policy,'work')
+        self.assertEqual(order,[one,two,api])
+        self.assertEqual(order,ordered_choices(policy,'other-work'))
 
     def test_candidates_list_subscriptions_before_an_api_primary(self):
         api=configuration(accessType='api',endpoint='https://api.openai.com/v1')

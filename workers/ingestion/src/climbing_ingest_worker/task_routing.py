@@ -25,10 +25,10 @@ def subscriptions_first(choices):
     return sorted(choices,key=lambda choice:choice.get('accessType')!='subscription')
 
 def ordered_choices(policy,work_key):
-    choices=configurations(policy);count=primary_count(policy)
-    if count<2:return subscriptions_first(choices)
-    offset=int(hashlib.sha256(str(work_key).encode()).hexdigest()[:16],16)%count
-    return subscriptions_first(choices[offset:count]+choices[:offset]+choices[count:])
+    """Configured order. The work id does not pick a model; measured performance does."""
+    del work_key
+    primary_count(policy)
+    return subscriptions_first(configurations(policy))
 
 def endpoint(row:dict[str,Any])->str|None:
     if row['access_type']=='subscription':return None

@@ -134,6 +134,65 @@ def statistics(evidence, config, now=None):
     return result
 
 
+def measured(stats):
+    """A model has been tried on this task. Transport-only rows still count: a timeout is a measurement."""
+    return isinstance(stats, dict) and bool(stats.get('cases') or stats.get('completedCalls') or stats.get('otherCalls'))
+
+
+def any_measured(statistics):
+    return any(measured(value) for value in (statistics or {}).values())
+
+
+def _performance(stats, index):
+    # Independent lower bound first. Completion, then speed, rank models that have only run.
+    # The configured index keeps an untried tie from moving.
+    quality = stats.get('lower') if stats.get('cases') else None
+    calls = (stats.get('completedCalls') or 0) + (stats.get('otherCalls') or 0)
+    completion = ((stats.get('completedCalls') or 0) / calls) if calls else 0.0
+    seconds = stats.get('meanSeconds')
+    speed = float(seconds) if isinstance(seconds, (int, float)) else 1e12
+    score = float(quality) if isinstance(quality, (int, float)) else -1.0
+    return (-score, -completion, speed, index)
+
+
+def performance_order(prior, pool, statistics):
+    """Configured order is the prior until those models have measurements.
+
+    Measured models reorder only inside a contiguous measured run, so an untried
+    model cannot move ahead of the prior and a newcomer cannot jump an untried
+    configured model. Untried models that are not in the prior stay out of it.
+    """
+    statistics = statistics or {}
+    seen = set()
+    sequence = []
+    for choice in prior:
+        identity = key(choice)
+        if identity not in seen:
+            seen.add(identity)
+            sequence.append(identity)
+    for choice in pool:
+        identity = key(choice)
+        if identity in seen or not measured(statistics.get(identity)):
+            continue
+        seen.add(identity)
+        sequence.append(identity)
+    result = []
+    index = 0
+    while index < len(sequence):
+        if not measured(statistics.get(sequence[index])):
+            result.append(sequence[index])
+            index += 1
+            continue
+        end = index
+        while end < len(sequence) and measured(statistics.get(sequence[end])):
+            end += 1
+        block = sequence[index:end]
+        ranked = sorted(range(len(block)), key=lambda n: _performance(statistics.get(block[n]) or {}, index + n))
+        result.extend(block[n] for n in ranked)
+        index = end
+    return result
+
+
 def experiment(order, stats, work_id, config, *, attempt=0, route_offset=0, used=0):
     if (len(order) < 2 or attempt or route_offset or used >= config['maxDailyExplorations']
             or int(digest(str(work_id))[:16], 16) % config['explorationEvery']):

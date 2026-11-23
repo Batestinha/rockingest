@@ -260,12 +260,13 @@ class SupervisionDatabase(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT state FROM model_routing_trials WHERE id=%s',(trial,)).fetchone()['state'],'reverted')
         self.assertIsNone(model_trials.next_canary(self.db,task,digest('another case'),[low,high]))
 
-    def test_quality_first_uses_only_a_promoted_model_on_an_enabled_edition(self):
+    def test_quality_first_follows_measured_order_or_the_configured_prior(self):
         task='topo_verification'
         incumbent,challenger=choice('incumbent'),choice('challenger')
         config={'routing':{'tasks':{task:{'primary':incumbent}}}}
         preview=source_campaign.campaign(self.db,self.version,True)
         source_campaign.campaign(self.db,self.version,True,preview['sha256'])
+        # A saved ordering must not promote an untried model. No measurements: the configured prior.
         self.db.execute("""INSERT INTO model_routing_plans(task,revision,configuration_sha256,evidence_sha256,ordering,statistics)
             VALUES(%s,1,%s,%s,%s,'{}')""",(task,digest('config'),digest('tests'),Jsonb([challenger,incumbent])))
         def decorate(**extra):
@@ -274,9 +275,10 @@ class SupervisionDatabase(unittest.TestCase):
             model_learning.decorate(self.db,config,[request])
             return request
         with patch.object(model_policy,'candidate_pool',return_value=[incumbent,challenger]):
-            self.assertNotIn('_adaptive_choices',decorate())
-            self.db.execute("""INSERT INTO model_routing_trials(id,task,incumbent,challenger,evidence_sha256,baseline_lower,state)
-                VALUES(%s,%s,%s,%s,%s,.2,'promoted')""",(uid(),task,model_policy.key(incumbent),model_policy.key(challenger),digest('trial')))
+            self.assertEqual(decorate()['_adaptive_choices'],[incumbent])
+            measured={model_policy.key(challenger):{'cases':10,'lower':0.8,'completedCalls':10,'otherCalls':0,'meanSeconds':20},
+                      model_policy.key(incumbent):{'cases':10,'lower':0.4,'completedCalls':10,'otherCalls':0,'meanSeconds':40}}
+            self.db.execute('UPDATE model_routing_plans SET statistics=%s WHERE task=%s',(Jsonb(measured),task))
             selected=decorate()
             self.assertEqual(selected['_adaptive_choices'],[challenger,incumbent])
             self.assertIsNone(selected['_adaptive']['challenger'])

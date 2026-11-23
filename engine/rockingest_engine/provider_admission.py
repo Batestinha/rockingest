@@ -139,28 +139,44 @@ def options(configuration, request, limited):
 
 
 def plan(requests, configuration, limited, occupied=(), slots=CAPACITY):
-    """Oldest eligible waiter gets a turn; unavailable accounts block nobody."""
+    """Oldest waiter gets a seat.
+
+    options() lists only usable routes, in performance order (the configured
+    prior when nothing has been measured): signed in, model not rejected,
+    account enabled. A taken seat — exclusive lock, credential lease, or the
+    shared call cap — is busy, and busy still counts as usable. Two or more
+    usable providers follow that order, so a busy best provider is waited for
+    and a free worse one is not given the job. Exactly one usable provider is
+    used at once, including a last-resort model. A provider that cannot take
+    the job is absent here and is not waited for.
+    """
     occupied = set(occupied)
     result = {}
     for request in requests:
         if len(result) >= slots:
             break
-        busy = set()  # providers whose preferred subscription is usable but busy
+        seats = {}
+        providers = []
         for account, choice in options(configuration, request, limited):
-            key = exclusive_key(account)
-            if key and key in occupied:
-                busy.add(account['provider'])
-                continue
-            # A busy preferred route is waited for: a lower one of another provider (Grok, the paid API) runs only
-            # when no account of the preferred route is usable, never because it is merely busy (user rules
-            # 2026-10-24/11-03: Grok is a last-resort fallback; a busy subscription is waited for). Another account
-            # of the same provider may take the turn.
-            if busy and account['provider'] not in busy:
+            provider = account['provider']
+            if provider not in seats:
+                providers.append(provider)
+                seats[provider] = []
+            seats[provider].append((account, choice, exclusive_key(account)))
+        if len(providers) > 1:
+            providers = providers[:1]
+        for provider in providers:
+            taken = False
+            for account, choice, key in seats[provider]:
+                if key and key in occupied:
+                    continue
+                result[str(request['work_id'])] = account, choice
+                if key:
+                    occupied.add(key)
+                taken = True
                 break
-            result[str(request['work_id'])] = account, choice
-            if key:
-                occupied.add(key)
-            break
+            if taken:
+                break
     return result
 
 

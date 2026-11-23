@@ -1,6 +1,7 @@
 """Selection needs independent evidence, never transport success or duplicate votes."""
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 from rockingest_engine import model_policy as p
 
 
@@ -47,6 +48,66 @@ class ModelPolicyTests(unittest.TestCase):
         self.assertEqual(p.experiment(order, stats, work, self.policy), p.experiment(order, stats, work, self.policy))
         for options in ({'used': 12}, {'attempt': 1}, {'route_offset': 1}):
             self.assertIsNone(p.experiment(order, stats, work, self.policy, **options))
+
+    def test_measured_performance_reorders_only_tried_models(self):
+        def choice(provider, model):
+            return {'provider': provider, 'accessType': 'subscription', 'model': model, 'reasoningSettings': {}}
+        prior = [choice('openai', 'gpt-6.1-sol'), choice('anthropic', 'claude-opus-5-5'), choice('xai', 'grok-4.7')]
+        keys = [p.key(item) for item in prior]
+        extra = choice('openai', 'gpt-untried')
+        self.assertEqual(p.performance_order(prior, prior + [extra], {}), keys)
+        self.assertFalse(p.any_measured({}))
+        grok = {'cases': 8, 'lower': 0.9, 'completedCalls': 8, 'otherCalls': 0, 'meanSeconds': 30}
+        self.assertEqual(p.performance_order(prior, prior, {keys[2]: grok}), keys, 'one measurement cannot pass an untried model')
+        stats = {keys[0]: {'cases': 8, 'lower': 0.4, 'completedCalls': 8, 'otherCalls': 0, 'meanSeconds': 40},
+                 keys[1]: {'cases': 8, 'lower': 0.55, 'completedCalls': 8, 'otherCalls': 0, 'meanSeconds': 50},
+                 keys[2]: grok}
+        self.assertEqual(p.performance_order(prior, prior, stats), [keys[2], keys[1], keys[0]])
+        timeouts = {keys[0]: {'completedCalls': 5, 'otherCalls': 0, 'meanSeconds': 40},
+                    keys[1]: {'completedCalls': 5, 'otherCalls': 0, 'meanSeconds': 50},
+                    keys[2]: {'completedCalls': 0, 'otherCalls': 5}}
+        self.assertEqual(p.performance_order(prior, prior, timeouts)[0], keys[0])
+        self.assertNotEqual(p.performance_order(prior, prior, timeouts)[0], keys[2])
+
+    def test_quality_first_uses_measurements_and_otherwise_the_prior(self):
+        from rockingest_engine import model_learning
+        def choice(provider, model):
+            return {'provider': provider, 'accessType': 'subscription', 'model': model, 'reasoningSettings': {}, 'accountPreferences': []}
+        task = 'topo_verification'
+        prior = [choice('openai', 'gpt-6.1-sol'), choice('anthropic', 'claude-opus-5-5'), choice('xai', 'grok-4.7')]
+        keys = [p.key(item) for item in prior]
+        config = {'routing': {'tasks': {task: {'primary': prior[0], 'fallbacks': prior[1:], 'adaptive': {'enabled': True}}}}}
+
+        class Rows:
+            def __init__(self, one=None):
+                self.one = one
+            def __iter__(self):
+                return iter(())
+            def fetchone(self):
+                return self.one
+            def fetchall(self):
+                return []
+
+        class DB:
+            def __init__(self, statistics):
+                self.statistics = statistics
+            def execute(self, sql, args=None):
+                if 'FROM model_routing_plans' in sql:
+                    return Rows({'revision': 2, 'statistics': self.statistics, 'ordering': list(reversed(prior))})
+                return Rows()
+
+        def run(statistics):
+            request = {'work_id': 'work', 'unit_id': 'work', 'task': task, 'needs_vision': True,
+                       'quality_first': True, 'route_offset': 2, 'attempt': 2}
+            with patch.object(model_learning.p, 'candidate_pool', return_value=list(prior)):
+                model_learning.decorate(DB(statistics), config, [request])
+            return [item['provider'] for item in request.get('_adaptive_choices', [])]
+
+        self.assertEqual(run({}), ['openai', 'anthropic', 'xai'])
+        ranked = {keys[0]: {'cases': 8, 'lower': 0.3, 'completedCalls': 4, 'otherCalls': 0, 'meanSeconds': 40},
+                  keys[1]: {'cases': 8, 'lower': 0.45, 'completedCalls': 4, 'otherCalls': 0, 'meanSeconds': 50},
+                  keys[2]: {'cases': 8, 'lower': 0.92, 'completedCalls': 4, 'otherCalls': 0, 'meanSeconds': 20}}
+        self.assertEqual(run(ranked), ['xai', 'anthropic', 'openai'])
 
     def test_invalid_policy_is_rejected(self):
         for setting in ({'enabled': 'yes'}, {'maxDailyExplorations': -1}, {'explorationEvery': 1}, {'extra': 1}):
