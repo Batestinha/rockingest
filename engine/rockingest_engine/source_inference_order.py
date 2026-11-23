@@ -61,7 +61,14 @@ def admitted_at_dispatch(db, unit):
     again: an Altos Picos access reading at attempt 1,472 after 18 h (2026-11-20)."""
     from .inference_lanes import DIRECT_FLOOR
     row = db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s', (unit.get('workflow_id'),)).fetchone()
-    return bool(row) and (row['priority'] or 0) >= DIRECT_FLOOR
+    priority = (row['priority'] or 0) if row else 0
+    if priority >= DIRECT_FLOOR:
+        return True
+    if unit.get('kind') == 'climb_topo_verify':
+        from .climb_release import ONE_ANSWER_PRIORITY, photo_admitted
+        if priority == ONE_ANSWER_PRIORITY:
+            return photo_admitted(db, unit)
+    return False
 
 
 def blocked(db, unit):

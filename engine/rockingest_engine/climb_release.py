@@ -85,6 +85,16 @@ def release_priority(db, unit_id):
 # at priority 9. A priority-3 final question behind it never reaches DBOS.
 # Use the cached tiers as a shortlist only. Recheck the current generation and
 # every remaining blocking requirement before using one shared queue position.
+NATIVE_DUE_SQL = f'''u.receipt IS NULL AND u.workflow_id IS NULL
+    AND (u.error_code IS NULL OR (
+        -- A retained capacity wait spent no native call. Ordinary retry must
+        -- clear the old workflow before we return it to the priority seat.
+        u.error_code='inference_account_wait' AND u.eligible_at<=now()-make_interval(secs=>{RELEASE_SECONDS})
+        AND EXISTS (SELECT 1 FROM provider_admissions p WHERE p.work_id=u.id AND p.state='waiting'
+            AND p.wait_code=u.error_code AND p.unit_attempt_at_request=u.attempt-1)))
+    AND u.eligible_at<=now() AND (u.retry_at IS NULL OR u.retry_at<=now())
+    AND NOT EXISTS (SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id AND a.state='running')'''
+
 FINAL_QUESTION_SQL = f'''SELECT u.id,u.kind,u.attempt,w.id work_id,r.id requirement_id
     FROM climb_work w JOIN versions v ON v.id=w.version_id AND v.source_id=w.source_id AND v.current
     JOIN sources s ON s.id=v.source_id AND s.climb_workflow='requirements-v1' AND s.retired_at IS NULL
@@ -103,17 +113,8 @@ FINAL_QUESTION_SQL = f'''SELECT u.id,u.kind,u.attempt,w.id work_id,r.id requirem
         AND NOT (pending.state IN ('verified','absent') AND pending.receipt IS NOT NULL))
     AND NOT EXISTS (SELECT 1 FROM units sibling WHERE sibling.id=ANY(r.work_ids) AND sibling.id<>u.id AND sibling.receipt IS NULL)
     AND u.kind IN ('climb_verify_absence','climb_assess')
-    AND u.receipt IS NULL AND u.workflow_id IS NULL
-    AND (u.error_code IS NULL OR (
-        -- The ordinary retry workflow cleared its ticket and recorded a new
-        -- eligibility time. A capacity wait spent no native call. Give other
-        -- work a turn and try this existing request again after a cache period.
-        u.error_code='inference_account_wait' AND u.eligible_at<=now()-make_interval(secs=>{RELEASE_SECONDS})
-        AND EXISTS (SELECT 1 FROM provider_admissions p WHERE p.work_id=u.id AND p.state='waiting'
-            AND p.wait_code=u.error_code AND p.unit_attempt_at_request=u.attempt-1)))
-    AND u.eligible_at<=now() AND (u.retry_at IS NULL OR u.retry_at<=now())
+    AND {NATIVE_DUE_SQL}
     AND NOT EXISTS (SELECT 1 FROM climb_source_rebuilds hold WHERE hold.source_id=s.id AND hold.released_at IS NULL)
-    AND NOT EXISTS (SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id AND a.state='running')
     ORDER BY (u.error_code IS NOT NULL),(u.kind='climb_verify_absence') DESC,u.eligible_at,u.ordinal,w.id
     LIMIT 1 FOR NO KEY UPDATE OF v,w,u SKIP LOCKED'''
 
@@ -138,61 +139,98 @@ PHOTO_READY_SQL = f'''SELECT w.id work_id,r.id requirement_id,r.version_id,r.inp
     '''
 FINAL_PHOTO_SQL = (PHOTO_READY_SQL +
     ' AND w.id=ANY(%s::uuid[]) ORDER BY w.last_progress_at DESC,w.id LIMIT 128')
+PHOTO_PROBE_LIMIT = 16
+PHOTO_ADMITTED = 'rocksuite.final_photo_admitted'
 FINAL_PHOTO_CONFIRM_SQL = (PHOTO_READY_SQL +
     ' AND w.id=%s AND r.id=%s LIMIT 1 FOR NO KEY UPDATE OF v,w,r SKIP LOCKED')
 
 
 def _final_photo(db, shortlist):
-    from . import climb_topos, climb_topo_review
-    from .db import enqueue, audit
+    from psycopg import Rollback
+
     if not shortlist:
         return None
-    for item in db.execute(FINAL_PHOTO_SQL, (shortlist,)).fetchall():
-        data = item['input']
-        asset_id, lines = data.get('assetId'), data.get('lines')
-        if not isinstance(asset_id, str) or not isinstance(lines, list):
+    candidates = db.execute(FINAL_PHOTO_SQL, (shortlist,)).fetchall()
+    seen = set()
+    for item in candidates:
+        if item['requirement_id'] in seen:
             continue
-        root = climb_topos.key(asset_id, lines)
-        # The verifier and requirement binder both take the version before
-        # their unit/requirement rows. Preserve that order across this path.
-        if not db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE SKIP LOCKED',
-                          (item['version_id'],)).fetchone():
-            continue
-        # The normal selector covers repair/ink descendants and chooses the
-        # newest one; an old review must not overtake its current descendant.
-        unit = db.execute('''SELECT u.*,u.eligible_at<=now() AS eligible,
-            c.receipt AS cleanup_receipt,a.sha256 AS original_sha
-            FROM units u JOIN units c ON c.id=(u.input->>'cleanupId')::uuid
-            JOIN climb_media_assets a ON a.asset_id=(u.input->>'assetId')::uuid
-            WHERE u.version_id=%s AND u.kind='climb_topo_verify' AND u.input_key=ANY(%s)
-            ORDER BY u.ordinal DESC LIMIT 1 FOR UPDATE OF u SKIP LOCKED''',
-            (item['version_id'], climb_topo_review.keys(root))).fetchone()
-        if not unit or unit['receipt'] is not None or unit['workflow_id'] is not None or unit['error_code'] is not None:
-            continue
-        if (unit['retry_at'] is not None or not unit['eligible']
-                or not climb_topo_review.active(unit['input'])
-                or unit['input']['topoVerification']['stage'] != 'review'
-                or unit['input'].get('cleanupRootKey') != root
-                or unit['input'].get('assetId') != asset_id or unit['input'].get('lines') != lines
-                or unit['input'].get('originalSha256') != unit['original_sha']
-                or not unit['cleanup_receipt'] or unit['cleanup_receipt'] != unit['input'].get('result')):
-            continue
-        if climb_topos.reusable(db, item['version_id'], asset_id, lines):
-            continue
-        # Recheck the work and requirement after locking the unit. No current
-        # generation, source scope, hold or other blocker may be bypassed.
-        current = db.execute(FINAL_PHOTO_CONFIRM_SQL,
-                             (item['work_id'], item['requirement_id'])).fetchone()
-        if not current or current['input'] != data:
-            continue
-        workflow = f"unit:{unit['id']}:{unit['attempt']}"
-        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
-        enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference', priority=ONE_ANSWER_PRIORITY)
-        audit(db, None, 'rocksuite.final_question_enqueued', item['work_id'],
-              {'unitId': str(unit['id']), 'requirementId': str(item['requirement_id']), 'workflowId': workflow,
-               'kind': unit['kind'], 'priority': ONE_ANSWER_PRIORITY})
-        return workflow
+        if len(seen) == PHOTO_PROBE_LIMIT:
+            break
+        seen.add(item['requirement_id'])
+        # Release the version and candidate locks immediately after a miss.
+        with db.transaction():
+            workflow = _photo_candidate(db, item)
+            if workflow:
+                return workflow
+            raise Rollback()
     return None
+
+
+def _photo_candidate(db, item):
+    from . import climb_topos, climb_topo_review
+    from .db import enqueue, audit
+
+    data = item['input']
+    asset_id, lines = data.get('assetId'), data.get('lines')
+    if not isinstance(asset_id, str) or not isinstance(lines, list):
+        return None
+    root = climb_topos.key(asset_id, lines)
+    # The binder and verifier both acquire version before unit or requirement.
+    if not db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE SKIP LOCKED',
+                      (item['version_id'],)).fetchone():
+        return None
+    # Anchor on the newest descendant before testing eligibility or taking a
+    # lock. A busy/newer review can never expose an old one through SKIP LOCKED.
+    unit = db.execute(f'''WITH latest AS MATERIALIZED (
+        SELECT id FROM units WHERE version_id=%s AND kind='climb_topo_verify'
+        AND input_key=ANY(%s) ORDER BY ordinal DESC LIMIT 1)
+        SELECT u.id,u.attempt,u.input,c.receipt AS cleanup_receipt,a.sha256 AS original_sha
+        FROM latest JOIN units u USING (id)
+        JOIN units c ON c.id=(u.input->>'cleanupId')::uuid
+        JOIN climb_media_assets a ON a.asset_id=(u.input->>'assetId')::uuid
+        WHERE {NATIVE_DUE_SQL}
+        FOR UPDATE OF u SKIP LOCKED''',
+        (item['version_id'], climb_topo_review.keys(root))).fetchone()
+    if not unit:
+        return None
+    if (not climb_topo_review.active(unit['input'])
+            or unit['input']['topoVerification']['stage'] != 'review'
+            or unit['input'].get('cleanupRootKey') != root
+            or unit['input'].get('assetId') != asset_id or unit['input'].get('lines') != lines
+            or unit['input'].get('originalSha256') != unit['original_sha']
+            or not unit['cleanup_receipt'] or unit['cleanup_receipt'] != unit['input'].get('result')):
+        return None
+    if climb_topos.reusable(db, item['version_id'], asset_id, lines):
+        return None
+    # Recheck current generation, source eligibility and holds under locks.
+    current = db.execute(FINAL_PHOTO_CONFIRM_SQL,
+                         (item['work_id'], item['requirement_id'])).fetchone()
+    if not current or current['input'] != data:
+        return None
+    workflow = f"unit:{unit['id']}:{unit['attempt']}"
+    db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
+    enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference', priority=ONE_ANSWER_PRIORITY)
+    audit(db, None, PHOTO_ADMITTED, unit['id'],
+          {'workId': str(item['work_id']), 'requirementId': str(item['requirement_id']),
+           'workflowId': workflow, 'priority': ONE_ANSWER_PRIORITY})
+    return workflow
+
+
+def photo_admitted(db, unit):
+    """Recognize this exact priority seat on the native worker, not a stale tier cache."""
+    ticket = db.execute('''SELECT details FROM audit WHERE resource_id=%s AND action=%s
+        AND details->>'workflowId'=%s ORDER BY created_at DESC LIMIT 1''',
+        (unit['id'], PHOTO_ADMITTED, unit.get('workflow_id'))).fetchone()
+    if not ticket:
+        return False
+    details = ticket['details']
+    current = db.execute(PHOTO_READY_SQL+' AND w.id=%s AND r.id=%s LIMIT 1',
+                         (details['workId'], details['requirementId'])).fetchone()
+    if not current or current['version_id'] != unit['version_id']:
+        return False
+    required = current['input']
+    return required.get('assetId') == unit['input'].get('assetId') and required.get('lines') == unit['input'].get('lines')
 
 
 def dispatch_final_question(db):

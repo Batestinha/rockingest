@@ -515,7 +515,7 @@ class ClimbDeliveryTests(unittest.TestCase):
                                         (work,)).fetchone()['n'], 1)
 
     def test_final_photo_review_admission_binds_current_lines_and_completed_cleanup(self):
-        from rockingest_engine import climb_release, climb_requirements, climb_topo_review
+        from rockingest_engine import climb_release, climb_requirements, climb_topo_review, source_inference_order
         from rockingest_engine.db import enqueue
 
         fixtures.save_settings(self, {'configuration': {}, 'revision': 1})
@@ -601,6 +601,28 @@ class ClimbDeliveryTests(unittest.TestCase):
                              'stage': 'ink', 'rootKey': root, 'baseKey': root}})
                     self.assertNotEqual(ink, review)
                     self.assertIsNone(climb_release.dispatch_final_question(db))
+                with db.transaction(force_rollback=True):
+                    db.execute("""UPDATE units SET attempt=1,error_code='inference_account_wait',
+                        eligible_at=now()-interval '3 minutes' WHERE id=%s""", (review,))
+                    self.assertIsNone(climb_release.dispatch_final_question(db))
+                    db.execute("""INSERT INTO provider_admissions(work_id,attempt,unit_attempt_at_request,task,
+                        needs_vision,quality_first,route_offset,state,wait_code)
+                        VALUES(%s,0,0,'topo_verification',true,false,0,'waiting','inference_account_wait')""", (review,))
+                    with db.transaction(force_rollback=True):
+                        db.execute('UPDATE units SET eligible_at=now() WHERE id=%s', (review,))
+                        self.assertIsNone(climb_release.dispatch_final_question(db))
+                    with db.transaction(force_rollback=True):
+                        db.execute("UPDATE units SET error_code='topo_verification_unresolved' WHERE id=%s", (review,))
+                        self.assertIsNone(climb_release.dispatch_final_question(db))
+                    self.assertEqual(climb_release.dispatch_final_question(db), f'unit:{review}:1')
+                    unit = db.execute('SELECT * FROM units WHERE id=%s', (review,)).fetchone()
+                    self.assertTrue(source_inference_order.admitted_at_dispatch(db,unit))
+                    with db.transaction(force_rollback=True):
+                        db.execute("UPDATE climb_work SET blocker='[\"operator_held:photo\"]' WHERE id=%s",(work,))
+                        self.assertFalse(source_inference_order.admitted_at_dispatch(db,unit))
+                    with db.transaction(force_rollback=True):
+                        db.execute('DELETE FROM audit WHERE resource_id=%s AND action=%s',(review,climb_release.PHOTO_ADMITTED))
+                        self.assertFalse(source_inference_order.admitted_at_dispatch(db,unit))
                 self.assertEqual(climb_release.dispatch_final_question(db), f'unit:{review}:0')
                 self.assertIsNone(climb_release.dispatch_final_question(db))
             rows = db.execute('SELECT workflow_uuid,priority FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) ORDER BY priority',
