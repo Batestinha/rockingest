@@ -55,7 +55,9 @@ def _approved_lines(db, version_id):
 
 def due(db):
     """Current web sources with an approved line on a captured photo that has not gone out yet."""
-    return db.execute(f"""SELECT DISTINCT v.* FROM versions v JOIN sources s ON s.id=v.source_id
+    # Sources join by primary key and the remaining predicates are semi-joins.
+    # Let ORDER BY/LIMIT stop at the first eligible version without deduplicating every match.
+    return db.execute(f"""SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
         WHERE v.current AND s.retired_at IS NULL AND s.kind='web'
         AND EXISTS(WITH RECURSIVE {held_subjects_cte('v.id')}
             SELECT 1 FROM facts f JOIN pages p ON p.id=f.page_id {PHOTO_JOIN}
