@@ -61,6 +61,71 @@ def migrate_routing(db, cancel=None):
     return unclaimed,stranded
 
 
+# One ordinary fallback visit per minute can rotate outside the incumbent
+# four. Release-tier selections keep their seats; paid work retains normal
+# per-version lanes, source order, and the existing aged-call budget.
+PREPARATION_VISIT = 'rocksuite.climb_preparation_visit'
+PREPARATION_RESOURCE = stable_id(PREPARATION_VISIT)
+PREPARATION_PAGE = 8
+PREPARATION_INTERVAL = 60
+
+
+def preparation_visit(db, incumbents):
+    from .climb_aged import AGED_SECONDS, KINDS
+    from .climb_requirements import current_generation_sql
+    from .inference_admission import dispatch_paused
+
+    if dispatch_paused():
+        return None
+    # Keep the cursor across engine restarts and share the one turn across
+    # concurrent maintenance invocations. The existing audit index is keyed.
+    if not db.execute("SELECT pg_try_advisory_xact_lock(hashtext(%s)) locked", (PREPARATION_VISIT,)).fetchone()['locked']:
+        return None
+    last = db.execute("""SELECT details,created_at>now()-make_interval(secs=>%s) recent FROM audit
+        WHERE resource_id=%s AND action=%s ORDER BY created_at DESC LIMIT 1""",
+        (PREPARATION_INTERVAL,PREPARATION_RESOURCE,PREPARATION_VISIT)).fetchone()
+    previous = last['details'] if last else {}
+    cursor = previous.get('cursor') or {}
+    if previous.get('selected'):
+        # Even if a slow pass took longer than the cooldown, the displaced
+        # ordinary incumbent gets the next fallback visit before rotation.
+        audit(db,None,PREPARATION_VISIT,PREPARATION_RESOURCE,{
+            'cursor': cursor,'selected': None,'boundedVersions':0,'incumbentTurn':True})
+        return None
+    if last and last['recent']:
+        return None
+    rows = db.execute(f"""WITH page AS MATERIALIZED (
+        SELECT v.id,s.created_at FROM versions v JOIN sources s ON s.id=v.source_id
+        WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow='requirements-v1'
+        AND s.reading_policy IS NULL AND s.scope<>'attachment' AND NOT(v.id=ANY(%s::uuid[]))
+        AND (%s::timestamptz IS NULL OR (s.created_at,v.id)>(%s::timestamptz,%s::uuid))
+        AND NOT EXISTS(SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=s.id AND h.released_at IS NULL)
+        ORDER BY s.created_at,v.id LIMIT %s
+    )
+    SELECT p.id,p.created_at,EXISTS(SELECT 1 FROM units u
+        WHERE u.version_id=p.id AND u.kind=ANY(%s) AND u.receipt IS NULL AND u.workflow_id IS NULL
+        AND (u.retry_at IS NULL OR u.retry_at<=now()) AND u.eligible_at<now()-make_interval(secs=>%s)
+        AND coalesce(u.error_code,'') NOT LIKE 'operator_held%%'
+        AND NOT EXISTS(SELECT 1 FROM provider_admissions pa WHERE pa.work_id=u.id AND
+            (pa.state='running' OR (pa.state='waiting' AND pa.unit_attempt_at_request IS NOT DISTINCT FROM u.attempt)))
+        AND NOT EXISTS(SELECT 1 FROM agent_attempts aa WHERE aa.unit_id=u.id AND aa.state='running')
+        AND EXISTS(SELECT 1 FROM climb_requirements r JOIN climb_dependencies d ON d.requirement_id=r.id AND d.blocking
+            JOIN climb_work cw ON cw.id=d.work_id AND cw.version_id=p.id AND d.generation={current_generation_sql('cw')}
+            JOIN sources cs ON cs.id=cw.source_id
+            WHERE r.work_ids @> ARRAY[u.id] AND cw.state NOT IN ('imported','withdrawn','superseded')
+            AND (cs.climb_rollout_subjects IS NULL OR cw.subject_id=ANY(cs.climb_rollout_subjects))
+            AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL))) due
+    FROM page p ORDER BY p.created_at,p.id""",
+    (incumbents,cursor.get('created'),cursor.get('created'),cursor.get('id'),PREPARATION_PAGE,
+     list(KINDS),AGED_SECONDS)).fetchall()
+    selected = next((r for r in rows if r['due']), None)
+    checkpoint = selected or (rows[-1] if len(rows)==PREPARATION_PAGE else None)
+    audit(db,None,PREPARATION_VISIT,PREPARATION_RESOURCE,{
+        'cursor': {'created':checkpoint['created_at'].isoformat(),'id':str(checkpoint['id'])} if checkpoint else None,
+        'selected': str(selected['id']) if selected else None,'boundedVersions':len(rows)})
+    return selected['id'] if selected else None
+
+
 def preparation(db):
     """Admit prepared requirements without reinterpreting a whole source.
 
@@ -71,15 +136,26 @@ def preparation(db):
     # A source holding a unit whose answer releases a climb on its own comes before plain age (climb_release, train 18):
     # oldest-first alone kept Cabo (10-13, 4,062 climb units) ahead of every younger source's deliverable climbs.
     from .climb_release import units as releasing
-    rows=db.execute('''SELECT v.id FROM versions v JOIN sources s ON s.id=v.source_id
+    rows=db.execute('''SELECT v.id,EXISTS(SELECT 1 FROM units u WHERE u.version_id=v.id AND u.id=ANY(%s::uuid[])
+        AND u.receipt IS NULL AND u.workflow_id IS NULL) AS release
+        FROM versions v JOIN sources s ON s.id=v.source_id
         WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow='requirements-v1'
         AND EXISTS(SELECT 1 FROM units u WHERE u.version_id=v.id AND u.receipt IS NULL
             AND u.workflow_id IS NULL AND u.kind LIKE 'climb_%%')
-        ORDER BY EXISTS(SELECT 1 FROM units u WHERE u.version_id=v.id AND u.id=ANY(%s::uuid[]) AND u.receipt IS NULL
-            AND u.workflow_id IS NULL) DESC,s.created_at,v.id LIMIT 4''',(list(releasing(db)),)).fetchall()
-    for row in rows:
-        if db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE SKIP LOCKED',(row['id'],)).fetchone():
-            dispatch_units(db,row['id'],v2=True,ordering=False,climbs_only=True)
+        ORDER BY release DESC,s.created_at,v.id LIMIT 4''',(list(releasing(db)),)).fetchall()
+    versions=[row['id'] for row in rows]
+    alternate=None
+    if len(rows)==4 and not rows[-1]['release']:
+        alternate=preparation_visit(db, versions)
+        if alternate:
+            versions[-1]=alternate
+    for version_id in versions:
+        if db.execute('SELECT id FROM versions WHERE id=%s AND current FOR NO KEY UPDATE SKIP LOCKED',(version_id,)).fetchone():
+            if version_id!=alternate or db.execute('''SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
+                WHERE v.id=%s AND s.retired_at IS NULL AND s.climb_workflow='requirements-v1'
+                AND NOT EXISTS(SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=s.id AND h.released_at IS NULL)''',
+                (version_id,)).fetchone():
+                dispatch_units(db,version_id,v2=True,ordering=False,climbs_only=True)
         db.commit()
 
 
