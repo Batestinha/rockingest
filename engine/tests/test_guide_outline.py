@@ -210,6 +210,70 @@ class GuideOutlineRulesTests(unittest.TestCase):
 
 
 class GuideOutlineTests(ClimbDeliveryTests):
+    def test_image_only_amn_shape_passes_originals_and_ocr_to_reader_and_verifier(self):
+        """Nine identically titled scan pages with structural evidence after the old group excerpt."""
+        import io
+        import json
+        from PIL import Image
+        from rockingest_engine import blobs
+        from rockingest_engine.db import add_unit
+
+        f = self.fixture()
+        contents = {1: 'Opening credits ' * 20, 2: 'FALÉSIAS da Zona de Sesimbra Nascente',
+                    3: 'Admirável Mundo Novo: sectores novos e antigos'}
+        images = {}
+        with connect() as db:
+            for number in range(1, 10):
+                raster = io.BytesIO()
+                Image.new('RGB', (8, 8), (number, 0, 0)).save(raster, 'PNG')
+                image = blobs.put(raster.getvalue())
+                images[number] = image
+                unit = f['unit'] if number == 1 else add_unit(db, f['version'], 'page', str(number), {})
+                if number == 1:
+                    db.execute("UPDATE pages SET title='AMN 2025', text=%s, image_blob=%s WHERE id=%s",
+                               (contents[number], image, f['page']))
+                else:
+                    db.execute("""INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256,image_blob)
+                        VALUES(%s,%s,%s,%s,'AMN 2025',%s,%s,%s,%s)""",
+                        (uid(), f['version'], unit, number, contents.get(number, ''), f['sha'], f['sha'], image))
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (f['version'],)).fetchone()
+            original = outline.inputs(db, version)
+            for number in (2, 6):
+                db.execute("""INSERT INTO source_map_calibrations(page_id,version_id,work_id,calibration,status,detail)
+                    SELECT id,version_id,unit_id,'{}','fitted','{}' FROM pages WHERE version_id=%s AND number=%s""",
+                    (f['version'], number))
+            with_maps = outline.inputs(db, version)
+            map_inventory = with_maps['mapInventory']
+
+        self.assertEqual(original['pageCount'], 9)
+        self.assertEqual(original['textPages'], [])
+        self.assertEqual(original['imageDocuments'][0]['pages'], '1-9')
+        self.assertNotIn('Sesimbra', original['imageDocuments'][0]['firstText'])
+        self.assertEqual([entry['pageNumber'] for entry in map_inventory['results']], [2, 6])
+
+        for guide, numbers in ((original, [1, 2, 3]), (with_maps, [1, 2, 3, 6])):
+            proposal = {'nodes': [_node('sample', 'REGION', None)], 'legacy': [], 'summary': 'fixture only'}
+            for kind, output in ((outline.READ, proposal),
+                                 (outline.VERIFY, {'verified': False, 'findings': [], 'summary': 'fixture only'})):
+                with self.subTest(kind=kind, pages=numbers), patch('rockingest_engine.provider.invoke',
+                        return_value={'output': output, 'provider': {'fixture': True}}) as invoke:
+                    unit = {'id': uid(), 'kind': kind, 'attempt': 0, 'version_id': f['version'],
+                            'input': {'outlineInput': guide, 'proposal': proposal, 'round': 0}}
+                    outline.perform(unit)
+                    invoke.assert_called_once()
+                    args, kwargs = invoke.call_args
+                    self.assertEqual(args[0], 'topo_verification')
+                    self.assertEqual(kwargs.get('image_blobs'), [images[n] for n in numbers])
+                    payload = json.loads(args[1].rsplit('\n', 1)[1])
+                    self.assertEqual(payload['guide']['suppliedOriginalImagePageOrder'], numbers)
+                    self.assertEqual(payload['guide']['mapInventory'], guide['mapInventory'])
+                    self.assertEqual([row['ocr'] for row in payload['guide']['structuralOriginals']],
+                                     [contents[n] for n in (1, 2, 3)])
+                    self.assertTrue(all('imageBlob' not in row for row in payload['guide']['structuralOriginals']))
+                    if kind == outline.VERIFY:
+                        self.assertEqual(payload['proposal'], proposal)
+
+
     def test_map_proof_is_stable_across_completion_and_seal_dependency_order(self):
         import io
         from PIL import Image
