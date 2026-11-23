@@ -408,9 +408,49 @@ each independently verified again. A spent repair budget never makes a result ac
     return {**response['output'], 'provider': response['provider']}
 
 
+def wake_prepared(db, unit, receipt):
+    """Finish exact pending photo proofs and wake each current consumer once."""
+    from .climb_assembly import request
+    from .climb_requirements import current_generation_sql
+    from .climb_work import count_wake, enabled
+
+    if not display_ready(receipt):
+        return
+    version_id, data = unit['version_id'], unit['input']
+    if not enabled(db, version_id):
+        request(db, version_id, unit_id=unit['id'])
+        return
+    asset_id = data['assetId']
+    asset = db.execute('SELECT sha256 FROM climb_media_assets WHERE asset_id=%s', (asset_id,)).fetchone()
+    proof = receipt['preparation']
+    if not asset or asset['sha256'] != proof['originalSha256']:
+        return
+    verified = {wire_digest(line) for line in data['lines']}
+    pending = db.execute("""SELECT id,input FROM climb_requirements
+        WHERE version_id=%s AND resource_key=%s AND kind='photo-preparation' AND receipt IS NULL""",
+        (version_id, 'photo:' + asset_id)).fetchall()
+    matched = [row['id'] for row in pending if row['input'].get('assetId') == asset_id
+               and row['input'].get('displayPolicy') == DISPLAY_POLICY
+               and isinstance(row['input'].get('lines'), list)
+               and {wire_digest(line) for line in row['input']['lines']} <= verified]
+    if matched:
+        woken = db.execute(f"""WITH settled AS (
+            UPDATE climb_requirements SET state='verified',receipt=%s,reason=NULL,updated_at=now()
+            WHERE id=ANY(%s::uuid[]) AND receipt IS NULL RETURNING id
+        ), consumers AS (
+            SELECT DISTINCT d.work_id FROM settled s JOIN climb_dependencies d ON d.requirement_id=s.id
+            JOIN climb_work w ON w.id=d.work_id JOIN versions v ON v.id=w.version_id
+            WHERE w.version_id=%s AND v.current AND w.state NOT IN ('superseded','withdrawn')
+            AND d.generation={current_generation_sql()}
+        )
+            UPDATE climb_work w SET generation=generation+1,updated_at=now(),last_progress_at=now()
+            FROM consumers c WHERE c.work_id=w.id""",
+            (Jsonb({'preparation': proof}), matched, version_id))
+        count_wake(db, 'unit:climb_topo_verify', woken.rowcount)
+
+
 def commit(db, unit, result):
     from .climb_assets import remember
-    from .climb_assembly import request
     from . import climb_topo_review
     from . import topo_ink_regions
     if (topo_ink_regions.active(unit['input'])
@@ -464,5 +504,5 @@ def commit(db, unit, result):
             recheck_photo(db, {**unit, 'input': {**data, 'assetId': data['assetId']}}, 'Topo cleanup verification: '+result['reason'])
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=%s,retry_at=NULL WHERE id=%s',
                (Jsonb(receipt), None if accepted else 'topo_verification_unresolved', unit['id']))
-    request(db, unit['version_id'],unit_id=unit['id'])
+    wake_prepared(db, unit, receipt)
     enqueue(db, 'advance_source', 'topo-verified:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])

@@ -1158,6 +1158,7 @@ def complete(work_id, generation):
 
 def _complete(work_id, generation):
     from . import climb_assembly as assembly, climb_assets as assets
+    from .climb_reporting import sync_rock_label_findings
     from .climb_readiness import settled_subjects, pending_climb_work
     with connect() as db:
         # A held source's climb returns before taking its row lock, which a wake of the source can hold for seconds; a
@@ -1229,6 +1230,7 @@ def _complete(work_id, generation):
         from .source_identity import split_of, code as split_code, retired_reading
         if retired_reading(db, version['id'], job['subject_id']):
             # Its interpretation no longer reads it; derivations of that reading define no climb (source_identity).
+            sync_rock_label_findings(db,work_id,version['id'],job['climb_id'] or str(job['id']),[])
             db.execute('''UPDATE climb_work SET state='waiting',blocker='["source_definition_pending"]',
                 completed_generation=greatest(completed_generation,%s),updated_at=now() WHERE id=%s''',(generation,work_id))
             return
@@ -1263,6 +1265,7 @@ def _complete(work_id, generation):
                                      {'_workId': work_id, '_generation': generation}, settled=str(job['subject_id']) in settled)
         if isinstance(decided, str):
             # The verified sector inventory says this reading is not a climb of its own.
+            sync_rock_label_findings(db,work_id,version['id'],job['climb_id'] or str(job['id']),[])
             db.execute('''UPDATE climb_work SET state='blocked',blocker=%s,
                 completed_generation=greatest(completed_generation,%s),updated_at=now() WHERE id=%s''',
                 (Jsonb([decided]), generation, work_id))
@@ -1284,6 +1287,7 @@ def _complete(work_id, generation):
         ensure_native(db,version['id'],{'id':job['climb_id'] or str(job['id']),
             'requiredWork':pending_climb_work([s for s in subjects if s not in inventory],pending,{})})
         if not any(r['payload']['sourceSubjectId']==str(job['subject_id']) and r['payload']['operation']=='upsert' for r in rows):
+            sync_rock_label_findings(db,work_id,version['id'],job['climb_id'] or str(job['id']),[])
             review=assembly.retracted_climbs(rows).get(str(job['subject_id']))
             if review and assembly.processing_gate(db,version['id'],[str(job['subject_id'])]):
                 db.commit()
@@ -1314,12 +1318,16 @@ def _complete(work_id, generation):
     phase('owner_snapshot')
     raw = [{'sequence':i+1,'receivedAt':r['created_at'].isoformat(), 'fact':{**r['payload'],
         'approval':{'kind':'system_derivation' if r['automatic'] else 'fact_decision'}}} for i,r in enumerate(rows)]
+    # Where written directions to a sector with neither border nor point arrive: its real rock positions (train 20, E′).
+    from .sector_rocks import for_subjects as sector_rock_targets
+    rocks = sector_rock_targets(db, version['id'], structure, {*subjects, *evidence.values(), *overrides.values()})
     candidate = assembly.compiler('assembleClimb', {'climbSubjectId':str(job['subject_id']),
         'sourceId':str(version['source_id']),'rows':raw,'settledSubjectIds':settled,
         'photos':climb_media,'pendingMediaSubjects':pending_media,
         **({'parentOverrides':overrides} if overrides else {}),
         **({'outlineEvidence':evidence} if evidence else {}),
         **({'outlineAccess':access} if access else {}),
+        **({'sectorRocks':rocks} if rocks else {}),
         **({'bookRecords':book} if book else {}),
         **({'sourceLabel':{k:v for k,v in label.items() if k!='sourceId'}} if label else {})},
         raw={'snapshot':owner_raw})
@@ -1366,6 +1374,7 @@ def _complete(work_id, generation):
             candidate['proposalMode'] = review_mode
             proposals.mark(candidate, rows, db, version['id'])
         assembly.persist_candidate(db, version, candidate, rows, owner)
+        sync_rock_label_findings(db,work_id,version['id'],candidate['id'],candidate.get('findings') or [])
         phase('persist')
         identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], assembly.RECIPE)
         outbox = db.execute("SELECT state,receipt FROM climb_outbox WHERE assembly_id=%s AND state<>'superseded' ORDER BY revision DESC LIMIT 1", (identifier,)).fetchone()

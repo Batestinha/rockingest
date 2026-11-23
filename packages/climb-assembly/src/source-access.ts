@@ -53,6 +53,20 @@ export function pointEntry(start:ApproachCoordinate,point:ApproachCoordinate):Ap
 }
 /** A parking this close to the sector's point is at the sector: no walk to estimate. */
 export const SECTOR_POINT_REACHED_METRES=20;
+/** Written directions to a sector with neither border nor point of its own: from the parking to the nearest of the sector's
+ * positioned rocks, where the walk arrives (train 20, E′: Pedra do Urso, Penoita, Gigante and Éden have only placed rocks,
+ * 2026-11-22). The connector is estimated and routed like any other; nothing nearer than the reached radius is a walk. */
+export function rockEntry(start:ApproachCoordinate,rocks:readonly ApproachCoordinate[]):ApproachCoordinate[]|undefined{
+  const nearest=[...rocks].sort((a,b)=>approachMetres(start,a)-approachMetres(start,b)||a[0]-b[0]||a[1]-b[1])[0];
+  return nearest?pointEntry(start,nearest):undefined;
+}
+/** Where written directions to a sector arrive: its border, else its own point, else its nearest positioned rock. */
+export function sectorEntry(start:ApproachCoordinate,target:{footprint?:SectorPolygon|null;point?:ApproachCoordinate|null;
+    rocks?:readonly ApproachCoordinate[]}):ApproachCoordinate[]|undefined{
+  if(target.footprint)return estimatedEntry(start,target.footprint);
+  if(target.point)return pointEntry(start,target.point);
+  return target.rocks?.length?rockEntry(start,target.rocks):undefined;
+}
 
 /** A linked map's parking pin says where it is by this phrase: Rockingest's, not the guide's (engine linked_maps.WHERE).
  * It stays in the claim, part of a subject-less parking's identity, and is never shown as the parking's description
@@ -91,6 +105,8 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
   /** Without a border: the sector's own positioned point (PRECISE or APPROXIMATE, never a sketch-placed one). Written
    * directions are then estimated from their parking to it and routed like any connector (contract session, 2026-11-20). */
   sectorPoint?:ApproachCoordinate|null;
+  /** Without a border or point: the positions of the sector's placed rocks (rockEntry). */
+  sectorRocks?:readonly ApproachCoordinate[];
   priorParking?:(id:string)=>{point:ApproachCoordinate;estimated:boolean;corrected?:boolean}|undefined;
   segments?:readonly ReusableSegment[];snapRadiusMetres?:number;network?:ImportApproachRouter;
   /** Shared across the sectors of one projection; without it each statement keeps its own parking (older callers). */
@@ -270,8 +286,8 @@ export function sourceAccessContributions(input:{key:string;sourceId:string;subj
           return put(role,segment);
         });
       }
-      if(!claim.line&&claim.directions?.trim()&&boundParking&&(input.sectorFootprint||input.sectorPoint)){
-        const line=input.sectorFootprint?estimatedEntry(boundParking,input.sectorFootprint):pointEntry(boundParking,input.sectorPoint!);
+      if(!claim.line&&claim.directions?.trim()&&boundParking&&(input.sectorFootprint||input.sectorPoint||input.sectorRocks?.length)){
+        const line=sectorEntry(boundParking,{footprint:input.sectorFootprint??null,point:input.sectorPoint??null,rocks:input.sectorRocks??[]});
         if(line){const segment=fields('PATH_SEGMENT',claim.name??'Approach segment');
           segment.generated=true;segment.line={type:'LineString',coordinates:line};
           segment.pathSections=[guideSection(line,input.identity(key('segment')),basis,true)];

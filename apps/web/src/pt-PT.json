@@ -1469,5 +1469,8 @@
   "One imported climb counts once. Its parents, media, retries and later revisions do not add imports.": "Uma escalada importada conta uma vez. Os locais a que pertence, as fotografias, as novas tentativas e as revisões posteriores não somam importações.",
   "A gym source gives its venue, not climbs. An archive's climbs show on each of its files, listed under it in Sources.": "Uma fonte de ginásio dá o seu espaço, não escaladas. As escaladas de um arquivo aparecem em cada um dos seus ficheiros, listados sob ele nas Fontes.",
   "Already imported, unchanged": "Já importada, sem alterações",
-  "Actual processing attempts, source corrections and deployed software changes. Human review is separate.": "Tentativas de processamento reais, correções da fonte e alterações de software implementadas. A revisão humana é à parte."
+  "Actual processing attempts, source corrections and deployed software changes. Human review is separate.": "Tentativas de processamento reais, correções da fonte e alterações de software implementadas. A revisão humana é à parte.",
+  "Rock printed label findings": "Divergências nos rótulos impressos das rochas",
+  "Source rock printed labels disagree. The printed label was omitted.": "A fonte apresenta rótulos impressos divergentes para a rocha. O rótulo impresso foi omitido.",
+  "The source rock printed label exceeds 24 characters. The printed label was omitted.": "O rótulo impresso da rocha excede 24 caracteres. O rótulo impresso foi omitido."
 }

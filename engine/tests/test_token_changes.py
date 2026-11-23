@@ -26,7 +26,7 @@ class TheMigration(unittest.TestCase):
         for table in place_positions.TOKEN_TABLES + ('pages',):
             self.assertIn("('%s'," % table, MIGRATION, table)
         self.assertIn('SELECT 69 WHERE NOT EXISTS', MIGRATION)
-        self.assertEqual(engine_db.SCHEMA_VERSION, 69)
+        self.assertGreaterEqual(engine_db.SCHEMA_VERSION, 69)
 
     def test_the_readers_use_the_markers_and_keep_a_full_rehash(self):
         self.assertIn('token_changes.markers(db, stale)', inspect.getsource(place_positions.version_tokens))
@@ -205,10 +205,16 @@ class TheMigrationOnALiveDatabase(unittest.TestCase):
                                                     (table,)).fetchall()}
 
     def as_schema_68(self):
-        # migrate() returns early at schema 69: without its row, 069 itself runs again, as on the 19f deploy's first start.
+        # Remove later markers too, so the current-schema fast path cannot skip 069.
         with engine_db.connect() as db:
-            db.execute('DELETE FROM engine_schema WHERE version=69')
+            db.execute('DELETE FROM engine_schema WHERE version>=69')
             db.commit()
+
+    def assert_069_replayed(self):
+        with engine_db.connect() as db:
+            self.assertIsNotNone(db.execute('SELECT 1 FROM engine_schema WHERE version=69').fetchone())
+            self.assertEqual(db.execute('SELECT max(version) AS v FROM engine_schema').fetchone()['v'],
+                             engine_db.SCHEMA_VERSION)
 
     def test_running_069_again_takes_no_table_lock(self):
         import time
@@ -221,8 +227,7 @@ class TheMigrationOnALiveDatabase(unittest.TestCase):
             self.assertLess(time.monotonic() - start, 1.5)
         finally:
             writer.rollback(); writer.close()
-        with engine_db.connect() as db:
-            self.assertEqual(db.execute('SELECT max(version) AS v FROM engine_schema').fetchone()['v'], 69)
+        self.assert_069_replayed()
         self.assertLessEqual({'facts_token_ins', 'facts_token_upd', 'facts_token_del'}, self.triggers())
 
     def test_a_first_install_waits_for_a_writer_in_short_slices_then_creates_the_trigger(self):
@@ -245,6 +250,7 @@ class TheMigrationOnALiveDatabase(unittest.TestCase):
         self.assertGreaterEqual(waited, 2.0, 'it waited for the writer')
         self.assertLess(waited, 15.0)
         self.assertIn('facts_token_ins', self.triggers())
+        self.assert_069_replayed()
         with engine_db.connect() as db:
             self.assertEqual(db.execute("SELECT current_setting('lock_timeout') AS t").fetchone()['t'], '0', 'the timeout was local')
 
