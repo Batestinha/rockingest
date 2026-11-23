@@ -293,6 +293,78 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertEqual(prepared['preparation']['verificationId'],str(checked))
             self.assertEqual(prepared['preparation']['originalSha256'],blob)
 
+    def test_pending_topo_rounds_wake_nothing_and_verified_preparation_wakes_once(self):
+        from rockingest_engine import climb_requirements as requirements, workflows
+
+        f = self.fixture()
+        encoded = io.BytesIO()
+        Image.new('RGB', (200, 200), 'gray').save(encoded, 'PNG')
+        blob = blobs.put(encoded.getvalue())
+        first, second, mismatched, obsolete, retired = [uid() for _ in range(5)]
+        work_ids = [first, second, mismatched, obsolete, retired]
+        lines = [{'subjectId': f['subject'], 'points': [{'x': .2, 'y': .3}, {'x': .4, 'y': .5}]}]
+        another = {**lines[0], 'points': [{'x': .4, 'y': .5}, {'x': .6, 'y': .7}]}
+        data = {'originalSha256': blob, 'imageBlob': blob, 'sourcePages': [1],
+                'subjectIds': [f['subject']], 'lines': [*lines, another]}
+        cleaned = {'imageBlob': blob, 'imageSha256': blob, 'width': 200, 'height': 200,
+                   'lines': data['lines'], 'attempted': True, 'maskOutcome': 'INK_REMOVED'}
+        unresolved = {'outcome': 'UNRESOLVED', 'reason': 'Verification still pending',
+                      'linesRegistered': True, 'rockPhotograph': True, 'remainingInk': []}
+        with connect() as db:
+            db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=%s", (f['source'],))
+            data['assetId'] = assets.remember(db, f['version'], {'imageSha256': blob, 'width': 200, 'height': 200}, blob)
+            for work, state in zip(work_ids, ('waiting', 'waiting', 'waiting', 'waiting', 'withdrawn')):
+                db.execute('''INSERT INTO climb_work(id,source_id,version_id,subject_id,state,generation,queued_generation,completed_generation)
+                    VALUES(%s,%s,%s,%s,%s,2,2,2)''', (work, f['source'], f['version'], uid(), state))
+            shared = requirements.require(db, f['version'], 'photo:'+data['assetId'], 'photo-preparation',
+                {'assetId': data['assetId'], 'lines': lines, 'displayPolicy': climb_topos.DISPLAY_POLICY})
+            also = requirements.require(db, f['version'], 'photo:'+data['assetId'], 'photo-preparation',
+                {'assetId': data['assetId'], 'lines': [another], 'displayPolicy': climb_topos.DISPLAY_POLICY})
+            other = requirements.require(db, f['version'], 'photo:'+data['assetId'], 'photo-preparation',
+                {'assetId': data['assetId'], 'lines': [{**another, 'label': 'different'}],
+                 'displayPolicy': climb_topos.DISPLAY_POLICY})
+            requirements.attach(db, first, 2, [shared, also])
+            requirements.attach(db, second, 2, [shared])
+            requirements.attach(db, mismatched, 2, [other])
+            requirements.attach(db, obsolete, 1, [shared])
+            requirements.attach(db, obsolete, 2, [other])
+            requirements.attach(db, retired, 2, [shared])
+
+        def generations():
+            with connect() as db:
+                values = db.execute('SELECT id,generation FROM climb_work WHERE id=ANY(%s::uuid[])', (work_ids,)).fetchall()
+                return {str(row['id']): row['generation'] for row in values}
+
+        for number in range(4):
+            with connect() as db:
+                key = 'photo-wake-'+str(number)
+                cleanup = add_unit(db, f['version'], 'climb_topo_cleanup', key, data)
+                db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb(cleaned), cleanup))
+                verify = add_unit(db, f['version'], 'climb_topo_verify', key,
+                                  {**data, 'cleanupId': cleanup, 'result': cleaned, 'images': [blob, blob]})
+                unit = db.execute('SELECT * FROM units WHERE id=%s', (verify,)).fetchone()
+                result = {**unresolved, 'outcome': 'CLEANED'} if number == 3 else unresolved
+                climb_topos.commit(db, unit, result)
+            with patch.object(workflows, 'schedule_next') as schedule:
+                workflows.advance_source_once(f['version'], cleanup)
+                workflows.advance_source_once(f['version'], verify)
+                self.assertEqual(schedule.call_count, 2)
+            if number < 3:
+                self.assertEqual(generations(), dict.fromkeys(work_ids, 2))
+                with connect() as db:
+                    self.assertEqual(db.execute('SELECT state FROM climb_requirements WHERE id=%s',
+                                                (shared['id'],)).fetchone()['state'], 'pending')
+        expected = {**dict.fromkeys(work_ids, 2), first: 3, second: 3}
+        self.assertEqual(generations(), expected)
+        with connect() as db:
+            receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (verify,)).fetchone()['receipt']
+            settled = db.execute('SELECT state,receipt FROM climb_requirements WHERE id=%s', (shared['id'],)).fetchone()
+            self.assertEqual(settled, {'state': 'verified', 'receipt': {'preparation': receipt['preparation']}})
+            self.assertEqual(db.execute('SELECT state FROM climb_requirements WHERE id=%s',
+                                        (other['id'],)).fetchone()['state'], 'pending')
+            climb_topos.wake_prepared(db, unit, receipt)
+        self.assertEqual(generations(), expected)
+
     def test_old_trace_failure_retries_technical_cleanup_before_reopening_source_evidence(self):
         from rockingest_engine import topo_cleanup_recovery as recovery
         f=self.fixture();root='old-trace-'+uid()
