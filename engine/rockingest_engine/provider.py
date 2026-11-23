@@ -13,7 +13,7 @@ from climbing_ingest_worker.codex_environment import (
 from . import blobs
 from .subscription_client import openai_subscription, IMAGE_INSPECTION_POLICY
 from . import inference_capture, connection_health
-from .account_health import provider_retry_delay, record_success, work_retry_delay
+from .account_health import provider_retry_delay, repeated_subscription_limit_delay, record_success, work_retry_delay
 from .native_artifact import PROTOCOL as ARTIFACT_PROTOCOL
 from .db import connect, stable_id, digest, canonical
 
@@ -465,6 +465,7 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
             from .model_learning import record_execution
             record_execution(db, attempt_id)
             auth_failure=connection_health.failed(db,connection,code)
+            delay = repeated_subscription_limit_delay(db, connection, code, delay)
             if code != 'agent_credential_busy' and (delay or 'rate_limit' in code):
                 delay = max(60, delay)
                 db.execute('''INSERT INTO cooldowns(key,until_at,reason) VALUES(%s,now()+make_interval(secs=>%s),%s)

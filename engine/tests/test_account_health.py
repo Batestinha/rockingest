@@ -11,6 +11,47 @@ from rockingest_engine import account_health
 
 
 class AccountHealthTests(unittest.TestCase):
+    def test_repeated_short_claude_limit_paces_only_that_account(self):
+        account = {'id': 'claude', 'provider': 'anthropic', 'access_type': 'subscription'}
+        db = Mock()
+        db.execute.return_value.fetchone.side_effect = [None, {'recent': False}, {'recent': True}]
+        for expected in (0, 60, 600):
+            self.assertEqual(account_health.repeated_subscription_limit_delay(
+                db, account, 'subscription_rate_limited', 0 if expected == 0 else 60), expected)
+        self.assertEqual(db.execute.call_count, 3)
+        self.assertTrue(all(call.args[1] == ('provider:claude',) for call in db.execute.call_args_list))
+        self.assertEqual(account_health.work_retry_delay(['claude', 'grok'],
+            [{'key': 'provider:claude', 'seconds': 600}]), 1)
+
+    def test_reported_long_reset_and_other_failures_keep_their_delay(self):
+        account = {'id': 'claude', 'provider': 'anthropic', 'access_type': 'subscription'}
+        db = Mock()
+        for connection, code, delay in ((account, 'subscription_rate_limited', 900),
+            (account, 'agent_timeout', 60),
+            ({**account, 'provider': 'xai'}, 'subscription_rate_limited', 60),
+            ({**account, 'access_type': 'api'}, 'subscription_rate_limited', 60)):
+            self.assertEqual(account_health.repeated_subscription_limit_delay(db, connection, code, delay), delay)
+        db.execute.assert_not_called()
+
+    def test_repeat_limit_uses_durable_account_key_across_retry_gap(self):
+        from rockingest_engine.db import connect
+        account = {'id': 'claude', 'provider': 'anthropic', 'access_type': 'subscription'}
+        with connect() as db:
+            db.execute('SET LOCAL search_path=pg_temp')
+            db.execute('CREATE TEMP TABLE cooldowns(key text PRIMARY KEY, until_at timestamptz, reason text) ON COMMIT DROP')
+            self.assertEqual(account_health.repeated_subscription_limit_delay(
+                db, account, 'subscription_rate_limited', 60), 60)
+            db.execute("INSERT INTO cooldowns VALUES('provider:claude',now()-interval '4 minutes','subscription_rate_limited')")
+            self.assertEqual(account_health.repeated_subscription_limit_delay(
+                db, account, 'subscription_rate_limited', 60), 600)
+            db.execute("UPDATE cooldowns SET until_at=now()-interval '16 minutes'")
+            self.assertEqual(account_health.repeated_subscription_limit_delay(
+                db, account, 'subscription_rate_limited', 60), 60)
+            db.execute("UPDATE cooldowns SET until_at=now()-interval '4 minutes', reason='agent_timeout'")
+            self.assertEqual(account_health.repeated_subscription_limit_delay(
+                db, account, 'subscription_rate_limited', 60), 60)
+            db.rollback()
+
     def test_working_account_precedes_preferred_account_with_expired_quota_failure(self):
         accounts = [{'id': 'preferred'}, {'id': 'working'}]
         states = [{'key': 'provider:preferred', 'seconds': 0, 'reason': 'subscription_rate_limited'}]

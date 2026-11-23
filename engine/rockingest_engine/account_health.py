@@ -10,6 +10,11 @@ from .db import audit, connect
 
 # A banked reset is scarce: not worth spending when the allowance returns soon anyway.
 MINIMUM_RESET_WAIT = 1800
+# Claude's subscription client can report a 429 without a reset time. A one-minute
+# probe is useful once, but repeating it while another account can work keeps
+# taking inference turns from that fallback. Retain the account-wide cooldown
+# row and probe at most once per ten minutes after a second nearby rejection.
+REPEATED_ANTHROPIC_LIMIT_SECONDS = 600
 
 
 def available_accounts(accounts, preferences, states):
@@ -88,6 +93,24 @@ def provider_retry_delay(connection, error_code, reported=0):
     except Exception:
         # Preserve the original failure and keep another working account usable.
         return delay
+
+
+def repeated_subscription_limit_delay(db, connection, error_code, delay):
+    """Pace a repeat short Claude 429 by the existing account cooldown key.
+
+    Keep a longer provider-reported reset. A stale cooldown or a different
+    failure/provider keeps its normal delay. The caller's upsert remains the
+    single durable account-wide gate used by all workers and fallbacks.
+    """
+    if (error_code != 'subscription_rate_limited' or connection['provider'] != 'anthropic'
+            or connection['access_type'] != 'subscription' or delay >= REPEATED_ANTHROPIC_LIMIT_SECONDS):
+        return delay
+    # Observed retries of the same work can be several minutes apart while a
+    # fallback is occupied, so a one-minute cooldown must still count as recent.
+    recent = db.execute('''SELECT until_at >= now()-interval '15 minutes' AS recent
+        FROM cooldowns WHERE key=%s AND reason='subscription_rate_limited' ''',
+        ('provider:' + connection['id'],)).fetchone()
+    return REPEATED_ANTHROPIC_LIMIT_SECONDS if recent and recent['recent'] else delay
 
 
 def work_retry_delay(connection_ids, states):
