@@ -9,7 +9,7 @@ import {z} from 'zod';
 import {createHash} from 'node:crypto';
 import {PolygonSchema,MultiPolygonSchema} from '@batestinha/rockexplorer/climbing/model';
 import {canonicalValue} from '@batestinha/rockexplorer/climbing/record-state';
-import {verifyApproachEvidenceV2,guideComparisonEvidence,comparisonTraceSha256,ApproachEvidenceRequestSchema} from '@batestinha/rockexplorer/climbing/approach-evidence';
+import {verifyApproachEvidenceV2,guideComparisonEvidence,comparisonTraceSha256,ApproachEvidenceRequestSchema,type RouteStubs} from '@batestinha/rockexplorer/climbing/approach-evidence';
 import {approachMetres,ApproachFreeSectionSchema} from '@batestinha/rockexplorer/climbing/approach-network';
 import {pointReachesSector} from '@batestinha/rockexplorer/map/approach-clip';
 import {compareGuideTrace,isGuideSection} from '@batestinha/rockexplorer/climbing/guide-access';
@@ -45,6 +45,24 @@ export async function alignGuideSection(raw:unknown){
     chunkId:input.chunkId,first:input.first,last:input.last,traceSha256:await comparisonTraceSha256(trace),outcome}};
 }
 
+/** Metres of the routed walk that are stubs to the mapped network, at its start and its end (0: none at that end). */
+type FreeSection=z.infer<typeof ApproachFreeSectionSchema>;
+/** A ROUTED reply as delivered sections (core 2.11.0, a2's contract 2026-11-21): a stub (stubs.from / stubs.to > 0) is the
+ * first / last EDGE of the routed coordinates, a 2-point FREE estimated connector the apps draw dashed "Não verificado";
+ * the rest is the mapped walk citing OpenStreetMap. Adjacent sections share their joining vertex, so the line is the
+ * routed coordinates exactly. The owner checks this split byte for byte against its receipt and refuses any other
+ * (409 geometry_mismatch). Altos Picos, 2026-11-21: its sector point 88 m off the path was a straight 390 m connector. */
+function routedSections(coordinates:readonly (readonly number[])[],stubs:RouteStubs|undefined,connector:FreeSection,
+  osm:{sourceId:string;edition:string;kind:'OSM';permission:'UNKNOWN';recordedAt:string}):FreeSection[]{
+  const n=coordinates.length,lead=stubs&&stubs.from>0?1:0,tail=stubs&&stubs.to>0?1:0,path=connector.path!;
+  if(n-lead-tail<2)throw Error('route_stub_split');
+  const stub=(c:readonly (readonly number[])[])=>ApproachFreeSectionSchema.parse({...connector,coordinates:c,
+    path:{...path,classification:'ESTIMATED_CONNECTOR'}});
+  const mapped=ApproachFreeSectionSchema.parse({...connector,coordinates:coordinates.slice(lead,n-tail),backing:'OSM',
+    path:{...path,classification:'UNVERIFIED',sources:[...path.sources,osm]}});
+  return [...(lead?[stub([coordinates[0]!,coordinates[1]!])]:[]),mapped,...(tail?[stub([coordinates[n-2]!,coordinates[n-1]!])]:[])];
+}
+
 const ConnectorInput=z.object({sourceId:z.string().uuid(),request:ApproachEvidenceRequestSchema,proof:z.unknown(),
   section:ApproachFreeSectionSchema,chunkId:z.string().uuid()}).strict();
 /** A gap between two known ends that the guide does not draw (parking to its line, between two of its
@@ -61,13 +79,15 @@ export async function routeConnector(raw:unknown){
     return {outcome:'OUTSIDE_COVERAGE' as const,proofSha256:proof.proofSha256};
   const routed=proof.route.status==='ROUTED'?proof.route:undefined;
   if(routed&&routed.coordinates.length>MAX_SECTION_POINTS)return {outcome:'UNREPRESENTABLE' as const,proofSha256:proof.proofSha256};
-  const coordinates=routed?routed.coordinates:[route.from,route.to];
-  const section=ApproachFreeSectionSchema.parse({...input.section,coordinates,...(routed?{backing:'OSM'}:{}),path:{...path,
-    classification:routed?'UNVERIFIED':'ESTIMATED_CONNECTOR',
-    sources:routed?[...path.sources,{sourceId:'openstreetmap',edition:'valhalla:'+proof.graphSha256,kind:'OSM',
-      permission:'UNKNOWN',recordedAt:proof.issuedAt}]:path.sources}});
+  const osm={sourceId:'openstreetmap',edition:'valhalla:'+proof.graphSha256,kind:'OSM' as const,permission:'UNKNOWN' as const,
+    recordedAt:proof.issuedAt};
+  // Core 2.11.0 (owner r2110, CLIMBING_ROUTE_STUBS): an end off the mapped network is joined to its nearest walkable way by a
+  // stub, the first or last edge of the routed coordinates. Without stubs this is today's one routed section.
+  const stubs=routed?.stubs;
+  const sections=routed?routedSections(routed.coordinates,stubs,input.section,osm):
+    [ApproachFreeSectionSchema.parse({...input.section,coordinates:[route.from,route.to],path:{...path,classification:'ESTIMATED_CONNECTOR'}})];
   const outcome=routed?'ROUTED' as const:'NO_ROUTE' as const;
-  return {outcome,sections:[section],comparison:{mode:'ROUTE' as const,proofSha256:proof.proofSha256,graphSha256:proof.graphSha256!,
+  return {outcome,sections,comparison:{mode:'ROUTE' as const,proofSha256:proof.proofSha256,graphSha256:proof.graphSha256!,
     chunkId:input.chunkId,first:0,last:1,traceSha256:await comparisonTraceSha256([route.from,route.to]),outcome}};
 }
 

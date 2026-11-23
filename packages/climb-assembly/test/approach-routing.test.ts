@@ -89,6 +89,26 @@ describe('gap connector routing (ROUTE)',()=>{
     expect(result.sections![0]!.path!.sources.map(s=>s.kind)).toEqual(['GUIDEBOOK','OSM']);
     expect(accepted(result)).toBeUndefined();
   });
+  it('splits only the signed off-network edges from the same routed path',async()=>{
+    const origin=p(-280,-15),destination=p(0,42),chunk=randomUUID();
+    const connector=guideSection([origin,destination],chunk,basis,true);
+    const coordinates=[origin,p(-280),p(-140,10),p(0),destination];
+    const route={status:'ROUTED' as const,coordinates,distanceMetres:282,stubs:{from:15,to:42}};
+    const opted={requestId:randomUUID(),point:origin,route:{from:origin,to:destination,stubs:true as const}};
+    const proof=evidence(opted,{coverage:'INSIDE',graphSha256:graph,route});
+    const result=await routeConnector({sourceId,request:opted,proof,section:connector,chunkId:chunk});
+    const sections=result.sections!;
+    expect(result.outcome).toBe('ROUTED');
+    expect(sections.map(s=>s.path!.classification)).toEqual(['ESTIMATED_CONNECTOR','UNVERIFIED','ESTIMATED_CONNECTOR']);
+    expect(sections.map(s=>s.path!.sources.map(src=>src.kind))).toEqual([['GUIDEBOOK'],['GUIDEBOOK','OSM'],['GUIDEBOOK']]);
+    expect(sections.every(s=>s.path!.segmentId===chunk)).toBe(true);
+    expect(sections.flatMap((s,i)=>s.coordinates.slice(i?1:0))).toEqual(coordinates);
+    expect(traceComparisonIssue({traceComparisons:[result.comparison!],pathSections:sections,
+      line:{type:'LineString',coordinates}})).toBeUndefined();
+    const strict={...opted,route:{from:origin,to:destination}};
+    const unrequested=evidence(strict,{coverage:'INSIDE',graphSha256:graph,route});
+    await expect(routeConnector({sourceId,request:strict,proof:unrequested,section:connector,chunkId:chunk})).rejects.toThrow();
+  });
   it('keeps exactly the straight estimated connector on a definite no-route answer',async()=>{
     const proof=evidence(request,{coverage:'INSIDE',graphSha256:graph,route:{status:'NO_ROUTE',valhallaErrorCode:442}});
     const result=await routeConnector({sourceId,request,proof,section,chunkId:id});
