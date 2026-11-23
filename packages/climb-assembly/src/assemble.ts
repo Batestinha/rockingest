@@ -50,6 +50,8 @@ const AssemblyInputSchema=z.object({sourceId:z.string().uuid(),rows:z.array(z.ob
   /** An earlier reading the verified outline identified as one of its places: reading subject -> place subject.
    * The reading contributes its reviewed evidence to that place; the outline alone states its name and parent. */
   outlineEvidence:z.record(z.string().uuid(),z.string().uuid()).optional(),
+  /** A current withdrawn head, bound by the producer to a same-edition delivered UPSERT. */
+  archivedContext:z.object({climbId:z.string(),withdrawRevisionId:z.string().uuid(),contextIds:z.array(z.string()).max(256)}).strict().optional(),
   /** Access a reading states about a rock or sector, by the outline sector holding it: reading subject -> sector subject. */
   outlineAccess:z.record(z.string().uuid(),z.string().uuid()).optional(),
   /** The positioned rocks of each sector, by sector subject (its outline node and every reading the outline assigns to it):
@@ -176,10 +178,16 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     if(owned(place)||!held||heldKind.get(held)!==placeKind.get(place))continue;
     heldBy.set(place,(heldBy.get(place)??new Set()).add(held));
   }
+  const history=input.archivedContext;
+  const historical=new Set(onlySubjectId&&history&&owned(onlySubjectId)===history.climbId
+    &&input.snapshot.heads.some(h=>h.climb_id===history.climbId&&h.operation==='WITHDRAW'
+      &&h.revision_id===history.withdrawRevisionId&&h.context_ids.length===0)?history.contextIds:[]);
   const adopted=new Map<string,string|null>();
   for(const [place,held] of heldBy){
     const live=[...held].filter(id=>!archived.has(id));
-    adopted.set(place,live.length===1?live[0]!:live.length===0&&held.size===1?[...held][0]!:null);
+    const retained=[...held].filter(id=>historical.has(id));
+    adopted.set(place,live.length===1?live[0]!:live.length?null:
+      held.size===1?[...held][0]!:retained.length===1?retained[0]!:null);
   }
   // A container with no record of its own and no adopted reading is the owner's record this source already holds under the
   // same kind, name and parent: the owner's own duplicate predicate (duplicate_container_same_source), which refuses a second

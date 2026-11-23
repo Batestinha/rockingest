@@ -1328,6 +1328,11 @@ def _complete(work_id, generation):
     owner, owner_raw = assembly.completion_snapshot(str(version['source_id']))
     book = assembly.book_records(str(version['source_id']))
     phase('owner_snapshot')
+    from .mito_archived_context import EDITION, archived_context
+    historical = None
+    if str(version['id']) == EDITION:
+        with connect() as history_db:
+            historical = archived_context(history_db, version, job['subject_id'], owner)
     raw = [{'sequence':i+1,'receivedAt':r['created_at'].isoformat(), 'fact':{**r['payload'],
         'approval':{'kind':'system_derivation' if r['automatic'] else 'fact_decision'}}} for i,r in enumerate(rows)]
     candidate = assembly.compiler('assembleClimb', {'climbSubjectId':str(job['subject_id']),
@@ -1335,6 +1340,7 @@ def _complete(work_id, generation):
         'photos':climb_media,'pendingMediaSubjects':pending_media,
         **({'parentOverrides':overrides} if overrides else {}),
         **({'outlineEvidence':evidence} if evidence else {}),
+        **({'archivedContext': historical} if historical else {}),
         **({'outlineAccess':access} if access else {}),
         **({'sectorRocks':rocks} if rocks else {}),
         **({'bookRecords':book} if book else {}),

@@ -489,6 +489,26 @@ describe('an outline written after delivery keeps the places the owner holds',()
     expect(revived.records.find(r=>r.fields.kind==='SECTOR')!.id).toBe(held);
     expect(reading).not.toBe(live);
   });
+  it('keeps the exact prior owner sector for a withdrawn climb with two archived holders',()=>{
+    const {f,held,heldRecord,input,newId}=delivered(false),twin=randomUUID(),second=randomUUID();
+    const climb=randomUUID(),revision=randomUUID();
+    f.input.rows.push(as(second,'sector',f.row('sector','description','Earlier reading of this place.')));
+    const archived={...heldRecord,record:{...heldRecord.record,stage:'ARCHIVED' as const}};
+    const base={...input,rows:f.input.rows,outlineEvidence:{...input.outlineEvidence,[second]:f.ids.sector},
+      snapshot:{...input.snapshot,aliases:[...input.snapshot.aliases,
+        [f.input.sourceId+':'+second,twin] as [string,string],
+        [f.input.sourceId+':'+f.ids.climb,climb] as [string,string]],
+        records:[archived,{...archived,record:{...archived.record,id:twin}}],
+        heads:[{climb_id:climb,revision:2,revision_id:revision,operation:'WITHDRAW' as const,context_ids:[]}]}};
+    const proof={climbId:climb,withdrawRevisionId:revision,contextIds:[held]};
+    const sector=(value:typeof base & {archivedContext?:typeof proof})=>
+      assembleClimb(value).records.find(r=>r.fields.kind==='SECTOR')!.id;
+    expect(sector({...base,archivedContext:proof})).toBe(held);
+    expect(sector(base)).toBe(newId);
+    expect(sector({...base,archivedContext:{...proof,withdrawRevisionId:randomUUID()}})).toBe(newId);
+    expect(sector({...base,archivedContext:{...proof,contextIds:[held,twin]}})).toBe(newId);
+    expect(sector({...base,archivedContext:proof,climbSubjectId:f.ids.neighbour})).toBe(newId);
+  });
   it('never takes a record of another kind, or one of two records the readings disagree on',()=>{
     const {f,held,heldRecord,input,newId}=delivered(false);
     const boulder={...heldRecord,record:{...heldRecord.record,kind:'BOULDER' as const}};

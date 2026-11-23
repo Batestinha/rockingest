@@ -229,7 +229,7 @@ def paced(clock=time.sleep, read=None):
     return waited
 
 
-def source_parity(db, version, old, new, *, sample=1.0, seed=20261120, out=None, climbs=None, assets=None):
+def source_parity(db, version, old, new, *, sample=1.0, seed=20261120, out=None, climbs=None, assets=None, mito=False):
     """Both bundles over one source's climbs, in one read-only transaction. Returns its summary. With assets (a
     candidate climb_assets module), the new bundle reads the input that module's photos() builds, the old bundle the
     live one's; fidelity is judged on the live input only."""
@@ -251,6 +251,9 @@ def source_parity(db, version, old, new, *, sample=1.0, seed=20261120, out=None,
     summary = {'source': version.get('display_name') or str(version['source_id']), 'versionId': str(version['id']),
                'climbs': len(jobs), 'identical': 0, 'changed': 0, 'failed': 0, 'notAssembled': {}, 'faithful': 0,
                'unfaithful': 0, 'staleAssembly': 0, 'changedNotEligible': 0, 'inputChanged': 0}
+    if mito:
+        summary.update(archivedHeads=0, archivedParity=0, archivedGuardHeld=0)
+
     def proven():
         if db.execute('SELECT txid_current_if_assigned() IS NULL AS clean').fetchone()['clean'] is not True:
             raise RuntimeError('parity_wrote: this source transaction was assigned a transaction id')
@@ -295,12 +298,34 @@ def source_parity(db, version, old, new, *, sample=1.0, seed=20261120, out=None,
             if json.dumps([photos, pending], sort_keys=True, default=str) != json.dumps(
                     [value['photos'], value['pendingMediaSubjects']], sort_keys=True, default=str):
                 summary['inputChanged'] += 1
+        historical = None
+        if mito:
+            from .mito_archived_context import archived_context
+            historical = archived_context(db, version, str(job['subject_id']), owner)
+            if historical:
+                summary['archivedHeads'] += 1
+                candidate = {**candidate, 'archivedContext': historical}
         try:
             before, after = run_bundle(old, value), run_bundle(new, candidate)
         except Exception as error:
             summary['failed'] += 1
             _emit(out, {'climb': str(job['id']), 'failed': str(error)[:300]})
             continue
+        if historical:
+            expected = set(historical['contextIds'])
+            actual = {r['id'] for r in after['records'] if r['fields']['kind'] in ('REGION', 'AREA', 'SECTOR')}
+            guard = sorted(set(assembly.unresolved_context_identity(after, owner, version['source_id'])
+                               + assembly.reparented_existing(after, owner)))
+            expected_records = {r['record']['id']: r['record'] for r in owner['records']}
+            changed_parents = [r['id'] for r in after['records'] if r['id'] in expected
+                               and r['fields'].get('parentId') != expected_records[r['id']].get('parentId')]
+            same = after['id'] == historical['climbId'] and expected == actual and not changed_parents
+            summary['archivedParity'] += int(same)
+            summary['archivedGuardHeld'] += int(bool(guard))
+            _emit(out, {'climb': str(job['id']), 'ownerClimb': historical['climbId'],
+                        'exactHistoricalContext': same, 'missing': sorted(expected - actual),
+                        'added': sorted(actual - expected), 'changedParents': sorted(changed_parents),
+                        'identityGuards': guard, 'candidateErrors': after.get('errors', [])})
         # Fidelity only where the stored assembly is the climb's latest: nothing changed since it was assembled.
         if job['stored_sha'] and not job['current']:
             summary['staleAssembly'] += 1
@@ -355,7 +380,11 @@ def main(argv=None):
     parser.add_argument('--chunk', type=int, help='climbs per read-only transaction (default %d)' % CHUNK)
     parser.add_argument('--pause', type=float, default=0.0, help='seconds between climbs')
     parser.add_argument('--pace-file', help='a file the host writes GO or PAUSE into; read between transactions')
+    parser.add_argument('--mito-archived-context', action='store_true',
+                        help='compare the exact reviewed Mito Alentejano edition using the candidate identity binding')
     args = parser.parse_args(argv)
+    if args.mito_archived_context and (args.source or args.sample or args.skip or args.sample_rest):
+        parser.error('--mito-archived-context already scopes the exact source and edition')
     summaries = []
     with connect() as db:
         db.execute('SET default_transaction_read_only=on')
@@ -365,11 +394,17 @@ def main(argv=None):
     assets = candidate_assets(args.new_assets) if args.new_assets else None
     PACE.update(file=args.pace_file, pause=args.pause, chunk=args.chunk)
     fractions = {name: float(fraction) for name, fraction in (item.rsplit('=', 1) for item in args.sample)}
+    if args.mito_archived_context:
+        from .mito_archived_context import EDITION, SOURCE, SOURCE_HASH
+        versions = [v for v in versions
+                    if (str(v['source_id']), str(v['id']), v['sha256']) == (SOURCE, EDITION, SOURCE_HASH)]
+        if len(versions) != 1:
+            parser.error('reviewed Mito Alentejano edition is not current')
     for version in versions:
         if version['display_name'] in args.skip:
             continue
         own = fractions.get(version['display_name'])
-        full = version['display_name'] in args.source and own is None
+        full = args.mito_archived_context or (version['display_name'] in args.source and own is None)
         if not full and not own and not args.sample_rest:
             continue
         wait_for_quiet()
@@ -377,7 +412,7 @@ def main(argv=None):
         with connect() as db:
             summary = source_parity(db, version, args.old, args.new, sample=1.0 if full else own or args.sample_rest,
                                     seed=args.seed, out=sys.stdout, climbs=set(args.climb) or None,
-                                    assets=assets)
+                                    assets=assets, mito=args.mito_archived_context)
         summary['full'] = full
         summaries.append(summary)
         print(json.dumps({'summary': summary}, ensure_ascii=False), flush=True)
