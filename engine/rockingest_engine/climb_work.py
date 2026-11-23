@@ -40,6 +40,8 @@ def preparation_sql(alias='u', *, version_sql=None):
     return f'''(NOT EXISTS(SELECT 1 FROM versions cv JOIN sources cs ON cs.id=cv.source_id
         WHERE cv.id={alias}.version_id AND cs.climb_workflow='requirements-v1')
         OR {inventory_admission(alias, version_sql=version_sql)}
+        OR ({alias}.kind IN ('climb_inventory_read','climb_inventory_verify')
+            AND left({alias}.input_key,14)='visual-review:')
         OR coalesce(({alias}.version_id,{alias}.id) IN (SELECT cw.version_id,unnest(cr.work_ids) {current}),false)
         OR coalesce(({alias}.version_id,CASE WHEN {alias}.kind NOT IN ('climb_assess','climb_verify_absence')
             THEN {alias}.input->>'assetId' END) IN (

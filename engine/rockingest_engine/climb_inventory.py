@@ -469,6 +469,14 @@ def unresolve(proposal, findings):
                                      if r['subjectId'] in targets else r for r in proposal['readings']]}
 
 
+VISUAL_REVIEW_RULES = (
+    'This is an evidence repair of an existing inventory. Prefer legible printed text and marked '
+    'contours in the original raster over OCR. When the raster is unclear, retain the uncertainty. '
+    'Prior row IDs and labels only retain stable identity. Check each against the original. '
+    'Do not invent a value or choose a nearby rock.'
+)
+
+
 def perform(unit):
     from .provider import invoke
     with connect() as db:
@@ -506,6 +514,8 @@ def perform(unit):
         body = {'sector': data['inventoryInput'], 'proposal': data['proposal'],
                 'deterministicChecks': data.get('structuralErrors', []), **({'correction': answered} if answered else {})}
         prompt = (CORRECTION_SCOPE if answered else '') + VERIFY_RULES + RULES + '\n' + json.dumps(body, ensure_ascii=False)
+    if data.get('inventoryVisualReview'):
+        prompt = VISUAL_REVIEW_RULES + '\n' + prompt + '\n' + 'Prior row identities: ' + json.dumps(data['priorRows'])
     originals = data['inventoryInput'].get('originalImages', [])
     if originals:
         instructions = ('originalImages lists the attached original page images in order. Read the images alongside '
@@ -524,9 +534,20 @@ def resource(version_id, sector):
 
 def requirement(db, version, sector):
     from . import climb_requirements as requirements
+    # A replacement gets a new requirement; the old receipt remains immutable.
+    current = db.execute('''SELECT i.verify_unit_id,i.inventory_sha256 FROM climb_inventories i
+        JOIN units u ON u.id=i.verify_unit_id AND u.input_key LIKE 'visual-review:%%'
+        WHERE i.version_id=%s AND i.sector_subject_id=%s''', (version['id'], sector)).fetchone()
+    if current:
+        proof = {'inventorySha256': current['inventory_sha256'], 'verificationId': str(current['verify_unit_id'])}
+        result = requirements.require(db, version['id'], resource(version['id'], sector), REQUIREMENT,
+            {'policy': POLICY, 'sourceDocumentId': str(version['id']), 'sectorSubjectId': str(sector), **proof},
+            work_ids=[current['verify_unit_id']])
+        return requirements.finish(db, result['id'], 'verified', receipt=proof) if result['receipt'] is None else result
     # The rock reading of an adopted inventory has its own requirement and wakes only its climbs.
     work = [r['id'] for r in db.execute('''SELECT id FROM units WHERE version_id=%s AND kind=ANY(%s)
-        AND input->>'sectorSubjectId'=%s AND input->>'stage' IS DISTINCT FROM %s ORDER BY ordinal''',
+        AND input->>'sectorSubjectId'=%s AND input->>'stage' IS DISTINCT FROM %s
+        AND input_key NOT LIKE 'visual-review:%%' ORDER BY ordinal''',
         (version['id'], list(KINDS), str(sector), ROCKS)).fetchall()]
     return requirements.require(db, version['id'], resource(version['id'], sector), REQUIREMENT,
                                 {'policy': POLICY, 'sourceDocumentId': str(version['id']), 'sectorSubjectId': str(sector)},
@@ -556,6 +577,9 @@ def ensure(db, version, structure, sector, candidate=None):
 
 
 def commit(db, unit, result):
+    if unit.get('input_key', '').startswith('visual-review:'):
+        from .inventory_visual_review import commit as commit_visual
+        return commit_visual(db, unit, result)
     if unit['kind'] == VERIFY and unit['input'].get('readUnitId') and type(result.get('verified')) is bool:
         from .model_learning import assess
         author = db.execute("SELECT receipt#>>'{provider,attemptId}' id FROM units WHERE id=%s",
@@ -621,16 +645,20 @@ def commit(db, unit, result):
     requirement(db, version, sector)
 
 
+def structure_for(sector, verify_unit_id, proposal, review=None):
+    return {'policy': POLICY, 'sectorSubjectId': str(sector), 'verificationId': str(verify_unit_id),
+                 'inventorySha256': wire_digest(proposal), 'review': review or {'advisory': [], 'appliedUnresolved': []},
+                 'climbs': {c['id']: {k: c[k] for k in ('rockId', 'kind', 'label', 'name', 'grade')} for c in proposal['climbs']},
+                 'readings': {r['subjectId']: {'disposition': r['disposition'], 'climbId': r['climbId'], 'facts': r['facts']}
+                              for r in proposal['readings']}}
+
+
 def adopt(db, version, sector, read_unit_id, verify_unit_id, proposal, input_sha, review=None):
     from . import climb_requirements as requirements
     if adopted(db, version['id'], sector):
         return
     sha = wire_digest(proposal)
-    structure = {'policy': POLICY, 'sectorSubjectId': str(sector), 'verificationId': str(verify_unit_id),
-                 'inventorySha256': sha, 'review': review or {'advisory': [], 'appliedUnresolved': []},
-                 'climbs': {c['id']: {k: c[k] for k in ('rockId', 'kind', 'label', 'name', 'grade')} for c in proposal['climbs']},
-                 'readings': {r['subjectId']: {'disposition': r['disposition'], 'climbId': r['climbId'], 'facts': r['facts']}
-                              for r in proposal['readings']}}
+    structure = structure_for(sector, verify_unit_id, proposal, review)
     db.execute('''INSERT INTO climb_inventories(version_id,sector_subject_id,policy,input_sha256,read_unit_id,verify_unit_id,
         inventory,inventory_sha256,structure) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
         (version['id'], sector, POLICY, input_sha, read_unit_id, verify_unit_id, Jsonb(proposal), sha, Jsonb(structure)))

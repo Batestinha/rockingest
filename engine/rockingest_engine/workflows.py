@@ -874,6 +874,7 @@ def attempt_unit(unit_id, attempt):
         source = db.execute('SELECT * FROM sources WHERE id=%s', (version['source_id'],)).fetchone()
         if source['retired_at']:
             return {'retired': True}
+    visual_review = unit['kind'] in ('climb_inventory_read', 'climb_inventory_verify') and unit['input_key'].startswith('visual-review:')
     try:
         from .inference_admission import admission,Deferred,AI_KINDS
         from .source_inference_order import blocked as source_order_blocked, admitted_at_dispatch
@@ -897,6 +898,13 @@ def attempt_unit(unit_id, attempt):
             with connect() as db:
                 if ai and db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
                     raise Deferred('administrative_pause')
+                if visual_review:
+                    from . import inventory_visual_review
+                    if not inventory_visual_review.ready(db, unit):
+                        locked = lock_work_unit(db, unit_id)
+                        if locked['receipt'] is None and locked['attempt'] == attempt:
+                            inventory_visual_review.stop(db, locked, 'evidence_changed')
+                        return {'visualReviewStopped': True}
             with execution(unit):
                 result = perform(unit, source, version)
         # Simulate a death after durable blob creation and before the receipt.
@@ -912,7 +920,8 @@ def attempt_unit(unit_id, attempt):
                     # A capture of a guide's attachment that kept failing has now been read: the parent's climbs
                     # held beside it ("unreadable") are judged again, never left waiting for a wake that never comes.
                     from .source_attachments import capture_recovered
-                    capture_recovered(db, locked, source)
+                    if not visual_review:
+                        capture_recovered(db, locked, source)
         if os.environ.get('ENGINE_FAILPOINT') == 'after_receipt':
             os._exit(92)
         if unit['kind'].startswith('climb_'):
@@ -985,6 +994,10 @@ def attempt_unit(unit_id, attempt):
                           'attempt': attempt, 'probeSeconds': blocked, 'source': source['display_name'],
                           **({'details': error.details} if getattr(error, 'details', None) else {})})
             from .recovery import execution_wait
+            if visual_review and not execution_wait(code):
+                from .inventory_visual_review import stop
+                stop(db, locked, code)
+                return {'visualReviewStopped': True}
             if not execution_wait(code):
                 db.execute('UPDATE units SET last_execution_error=%s WHERE id=%s', (code, unit_id))
                 # An attachment that will keep failing no longer holds its parent's absences back.
