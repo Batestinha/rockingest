@@ -501,6 +501,8 @@ class ClimbDeliveryTests(unittest.TestCase):
                         self.assertIsNone(dispatch(db))
                     self.assertEqual(dispatch(db), f'unit:{unit}:1')
                     self.assertIsNone(dispatch(db))
+                with db.transaction(force_rollback=True):
+                    self.check_final_quota_reentry(db, unit, dispatch)
                 self.assertEqual(dispatch(db), f'unit:{unit}:0')
                 self.assertIsNone(dispatch(db))
             rows = db.execute("""SELECT workflow_uuid,priority,status FROM dbos.workflow_status
@@ -623,6 +625,8 @@ class ClimbDeliveryTests(unittest.TestCase):
                     with db.transaction(force_rollback=True):
                         db.execute('DELETE FROM audit WHERE resource_id=%s AND action=%s',(review,climb_release.PHOTO_ADMITTED))
                         self.assertFalse(source_inference_order.admitted_at_dispatch(db,unit))
+                with db.transaction(force_rollback=True):
+                    self.check_final_quota_reentry(db, review, climb_release.dispatch_final_question)
                 self.assertEqual(climb_release.dispatch_final_question(db), f'unit:{review}:0')
                 self.assertIsNone(climb_release.dispatch_final_question(db))
             rows = db.execute('SELECT workflow_uuid,priority FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) ORDER BY priority',
@@ -630,6 +634,41 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertEqual([r['priority'] for r in rows], [3, 9])
             self.assertEqual(db.execute('SELECT state,receipt FROM climb_requirements WHERE id=%s',
                                         (requirement['id'],)).fetchone(), {'state': 'pending', 'receipt': None})
+
+    def check_final_quota_reentry(self, db, unit, dispatch):
+        blocked, alternate = uid(), uid()
+        options=[{'provider':provider,'accessType':'subscription','model':'fixture'} for provider in ('anthropic','xai')]
+        accounts=[{'id':identifier,'provider':choice['provider'],'access_type':'subscription',
+                   'enabled':True,'credential_file':'/fixture/unused'} for identifier,choice in zip((blocked,alternate),options)]
+        settings={'connections':accounts,'routing':{'tasks':{
+            'topo_verification':{'primary':options[0],'fallbacks':options[1:]}}}}
+        db.execute('UPDATE settings SET configuration=%s WHERE id=1',(Jsonb(settings),))
+        db.execute("UPDATE units SET attempt=2,error_code='subscription_rate_limited',eligible_at=now()-interval '3 minutes' WHERE id=%s",(unit,))
+        db.execute("""INSERT INTO provider_admissions(work_id,attempt,unit_attempt_at_request,task,needs_vision,
+            quality_first,route_offset,connection_id,state,finished_at)
+            VALUES(%s,1,1,'topo_verification',true,false,0,%s,'finished',now())""",(unit,blocked))
+        self.assertIsNone(dispatch(db), 'a finished admission without the exact failed call is not quota proof')
+        db.execute("""INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,settings_revision,
+            reasoning_settings,prompt_sha256,state,error_code,finished_at)
+            VALUES(%s,%s,0,'topo_verification',%s,'anthropic','fixture',1,'{}',%s,
+                'failed','subscription_rate_limited',now())""",(uid(),unit,blocked,'a'*64))
+        self.assertIsNone(dispatch(db), 'an old failed attempt does not reopen this work')
+        db.execute('UPDATE agent_attempts SET attempt=1 WHERE unit_id=%s',(unit,))
+        db.execute("""INSERT INTO cooldowns(key,until_at,reason) VALUES
+            (%s,now()+interval '1 hour','subscription_rate_limited'),
+            (%s,now()+interval '1 hour','subscription_rate_limited')""",('provider:'+blocked,'provider:'+alternate))
+        self.assertIsNone(dispatch(db), 'all routes cooled, keep the priority seat open')
+        db.execute('DELETE FROM cooldowns WHERE key=%s',('provider:'+alternate,))
+        with db.transaction(force_rollback=True):
+            db.execute("UPDATE units SET retry_at=now()-interval '2 seconds' WHERE id=%s",(unit,))
+            self.assertIsNone(dispatch(db), 'ordinary retry has not released the request')
+        with db.transaction(force_rollback=True):
+            db.execute('UPDATE provider_admissions SET unit_attempt_at_request=0 WHERE work_id=%s',(unit,))
+            self.assertIsNone(dispatch(db), 'provider admission must match the prior unit attempt')
+        self.assertEqual(dispatch(db),f'unit:{unit}:2')
+        self.assertIsNone(dispatch(db), 'only one queued priority seat')
+        self.assertIsNotNone(db.execute('SELECT 1 FROM cooldowns WHERE key=%s AND until_at>now()',
+                                        ('provider:'+blocked,)).fetchone())
 
     def test_old_trace_failure_retries_technical_cleanup_before_reopening_source_evidence(self):
         from rockingest_engine import topo_cleanup_recovery as recovery

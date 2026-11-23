@@ -91,11 +91,19 @@ NATIVE_DUE_SQL = f'''u.receipt IS NULL AND u.workflow_id IS NULL
         -- clear the old workflow before we return it to the priority seat.
         u.error_code='inference_account_wait' AND u.eligible_at<=now()-make_interval(secs=>{RELEASE_SECONDS})
         AND EXISTS (SELECT 1 FROM provider_admissions p WHERE p.work_id=u.id AND p.state='waiting'
-            AND p.wait_code=u.error_code AND p.unit_attempt_at_request=u.attempt-1)))
+            AND p.wait_code=u.error_code AND p.unit_attempt_at_request=u.attempt-1)) OR (
+        u.error_code IN ('provider_rate_limited','subscription_rate_limited') AND u.retry_at IS NULL
+        AND u.eligible_at<=now()-make_interval(secs=>{RELEASE_SECONDS})
+        AND EXISTS (SELECT 1 FROM provider_admissions p JOIN agent_attempts a ON a.unit_id=p.work_id
+            AND a.attempt=p.attempt AND a.connection_id=p.connection_id AND a.task=p.task
+            WHERE p.work_id=u.id AND p.state='finished' AND p.finished_at IS NOT NULL
+              AND p.unit_attempt_at_request=u.attempt-1 AND a.attempt=u.attempt-1
+              AND a.state='failed' AND a.error_code=u.error_code AND a.reused_from_id IS NULL
+              AND a.finished_at IS NOT NULL)))
     AND u.eligible_at<=now() AND (u.retry_at IS NULL OR u.retry_at<=now())
     AND NOT EXISTS (SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id AND a.state='running')'''
 
-FINAL_QUESTION_SQL = f'''SELECT u.id,u.kind,u.attempt,w.id work_id,r.id requirement_id
+FINAL_QUESTION_SQL = f'''SELECT u.id,u.kind,u.attempt,u.error_code,w.id work_id,r.id requirement_id
     FROM climb_work w JOIN versions v ON v.id=w.version_id AND v.source_id=w.source_id AND v.current
     JOIN sources s ON s.id=v.source_id AND s.climb_workflow='requirements-v1' AND s.retired_at IS NULL
     JOIN climb_dependencies d ON d.work_id=w.id AND d.blocking AND d.generation={current_generation_sql('w')}
@@ -145,7 +153,7 @@ FINAL_PHOTO_CONFIRM_SQL = (PHOTO_READY_SQL +
     ' AND w.id=%s AND r.id=%s LIMIT 1 FOR NO KEY UPDATE OF v,w,r SKIP LOCKED')
 
 
-def _final_photo(db, shortlist):
+def _final_photo(db, shortlist, quota_snapshot):
     from psycopg import Rollback
 
     if not shortlist:
@@ -160,14 +168,14 @@ def _final_photo(db, shortlist):
         seen.add(item['requirement_id'])
         # Release the version and candidate locks immediately after a miss.
         with db.transaction():
-            workflow = _photo_candidate(db, item)
+            workflow = _photo_candidate(db, item, quota_snapshot)
             if workflow:
                 return workflow
             raise Rollback()
     return None
 
 
-def _photo_candidate(db, item):
+def _photo_candidate(db, item, quota_snapshot):
     from . import climb_topos, climb_topo_review
     from .db import enqueue, audit
 
@@ -185,7 +193,7 @@ def _photo_candidate(db, item):
     unit = db.execute(f'''WITH latest AS MATERIALIZED (
         SELECT id FROM units WHERE version_id=%s AND kind='climb_topo_verify'
         AND input_key=ANY(%s) ORDER BY ordinal DESC LIMIT 1)
-        SELECT u.id,u.attempt,u.input,c.receipt AS cleanup_receipt,a.sha256 AS original_sha
+        SELECT u.id,u.kind,u.attempt,u.error_code,u.input,c.receipt AS cleanup_receipt,a.sha256 AS original_sha
         FROM latest JOIN units u USING (id)
         JOIN units c ON c.id=(u.input->>'cleanupId')::uuid
         JOIN climb_media_assets a ON a.asset_id=(u.input->>'assetId')::uuid
@@ -207,6 +215,8 @@ def _photo_candidate(db, item):
     current = db.execute(FINAL_PHOTO_CONFIRM_SQL,
                          (item['work_id'], item['requirement_id'])).fetchone()
     if not current or current['input'] != data:
+        return None
+    if not _quota_route_available(db, unit, quota_snapshot):
         return None
     workflow = f"unit:{unit['id']}:{unit['attempt']}"
     db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
@@ -233,9 +243,31 @@ def photo_admitted(db, unit):
     return required.get('assetId') == unit['input'].get('assetId') and required.get('lines') == unit['input'].get('lines')
 
 
+def _quota_route_available(db, unit, snapshot):
+    if unit['error_code'] not in ('provider_rate_limited', 'subscription_rate_limited'):
+        return True
+    from .provider import retry_route_offset
+    from .provider_admission import limits, options
+    request = db.execute('SELECT * FROM provider_admissions WHERE work_id=%s', (unit['id'],)).fetchone()
+    expected_task = 'topo_extraction' if unit['kind'] == 'climb_assess' else 'topo_verification'
+    if not request or request['task'] != expected_task:
+        return False
+    if not snapshot:
+        snapshot['settings'] = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
+        snapshot['limits'] = limits(db)
+    settings = snapshot['settings']
+    if not settings:
+        return False
+    # Use the ordinary route order and durable account/cooldown filters. This
+    # only queues work: the executing worker still acquires the live capacity
+    # and credential leases under normal arbitration.
+    next_request = {**request, 'attempt': unit['attempt'], 'pinned': None,
+                    'route_offset': retry_route_offset(db, expected_task, unit['id'], settings)}
+    return bool(options(settings['configuration'], next_request, snapshot['limits']))
+
+
 def dispatch_final_question(db):
     """Expose one final native question to the normal two-slot inference queue."""
-    from .db import audit, enqueue
     from .inference_admission import dispatch_paused
     if dispatch_paused() or db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
         return None
@@ -247,13 +279,31 @@ def dispatch_final_question(db):
             AND status IN ('ENQUEUED','PENDING') AND priority=%s LIMIT 1""", (ONE_ANSWER_PRIORITY,)).fetchone():
         return None
     current = _current(db)
-    row = db.execute(FINAL_QUESTION_SQL, (current['one_answer_climbs'],)).fetchone() if current['one_answer_climbs'] else None
-    if not row:
-        return _final_photo(db, current.get('photo_climbs', []))
-    workflow = f"unit:{row['id']}:{row['attempt']}"
-    db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, row['id']))
-    enqueue(db, 'unit', workflow, [str(row['id']), row['attempt']], queue='inference', priority=ONE_ANSWER_PRIORITY)
-    audit(db, None, 'rocksuite.final_question_enqueued', row['work_id'],
-          {'unitId': str(row['id']), 'requirementId': str(row['requirement_id']), 'workflowId': workflow,
-           'kind': row['kind'], 'priority': ONE_ANSWER_PRIORITY})
-    return workflow
+    quota_snapshot = {}
+    return (_final_omission(db, current['one_answer_climbs'], quota_snapshot)
+            or _final_photo(db, current.get('photo_climbs', []), quota_snapshot))
+
+
+def _final_omission(db, shortlist, quota_snapshot):
+    from psycopg import Rollback
+    from .db import audit, enqueue
+
+    remaining = set(shortlist)
+    for _ in range(min(len(remaining), 8)):
+        with db.transaction():
+            row = db.execute(FINAL_QUESTION_SQL, (sorted(remaining),)).fetchone()
+            if not row:
+                return None
+            if not _quota_route_available(db, row, quota_snapshot):
+                # A cooled account must not mask a different due climb or
+                # keep the rejected candidate's version locked for this tick.
+                remaining.discard(str(row['work_id']))
+                raise Rollback()
+            workflow = f"unit:{row['id']}:{row['attempt']}"
+            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, row['id']))
+            enqueue(db, 'unit', workflow, [str(row['id']), row['attempt']], queue='inference', priority=ONE_ANSWER_PRIORITY)
+            audit(db, None, 'rocksuite.final_question_enqueued', row['work_id'],
+                  {'unitId': str(row['id']), 'requirementId': str(row['requirement_id']), 'workflowId': workflow,
+                   'kind': row['kind'], 'priority': ONE_ANSWER_PRIORITY})
+            return workflow
+    return None
