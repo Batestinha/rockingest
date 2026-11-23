@@ -760,10 +760,12 @@ def guarded(db, name, step, timeout_seconds=None):
 # it is current again; its generation keeps counting, so it is then due at once.
 # Facts are found by subject alone (a handful each): compared through its index, the
 # version also ANDed a bitmap of every fact of the version, ~1 s per check on Cabo.
+# Keep both existence checks correlated to their indexed keys. Flattening the
+# joins lets PostgreSQL build a whole-table facts hash for each admission lane.
 DEAD_READING = """(w.state='waiting' AND w.blocker='["source_definition_pending"]'::jsonb AND NOT EXISTS(
-    SELECT 1 FROM source_entity_bindings rb JOIN facts rf ON rf.subject_key=rb.entity_key
-    AND NOT rf.superseded AND NOT rf.removed WHERE rb.source_subject_id=w.subject_id
-    AND rf.version_id::text=w.version_id::text))"""
+    SELECT 1 FROM source_entity_bindings rb WHERE rb.source_subject_id=w.subject_id
+    AND EXISTS (SELECT 1 FROM facts rf WHERE rf.subject_key=rb.entity_key
+        AND NOT rf.superseded AND NOT rf.removed AND rf.version_id=w.version_id OFFSET 0) OFFSET 0))"""
 # A source an operator holds (source_rebuild) completes no climb until its release, which requests every current
 # version again. Ticketed anyway, each woken climb ran once per change while held only to return at the hold: Cabo da
 # Roca, read on while held on 2026-11-20, took 363 completions in an hour at ~9 s each, ~60% of the serial lane.
