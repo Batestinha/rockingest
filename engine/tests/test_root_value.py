@@ -422,3 +422,73 @@ class CurrentOmissionCredit(unittest.TestCase):
             db.execute("UPDATE interpretation_findings SET state='resolved' WHERE id=%s",(finding,))
             self.assertEqual(credits(),[])
             db.rollback()
+
+
+class FirstDefinitionCredit(unittest.TestCase):
+    def test_current_first_definition_reviews_gain_credit_without_bypassing_existing_work(self):
+        import os
+
+        from psycopg.types.json import Jsonb
+        from rockingest_engine import climb_requirements, climb_work
+        from rockingest_engine.db import add_unit, connect, uid
+
+        if os.environ.get('ENGINE_DATABASE_URL') != 'postgres://postgres@127.0.0.1/rockingest_test':
+            self.skipTest('isolated PostgreSQL required')
+        source, version, page_root, competing_root, revision, other_revision = (uid() for _ in range(6))
+        with connect() as db:
+            db.execute("INSERT INTO sources(id,identity,kind,display_name,climb_workflow) VALUES(%s,%s,'file','Fixture',%s)",
+                       (source,source,climb_work.POLICY))
+            db.execute("INSERT INTO versions(id,source_id,number) VALUES(%s,%s,1)",(version,source))
+            db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,'fixture','active')",(version,))
+            for n, (root, rev) in enumerate(((page_root, revision), (competing_root, other_revision)), 1):
+                db.execute("""INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state,revision_id)
+                    VALUES(%s,%s,%s,'fixture','[]',%s,'verifying',%s)""",(root,version,f'pdf:{n}',n,rev))
+            target = 'entity:observed'
+            review = add_unit(db,version,'review_interpretation','due',{'rootId':page_root,'interpretationId':page_root,
+                              'revisionId':revision,'lane':'advance','targets':[target,'coverage:observed']})
+            add_unit(db,version,'review_interpretation','stale',{'rootId':competing_root,'interpretationId':competing_root,
+                     'revisionId':revision,'lane':'advance','targets':[target]})
+
+            def work(label, own_climb=None, blocker=('source_definition_pending',), edge=3, edge_target=target):
+                work_id, subject = uid(), uid()
+                db.execute("""INSERT INTO climb_work(id,source_id,version_id,subject_id,climb_id,state,generation,
+                    queued_generation,completed_generation,blocker) VALUES(%s,%s,%s,%s,%s,'waiting',3,3,3,%s)""",
+                    (work_id,source,version,subject,own_climb,Jsonb(list(blocker))))
+                db.execute("INSERT INTO climb_work_origins(root_id,local_id,work_id,input_sha256) VALUES(%s,%s,%s,%s)",
+                           (page_root,label,work_id,'a'*64))
+                req = climb_requirements.require(db,version,'native:'+label,'native',
+                                                  {'rootId':page_root,'target':edge_target,'dependencySha256':'b'*64})
+                climb_requirements.attach(db,work_id,edge,[req])
+                return work_id, subject
+
+            current, subject = work('current')
+            extra = climb_requirements.require(db,version,'native:extra','native',
+                                                {'rootId':page_root,'target':'coverage:observed','dependencySha256':'f'*64})
+            climb_requirements.attach(db,current,3,[extra])
+            work('missing-target', edge_target='entity:unasked')
+            work('obsolete-edge', edge=2)
+            work('known-owner', own_climb=uid())
+            work('operator-hold', blocker=('source_definition_pending','operator_held:fixture'))
+
+            def credits():
+                return {(str(row['version_id']),str(row['root'])):{k:row[k] for k in ('credit','held_any','held_only')}
+                        for row in db.execute(root_value.CREDITS_SQL).fetchall() if str(row['version_id'])==version}
+
+            self.assertEqual(credits(),{(version,page_root):{'credit':1.,'held_any':1,'held_only':1}})
+            this = unit(page_root,version=version,ordinal=2)
+            competitor = unit(competing_root,version=version,ordinal=1)
+            ranked = {'now':NOW,'held':{},'durations':None,'floor_room':0}
+            self.assertIs(schedule.choose([competitor,this],{},ranked=ranked),competitor)
+            self.assertIs(schedule.choose([competitor,this],{},ranked={**ranked,'held':credits()}),this)
+
+            db.execute("UPDATE units SET eligible_at=now()+interval '1 minute' WHERE id=%s",(review,))
+            self.assertEqual(credits(),{})
+            db.execute("UPDATE units SET eligible_at=now() WHERE id=%s",(review,))
+            db.execute("UPDATE sources SET climb_rollout_subjects=ARRAY[]::uuid[] WHERE id=%s",(source,))
+            self.assertEqual(credits(),{})
+            db.execute("UPDATE sources SET climb_rollout_subjects=ARRAY[%s]::uuid[] WHERE id=%s",(subject,source))
+            self.assertEqual(len(credits()),1)
+            db.execute("""INSERT INTO climb_source_rebuilds(id,source_id,actor_id,reason)
+                VALUES(%s,%s,%s,'fixture')""",(uid(),source,uid()))
+            self.assertEqual(credits(),{})
+            db.rollback()

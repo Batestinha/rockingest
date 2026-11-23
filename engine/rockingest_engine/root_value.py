@@ -102,15 +102,19 @@ CREDITS_SQL = r'''WITH RECURSIVE vs AS MATERIALIZED (SELECT DISTINCT i.version_i
         WHERE i.version_id IN (SELECT id FROM vs) AND i.state NOT IN ('complete','excluded')),
     relevant_work AS MATERIALIZED (
         SELECT w.id,w.version_id,w.source_id,w.subject_id,w.completed_generation,w.queued_generation,
-            w.blocker='["recovery_stalled:location"]'::jsonb location_recovery
+            w.blocker='["recovery_stalled:location"]'::jsonb location_recovery,
+            (w.state='waiting' AND w.climb_id IS NULL AND w.assembly_id IS NULL
+                AND w.blocker='["source_definition_pending"]'::jsonb) first_definition
         FROM climb_work w WHERE w.version_id IN (SELECT id FROM vs)
         AND w.state NOT IN ('imported','withdrawn','superseded')
         AND jsonb_typeof(w.blocker)='array' AND (
             (w.state='blocked' AND w.blocker='["recovery_stalled:location"]'::jsonb) OR
+            (w.state='waiting' AND w.climb_id IS NULL AND w.assembly_id IS NULL
+                AND w.blocker='["source_definition_pending"]'::jsonb) OR
             EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) c
                 WHERE c LIKE 'unfinished\_subject:%%' OR c='required_processing_pending'))),
     held AS MATERIALIZED (SELECT DISTINCT w.id climb,w.version_id,b.entity_key AS key FROM relevant_work w
-        JOIN source_entity_bindings b ON b.source_subject_id=w.subject_id WHERE NOT w.location_recovery),
+        JOIN source_entity_bindings b ON b.source_subject_id=w.subject_id WHERE NOT w.location_recovery AND NOT w.first_definition),
     up(climb,version_id,key,depth) AS (SELECT climb,version_id,key,0 FROM held
         UNION SELECT u.climb,u.version_id,e.parent_key,u.depth+1 FROM up u
             JOIN entities e ON e.version_id=u.version_id AND e.key=u.key WHERE e.parent_key IS NOT NULL AND u.depth<12),
@@ -148,10 +152,30 @@ CREDITS_SQL = r'''WITH RECURSIVE vs AS MATERIALIZED (SELECT DISTINCT i.version_i
         AND r.reason='recovery_stalled:undispatched'
         AND i.revision_id::text=u.input->>'revisionId'
         AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
-        AND NOT EXISTS(SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=w.source_id AND h.released_at IS NULL)),
+        AND NOT EXISTS(SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=w.source_id AND h.released_at IS NULL)
+        -- Discovery can predict the subject before any approved fact exists. Value only its own due
+        -- first review of a current blocking native target, never old owner work or a generic root waiter.
+        UNION SELECT w.id,i.id,w.version_id FROM relevant_work w
+        JOIN sources s ON s.id=w.source_id AND s.climb_workflow='requirements-v1'
+        JOIN climb_work_origins origin ON origin.work_id=w.id
+        JOIN interpretation_units i ON i.id=origin.root_id AND i.version_id=w.version_id AND i.state='verifying'
+        JOIN climb_dependencies d ON d.work_id=w.id AND d.generation=__CURRENT_EDGE_GENERATION__ AND d.blocking
+        JOIN climb_requirements r ON r.id=d.requirement_id AND r.version_id=w.version_id AND r.kind='native'
+            AND r.state='pending' AND r.receipt IS NULL AND r.input->>'rootId'=i.id::text
+        WHERE w.first_definition
+        AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
+        AND NOT EXISTS(SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=w.source_id AND h.released_at IS NULL)
+        AND NOT EXISTS(SELECT 1 FROM interpretation_reconciliations reconciled
+            WHERE reconciled.interpretation_id=i.id AND reconciled.protocol='native-field-reconciliation-v1')
+        AND EXISTS(SELECT 1 FROM units u WHERE u.input->>'interpretationId'=i.id::text
+            AND u.version_id=w.version_id AND u.kind='review_interpretation'
+            AND u.input->>'rootId'=i.id::text AND u.input->>'revisionId'=i.revision_id::text
+            AND (u.input->'targets') ? (r.input->>'target')
+            AND u.receipt IS NULL AND u.completed_at IS NULL AND u.workflow_id IS NULL AND u.error_code IS NULL
+            AND u.eligible_at<=now() AND (u.retry_at IS NULL OR u.retry_at<=now()))),
     counted AS (SELECT climb,root,version_id,count(*) OVER (PARTITION BY climb) n FROM pairs)
     SELECT version_id,root,sum(1.0/n)::float8 credit,count(*) held_any,count(*) FILTER (WHERE n=1) held_only
-    FROM counted GROUP BY 1,2'''.replace('__CURRENT_EDGE_GENERATION__', current_generation_sql(), 1)
+    FROM counted GROUP BY 1,2'''.replace('__CURRENT_EDGE_GENERATION__', current_generation_sql())
 
 
 def enabled(db, *, clock=time.monotonic):
