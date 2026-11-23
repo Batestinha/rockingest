@@ -489,6 +489,18 @@ class ClimbDeliveryTests(unittest.TestCase):
                     db.execute('UPDATE climb_requirements SET work_ids=array_append(work_ids,%s::uuid) WHERE id=%s',
                                (sibling, req['id']))
                     self.assertIsNone(dispatch(db))
+                with db.transaction(force_rollback=True):
+                    db.execute("""UPDATE units SET attempt=1,error_code='inference_account_wait',
+                               eligible_at=now()-interval '3 minutes' WHERE id=%s""", (unit,))
+                    self.assertIsNone(dispatch(db))
+                    db.execute("""INSERT INTO provider_admissions(work_id,attempt,unit_attempt_at_request,task,
+                        needs_vision,quality_first,route_offset,state,wait_code)
+                        VALUES(%s,0,0,'topo_verification',true,false,0,'waiting','inference_account_wait')""", (unit,))
+                    with db.transaction(force_rollback=True):
+                        db.execute('UPDATE units SET eligible_at=now() WHERE id=%s', (unit,))
+                        self.assertIsNone(dispatch(db))
+                    self.assertEqual(dispatch(db), f'unit:{unit}:1')
+                    self.assertIsNone(dispatch(db))
                 self.assertEqual(dispatch(db), f'unit:{unit}:0')
                 self.assertIsNone(dispatch(db))
             rows = db.execute("""SELECT workflow_uuid,priority,status FROM dbos.workflow_status

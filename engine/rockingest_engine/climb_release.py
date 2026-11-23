@@ -99,11 +99,18 @@ FINAL_QUESTION_SQL = f'''SELECT u.id,u.kind,u.attempt,w.id work_id,r.id requirem
         AND NOT (pending.state IN ('verified','absent') AND pending.receipt IS NOT NULL))
     AND NOT EXISTS (SELECT 1 FROM units sibling WHERE sibling.id=ANY(r.work_ids) AND sibling.id<>u.id AND sibling.receipt IS NULL)
     AND u.kind IN ('climb_verify_absence','climb_assess')
-    AND u.receipt IS NULL AND u.workflow_id IS NULL AND u.error_code IS NULL
+    AND u.receipt IS NULL AND u.workflow_id IS NULL
+    AND (u.error_code IS NULL OR (
+        -- The ordinary retry workflow cleared its ticket and recorded a new
+        -- eligibility time. A capacity wait spent no native call. Give other
+        -- work a turn and try this existing request again after a cache period.
+        u.error_code='inference_account_wait' AND u.eligible_at<=now()-make_interval(secs=>{RELEASE_SECONDS})
+        AND EXISTS (SELECT 1 FROM provider_admissions p WHERE p.work_id=u.id AND p.state='waiting'
+            AND p.wait_code=u.error_code AND p.unit_attempt_at_request=u.attempt-1)))
     AND u.eligible_at<=now() AND (u.retry_at IS NULL OR u.retry_at<=now())
     AND NOT EXISTS (SELECT 1 FROM climb_source_rebuilds hold WHERE hold.source_id=s.id AND hold.released_at IS NULL)
     AND NOT EXISTS (SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id AND a.state='running')
-    ORDER BY (u.kind='climb_verify_absence') DESC,u.eligible_at,u.ordinal,w.id
+    ORDER BY (u.error_code IS NOT NULL),(u.kind='climb_verify_absence') DESC,u.eligible_at,u.ordinal,w.id
     LIMIT 1 FOR NO KEY UPDATE OF v,w,u SKIP LOCKED'''
 
 
