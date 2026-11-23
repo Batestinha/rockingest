@@ -43,6 +43,8 @@ DRY_AUDIT = 'guide_outline.dry_read'
 NOT_DRY = "NOT coalesce((u.input->>'dryRun')::boolean,false)"  # on units aliased u
 MAX_ROUNDS = 12
 MAP_IMAGES = 8
+STRUCTURAL_ORIGINALS = 3
+STRUCTURAL_OCR = 1200
 REQUIREMENT = 'guide-outline'
 NOTE = 'Automatic: the independently verified guide outline'
 REASON = 'the independently verified guide outline'
@@ -193,15 +195,32 @@ def _ranges(numbers):
     return ','.join(str(a) if a == b else f'{a}-{b}' for a, b in out)
 
 
+def _structural_originals(pages, maps):
+    """Keep the opening pages of image-only guides, within the existing image budget."""
+    map_numbers = {row['pageNumber'] for row in maps[:MAP_IMAGES]}
+    remaining = MAP_IMAGES - len(map_numbers)
+    candidates = [page for page in pages[:STRUCTURAL_ORIGINALS] if page['image_blob']]
+    originals = []
+    for page in candidates:
+        if page['number'] not in map_numbers:
+            if remaining == 0:
+                continue
+            remaining -= 1
+        text = page['text'] or ''
+        originals.append({'pageNumber': page['number'], 'imageBlob': page['image_blob'],
+                          'ocr': text[:STRUCTURAL_OCR], 'truncated': len(text) > STRUCTURAL_OCR})
+    return originals
+
+
 def inputs(db, version):
     """Structural originals and earlier readings; bounded, deterministic."""
     version_id = version['id']
-    pages = db.execute('''SELECT id,number,url,title,text,image_blob IS NOT NULL has_image FROM pages
+    pages = db.execute('''SELECT id,number,url,title,text,image_blob FROM pages
         WHERE version_id=%s ORDER BY number,id''', (version_id,)).fetchall()
     texts, groups = [], {}
     for page in pages:
         text = page['text'] or ''
-        if page['has_image']:
+        if page['image_blob']:
             # Image originals are grouped by their printed title across the guide.
             # A direct image file URL identifies bytes, not a document of the guide.
             url = None if not page['url'] or IMAGE_URL.search(page['url']) else page['url']
@@ -242,11 +261,17 @@ def inputs(db, version):
             'mapInventory': {'inspectedCandidatePages': inspected, 'results': maps,
                              'note': 'Pages the guide-map inventory inspected as possible original maps; '
                                      'fitted pages are original map figures.'}}
+    if pages and not texts:
+        originals = _structural_originals(pages, maps)
+        if originals:
+            data['structuralOriginals'] = originals
     size = len(json.dumps(data, ensure_ascii=False))
     while size > INPUT_CHARACTERS and any(len(t['text']) > 800 for t in texts):
         for t in texts:
             if len(t['text']) > 800:
                 t['text'] = t['text'][:max(800, len(t['text']) // 2)]; t['truncated'] = True
+        size = len(json.dumps(data, ensure_ascii=False))
+    if size > INPUT_CHARACTERS and data.pop('structuralOriginals', None):
         size = len(json.dumps(data, ensure_ascii=False))
     if size > INPUT_CHARACTERS:
         raise ValueError('guide_outline_input_bound')
@@ -445,6 +470,17 @@ def unresolve(proposal, findings):
     return {**proposal, 'legacy': legacy}
 
 
+def _outline_images(db, version_id, guide):
+    originals = {row['pageNumber']: row['imageBlob'] for row in guide.get('structuralOriginals', [])}
+    numbers = {row['pageNumber'] for row in guide['mapInventory']['results'][:MAP_IMAGES]} | originals.keys()
+    rows = db.execute('''SELECT number,image_blob FROM pages WHERE version_id=%s
+        AND number=ANY(%s) AND image_blob IS NOT NULL ORDER BY number''', (version_id, sorted(numbers))).fetchall()
+    actual = {row['number']: row['image_blob'] for row in rows}
+    if any(actual.get(number) != blob for number, blob in originals.items()):
+        raise ValueError('guide_outline_structural_original_changed')
+    return rows
+
+
 def perform(unit):
     from .provider import invoke
     with connect() as db:
@@ -453,11 +489,17 @@ def perform(unit):
     if data.get('mode') == FOLLOWUP:
         return perform_followup(unit, settings)
     with connect() as db:
-        numbers = [m['pageNumber'] for m in data['outlineInput']['mapInventory']['results']][:MAP_IMAGES]
-        images = [r['image_blob'] for r in db.execute('''SELECT image_blob FROM pages WHERE version_id=%s
-            AND number=ANY(%s) AND image_blob IS NOT NULL ORDER BY number''', (unit['version_id'], numbers)).fetchall()]
+        image_pages = _outline_images(db, unit['version_id'], data['outlineInput'])
+        images = [row['image_blob'] for row in image_pages]
+    guide = data['outlineInput']
+    if guide.get('structuralOriginals'):
+        guide = {**guide, 'structuralOriginals': [
+            {key: value for key, value in row.items() if key != 'imageBlob'} for row in guide['structuralOriginals']]}
+        guide['structuralOriginalsNote'] = ('Opening original pages with OCR hints. Check text and relationships '
+                                            'against the original images.')
+        guide['suppliedOriginalImagePageOrder'] = [row['number'] for row in image_pages]
     if unit['kind'] == READ:
-        body = {'guide': data['outlineInput']}
+        body = {'guide': guide}
         if data.get('previous'):
             # A correction returns a small patch: re-emitting a whole guide's
             # outline exceeded the call limit (Cabo, 2026-11-15).
@@ -475,7 +517,7 @@ def perform(unit):
         expected = verdict_schema()
         with connect() as db:
             answered = correction(db, data)
-        body = {'guide': data['outlineInput'], 'proposal': data['proposal'],
+        body = {'guide': guide, 'proposal': data['proposal'],
                 'deterministicChecks': data.get('structuralErrors', []), **({'correction': answered} if answered else {})}
         prompt = (CORRECTION_SCOPE if answered else '') + VERIFY_RULES + RULES + '\n' + json.dumps(body, ensure_ascii=False)
         task = 'topo_verification'

@@ -77,6 +77,35 @@ class ARuleFixNeverUndoesTheReview(unittest.TestCase):
         self.assertLess(outline.RULES.index('grey spaced capitals'), outline.RULES.index('Earlier readings'))
 
 
+class GuideOutlineOriginalEvidenceTests(unittest.TestCase):
+    def test_opening_originals_provide_printed_hierarchy_past_the_old_excerpt(self):
+        text = 'opening credits ' * 20 + 'FALÉSIAS da Zona de Sesimbra Nascente'
+        pages = [{'number': number, 'image_blob': f'blob{number}', 'text': text} for number in range(1, 5)]
+        selected = outline._structural_originals(pages, [])
+        self.assertEqual([row['pageNumber'] for row in selected], [1, 2, 3])
+        self.assertIn('Zona de Sesimbra Nascente', selected[1]['ocr'])
+        maps = [{'pageNumber': number} for number in range(4, 10)]
+        self.assertEqual([row['pageNumber'] for row in outline._structural_originals(pages, maps)], [1, 2])
+
+    def test_originals_are_bound_to_one_version_and_old_units_still_get_maps(self):
+        from unittest.mock import Mock
+
+        db = Mock()
+        rows = [{'number': 2, 'image_blob': 'cover'}, {'number': 4, 'image_blob': 'map'}]
+        db.execute.return_value.fetchall.return_value = rows
+        guide = {'mapInventory': {'results': [{'pageNumber': 4}]},
+                 'structuralOriginals': [{'pageNumber': 2, 'imageBlob': 'cover'}]}
+        self.assertEqual(outline._outline_images(db, 'version', guide), rows)
+        self.assertEqual(db.execute.call_args.args[1], ('version', [2, 4]))
+        guide['structuralOriginals'][0]['imageBlob'] = 'earlier-bytes'
+        with self.assertRaisesRegex(ValueError, 'structural_original_changed'):
+            outline._outline_images(db, 'version', guide)
+        guide.pop('structuralOriginals')
+        db.execute.return_value.fetchall.return_value = rows[1:]
+        self.assertEqual(outline._outline_images(db, 'version', guide), rows[1:])
+        self.assertEqual(db.execute.call_args.args[1], ('version', [4]))
+
+
 class GuideOutlineRulesTests(unittest.TestCase):
     def test_correction_patch_replaces_adds_and_removes_without_touching_the_rest(self):
         previous = {'nodes': [_node('r', 'REGION', None), _node('a', 'AREA', 'r'), _node('s', 'SECTOR', 'a'), _node('x', 'SECTOR', 'a')],
