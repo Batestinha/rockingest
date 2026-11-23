@@ -195,6 +195,9 @@ def stages():
 
 @DBOS.step(name='maintain_climbs_once',retries_allowed=True,interval_seconds=10,max_attempts=100000,backoff_rate=1)
 def tick():
+    # Both queues run in the engine process, including while work is paused.
+    from .climb_assembly import expire_snapshot_cache
+    expire_snapshot_cache()
     with connect() as db:
         paused=db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']
     if not paused:

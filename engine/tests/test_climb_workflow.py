@@ -1,5 +1,6 @@
 """Climb progress survives unrelated work; isolated PostgreSQL only."""
 import copy
+import json
 from unittest.mock import patch
 
 
@@ -270,7 +271,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             work.discover(db,f['version'])
             job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
             db.execute('UPDATE climb_work SET generation=9,queued_generation=6 WHERE id=%s',(job['id'],))
-        with patch.object(assembly,'snapshot',return_value=owner):
+        with patch.object(assembly,'_snapshot_text',return_value=json.dumps(owner)):
             work.complete(str(job['id']),1)
         with connect() as db:
             row=db.execute('SELECT * FROM climb_work WHERE id=%s',(job['id'],)).fetchone()
@@ -278,7 +279,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertEqual(row['queued_generation'],9)
             edges=db.execute('SELECT DISTINCT generation FROM climb_dependencies WHERE work_id=%s',(job['id'],)).fetchall()
             self.assertEqual([e['generation'] for e in edges],[9])
-        with patch.object(assembly,'snapshot',side_effect=AssertionError('Obsolete invocation must do no work')):
+        with patch.object(assembly,'_snapshot_text',side_effect=AssertionError('Obsolete invocation must do no work')):
             work.complete(str(job['id']),2)
             work.complete(str(job['id']),6)
 
@@ -290,7 +291,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s',(work.POLICY,f['source']))
             work.discover(db,f['version'])
             job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
-        with patch.object(assembly,'snapshot',return_value=owner),\
+        with patch.object(assembly,'_snapshot_text',return_value=json.dumps(owner)),\
              patch.object(auto_publish,'review_context',side_effect=ValueError(work.SOURCE_BUSY)):
             work.complete(str(job['id']),job['generation'])
         with connect() as db:
@@ -300,7 +301,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertGreater(row['generation'],row['completed_generation'],'and due again then')
             self.assertEqual(row['attempts'],job['attempts'],'a wait is not an attempt')
             self.assertFalse(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='rocksuite.climb_work.failed'",(job['id'],)).fetchone())
-        with patch.object(assembly,'snapshot',return_value=owner),\
+        with patch.object(assembly,'_snapshot_text',return_value=json.dumps(owner)),\
              patch.object(auto_publish,'review_context',side_effect=ValueError('another_error')),self.assertRaises(ValueError):
             work.complete(str(job['id']),row['generation'])
 
@@ -1202,7 +1203,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             result=compiler(operation,value,raw)
             if operation=='assembleClimb':self.add_fact(f,'description','Additional independently approved synthetic description')
             return result
-        with patch.object(assembly,'snapshot',return_value=owner),patch.object(assembly,'compiler',side_effect=concurrent_input):
+        with patch.object(assembly,'_snapshot_text',return_value=json.dumps(owner)),patch.object(assembly,'compiler',side_effect=concurrent_input):
             work.complete(str(job['id']),1)
         with connect() as db:
             current=db.execute('SELECT * FROM climb_work WHERE id=%s',(job['id'],)).fetchone()
@@ -1264,7 +1265,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             result=real(operation,value,raw)
             # As when the owner archived a context record the assembly still names (2026-11-19).
             return {**result,'errors':[*result['errors'],'assembly_failed:Missing climbing relationship: synthetic']} if operation=='assembleClimb' else result
-        with patch.object(assembly,'snapshot',return_value=owner),patch.object(assembly,'compiler',side_effect=failing):
+        with patch.object(assembly,'_snapshot_text',return_value=json.dumps(owner)),patch.object(assembly,'compiler',side_effect=failing):
             work.complete(str(job['id']),job['generation'])
         with connect() as db:
             row=db.execute("SELECT *,extract(epoch FROM retry_at-now()) wait FROM climb_work WHERE id=%s",(job['id'],)).fetchone()
@@ -1288,7 +1289,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             return real(operation,value,raw)
         generation=job['generation']
         for _ in range(4):
-            with patch.object(assembly,'snapshot',return_value=owner),patch.object(assembly,'compiler',side_effect=refusing):
+            with patch.object(assembly,'_snapshot_text',return_value=json.dumps(owner)),patch.object(assembly,'compiler',side_effect=refusing):
                 work.complete(str(job['id']),generation)
             with connect() as db:
                 units=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess' AND receipt IS NULL",(f['version'],)).fetchall()
@@ -1319,7 +1320,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             work.discover(db,f['version'])
             job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
             db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
-        with patch.object(assembly,'snapshot',return_value=owner):
+        with patch.object(assembly,'_snapshot_text',return_value=json.dumps(owner)):
             work.complete(str(job['id']),1)
         # Rules 5: nothing is delivered while the climb's own assessments continue;
         # one complete revision follows once all of them are done.
@@ -1340,11 +1341,11 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                     assessment.commit(db,verification,proposal)
                 generation=db.execute('SELECT generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['generation']
                 db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
-            with patch.object(assembly,'snapshot',return_value=owner):
+            with patch.object(assembly,'_snapshot_text',return_value=json.dumps(owner)):
                 work.complete(str(job['id']),generation)
         # The line follows from the verified photograph absence; it is never asked on its own.
         self.assertEqual(completed_elements,{'guidebook_map','photograph'})
-        with patch.object(assembly,'snapshot',return_value=owner):
+        with patch.object(assembly,'_snapshot_text',return_value=json.dumps(owner)):
             # Recovered durable invocation cannot create another delivery.
             work.complete(str(job['id']),generation)
         with connect() as db:
@@ -1370,7 +1371,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             db.execute("UPDATE climb_outbox SET state='superseded',error_code='climb_evidence_changed' WHERE id=%s",(row['id'],))
             work.changed(db,f['version'],climb_id=row['climb_id'])
             generation=db.execute('SELECT generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['generation']
-        with patch.object(assembly,'snapshot',return_value=owner):
+        with patch.object(assembly,'_snapshot_text',return_value=json.dumps(owner)):
             work.complete(str(job['id']),generation)
         with connect() as db:
             replacement=db.execute("SELECT * FROM climb_outbox WHERE version_id=%s AND state='pending'",(f['version'],)).fetchone()
@@ -1383,7 +1384,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             assembly.accepted(db,replacement,receipt)
             work.changed(db,f['version'],climb_id=row['climb_id'])
             generation=db.execute('SELECT generation FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['generation']
-        with patch.object(assembly,'snapshot',return_value=owner):
+        with patch.object(assembly,'_snapshot_text',return_value=json.dumps(owner)):
             work.complete(str(job['id']),generation)
         with connect() as db:
             self.assertEqual(db.execute('SELECT state FROM climb_work WHERE id=%s',(job['id'],)).fetchone()['state'],'imported')

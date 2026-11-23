@@ -8,7 +8,9 @@ import uuid
 import copy
 import json
 import logging
+from collections import OrderedDict
 from copy import deepcopy
+from dataclasses import dataclass, field
 import os
 import subprocess
 import time
@@ -404,11 +406,14 @@ def _snapshot_text(source_id, *, sleep=time.sleep):
     raise error
 
 
-def _snapshot_body(source_id, text):
-    body = json.loads(text)
+def _checked_snapshot(source_id, body):
     if body.get('sourceId') != source_id:
         raise RuntimeError('climb_identity_mismatch')
     return body
+
+
+def _snapshot_body(source_id, text):
+    return _checked_snapshot(source_id, json.loads(text))
 
 
 def snapshot(source_id):
@@ -422,8 +427,21 @@ def snapshot(source_id):
 # withdrawal still read it fresh, and the owner re-verifies every delivery, so a stale
 # snapshot can at worst cost a refusal, which changes the marker.
 SNAPSHOT_TTL_SECONDS = 60
-_SNAPSHOTS = {}
+# Keep two Cabo-sized snapshots (13.3 MB each) or several small
+# book parts hot. The byte budget bounds input retained alongside parsed views.
+SNAPSHOT_CACHE_BYTES = 32 * 1024 * 1024
+SNAPSHOT_CACHE_SOURCES = 8
+_SNAPSHOTS = OrderedDict()
 _SNAPSHOT_LOCK = threading.Lock()
+
+
+@dataclass(slots=True)
+class _SnapshotEntry:
+    stamp: float
+    marker: tuple
+    raw: bytes
+    view: dict | None = None
+    view_lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 def outbox_marker(db, source_id):
@@ -432,58 +450,80 @@ def outbox_marker(db, source_id):
     return (row['n'], str(row['created']), str(row['delivered']), int(row['attempts']), row['superseded'])
 
 
-def cached_snapshot(source_id, *, db=None, clock=time.monotonic):
-    """The owner snapshot for a completion: shared briefly per source, never across sources."""
-    return cached_snapshot_raw(source_id, db=db, clock=clock)[0]
+def _expired_snapshots(now):
+    return [_SNAPSHOTS.pop(source) for source, entry in tuple(_SNAPSHOTS.items())
+            if now - entry.stamp >= SNAPSHOT_TTL_SECONDS]
 
 
-def cached_snapshot_raw(source_id, *, db=None, clock=time.monotonic):
-    """(the snapshot parsed, the same snapshot as JSON bytes). The bytes go to compiler(raw=) unparsed: re-encoding the
-    parsed snapshot for the assembler cost 1.38 s and +102 MiB per completion on Cabo da Roca (13.3 MB, 1,912 records,
-    2026-11-22), on top of its 0.73 s / 39 MiB parse."""
+def expire_snapshot_cache(*, clock=time.monotonic):
+    with _SNAPSHOT_LOCK:
+        retired = _expired_snapshots(clock())
+    # Release large parsed graphs outside the lock.
+    retired.clear()
+
+
+def _cached_snapshot_entry(source_id, db, clock, parse, *, readonly=False):
     if db is None:
         with connect() as fresh:
             marker = outbox_marker(fresh, source_id)
     else:
         marker = outbox_marker(db, source_id)
     with _SNAPSHOT_LOCK:
-        hit = _SNAPSHOTS.get(source_id)
-        if hit and hit[1] == marker and clock() - hit[0] < SNAPSHOT_TTL_SECONDS:
-            text = hit[2]
-        else:
-            text = None
-    if text is not None:
-        return _snapshot_body(source_id, text), text.encode()  # parsed anew: no caller shares a mutable copy
-    body = snapshot(source_id)  # the one fetch seam
-    text = json.dumps(body)
+        expired = _expired_snapshots(clock())
+        previous = _SNAPSHOTS.get(source_id)
+        hit = previous is not None and previous.marker == marker
+        if hit:
+            _SNAPSHOTS.move_to_end(source_id)
+    expired.clear()
+    if hit:
+        return previous, None
+
+    # Use the exact JSON for the compiler; no parse/re-encode round trip.
+    # Fetching and validating it never hold the cache or entry locks.
+    raw = _snapshot_text(source_id).encode('utf-8')
+    body = parse(source_id, raw)
+    entry = _SnapshotEntry(clock(), marker, raw, body if readonly else None)
+    retired = []
     with _SNAPSHOT_LOCK:
-        _SNAPSHOTS[source_id] = (clock(), marker, text)
-        _SHARED.pop(source_id, None)
-    return body, text.encode()
+        # A different reader may already have replaced our observed entry.
+        # Return this capture to its caller, but never overwrite that newer slot.
+        if _SNAPSHOTS.get(source_id) is previous:
+            if previous is not None:
+                retired.append(_SNAPSHOTS.pop(source_id))
+            if len(raw) <= SNAPSHOT_CACHE_BYTES:
+                _SNAPSHOTS[source_id] = entry
+                while (len(_SNAPSHOTS) > SNAPSHOT_CACHE_SOURCES
+                       or sum(len(item.raw) for item in _SNAPSHOTS.values()) > SNAPSHOT_CACHE_BYTES):
+                    retired.append(_SNAPSHOTS.popitem(last=False)[1])
+    return entry, body
 
 
-# One read-only parse per cache entry for a climb completion's own readers (owner_references, persist_candidate,
-# proposals.refresh, reconcile_inventory, climb_owner_watch.observe): dropped with its entry.
-_SHARED = {}
+def cached_snapshot(source_id, *, db=None, clock=time.monotonic):
+    """A mutable copy of this source's briefly shared snapshot."""
+    return cached_snapshot_raw(source_id, db=db, clock=clock)[0]
+
+
+def cached_snapshot_raw(source_id, *, db=None, clock=time.monotonic):
+    """A caller-owned mutable parse and the corresponding original JSON bytes."""
+    entry, body = _cached_snapshot_entry(source_id, db, clock, _snapshot_body)
+    return (body if body is not None else _snapshot_body(source_id, entry.raw)), entry.raw
+
+
+def _frozen_snapshot(source_id, raw):
+    from .snapshot_view import frozen
+    return _checked_snapshot(source_id, frozen(raw))
 
 
 def completion_snapshot(source_id, *, db=None, clock=time.monotonic):
-    """(the snapshot as shared read-only containers, its JSON bytes) for a climb completion."""
-    from .snapshot_view import frozen
-    body, raw = cached_snapshot_raw(source_id, db=db, clock=clock)
-    with _SNAPSHOT_LOCK:
-        entry = _SNAPSHOTS.get(source_id)
-        shared = _SHARED.get(source_id)
-        if shared and entry and shared[0] is entry:
-            return shared[1], raw
-    view = frozen(raw)
-    if view.get('sourceId') != source_id:
-        raise RuntimeError('climb_identity_mismatch')
-    with _SNAPSHOT_LOCK:
-        entry = _SNAPSHOTS.get(source_id)
-        if entry is not None:
-            _SHARED[source_id] = (entry, view)
-    return view, raw
+    """One immutable parse and byte buffer per cached capture."""
+    entry, _ = _cached_snapshot_entry(source_id, db, clock, _frozen_snapshot, readonly=True)
+    # A mutable reader may have filled only the raw slot. This parse belongs
+    # to the captured object even if it has been replaced or evicted meanwhile.
+    if entry.view is None:
+        with entry.view_lock:
+            if entry.view is None:
+                entry.view = _frozen_snapshot(source_id, entry.raw)
+    return entry.view, entry.raw
 
 
 BOOK_CONTAINER_KINDS = ('REGION', 'AREA', 'SECTOR')

@@ -1,4 +1,5 @@
 """The verified guide outline replaces container readings; isolated PostgreSQL only."""
+import json
 import unittest
 from unittest.mock import patch
 
@@ -348,7 +349,7 @@ class GuideOutlineTests(ClimbDeliveryTests):
         with connect() as db:
             generation = db.execute('SELECT generation FROM climb_work WHERE id=%s', (job,)).fetchone()['generation']
             db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s', (job,))
-        with patch.object(assembly, 'snapshot', return_value=owner):
+        with patch.object(assembly, '_snapshot_text', return_value=json.dumps(owner)):
             work.complete(str(job), generation)
         with connect() as db:
             return db.execute("""SELECT w.*,a.candidate#>'{records,0,fields,climb}' AS climb,

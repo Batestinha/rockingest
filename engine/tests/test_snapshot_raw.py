@@ -71,14 +71,15 @@ class TheSplice(unittest.TestCase):
     def test_the_cache_returns_the_parsed_snapshot_and_the_same_bytes(self):
         assembly._SNAPSHOTS.clear(); self.addCleanup(assembly._SNAPSHOTS.clear)
         body = self.snapshot(3)
-        with patch.object(assembly, 'snapshot', return_value=body) as fetched, \
+        with patch.object(assembly, '_snapshot_text', return_value=json.dumps(body, ensure_ascii=False)) as fetched, \
                 patch.object(assembly, 'outbox_marker', return_value=(1,)):
             first, first_raw = assembly.cached_snapshot_raw('s', db=object(), clock=lambda: 0)
             second, second_raw = assembly.cached_snapshot_raw('s', db=object(), clock=lambda: 1)
         self.assertEqual(fetched.call_count, 1)
         self.assertEqual(first, body)
         self.assertEqual(json.loads(first_raw), body)
-        self.assertEqual(first_raw, second_raw)
+        self.assertIs(first_raw, second_raw)
+        self.assertIn(NAMES[0].encode(), first_raw)
         self.assertEqual(second, body)
         self.assertIsNot(second, first, 'each caller still gets its own parsed copy')
 
@@ -93,7 +94,7 @@ class TheRealAssembler(unittest.TestCase):
     """The bundle's own validateGraph on a real delivered head and its owner snapshot part: stdout is byte-identical."""
     @classmethod
     def setUpClass(cls):
-        if not (Path(assembly.__file__).parent / 'assembly' / 'assembler.mjs').exists():
+        if not assembly.BUNDLE.exists():
             raise unittest.SkipTest('the assembler bundle is not built here')
         path = Path(__file__).parent / 'fixtures' / 'retraction-head-9b896183.json.gz'
         cls.fixture = json.loads(gzip.decompress(path.read_bytes()))
@@ -111,7 +112,13 @@ class TheRealAssembler(unittest.TestCase):
     def same(self, snapshot):
         payload = self.payload()
         inline = captured('validateGraph', {'payload': payload, 'snapshot': snapshot})
-        spliced = captured('validateGraph', {'payload': payload}, {'snapshot': json.dumps(snapshot).encode()})
+        assembly._SNAPSHOTS.clear()
+        self.addCleanup(assembly._SNAPSHOTS.clear)
+        with patch.object(assembly, '_snapshot_text', return_value=json.dumps(snapshot, ensure_ascii=False)), \
+                patch.object(assembly, 'outbox_marker', return_value=(1,)):
+            view, raw = assembly.completion_snapshot(snapshot['sourceId'], db=object(), clock=lambda: 0)
+        self.assertEqual(view, snapshot)
+        spliced = captured('validateGraph', {'payload': payload}, {'snapshot': raw})
         self.assertTrue(inline.get('stdout'))
         self.assertEqual(inline['stdout'], spliced['stdout'])
 
