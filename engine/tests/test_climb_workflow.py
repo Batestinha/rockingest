@@ -947,7 +947,7 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
         # units, ~1,800 requirements), so no climb work was admitted for hours.
         from rockingest_engine import climb_work as work,climb_requirements as requirements
         from rockingest_engine.db import add_unit
-        f=self.fixture();outside=self.fixture(f);legacy=self.fixture()
+        f=self.fixture();outside=self.fixture(f);legacy=self.fixture();other=self.fixture()
         with connect() as db:
             db.execute('UPDATE sources SET climb_workflow=%s,climb_rollout_subjects=%s WHERE id=%s',
                 (work.POLICY,[f['subject']],f['source']))
@@ -965,6 +965,16 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                 job=jobs[subject]
                 requirements.attach(db,job['id'],job['generation'],needs)
                 db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(job['id'],))
+            # The other version happens to use the same asset string. It must
+            # neither admit an unneeded photo here nor disappear from its own lane.
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s', (work.POLICY,other['source']))
+            work.discover(db,other['version'])
+            other_job=db.execute('SELECT id,generation FROM climb_work WHERE version_id=%s AND subject_id=%s',
+                                 (other['version'],other['subject'])).fetchone()
+            other_req=requirements.require(db, other['version'], 'other:'+uid(), 'source-evidence',
+                                           {'assetId':'other-photo-0'})
+            requirements.attach(db,other_job['id'],other_job['generation'],[other_req])
+            db.execute('UPDATE climb_work SET queued_generation=generation WHERE id=%s',(other_job['id'],))
             eligible={str(r['id']):r['ok'] for r in db.execute(f'''SELECT u.id,{work.preparation_sql('u')} ok
                 FROM units u WHERE u.id=ANY(%s::uuid[])''',([listed,photo,*unneeded,beyond,elsewhere],)).fetchall()}
             self.assertIs(eligible[str(listed)],True,'listed by a current cohort requirement')
@@ -972,8 +982,19 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertIs(eligible[str(elsewhere)],True,'sources outside requirements-v1 keep the ordinary queue')
             for identifier in [*unneeded,beyond]:
                 self.assertIs(eligible[str(identifier)],False,'not needed by the cohort: false, never NULL')
-            plan=db.execute(f'''EXPLAIN (ANALYZE,FORMAT JSON) SELECT u.id FROM units u
-                WHERE u.version_id=%s AND {work.preparation_sql('u')}''',(f['version'],)).fetchone()['QUERY PLAN'][0]['Plan']
+            scope_sql='(SELECT version_id FROM preparation_scope)'
+            for source in (f,legacy):
+                scoped={str(r['id']):r['ok'] for r in db.execute(f'''
+                    WITH preparation_scope AS (SELECT %s::uuid version_id)
+                    SELECT u.id,{work.preparation_sql('u',version_sql=scope_sql)} ok FROM units u
+                    WHERE u.version_id={scope_sql} AND u.id=ANY(%s::uuid[])''',
+                    (source['version'],[listed,photo,*unneeded,beyond,elsewhere])).fetchall()}
+                expected_ids=[listed,photo,*unneeded,beyond] if source is f else [elsewhere]
+                self.assertEqual(scoped,{identifier:eligible[identifier] for identifier in expected_ids})
+            plan=db.execute(f'''EXPLAIN (ANALYZE,FORMAT JSON)
+                WITH preparation_scope AS (SELECT %s::uuid version_id) SELECT u.id FROM units u
+                WHERE u.version_id={scope_sql} AND {work.preparation_sql('u',version_sql=scope_sql)}''',
+                (f['version'],)).fetchone()['QUERY PLAN'][0]['Plan']
             def nodes(node):
                 yield node
                 for child in node.get('Plans',[]):yield from nodes(child)

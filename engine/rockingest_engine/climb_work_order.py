@@ -75,8 +75,9 @@ def preparation(db, first, kinds, held=None):
     # requirements' ids, never from the 15-25 KB inputs; read per version at most every SHARED_SECONDS (shared_questions).
     shared = shared_questions(db, first['version_id'])
     ids = sorted(shared)
+    version_sql = '%(version)s::uuid'
     rows = db.execute('''WITH shared AS MATERIALIZED (
-        SELECT s.id::uuid id,s.access,s.climbs FROM unnest(%s::text[],%s::int[],%s::bigint[]) AS s(id,access,climbs)),
+        SELECT s.id::uuid id,s.access,s.climbs FROM unnest(%(ids)s::text[],%(access)s::int[],%(climbs)s::bigint[]) AS s(id,access,climbs)),
       eligible AS MATERIALIZED (
         SELECT u.id,u.kind,u.ordinal,s.access,s.climbs,
           CASE WHEN u.kind IN ('climb_outline_read','climb_outline_verify') THEN 0
@@ -93,9 +94,9 @@ def preparation(db, first, kinds, held=None):
             AND photo_root.input->>'assetId'=u.input->>'assetId' AND photo_root.receipt IS NOT NULL LIMIT 1) END,
             u.ordinal) chain_ordinal
         FROM units u LEFT JOIN shared s ON s.id=u.id
-        WHERE u.version_id=%s AND u.kind=ANY(%s) AND u.receipt IS NULL
+        WHERE u.version_id='''+version_sql+''' AND u.kind=ANY(%(kinds)s) AND u.receipt IS NULL
         AND u.workflow_id IS NULL AND (u.retry_at IS NULL OR u.retry_at<=now())
-        AND '''+preparation_sql()+'''),
+        AND '''+preparation_sql(version_sql=version_sql)+'''),
       picked AS (SELECT * FROM (SELECT e.*,row_number() OVER (PARTITION BY e.kind,e.stage_rank<3
             ORDER BY e.access DESC NULLS LAST,e.climbs DESC NULLS LAST,e.chain_ordinal,e.ordinal) kind_rank FROM eligible e) ranked
         ORDER BY kind_rank,stage_rank,chain_ordinal,ordinal LIMIT 256)
@@ -107,8 +108,8 @@ def preparation(db, first, kinds, held=None):
             'planId',u.input#>'{topoVerification,planId}'),
           'climb',jsonb_build_object('id',u.input#>'{climb,id}','kind',u.input#>'{climb,kind}')) input
       FROM picked p JOIN units u ON u.id=p.id ORDER BY p.stage_rank,p.chain_ordinal,p.ordinal''',
-        (ids, [shared[i][0] for i in ids], [shared[i][1] for i in ids], first['version_id'],
-         [kind for kind in kinds if kind.startswith('climb_')])).fetchall()
+        {'ids': ids, 'access': [shared[i][0] for i in ids], 'climbs': [shared[i][1] for i in ids],
+         'version': first['version_id'], 'kinds': [kind for kind in kinds if kind.startswith('climb_')]}).fetchall()
     # The fenced candidate set above already applied the requirement boundary
     # (preparation_sql): admitted work ids, unfinished photo assets and sector
     # inventory coverage, exactly what eligible_units() would re-check here from

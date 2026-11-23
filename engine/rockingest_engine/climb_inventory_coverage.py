@@ -7,8 +7,9 @@ from . import climb_inventory as inventory, guide_outline as outline
 from .db import audit
 
 
-def admission_sql(alias='u'):
+def admission_sql(alias='u', *, version_sql=None):
     """An opted-in source owns its sector coverage even without a climb edge."""
+    scoped = f"AND r.version_id={version_sql}" if version_sql else ""
     return f'''({alias}.kind IN ('{inventory.READ}','{inventory.VERIFY}')
         AND {alias}.input->>'policy'='{inventory.POLICY}'
         AND {alias}.input->>'stage' IS DISTINCT FROM '{inventory.ROCKS}'
@@ -16,7 +17,7 @@ def admission_sql(alias='u'):
             SELECT r.version_id,unnest(r.work_ids),r.input->>'sectorSubjectId'
             FROM climb_requirements r JOIN versions v ON v.id=r.version_id
             JOIN sources s ON s.id=v.source_id JOIN guide_outlines g ON g.version_id=v.id
-            WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow='requirements-v1'
+            WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow='requirements-v1' {scoped}
             AND s.climb_rollout_subjects IS NULL AND s.climb_inventory_policy='{inventory.POLICY}'
             AND s.structure_policy='{outline.POLICY}' AND g.policy='{outline.POLICY}'
             AND r.kind='{inventory.REQUIREMENT}' AND r.input->>'policy'='{inventory.POLICY}'

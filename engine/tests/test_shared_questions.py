@@ -49,8 +49,10 @@ class SharedQuestionsAreReadOncePerWindow(unittest.TestCase):
         self.assertEqual(db.shared_reads, [V1], 'two dispatch attempts, one read')
         sql, params = db.windows[0]
         self.assertNotIn("cr.kind IN ('omission:approach','omission:location')", sql, 'the shared set is passed in, not read')
-        self.assertEqual(params[:3], ([SHARED], [1], [7]))
-        self.assertEqual(params[3], V1)
+        self.assertEqual(params, {'ids': [SHARED], 'access': [1], 'climbs': [7],
+                                  'version': V1, 'kinds': ['climb_assess']})
+        self.assertEqual(sql.count('version_id=%(version)s::uuid'), 4,
+                         'units, inventory and both dependency sets share the same fixed version')
 
     def test_non_climb_work_is_returned_untouched(self):
         first = {'id': 'u', 'kind': 'extract', 'version_id': V1}

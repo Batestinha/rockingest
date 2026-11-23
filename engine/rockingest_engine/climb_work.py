@@ -18,7 +18,7 @@ POLICY = 'requirements-v1'
 MAX_CONTEXT = 256
 
 
-def preparation_sql(alias='u'):
+def preparation_sql(alias='u', *, version_sql=None):
     """Apply the requirement boundary before LIMIT, so stale jobs cannot starve it.
 
     Omission questions never carry an asset and hold 15-25 KB of evidence each
@@ -29,13 +29,17 @@ def preparation_sql(alias='u'):
     the dispatcher past its statement timeout, so nothing was admitted for hours.
     """
     from .climb_inventory_coverage import admission_sql as inventory_admission
+    # A one-version caller can constrain all three membership sets before
+    # aggregating. The SQL expression is constant for that statement, not
+    # correlated with the outer unit.
+    scoped = f"AND cw.version_id={version_sql}" if version_sql else ""
     current = f'''FROM climb_requirements cr JOIN climb_dependencies cd ON cd.requirement_id=cr.id
         JOIN climb_work cw ON cw.id=cd.work_id JOIN sources cs ON cs.id=cw.source_id
-        WHERE cd.generation={requirements.current_generation_sql('cw')}
+        WHERE cd.generation={requirements.current_generation_sql('cw')} {scoped}
         AND (cs.climb_rollout_subjects IS NULL OR cw.subject_id=ANY(cs.climb_rollout_subjects))'''
     return f'''(NOT EXISTS(SELECT 1 FROM versions cv JOIN sources cs ON cs.id=cv.source_id
         WHERE cv.id={alias}.version_id AND cs.climb_workflow='requirements-v1')
-        OR {inventory_admission(alias)}
+        OR {inventory_admission(alias, version_sql=version_sql)}
         OR coalesce(({alias}.version_id,{alias}.id) IN (SELECT cw.version_id,unnest(cr.work_ids) {current}),false)
         OR coalesce(({alias}.version_id,CASE WHEN {alias}.kind NOT IN ('climb_assess','climb_verify_absence')
             THEN {alias}.input->>'assetId' END) IN (

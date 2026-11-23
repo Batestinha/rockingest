@@ -42,6 +42,11 @@ class InventoryCoverageTests(fixtures.GuideOutlineTests):
         self.assertEqual(bool(work.eligible_units(db, [unit])), expected)
         self.assertEqual(bool(db.execute('SELECT 1 FROM units u WHERE u.id=%s AND '+work.preparation_sql(),
                                          (unit['id'],)).fetchone()), expected)
+        scope='(SELECT version_id FROM preparation_scope)'
+        scoped=db.execute(f'''WITH preparation_scope AS (SELECT %s::uuid version_id)
+            SELECT 1 FROM units u WHERE u.id=%s AND u.version_id={scope} AND
+            {work.preparation_sql(version_sql=scope)}''', (unit['version_id'],unit['id'])).fetchone()
+        self.assertEqual(bool(scoped), expected)
 
     def test_unread_sector_is_planned_and_checked_without_a_climb_or_acceptance(self):
         f = self.coverage_fixture()
