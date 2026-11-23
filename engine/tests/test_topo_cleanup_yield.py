@@ -12,7 +12,7 @@ from rockingest_engine import climb_topos, topo_repair
 
 NOW = 1760000000
 OBSERVED = '2025-10-09T08:53:20.000Z'
-STALE = '2025-10-09T08:52:49.000Z'
+STALE = '2025-10-09T08:52:29.000Z'
 CALM = lambda: (0.5, 0, 0)
 
 
@@ -95,7 +95,7 @@ class TheHostGate(unittest.TestCase):
         db.execute.side_effect = execute
         gate = climb_topos.host_busy
         with patch.object(climb_topos, 'connect') as connect, \
-                patch.object(climb_topos, 'host_busy', side_effect=lambda: gate(load=CALM, state_path=self.state, now=NOW)), \
+                patch.object(climb_topos, 'host_busy', side_effect=lambda **_: gate(load=CALM, state_path=self.state, now=NOW)), \
                 patch.object(climb_topos, 'clean', side_effect=cleanup) as clean, \
                 patch('rockingest_engine.climb_work_order.preparation', return_value=unit), \
                 patch('rockingest_engine.climb_work_order.record_admission') as admit, \

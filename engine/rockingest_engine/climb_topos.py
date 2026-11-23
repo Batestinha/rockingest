@@ -203,6 +203,8 @@ PASS_LIMIT = 16  # versions one selection may pass over before the run ends
 BACKGROUND_THROTTLE = '/run/topomare/workload-summary/background-throttle.json'
 IO_BUSY_AT = 5.0
 PRESSURE_MAX_AGE_SECONDS = 30
+PRESSURE_MIRROR_LAG_SECONDS = 45
+PRESSURE_MIRROR_WAIT_SECONDS = 5.5
 
 
 def _fresh_observation(value, now):
@@ -215,7 +217,19 @@ def _fresh_observation(value, now):
         return False
 
 
-def host_busy(*, load=None, state_path=BACKGROUND_THROTTLE, now=None):
+def _mirror_lag(value, now):
+    """Only a recently valid primary sample can be waiting for the 5s public mirror."""
+    if not isinstance(value, str):
+        return False
+    try:
+        observed = datetime.fromisoformat(value)
+        return (observed.tzinfo is not None
+                and PRESSURE_MAX_AGE_SECONDS < now - observed.timestamp() <= PRESSURE_MIRROR_LAG_SECONDS)
+    except (ValueError, OverflowError, OSError):
+        return False
+
+
+def host_busy(*, load=None, state_path=BACKGROUND_THROTTLE, now=None, deadline=None, _retry=True):
     """Admit the next cleanup only with a fresh public guard reading and room under the configured load limit."""
     import os
     from .topo_repair import WORK_LOAD_LIMIT
@@ -234,7 +248,11 @@ def host_busy(*, load=None, state_path=BACKGROUND_THROTTLE, now=None):
         return 'host pressure summary invalid or stale'
     signals = state.get('signals')
     guard = signals.get('pressureGuard') if isinstance(signals, dict) else None
-    if not isinstance(guard, dict) or not _fresh_observation(guard.get('observedAt'), now):
+    if not isinstance(guard, dict):
+        return 'host pressure guard unavailable or stale'
+    fresh = _fresh_observation(guard.get('observedAt'), now)
+    lag = not fresh and _retry and _mirror_lag(guard.get('observedAt'), now)
+    if not fresh and not lag:
         return 'host pressure guard unavailable or stale'
     io10, streak, emergency = signals.get('protectedIo'), guard.get('consecutiveIoSamples'), guard.get('emergencyMode')
     starving, throttled = state.get('starving'), state.get('throttled')
@@ -246,6 +264,17 @@ def host_busy(*, load=None, state_path=BACKGROUND_THROTTLE, now=None):
         return f'io {io10:.2f}, consecutive {streak}, emergency {emergency}'
     if starving or throttled:
         return 'host background work is being held'
+    if lag:
+        # Platform refreshes the primary every ~31s and mirrors it every 5s.
+        # Wait once only in this narrow gap; never admit using the old reading.
+        remaining = PRESSURE_MIRROR_WAIT_SECONDS if deadline is None else min(
+            PRESSURE_MIRROR_WAIT_SECONDS, deadline - time.monotonic())
+        if remaining <= 0:
+            return 'host pressure guard unavailable or stale'
+        time.sleep(remaining)
+        return host_busy(load=load, state_path=state_path,
+                         now=None if now is None else now + remaining,
+                         deadline=deadline, _retry=False)
     return None
 
 
@@ -262,10 +291,12 @@ def work(model, deadline):
             # Versions whose cleanups preparation() admitted none of in this run (see below).
             passed = []
             while time.monotonic() < deadline:
-                busy = host_busy()
+                busy = host_busy(deadline=deadline)
                 if busy:
                     # Background work yields to the people using the apps (user rule 2026-11-09); the timer starts it again.
                     print('photo cleanup stops for this run:', busy, flush=True)
+                    return
+                if time.monotonic() >= deadline:
                     return
                 with connect() as db:
                     if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']: return
