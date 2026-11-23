@@ -14,16 +14,19 @@ def words(value):
     return re.findall(r'\w+|[+/?−-]',unicodedata.normalize('NFKC',value).casefold())
 
 
-def quoted(quote, text, minimum=3):
+def _quote_offsets(quote, text, minimum):
     term=words(quote)
     if len(term)<minimum:
-        return False
+        return
     actual=words(text)
     for start in range(len(actual)-len(term)+1):
         end=start+len(term)
         if actual[start:end]==term and (end==len(actual) or actual[end] not in ('+','-','−','/')):
-            return True
-    return False
+            yield start
+
+
+def quoted(quote, text, minimum=3):
+    return next(_quote_offsets(quote,text,minimum),None) is not None
 
 
 def selected_translations(db, version, numbers):
@@ -48,16 +51,22 @@ def original_anchors(db, version, numbers):
         return {}
     translations=selected_translations(db,version,numbers)
     rows=db.execute("""WITH pages_requested AS MATERIALIZED (
-        SELECT id,number FROM pages WHERE version_id=%s AND number=ANY(%s::int[])
+        SELECT id,number,sha256 FROM pages WHERE version_id=%s AND number=ANY(%s::int[])
       ), locations AS MATERIALIZED (
-        SELECT p.number,p.id AS source_page,NULL::text block,false AS translated FROM pages_requested p
-        UNION ALL SELECT p.number,w.document_id,w.id::text,false FROM pages_requested p
+        SELECT p.number,p.id AS source_page,NULL::text block,false AS translated,p.sha256 FROM pages_requested p
+        UNION ALL SELECT p.number,w.document_id,w.id::text,false,NULL FROM pages_requested p
         JOIN review_document_pages layout ON layout.page_id=p.id
         CROSS JOIN LATERAL jsonb_array_elements_text(layout.source_blocks) b(id)
         JOIN web_blocks w ON w.id=b.id::uuid
-        UNION ALL SELECT t.number,t.page,NULL::text,true FROM unnest(%s::int[],%s::uuid[]) t(number,page))
+        UNION ALL SELECT t.number,t.page,NULL::text,true,NULL FROM unnest(%s::int[],%s::uuid[]) t(number,page))
       SELECT DISTINCT l.number,l.translated,a.id,a.content_sha256,a.data->>'text' AS text,
         i.id AS root,i.revision_id,i.state,i.technical_blocker,i.settled_reason,i.settled_revision_id,
+        CASE WHEN i.source_key LIKE 'pdf:%%' AND l.sha256=a.data->>'sourceSha256'
+             AND l.number::text=a.data->>'pageNumber' AND l.source_page::text=a.data->>'pageId'
+             AND a.data->>'sourcePart' ~ '^span:[0-9]+:[0-9]+$'
+          THEN jsonb_build_array(l.source_page,l.sha256,a.data->>'sourcePart',a.id,a.content_sha256)
+        END AS pdf_occurrence,
+        i.source_key='pdf:'||l.number::text AS pdf_owner,
         EXISTS(SELECT 1 FROM interpretation_checks c WHERE c.interpretation_id=i.id AND c.target='coverage:'||a.id) coverage
       FROM locations l JOIN evidence_anchors a ON a.page_id=l.source_page
         AND (l.block IS NULL OR a.data->>'sourceBlock'=l.block)
@@ -168,8 +177,37 @@ def translated_mentions(entry, index):
     return result
 
 
+def _pdf_trace(entry, anchors):
+    """Resolve one physical text span before considering native packet ownership.
+
+    PDF packets borrow nearby spans as context. Only the same-page packet
+    owns that span, even before its first coverage check.
+    """
+    if not anchors or not all(r.get('pdf_occurrence') for r in anchors.values()):
+        return None
+    occurrences={tuple(r['pdf_occurrence']) for r in anchors.values()}
+    if len(occurrences)!=1:
+        return {'state':'ambiguous_original','candidates':len(occurrences)}
+    row=next(iter(anchors.values()))
+    for citation in entry['evidence']:
+        if citation['pageNumber']!=row['number']:
+            continue
+        offsets=_quote_offsets(citation['quote'],row['text'],3)
+        if next(offsets,None) is not None and next(offsets,None) is not None:
+            return {'state':'ambiguous_original','candidates':2}
+    owners=[r for r in anchors.values() if r['pdf_owner']]
+    if len(owners)!=1:
+        return {'state':'native_coverage_pending','candidates':1}
+    return owners[0]
+
+
 def trace_entry(db, entry, index):
     anchors=cited_anchors(entry,index)
+    physical=_pdf_trace(entry,anchors)
+    if physical is not None:
+        if 'root' not in physical:
+            return physical
+        anchors={(physical['root'],physical['id']):physical}
     mention=False
     citation_match=None
     if not anchors:
@@ -198,7 +236,9 @@ def trace_entry(db, entry, index):
     # An anchor can be read-only context in a neighbouring text chunk. Only a
     # root with an actual coverage check on the quoted row can reopen it.
     if not row['coverage']:
-        return {**result,'state':'native_coverage_pending'}
+        if physical is not None and (budget_blocked(row) or row['technical_blocker'] or row['state']=='blocked'):
+            return {**result,'state':'native_blocked','reason':row['technical_blocker'] or row['settled_reason']}
+        return {**result,'state':'native_coverage_pending',**({'nativeRootState':row['state']} if physical else {})}
     facts=db.execute("""SELECT DISTINCT b.source_subject_id::text subject,c.status,p.target
         FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id
         JOIN source_entity_bindings b ON b.entity_key=f.subject_key

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import os
 import tempfile
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import unittest
 
 from psycopg.types.json import Jsonb
@@ -58,6 +58,73 @@ class IndependentCases(unittest.TestCase):
         self.assertEqual(len(inventory_recovery.translated_mentions(entry,{25:[row]})),1)
         trace={'citationMatch':'name_in_reciprocal_article','nativeSubjects':[uid()]}
         self.assertIsNone(inventory_recovery.binding_proof(None,uid(),uid(),{},entry,trace))
+
+    def test_physical_pdf_row_ignores_context_copies_and_uses_the_native_owner(self):
+        owner, neighbour=uid(),uid()
+        text='Other details. 21 Poderes Ocultos 6a 4.'
+        entry={'id':'c21','name':'Poderes Ocultos','kind':'PROBLEM','label':'21','rockId':uid(),
+               'evidence':[{'pageNumber':6,'quote':'21 Poderes Ocultos 6a 4'}]}
+        row=dict(number=6,id='span',root=owner,text=text,content_sha256=digest(text),
+                 pdf_occurrence=[uid(),digest('page'),'span:0:37','span',digest(text)],pdf_owner=True,
+                 revision_id=None,coverage=False,state='pending',technical_blocker=None,
+                 settled_reason=None,settled_revision_id=None)
+        other={**row,'root':neighbour,'pdf_owner':False}
+        db=Mock()
+        trace=inventory_recovery.trace_entry(db,entry,{6:[other,row]})
+        self.assertEqual((trace['rootId'],trace['state'],trace['nativeRootState']),
+                         (owner,'native_coverage_pending','pending'))
+        db.execute.assert_not_called()
+        trace=inventory_recovery.trace_entry(db,entry,{6:[other,{**row,'state':'verifying'}]})
+        self.assertEqual((trace['rootId'],trace['state'],trace['nativeRootState']),
+                         (owner,'native_coverage_pending','verifying'))
+        db.execute.assert_not_called()
+        self.assertIsNone(inventory_recovery.binding_proof(db,uid(),uid(),{},entry,trace))
+        self.assertEqual(inventory_recovery.trace_entry(db,entry,{6:[other]}),
+                         {'state':'native_coverage_pending','candidates':1})
+
+        accepted={**row,'revision_id':uid(),'coverage':True,'state':'complete'}
+        subject=uid()
+        db.execute.return_value.fetchall.return_value=[{'subject':subject,'status':'accepted'}]
+        trace=inventory_recovery.trace_entry(db,entry,{6:[other,accepted]})
+        self.assertEqual((trace['rootId'],trace['state'],trace['nativeSubjects']),
+                         (owner,'native_identity_needs_binding',[subject]))
+        self.assertEqual(db.execute.call_args.args[1][0],owner)
+        db.execute.return_value.fetchone.return_value=None
+        def fact(field,value):
+            return {'field':field,'value':value,'id':uid(),'fact_sha256':digest(value),'work_id':uid(),
+                    'subject_kind':'problem','target':field,'anchor':'span','dependency_sha256':digest(field)}
+        db.execute.return_value.fetchall.return_value=[
+            fact('name',entry['name']),fact('source_label',entry['label']),
+            fact('subject_relation',{'relation':'parent','targetSourceSubjectId':entry['rockId']})]
+        proof=inventory_recovery.binding_proof(db,uid(),uid(),{'climbs':[entry]},entry,trace)
+        self.assertEqual((proof['subjectId'],proof['rockId']), (subject,entry['rockId']))
+        db.execute.return_value.fetchall.return_value=[
+            {'subject':subject,'status':'accepted'},{'subject':uid(),'status':'accepted'}]
+        trace=inventory_recovery.trace_entry(db,entry,{6:[other,accepted]})
+        self.assertEqual(len(trace['nativeSubjects']),2)
+        self.assertIsNone(inventory_recovery.binding_proof(db,uid(),uid(),{},entry,trace))
+        db.execute.return_value.fetchall.return_value=[]
+        work=uid()
+        db.execute.return_value.fetchone.return_value={'id':work}
+        waiting=inventory_recovery.trace_entry(db,entry,{6:[other,{**accepted,'state':'verifying'}]})
+        self.assertEqual((waiting['state'], waiting['workId']),('native_work_in_progress',work))
+
+    def test_pdf_distinct_rows_stay_ambiguous_even_with_one_covered_packet(self):
+        quote='21 Poderes Ocultos 6a 4'
+        entry={'evidence':[{'pageNumber':6,'quote':quote}]}
+        page=uid()
+        sha=digest('page')
+        first=dict(number=6,id='a',root=uid(),text=quote,coverage=True,pdf_owner=True,
+                   pdf_occurrence=[page,sha,'span:0:31','a',digest(quote)])
+        second={**first,'id':'b','coverage':False,
+                'pdf_occurrence':[page,sha,'span:50:81','b',digest(quote)]}
+        repeated={**first,'text':quote+'\n'+quote}
+        db=Mock()
+        for items in ([first,second],[repeated]):
+            with self.subTest(items=len(items)):
+                self.assertEqual(inventory_recovery.trace_entry(db,entry,{6:items}),
+                                 {'state':'ambiguous_original','candidates':2})
+        db.execute.assert_not_called()
 
     def test_tiled_sibling_quote_needs_visible_anchor_and_native_review(self):
         text='1. Karma da serra, V7, CS.\n'+'source text '*25
@@ -323,6 +390,44 @@ class SupervisionDatabase(unittest.TestCase):
         self.assertIsNone(current['canonicalId'])
         self.assertIsNone(current['complete'])
         self.assertFalse(self.db.execute('SELECT 1 FROM climb_work WHERE version_id=%s',(self.version,)).fetchone())
+
+    def test_supervision_keeps_the_exact_pdf_packet_before_it_has_coverage(self):
+        from rockingest_engine import climb_inventory,climb_work
+        self.db.execute("INSERT INTO settings(id,configuration,paused) VALUES(1,'{}',false) ON CONFLICT DO NOTHING")
+        self.db.execute('UPDATE sources SET climb_workflow=%s,climb_inventory_policy=%s WHERE id=%s',
+                        (climb_work.POLICY,climb_inventory.POLICY,self.source))
+        text='Table: 21 Poderes Ocultos 6a 4'
+        page,packet_owner,neighbour=uid(),uid(),uid()
+        page_work,read,verify=uid(),uid(),uid()
+        for kind,unit in (('page',page_work),('climb_inventory_read',read),('climb_inventory_verify',verify)):
+            self.db.execute("INSERT INTO units(id,version_id,kind,input_key,input,receipt) VALUES(%s,%s,%s,%s,'{}','{}')",
+                            (unit,self.version,kind,kind))
+        self.db.execute('''INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256)
+            VALUES(%s,%s,%s,6,'original',%s,'fixture',%s)''',(page,self.version,page_work,text,self.sha))
+        self.db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,'fixture','active')",(self.version,))
+        anchor='same-page-span'
+        for root,number in ((packet_owner,6),(neighbour,7)):
+            self.db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state)
+                VALUES(%s,%s,%s,'fixture',%s,%s,'pending')''',
+                (root,self.version,'pdf:'+str(number),Jsonb([page]),number))
+            self.db.execute('''INSERT INTO evidence_anchors(id,interpretation_id,page_id,content_sha256,kind,data)
+                VALUES(%s,%s,%s,%s,'text',%s)''',(anchor,root,page,digest(text),Jsonb({
+                'text':text,'pageId':page,'pageNumber':6,'sourceSha256':self.sha,'sourcePart':f'span:0:{len(text)}'})))
+        entry={'id':'c21','name':'Poderes Ocultos','kind':'PROBLEM','label':'21',
+               'evidence':[{'pageNumber':6,'quote':'21 Poderes Ocultos 6a 4'}]}
+        inventory={'climbs':[entry],'readings':[]}
+        self.db.execute('''INSERT INTO climb_inventories(version_id,sector_subject_id,policy,input_sha256,read_unit_id,verify_unit_id,
+            inventory,inventory_sha256,structure) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'{}')''',
+            (self.version,self.sector,climb_inventory.POLICY,self.sha,read,verify,Jsonb(inventory),digest(inventory)))
+        result=inventory_recovery.run(self.db,self.version,self.sector)
+        with patch('rockingest_engine.interpretation.request_claim_recheck') as native:
+            inventory_recovery.apply_plan(self.db,{'source_id':self.source},result)
+        native.assert_not_called()
+        observation=result['entries'][0]
+        self.assertEqual((observation['rootId'],observation['anchorId'],observation['state'],observation['nativeRootState']),
+                         (packet_owner,anchor,'native_coverage_pending','pending'))
+        self.assertNotIn('binding',observation)
+        self.assertEqual(self.db.execute('SELECT count(*) n FROM units WHERE version_id=%s',(self.version,)).fetchone()['n'],3)
 
     def test_tiled_crop_page_mismatch_requests_native_review_without_binding(self):
         from rockingest_engine import climb_inventory,climb_work
