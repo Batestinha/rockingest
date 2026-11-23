@@ -19,16 +19,18 @@ def _other_input(data):
     # A newly attached opening original and a newly completed map inspection
     # may change the old image-only input. Other changed readings need their
     # own review rather than being smuggled into this narrow retry.
-    result = {k: value for k, value in data.items() if k != 'structuralOriginals'}
+    result = {k: value for k, value in data.items() if k not in ('structuralOriginals', 'reviewedLateMap')}
     result['mapInventory'] = {k: value for k, value in data['mapInventory'].items()
                               if k != 'inspectedCandidatePages'}
     return result
 
 
-def plan(db, source_id, version_id, by, request_id, *, apply=False, expected=None):
+def plan(db, source_id, version_id, by, request_id, *, apply=False, expected=None, reviewed_late_map=None):
     if not re.fullmatch(r'[A-Za-z0-9._:@-]{1,120}', by or '') or not re.fullmatch(
             r'[A-Za-z0-9._:@-]{1,120}', request_id or ''):
         raise ValueError('outline_visual_rearm_operator_reference_required')
+    if reviewed_late_map is not None:
+        outline.validate_reviewed_map(reviewed_late_map)
     version = db.execute('''SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
         WHERE v.id=%s AND v.source_id=%s AND v.current AND v.capture_closed AND v.sha256 IS NOT NULL
         AND s.retired_at IS NULL AND s.climb_workflow='requirements-v1'
@@ -45,7 +47,8 @@ def plan(db, source_id, version_id, by, request_id, *, apply=False, expected=Non
     if prior:
         if (not apply or expected != prior['details']['planHash']
                 or prior['details']['sourceSha256'] != version['sha256']
-                or prior['details']['by'] != by):
+                or prior['details']['by'] != by
+                or prior['details'].get('reviewedLateMap') != reviewed_late_map):
             raise ValueError('outline_visual_rearm_request_already_used')
         return {**prior['details'], 'applied': False, 'alreadyApplied': True}
     if db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action=%s
@@ -60,11 +63,21 @@ def plan(db, source_id, version_id, by, request_id, *, apply=False, expected=Non
     if not latest:
         raise ValueError('outline_visual_rearm_requires_prior_read')
     old = latest['input']['outlineInput']
-    if old.get('structuralOriginals') or wire_digest(old) != latest['input']['inputSha256']:
+    if old.get('reviewedLateMap') or wire_digest(old) != latest['input']['inputSha256']:
         raise ValueError('outline_visual_rearm_prior_input_invalid')
     current = outline.inputs(db, version)
     originals = current.get('structuralOriginals') or []
-    if (not originals or _other_input(old) != _other_input(current)
+    if reviewed_late_map is not None:
+        if old['textPages'] or (old.get('structuralOriginals') and old['structuralOriginals'] != originals):
+            raise ValueError('outline_visual_rearm_no_qualifying_evidence_change')
+        current = outline.with_reviewed_late_map(db, version, current, reviewed_late_map)
+        if db.execute("""SELECT 1 FROM audit WHERE resource_id=%s AND action=%s
+            AND details#>>'{reviewedLateMap,imageBlob}'=%s LIMIT 1""",
+            (version_id, ACTION, current['reviewedLateMap']['imageBlob'])).fetchone():
+            raise ValueError('outline_visual_rearm_late_map_already_used')
+    elif old.get('structuralOriginals') or not originals:
+        raise ValueError('outline_visual_rearm_no_qualifying_evidence_change')
+    if (_other_input(old) != _other_input(current)
             or current['mapInventory']['inspectedCandidatePages'] < old['mapInventory']['inspectedCandidatePages']):
         raise ValueError('outline_visual_rearm_no_qualifying_evidence_change')
     from_hash, to_hash = latest['input']['inputSha256'], wire_digest(current)
@@ -77,6 +90,8 @@ def plan(db, source_id, version_id, by, request_id, *, apply=False, expected=Non
                                     for row in originals],
                'inspectedCandidatePages': [old['mapInventory']['inspectedCandidatePages'],
                                            current['mapInventory']['inspectedCandidatePages']]}
+    if reviewed_late_map is not None:
+        preview['reviewedLateMap'] = current['reviewedLateMap']
     preview['planHash'] = wire_digest(preview)
     if not apply:
         return {**preview, 'applied': False}
@@ -85,7 +100,7 @@ def plan(db, source_id, version_id, by, request_id, *, apply=False, expected=Non
     # retry() retains the old technical requirement and its audit trail; it
     # makes a fresh round-0 unit under the ordinary native budget. Re-read its
     # pinned input before commit so a concurrent page change rolls back all.
-    unit_id = outline.retry(db, version, by, request_id)
+    unit_id = outline.retry(db, version, by, request_id, reviewed_late_map=reviewed_late_map)
     unit = db.execute('SELECT input FROM units WHERE id=%s', (unit_id,)).fetchone()
     if unit['input']['inputSha256'] != to_hash or unit['input']['outlineInput'] != current:
         raise ValueError('outline_visual_rearm_input_changed')
@@ -94,19 +109,32 @@ def plan(db, source_id, version_id, by, request_id, *, apply=False, expected=Non
     return {**result, 'applied': True}
 
 
+def reviewed_map_argument(raw):
+    if len(raw.encode()) > 2048:
+        raise argparse.ArgumentTypeError('reviewed map reference too large')
+    try:
+        value = json.loads(raw)
+        outline.validate_reviewed_map(value)
+    except (ValueError, TypeError) as error:
+        raise argparse.ArgumentTypeError('invalid reviewed map reference') from error
+    return value
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', required=True)
     parser.add_argument('--version', required=True)
     parser.add_argument('--by', required=True)
     parser.add_argument('--request', required=True)
+    parser.add_argument('--reviewed-late-map', metavar='REFERENCE_JSON', type=reviewed_map_argument,
+                        help='one reviewed same-edition area/sector original')
     parser.add_argument('--apply', metavar='PLAN_HASH')
     args = parser.parse_args()
     with connect() as db:
         if not args.apply:
             db.execute('SET TRANSACTION READ ONLY')
         print(json.dumps(plan(db, args.source, args.version, args.by, args.request,
-                              apply=bool(args.apply), expected=args.apply), default=str))
+                              apply=bool(args.apply), expected=args.apply, reviewed_late_map=args.reviewed_late_map), default=str))
 
 
 if __name__ == '__main__':
