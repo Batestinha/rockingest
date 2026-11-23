@@ -135,8 +135,11 @@ def blocked(db, unit):
         memo=_SCHEDULING_SCOPE.get();key=('source-order-busy',str(unit['version_id']))
         if memo is not None and key in memo:
             return memo[key]
-        busy=db.execute("SELECT count(*) n "+earlier+" AND (EXISTS("+waiting+" AND (u.kind NOT LIKE 'climb\\_%%' OR "
-            +preparation_sql('u')+")) OR EXISTS("+flight+"))",(unit['version_id'],kinds,kinds)).fetchone()['n']
+        # Only the capacity threshold is used. Stop after that many guides
+        # instead of reevaluating every earlier guide's hot requirement graph.
+        busy=db.execute("SELECT count(*) n FROM (SELECT 1 "+earlier+" AND (EXISTS("+waiting+" AND (u.kind NOT LIKE 'climb\\_%%' OR "
+            +preparation_sql('u')+")) OR EXISTS("+flight+")) LIMIT %s) earlier_ready",
+            (unit['version_id'],kinds,kinds,CAPACITY)).fetchone()['n']
         result=busy>=CAPACITY and not fair_turn(db, unit['version_id'])
         if memo is not None:
             memo[key]=result
