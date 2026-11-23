@@ -1304,7 +1304,12 @@ def _complete(work_id, generation):
         rows = sorted([*rows, *evidence_rows], key=lambda r: (r['created_at'], str(r['revision_id'])))
         media_subjects = sorted(set(subjects) | set(evidence))
         phase('native')
-        assets.plan(db, version['id'], subjects=media_subjects, job=job)
+        asset_values = assets.plan(db, version['id'], subjects=media_subjects)
+        # Planning can touch assets and units. Release those locks before
+        # binding the photo proofs in the verifier's version-first order.
+        db.commit()
+        assets.bind_requirements(db, version['id'], job, asset_values)
+        db.commit()
         climb_media, pending_media = media(db, version, media_subjects, structure, plan=True, evidence=evidence)
         from .source_labels import labels
         label = next((s for s in labels(db) if s['sourceId']==str(version['source_id'])), None)

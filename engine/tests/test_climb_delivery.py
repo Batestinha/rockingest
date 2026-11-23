@@ -6,8 +6,10 @@ import json
 import os
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from queue import Queue
 from unittest.mock import patch
 
 import httpx
@@ -364,6 +366,77 @@ class ClimbDeliveryTests(unittest.TestCase):
                                         (other['id'],)).fetchone()['state'], 'pending')
             climb_topos.wake_prepared(db, unit, receipt)
         self.assertEqual(generations(), expected)
+
+    def test_photo_requirement_attachment_and_verifier_serialize_both_commit_orders(self):
+        from rockingest_engine import climb_requirements as requirements, workflows
+
+        for verifier_first in (False, True):
+            with self.subTest(verifier_first=verifier_first):
+                f=self.fixture()
+                work=uid()
+                encoded=io.BytesIO()
+                Image.new('RGB',(12,12),'gray').save(encoded,'PNG')
+                blob=blobs.put(encoded.getvalue())
+                line={'points':[{'x':.2,'y':.3},{'x':.4,'y':.5}]}
+                lines=[{**line,'subjectId':f['subject']}]
+                with connect() as db:
+                    db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=%s",(f['source'],))
+                    db.execute('''INSERT INTO climb_work(id,source_id,version_id,subject_id,state,generation,queued_generation,completed_generation)
+                        VALUES(%s,%s,%s,%s,'waiting',2,2,2)''',(work,f['source'],f['version'],f['subject']))
+                    asset=assets.remember(db,f['version'],{'imageSha256':blob,'width':12,'height':12},blob)
+                    originals={'assetId':asset,'originalSha256':blob,'imageBlob':blob,'sourcePages':[1],
+                        'subjectIds':[f['subject']],'lines':lines}
+                    cleanup=add_unit(db,f['version'],'climb_topo_cleanup','photo-fence',originals)
+                    cleaned={'imageBlob':blob,'imageSha256':blob,'width':12,'height':12,
+                        'lines':lines,'attempted':False,'maskOutcome':'NONE'}
+                    db.execute('UPDATE units SET receipt=%s WHERE id=%s',(Jsonb(cleaned),cleanup))
+                    verifier=add_unit(db,f['version'],'climb_topo_verify','photo-fence',
+                        {**originals,'cleanupId':cleanup,'result':cleaned,'images':[blob]})
+                values=[{'kind':'PHOTO','assetId':asset,'subjectId':f['subject'],'sourcePages':[1],
+                         'drawings':[line],'photographEstablished':True}]
+                job={'id':work,'generation':2}
+
+                def plan(db):
+                    assets.bind_requirements(db,f['version'],job,values)
+
+                def verify(db):
+                    unit=workflows.lock_work_unit(db,verifier)
+                    climb_topos.commit(db,unit,{'outcome':'ALREADY_CLEAN','reason':'Synthetic clean original',
+                        'linesRegistered':True,'rockPhotograph':True,'remainingInk':[]})
+
+                first, second=(verify,plan) if verifier_first else (plan,verify)
+                backend=Queue()
+
+                def follower():
+                    with connect() as db:
+                        db.execute("SET LOCAL lock_timeout='5s'")
+                        backend.put(db.info.backend_pid)
+                        second(db)
+
+                with ThreadPoolExecutor(max_workers=1) as executor, connect() as db:
+                    first(db)
+                    future=executor.submit(follower)
+                    try:
+                        pid=backend.get(timeout=3)
+                        until=time.monotonic()+3
+                        while time.monotonic()<until:
+                            blocked=db.execute('SELECT %s=ANY(pg_blocking_pids(%s)) AS blocked',
+                                (db.info.backend_pid,pid)).fetchone()['blocked']
+                            if blocked or future.done():
+                                break
+                            time.sleep(.01)
+                        self.assertTrue(blocked,'the second transaction must wait on the same version row')
+                    finally:
+                        db.commit()
+                    future.result(timeout=5)
+                with connect() as db:
+                    proof=db.execute("SELECT receipt FROM units WHERE id=%s",(verifier,)).fetchone()['receipt']['preparation']
+                    req=requirements.require(db,f['version'],'photo:'+asset,'photo-preparation',
+                        {'assetId':asset,'lines':lines,'displayPolicy':climb_topos.DISPLAY_POLICY})
+                    self.assertEqual(req['state'],'verified')
+                    self.assertEqual(req['receipt'],{'preparation':proof})
+                    generation=db.execute('SELECT generation FROM climb_work WHERE id=%s',(work,)).fetchone()['generation']
+                    self.assertEqual(generation,2 if verifier_first else 3)
 
     def test_final_omission_question_admission_uses_current_evidence_and_normal_queue(self):
         from rockingest_engine import climb_execution, climb_release, climb_requirements

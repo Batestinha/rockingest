@@ -217,7 +217,7 @@ def acknowledge_maps(db,payload):
                         WHERE id=%s AND state='pending'""",(row['id'],))
 
 
-def plan(db,version_id, *, subjects=None, job=None):
+def plan(db,version_id, *, subjects=None):
     values=attachments(db,version_id,True,subjects=subjects)
     for value in values:
         if value.get('unavailable') and value.get('revisionId'):
@@ -229,23 +229,34 @@ def plan(db,version_id, *, subjects=None, job=None):
             'imageSha256':asset['sha256'],'images':[asset['image_blob']]})
     from .climb_topos import plan as plan_topos
     plan_topos(db,version_id,values)
-    if job:
-        from . import climb_requirements as requirements
-        from .climb_topos import groups,prepared,DISPLAY_POLICY
-        ready=prepared(db,version_id,values)
-        candidate={'_workId':job['id'],'_generation':job['generation']}
-        for asset,group in groups(values).items():
-            proof=ready.get(asset)
-            requirements.unit(db,version_id,candidate,'photo:'+asset,'photo-preparation',
-                {'assetId':asset,'lines':group['lines'],'displayPolicy':DISPLAY_POLICY},[],
-                {'preparation':proof['preparation']} if proof else None)
-        staged={v['assetId'] for v in values if not v.get('unavailable')}
-        staged.update(p['assetId'] for p in ready.values())
-        for asset in sorted(staged):
-            row=db.execute('SELECT sha256,receipt FROM climb_media_assets WHERE asset_id=%s',(asset,)).fetchone()
-            if row:
-                requirements.unit(db,version_id,candidate,'asset:'+asset,'media-staging',
-                    {'assetId':asset,'sha256':row['sha256']},[],row['receipt'])
+    return values
+
+
+def bind_requirements(db, version_id, job, values):
+    """In a fresh transaction, bind each proof or attach its consumer before a verifier can settle it."""
+    from . import climb_requirements as requirements
+    from .climb_topos import groups,prepared,DISPLAY_POLICY
+
+    photos = groups(values)
+    if photos:
+        # The verifier takes this same row before committing its receipt and
+        # waking consumers. Keep the proof read a separate READ COMMITTED
+        # statement so it sees a verifier that committed while we waited.
+        db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (version_id,))
+    ready = prepared(db, version_id, values) if photos else {}
+    candidate={'_workId':job['id'],'_generation':job['generation']}
+    for asset,group in photos.items():
+        proof=ready.get(asset)
+        requirements.unit(db,version_id,candidate,'photo:'+asset,'photo-preparation',
+            {'assetId':asset,'lines':group['lines'],'displayPolicy':DISPLAY_POLICY},[],
+            {'preparation':proof['preparation']} if proof else None)
+    staged={v['assetId'] for v in values if not v.get('unavailable')}
+    staged.update(p['assetId'] for p in ready.values())
+    for asset in sorted(staged):
+        row=db.execute('SELECT sha256,receipt FROM climb_media_assets WHERE asset_id=%s',(asset,)).fetchone()
+        if row:
+            requirements.unit(db,version_id,candidate,'asset:'+asset,'media-staging',
+                {'assetId':asset,'sha256':row['sha256']},[],row['receipt'])
 
 
 def stage_pending():
