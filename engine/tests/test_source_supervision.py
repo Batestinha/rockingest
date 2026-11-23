@@ -59,6 +59,42 @@ class IndependentCases(unittest.TestCase):
         trace={'citationMatch':'name_in_reciprocal_article','nativeSubjects':[uid()]}
         self.assertIsNone(inventory_recovery.binding_proof(None,uid(),uid(),{},entry,trace))
 
+    def test_tiled_sibling_quote_needs_visible_anchor_and_native_review(self):
+        text='1. Karma da serra, V7, CS.\n'+'source text '*25
+        def page(number,spans,content=text):
+            return {'id':uid(),'number':number,'text':content,
+                    'image_blob':'fixture-image',
+                    'geometry':{'layers':[{'text':content,'spans':[{'start':0,'end':10}]*spans}]}}
+        poster,crop,hidden,other=page(1,20),page(2,5),page(3,8),page(4,4)
+        root,anchor=uid(),'visible-text'
+        class Rows(list):
+            def fetchall(self):return self
+            def fetchone(self):return self[0] if self else None
+        class Fixture:
+            def __init__(self,pages):self.pages=pages;self.calls=0
+            def execute(self,sql,args):
+                self.calls+=1
+                if 'FROM pages' in sql:return Rows(self.pages)
+                if 'WITH siblings' in sql:return Rows([{'number':3,'root':root,'id':anchor,
+                    'content_sha256':digest('visible'),'text':text,'revision_id':uid(),
+                    'state':'complete','technical_blocker':None,'settled_reason':None,
+                    'settled_revision_id':None,'coverage':True}])
+                return Rows()
+        fixture=Fixture([poster,crop,hidden,other])
+        index=inventory_recovery.visible_tiled_siblings(fixture,uid(),{3})
+        entry={'id':'c1','name':'Karma da serra','kind':'PROBLEM','label':'1','rockId':uid(),
+               'evidence':[{'pageNumber':3,'quote':'1. Karma da serra, V7, CS.'}]}
+        self.assertFalse(inventory_recovery.cited_anchors(entry,index))
+        trace=inventory_recovery.trace_entry(fixture,entry,index)
+        self.assertEqual((trace['citationMatch'],trace['state']),
+                         ('visible_tiled_sibling','native_coverage_review'))
+        self.assertIsNone(inventory_recovery.binding_proof(None,uid(),uid(),{},entry,trace))
+        self.assertEqual(fixture.calls,4)  # bounded pages, anchors, facts, ongoing work
+        self.assertFalse(inventory_recovery.visible_tiled_siblings(Fixture([crop,hidden]),uid(),{3}))
+        different=page(2,5,text.replace('Karma','Outro'))
+        self.assertFalse(inventory_recovery.visible_tiled_siblings(Fixture([poster,different,hidden]),uid(),{3}))
+        self.assertFalse(inventory_recovery.visible_tiled_siblings(Fixture([poster,crop,{**hidden,'image_blob':None},other]),uid(),{3}))
+
 
 @unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL')=='postgres://postgres@127.0.0.1/rockingest_test',
                      'isolated producer PostgreSQL is required')
@@ -286,6 +322,63 @@ class SupervisionDatabase(unittest.TestCase):
         self.assertEqual(current['evidence'][0]['quote'],'A source note')
         self.assertIsNone(current['canonicalId'])
         self.assertIsNone(current['complete'])
+        self.assertFalse(self.db.execute('SELECT 1 FROM climb_work WHERE version_id=%s',(self.version,)).fetchone())
+
+    def test_tiled_crop_page_mismatch_requests_native_review_without_binding(self):
+        from rockingest_engine import climb_inventory,climb_work
+        self.db.execute("INSERT INTO settings(id,configuration,paused) VALUES(1,'{}',false) ON CONFLICT DO NOTHING")
+        self.db.execute('UPDATE sources SET climb_workflow=%s,climb_inventory_policy=%s WHERE id=%s',
+                        (climb_work.POLICY,climb_inventory.POLICY,self.source))
+        text='1. Karma da serra, V7, CS.\n'+'source text '*25
+        pages=[]
+        for number,spans in ((1,20),(2,5),(3,8),(4,4)):
+            page_id,unit_id=uid(),uid()
+            self.db.execute("INSERT INTO units(id,version_id,kind,input_key,input,receipt) VALUES(%s,%s,'page',%s,'{}','{}')",
+                            (unit_id,self.version,str(number)))
+            geometry={'layers':[{'text':text,'spans':[{'start':0,'end':10}]*spans}]}
+            self.db.execute('''INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256,geometry,image_blob)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)''',
+                (page_id,self.version,unit_id,number,'tile',text,'fixture',digest(number),Jsonb(geometry),'fixture-image'))
+            pages.append(page_id)
+        root,revision,review=uid(),uid(),uid()
+        self.db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,'fixture','complete')",(self.version,))
+        self.db.execute('''INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state)
+            VALUES(%s,%s,'pdf:2','fixture',%s,2,'complete')''',(root,self.version,Jsonb([pages[1]])))
+        self.db.execute("INSERT INTO units(id,version_id,kind,input_key,input,receipt) VALUES(%s,%s,'review_interpretation','fixture','{}','{}')",
+                        (review,self.version))
+        self.db.execute("INSERT INTO interpretation_revisions(id,interpretation_id,work_id,graph_blob,validation) VALUES(%s,%s,%s,'{}','{}')",
+                        (revision,root,review))
+        self.db.execute('UPDATE interpretation_units SET revision_id=%s WHERE id=%s',(revision,root))
+        anchor='visible-crop-quote'
+        self.db.execute('''INSERT INTO evidence_anchors(id,interpretation_id,page_id,content_sha256,kind,data)
+            VALUES(%s,%s,%s,%s,'text',%s)''',
+            (anchor,root,pages[1],digest(text),Jsonb({'text':text,'pageNumber':2})))
+        self.db.execute('''INSERT INTO interpretation_checks(interpretation_id,target,dependency_sha256,revision_id,work_id,status,evidence)
+            VALUES(%s,%s,%s,%s,%s,'accepted','{}')''',
+            (root,'coverage:'+anchor,digest(anchor),revision,review))
+        read,verify=uid(),uid()
+        for kind,unit in (('climb_inventory_read',read),('climb_inventory_verify',verify)):
+            self.db.execute("INSERT INTO units(id,version_id,kind,input_key,input,receipt) VALUES(%s,%s,%s,%s,'{}','{}')",
+                            (unit,self.version,kind,kind))
+        entry={'id':'c1','name':'Karma da serra','kind':'PROBLEM','label':'1',
+               'evidence':[{'pageNumber':3,'quote':'1. Karma da serra, V7, CS.'}]}
+        inventory={'climbs':[entry],'readings':[]}
+        self.db.execute('''INSERT INTO climb_inventories(version_id,sector_subject_id,policy,input_sha256,read_unit_id,verify_unit_id,
+            inventory,inventory_sha256,structure) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'{}')''',
+            (self.version,self.sector,climb_inventory.POLICY,self.sha,read,verify,Jsonb(inventory),digest(inventory)))
+        result=inventory_recovery.run(self.db,self.version,self.sector)
+        self.assertEqual((result['entries'][0]['state'],result['entries'][0]['citationMatch']),
+                         ('native_coverage_review','visible_tiled_sibling'))
+        self.assertEqual(result['entries'][0]['anchorId'],anchor)
+        self.assertNotIn('binding',result['entries'][0])
+        self.assertFalse(self.db.execute('SELECT 1 FROM climb_work WHERE version_id=%s',(self.version,)).fetchone())
+        with patch('rockingest_engine.interpretation.request_claim_recheck',return_value=uid()) as native:
+            inventory_recovery.apply_plan(self.db,{'source_id':self.source},result)
+        self.assertEqual(result['entries'][0]['state'],'native_review_requested')
+        self.assertEqual(native.call_args.args[1],root)
+        self.assertEqual(native.call_args.args[2],['coverage:'+anchor])
+        self.assertEqual((native.call_args.kwargs['technical'],native.call_args.kwargs['include_evidence']),
+                         (True,True))
         self.assertFalse(self.db.execute('SELECT 1 FROM climb_work WHERE version_id=%s',(self.version,)).fetchone())
 
     def test_sector_closure_requires_the_seal_head_and_both_readers_for_its_context(self):

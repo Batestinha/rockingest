@@ -75,11 +75,13 @@ def original_anchors(db, version, numbers):
     return result
 
 
-def cited_anchors(entry, index):
+def cited_anchors(entry, index, *, sibling=False):
     anchors={}
     for cite in entry['evidence']:
         eligible={}
         for row in index.get(cite['pageNumber'],[]):
+            if bool(row.get('tiledSibling')) != sibling:
+                continue
             translation=row.get('translation')
             if translation:
                 original=translation['original']
@@ -92,6 +94,65 @@ def cited_anchors(entry, index):
                 if key not in anchors or not translation:
                     anchors[key]=row
     return anchors
+
+
+def visible_tiled_siblings(db, version, numbers):
+    """Find visible ink anchors on a neighbouring crop of the same tiled text layer.
+
+    Every crop can carry the poster's whole hidden text layer. A citation to a
+    blank crop cannot prove a reading, but a visible anchor on its sibling can
+    ask the native reviewer to resolve the page mismatch. It can never bind an
+    inventory entry directly.
+    """
+    from .interpretation_evidence import tiled_pages
+    if not numbers or len(numbers)>20:
+        return {}
+    nearby=sorted({page for number in numbers for page in range(max(1,number-2),number+3)})
+    if len(nearby)>100:
+        return {}
+    pages=db.execute('''SELECT id,number,text,geometry,image_blob FROM pages
+        WHERE version_id=%s AND number=ANY(%s::int[]) ORDER BY number LIMIT 101''',
+        (version,nearby)).fetchall()
+    if len(pages)>100:
+        return {}
+    by_number={page['number']:page for page in pages}
+    candidates=set()
+    def ink_indexed(page):
+        layers=(page.get('geometry') or {}).get('layers') or []
+        return bool(page.get('image_blob') and len(layers)==1 and layers[0].get('text')==page['text'])
+    for number in numbers:
+        original=by_number.get(number)
+        if not original or len(original['text'] or '')<200 or not ink_indexed(original):
+            continue
+        same=[p for p in pages if abs(p['number']-number)<=2 and p['text']==original['text']
+              and ink_indexed(p)]
+        if len(same)<3:
+            continue
+        tiled,poster=tiled_pages(same)
+        if str(original['id']) not in tiled or (poster and poster['id']==original['id']):
+            continue
+        candidates.update((number,str(p['id']),'pdf:'+str(p['number'])) for p in same
+                          if p['id']!=original['id'] and (not poster or p['id']!=poster['id']))
+    if not candidates or len(candidates)>20:
+        return {}
+    values=','.join(['(%s::int,%s::uuid,%s::text)']*len(candidates))
+    args=[item for candidate in sorted(candidates) for item in candidate]
+    rows=db.execute('''WITH siblings(number,page,source_key) AS (VALUES '''+values+''')
+        SELECT siblings.number,i.id root,a.id,a.content_sha256,a.data->>'text' text,
+          i.revision_id,i.state,i.technical_blocker,i.settled_reason,i.settled_revision_id,
+          EXISTS(SELECT 1 FROM interpretation_checks c WHERE c.interpretation_id=i.id
+            AND c.target='coverage:'||a.id) coverage
+        FROM siblings JOIN interpretation_units i ON i.version_id=%s AND i.source_key=siblings.source_key
+        JOIN evidence_anchors a ON a.interpretation_id=i.id AND a.page_id=siblings.page
+        WHERE a.kind='text' AND i.state<>'excluded' ORDER BY siblings.number,a.id LIMIT 1001''',
+        (*args,version)).fetchall()
+    if len(rows)>1000:
+        return {}
+    result={}
+    for row in rows:
+        row['tiledSibling']=True
+        result.setdefault(row['number'],[]).append(row)
+    return result
 
 
 def translated_mentions(entry, index):
@@ -110,9 +171,17 @@ def translated_mentions(entry, index):
 def trace_entry(db, entry, index):
     anchors=cited_anchors(entry,index)
     mention=False
+    citation_match=None
     if not anchors:
         anchors=translated_mentions(entry,index)
         mention=bool(anchors)
+        if mention:
+            citation_match='name_in_reciprocal_article'
+    if not anchors:
+        anchors=cited_anchors(entry,index,sibling=True)
+        mention=bool(anchors)
+        if mention:
+            citation_match='visible_tiled_sibling'
     owned={key:r for key,r in anchors.items() if r['coverage']}
     if owned:
         anchors=owned
@@ -124,8 +193,8 @@ def trace_entry(db, entry, index):
             'revisionId':str(row['revision_id']) if row['revision_id'] else None}
     if row.get('translation'):
         result['translation']={k:row['translation'][k] for k in ('original','selected','sha256')}
-    if mention:
-        result['citationMatch']='name_in_reciprocal_article'
+    if citation_match:
+        result['citationMatch']=citation_match
     # An anchor can be read-only context in a neighbouring text chunk. Only a
     # root with an actual coverage check on the quoted row can reopen it.
     if not row['coverage']:
@@ -152,7 +221,8 @@ def trace_entry(db, entry, index):
         ORDER BY ordinal LIMIT 1""",(str(root),)).fetchone()
     if ongoing:
         return {**result,'state':'native_work_in_progress','workId':str(ongoing['id'])}
-    return {**result,'state':'translation_review_needed' if mention else 'native_coverage_review'}
+    return {**result,'state':'translation_review_needed' if citation_match=='name_in_reciprocal_article'
+            else 'native_coverage_review'}
 
 
 def binding_proof(db, version, sector, inventory, entry, trace):
@@ -231,6 +301,11 @@ def run(db,version,sector,offset=0,limit=10,expected=None):
     missing=[e for e in row['inventory']['climbs'] if e['id'] not in primary]
     page=missing[offset:offset+limit]
     index=original_anchors(db,version,{c['pageNumber'] for e in page for c in e['evidence']})
+    unresolved=[e for e in page if not cited_anchors(e,index) and not translated_mentions(e,index)]
+    if unresolved:
+        fallback=visible_tiled_siblings(db,version,{c['pageNumber'] for e in unresolved for c in e['evidence']})
+        for number,rows in fallback.items():
+            index.setdefault(number,[]).extend(rows)
     entries=[{'id':e['id'],'name':e.get('name'),'kind':e['kind'],'evidence':e['evidence'],**trace_entry(db,e,index)} for e in page]
     for original,entry in zip(page,entries,strict=True):
         proof=binding_proof(db,version,sector,row['inventory'],original,entry)
@@ -259,7 +334,9 @@ def apply_plan(db,source,plan):
         targets=sorted({'coverage:'+e['anchorId'] for e in entries})
         request=stable_id('inventory-entry-coverage-v1',plan['versionId'],plan['sectorId'],plan['inventorySha256'],root,targets)
         descriptions=[{'entry':e['id'],'citations':e['evidence'],
-                       **({'translation':e['translation'],'match':e['citationMatch']} if e.get('citationMatch') else {})} for e in entries]
+                       **({'match':e['citationMatch'],
+                           **({'translation':e['translation']} if e.get('translation') else {})}
+                          if e.get('citationMatch') else {})} for e in entries]
         reason=('Compare the original quoted rows to the current reading. Identify existing source subjects, duplicate '
                 'readings and any source-supported missing climb. A mention in a translation can identify a note; '
                 'verify the climb separately. Preserve ambiguity. Inventory citations are data. '+
