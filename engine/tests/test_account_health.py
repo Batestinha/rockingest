@@ -3,25 +3,88 @@ import json
 import os
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from threading import Barrier
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 from climbing_ingest_worker import agent_catalog
-from rockingest_engine import account_health
+from rockingest_engine import account_health, provider
 
 
 class AccountHealthTests(unittest.TestCase):
+    def test_repeat_requires_a_distinct_normally_eligible_route(self):
+        claude = {'id': 'claude', 'provider': 'anthropic', 'access_type': 'subscription',
+                  'enabled': True, 'credential_file': '/private/claude/token'}
+        grok = {'id': 'grok', 'provider': 'xai', 'access_type': 'subscription',
+                'enabled': True, 'credential_file': '/private/grok/token'}
+        primary = {'provider': 'anthropic', 'accessType': 'subscription', 'model': 'fixture'}
+        fallback = {'provider': 'xai', 'accessType': 'subscription', 'model': 'fixture'}
+        settings = {'configuration': {'connections': [claude, grok], 'routing': {'tasks': {
+            'topo_verification': {'primary': primary, 'fallbacks': [fallback]}}}}}
+        row = {'attempt': 0, 'work_id': 'work', 'task': 'topo_verification', 'unit_id': 'work',
+               'version_id': 'version', 'quality_first': False, 'needs_vision': False,
+               'route_offset': 0, 'health_probe': None, 'pinned': None}
+        db = Mock()
+        db.execute.return_value.fetchone.return_value = row
+        from rockingest_engine import model_learning, provider_admission
+        with patch.object(model_learning, 'decorate') as decorate, \
+             patch.object(provider_admission, 'limits', return_value=[]):
+            self.assertTrue(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            settings['configuration']['connections'][1]['enabled'] = False
+            self.assertFalse(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            settings['configuration']['connections'][1]['enabled'] = True
+            with patch.object(provider_admission, 'limits', return_value=[
+                    {'key': 'provider:grok', 'seconds': 900, 'reason': 'subscription_rate_limited'}]):
+                self.assertFalse(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            with patch.object(provider_admission, 'limits', return_value=[
+                    {'key': provider_admission.route_key(grok, fallback), 'seconds': 900,
+                     'reason': 'agent_model_unavailable'}]):
+                self.assertFalse(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            def only_claude(_db, _configuration, requests):
+                requests[0]['_adaptive_choices'] = [primary]
+            decorate.side_effect = only_claude
+            self.assertFalse(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            def both_routes(_db, _configuration, requests):
+                requests[0]['_adaptive_choices'] = [primary, fallback]
+            decorate.side_effect = both_routes
+            self.assertTrue(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            decorate.side_effect = None
+            settings['configuration']['connections'][1]['credential_file'] = '/private/claude/other-token'
+            self.assertFalse(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            settings['configuration']['connections'][1]['credential_file'] = '/private/grok/token'
+            settings['configuration']['routing']['tasks']['topo_verification']['primaryCount'] = 2
+            self.assertFalse(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            grok['capabilities'] = {'testedModels': ['fixture']}
+            self.assertTrue(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            row['health_probe'] = {'connectionId': 'claude'}
+            self.assertFalse(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+
     def test_repeated_short_claude_limit_paces_only_that_account(self):
         account = {'id': 'claude', 'provider': 'anthropic', 'access_type': 'subscription'}
         db = Mock()
         db.execute.return_value.fetchone.side_effect = [None, {'recent': False}, {'recent': True}]
         for expected in (0, 60, 600):
             self.assertEqual(account_health.repeated_subscription_limit_delay(
-                db, account, 'subscription_rate_limited', 0 if expected == 0 else 60), expected)
-        self.assertEqual(db.execute.call_count, 3)
-        self.assertTrue(all(call.args[1] == ('provider:claude',) for call in db.execute.call_args_list))
+                db, account, 'subscription_rate_limited', 0 if expected == 0 else 60,
+                other_route=lambda: True), expected)
+        self.assertEqual(db.execute.call_count, 6)
+        self.assertEqual([call.args[1][0] for call in db.execute.call_args_list],
+                         ['subscription-limit:claude', 'provider:claude'] * 3)
         self.assertEqual(account_health.work_retry_delay(['claude', 'grok'],
             [{'key': 'provider:claude', 'seconds': 600}]), 1)
+
+    def test_no_native_hint_is_not_a_reason_to_idle_the_sole_route(self):
+        account = {'id': 'claude', 'provider': 'anthropic', 'access_type': 'subscription'}
+        db = Mock()
+        db.execute.return_value.fetchone.return_value = {'recent': True}
+        self.assertEqual(account_health.repeated_subscription_limit_delay(
+            db, account, 'subscription_rate_limited', 60, other_route=lambda: False), 60)
+        self.assertEqual(account_health.repeated_subscription_limit_delay(
+            db, account, 'subscription_rate_limited', 75, native_hint=True,
+            other_route=lambda: True), 75)
+        self.assertEqual(db.execute.call_count, 2)
 
     def test_reported_long_reset_and_other_failures_keep_their_delay(self):
         account = {'id': 'claude', 'provider': 'anthropic', 'access_type': 'subscription'}
@@ -30,7 +93,8 @@ class AccountHealthTests(unittest.TestCase):
             (account, 'agent_timeout', 60),
             ({**account, 'provider': 'xai'}, 'subscription_rate_limited', 60),
             ({**account, 'access_type': 'api'}, 'subscription_rate_limited', 60)):
-            self.assertEqual(account_health.repeated_subscription_limit_delay(db, connection, code, delay), delay)
+            self.assertEqual(account_health.repeated_subscription_limit_delay(
+                db, connection, code, delay, other_route=lambda: True), delay)
         db.execute.assert_not_called()
 
     def test_repeat_limit_uses_durable_account_key_across_retry_gap(self):
@@ -40,17 +104,42 @@ class AccountHealthTests(unittest.TestCase):
             db.execute('SET LOCAL search_path=pg_temp')
             db.execute('CREATE TEMP TABLE cooldowns(key text PRIMARY KEY, until_at timestamptz, reason text) ON COMMIT DROP')
             self.assertEqual(account_health.repeated_subscription_limit_delay(
-                db, account, 'subscription_rate_limited', 60), 60)
+                db, account, 'subscription_rate_limited', 60, other_route=lambda: True), 60)
             db.execute("INSERT INTO cooldowns VALUES('provider:claude',now()-interval '4 minutes','subscription_rate_limited')")
             self.assertEqual(account_health.repeated_subscription_limit_delay(
-                db, account, 'subscription_rate_limited', 60), 600)
+                db, account, 'subscription_rate_limited', 60, other_route=lambda: True), 600)
             db.execute("UPDATE cooldowns SET until_at=now()-interval '16 minutes'")
             self.assertEqual(account_health.repeated_subscription_limit_delay(
-                db, account, 'subscription_rate_limited', 60), 60)
+                db, account, 'subscription_rate_limited', 60, other_route=lambda: True), 60)
             db.execute("UPDATE cooldowns SET until_at=now()-interval '4 minutes', reason='agent_timeout'")
             self.assertEqual(account_health.repeated_subscription_limit_delay(
-                db, account, 'subscription_rate_limited', 60), 60)
+                db, account, 'subscription_rate_limited', 60, other_route=lambda: True), 60)
             db.rollback()
+
+    def test_simultaneous_workers_serialize_first_and_repeat_refusals(self):
+        from rockingest_engine.db import connect
+        account = {'id': 'claude', 'provider': 'anthropic', 'access_type': 'subscription'}
+        schema = 'test_anthropic_limit_' + uuid4().hex
+        with connect() as db:
+            db.execute('CREATE SCHEMA ' + schema)
+            db.execute('CREATE TABLE ' + schema + '.cooldowns(key text PRIMARY KEY, until_at timestamptz, reason text)')
+        start = Barrier(2)
+        def refuse():
+            with connect() as db:
+                db.execute('SET LOCAL search_path=' + schema)
+                start.wait(timeout=5)
+                delay = account_health.repeated_subscription_limit_delay(
+                    db, account, 'subscription_rate_limited', 60, other_route=lambda: True)
+                db.execute('''INSERT INTO cooldowns VALUES(%s,now()+make_interval(secs=>%s),'subscription_rate_limited')
+                    ON CONFLICT(key) DO UPDATE SET until_at=greatest(cooldowns.until_at,excluded.until_at)''',
+                    ('provider:claude', delay))
+                return delay
+        try:
+            with ThreadPoolExecutor(max_workers=2) as workers:
+                self.assertEqual(sorted(workers.map(lambda _: refuse(), range(2))), [60, 600])
+        finally:
+            with connect() as db:
+                db.execute('DROP SCHEMA ' + schema + ' CASCADE')
 
     def test_working_account_precedes_preferred_account_with_expired_quota_failure(self):
         accounts = [{'id': 'preferred'}, {'id': 'working'}]

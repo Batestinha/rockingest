@@ -11,9 +11,8 @@ from .db import audit, connect
 # A banked reset is scarce: not worth spending when the allowance returns soon anyway.
 MINIMUM_RESET_WAIT = 1800
 # Claude's subscription client can report a 429 without a reset time. A one-minute
-# probe is useful once, but repeating it while another account can work keeps
-# taking inference turns from that fallback. Retain the account-wide cooldown
-# row and probe at most once per ten minutes after a second nearby rejection.
+# probe is useful once; repeat probes can take seats from an eligible fallback.
+# Pace only while that fallback exists, using the durable account cooldown.
 REPEATED_ANTHROPIC_LIMIT_SECONDS = 600
 
 
@@ -95,22 +94,24 @@ def provider_retry_delay(connection, error_code, reported=0):
         return delay
 
 
-def repeated_subscription_limit_delay(db, connection, error_code, delay):
-    """Pace a repeat short Claude 429 by the existing account cooldown key.
+def repeated_subscription_limit_delay(db, connection, error_code, delay, *, native_hint=False, other_route=None):
+    """Pace a hintless repeat only while another admitted route can work.
 
-    Keep a longer provider-reported reset. A stale cooldown or a different
-    failure/provider keeps its normal delay. The caller's upsert remains the
-    single durable account-wide gate used by all workers and fallbacks.
+    Serialize the observation with the caller's cooldown upsert. Separate
+    workers must count the first nearby refusal before deciding on a second.
     """
     if (error_code != 'subscription_rate_limited' or connection['provider'] != 'anthropic'
-            or connection['access_type'] != 'subscription' or delay >= REPEATED_ANTHROPIC_LIMIT_SECONDS):
+            or connection['access_type'] != 'subscription' or native_hint
+            or delay >= REPEATED_ANTHROPIC_LIMIT_SECONDS or other_route is None):
         return delay
+    db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',
+               ('subscription-limit:' + str(connection['id']),))
     # Observed retries of the same work can be several minutes apart while a
     # fallback is occupied, so a one-minute cooldown must still count as recent.
     recent = db.execute('''SELECT until_at >= now()-interval '15 minutes' AS recent
         FROM cooldowns WHERE key=%s AND reason='subscription_rate_limited' ''',
         ('provider:' + connection['id'],)).fetchone()
-    return REPEATED_ANTHROPIC_LIMIT_SECONDS if recent and recent['recent'] else delay
+    return REPEATED_ANTHROPIC_LIMIT_SECONDS if recent and recent['recent'] and other_route() else delay
 
 
 def work_retry_delay(connection_ids, states):

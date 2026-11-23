@@ -32,6 +32,28 @@ def configured_accounts(configuration, choice):
             endpoint(choice['provider'], choice['accessType'], choice.get('endpoint'))]
 
 
+def has_eligible_alternative(db, settings, task, job_id, failed):
+    """Use the next attempt's normal configured/adaptive admission choices.
+
+    A second connection using the same subscription credential is not an
+    independent way to complete the work. Current cooldowns and route rests
+    are evaluated by the same options function as provider admission.
+    """
+    from . import model_learning, provider_admission
+    row = db.execute('''SELECT r.*,u.id unit_id,u.version_id FROM provider_admissions r
+        LEFT JOIN units u ON u.id=r.work_id WHERE r.work_id=%s''', (job_id,)).fetchone()
+    if not row or row.get('health_probe'):
+        return False
+    request = {**row, 'attempt': row['attempt'] + 1, 'pinned': None}
+    configuration = settings['configuration']
+    model_learning.decorate(db, configuration, [request])
+    failed_key = provider_admission.exclusive_key(failed)
+    return any(str(account['id']) != str(failed['id']) and
+               (not failed_key or provider_admission.exclusive_key(account) != failed_key)
+               for account, _ in provider_admission.options(
+                   configuration, request, provider_admission.limits(db)))
+
+
 def evidence_images(directory, image_blob, region=None, original_detail=None):
     image = directory / 'evidence.png'
     image.write_bytes(blobs.read(image_blob))
@@ -465,7 +487,10 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
             from .model_learning import record_execution
             record_execution(db, attempt_id)
             auth_failure=connection_health.failed(db,connection,code)
-            delay = repeated_subscription_limit_delay(db, connection, code, delay)
+            delay = repeated_subscription_limit_delay(db, connection, code, delay,
+                native_hint=bool(getattr(error, 'retry_after_seconds', 0)),
+                other_route=(lambda: has_eligible_alternative(db, settings, task, job_id, connection))
+                    if health_probe is None and execution_scope is None else None)
             if code != 'agent_credential_busy' and (delay or 'rate_limit' in code):
                 delay = max(60, delay)
                 db.execute('''INSERT INTO cooldowns(key,until_at,reason) VALUES(%s,now()+make_interval(secs=>%s),%s)

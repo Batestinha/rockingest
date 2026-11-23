@@ -286,6 +286,30 @@ class AgentRuntimeTest(unittest.TestCase):
         self.assertGreaterEqual(error.retry_after_seconds,7200)
         self.assertLess(error.retry_after_seconds,7202)
 
+    def test_structured_native_retry_hint_casing_and_units(self):
+        now = __import__('time').time()
+        cases = (
+            ({'headers': {'Retry-After': '90'}}, 90),
+            ({'error': {'retryAfter': 120}}, 120),
+            ({'error': {'retryAfterMs': 125000}}, 125),
+            ({'error': {'resetsAt': int((now + 150) * 1000)}}, 149),
+            ({'error': {'resetAt': __import__('datetime').datetime.fromtimestamp(
+                now + 180, __import__('datetime').timezone.utc).isoformat()}}, 178),
+        )
+        for hint, minimum in cases:
+            with self.subTest(hint=hint):
+                error = subscription_failure(json.dumps({'type': 'error', 'message': 'rate limit', **hint}), '')
+                self.assertGreaterEqual(error.retry_after_seconds, minimum)
+                self.assertLess(error.retry_after_seconds, minimum + 4)
+        for invalid in ({'retryAfter': True}, {'retryAfterMs': 1e30}, {'resetsAt': 10**100},
+                        {'resetAt': '2026-11-23T03:00:00'}, {'retryAfter': -1}):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(subscription_failure(json.dumps({'message': 'rate limit', 'error': invalid}),
+                                                      '').retry_after_seconds, 0)
+        unexhausted = {'message': 'rate limit', 'rateLimits': {'primary': {
+            'usedPercent': 20, 'resetsAt': int((now + 3600) * 1000)}}}
+        self.assertEqual(subscription_failure(json.dumps(unexhausted), '').retry_after_seconds, 0)
+
     def test_local_model_is_optional_and_only_uses_the_commissioned_internal_endpoint(self):
         with TemporaryDirectory() as temp:
             request=AgentRequest('test','Inspect source','job',Path(temp))

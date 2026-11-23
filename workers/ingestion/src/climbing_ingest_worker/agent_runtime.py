@@ -12,6 +12,7 @@ import fcntl
 import hashlib
 import json
 import mimetypes
+import math
 import os
 import signal
 import selectors
@@ -67,22 +68,45 @@ def reported_retry_delay(stdout: str, stderr: str) -> int:
     """Official clients may include a structured retry delay/reset time in their
     error event. Consume only that bounded value, never log errors."""
     delay = 0
-    def retry_hint(value: Any) -> None:
+    def bounded(seconds: float) -> None:
+        nonlocal delay
+        if 0 < seconds <= 604800 and math.isfinite(seconds):
+            delay = max(delay, int(seconds) + 1)
+
+    def retry_hint(value: Any, in_quota_snapshot: bool = False) -> None:
         nonlocal delay
         if isinstance(value, dict):
             for key, item in value.items():
-                if key in {'retry_after_seconds', 'retry_after'} and isinstance(item, (int, float)):
-                    if 0 < item <= 604800:
-                        delay = max(delay, int(item) + 1)
-                elif key in {'resets_at', 'reset_at'} and isinstance(item, (int, float)):
-                    seconds = item - time.time()
-                    if 0 < seconds <= 604800:
-                        delay = max(delay, int(seconds) + 1)
+                name = key.casefold()
+                if name in {'retry_after_seconds', 'retry_after', 'retryafter', 'retry-after', 'retryafterms'}:
+                    if type(item) in (int, float):
+                        bounded(item / 1000 if name == 'retryafterms' else item)
+                    elif name == 'retry-after' and isinstance(item, str) and item.isdecimal():
+                        bounded(float(item))
+                elif name in {'resets_at', 'reset_at', 'resetsat', 'resetat'}:
+                    # A quota snapshot may describe an unrelated, unexhausted
+                    # bucket alongside the actual 429. Its reset is not retry
+                    # authority unless this bucket itself is exhausted.
+                    exhausted = (type(value.get('usedPercent')) in (int, float)
+                                 and value['usedPercent'] >= 100) or (
+                                     type(value.get('remaining')) in (int, float) and value['remaining'] == 0)
+                    if in_quota_snapshot and not exhausted:
+                        continue
+                    if type(item) in (int, float) and 0 < item < 100_000_000_000_000:
+                        stamp = item / 1000 if item > 100_000_000_000 else item
+                        bounded(stamp - time.time())
+                    elif isinstance(item, str):
+                        try:
+                            stamp = datetime.fromisoformat(item.replace('Z', '+00:00'))
+                            if stamp.tzinfo is not None:
+                                bounded(stamp.timestamp() - time.time())
+                        except ValueError:
+                            pass
                 elif isinstance(item, (dict, list)):
-                    retry_hint(item)
+                    retry_hint(item, in_quota_snapshot or name in {'ratelimits', 'ratelimitsbylimitid'})
         elif isinstance(value, list):
             for item in value:
-                retry_hint(item)
+                retry_hint(item, in_quota_snapshot)
     for line in (stdout + '\n' + stderr).splitlines():
         try:
             retry_hint(json.loads(line))
