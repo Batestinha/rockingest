@@ -13,7 +13,8 @@ from climbing_ingest_worker.codex_environment import (
 from . import blobs
 from .subscription_client import openai_subscription, IMAGE_INSPECTION_POLICY
 from . import inference_capture, connection_health
-from .account_health import provider_retry_delay, repeated_subscription_limit_delay, record_success, work_retry_delay
+from .account_health import (ANTHROPIC_HINTLESS_REASON, provider_retry_delay,
+                             repeated_subscription_limit_delay, record_success, work_retry_delay)
 from .native_artifact import PROTOCOL as ARTIFACT_PROTOCOL
 from .db import connect, stable_id, digest, canonical
 
@@ -487,6 +488,9 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
             from .model_learning import record_execution
             record_execution(db, attempt_id)
             auth_failure=connection_health.failed(db,connection,code)
+            hintless_claude = (code == 'subscription_rate_limited' and connection['provider'] == 'anthropic'
+                               and connection['access_type'] == 'subscription'
+                               and not getattr(error, 'retry_after_seconds', 0))
             delay = repeated_subscription_limit_delay(db, connection, code, delay,
                 native_hint=bool(getattr(error, 'retry_after_seconds', 0)),
                 other_route=(lambda: has_eligible_alternative(db, settings, task, job_id, connection))
@@ -495,7 +499,8 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                 delay = max(60, delay)
                 db.execute('''INSERT INTO cooldowns(key,until_at,reason) VALUES(%s,now()+make_interval(secs=>%s),%s)
                     ON CONFLICT(key) DO UPDATE SET until_at=greatest(cooldowns.until_at,excluded.until_at),reason=excluded.reason''',
-                           ('provider:' + connection['id'], delay, code))
+                           ('provider:' + connection['id'], delay,
+                            ANTHROPIC_HINTLESS_REASON if hintless_claude else code))
             if delay or 'rate_limit' in code or auth_failure:
                 limited = db.execute('''SELECT key,greatest(0,ceil(extract(epoch FROM until_at-now())))::int AS seconds
                     FROM cooldowns WHERE until_at>now()''').fetchall()+connection_health.states(db)

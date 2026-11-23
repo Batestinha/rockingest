@@ -72,6 +72,8 @@ class AccountHealthTests(unittest.TestCase):
         self.assertEqual(db.execute.call_count, 6)
         self.assertEqual([call.args[1][0] for call in db.execute.call_args_list],
                          ['subscription-limit:claude', 'provider:claude'] * 3)
+        self.assertTrue(all(call.args[1][1] == account_health.ANTHROPIC_HINTLESS_REASON
+                            for call in db.execute.call_args_list[1::2]))
         self.assertEqual(account_health.work_retry_delay(['claude', 'grok'],
             [{'key': 'provider:claude', 'seconds': 600}]), 1)
 
@@ -105,7 +107,8 @@ class AccountHealthTests(unittest.TestCase):
             db.execute('CREATE TEMP TABLE cooldowns(key text PRIMARY KEY, until_at timestamptz, reason text) ON COMMIT DROP')
             self.assertEqual(account_health.repeated_subscription_limit_delay(
                 db, account, 'subscription_rate_limited', 60, other_route=lambda: True), 60)
-            db.execute("INSERT INTO cooldowns VALUES('provider:claude',now()-interval '4 minutes','subscription_rate_limited')")
+            db.execute('INSERT INTO cooldowns VALUES(%s,now()-interval \'4 minutes\',%s)',
+                       ('provider:claude', account_health.ANTHROPIC_HINTLESS_REASON))
             self.assertEqual(account_health.repeated_subscription_limit_delay(
                 db, account, 'subscription_rate_limited', 60, other_route=lambda: True), 600)
             db.execute("UPDATE cooldowns SET until_at=now()-interval '16 minutes'")
@@ -114,6 +117,10 @@ class AccountHealthTests(unittest.TestCase):
             db.execute("UPDATE cooldowns SET until_at=now()-interval '4 minutes', reason='agent_timeout'")
             self.assertEqual(account_health.repeated_subscription_limit_delay(
                 db, account, 'subscription_rate_limited', 60, other_route=lambda: True), 60)
+            db.execute("UPDATE cooldowns SET reason='subscription_rate_limited'")
+            self.assertEqual(account_health.repeated_subscription_limit_delay(
+                db, account, 'subscription_rate_limited', 60, other_route=lambda: True), 60,
+                'a prior hinted or pre-upgrade limit is not evidence of a repeated hintless failure')
             db.rollback()
 
     def test_simultaneous_workers_serialize_first_and_repeat_refusals(self):
@@ -130,9 +137,9 @@ class AccountHealthTests(unittest.TestCase):
                 start.wait(timeout=5)
                 delay = account_health.repeated_subscription_limit_delay(
                     db, account, 'subscription_rate_limited', 60, other_route=lambda: True)
-                db.execute('''INSERT INTO cooldowns VALUES(%s,now()+make_interval(secs=>%s),'subscription_rate_limited')
+                db.execute('''INSERT INTO cooldowns VALUES(%s,now()+make_interval(secs=>%s),%s)
                     ON CONFLICT(key) DO UPDATE SET until_at=greatest(cooldowns.until_at,excluded.until_at)''',
-                    ('provider:claude', delay))
+                    ('provider:claude', delay, account_health.ANTHROPIC_HINTLESS_REASON))
                 return delay
         try:
             with ThreadPoolExecutor(max_workers=2) as workers:

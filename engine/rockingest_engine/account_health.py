@@ -14,6 +14,7 @@ MINIMUM_RESET_WAIT = 1800
 # probe is useful once; repeat probes can take seats from an eligible fallback.
 # Pace only while that fallback exists, using the durable account cooldown.
 REPEATED_ANTHROPIC_LIMIT_SECONDS = 600
+ANTHROPIC_HINTLESS_REASON = 'subscription_rate_limited_no_reset_hint'
 
 
 def available_accounts(accounts, preferences, states):
@@ -109,8 +110,8 @@ def repeated_subscription_limit_delay(db, connection, error_code, delay, *, nati
     # Observed retries of the same work can be several minutes apart while a
     # fallback is occupied, so a one-minute cooldown must still count as recent.
     recent = db.execute('''SELECT until_at >= now()-interval '15 minutes' AS recent
-        FROM cooldowns WHERE key=%s AND reason='subscription_rate_limited' ''',
-        ('provider:' + connection['id'],)).fetchone()
+        FROM cooldowns WHERE key=%s AND reason=%s''',
+        ('provider:' + connection['id'], ANTHROPIC_HINTLESS_REASON)).fetchone()
     return REPEATED_ANTHROPIC_LIMIT_SECONDS if recent and recent['recent'] and other_route() else delay
 
 
