@@ -95,6 +95,24 @@ class VisualRearmPostgresTest(unittest.TestCase):
             self.assertFalse(preview['applied'])
             self.assertEqual(preview['fromInputSha256'], old_sha)
             self.assertEqual(preview['originalImages'], ORIGINALS)
+            new_key = sector + ':' + preview['toInputSha256'] + ':0'
+            already_created = stable_id(version, inventory.READ, new_key)
+            with connect() as db:
+                db.execute('''INSERT INTO units(id,version_id,kind,input_key,input)
+                    VALUES(%s,%s,%s,%s,%s)''',
+                    (already_created, version, inventory.READ, new_key,
+                     Jsonb({'policy': inventory.POLICY, 'round': 0,
+                            'sectorSubjectId': sector, 'inventoryInput': current(db, None, None, None),
+                            'inputSha256': preview['toInputSha256']})))
+            with self.assertRaisesRegex(ValueError, 'input_already_read'):
+                call(apply=True, expected=preview['planHash'])
+            with connect() as db:
+                db.execute('DELETE FROM units WHERE id=%s', (already_created,))
+                db.execute("UPDATE climb_requirements SET state='pending' WHERE id=%s", (requirement_id,))
+            with self.assertRaisesRegex(ValueError, 'requires_spent_inventory'):
+                call(apply=True, expected=preview['planHash'])
+            with connect() as db:
+                db.execute("UPDATE climb_requirements SET state='blocked' WHERE id=%s", (requirement_id,))
             with connect() as db:
                 db.execute('''UPDATE pages SET image_blob=%s WHERE version_id=%s AND number=17''',
                            ('f' * 64, version))
