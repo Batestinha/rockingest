@@ -115,9 +115,10 @@ def dispatch_final_question(db):
         return None
     if not db.execute("SELECT pg_try_advisory_xact_lock(hashtext('rockingest-final-question')) AS locked").fetchone()['locked']:
         return None
+    # Priority 4 also serves the fairness floor. Its backlog cannot reserve
+    # the priority-3 position for a final answer.
     if db.execute("""SELECT 1 FROM dbos.workflow_status WHERE queue_name='inference'
-            AND status IN ('ENQUEUED','PENDING') AND priority BETWEEN %s AND %s LIMIT 1""",
-            (ONE_ANSWER_PRIORITY, FEW_ANSWERS_PRIORITY)).fetchone():
+            AND status IN ('ENQUEUED','PENDING') AND priority=%s LIMIT 1""", (ONE_ANSWER_PRIORITY,)).fetchone():
         return None
     shortlist = _current(db)['one_answer_climbs']
     if not shortlist:

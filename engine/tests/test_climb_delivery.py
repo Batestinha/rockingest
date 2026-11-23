@@ -383,6 +383,10 @@ class ClimbDeliveryTests(unittest.TestCase):
             ordinary_workflow = f'unit:{ordinary}:0'
             db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (ordinary_workflow, ordinary))
             enqueue(db, 'unit', ordinary_workflow, [ordinary, 0], queue='inference', priority=9)
+            floor = add_unit(db, f['version'], 'climb_assess', 'existing-fairness-floor', {})
+            floor_workflow = f'unit:{floor}:0'
+            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (floor_workflow, floor))
+            enqueue(db, 'unit', floor_workflow, [floor, 0], queue='inference', priority=4)
             unit = add_unit(db, f['version'], 'climb_verify_absence', 'last-name-question', {'elements': ['name']})
             req = climb_requirements.require(db, f['version'], subject, 'omission:name', {'element': 'name'}, work_ids=[unit])
             climb_requirements.attach(db, work, 2, [req])
@@ -415,8 +419,9 @@ class ClimbDeliveryTests(unittest.TestCase):
                 self.assertEqual(dispatch(db), f'unit:{unit}:0')
                 self.assertIsNone(dispatch(db))
             rows = db.execute("""SELECT workflow_uuid,priority,status FROM dbos.workflow_status
-                    WHERE workflow_uuid=ANY(%s) ORDER BY priority""", ([ordinary_workflow, f'unit:{unit}:0'],)).fetchall()
-            self.assertEqual([(r['priority'], r['status']) for r in rows], [(3, 'ENQUEUED'), (9, 'ENQUEUED')])
+                    WHERE workflow_uuid=ANY(%s) ORDER BY priority""", ([ordinary_workflow, floor_workflow, f'unit:{unit}:0'],)).fetchall()
+            self.assertEqual([(r['priority'], r['status']) for r in rows],
+                             [(3, 'ENQUEUED'), (4, 'ENQUEUED'), (9, 'ENQUEUED')])
             self.assertEqual(db.execute('SELECT input,receipt FROM units WHERE id=%s', (unit,)).fetchone(),
                              {'input': {'elements': ['name']}, 'receipt': None})
             self.assertEqual(db.execute('SELECT state,receipt FROM climb_requirements WHERE id=%s', (req['id'],)).fetchone(),
