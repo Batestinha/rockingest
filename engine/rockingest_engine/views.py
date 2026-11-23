@@ -29,6 +29,10 @@ def issue_kind(code):
     # A unit an operator held (operator_held:<reason>, audited) waits for its fix; it is not a defect.
     if code.startswith('operator_held:'):
         return 'wait'
+    # A worker handed back to arbitration, or an ink-region check parked until its retry, is waiting.
+    # worker_recovery_repeated is the stop after too many of those handbacks, so it stays a defect.
+    if code in ('worker_recovery', 'topo_ink_region_parked'):
+        return 'wait'
     # A website refusing or failing (bot challenge, untrusted certificate, HTTP error) is outside Rockingest.
     from .capture import website_answer
     return 'external' if website_answer(code) or any(x in code for x in ('provider', 'auth', 'rate_limited', 'http_', 'inference_')) else 'defect'
