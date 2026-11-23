@@ -89,6 +89,26 @@ describe('gap connector routing (ROUTE)',()=>{
     expect(result.sections![0]!.path!.sources.map(s=>s.kind)).toEqual(['GUIDEBOOK','OSM']);
     expect(accepted(result)).toBeUndefined();
   });
+  it('splits only the signed off-network edges from the same routed path',async()=>{
+    const origin=p(-280,-15),destination=p(0,42),chunk=randomUUID();
+    const connector=guideSection([origin,destination],chunk,basis,true);
+    const coordinates=[origin,p(-280),p(-140,10),p(0),destination];
+    const route={status:'ROUTED' as const,coordinates,distanceMetres:282,stubs:{from:15,to:42}};
+    const opted={requestId:randomUUID(),point:origin,route:{from:origin,to:destination,stubs:true as const}};
+    const proof=evidence(opted,{coverage:'INSIDE',graphSha256:graph,route});
+    const result=await routeConnector({sourceId,request:opted,proof,section:connector,chunkId:chunk});
+    const sections=result.sections!;
+    expect(result.outcome).toBe('ROUTED');
+    expect(sections.map(s=>s.path!.classification)).toEqual(['ESTIMATED_CONNECTOR','UNVERIFIED','ESTIMATED_CONNECTOR']);
+    expect(sections.map(s=>s.path!.sources.map(src=>src.kind))).toEqual([['GUIDEBOOK'],['GUIDEBOOK','OSM'],['GUIDEBOOK']]);
+    expect(sections.every(s=>s.path!.segmentId===chunk)).toBe(true);
+    expect(sections.flatMap((s,i)=>s.coordinates.slice(i?1:0))).toEqual(coordinates);
+    expect(traceComparisonIssue({traceComparisons:[result.comparison!],pathSections:sections,
+      line:{type:'LineString',coordinates}})).toBeUndefined();
+    const strict={...opted,route:{from:origin,to:destination}};
+    const unrequested=evidence(strict,{coverage:'INSIDE',graphSha256:graph,route});
+    await expect(routeConnector({sourceId,request:strict,proof:unrequested,section:connector,chunkId:chunk})).rejects.toThrow();
+  });
   it('keeps exactly the straight estimated connector on a definite no-route answer',async()=>{
     const proof=evidence(request,{coverage:'INSIDE',graphSha256:graph,route:{status:'NO_ROUTE',valhallaErrorCode:442}});
     const result=await routeConnector({sourceId,request,proof,section,chunkId:id});
@@ -184,6 +204,20 @@ describe('guide approach connectors',()=>{
     for(let i=1;i<ids.length;i++)expect(lines.get(ids[i]!)![0]).toEqual(lines.get(ids[i-1]!)!.at(-1));
     expect(result.access).toMatchObject({complete:true,missing:[]});
     expect(result.access.distances[f.a.id]!.basis).toBe('ESTIMATED_GEOMETRY');
+  });
+  it('aims a written walk at the nearest positioned rock when the sector has neither border nor point (train 20, E′)',()=>{
+    // Éden, Satã-Satã (2026-11-22): a parking, the guide's words, placed rocks, and no border or point of the sector.
+    const sector=record('SECTOR','Sector'),parking=record('PARKING','Parking');parking.fields.spatial.point={type:'Point',coordinates:p(-30)};
+    const a=record('APPROACH','Approach');
+    Object.assign(a.fields,{sectorId:sector.id,parkingId:parking.id,segmentIds:[],description:'20 minutes from parking P1.',
+      sourceAccess:{minutes:20,metres:null,lineOrigin:null,guideEvidence:basis}});
+    const result=finishGuideAccess({records:[sector,parking,a],sectorId:sector.id,sectorRocks:[p(200),p(80,10)]});
+    expect(result.updated.find(u=>u.id===a.id)!.segmentIds).toHaveLength(1);
+    expect(result.added[0]!.fields.line!.coordinates).toEqual([p(-30),p(80,10)]);
+    expect((result.added[0]!.fields.pathSections![0] as {path:{classification:string}}).path.classification).toBe('ESTIMATED_CONNECTOR');
+    expect(result.access.missing).not.toContain('parking_connection');
+    const none=record('APPROACH','Approach');Object.assign(none.fields,{...a.fields,segmentIds:[]});
+    expect(finishGuideAccess({records:[sector,parking,none],sectorId:sector.id}).added,'no rock, no walk').toEqual([]);
   });
   it('measures the routed walk once its connectors are routed',()=>{
     const f=approach(),result=finishGuideAccess({records:f.records,sectorId:f.sector.id});

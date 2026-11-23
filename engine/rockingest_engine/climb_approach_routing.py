@@ -30,6 +30,9 @@ TRACE_RECIPE = 'rocksuite-guide-trace-v4'
 # evidence, which the owner still holds in its ledger, instead of asking Valhalla again (no owner call, no wait).
 EARLIER_TRACE_RECIPES = ('rocksuite-guide-trace-v3', 'rocksuite-guide-trace-v2')
 ROUTE_RECIPE = 'rocksuite-gap-route-v1'
+ROUTE_STUB_RECIPE = 'rocksuite-gap-route-v2'
+
+
 # A parking must be on or beside a mapped road or path (user 2026-11-19, Monte Rodel "Place P2", 50 m into the forest:
 # "the closest path is 50 meters away. so you're expect to drive thru 50 meters of forest to park. this is obviously non
 # sensical and can be detected"; "path or road of course"). One farther than PARKING_WAY_METRES from every mapped way is
@@ -45,6 +48,12 @@ CHUNK = 512
 WITHHELD = ('OUTSIDE_COVERAGE', 'UNREPRESENTABLE')
 
 
+def evidence_recipe(operation, data):
+    # The opt-in travels with the immutable work item. Retried v1 units still
+    # ask the owner the v1 question even after the producer enables stubs.
+    return ROUTE_STUB_RECIPE if operation == 'route' and data.get('stubs') is True else RECIPES[operation]
+
+
 def pin_physical_revisions(candidate, owner):
     """Replayed source sections keep their immutable Trails revision. Only changed guide evidence advances it."""
     prior = {s['record']['id']: s for s in owner.get('records', [])}
@@ -56,24 +65,35 @@ def pin_physical_revisions(candidate, owner):
             continue
         def free(sections):
             return [c for s in sections for c in ([s] if s['mode']=='FREE' else s['connectors']) if c.get('path')]
-        old = {s['path']['segmentId']: s for s in free(state['record'].get('pathSections') or [])}
-        for section in free(fields.get('pathSections') or []):
+        old = {}
+        for saved in free(state['record'].get('pathSections') or []):
+            old.setdefault(saved['path']['segmentId'], []).append(saved)
+        sections = fields.get('pathSections') or []
+        split_route = len(sections) > 1 and any(c.get('mode') == 'ROUTE' and c.get('outcome') == 'ROUTED'
+                                                for c in fields.get('traceComparisons') or [])
+        for section in free(sections):
             path = section['path']
-            saved = old.get(path['segmentId'])
-            if not saved or section.get('traversal') or not any(s['kind']=='GUIDEBOOK' for s in path['sources']):
+            predecessors = old.get(path['segmentId'])
+            if not predecessors or section.get('traversal') or not any(s['kind']=='GUIDEBOOK' for s in path['sources']):
                 continue
-            former = saved['path']
             if state.get('corrections', {}).get('pathSections'):
                 # The canonical owner overlays the surveyed correction when resolving the source contribution.
                 continue
-            same = (path['evidence']==former['evidence'] and section['coordinates']==saved['coordinates']
-                    and path['classification']==former['classification'])
+            # A routed centre and its stubs share an ID. Replay each unchanged
+            # section against its own geometry before considering a revision.
+            saved = next((old for old in predecessors if old['coordinates']==section['coordinates']
+                          and old['path']['evidence']==path['evidence']
+                          and old['path']['classification']==path['classification']), None)
+            same = saved is not None
+            former = (saved or max(predecessors, key=lambda old: old['path']['revision']))['path']
             path['revision'] = former['revision'] + int(not same)
             if same:
                 section['path'] = copy.deepcopy(former)
             else:
-                keys = {(s['sourceId'],s['edition']) for s in path['sources']}
-                path['sources'] += [s for s in former['sources'] if (s['sourceId'],s['edition']) not in keys]
+                # The old mapped section does not provide network evidence for a new stub.
+                if not (split_route and path['classification'] == 'ESTIMATED_CONNECTOR'):
+                    keys = {(s['sourceId'],s['edition']) for s in path['sources']}
+                    path['sources'] += [s for s in former['sources'] if (s['sourceId'],s['edition']) not in keys]
                 path['derivedFrom'] = former['derivedFrom']
             changes.append([record['id'], path['segmentId'], path['revision']])
     if changes:
@@ -83,7 +103,8 @@ def pin_physical_revisions(candidate, owner):
 def _proof_unit(db, version, candidate, resource, operation, data):
     """The shared unit for one owner proof, its requirement, and its verified receipt once retained."""
     from .climb_requirements import unit as requirement
-    key = wire_digest([RECIPES[operation], data])
+    recipe = evidence_recipe(operation, data)
+    key = wire_digest([recipe, data])
     stored = data
     if operation == 'trace' and not db.execute('SELECT 1 FROM units WHERE id=%s',
                                                 (stable_id(version['id'], 'climb_approach_route', key),)).fetchone():
@@ -101,7 +122,7 @@ def _proof_unit(db, version, candidate, resource, operation, data):
     row = db.execute('SELECT receipt FROM units WHERE id=%s', (unit_id,)).fetchone()
     receipt = row['receipt'] if row else None
     requirement(db, version['id'], candidate, resource, 'approach-routing', data, [unit_id], receipt)
-    if receipt is not None and (receipt.get('recipe') != RECIPES[operation] or receipt['dependencySha256'] != key
+    if receipt is not None and (receipt.get('recipe') != recipe or receipt['dependencySha256'] != key
                                 or receipt['resultSha256'] != wire_digest(receipt['result'])):
         raise ValueError('approach_routing_receipt_mismatch')
     return {'assessmentId': str(unit_id), 'dependencySha256': key,
@@ -286,6 +307,8 @@ def route_connectors(db, version, candidate, skip=frozenset()):
                 or len(section['coordinates']) != 2):
             continue
         data = {'operation': 'route', 'sourceId': str(version['source_id']), 'chunkId': section['path']['segmentId'], 'section': section}
+        if os.environ.get('ENGINE_APPROACH_ROUTE_STUBS') == 'on':
+            data['stubs'] = True
         done, receipt = _proof_unit(db, version, candidate, 'route:'+section['path']['segmentId'], 'route', data)
         if not receipt:
             candidate['errors'].append('approach_routing_pending:'+section['path']['segmentId'])
@@ -299,7 +322,8 @@ def route_connectors(db, version, candidate, skip=frozenset()):
             continue
         fields = record['fields']
         fields['pathSections'] = result['sections']
-        fields['line'] = {**fields['line'], 'coordinates': result['sections'][0]['coordinates']}
+        fields['line'] = {**fields['line'], 'coordinates': [p for i, section in enumerate(result['sections'])
+                                                          for p in section['coordinates'][int(i > 0):]]}
         fields['traceComparisons'] = [result['comparison']]
         routed = routed or result['outcome'] == 'ROUTED'
     _retain(candidate, completed)
@@ -410,7 +434,16 @@ def prepare(db, version, candidate):
         candidate['access'] = access = compiler('recomputeAccess', {'records': candidate['records'], 'sectorId': access['sectorId']})
     finished = False
     if access and any(r['fields'].get('sourceAccess', {}).get('guideEvidence') for r in candidate['records']):
-        final = compiler('finishGuideAccess', {'records': candidate['records'], 'sectorId': access['sectorId']})
+        # Without a border: the sector's real rock positions, as the assembler had them (sector_rocks, train 20 E′).
+        from .climb_work import outline_structure
+        from .sector_rocks import MOST, for_subjects as sector_rock_targets
+        sector = next((r for r in candidate['records'] if r['id'] == access['sectorId']), None)
+        own = [s['subjectId'] for s in ((sector or {}).get('fields') or {}).get('sources') or []
+               if s.get('sourceId') == str(version['source_id'])]
+        rocks = sorted({tuple(p) for points in sector_rock_targets(db, version['id'], outline_structure(db, version), own).values()
+                        for p in points})[:MOST]
+        final = compiler('finishGuideAccess', {'records': candidate['records'], 'sectorId': access['sectorId'],
+                                               **({'sectorRocks': [list(p) for p in rocks]} if rocks else {})})
         candidate['records'].extend(final['added'])
         changed = {r['id']: r['segmentIds'] for r in final['updated']}
         for r in candidate['records']:
@@ -493,7 +526,10 @@ def perform(unit):
             name = 'alignGuideSection'
         else:
             start, end = data['section']['coordinates']
-            request = {'requestId': str(unit['id']), 'point': start, 'route': {'from': start, 'to': end}}
+            route = {'from': start, 'to': end}
+            if data.get('stubs') is True:
+                route['stubs'] = True
+            request = {'requestId': str(unit['id']), 'point': start, 'route': route}
             value = {k: data[k] for k in ('sourceId', 'chunkId', 'section')} | {'request': request}
             name = 'routeConnector'
         result, kept = None, None
@@ -516,12 +552,12 @@ def perform(unit):
                     raise
                 # A check the owner cannot prove leaves the parking as it is, stated, instead of holding the climb.
                 result = {'covered': False, 'unmeasured': 'approach_evidence_selection_too_large', 'way': None, 'road': None}
-                return {'recipe': RECIPES[operation], 'dependencySha256': unit['input_key'], 'proofBlob': None,
+                return {'recipe': evidence_recipe(operation, data), 'dependencySha256': unit['input_key'], 'proofBlob': None,
                         'resultSha256': wire_digest(result), 'result': result}
             # The proof goes to the assembler as the bytes the owner sent; the engine never parses it.
             result = compiler(name, value, raw={'proof': body})
         # Proof expiry is checked now, before immutable retention. Replays reuse the committed calculation.
-        return {'recipe': RECIPES[operation], 'dependencySha256': unit['input_key'], 'proofBlob': kept or blobs.put(body),
+        return {'recipe': evidence_recipe(operation, data), 'dependencySha256': unit['input_key'], 'proofBlob': kept or blobs.put(body),
                 'resultSha256': wire_digest(result), 'result': result}
     finally:
         body = None
@@ -530,7 +566,10 @@ def perform(unit):
 
 def commit(db, unit, result):
     from .climb_assembly import request
-    if (result['recipe'] != RECIPES.get(unit['input'].get('operation')) or result['dependencySha256'] != unit['input_key']
+    data = unit['input']
+    operation = data.get('operation')
+    if (operation not in RECIPES or result['recipe'] != evidence_recipe(operation, data)
+            or result['dependencySha256'] != unit['input_key']
             or result['resultSha256'] != wire_digest(result['result'])):
         raise ValueError('approach_routing_receipt_mismatch')
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s',

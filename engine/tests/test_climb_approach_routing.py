@@ -68,7 +68,7 @@ class ApproachRoutingTests(unittest.TestCase):
 
     def answer(self, operation, result):
         unit = self.units(operation)[-1]
-        receipt = {'recipe': routing.RECIPES[operation], 'dependencySha256': unit['input_key'], 'proofBlob': 'c'*64,
+        receipt = {'recipe': routing.evidence_recipe(operation, unit['input']), 'dependencySha256': unit['input_key'], 'proofBlob': 'c'*64,
                    'resultSha256': wire_digest(result), 'result': result}
         self.db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb(receipt), unit['id']))
         return unit, receipt
@@ -130,6 +130,49 @@ class ApproachRoutingTests(unittest.TestCase):
             routing.prepare(self.db, self.version, copy.deepcopy(original))
         with self.assertRaisesRegex(ValueError, 'calculation_changed'):
             routing.verify_receipts(self.db, self.version['id'], self.candidate)
+
+    def test_opted_route_has_a_distinct_key_and_keeps_all_sections_on_replay(self):
+        legacy, changed = copy.deepcopy(self.candidate), copy.deepcopy(self.candidate)
+        with patch.dict(os.environ, {'ENGINE_APPROACH_ROUTE_STUBS': 'off'}):
+            self.assertTrue(routing.route_connectors(self.db, self.version, legacy)[0])
+        old = self.units('route')[0]
+        self.assertNotIn('stubs', old['input'])
+        with patch.dict(os.environ, {'ENGINE_APPROACH_ROUTE_STUBS': 'on'}):
+            self.assertTrue(routing.route_connectors(self.db, self.version, changed)[0])
+        new = next(unit for unit in self.units('route') if unit['input'].get('stubs'))
+        self.assertNotEqual(new['input_key'], old['input_key'])
+        start, end = self.gap['fields']['line']['coordinates']
+        snap = [-.00004, .00022]
+        sections = [self.section([start, snap], self.gap['id']),
+                    self.section([snap, end], self.gap['id'], 'ESTIMATED_CONNECTOR')]
+        result = {'outcome': 'ROUTED', 'sections': sections, 'comparison': self.comparison(new, 'ROUTE', 'ROUTED')}
+        receipt = {'recipe': routing.ROUTE_STUB_RECIPE, 'dependencySha256': new['input_key'], 'proofBlob': 'c'*64,
+                   'resultSha256': wire_digest(result), 'result': result}
+        self.db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb(receipt), new['id']))
+        candidate = copy.deepcopy(self.candidate)
+        with patch.dict(os.environ, {'ENGINE_APPROACH_ROUTE_STUBS': 'on'}):
+            self.assertEqual(routing.route_connectors(self.db, self.version, candidate), (False, set(), True))
+        segment = next(record for record in candidate['records'] if record['id'] == self.gap['id'])
+        self.assertEqual(segment['fields']['line']['coordinates'], [start, snap, end])
+        self.assertEqual(segment['fields']['pathSections'], sections)
+        self.assertEqual(candidate['traceReceipts'][0]['assessmentId'], str(new['id']))
+
+        previous_route = self.section([start, end], self.gap['id'])
+        previous_route['path']['sources'].append({**previous_route['path']['sources'][0], 'sourceId': 'osm', 'kind': 'OSM'})
+        previous = {'records': [{'record': {'id': segment['id'], 'pathSections': [previous_route]}}]}
+        changed = copy.deepcopy(candidate)
+        routing.pin_physical_revisions(changed, previous)
+        changed_segment = next(record for record in changed['records'] if record['id'] == self.gap['id'])
+        changed_stub = changed_segment['fields']['pathSections'][-1]
+        self.assertEqual([source['kind'] for source in changed_stub['path']['sources']], ['GUIDEBOOK'])
+
+        accepted = copy.deepcopy(sections)
+        for number, section in enumerate(accepted, 7):
+            section['path']['revision'] = number
+        owner = {'records': [{'record': {'id': segment['id'], 'pathSections': accepted}}]}
+        routing.pin_physical_revisions(candidate, owner)
+        self.assertEqual(segment['fields']['pathSections'], accepted, 'each section keeps its own accepted revision')
+        self.assertIsNone(next(unit for unit in self.units('route') if unit['id'] == old['id'])['receipt'])
 
     def test_a_definite_no_route_keeps_the_straight_estimated_connector(self):
         routing.prepare(self.db, self.version, copy.deepcopy(self.candidate))
@@ -217,6 +260,11 @@ class ApproachEvidenceTransportTests(unittest.TestCase):
                         routing.fetch_proof(str(uuid4()), {'requestId': str(uuid4()), 'point': [0, 0]})
 
     def test_owner_proof_reaches_the_assembler_as_sent_and_each_unit_trims(self):
+        for stubs in (False, True):
+            with self.subTest(stubs=stubs):
+                self.check_owner_proof_transport(stubs)
+
+    def check_owner_proof_transport(self, stubs):
         from rockingest_engine import climb_assembly
         proof = json.dumps({'proofSha256': 'a'*64, 'network': None, 'coordinates': [[1.25, 2.5]]}).encode()
         sent = {}
@@ -226,6 +274,8 @@ class ApproachEvidenceTransportTests(unittest.TestCase):
         start, end = [-8.0, 40.0], [-8.0001, 40.0001]
         unit = {'id': uuid4(), 'input_key': 'f'*64, 'input': {'operation': 'route', 'sourceId': str(uuid4()),
                 'chunkId': str(uuid4()), 'section': {'mode': 'FREE', 'coordinates': [start, end]}}}
+        if stubs:
+            unit['input']['stubs'] = True
         with patch.object(climb_assembly.subprocess, 'run', side_effect=run), \
                 patch.object(routing, 'fetch_proof', return_value=proof), \
                 patch.object(routing.blobs, 'put', return_value='c'*64), \
@@ -235,7 +285,8 @@ class ApproachEvidenceTransportTests(unittest.TestCase):
         decoded = json.loads(sent['input'])
         self.assertEqual(decoded['operation'], 'routeConnector')
         self.assertEqual(decoded['input']['proof'], json.loads(proof))
-        self.assertEqual(decoded['input']['request']['route'], {'from': start, 'to': end})
+        self.assertEqual(decoded['input']['request']['route'], {'from': start, 'to': end, **({'stubs': True} if stubs else {})})
+        self.assertEqual(result['recipe'], routing.ROUTE_STUB_RECIPE if stubs else routing.ROUTE_RECIPE)
         self.assertEqual(result['result'], {'outcome': 'NO_ROUTE'})
         trim.assert_called_once_with()
 
