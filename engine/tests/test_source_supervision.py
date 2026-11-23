@@ -1,6 +1,7 @@
 """Exercise the source ledger, real PostgreSQL migration, evidence freshness and trial admissions."""
 from datetime import datetime, timedelta, timezone
 import os
+import re
 import tempfile
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -365,6 +366,7 @@ class SupervisionDatabase(unittest.TestCase):
 
     def test_verified_sector_keeps_unmatched_entries_and_open_technical_work(self):
         from rockingest_engine import climb_inventory,climb_work
+        self.db.execute("INSERT INTO settings(id,configuration,paused) VALUES(1,'{}',false) ON CONFLICT DO NOTHING")
         self.db.execute("UPDATE sources SET climb_workflow=%s,climb_inventory_policy=%s WHERE id=%s",
                         (climb_work.POLICY,climb_inventory.POLICY,self.source))
         ids=[uid(),uid()]
@@ -485,6 +487,123 @@ class SupervisionDatabase(unittest.TestCase):
         self.assertEqual((native.call_args.kwargs['technical'],native.call_args.kwargs['include_evidence']),
                          (True,True))
         self.assertFalse(self.db.execute('SELECT 1 FROM climb_work WHERE version_id=%s',(self.version,)).fetchone())
+
+    def test_reviewed_crop_uses_exact_supervision_and_ordinary_native_recheck(self):
+        import copy
+        import hashlib
+        from rockingest_engine import climb_inventory, climb_work, inventory_tile_review as tiles
+        self.db.execute("INSERT INTO settings(id,configuration,paused) VALUES(1,'{}',false) ON CONFLICT DO NOTHING")
+        self.db.execute('UPDATE sources SET climb_workflow=%s,climb_inventory_policy=%s WHERE id=%s',
+                        (climb_work.POLICY,climb_inventory.POLICY,self.source))
+        self.db.execute("UPDATE versions SET original_blob='original-pdf' WHERE id=%s",(self.version,))
+        self.db.execute('INSERT INTO source_import_supervision(version_id,source_sha256,enabled) VALUES(%s,%s,true)',
+                        (self.version,self.sha))
+        words = '9 Printed Name 6A '+('separate ' * 35)
+        spans=[]
+        for i, token in enumerate(re.finditer(r'\S+', words)):
+            x, y = .1+(i%7)*.08, .1+(i//7)*.08
+            spans.append({'start':token.start(),'end':token.end(),'rotation':0,
+                          'box':{'x':x,'y':y,'width':.05,'height':.04}})
+        pages = {}
+        for number,start,end,bx in ((1,0,39,0),(2,8,33,.04),(6,0,24,.07),(9,5,30,.03)):
+            page,unit=uid(),uid()
+            crop=copy.deepcopy(spans[start:end])
+            axes=[[1,0],[1,0]] if number==1 else [[1.2,bx],[1.3,0]]
+            for span in crop:
+                box=span['box']
+                for (a,b),key,size in zip(axes,('x','y'),('width','height'),strict=True):
+                    box[key]=box[key]*a+b
+                    box[size]*=a
+            layer={'version':'source-text-locations-v1','layers':[{'text':words,'spans':crop}]}
+            self.db.execute("INSERT INTO units(id,version_id,kind,input_key,input,receipt) VALUES(%s,%s,'page',%s,%s,'{}')",
+                            (unit,self.version,str(number),Jsonb({'number':number})))
+            self.db.execute("""INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256,geometry,image_blob)
+                VALUES(%s,%s,%s,%s,'tile',%s,'original-pdf',%s,%s,'fixture-image')""",
+                            (page,self.version,unit,number,words,digest(number),Jsonb(layer)))
+            pages[number]=(page,unit,dict(number=number,sha256=digest(number),
+                                          spansSha256=tiles.span_receipt(crop),axes=axes))
+        owner,revision,another=uid(),uid(),uid()
+        quote='9 Printed Name 6A'
+        anchor='reviewed-anchor'
+        self.db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,'fixture','complete')",(self.version,))
+        for root,number in ((owner,6),(another,9)):
+            self.db.execute("""INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state)
+                VALUES(%s,%s,%s,'fixture',%s,%s,'complete')""",
+                            (root,self.version,'pdf:'+str(number),Jsonb([pages[number][0]]),number))
+        self.db.execute("""INSERT INTO interpretation_revisions(id,interpretation_id,work_id,graph_blob,validation)
+            VALUES(%s,%s,%s,'fixture','{}')""",(revision,owner,pages[6][1]))
+        self.db.execute("UPDATE interpretation_units SET revision_id=%s WHERE id=%s",(revision,owner))
+        def add_anchor(key, root, number, text):
+            self.db.execute("""INSERT INTO evidence_anchors(id,interpretation_id,page_id,content_sha256,kind,data)
+                VALUES(%s,%s,%s,%s,'text',%s)""",(key,root,pages[number][0],digest(text),Jsonb({'text':text})))
+        add_anchor(anchor,owner,6,quote)
+        self.db.execute("""INSERT INTO interpretation_checks(interpretation_id,target,dependency_sha256,revision_id,work_id,status,evidence)
+            VALUES(%s,%s,%s,%s,%s,'accepted','{}')""",(owner,'coverage:'+anchor,digest(anchor),revision,pages[6][1]))
+        inventory={'climbs':[{'id':'c9','kind':'PROBLEM','evidence':[{'quote':quote,'pageNumber':2}]}],'readings':[]}
+        self.db.execute("""INSERT INTO climb_inventories(version_id,sector_subject_id,policy,input_sha256,read_unit_id,verify_unit_id,
+            inventory,inventory_sha256,structure) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'{}')""",
+                        (self.version,self.sector,climb_inventory.POLICY,self.sha,pages[1][1],pages[2][1],
+                         Jsonb(inventory),digest(inventory)))
+        proof=dict(policy=tiles.POLICY,versionId=self.version,sectorId=self.sector,entryId='c9',
+                   originalSha256=self.sha,inventorySha256=digest(inventory),offsets=[0,len(quote)],
+                   fullTextSha256=hashlib.sha256(words.encode()).hexdigest(),
+                   poster=pages[1][2],citation=pages[2][2],
+                   owner={**pages[6][2],'root':owner,'anchor':anchor,'anchorSha256':digest(quote)})
+        self.assertEqual(inventory_recovery.run(self.db,self.version,self.sector)['entries'][0]['state'],
+                         'original_not_located')
+        preview=tiles.run(self.db,proof)
+        self.assertEqual(preview['entries'][0]['state'],'native_coverage_review')
+        self.assertEqual(preview['entries'][0]['citationMatch'],'reviewed_tiled_sibling')
+        self.assertNotIn('binding',preview['entries'][0])
+        for field,key,new in (('owner','sha256',digest('changed-crop')),
+                              ('owner','spansSha256',digest('changed-layout')),
+                              ('citation','axes',[[1.2,.1],[1.3,0]])):
+            with self.subTest(field=field,key=key),self.assertRaisesRegex(ValueError,'reviewed_tile_evidence_invalid'):
+                tiles.run(self.db,{**proof,field:{**proof[field],key:new}})
+        self.db.execute('UPDATE source_import_supervision SET enabled=false WHERE version_id=%s',(self.version,))
+        with self.assertRaisesRegex(ValueError,'reviewed_tile_evidence_invalid'):
+            tiles.run(self.db,proof,preview['sha256'])
+        self.db.execute('UPDATE source_import_supervision SET enabled=true WHERE version_id=%s',(self.version,))
+        with patch('rockingest_engine.interpretation.request_claim_recheck',return_value=uid()) as native:
+            with self.assertRaisesRegex(ValueError,'source_recovery_preview_changed'):
+                tiles.run(self.db,proof,digest('outdated'))
+            self.db.execute('UPDATE settings SET paused=true WHERE id=1')
+            with self.assertRaisesRegex(ValueError,'source_processing_paused'):
+                tiles.run(self.db,proof,preview['sha256'])
+            native.assert_not_called()
+            self.db.execute('UPDATE settings SET paused=false WHERE id=1')
+            self.assertEqual(tiles.run(self.db,proof,preview['sha256'])['entries'][0]['state'],'native_review_requested')
+            first=native.call_args
+            tiles.run(self.db,proof,preview['sha256'])
+            self.assertEqual(first,native.call_args)
+            self.assertEqual(first.args[1:3],(owner,['coverage:'+anchor]))
+            self.assertEqual(first.kwargs,{'technical':True,'include_evidence':True})
+        with patch('rockingest_engine.interpretation.request_claim_recheck',return_value=None):
+            self.assertEqual(tiles.run(self.db,proof,preview['sha256'])['entries'][0]['state'],'native_blocked')
+        from rockingest_engine.db import audit
+        work_id=uid()
+        request=inventory_recovery.reviewed_tile_request(preview,owner,['coverage:'+anchor])
+        audit(self.db,None,'interpretation.claim_recheck_requested',owner,
+              {'requestId':request,'workId':work_id})
+        reviewed=tiles.run(self.db,proof)['entries'][0]
+        self.assertEqual((reviewed['state'],reviewed['workId']),('native_review_already_requested',work_id))
+        alternate={**preview,'sectorId':uid(),'inventorySha256':digest('other inventory')}
+        self.assertEqual(inventory_recovery.reviewed_tile_request(alternate,owner,['coverage:'+anchor]),request)
+        self.db.execute("UPDATE interpretation_units SET technical_blocker='interpretation_budget_exhausted' WHERE id=%s",
+                        (owner,))
+        self.assertEqual(tiles.run(self.db,proof)['entries'][0]['state'],'native_blocked')
+        add_anchor('other-owner',another,9,quote)
+        with self.assertRaisesRegex(ValueError,'reviewed_tile_evidence_invalid'):
+            tiles.run(self.db,proof)
+        self.db.execute('DELETE FROM evidence_anchors WHERE interpretation_id=%s',(another,))
+        # Replace the owner's page layer while retaining its public page key.
+        self.db.execute("UPDATE pages SET text='different source layer' WHERE id=%s",(pages[6][0],))
+        with self.assertRaisesRegex(ValueError,'reviewed_tile_evidence_invalid'):
+            tiles.run(self.db,proof)
+        with self.assertRaisesRegex(ValueError,'reviewed_tile_evidence_invalid'):
+            tiles.quote_interval(quote+'\n'+quote,quote,{(0,len(quote)*2+1)})
+        with self.assertRaisesRegex(ValueError,'reviewed_tile_evidence_invalid'):
+            tiles.quote_interval(words,quote,{(0,len(quote)-1)})
 
     def test_sector_closure_requires_the_seal_head_and_both_readers_for_its_context(self):
         from rockingest_engine import climb_assembly,source_sector_status
