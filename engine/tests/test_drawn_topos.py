@@ -1,5 +1,5 @@
-"""A topo the guide draws is its original illustration, final and not owed; a photograph still waits for its cleaned
-version (user, 2026-11-20 and 2026-11-09)."""
+"""A drawn topo is final. A photograph goes out on its original; cleaning replaces that image later
+(user, 2026-11-20 and 2026-11-23)."""
 import unittest
 from unittest.mock import patch
 
@@ -50,15 +50,19 @@ class Drawn(unittest.TestCase):
         media, pending = self.photos([value('PHOTO')], photograph=False)
         self.assertEqual((pending, media[0]['media']['imageView']['processing']), (['s1'], 'PENDING'))
 
-    def test_a_photograph_still_waits_for_its_cleaned_version_and_an_unchecked_picture_waits(self):
-        _media, pending = self.photos([value('PHOTO')], photograph=True)
-        self.assertEqual(pending, ['s1'], 'no cleaned photo yet: the 11-09 rule')
+    def test_a_photograph_is_delivered_on_its_original_until_cleaning_replaces_it(self):
+        media, pending = self.photos([value('PHOTO')], photograph=True)
+        self.assertEqual(pending, [], 'the original goes out; cleaning is not a hold')
+        view = media[0]['media']['imageView']
+        self.assertEqual((view['role'], view['processing']), ('ORIGINAL', 'PENDING'))
         _media, pending = self.photos([value('PHOTO')], photograph='none')
         self.assertEqual(pending, ['s1'], 'not yet known to be a drawing')
 
-    def test_a_subject_with_a_sketch_and_an_uncleaned_photo_still_waits_for_the_photo(self):
-        _media, pending = self.photos([value('TOPO', asset='sketch'), value('PHOTO', asset='photo')], photograph=True)
-        self.assertEqual(pending, ['s1'])
+    def test_a_subject_with_a_sketch_and_an_uncleaned_photo_delivers_both_originals(self):
+        media, pending = self.photos([value('TOPO', asset='sketch'), value('PHOTO', asset='photo')], photograph=True)
+        self.assertEqual(pending, [])
+        roles = {(item['media']['id'], item['media']['imageView']['role']) for item in media}
+        self.assertEqual(roles, {('sketch', 'ORIGINAL'), ('photo', 'ORIGINAL')})
 
 
 if __name__ == '__main__':

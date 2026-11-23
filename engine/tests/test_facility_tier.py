@@ -34,9 +34,10 @@ class AUnitWhoseAnswerReleasesAClimbComesFirst(unittest.TestCase):
         with patch.object(climb_release, 'tiers', return_value={'unit-1': 3, 'unit-3': 4}), \
                 patch.object(lanes, 'held_climbs', return_value=3), patch.object(lanes, 'media_climbs', return_value=3):
             self.assertEqual(lanes.extract_priority(None, {'id': 'unit-1', 'kind': 'climb_assess', 'version_id': 'v'}), 3)
-            self.assertEqual(lanes.media_priority(None, {'id': 'unit-1', 'kind': 'climb_topo_verify'}), 3)
+            self.assertEqual(lanes.media_priority(None, {'id': 'unit-1', 'kind': 'climb_topo_verify'}), lanes.DIRECT_PRIORITY,
+                             'topo cleaning waits behind climb-releasing work')
             self.assertEqual(lanes.extract_priority(None, {'id': 'unit-3', 'kind': 'climb_assess', 'version_id': 'v'}), 4)
-            self.assertEqual(lanes.media_priority(None, {'id': 'unit-3', 'kind': 'climb_topo_verify'}), 4)
+            self.assertEqual(lanes.media_priority(None, {'id': 'unit-3', 'kind': 'climb_photo_check'}), 4)
             self.assertEqual(lanes.extract_priority(None, {'id': 'unit-2', 'kind': 'climb_assess', 'version_id': 'v'}),
                              lanes.waking_priority(3), 'a unit that releases none keeps its held-climbs tier')
         self.assertLess(climb_release.FEW_ANSWERS_PRIORITY, lanes.WAKING_PRIORITY, 'above the first waking tier')

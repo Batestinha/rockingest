@@ -280,8 +280,9 @@ def dispatch_final_question(db):
         return None
     current = _current(db)
     quota_snapshot = {}
-    return (_final_omission(db, current['one_answer_climbs'], quota_snapshot)
-            or _final_photo(db, current.get('photo_climbs', []), quota_snapshot))
+    # Topo cleaning no longer takes the priority-3 seat. The original photograph
+    # is delivered first; the clean replacement runs at the idle tier.
+    return _final_omission(db, current['one_answer_climbs'], quota_snapshot)
 
 
 def _final_omission(db, shortlist, quota_snapshot):

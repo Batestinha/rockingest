@@ -296,9 +296,11 @@ def bind_requirements(db, version_id, job, values):
     candidate={'_workId':job['id'],'_generation':job['generation']}
     for asset,group in photos.items():
         proof=ready.get(asset)
+        # Non-blocking: the climb delivers on the original photograph. A later
+        # clean receipt still wakes it and replaces that image.
         requirements.unit(db,version_id,candidate,'photo:'+asset,'photo-preparation',
             {'assetId':asset,'lines':group['lines'],'displayPolicy':DISPLAY_POLICY},[],
-            {'preparation':proof['preparation']} if proof else None)
+            {'preparation':proof['preparation']} if proof else None, blocking=False)
     staged={v['assetId'] for v in values if not v.get('unavailable')}
     staged.update(p['assetId'] for p in ready.values())
     for asset in sorted(staged):
@@ -359,6 +361,39 @@ def switch_drawn_wake(db, enabled, by, request_id):
     if not by or not request_id:
         raise ValueError('drawn_wake_switch_incomplete')
     audit(db, None, DRAWN_WAKE_SWITCH, DRAWN_WAKE_RESOURCE, {'enabled': bool(enabled), 'by': by, 'requestId': request_id})
+
+
+ORIGINAL_TOPO_PER_PASS = 40
+
+
+def maintain_original_topos(db):
+    """Wake climbs held for a cleaned photograph whose original is already staged.
+
+    Assembly then delivers that original. The clean-topo requirement stays attached
+    and non-blocking, so the cleaned image replaces it when the check finishes.
+    A window at a time: Cabo's unfinished-media set is large, and a pass must not
+    fill the completion queue.
+    """
+    rows = db.execute('''WITH due AS (
+            SELECT w.id FROM versions v
+            JOIN climb_work w ON w.version_id=v.id
+            WHERE v.current AND w.state NOT IN ('imported','withdrawn','superseded','running')
+              AND w.generation<=w.queued_generation
+              AND w.blocker::text LIKE '%%unfinished\\_media%%'
+              AND EXISTS (
+                SELECT 1 FROM climb_dependencies d
+                JOIN climb_requirements r ON r.id=d.requirement_id
+                JOIN units u ON u.version_id=w.version_id AND u.kind='climb_photo_check'
+                  AND u.input_key=r.input->>'assetId' AND u.receipt->>'photograph'='true'
+                JOIN climb_media_assets a ON a.asset_id::text=r.input->>'assetId' AND a.receipt IS NOT NULL
+                WHERE d.work_id=w.id AND d.blocking
+                  AND d.generation>=w.completed_generation
+                  AND d.generation<=greatest(w.completed_generation,w.queued_generation)
+                  AND r.kind='photo-preparation' AND r.input->>'displayPolicy'='clean-topo-pixels-v1')
+            ORDER BY w.id LIMIT %s FOR UPDATE OF w SKIP LOCKED)
+        UPDATE climb_work w SET generation=w.generation+1,updated_at=now()
+        FROM due WHERE w.id=due.id RETURNING w.id''', (ORIGINAL_TOPO_PER_PASS,)).fetchall()
+    return len(rows)
 
 
 def maintain_drawn_wake(db, *, clock=None):
@@ -426,8 +461,8 @@ def photos(db,version_id, *, subjects=None):
             # A topo the guide DRAWS (a sketch, or a picture the photo check judged not a photograph) has nothing to clean:
             # the drawing itself is the guide's original illustration, final as it is, shown read-only and never an
             # editable drawing base, like a source map; a photo topo found later replaces it (user, 2026-11-20). It is
-            # not owed: before, every such subject was pending for good, and 1,220 climbs could never deliver. A
-            # photograph with printed lines still waits for its cleaned photo (user, 2026-11-09).
+            # not owed: before, every such subject was pending for good, and 1,220 climbs could never deliver.
+            # A photograph is delivered on its original first; cleaning replaces that image later (user, 2026-11-23).
             append(value,kind,value['assetId'],processing=ILLUSTRATION_PROCESSING)
             continue
         original=append(value,kind,value['assetId'])
@@ -440,7 +475,8 @@ def photos(db,version_id, *, subjects=None):
         if kind=='PHOTO':
             topo=topoes.get(value['assetId'])
             if not topo:
-                pending.add(value['subjectId']);continue
+                # Original is already appended (ORIGINAL, PENDING). Do not hold the climb for ink removal.
+                continue
             preparation=topo['preparation']
             drawings=[
                 {'photoId':topo['assetId'],'photoSha256':preparation['outputSha256'],'points':line['points'],

@@ -99,6 +99,12 @@ def attach(db, work_id, generation, requirements, *, blocking=True):
         db.execute('''INSERT INTO climb_dependencies(work_id,generation,requirement_id,blocking)
             VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
             (work_id, generation, requirement['id'], blocking))
+        # A requirement that used to hold the climb can be released without
+        # waiting for a new generation: the existing edge stays on conflict.
+        if not blocking:
+            db.execute('''UPDATE climb_dependencies SET blocking=false
+                WHERE work_id=%s AND generation=%s AND requirement_id=%s AND blocking''',
+                (work_id, generation, requirement['id']))
 
 
 def proofs(db, identifiers):
@@ -110,7 +116,7 @@ def proofs(db, identifiers):
              'receiptSha256': wire_digest(r['receipt'])} for r in rows]
 
 
-def unit(db, version_id, candidate, resource, kind, inputs, work_ids, receipt=None):
+def unit(db, version_id, candidate, resource, kind, inputs, work_ids, receipt=None, *, blocking=True):
     """Join existing durable work; native unit receipts retain truth authority."""
     if not candidate.get('_workId'):
         return None
@@ -118,7 +124,7 @@ def unit(db, version_id, candidate, resource, kind, inputs, work_ids, receipt=No
     if receipt is not None and requirement['receipt'] is None:
         finish(db, requirement['id'], 'verified', receipt=receipt)
     if candidate.get('_workId'):
-        attach(db, candidate['_workId'], candidate['_generation'], [requirement])
+        attach(db, candidate['_workId'], candidate['_generation'], [requirement], blocking=blocking)
     return requirement
 
 

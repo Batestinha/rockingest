@@ -161,8 +161,14 @@ def media_climbs(db, row):
 
 
 def media_priority(db, row):
-    """DBOS priority of a photo check or topo verification: above the waking tiers when its answer releases climbs within
-    climb_release.FEW answers (by the answers they still need), else the tier of the climbs it releases, else tier-free."""
+    """DBOS priority of a photo check or topo verification.
+
+    Topo verification is the idle tier. Climbs go out on the original photograph first; cleaning replaces that
+    image once climb-releasing work is not waiting (user, 2026-11-23). A photo check stays ranked by the climbs
+    it releases: it is the short decision that tells a drawing from a photograph.
+    """
+    if row.get('kind') == 'climb_topo_verify':
+        return DIRECT_PRIORITY
     from .climb_release import release_priority
     released = release_priority(db, row['id']) if row.get('id') is not None else None
     if released is not None:

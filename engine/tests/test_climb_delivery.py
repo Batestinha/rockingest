@@ -616,22 +616,20 @@ class ClimbDeliveryTests(unittest.TestCase):
                     with db.transaction(force_rollback=True):
                         db.execute("UPDATE units SET error_code='topo_verification_unresolved' WHERE id=%s", (review,))
                         self.assertIsNone(climb_release.dispatch_final_question(db))
-                    self.assertEqual(climb_release.dispatch_final_question(db), f'unit:{review}:1')
+                    self.assertIsNone(climb_release.dispatch_final_question(db),
+                                      'a clean-topo review does not take the delivery seat')
                     unit = db.execute('SELECT * FROM units WHERE id=%s', (review,)).fetchone()
-                    self.assertTrue(source_inference_order.admitted_at_dispatch(db,unit))
+                    self.assertFalse(source_inference_order.admitted_at_dispatch(db, unit) if unit.get('workflow_id') else True)
                     with db.transaction(force_rollback=True):
                         db.execute("UPDATE climb_work SET blocker='[\"operator_held:photo\"]' WHERE id=%s",(work,))
                         self.assertFalse(source_inference_order.admitted_at_dispatch(db,unit))
                     with db.transaction(force_rollback=True):
                         db.execute('DELETE FROM audit WHERE resource_id=%s AND action=%s',(review,climb_release.PHOTO_ADMITTED))
                         self.assertFalse(source_inference_order.admitted_at_dispatch(db,unit))
-                with db.transaction(force_rollback=True):
-                    self.check_final_quota_reentry(db, review, climb_release.dispatch_final_question)
-                self.assertEqual(climb_release.dispatch_final_question(db), f'unit:{review}:0')
                 self.assertIsNone(climb_release.dispatch_final_question(db))
             rows = db.execute('SELECT workflow_uuid,priority FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) ORDER BY priority',
                               ([ordinary_workflow, f'unit:{review}:0'],)).fetchall()
-            self.assertEqual([r['priority'] for r in rows], [3, 9])
+            self.assertEqual([r['priority'] for r in rows], [9])
             self.assertEqual(db.execute('SELECT state,receipt FROM climb_requirements WHERE id=%s',
                                         (requirement['id'],)).fetchone(), {'state': 'pending', 'receipt': None})
 

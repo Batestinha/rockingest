@@ -654,8 +654,10 @@ def maintain(db):
     from .sector_access import maintain_late_questions
     guarded(db, 'late_access_questions', maintain_late_questions)
     # Climbs held on a drawn topo, no longer owed (climb_assets.photos), are judged again once.
-    from .climb_assets import maintain_drawn_wake
+    from .climb_assets import maintain_drawn_wake, maintain_original_topos
     guarded(db, 'drawn_topos', maintain_drawn_wake)
+    # Photographs held for ink removal go out on the original, a window at a time.
+    guarded(db, 'original_topos', maintain_original_topos)
     # Delivered climbs whose shared context the owner holds an older reading of: one per context, paced (context_refresh).
     from .context_refresh import maintain as refresh_contexts
     guarded(db, 'context_refresh', refresh_contexts)

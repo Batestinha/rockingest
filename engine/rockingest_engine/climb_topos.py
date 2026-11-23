@@ -1,4 +1,4 @@
-"""The retained topo cleanup stack, now an obligatory part of climb delivery.
+"""Topo cleanup. Climbs deliver on the original photograph first; a clean receipt replaces it.
 
 One cleanup per photograph, with independently checked line associations; PDF and web images
 use the same bounded ink removal and independent quality check. Originals are
