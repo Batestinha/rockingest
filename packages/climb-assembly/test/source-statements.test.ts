@@ -22,6 +22,28 @@ const ROUTES='Para as vias 1 (Via de Escape) e 2 (Diedro Finisterra), acesso em 
   'Para as restantes vias desta imagem (3 a 6), acesso a pé pelo acesso normal dos pescadores.';
 
 describe('statements under one label',()=>{
+  it('keeps an explicitly unresolved optional rock-stability reading off the record without losing stated safety text',()=>{
+    const noReading=row('rock_stability',{type:'source_alternatives',value:null,alternatives:[],
+      explanation:'The heading alone does not establish rock stability.'});
+    noReading.fact.uncertain=true;
+    const build=(rows:CurrentSourceFact[])=>sourceRecordContribution({key:'synthetic',sourceId,subjectId,
+      kind:'SECTOR',parentId:null,rows:[row('name','Esquina do Vento'),...rows],established:true}).fields;
+    expect(build([noReading]).characteristics).toEqual([]);
+    const stated=row('rock_stability','The guide warns of loose rock beside the upper ledge.');
+    const [stability]=build([noReading,stated,row('hazard','Avoid the loose block.')]).characteristics;
+    expect(stability).toMatchObject({key:'ROCK_STABILITY',value:{observations:[{
+      text:stated.fact.value,evidenceIds:[stated.fact.revisionId]}]}});
+    expect(build([noReading,row('hazard','Avoid the loose block.')]).description).toContain('Avoid the loose block.');
+    const alternatives=row('rock_stability',{type:'source_alternatives',value:null,
+      alternatives:[{value:'The ledge may contain loose blocks.'}],explanation:'The annotation is partly damaged.'});
+    alternatives.fact.uncertain=true;
+    expect(build([alternatives]).characteristics[0]).toMatchObject({key:'ROCK_STABILITY',value:{observations:[{
+      text:'Possible source reading: The ledge may contain loose blocks.\n\nThe annotation is partly damaged.',
+      evidenceIds:[alternatives.fact.revisionId]}]}});
+    expect(()=>build([row('rock_stability',' ')])).toThrow(/requires a source statement/u);
+    expect(()=>build([row('rock_stability',noReading.fact.value)])).toThrow(/requires a source statement/u);
+  });
+
   it('keeps both of Esquina do Vento\'s access paragraphs, in reading order, each its own paragraph',()=>{
     expect(description([row('access',TOP),row('access',ROUTES)])).toBe('Access: '+TOP+'\n\nAccess: '+ROUTES);
   });

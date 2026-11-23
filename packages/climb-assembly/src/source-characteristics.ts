@@ -31,6 +31,12 @@ export function narrativeCharacteristic(row:CurrentSourceFact,sourceId:string,re
   const raw=row.fact.value;
   const reference=(key==='START_POSITION'||key==='FINISH_RULE')&&raw&&typeof raw==='object'&&'text' in raw&&typeof raw.text==='string'?raw:undefined;
   const observations=reference?[reference]:sourceObservationTexts(raw).map(text=>({text}));
+  // An explicitly unresolved reading with no proposed value records a
+  // decision in the evidence ledger. It asserts no characteristic to publish.
+  if(!observations.length&&row.fact.uncertain&&raw&&typeof raw==='object'&&
+      'type' in raw&&raw.type==='source_alternatives'&&'value' in raw&&raw.value===null&&
+      'alternatives' in raw&&Array.isArray(raw.alternatives)&&raw.alternatives.length===0&&
+      'explanation' in raw&&typeof raw.explanation==='string'&&raw.explanation.trim())return undefined;
   if(!observations.length)throw Error('Qualified characteristic requires a source statement: '+key);
   return sourceCharacteristic({schemaVersion:1,key,valueSchemaVersion:1,value:{observations},evidence:'Retained source observation'},row,sourceId,resolve);
 }
