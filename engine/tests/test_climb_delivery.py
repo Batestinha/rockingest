@@ -1204,6 +1204,62 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertEqual(assessment.omissions(db,version,candidate,identifier,plan=False),
                              sorted(settled.values(),key=lambda r:r['element']))
 
+    def test_current_name_absence_clears_only_its_retained_recovery_stall(self):
+        from rockingest_engine import climb_requirements as requirements, original_signals
+
+        f = self.fixture(named=False)
+        version, _, _, candidate = self.candidate(f)
+        candidate['missing'] = ['name']
+        unrelated = 'recovery_stalled:location'
+        candidate['errors'] = [unrelated]
+        candidate['pendingWork'] = [{'element': 'location', 'reason': 'recovery_stalled:unplanned'}]
+        with connect() as db:
+            self.assertIsNone(assessment.omissions(db, version, copy.deepcopy(candidate)))
+            assessed = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess'",
+                                  (f['version'],)).fetchone()
+            req = db.execute("SELECT id FROM climb_requirements WHERE version_id=%s AND kind='omission:name'",
+                             (f['version'],)).fetchone()
+            db.execute("UPDATE climb_requirements SET reason='recovery_stalled:ran_not_reassessed' WHERE id=%s",
+                       (req['id'],))
+            answer = {'assessments': [{'element': 'name', 'status': 'ABSENT',
+                       'reason': 'The source prints a number only', 'pageIds': [f['page']]}]}
+            assessment.commit(db, assessed, answer)
+            verify = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence'",
+                                (f['version'],)).fetchone()
+            assessment.commit(db, verify, answer)
+            receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (verify['id'],)).fetchone()['receipt']
+
+            def requirement_state():
+                return db.execute('SELECT state,reason,receipt FROM climb_requirements WHERE id=%s',
+                                  (req['id'],)).fetchone()
+
+            for field in ('dependencySha256', 'evidenceSha256'):
+                with self.subTest(field=field), db.transaction(force_rollback=True):
+                    db.execute('UPDATE units SET receipt=%s WHERE id=%s',
+                               (Jsonb({**receipt, field: 'f' * 64}), verify['id']))
+                    blocked = copy.deepcopy(candidate)
+                    self.assertIsNone(assessment.omissions(db, version, blocked))
+                    self.assertIn('recovery_stalled:name', blocked['errors'])
+                    self.assertEqual(requirement_state()['state'], 'pending')
+
+            with patch.object(original_signals, 'absence_blockers', return_value=['original_name_signal:p1']):
+                blocked = copy.deepcopy(candidate)
+                self.assertIsNone(assessment.omissions(db, version, blocked))
+                self.assertIn('original_name_signal:p1', blocked['errors'])
+                self.assertIn('recovery_stalled:name', blocked['errors'])
+                self.assertEqual(requirement_state()['state'], 'pending')
+
+            for _ in range(2):
+                current = copy.deepcopy(candidate)
+                proof = assessment.omissions(db, version, current)
+                self.assertEqual(current['errors'], [unrelated])
+                self.assertEqual(current['pendingWork'], candidate['pendingWork'])
+                self.assertEqual(proof[0]['assessmentId'], str(verify['id']))
+                self.assertEqual(assessment.omissions(db, version, copy.deepcopy(candidate), plan=False), proof)
+                self.assertEqual(requirement_state(), {'state': 'absent', 'reason': None, 'receipt': {
+                    'verificationId': str(verify['id']), 'evidenceSha256': receipt['evidenceSha256'],
+                    'assessment': receipt['assessments'][0]}})
+
     def test_present_or_unresolved_evidence_never_becomes_an_omission(self):
         f=self.fixture();version,rows,owner,candidate=self.candidate(f);identifier=uid()
         with connect() as db:

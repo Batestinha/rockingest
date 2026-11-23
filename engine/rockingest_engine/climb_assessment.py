@@ -271,12 +271,13 @@ def ask(db, version, candidate, question, *, plan=True):
             and not refused)
         if refused and plan:
             candidate['errors'] = sorted({*candidate.get('errors', []), *refused})
-        if plan and requirement and str(requirement.get('reason') or '').startswith('recovery_stalled:') and requirement['state'] == 'pending':
-            # Nothing live recovers what the source states (recovery_stalls): said, never left as owed work.
-            candidate['errors'] = sorted({*candidate.get('errors', []), 'recovery_stalled:' + element})
-            candidate.setdefault('pendingWork', []).append({'element': element, 'reason': requirement['reason']})
         if not valid:
             waiting = True
+            if (plan and requirement and requirement['state'] == 'pending'
+                    and str(requirement.get('reason') or '').startswith('recovery_stalled:')):
+                # A retained stall describes owed recovery only until current evidence settles this slice.
+                candidate['errors'] = sorted({*candidate.get('errors', []), 'recovery_stalled:' + element})
+                candidate.setdefault('pendingWork', []).append({'element': element, 'reason': requirement['reason']})
         else:
             verified.append(check)
             # An own linked document that can never be read does not hold the absence back; it is named.
