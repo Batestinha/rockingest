@@ -57,11 +57,17 @@ class TheSheetsOwnFrameAndItsRoad(unittest.TestCase):
         far = [(e + 20000, n) for e, n in L_ROAD]
         self.assertIsNone(sketch.fit_to_road(DRAWN_L, [lonlat(far)], WIDTH, HEIGHT, PRINTED, ANCHOR, 'N 339'))
 
-    def test_a_road_fit_is_a_real_fit_for_drawn_parkings(self):
-        from rockingest_engine import drawn_parkings
-        self.assertTrue(drawn_parkings.real_fit(sketch.fit_to_road(DRAWN_L, [lonlat(L_ROAD)], WIDTH, HEIGHT, PRINTED, ANCHOR, 'N 339')))
-
-
+    def test_a_road_fit_preserves_the_printed_controls_and_measured_residual(self):
+        fit = sketch.fit_to_road(DRAWN_L, [lonlat(L_ROAD)], WIDTH, HEIGHT, PRINTED, ANCHOR, 'N 339')
+        self.assertIsNotNone(fit)
+        self.assertEqual(fit['matched'], ['N 339', "the page's scale bar", "the page's north arrow"])
+        located = positions.sketch_located(fit)
+        self.assertEqual((located['level'], located['controls']), ('fitted', 3))
+        self.assertGreater(located['residual'], 0)
+        self.assertLessEqual(located['residual'], sketch.ROAD_FIT_MOST_RESIDUAL)
+        self.assertEqual(located['residual'], fit['residual'])
+        rough = sketch.rough_placement({**ANCHOR, 'name': 'the place', 'uncertainty': 1000.0}, WIDTH, HEIGHT)
+        self.assertEqual(positions.sketch_located(rough)['level'], 'rough')
 
 
 @unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
