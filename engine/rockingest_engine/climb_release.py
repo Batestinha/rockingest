@@ -22,13 +22,16 @@ RELEASE_SECONDS = 120
 FEW = 5
 ONE_ANSWER_PRIORITY = 3
 FEW_ANSWERS_PRIORITY = 4
-_cache = {'at': None, 'tiers': {}, 'one_answer_climbs': []}
+_cache = {'at': None, 'tiers': {}, 'one_answer_climbs': [], 'photo_climbs': []}
 
-NEEDED_SQL = f'''SELECT cw.id AS climb, array_agg(DISTINCT u.id::text) FILTER (WHERE u.receipt IS NULL) AS open_units
+NEEDED_SQL = f'''SELECT cw.id AS climb,
+    array_agg(DISTINCT u.id::text) FILTER (WHERE u.id IS NOT NULL AND u.receipt IS NULL) AS open_units,
+    count(DISTINCT r.id)=1 AND bool_and(r.kind='photo-preparation' AND r.state='pending'
+        AND r.receipt IS NULL AND cardinality(r.work_ids)=0) AS only_photo
     FROM climb_work cw
     JOIN climb_dependencies d ON d.work_id=cw.id AND d.blocking AND d.generation={current_generation_sql('cw')}
     JOIN climb_requirements r ON r.id=d.requirement_id AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL)
-    JOIN units u ON u.id=ANY(r.work_ids)
+    LEFT JOIN units u ON u.id=ANY(r.work_ids)
     WHERE cw.state='blocked' AND jsonb_typeof(cw.blocker)='array' AND jsonb_array_length(cw.blocker)=1
     GROUP BY cw.id'''
 
@@ -54,7 +57,8 @@ def _current(db, clock=time.monotonic):
     if _cache['at'] is None or now - _cache['at'] >= RELEASE_SECONDS:
         rows = db.execute(NEEDED_SQL).fetchall()
         _cache.update(at=now, tiers=tiers_from(rows),
-                      one_answer_climbs=[str(r['climb']) for r in rows if len(r['open_units'] or []) == 1])
+                      one_answer_climbs=[str(r['climb']) for r in rows if len(r['open_units'] or []) == 1],
+                      photo_climbs=[str(r['climb']) for r in rows if r.get('only_photo')])
     return _cache
 
 
@@ -114,8 +118,85 @@ FINAL_QUESTION_SQL = f'''SELECT u.id,u.kind,u.attempt,w.id work_id,r.id requirem
     LIMIT 1 FOR NO KEY UPDATE OF v,w,u SKIP LOCKED'''
 
 
+# Photo requirements do not list their native review unit IDs. The same
+# 120-second one-blocker cache supplies work IDs even after a completion
+# ticket has drained; these checks use each shortlisted work's primary key.
+PHOTO_READY_SQL = f'''SELECT w.id work_id,r.id requirement_id,r.version_id,r.input
+    FROM climb_work w JOIN versions v ON v.id=w.version_id AND v.source_id=w.source_id AND v.current
+    JOIN sources s ON s.id=v.source_id AND s.climb_workflow='requirements-v1' AND s.retired_at IS NULL
+    JOIN climb_dependencies d ON d.work_id=w.id AND d.blocking AND d.generation={current_generation_sql('w')}
+    JOIN climb_requirements r ON r.id=d.requirement_id AND r.version_id=v.id
+    WHERE w.state='blocked' AND (w.retry_at IS NULL OR w.retry_at<=now())
+    AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
+    AND r.kind='photo-preparation' AND r.state='pending' AND r.receipt IS NULL
+    AND cardinality(r.work_ids)=0 AND r.input->>'displayPolicy'='clean-topo-pixels-v1'
+    AND w.blocker=jsonb_build_array('unfinished_media:'||w.subject_id::text)
+    AND NOT EXISTS (SELECT 1 FROM climb_dependencies other JOIN climb_requirements pending ON pending.id=other.requirement_id
+        WHERE other.work_id=w.id AND other.generation=d.generation AND other.blocking AND other.requirement_id<>r.id
+        AND NOT (pending.state IN ('verified','absent') AND pending.receipt IS NOT NULL))
+    AND NOT EXISTS (SELECT 1 FROM climb_source_rebuilds hold WHERE hold.source_id=s.id AND hold.released_at IS NULL)
+    '''
+FINAL_PHOTO_SQL = (PHOTO_READY_SQL +
+    ' AND w.id=ANY(%s::uuid[]) ORDER BY w.last_progress_at DESC,w.id LIMIT 128')
+FINAL_PHOTO_CONFIRM_SQL = (PHOTO_READY_SQL +
+    ' AND w.id=%s AND r.id=%s LIMIT 1 FOR NO KEY UPDATE OF v,w,r SKIP LOCKED')
+
+
+def _final_photo(db, shortlist):
+    from . import climb_topos, climb_topo_review
+    from .db import enqueue, audit
+    if not shortlist:
+        return None
+    for item in db.execute(FINAL_PHOTO_SQL, (shortlist,)).fetchall():
+        data = item['input']
+        asset_id, lines = data.get('assetId'), data.get('lines')
+        if not isinstance(asset_id, str) or not isinstance(lines, list):
+            continue
+        root = climb_topos.key(asset_id, lines)
+        # The verifier and requirement binder both take the version before
+        # their unit/requirement rows. Preserve that order across this path.
+        if not db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE SKIP LOCKED',
+                          (item['version_id'],)).fetchone():
+            continue
+        # The normal selector covers repair/ink descendants and chooses the
+        # newest one; an old review must not overtake its current descendant.
+        unit = db.execute('''SELECT u.*,u.eligible_at<=now() AS eligible,
+            c.receipt AS cleanup_receipt,a.sha256 AS original_sha
+            FROM units u JOIN units c ON c.id=(u.input->>'cleanupId')::uuid
+            JOIN climb_media_assets a ON a.asset_id=(u.input->>'assetId')::uuid
+            WHERE u.version_id=%s AND u.kind='climb_topo_verify' AND u.input_key=ANY(%s)
+            ORDER BY u.ordinal DESC LIMIT 1 FOR UPDATE OF u SKIP LOCKED''',
+            (item['version_id'], climb_topo_review.keys(root))).fetchone()
+        if not unit or unit['receipt'] is not None or unit['workflow_id'] is not None or unit['error_code'] is not None:
+            continue
+        if (unit['retry_at'] is not None or not unit['eligible']
+                or not climb_topo_review.active(unit['input'])
+                or unit['input']['topoVerification']['stage'] != 'review'
+                or unit['input'].get('cleanupRootKey') != root
+                or unit['input'].get('assetId') != asset_id or unit['input'].get('lines') != lines
+                or unit['input'].get('originalSha256') != unit['original_sha']
+                or not unit['cleanup_receipt'] or unit['cleanup_receipt'] != unit['input'].get('result')):
+            continue
+        if climb_topos.reusable(db, item['version_id'], asset_id, lines):
+            continue
+        # Recheck the work and requirement after locking the unit. No current
+        # generation, source scope, hold or other blocker may be bypassed.
+        current = db.execute(FINAL_PHOTO_CONFIRM_SQL,
+                             (item['work_id'], item['requirement_id'])).fetchone()
+        if not current or current['input'] != data:
+            continue
+        workflow = f"unit:{unit['id']}:{unit['attempt']}"
+        db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
+        enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference', priority=ONE_ANSWER_PRIORITY)
+        audit(db, None, 'rocksuite.final_question_enqueued', item['work_id'],
+              {'unitId': str(unit['id']), 'requirementId': str(item['requirement_id']), 'workflowId': workflow,
+               'kind': unit['kind'], 'priority': ONE_ANSWER_PRIORITY})
+        return workflow
+    return None
+
+
 def dispatch_final_question(db):
-    """Expose one ready omission question to the normal two-slot inference queue."""
+    """Expose one final native question to the normal two-slot inference queue."""
     from .db import audit, enqueue
     from .inference_admission import dispatch_paused
     if dispatch_paused() or db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']:
@@ -127,12 +208,10 @@ def dispatch_final_question(db):
     if db.execute("""SELECT 1 FROM dbos.workflow_status WHERE queue_name='inference'
             AND status IN ('ENQUEUED','PENDING') AND priority=%s LIMIT 1""", (ONE_ANSWER_PRIORITY,)).fetchone():
         return None
-    shortlist = _current(db)['one_answer_climbs']
-    if not shortlist:
-        return None
-    row = db.execute(FINAL_QUESTION_SQL, (shortlist,)).fetchone()
+    current = _current(db)
+    row = db.execute(FINAL_QUESTION_SQL, (current['one_answer_climbs'],)).fetchone() if current['one_answer_climbs'] else None
     if not row:
-        return None
+        return _final_photo(db, current.get('photo_climbs', []))
     workflow = f"unit:{row['id']}:{row['attempt']}"
     db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, row['id']))
     enqueue(db, 'unit', workflow, [str(row['id']), row['attempt']], queue='inference', priority=ONE_ANSWER_PRIORITY)

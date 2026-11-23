@@ -514,6 +514,101 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT count(*) n FROM audit WHERE resource_id=%s AND action='rocksuite.final_question_enqueued'",
                                         (work,)).fetchone()['n'], 1)
 
+    def test_final_photo_review_admission_binds_current_lines_and_completed_cleanup(self):
+        from rockingest_engine import climb_release, climb_requirements, climb_topo_review
+        from rockingest_engine.db import enqueue
+
+        fixtures.save_settings(self, {'configuration': {}, 'revision': 1})
+        f = self.fixture()
+        with connect() as db, db.transaction(force_rollback=True):
+            db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=%s", (f['source'],))
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            work, subject, asset = uid(), uid(), uid()
+            lines = [{'subjectId': subject, 'label': '15', 'points': [{'x': 0.2, 'y': 0.3}, {'x': 0.5, 'y': 0.7}]}]
+            root = climb_topos.key(asset, lines)
+            db.execute('''INSERT INTO climb_work(id,source_id,version_id,subject_id,state,generation,
+                queued_generation,completed_generation,blocker)
+                VALUES(%s,%s,%s,%s,'blocked',3,3,2,%s)''',
+                (work, f['source'], f['version'], subject, Jsonb(['unfinished_media:' + subject])))
+            db.execute('''INSERT INTO climb_media_assets(asset_id,version_id,sha256,mime_type,width,height,image_blob)
+                VALUES(%s,%s,%s,'image/png',100,100,%s)''', (asset, f['version'], f['sha'], f['sha']))
+            cleaned = {'attempted': True, 'maskOutcome': 'INK_REMOVED', 'imageBlob': f['sha'], 'lines': lines}
+            cleanup = add_unit(db, f['version'], 'climb_topo_cleanup', root,
+                               {'assetId': asset, 'lines': lines, 'originalSha256': f['sha']})
+            db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s', (Jsonb(cleaned), cleanup))
+            review = add_unit(db, f['version'], 'climb_topo_verify', root,
+                              climb_topo_review.input_for({'assetId': asset, 'lines': lines,
+                                  'originalSha256': f['sha'], 'cleanupId': cleanup, 'result': cleaned,
+                                  'images': [f['sha'], f['sha']]}, root))
+            requirement = climb_requirements.require(db, f['version'], 'photo:' + asset,
+                'photo-preparation', {'assetId': asset, 'lines': lines,
+                                      'displayPolicy': climb_topos.DISPLAY_POLICY})
+            climb_requirements.attach(db, work, 2, [requirement])
+            ordinary = add_unit(db, f['version'], 'climb_assess', 'other-queued-question', {})
+            ordinary_workflow = f'unit:{ordinary}:0'
+            db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (ordinary_workflow, ordinary))
+            enqueue(db, 'unit', ordinary_workflow, [ordinary, 0], queue='inference', priority=9)
+            self.assertIsNone(db.execute('SELECT 1 FROM dbos.workflow_status WHERE workflow_uuid=%s',
+                                         (f'complete-climb:{work}:3',)).fetchone())
+            with patch.dict(climb_release._cache, {'at': None}):
+                fresh = climb_release._current(db)
+                self.assertIn(work, fresh['photo_climbs'])
+                self.assertNotIn('None', fresh['tiers'])
+            self.assertEqual([str(r['work_id']) for r in db.execute(climb_release.FINAL_PHOTO_SQL,
+                               ([work],)).fetchall()], [work])
+            with db.transaction(force_rollback=True):
+                omission_work, omission_subject = uid(), uid()
+                db.execute('''INSERT INTO climb_work(id,source_id,version_id,subject_id,state,generation,
+                    queued_generation,completed_generation,blocker)
+                    VALUES(%s,%s,%s,%s,'blocked',3,3,2,'["pending_work:name"]')''',
+                    (omission_work, f['source'], f['version'], omission_subject))
+                omission = add_unit(db, f['version'], 'climb_verify_absence', 'higher-priority-omission',
+                                    {'elements': ['name']})
+                needed = climb_requirements.require(db, f['version'], omission_subject,
+                    'omission:name', {'element': 'name'}, work_ids=[omission])
+                climb_requirements.attach(db, omission_work, 2, [needed])
+                with patch.object(climb_release, '_current', return_value={
+                        'one_answer_climbs': [omission_work], 'photo_climbs': [work]}):
+                    self.assertEqual(climb_release.dispatch_final_question(db), f'unit:{omission}:0')
+                self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s', (review,)).fetchone()['workflow_id'])
+            with patch.object(climb_release, '_current', return_value={
+                    'one_answer_climbs': [], 'photo_climbs': [work]}):
+                for statement, args in [
+                    ("UPDATE units SET receipt='{}'::jsonb WHERE id=%s", (review,)),
+                    ("UPDATE units SET receipt=NULL WHERE id=%s", (cleanup,)),
+                    ("UPDATE units SET input=jsonb_set(input,'{lines}','[]'::jsonb) WHERE id=%s", (review,)),
+                    ("UPDATE units SET eligible_at=now()+interval '1 hour' WHERE id=%s", (review,)),
+                    ("UPDATE climb_work SET blocker='[\"operator_held:photo\"]' WHERE id=%s", (work,)),
+                    ("UPDATE versions SET current=false WHERE id=%s", (f['version'],)),
+                    ("UPDATE sources SET retired_at=now() WHERE id=%s", (f['source'],)),
+                    ("UPDATE sources SET climb_rollout_subjects=ARRAY[]::uuid[] WHERE id=%s", (f['source'],)),
+                    ("INSERT INTO climb_source_rebuilds(id,source_id,reason) VALUES(%s,%s,'test hold')", (uid(), f['source'])),
+                ]:
+                    with self.subTest(gate=statement), db.transaction(force_rollback=True):
+                        db.execute(statement, args)
+                        self.assertIsNone(climb_release.dispatch_final_question(db))
+                with db.transaction(force_rollback=True):
+                    other = climb_requirements.require(db, f['version'], subject,
+                        'omission:grade', {'element': 'grade'})
+                    climb_requirements.attach(db, work, 2, [other])
+                    self.assertIsNone(climb_release.dispatch_final_question(db))
+                with db.transaction(force_rollback=True):
+                    ink = add_unit(db, f['version'], 'climb_topo_verify',
+                        climb_topo_review.step_key(root, 'ink'),
+                        {**climb_topo_review.input_for({'assetId': asset, 'lines': lines,
+                            'originalSha256': f['sha'], 'cleanupId': cleanup, 'result': cleaned}, root),
+                         'topoVerification': {'policy': climb_topo_review.POLICY,
+                             'stage': 'ink', 'rootKey': root, 'baseKey': root}})
+                    self.assertNotEqual(ink, review)
+                    self.assertIsNone(climb_release.dispatch_final_question(db))
+                self.assertEqual(climb_release.dispatch_final_question(db), f'unit:{review}:0')
+                self.assertIsNone(climb_release.dispatch_final_question(db))
+            rows = db.execute('SELECT workflow_uuid,priority FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) ORDER BY priority',
+                              ([ordinary_workflow, f'unit:{review}:0'],)).fetchall()
+            self.assertEqual([r['priority'] for r in rows], [3, 9])
+            self.assertEqual(db.execute('SELECT state,receipt FROM climb_requirements WHERE id=%s',
+                                        (requirement['id'],)).fetchone(), {'state': 'pending', 'receipt': None})
+
     def test_old_trace_failure_retries_technical_cleanup_before_reopening_source_evidence(self):
         from rockingest_engine import topo_cleanup_recovery as recovery
         f=self.fixture();root='old-trace-'+uid()
