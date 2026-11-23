@@ -43,6 +43,7 @@ MAX_ROUNDS = 8
 DISPOSITIONS = ('SAME_CLIMB', 'DUPLICATE', 'NOT_A_CLIMB', 'OUTSIDE_SECTOR', 'UNRESOLVED')
 CLIMB_KINDS = ('route', 'problem', 'pitch')
 TEXT_PAGE_FULL = 8000
+INVENTORY_IMAGES = 6
 INPUT_CHARACTERS = 320000
 NOTE = 'Automatic: the independently verified sector climb inventory'
 REASON = 'the independently verified sector climb inventory'
@@ -292,13 +293,17 @@ def inputs(db, version, structure, sector):
                        'rockId': rock[0] if len(rock) == 1 else None, 'pages': sorted(info['pages'])})
     node = nodes[sector]
     cited |= outline_pages(db, version_id, [sector, *(r['id'] for r in rock_list)])
-    pages = db.execute('''SELECT number,url,title,text,image_blob IS NOT NULL has_image FROM pages
+    pages = db.execute('''SELECT number,url,title,text,image_blob FROM pages
         WHERE version_id=%s AND number=ANY(%s) ORDER BY number''', (version_id, sorted(cited))).fetchall()
-    texts = [{'pageNumber': p['number'], 'title': p['title'], 'url': p['url'], 'image': p['has_image'],
+    texts = [{'pageNumber': p['number'], 'title': p['title'], 'url': p['url'], 'image': p['image_blob'] is not None,
               'textLength': len(p['text'] or ''), 'truncated': len(p['text'] or '') > TEXT_PAGE_FULL,
               'text': (p['text'] or '')[:TEXT_PAGE_FULL]} for p in pages]
     data = {'policy': POLICY, 'sourceDocumentId': str(version_id), 'sector': {'id': sector, 'name': node['name']},
             'rocks': rock_list, 'readings': listed, 'pages': texts}
+    originals = [{'pageNumber': p['number'], 'sha256': p['image_blob']} for p in pages if p['image_blob']]
+    if originals:
+        # Bind the exact provider attachments to this round's immutable evidence digest.
+        data['originalImages'] = originals[:INVENTORY_IMAGES]
     size = len(json.dumps(data, ensure_ascii=False))
     while size > INPUT_CHARACTERS and any(len(t['text']) > 1000 for t in texts):
         for t in texts:
@@ -501,7 +506,14 @@ def perform(unit):
         body = {'sector': data['inventoryInput'], 'proposal': data['proposal'],
                 'deterministicChecks': data.get('structuralErrors', []), **({'correction': answered} if answered else {})}
         prompt = (CORRECTION_SCOPE if answered else '') + VERIFY_RULES + RULES + '\n' + json.dumps(body, ensure_ascii=False)
-    result = invoke('topo_verification', prompt, expected, str(unit['id']), unit['attempt'], settings, quality_first=True)
+    originals = data['inventoryInput'].get('originalImages', [])
+    if originals:
+        instructions = ('originalImages lists the attached original page images in order. Read the images alongside '
+                        'the text. A map label or cross-reference alone does not establish a climb listing or an '
+                        'empty inventory for this sector.\n')
+        prompt = instructions + prompt
+    result = invoke('topo_verification', prompt, expected, str(unit['id']), unit['attempt'], settings, quality_first=True,
+                    **({'image_blobs': [p['sha256'] for p in originals]} if originals else {}))
     jsonschema.validate(result['output'], expected)
     return {**result['output'], 'provider': result['provider']}
 

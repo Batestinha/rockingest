@@ -115,6 +115,49 @@ class ClimbInventoryRepeatTests(unittest.TestCase):
 
 
 class ClimbInventoryTests(outline_tests.GuideOutlineTests):
+    def test_sector_reader_and_independent_verifier_receive_captured_originals(self):
+        import json
+        from rockingest_engine.db import add_unit
+
+        f = self.fixture()
+        sector = uid()
+        structure = {'nodes': {sector: {'name': 'Map-only sector', 'kind': 'SECTOR'}}, 'legacy': {}}
+        originals = []
+        with connect() as db:
+            for number in range(9, 16):
+                raster = io.BytesIO()
+                Image.new('RGB', (8, 8), (number, 0, 0)).save(raster, 'PNG')
+                sha = blobs.put(raster.getvalue())
+                originals.append({'pageNumber': number, 'sha256': sha})
+                unit = add_unit(db, f['version'], 'page', str(number), {})
+                db.execute('''INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256,image_blob)
+                    VALUES(%s,%s,%s,%s,'Captured original',%s,%s,%s,%s)''',
+                    (uid(), f['version'], unit, number, 'Map label or sparse OCR', f['sha'], f['sha'], sha))
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (f['version'],)).fetchone()
+            with patch.object(inventory, 'outline_pages', return_value=set(range(9, 16))):
+                self.assertIsNone(inventory.ensure(db, version, structure, sector))
+            read = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s',
+                              (f['version'], inventory.READ)).fetchone()
+        selected = originals[:6]
+        proposal = {'climbs': [], 'readings': [], 'summary': 'Fixture proposal, not proof'}
+        verdict = {'verified': False, 'findings': [], 'summary': 'Map label does not establish inventory'}
+        for kind, output in ((inventory.READ, proposal), (inventory.VERIFY, verdict)):
+            with patch('rockingest_engine.provider.invoke',
+                    return_value={'output': output, 'provider': {}}) as invoke:
+                unit = read if kind == inventory.READ else verify
+                result = inventory.perform(unit)
+                self.assertEqual(invoke.call_args.kwargs['image_blobs'], [p['sha256'] for p in selected])
+                self.assertEqual(unit['input']['inventoryInput']['originalImages'], selected)
+                self.assertEqual(unit['input']['inputSha256'], inventory.wire_digest(unit['input']['inventoryInput']))
+                prompt = invoke.call_args.args[1]
+                self.assertIn('A map label or cross-reference alone', prompt)
+                self.assertEqual(json.loads(prompt[prompt.index('{"sector":'):])['sector']['originalImages'],
+                                 selected)
+                if kind == inventory.READ:
+                    with connect() as db:
+                        inventory.commit(db, unit, result)
+                        verify = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s',
+                                            (f['version'], inventory.VERIFY)).fetchone()
     def pending_fact(self, f, field, value):
         """A required fact still under review keeps its reading unsettled."""
         citation = {'sourceDocumentId': f['version'], 'pageId': f['page'], 'pageNumber': 1, 'sourceText': 'Synthetic named climb',
