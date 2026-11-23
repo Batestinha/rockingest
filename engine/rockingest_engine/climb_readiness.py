@@ -96,19 +96,23 @@ def settled_subjects(db, version_id, subjects=None, *, pending_work=None, obliga
     for fact in facts:
         if not fact['ready'] or not (fact['approved'] or approval_optional):
             held.add(keys[fact['subject_key']]);because(keys[fact['subject_key']],'facts')
-    units=db.execute('''SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
+    # The publication branch depends only on this fixed subject set. Build it
+    # once instead of reevaluating the same facts for each interpretation root.
+    units=db.execute('''WITH publication_roots AS MATERIALIZED (
+        SELECT DISTINCT p.interpretation_id FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
+        WHERE NOT f.superseded AND NOT f.removed AND f.subject_key=ANY(%s) AND '''+active_sql()+'''
+        )
+        SELECT i.* FROM interpretation_units i WHERE i.version_id=%s
         AND NOT EXISTS(SELECT 1 FROM interpretation_reconciliations r WHERE r.interpretation_id=i.id
           AND r.protocol=%s AND NOT(r.field=ANY(%s))) AND (
-        EXISTS(SELECT 1 FROM interpretation_publications p JOIN facts f ON f.id=p.fact_id
-          WHERE p.interpretation_id=i.id AND NOT f.superseded AND NOT f.removed AND f.subject_key=ANY(%s)
-          AND '''+active_sql()+''')
+        i.id IN (SELECT interpretation_id FROM publication_roots)
         OR (i.state<>'excluded' AND (
           EXISTS(SELECT 1 FROM interpretation_reconciliations r WHERE r.interpretation_id=i.id AND r.subject_key=ANY(%s))
           OR EXISTS(SELECT 1 FROM entities e JOIN evidence_anchors a
             ON a.id=COALESCE(e.citation->'locator'->>'anchorId',e.citation->>'anchorId')
             WHERE e.version_id=i.version_id AND e.key=ANY(%s) AND a.interpretation_id=i.id)
           OR i.page_ids ?| %s::text[]))) LIMIT 10001''',
-        (version_id,FIELD_RECONCILIATION,list(REQUIRED_FIELDS),list(keys),list(keys),list(keys),
+        (list(keys),version_id,FIELD_RECONCILIATION,list(REQUIRED_FIELDS),list(keys),list(keys),
          list({str(f['page_id']) for f in facts}))).fetchall()
     if len(units)>10000:
         raise ValueError('climb_readiness_bound')
