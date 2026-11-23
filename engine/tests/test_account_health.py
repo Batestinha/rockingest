@@ -31,35 +31,35 @@ class AccountHealthTests(unittest.TestCase):
         from rockingest_engine import model_learning, provider_admission
         with patch.object(model_learning, 'decorate') as decorate, \
              patch.object(provider_admission, 'limits', return_value=[]):
-            self.assertTrue(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            self.assertTrue(provider.has_eligible_alternative(db, settings, 'work', claude))
             settings['configuration']['connections'][1]['enabled'] = False
-            self.assertFalse(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            self.assertFalse(provider.has_eligible_alternative(db, settings, 'work', claude))
             settings['configuration']['connections'][1]['enabled'] = True
             with patch.object(provider_admission, 'limits', return_value=[
                     {'key': 'provider:grok', 'seconds': 900, 'reason': 'subscription_rate_limited'}]):
-                self.assertFalse(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+                self.assertFalse(provider.has_eligible_alternative(db, settings, 'work', claude))
             with patch.object(provider_admission, 'limits', return_value=[
                     {'key': provider_admission.route_key(grok, fallback), 'seconds': 900,
                      'reason': 'agent_model_unavailable'}]):
-                self.assertFalse(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+                self.assertFalse(provider.has_eligible_alternative(db, settings, 'work', claude))
             def only_claude(_db, _configuration, requests):
                 requests[0]['_adaptive_choices'] = [primary]
             decorate.side_effect = only_claude
-            self.assertFalse(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            self.assertFalse(provider.has_eligible_alternative(db, settings, 'work', claude))
             def both_routes(_db, _configuration, requests):
                 requests[0]['_adaptive_choices'] = [primary, fallback]
             decorate.side_effect = both_routes
-            self.assertTrue(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            self.assertTrue(provider.has_eligible_alternative(db, settings, 'work', claude))
             decorate.side_effect = None
             settings['configuration']['connections'][1]['credential_file'] = '/private/claude/other-token'
-            self.assertFalse(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            self.assertFalse(provider.has_eligible_alternative(db, settings, 'work', claude))
             settings['configuration']['connections'][1]['credential_file'] = '/private/grok/token'
             settings['configuration']['routing']['tasks']['topo_verification']['primaryCount'] = 2
-            self.assertFalse(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            self.assertFalse(provider.has_eligible_alternative(db, settings, 'work', claude))
             grok['capabilities'] = {'testedModels': ['fixture']}
-            self.assertTrue(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            self.assertTrue(provider.has_eligible_alternative(db, settings, 'work', claude))
             row['health_probe'] = {'connectionId': 'claude'}
-            self.assertFalse(provider.has_eligible_alternative(db, settings, 'topo_verification', 'work', claude))
+            self.assertFalse(provider.has_eligible_alternative(db, settings, 'work', claude))
 
     def test_repeated_short_claude_limit_paces_only_that_account(self):
         account = {'id': 'claude', 'provider': 'anthropic', 'access_type': 'subscription'}

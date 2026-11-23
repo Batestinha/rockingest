@@ -33,7 +33,7 @@ def configured_accounts(configuration, choice):
             endpoint(choice['provider'], choice['accessType'], choice.get('endpoint'))]
 
 
-def has_eligible_alternative(db, settings, task, job_id, failed):
+def has_eligible_alternative(db, settings, job_id, failed):
     """Use the next attempt's normal configured/adaptive admission choices.
 
     A second connection using the same subscription credential is not an
@@ -493,14 +493,16 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                                and not getattr(error, 'retry_after_seconds', 0))
             delay = repeated_subscription_limit_delay(db, connection, code, delay,
                 native_hint=bool(getattr(error, 'retry_after_seconds', 0)),
-                other_route=(lambda: has_eligible_alternative(db, settings, task, job_id, connection))
+                other_route=(lambda: has_eligible_alternative(db, settings, job_id, connection))
                     if health_probe is None and execution_scope is None else None)
             if code != 'agent_credential_busy' and (delay or 'rate_limit' in code):
                 delay = max(60, delay)
                 db.execute('''INSERT INTO cooldowns(key,until_at,reason) VALUES(%s,now()+make_interval(secs=>%s),%s)
-                    ON CONFLICT(key) DO UPDATE SET until_at=greatest(cooldowns.until_at,excluded.until_at),reason=excluded.reason''',
+                    ON CONFLICT(key) DO UPDATE SET until_at=greatest(cooldowns.until_at,excluded.until_at),
+                        reason=CASE WHEN excluded.reason=%s AND cooldowns.until_at>=excluded.until_at
+                                    THEN cooldowns.reason ELSE excluded.reason END''',
                            ('provider:' + connection['id'], delay,
-                            ANTHROPIC_HINTLESS_REASON if hintless_claude else code))
+                            ANTHROPIC_HINTLESS_REASON if hintless_claude else code, ANTHROPIC_HINTLESS_REASON))
             if delay or 'rate_limit' in code or auth_failure:
                 limited = db.execute('''SELECT key,greatest(0,ceil(extract(epoch FROM until_at-now())))::int AS seconds
                     FROM cooldowns WHERE until_at>now()''').fetchall()+connection_health.states(db)

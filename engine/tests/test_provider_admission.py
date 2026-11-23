@@ -71,6 +71,98 @@ class AdmissionTests(unittest.TestCase):
                     VALUES(%s,%s,%s,0,'verification','''+heartbeat+')',
                     (uid(),unit['id'],unit['version_id']))
 
+    def test_hintless_429s_from_separate_work_route_to_the_allowed_alternate(self):
+        from climbing_ingest_worker.agent_runtime import AgentError, subscription_failure
+
+        claude_home = self.directory / 'claude'
+        claude_home.mkdir()
+        claude = {**self.account, 'id': uid(), 'provider': 'anthropic',
+                  'credential_file': str(claude_home / 'credentials.json')}
+        primary = {**self.choice, 'provider': 'anthropic'}
+        task = 'topo_verification'
+        configuration = self.settings['configuration']
+        unconfigured_paid = {**claude, 'id': uid(), 'access_type': 'api'}
+        configuration['connections'].extend([claude, unconfigured_paid])
+        policy = configuration['routing']['tasks'][task]
+        policy.update(primary=primary, fallbacks=[self.choice])
+        fixtures.save_settings(self, self.settings)
+        attempts = []
+
+        explicit = None
+        concurrent_reset = False
+
+        def response(connection, *_args):
+            attempts.append(connection['id'])
+            if connection['id'] == claude['id']:
+                if explicit:
+                    raise explicit
+                if concurrent_reset:
+                    with connect() as db:
+                        db.execute("""UPDATE cooldowns SET until_at=now()+interval '20 minutes',
+                            reason='subscription_rate_limited' WHERE key=%s""", ('provider:'+claude['id'],))
+                raise AgentError('subscription_rate_limited', retryable=True)
+            return '{"ok":true}', {}
+
+        def attempt(unit, number):
+            return provider.invoke(task, 'synthetic ' + str(unit['id']), {}, str(unit['id']), number,
+                                   self.settings, quality_first=True)
+
+        def cooldown():
+            with connect() as db:
+                return db.execute("""SELECT reason, floor(extract(epoch FROM until_at-now()))::integer AS seconds
+                    FROM cooldowns WHERE key=%s""", ('provider:'+claude['id'],)).fetchone()
+
+        def expire_probe():
+            with connect() as db:
+                db.execute("UPDATE cooldowns SET until_at=now()-interval '1 second' WHERE key=%s",
+                           ('provider:'+claude['id'],))
+
+        with patch.object(provider, 'subscription', side_effect=response), \
+             patch.object(provider, 'native_api', side_effect=AssertionError('unconfigured paid fallback')), \
+             patch.object(provider, 'prepare_call_directory', return_value=((), 'fixture')):
+            first, second = self.unit(), self.unit()
+            for unit, expected in ((first, 60), (second, 600)):
+                with self.assertRaisesRegex(AgentError, 'subscription_rate_limited') as refusal:
+                    attempt(unit, 0)
+                self.assertEqual(refusal.exception.retry_after, 1)
+                self.assertIn(cooldown()['seconds'], range(expected - 2, expected + 1))
+                if unit is first:
+                    expire_probe()
+            self.assertTrue(attempt(second, 1)['output']['ok'])
+            self.assertEqual(attempts, [claude['id'], claude['id'], self.account['id']])
+
+            # A next eligible option may not spend on an unconfigured route.
+            # Once the approved alternate has its own hard-limit cooldown,
+            # keep the Claude baseline delay rather than pacing the only route.
+            expire_probe()
+            with connect() as db:
+                db.execute("INSERT INTO cooldowns VALUES(%s,now()+interval '1 hour','subscription_rate_limited')",
+                           ('provider:'+self.account['id'],))
+            with self.assertRaisesRegex(AgentError, 'subscription_rate_limited') as refusal:
+                attempt(self.unit(), 0)
+            self.assertIn(refusal.exception.retry_after, range(58, 61))
+            self.assertIn(cooldown()['seconds'], range(58, 61))
+            self.assertEqual(attempts[-1], claude['id'])
+
+            expire_probe()
+            explicit = subscription_failure('{"message":"rate limit","headers":{"Retry-After":"1200"}}', '')
+            with self.assertRaisesRegex(AgentError, 'subscription_rate_limited'):
+                attempt(self.unit(), 0)
+            self.assertIn(cooldown()['seconds'], range(1198, 1202))
+            self.assertEqual(cooldown()['reason'], 'subscription_rate_limited')
+
+            # Simulate explicit reset evidence landing after provider selection
+            # and before a late hintless error is persisted.
+            expire_probe()
+            explicit = None
+            concurrent_reset = True
+            with self.assertRaisesRegex(AgentError, 'subscription_rate_limited'):
+                attempt(self.unit(), 0)
+            self.assertIn(cooldown()['seconds'], range(1198, 1201))
+            self.assertEqual(cooldown()['reason'], 'subscription_rate_limited')
+
+
+
     def test_learning_budget_is_configured_and_paid_results_survive_budget_changes(self):
         self.settings['interpretation_limits']={'callSeconds':1700,'outputTokens':24000}
         for kind in ('parser_repair','parser_observe','parser_verify_observation'):
