@@ -686,6 +686,74 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertEqual(assets.photos(db,f['version']),([],[f['subject']]))
             self.assertEqual(assets.attachments(db,f['version'],True),attachments)
 
+    def test_pdf_panel_crop_uses_exact_raster_and_keeps_ambiguous_trace_fallback(self):
+        import pypdfium2
+        from rockingest_engine.capture import render_page
+
+        pdf_buffer = io.BytesIO()
+        with pypdfium2.PdfDocument.new() as document:
+            page = document.new_page(100, 100)
+            for width, height, left, bottom, color in [(60, 40, 10, 50, 'green'), (60, 30, 10, 10, 'blue')]:
+                encoded = io.BytesIO()
+                with Image.new('RGB', (360, 240), color) as image:
+                    image.save(encoded, 'JPEG')
+                obj = pypdfium2.PdfImage.new(document)
+                obj.load_jpeg(io.BytesIO(encoded.getvalue()))
+                obj.set_matrix(pypdfium2.PdfMatrix(width, 0, 0, height, left, bottom))
+                page.insert_obj(obj)
+            page.gen_content()
+            document.save(pdf_buffer)
+            page.close()
+        original_pdf = pdf_buffer.getvalue()
+        pdf = blobs.put(original_pdf)
+        original_page = render_page(pdf, 'application/pdf', 1, recognize_text=False)['image_blob']
+        raw = blobs.read(original_page)
+        f = self.fixture()
+        with connect() as db:
+            db.execute('UPDATE pages SET image_blob=%s WHERE id=%s', (original_page, f['page']))
+        for label, points in [('first', [(0.2, 0.2), (0.3, 0.4), (0.4, 0.53)]),
+                              ('second', [(0.3, 0.2), (0.35, 0.4), (0.45, 0.53)]),
+                              ('ambiguous', [(0.2, 0.3), (0.2, 0.8)])]:
+            self.add_fact(f, 'topo_line', {'imageSha256': original_page, 'meaning': 'Original printed topo',
+                'label': label, 'geometry': {'type': 'polyline', 'points': [{'x': x, 'y': y} for x, y in points]}})
+
+        with connect() as db:
+            # Older persisted whole-page associations remain eligible until the PDF plan succeeds.
+            before = assets.attachments(db, f['version'], True)
+            self.assertEqual(len(before), 1)
+            db.execute("UPDATE versions SET original_blob=%s,media_type='application/pdf' WHERE id=%s", (pdf, f['version']))
+            self.assertEqual(assets.attachments(db, f['version']), before)
+            assets.plan(db, f['version'])
+            with patch.object(assets.panels, 'detect', side_effect=AssertionError('persisted crop opened the PDF again')):
+                values = assets.attachments(db, f['version'])
+                self.assertEqual(assets.attachments(db, f['version'], True), values)
+            self.assertEqual(len(values), 2)
+            crop = next(value for value in values if 'originalPage' in value)
+            fallback = next(value for value in values if 'originalPage' not in value)
+            self.assertEqual([line['label'] for line in fallback['drawings']], ['ambiguous'])
+            self.assertEqual(fallback['assetId'], before[0]['assetId'])
+            self.assertEqual({line['label'] for line in crop['drawings']}, {'first', 'second'})
+            asset = db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s', (crop['assetId'],)).fetchone()
+            with Image.open(io.BytesIO(raw)) as frame, Image.open(io.BytesIO(blobs.read(asset['image_blob']))) as rendered:
+                self.assertEqual(frame.size, (200, 200))
+                self.assertEqual(rendered.size, (120, 87))
+            for line in crop['drawings']:
+                self.assertEqual(line['photoId'], crop['assetId'])
+                self.assertEqual(line['photoSha256'], asset['sha256'])
+                self.assertAlmostEqual(line['points'][-1]['y'], (106-20)/87)
+            self.assertEqual(blobs.read(original_page), raw)
+            self.assertEqual(blobs.read(pdf), original_pdf)
+            self.assertEqual(assets.photos(db, f['version']), ([], [f['subject']]))
+            # Independent classification still precedes cleanup and delivery.
+            db.execute("UPDATE units SET receipt=%s WHERE version_id=%s AND kind='climb_photo_check' AND input_key=%s",
+                       (Jsonb({'photograph': True}), f['version'], crop['assetId']))
+            assets.plan(db, f['version'])
+            units = db.execute("SELECT input FROM units WHERE version_id=%s AND kind='climb_topo_cleanup'",
+                               (f['version'],)).fetchall()
+            self.assertEqual(len(units), 1)
+            self.assertEqual(units[0]['input']['originalSha256'], asset['sha256'])
+            self.assertEqual({line['label'] for line in units[0]['input']['lines']}, {'first', 'second'})
+
     def attachment(self,f,image=None):
         """One of the source's own linked documents, adopted as its attachment, settled with one page."""
         from rockingest_engine import source_attachments
@@ -1091,6 +1159,23 @@ class ClimbDeliveryTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class PdfPanelPlacementTests(unittest.TestCase):
+    def trace(self, ys):
+        return [{'x': .4, 'y': y} for y in ys]
+
+    def test_growth_stops_at_the_neighbor_and_preserves_every_point(self):
+        panels = [(0.1, 0.2, 0.8, 0.6), (0.1, 0.64, 0.8, 0.9)]
+        self.assertEqual(assets.panels.crop(self.trace((.3, .4, .639)), panels, (1000, 1000)),
+                         (100, 200, 800, 640))
+        self.assertIsNone(assets.panels.crop(self.trace((.3, .4, .65)), panels, (1000, 1000)))
+
+    def test_never_grows_an_unshared_half_tie_or_beyond_the_cap(self):
+        panels = [(0.1, 0.2, 0.8, 0.4), (0.1, 0.7, 0.8, 0.9)]
+        self.assertIsNone(assets.panels.crop(self.trace((.3, .8)), panels, (1000, 1000)))
+        self.assertIsNone(assets.panels.crop(self.trace((.25, .3, .5)), panels, (1000, 1000)))
+        self.assertIsNone(assets.panels.crop(self.trace((.25, .3)), [(0, 0, 1, 1)], (1000, 1000)))
 
 
 class RecordRevisionTests(unittest.TestCase):

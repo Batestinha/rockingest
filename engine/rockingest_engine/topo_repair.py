@@ -535,22 +535,38 @@ def _shared_numbers(db, version_id, rows):
     return shared
 
 
-def _photos(page):
+def _photos(page, *, bounded=False):
     import numpy as np
     import pypdfium2.raw as raw
     from PIL import Image
     from .source_topos import _image_bytes
     width, height = page.get_size()
     photos = []
-    for item in page.get_objects(max_depth=4):
-        if item.type != raw.FPDF_PAGEOBJ_IMAGE or item.get_px_size()[0] < MINIMUM_PHOTO_WIDTH:
+    pixels = 0
+    for index, item in enumerate(page.get_objects(max_depth=4)):
+        if bounded and index == 4096:
+            return []
+        if item.type != raw.FPDF_PAGEOBJ_IMAGE:
+            continue
+        image_width, image_height = item.get_px_size()
+        if image_width < MINIMUM_PHOTO_WIDTH:
             continue
         left, bottom, right, top = item.get_bounds()
-        data = _image_bytes(item)
         box = (left / width, 1 - top / height, right / width, 1 - bottom / height)
+        if bounded:
+            pixels += image_width * image_height
+            if pixels > 12_000_000 or raw.FPDFImageObj_GetImageDataRaw(item.raw, None, 0) > 8_000_000:
+                return []
+            # A full-bleed image can be a scan of the page. Its pixels alone
+            # do not establish an embedded photograph or safe neighbouring gaps.
+            if box[0] <= .005 and box[1] <= .005 and box[2] >= .995 and box[3] >= .995:
+                return []
+        data = _image_bytes(item)
         try:
             rgb = np.array(Image.open(io.BytesIO(data)).convert('RGB'))
-        except Exception:  # A photo stored in a form PIL cannot read is left as printed; the page's other photos are still repaired.
+        except Exception:  # Offline repair may still inspect the other readable photos.
+            if bounded:
+                return []  # An unreadable neighbour makes automatic placement unsafe.
             continue
         h, w = rgb.shape[:2]
         for x0, y0, x1, y1 in panels(rgb):
