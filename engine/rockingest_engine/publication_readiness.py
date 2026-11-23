@@ -13,7 +13,7 @@ def held_subjects_cte(version):
     ), publication_holds(subject_key) AS (
         SELECT DISTINCT f.subject_key FROM facts f JOIN interpretation_publications p ON p.fact_id=f.id
           WHERE f.version_id={version} AND NOT f.superseded AND NOT f.removed
-            AND {active_sql()}
+            AND {active_sql(keyed_absence=True)}
             AND p.interpretation_id IN (SELECT id FROM open_publication_roots)
         UNION SELECT r.subject_key FROM interpretation_reconciliations r
           WHERE r.version_id={version} AND r.interpretation_id IN (SELECT id FROM open_publication_roots)
@@ -23,11 +23,11 @@ def held_subjects_cte(version):
             AND f.code='identity' AND f.state='open'
         UNION SELECT f.subject_key FROM facts f WHERE f.version_id={version}
           AND NOT f.superseded AND NOT f.removed AND NOT f.ready
-          AND {active_sql()}
+          AND {active_sql(keyed_absence=True)}
         UNION SELECT f.subject_key FROM units u JOIN facts f ON f.page_id::text=u.input->>'pageId'
           WHERE u.version_id={version} AND f.version_id={version}
             AND u.kind='map_calibration' AND u.receipt IS NULL AND NOT f.superseded AND NOT f.removed
-            AND {active_sql()}
+            AND {active_sql(keyed_absence=True)}
     ), held_publication_subjects(subject_key) AS (
         SELECT subject_key FROM publication_holds WHERE subject_key IS NOT NULL
         UNION SELECT e.key FROM entities e JOIN held_publication_subjects h ON h.subject_key=e.parent_key

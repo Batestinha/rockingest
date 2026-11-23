@@ -9,6 +9,7 @@ import psycopg
 from psycopg.rows import dict_row
 from rockingest_engine import linked_maps, map_access, place_positions
 from rockingest_engine.publication_readiness import settled_subjects
+from rockingest_engine.current_publications import active_sql
 
 
 @unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
@@ -40,7 +41,22 @@ class SubjectReadiness(unittest.TestCase):
 
     def ready(self):
         keys = settled_subjects(self.db,self.version)
+        # The keyed absence probe must preserve the prior publication predicate
+        # for every real projection/hold transition exercised below.
+        with patch('rockingest_engine.current_publications.active_sql',
+                   side_effect=lambda alias='f', **_kw: active_sql(alias)):
+            self.assertEqual(keys, settled_subjects(self.db,self.version))
         return {name for name,key in self.ids.items() if key in keys}
+
+    def test_unpublished_and_foreign_version_facts_keep_their_scope(self):
+        other = str(uuid4())
+        self.db.execute('INSERT INTO facts(id,version_id,subject_key,page_id,ready) VALUES(%s,%s,%s,%s,false)',
+                        (str(uuid4()),other,self.ids['region'],self.page))
+        self.db.execute('INSERT INTO facts(id,version_id,subject_key,page_id,ready) VALUES(%s,%s,%s,%s,false)',
+                        (str(uuid4()),self.version,self.ids['neighbour'],self.page))
+        self.db.execute('INSERT INTO facts(id,version_id,subject_key,page_id,ready) VALUES(%s,%s,NULL,%s,false)',
+                        (str(uuid4()),self.version,self.page))
+        self.assertEqual(self.ready(), {'region','sector','cliff','route'})
 
     def test_unrelated_route_comparison_does_not_hold_either_cliff(self):
         self.db.execute('INSERT INTO interpretation_reconciliations VALUES(%s,%s,%s)', (self.root,self.version,self.ids['other-route']))

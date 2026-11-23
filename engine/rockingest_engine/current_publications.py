@@ -10,9 +10,14 @@ from psycopg.types.json import Jsonb
 POLICY = 'verified-native-projection-heads-v1'
 
 
-def active_sql(alias='f'):
+def active_sql(alias='f', *, keyed_absence=False):
+    # Publication readiness tests many facts from one version. PostgreSQL can
+    # otherwise hash-scan every publication for each branch of that query.
+    # OFFSET 0 preserves EXISTS semantics while retaining the fact_id index
+    # probe. Other callers keep their existing planner choice.
+    absence_offset = ' OFFSET 0' if keyed_absence else ''
     return f'''(NOT EXISTS(SELECT 1 FROM interpretation_publications cp
-        WHERE cp.fact_id={alias}.id) OR EXISTS(
+        WHERE cp.fact_id={alias}.id{absence_offset}) OR EXISTS(
         SELECT 1 FROM interpretation_publications cp
         LEFT JOIN interpretation_projection_heads ch ON ch.interpretation_id=cp.interpretation_id
         WHERE cp.fact_id={alias}.id AND (ch.interpretation_id IS NULL
