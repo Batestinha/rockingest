@@ -50,6 +50,23 @@ CREATE TABLE IF NOT EXISTS facts (
   removed boolean NOT NULL DEFAULT false, inherited_decision_id uuid,
   created_at timestamptz NOT NULL DEFAULT now(), UNIQUE(unit_id,subject_key,field)
 );
+-- Fresh installs gain the source-map decision index without a separate operator
+-- window. A populated/restored heap is never indexed during engine startup:
+-- use ops/engine/source-map-decision-facts-index.sql under the guarded maintenance
+-- lane instead. An existing name must be the exact valid production definition.
+DO $$ BEGIN
+  IF to_regclass('public.facts_source_map_decision_scope') IS NOT NULL THEN
+    IF (SELECT i.indisvalid AND i.indisready AND i.indislive
+             AND pg_get_indexdef(i.indexrelid) =
+                 'CREATE INDEX facts_source_map_decision_scope ON public.facts USING btree (version_id, id) WHERE (subject_kind = ANY (ARRAY[''region''::text, ''area''::text, ''sector''::text]))'
+        FROM pg_index i WHERE i.indexrelid=to_regclass('public.facts_source_map_decision_scope')) IS DISTINCT FROM TRUE THEN
+      RAISE EXCEPTION 'facts_source_map_decision_scope differs or is invalid; use the operator index path';
+    END IF;
+  ELSIF pg_relation_size('public.facts'::regclass)=0 THEN
+    CREATE INDEX facts_source_map_decision_scope ON public.facts (version_id, id)
+      WHERE subject_kind IN ('region','area','sector');
+  END IF;
+END $$;
 CREATE TABLE IF NOT EXISTS decisions (
   id uuid PRIMARY KEY, request_id uuid NOT NULL, fact_id uuid NOT NULL REFERENCES facts(id),
   actor_id uuid NOT NULL, decision text NOT NULL CHECK(decision IN ('approved','rejected','corrected')),
@@ -332,6 +349,21 @@ CREATE TABLE IF NOT EXISTS source_fact_revisions (
 );
 CREATE INDEX IF NOT EXISTS source_fact_revisions_fact ON source_fact_revisions(fact_id);
 CREATE INDEX IF NOT EXISTS source_fact_revisions_observation ON source_fact_revisions(observation_id,revision);
+-- The BRIN index is also built only on a zero-byte fresh heap. Existing
+-- populated databases enroll it concurrently in the separately admitted lane.
+DO $$ BEGIN
+  IF to_regclass('public.source_fact_revisions_created_at_brin') IS NOT NULL THEN
+    IF (SELECT i.indisvalid AND i.indisready AND i.indislive
+             AND pg_get_indexdef(i.indexrelid) =
+                 'CREATE INDEX source_fact_revisions_created_at_brin ON public.source_fact_revisions USING brin (created_at) WITH (pages_per_range=''32'')'
+        FROM pg_index i WHERE i.indexrelid=to_regclass('public.source_fact_revisions_created_at_brin')) IS DISTINCT FROM TRUE THEN
+      RAISE EXCEPTION 'source_fact_revisions_created_at_brin differs or is invalid; use the operator index path';
+    END IF;
+  ELSIF pg_relation_size('public.source_fact_revisions'::regclass)=0 THEN
+    CREATE INDEX source_fact_revisions_created_at_brin ON public.source_fact_revisions USING brin (created_at)
+      WITH (pages_per_range=32);
+  END IF;
+END $$;
 ALTER TABLE facts ADD COLUMN IF NOT EXISTS delivery_revision_id uuid REFERENCES source_fact_revisions(id);
 ALTER TABLE sources ADD COLUMN IF NOT EXISTS fact_visibility text NOT NULL DEFAULT 'PRIVATE'
   CHECK(fact_visibility IN ('PRIVATE','MEMBERS','PUBLIC'));
