@@ -129,8 +129,14 @@ def reanchored(located, page, ground, metres):
 
 
 def sketch_located(found):
-    """What a stored sketch fit gives: where the page is, and how sure that is at each point of it."""
-    from .sketch_inference import locator
+    """What a stored sketch fit gives: where the page is, and how sure that is at each point of it.
+
+    A fit hung on the sector the guide locates, stored before its doubt was bounded honestly, is bounded the same way now:
+    without the page's own frame and a known extent, it is unknown-frame (sketch_inference.honest_sector_bound)."""
+    from .sketch_inference import SECTOR_SKETCH_METHOD, UNKNOWN_FRAME_METRES, framed, locator
+    if found.get('level') == 'rough' and 'bound' not in found and str(found.get('method') or '').endswith(SECTOR_SKETCH_METHOD) \
+            and not framed(found):
+        found = {**found, 'uncertainty': max(float(found.get('uncertainty') or 0.0), UNKNOWN_FRAME_METRES), 'bound': 'unknown_frame'}
     located = {'locate': locator(found), 'residual': found['residual'], 'method': found['method'],
                'controls': len(found['matched']), 'textAnchors': 0, 'uncertainty': found['uncertainty'], 'level': found.get('level', 'fitted')}
     if found.get('anchorPage') and found.get('scaleError'):
@@ -580,7 +586,12 @@ def commit(db, unit, result):
     if not located and current and current['status'] == 'fitted':
         # A reading that cannot place the page never replaces one that did: a later printed-only reading
         # (no scale bar, one coordinate) once wiped working sketch fits, and every boulder on them lost its place.
-        receipt = {'calibrated': False, 'reason': reason, 'kept': 'the earlier fit of this page', 'provider': result['provider']}
+        # But the frame it read stays with a page whose fit is only rough, whichever reading committed first (frame_kept).
+        frame = frame_kept(current['calibration'], result['calibration'])
+        if frame:
+            db.execute('UPDATE source_map_calibrations SET calibration=calibration || %s WHERE page_id=%s', (Jsonb(frame), page['id']))
+        receipt = {'calibrated': False, 'reason': reason, 'kept': 'the earlier fit of this page', 'provider': result['provider'],
+                   **({'frameKept': sorted(frame)} if frame else {})}
         db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
         return receipt
     db.execute('''INSERT INTO source_map_calibrations(page_id,version_id,work_id,calibration,status,detail)
@@ -597,6 +608,18 @@ def commit(db, unit, result):
 
 
 PRINTED_KEYS = ('controls', 'scaleBar', 'scaleBarMetres', 'north', 'continuesFacingPage', 'distanceLabels')
+FRAME_KEYS = ('scaleBar', 'scaleBarMetres', 'north')
+
+
+def frame_kept(current, reading):
+    """The printed frame (scale bar, its metres, north arrow) a reading brings to a page whose fit is only rough: kept on the
+    page whatever the commit order, the fit itself unchanged until a better one exists (sidecar-e7, 2026-11-22: a sketch's
+    rough fit committed first made a later calibration reading's bar and north be dropped with it). {} when nothing to keep."""
+    if ((current or {}).get('sketchFit') or {}).get('level') != 'rough':
+        return {}
+    return {key: reading[key] for key in FRAME_KEYS if (reading or {}).get(key) and not (current or {}).get(key)}
+
+
 BESIDE_NOTE = 'Coordinates the guide prints beside this name.'
 
 
@@ -1715,7 +1738,7 @@ def _schedule_version(db, version, paused):
     for page in [] if paused else pages:
         unit = add_unit(db, version['id'], 'map_calibration', CALIBRATION_VERSION + ':' + str(page['page_id']), {'pageId': str(page['page_id'])})
         dispatch_calibration(db, unit)
-    from .sketch_inference import UNIT_VERSION, STAGE, refit_from_siblings, reanchor_due
+    from .sketch_inference import UNIT_VERSION, STAGE, refit_from_siblings, refit_from_roads, reanchor_due
     # A guide whose sketches hang on a town (too wide for whereabouts) is looked up by its own area name once.
     wanted = None if paused else reanchor_due(db, version)
     if wanted:
@@ -1741,6 +1764,8 @@ def _schedule_version(db, version, paused):
         unit = add_unit(db, version['id'], 'map_calibration', REREAD_VERSION + ':' + str(page['page_id']), {'pageId': str(page['page_id']), 'stage': REREAD_STAGE})
         dispatch_calibration(db, unit)
     refit_from_siblings(db, version)
+    # A sheet with its own scale bar and north arrow that draws a road is fitted to that road (train 20).
+    refit_from_roads(db, version)
     dispatch_ready_calibrations(db, version['id'], paused)
     from . import linked_maps, source_integrity
     source_integrity.repair(db, version)

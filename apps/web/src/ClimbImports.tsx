@@ -49,5 +49,14 @@ export function ClimbImports({climbs,onReview}:{climbs:Imports;onReview?:()=>voi
         {needed?<div><Text type="secondary">{needed}</Text></div>:null}
       </div>;
     })}
+    {climbs.findings?.length?<Space direction="vertical" aria-label={t('Rock printed label findings')}>
+      <Text strong>{t('Rock printed label findings')}</Text>
+      {climbs.findings.map(finding=><div key={finding.recordId}>
+        <Text>{finding.name}</Text>{' · '}
+        <Text type="secondary">{t(finding.code==='rock_printed_label_conflict'?
+          'Source rock printed labels disagree. The printed label was omitted.':
+          'The source rock printed label exceeds 24 characters. The printed label was omitted.')}{' '}{finding.labels.join(' / ')}</Text>
+      </div>)}
+    </Space>:null}
   </Space>;
 }

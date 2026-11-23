@@ -410,7 +410,16 @@ def prepare(db, version, candidate):
         candidate['access'] = access = compiler('recomputeAccess', {'records': candidate['records'], 'sectorId': access['sectorId']})
     finished = False
     if access and any(r['fields'].get('sourceAccess', {}).get('guideEvidence') for r in candidate['records']):
-        final = compiler('finishGuideAccess', {'records': candidate['records'], 'sectorId': access['sectorId']})
+        # Without a border: the sector's real rock positions, as the assembler had them (sector_rocks, train 20 E′).
+        from .climb_work import outline_structure
+        from .sector_rocks import MOST, for_subjects as sector_rock_targets
+        sector = next((r for r in candidate['records'] if r['id'] == access['sectorId']), None)
+        own = [s['subjectId'] for s in ((sector or {}).get('fields') or {}).get('sources') or []
+               if s.get('sourceId') == str(version['source_id'])]
+        rocks = sorted({tuple(p) for points in sector_rock_targets(db, version['id'], outline_structure(db, version), own).values()
+                        for p in points})[:MOST]
+        final = compiler('finishGuideAccess', {'records': candidate['records'], 'sectorId': access['sectorId'],
+                                               **({'sectorRocks': [list(p) for p in rocks]} if rocks else {})})
         candidate['records'].extend(final['added'])
         changed = {r['id']: r['segmentIds'] for r in final['updated']}
         for r in candidate['records']:

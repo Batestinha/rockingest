@@ -9,7 +9,7 @@ import httpx
 from PIL import Image
 from psycopg.types.json import Jsonb
 
-from . import blobs
+from . import blobs, climb_photo_panels as panels
 from .db import connect, stable_id, add_unit
 from .delivery import checked_json, token
 from .fact_revisions import wire_digest
@@ -57,6 +57,7 @@ def attachments(db, version_id, plan=False, *, subjects=None):
     from .climb_assembly import approved_rows
     reviewed = approved_rows(db, version_id, subjects)
     result = {};rendered={}
+    detected = {}
     active=[r['payload'] for r in reviewed if r['payload']['operation']=='upsert']
     photos=[f for f in active if f['field']=='rock_photo' and isinstance(f['value'],dict)]
     parent_claims={};kinds={f['sourceSubjectId']:f['subjectKind'] for f in active}
@@ -84,15 +85,53 @@ def attachments(db, version_id, plan=False, *, subjects=None):
                 points=geometry['points'];x=min(p['x'] for p in points);y=min(p['y'] for p in points)
                 box=(x,y,max(p['x'] for p in points)-x,max(p['y'] for p in points)-y)
                 if min(x,y)<0 or min(box[2:])<=0 or x+box[2]>1.000001 or y+box[3]>1.000001:raise ValueError('invalid_photo_crop')
-            page=db.execute('''SELECT image_blob,number FROM pages WHERE version_id=ANY(%s::uuid[]) AND image_blob=%s
-                ORDER BY version_id=%s::uuid DESC LIMIT 1''',(documents,value.get('imageSha256'),str(version_id))).fetchone()
+            page=db.execute('''SELECT p.id,p.image_blob,p.number,p.version_id,
+                CASE WHEN v.media_type='application/pdf' THEN v.original_blob END AS pdf
+                FROM pages p JOIN versions v ON v.id=p.version_id
+                WHERE p.version_id=ANY(%s::uuid[]) AND p.image_blob=%s
+                ORDER BY p.version_id=%s::uuid DESC,p.number=%s DESC,p.number LIMIT 1''',
+                (documents,value.get('imageSha256'),str(version_id),fact['citation']['pageNumber'])).fetchone()
             if page is None and value.get('featureId'):
                 feature=db.execute('''SELECT f.image_sha256 image_blob FROM topo_features f JOIN interpretation_units i ON i.id=f.interpretation_id
                     WHERE f.id=%s AND f.image_sha256=%s AND i.version_id=%s AND f.ready AND NOT f.superseded''',
                     (value['featureId'],value.get('imageSha256'),version_id)).fetchone()
                 page=feature
             key=stable_id('rocksuite-photo-association',fact['revisionId'],photo['revisionId'] if photo else '',wire_digest(box))
-            saved=db.execute('SELECT * FROM climb_photo_associations WHERE id=%s',(key,)).fetchone()
+            trace = value.get('geometry') or {}
+            points = trace.get('points') or []
+            citation = fact['citation']
+            panel_key = None
+            if (not photo and fact['field']=='topo_line' and trace.get('type')=='polyline' and page
+                    and str(page.get('version_id'))==str(version_id)==citation.get('sourceDocumentId')
+                    and str(page.get('id'))==citation.get('pageId') and page.get('number')==citation['pageNumber']):
+                pdf=page.get('pdf')
+                if pdf:
+                    panel_key=stable_id(panels.POLICY,version_id,pdf,page['number'],page['image_blob'],
+                                        fact['revisionId'],wire_digest(points))
+            saved=db.execute('SELECT * FROM climb_photo_associations WHERE id=%s',(panel_key or key,)).fetchone()
+            if not saved and panel_key:
+                # Read/seal uses the stored decision. Only preparation opens the PDF.
+                fallback=db.execute('SELECT * FROM climb_photo_associations WHERE id=%s',(key,)).fetchone()
+                if plan:
+                    page_id=(pdf,page['number'],page['image_blob'])
+                    if page_id not in detected:
+                        detected[page_id]=panels.detect(pdf,page['number'],page['image_blob'])
+                    size, boxes=detected[page_id]
+                    if boxes is not None:
+                        key=panel_key
+                        bounds=panels.crop(points,boxes,size)
+                        if bounds:
+                            left,top,right,bottom=bounds
+                            box=(left/size[0],top/size[1],(right-left)/size[0],(bottom-top)/size[1])
+                        elif fallback:
+                            # Keep an established fallback and memoise the negative decision.
+                            saved=fallback
+                            db.execute('INSERT INTO climb_photo_associations(id,revision_id,asset_id,crop) VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING',
+                                       (key,fact['revisionId'],saved['asset_id'],Jsonb(saved['crop'])))
+                    else:
+                        saved=fallback
+                else:
+                    saved=fallback
             if not saved and plan and page:
                 render_key=(page['image_blob'],box)
                 rendered_value=rendered.get(render_key)
@@ -101,15 +140,19 @@ def attachments(db, version_id, plan=False, *, subjects=None):
                     data=blobs.read(page['image_blob'])
                     with Image.open(io.BytesIO(data)) as original:
                         if original.width*original.height>80_000_000:raise ValueError('climb_photo_pixel_bound')
-                        image=original.convert('RGB')
-                        if box:
-                            x,y,w,h=box
-                            left,top,right,bottom=round(x*image.width),round(y*image.height),round((x+w)*image.width),round((y+h)*image.height)
-                            if right<=left or bottom<=top:raise ValueError('climb_photo_crop_empty')
-                            applied_crop=[left/image.width,top/image.height,(right-left)/image.width,(bottom-top)/image.height]
-                            cropped=image.crop((left,top,right,bottom))
-                            image.close();image=cropped
-                        output=io.BytesIO();image.save(output,'JPEG',quality=92);width,height=image.size;image.close()
+                        with original.convert('RGB') as image:
+                            output=io.BytesIO()
+                            if box:
+                                x,y,w,h=box
+                                left,top,right,bottom=round(x*image.width),round(y*image.height),round((x+w)*image.width),round((y+h)*image.height)
+                                if right<=left or bottom<=top:raise ValueError('climb_photo_crop_empty')
+                                applied_crop=[left/image.width,top/image.height,(right-left)/image.width,(bottom-top)/image.height]
+                                with image.crop((left,top,right,bottom)) as cropped:
+                                    cropped.save(output,'JPEG',quality=92)
+                                    width,height=cropped.size
+                            else:
+                                image.save(output,'JPEG',quality=92)
+                                width,height=image.size
                     data=output.getvalue();sha=hashlib.sha256(data).hexdigest()
                     identifier=remember(db,version_id,{'imageSha256':sha,'width':width,'height':height},blobs.put(data))
                     rendered_value=(identifier,applied_crop);rendered[render_key]=rendered_value
@@ -128,6 +171,12 @@ def attachments(db, version_id, plan=False, *, subjects=None):
                 if len(points)<2:raise ValueError('climb_line_unavailable')
                 if saved['crop']:
                     x,y,w,h=saved['crop'];points=[{'x':(p['x']-x)/w,'y':(p['y']-y)/h} for p in points]
+                # Only absorb floating point roundoff at the inferred crop's exact raster edge.
+                if panel_key and saved['crop']:
+                    tolerance=1e-12
+                    if any(not -tolerance<=p[axis]<=1+tolerance for p in points for axis in ('x','y')):
+                        raise ValueError('climb_line_outside_photograph')
+                    points=[{axis:min(1,max(0,p[axis])) for axis in ('x','y')} for p in points]
                 if any(not 0<=p['x']<=1 or not 0<=p['y']<=1 for p in points):raise ValueError('climb_line_outside_photograph')
                 drawing={'photoId':identifier,'photoSha256':asset['sha256'],'points':points,**({'label':value['label']} if value.get('label') else {})}
             previous=result.get((fact['sourceSubjectId'],identifier))

@@ -185,6 +185,20 @@ describe('guide approach connectors',()=>{
     expect(result.access).toMatchObject({complete:true,missing:[]});
     expect(result.access.distances[f.a.id]!.basis).toBe('ESTIMATED_GEOMETRY');
   });
+  it('aims a written walk at the nearest positioned rock when the sector has neither border nor point (train 20, E′)',()=>{
+    // Éden, Satã-Satã (2026-11-22): a parking, the guide's words, placed rocks, and no border or point of the sector.
+    const sector=record('SECTOR','Sector'),parking=record('PARKING','Parking');parking.fields.spatial.point={type:'Point',coordinates:p(-30)};
+    const a=record('APPROACH','Approach');
+    Object.assign(a.fields,{sectorId:sector.id,parkingId:parking.id,segmentIds:[],description:'20 minutes from parking P1.',
+      sourceAccess:{minutes:20,metres:null,lineOrigin:null,guideEvidence:basis}});
+    const result=finishGuideAccess({records:[sector,parking,a],sectorId:sector.id,sectorRocks:[p(200),p(80,10)]});
+    expect(result.updated.find(u=>u.id===a.id)!.segmentIds).toHaveLength(1);
+    expect(result.added[0]!.fields.line!.coordinates).toEqual([p(-30),p(80,10)]);
+    expect((result.added[0]!.fields.pathSections![0] as {path:{classification:string}}).path.classification).toBe('ESTIMATED_CONNECTOR');
+    expect(result.access.missing).not.toContain('parking_connection');
+    const none=record('APPROACH','Approach');Object.assign(none.fields,{...a.fields,segmentIds:[]});
+    expect(finishGuideAccess({records:[sector,parking,none],sectorId:sector.id}).added,'no rock, no walk').toEqual([]);
+  });
   it('measures the routed walk once its connectors are routed',()=>{
     const f=approach(),result=finishGuideAccess({records:f.records,sectorId:f.sector.id});
     f.a.fields.segmentIds=result.updated.find(u=>u.id===f.a.id)!.segmentIds;

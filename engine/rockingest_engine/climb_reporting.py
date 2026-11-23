@@ -1,5 +1,41 @@
 """Import totals come from the owner's canonical inventory, never fact receipts."""
+from psycopg.types.json import Jsonb
+
 from .climb_requirements import current_generation_sql
+
+
+def sync_rock_label_findings(db, work_id, version_id, climb_id, findings):
+    """Replace only changed current findings; clearing a resolved finding is durable."""
+    wanted=sorted((str(version_id),str(climb_id),item['recordId'],item['code'],item['name'],item['labels'])
+                  for item in findings)
+    rows=db.execute('''SELECT version_id,climb_id,record_id,code,name,labels
+        FROM climb_work_findings WHERE work_id=%s ORDER BY record_id''',(work_id,)).fetchall()
+    held=sorted((str(row['version_id']),row['climb_id'],row['record_id'],row['code'],row['name'],row['labels'])
+                for row in rows)
+    if held==wanted:return False
+    if rows:db.execute('DELETE FROM climb_work_findings WHERE work_id=%s',(work_id,))
+    for version,climb,record,code,name,labels in wanted:
+        db.execute('''INSERT INTO climb_work_findings(work_id,version_id,climb_id,record_id,code,name,labels)
+            VALUES(%s,%s,%s,%s,%s,%s,%s)''',(work_id,version,climb,record,code,name,Jsonb(labels)))
+    return True
+
+
+def rock_label_findings(db, version_id):
+    """Nonblocking assembler diagnostics for the source's operator climb view.
+
+    One row per rock, even when several climbs share the same disputed label.
+    Only the small current-findings table is read, through its version index.
+    """
+    rows=db.execute('''SELECT DISTINCT ON (record_id) climb_id,record_id,code,labels,name
+        FROM climb_work_findings WHERE version_id=%s
+        ORDER BY record_id,climb_id LIMIT 25''',(version_id,)).fetchall()
+    findings=[];seen=set()
+    for row in rows:
+        if row['record_id'] in seen:continue
+        seen.add(row['record_id'])
+        findings.append({'climbId':row['climb_id'],'recordId':row['record_id'],'name':row['name'],
+                         'code':row['code'],'labels':row['labels']})
+    return findings
 
 
 def summary(db, source_id, version_id):
@@ -54,7 +90,8 @@ def summary(db, source_id, version_id):
         'reconciledAt':owner['checked_at'].isoformat() if owner else None,
         'awaitingReview':db.execute('''SELECT count(*) n FROM climb_proposals WHERE version_id=%s
             AND state='awaiting_review' ''',(version_id,)).fetchone()['n'],
-        'issues':[{'climbId':r['climb_id'],'name':r['name'],'state':r['state'],'reasons':r['reasons'] or []} for r in issues]}
+        'issues':[{'climbId':r['climb_id'],'name':r['name'],'state':r['state'],'reasons':r['reasons'] or []} for r in issues],
+        'findings':rock_label_findings(db,version_id)}
 
 
 def row_summary(db, source_id, version_id):

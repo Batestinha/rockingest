@@ -12,7 +12,7 @@ import {sourceRecordContribution,sourceRecordKind,sourceScalarFacts,type Current
 import {estimatedEntry,guideSection,type GuideSectionBasis} from '@batestinha/rockexplorer/climbing/guide-access';
 import {parkingNameKey as placeNameKey} from './source-access.js';
 import {emptySourceFields} from './source-record.js';
-import {sourceAccessContributions} from './source-access.js';
+import {sourceAccessContributions,sectorEntry} from './source-access.js';
 
 import {SourcePitchSequenceSchema,VariantOfClaimSchema,VARIANT_OF_FIELD} from '@batestinha/rockexplorer/climbing/source-claims';
 import {resolveSourceParents} from './source-integrity.js';
@@ -25,10 +25,11 @@ const sha=(v:unknown)=>createHash('sha256').update(canonicalValue(v)).digest('he
 const identity=(v:string)=>{const h=sha(v);return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;};
 type Snapshot=z.infer<typeof SnapshotSchema>;
 export type AssemblyInput=z.input<typeof AssemblyInputSchema>;
+type RockLabelFinding={code:'rock_printed_label_conflict'|'rock_printed_label_invalid';recordId:string;name:string;labels:string[]};
 export type Candidate={subjectId:string;id:string;records:{id:string;referenceRevision?:number|undefined;fields:RecordFields;aliases:string[];evidenceIds:string[];replaces:{key:string;revision:number}[]}[];
   retireLegacyContext:{id:string;key:string;revision:number}[];
   access?:ReturnType<typeof accessPreparation>;
-  dependencies:string[];missing:ReturnType<typeof missingClimbElements>;errors:string[];dependencySha256:string;
+  dependencies:string[];missing:ReturnType<typeof missingClimbElements>;errors:string[];findings?:RockLabelFinding[];dependencySha256:string;
   /** Dependencies that contribute only evidence the verified guide outline assigned to a place (guide-outline-v1). */
   outlineSubjects?:string[];
   /** Drawn approach legs no parking reaches: held and listed, never delivered alone (leg-network). */
@@ -51,6 +52,10 @@ const AssemblyInputSchema=z.object({sourceId:z.string().uuid(),rows:z.array(z.ob
   outlineEvidence:z.record(z.string().uuid(),z.string().uuid()).optional(),
   /** Access a reading states about a rock or sector, by the outline sector holding it: reading subject -> sector subject. */
   outlineAccess:z.record(z.string().uuid(),z.string().uuid()).optional(),
+  /** The positioned rocks of each sector, by sector subject (its outline node and every reading the outline assigns to it):
+   * where written directions arrive when the sector has neither border nor point (train 20, E′). The same list for every
+   * climb of the sector, so they all state one approach. */
+  sectorRocks:z.record(z.string().uuid(),z.array(z.tuple([z.number().min(-180).max(180),z.number().min(-90).max(90)])).max(2000)).optional(),
   /** Live containers the OTHER parts of this source's declared book hold (source_guide_parts), as the owner shows them. */
   bookRecords:z.array(z.object({id:z.string(),kind:z.string(),name:z.string().nullable(),parentId:z.string().nullable(),
     stage:z.string().nullable()}).strict()).max(5000).optional(),
@@ -92,9 +97,12 @@ function accessPreparation(records:Candidate['records'],sectorId:string){
  * sector border (for written directions only, parking to the sector). Each is a straight estimated connector
  * here; the producer routes every one over Valhalla before any delivery (rules 5). */
 export function finishGuideAccess(raw:unknown){
-  const {records,sectorId}=z.object({records:z.array(z.object({id:z.string(),fields:RecordFieldsSchema}).passthrough()),
-    sectorId:z.string()}).parse(raw);
+  const {records,sectorId,sectorRocks}=z.object({records:z.array(z.object({id:z.string(),fields:RecordFieldsSchema}).passthrough()),
+    sectorId:z.string(),sectorRocks:z.array(z.tuple([z.number(),z.number()])).max(2000).optional()}).parse(raw);
   const byId=new Map(records.map(r=>[r.id,r])),outline=byId.get(sectorId)?.fields.spatial.footprint;
+  // Without a border: the sector's own point (never a sketch-placed one), else its nearest positioned rock (train 20, E′).
+  const spatial=byId.get(sectorId)?.fields.spatial;
+  const sectorPoint=!outline&&spatial?.point&&(spatial.precision==='PRECISE'||spatial.precision==='APPROXIMATE')?spatial.point.coordinates as [number,number]:null;
   const added:Candidate['records']=[],updated=new Map<string,string[]>();
   const line=(id:string)=>byId.get(id)?.fields.line?.coordinates;
   const connector=(a:(typeof records)[number],key:string,coords:[number,number][],basis:GuideSectionBasis)=>{
@@ -116,7 +124,7 @@ export function finishGuideAccess(raw:unknown){
     const parking=r.parkingId?byId.get(r.parkingId)?.fields.spatial.point?.coordinates:undefined;
     const first=r.segmentIds.length?line(r.segmentIds[0]!)?.[0]:undefined;
     const coords=!parking?undefined:first?(approachMetres(parking,first)>.01?[parking,first]:undefined):
-      r.description.trim()&&outline?estimatedEntry(parking,outline):undefined;
+      r.description.trim()&&(outline||sectorPoint||sectorRocks?.length)?sectorEntry(parking,{footprint:outline??null,point:sectorPoint,rocks:sectorRocks??[]}):undefined;
     if(coords)ids.unshift(connector(a,first?'parking':'entry',coords,basis));
     if(canonicalValue(ids)!==canonicalValue(r.segmentIds)){r.segmentIds=ids;updated.set(a.id,ids);}
   }
@@ -238,6 +246,28 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
   }
   const outlineSourced=(subject:string)=>!identityRows.has(subject)&&(outline.has(subject)||outlineAccess.has(subject));
   for(const group of groups.values())group.sort((a,b)=>a.sequence-b.sequence);
+  // A guide outline owns a rock's identity. Its own printed label wins; an older
+  // reading mapped to that rock supplies a label only when every labelled
+  // reading agrees. Never choose the last of two conflicting photo labels.
+  const originalRows=new Map<string,CurrentSourceFact[]>();
+  for(const row of input.rows){const id=row.fact.sourceSubjectId,rows=originalRows.get(id)??[];rows.push(row);originalRows.set(id,rows);}
+  const mappedReadings=new Map<string,string[]>();
+  for(const [reading,place] of outline){const id=subjectFor(place),readings=mappedReadings.get(id)??[];readings.push(reading);mappedReadings.set(id,readings);}
+  const sourceLabels=new Map<string,string|null>();
+  const readingLabel=(subject:string)=>{
+    if(sourceLabels.has(subject))return sourceLabels.get(subject)!;
+    const rows=originalRows.get(subject)??[];
+    const label=rows.length?sourceSubjectPlace(sourceScalarFacts(rows)).label?.trim()||null:null;
+    sourceLabels.set(subject,label);return label;
+  };
+  const rockLabel=(subject:string,id:string,name:string,findings:RockLabelFinding[])=>{
+    const own=!outline.has(subject)?readingLabel(subject):null;
+    if(own){if(own.length<=24)return own;findings.push({code:'rock_printed_label_invalid',recordId:id,name,labels:[own.slice(0,80)]});return null;}
+    const labels=[...new Set((mappedReadings.get(subject)??[]).map(readingLabel).filter((label):label is string=>Boolean(label)))];
+    if(labels.some(label=>label.length>24)){findings.push({code:'rock_printed_label_invalid',recordId:id,name,labels:labels.slice(0,100).map(label=>label.slice(0,80))});return null;}
+    if(labels.length>1)findings.push({code:'rock_printed_label_conflict',recordId:id,name,labels:labels.sort().slice(0,100)});
+    return labels.length===1?labels[0]!:null;
+  };
   const mergedParents=new Set<SourceSubjectFact>();
   const scalar=(rows:CurrentSourceFact[])=>{
     const originals=new Map(rows.map(row=>[row.sequence,row.fact]));
@@ -317,7 +347,7 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     if(!isClimb(kind))continue;
     if(onlySubjectId&&subjectFor(onlySubjectId)!==subjectId)continue;
     try{
-    const errors:string[]=[],own=groups.get(subjectId)!;
+    const errors:string[]=[],findings:RockLabelFinding[]=[],own=groups.get(subjectId)!;
     if(!own.some(r=>r.fact.operation==='upsert'))continue;
     const dependencies:string[]=[subjectId],chain:string[]=[];let parent=source.get(subjectId)?.parentId??null;
     while(parent){
@@ -388,6 +418,7 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       }
       if(['SECTOR','AREA','REGION','BOULDER','CLIFF'].includes(recordKind))fields.grouping={membership:'EXPLICIT',nameComponents:[]};
       if(['BOULDER','CLIFF'].includes(recordKind)){
+        fields.printedLabel=rockLabel(subject,id,fields.name,findings);
         const hint=sourceLocationHint([subject,...chain.slice(chain.indexOf(subject)+1)].map(id=>({kind:kinds.get(id)??'',rows:groups.get(id)??[]})));
         fields.rock={schemaVersion:1,...(hint?{locationHint:hint}:{})};
         if(hint)claim.claimIds=[...new Set([...claim.claimIds,...hint.evidenceIds])];
@@ -417,7 +448,7 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       // described pitch's owning route. Cabo, 2026-11-20: 10 pitches failed on every backoff retry while their route
       // readings sat outside the adopted guide outline (the outline follow-up places them), woken by that change.
       out.push({subjectId,id:climb.id,records:[],dependencies:evidenceSubjects,missing:[],retireLegacyContext:[],
-        errors:[...new Set([...errors,'owning_route_unresolved'])],
+        errors:[...new Set([...errors,'owning_route_unresolved'])],...(findings.length?{findings}:{}),
         dependencySha256:sha({route:null,chain,evidence:evidenceSubjects.map(id=>[id,groups.get(id)??[]])})});
       continue;
     }
@@ -426,7 +457,7 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     const heldRoute=route?accepted.get(canonical(route)):undefined;
     if(route&&heldRoute&&heldRoute.record.stage!=='ARCHIVED'&&heldRoute.record.kind!=='ROUTE'){
       out.push({subjectId,id:climb.id,records:[],dependencies:evidenceSubjects,missing:[],retireLegacyContext:[],
-        errors:[...new Set([...errors,'owning_route_unresolved'])],
+        errors:[...new Set([...errors,'owning_route_unresolved'])],...(findings.length?{findings}:{}),
         dependencySha256:sha({route:canonical(route),held:heldRoute.record.kind,evidence:evidenceSubjects.map(id=>[id,groups.get(id)??[]])})});
       continue;
     }
@@ -435,7 +466,7 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       // hierarchy on a parent the owner does not hold only threw, which turned the wait into a failure (Cabo,
       // 2026-11-19: pitches of routes withdrawn or never delivered).
       out.push({subjectId,id:climb.id,records:[],dependencies:evidenceSubjects,missing:[],retireLegacyContext:[],
-        errors:[...new Set([...errors,'owning_route_not_imported'])],
+        errors:[...new Set([...errors,'owning_route_not_imported'])],...(findings.length?{findings}:{}),
         dependencySha256:sha({route:canonical(route),evidence:evidenceSubjects.map(id=>[id,groups.get(id)??[]])})});
       continue;
     }
@@ -464,6 +495,7 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
         sectorPoint:(()=>{const spatial=records.find(r=>r.id===canonical(sector))?.fields.spatial;
           return spatial&&!spatial.footprint&&spatial.point&&(spatial.precision==='PRECISE'||spatial.precision==='APPROXIMATE')
             ?spatial.point.coordinates as ApproachCoordinate:null;})(),
+        sectorRocks:(input.sectorRocks?.[sector]??[]) as ApproachCoordinate[],
         priorParking:id=>{const state=accepted.get(id);const point=state?.corrections.spatial?.point;
           const retained=state?.record;return point?{point:point.coordinates,estimated:false,corrected:true}:retained?.spatial.point?{point:retained.spatial.point.coordinates,estimated:Boolean(retained.parkingEstimate)}:undefined;},
         identity:key=>aliases.get(key)??identity(key),parkings:new Map(),known:key=>aliases.get(key),held:heldApproaches,
@@ -535,7 +567,8 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     const access=accessPreparation(records,climb.fields.climb!.sectorId!);
     const dependencySha256=sha({records,access,dependencies:evidenceSubjects.map(id=>({id,ready:settled.has(id),revisions:input.rows.filter(r=>r.fact.sourceSubjectId===id).map(r=>r.fact.revisionId)})),photos,retireLegacyContext:legacy.filter(r=>!records.some(record=>record.id===r.id))});
     const outlineSubjects=evidenceSubjects.filter(outlineSourced).sort();
-    out.push({subjectId,id:climb.id,records,...(access?{access}:{}),dependencies:evidenceSubjects,missing,errors:[...new Set(errors)],dependencySha256,
+    out.push({subjectId,id:climb.id,records,...(access?{access}:{}),dependencies:evidenceSubjects,missing,errors:[...new Set(errors)],
+      ...(findings.length?{findings}:{}),dependencySha256,
       retireLegacyContext:legacy.filter(r=>!records.some(record=>record.id===r.id)),...(outlineSubjects.length?{outlineSubjects}:{}),
       ...(heldApproaches.length?{heldApproaches}:{})});
     }catch(error){out.push({subjectId,id:canonical(subjectId),records:[],dependencies:[subjectId],missing:[],retireLegacyContext:[],

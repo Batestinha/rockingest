@@ -44,6 +44,45 @@ def db(owner):
 
 
 class ClimbRowSummary(unittest.TestCase):
+    def test_rock_label_findings_are_a_separate_nonblocking_operator_projection(self):
+        fake = FakeDb([('FROM climb_work_findings WHERE version_id', [{
+            'climb_id': 'climb-1', 'record_id': 'rock-1', 'name': 'Pie Face',
+            'code': 'rock_printed_label_conflict', 'labels': ['L', 'N']}, {
+            'climb_id': 'climb-2', 'record_id': 'rock-1', 'name': 'Pie Face',
+            'code': 'rock_printed_label_conflict', 'labels': ['L', 'N']}])])
+        self.assertEqual(climb_reporting.rock_label_findings(fake, 'version-1'), [{
+            'climbId': 'climb-1', 'recordId': 'rock-1', 'name': 'Pie Face',
+            'code': 'rock_printed_label_conflict', 'labels': ['L', 'N']}])
+        sql, params = fake.calls[0]
+        self.assertIn('WHERE version_id=%s', sql)
+        self.assertIn('DISTINCT ON (record_id)', sql)
+        self.assertIn('LIMIT 25', sql)
+        self.assertNotIn('climb_assemblies', sql)
+        self.assertEqual(params, ('version-1',))
+        self.assertIn("'findings':rock_label_findings(db,version_id)", inspect.getsource(climb_reporting.summary))
+
+    def test_current_findings_write_only_on_change_and_clear_when_resolved(self):
+        class FindingsDb:
+            def __init__(self):self.rows=[];self.writes=[]
+            def execute(self,sql,params):
+                if sql.startswith('SELECT version_id,climb_id'):
+                    return Result(self.rows)
+                self.writes.append(sql.split()[0])
+                if sql.startswith('DELETE'):self.rows=[]
+                else:self.rows.append({'version_id':params[1],'climb_id':params[2],
+                    'record_id':params[3],'code':params[4],'name':params[5],'labels':params[6].obj})
+                return Result([])
+        fake=FindingsDb();finding={'recordId':'rock-1','code':'rock_printed_label_conflict',
+            'name':'Pie Face','labels':['L','N']}
+        self.assertFalse(climb_reporting.sync_rock_label_findings(fake,'work-1','version-1','climb-1',[]))
+        self.assertEqual(fake.writes,[])
+        self.assertTrue(climb_reporting.sync_rock_label_findings(fake,'work-1','version-1','climb-1',[finding]))
+        self.assertEqual(fake.writes,['INSERT'])
+        self.assertFalse(climb_reporting.sync_rock_label_findings(fake,'work-1','version-1','climb-1',[finding]))
+        self.assertEqual(fake.writes,['INSERT'])
+        self.assertTrue(climb_reporting.sync_rock_label_findings(fake,'work-1','version-1','climb-1',[]))
+        self.assertEqual(fake.writes,['INSERT','DELETE'])
+
     def test_a_row_counts_what_rockSuite_holds_what_is_on_its_way_and_why(self):
         fake = db([{'inventory': [{'id': 'a', 'complete': True}, {'id': 'b', 'complete': True}, {'id': 'c', 'complete': False}]}])
         self.assertEqual(climb_reporting.row_summary(fake, 'source', 'version'), {

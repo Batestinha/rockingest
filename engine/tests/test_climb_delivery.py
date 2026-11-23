@@ -293,6 +293,78 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertEqual(prepared['preparation']['verificationId'],str(checked))
             self.assertEqual(prepared['preparation']['originalSha256'],blob)
 
+    def test_pending_topo_rounds_wake_nothing_and_verified_preparation_wakes_once(self):
+        from rockingest_engine import climb_requirements as requirements, workflows
+
+        f = self.fixture()
+        encoded = io.BytesIO()
+        Image.new('RGB', (200, 200), 'gray').save(encoded, 'PNG')
+        blob = blobs.put(encoded.getvalue())
+        first, second, mismatched, obsolete, retired = [uid() for _ in range(5)]
+        work_ids = [first, second, mismatched, obsolete, retired]
+        lines = [{'subjectId': f['subject'], 'points': [{'x': .2, 'y': .3}, {'x': .4, 'y': .5}]}]
+        another = {**lines[0], 'points': [{'x': .4, 'y': .5}, {'x': .6, 'y': .7}]}
+        data = {'originalSha256': blob, 'imageBlob': blob, 'sourcePages': [1],
+                'subjectIds': [f['subject']], 'lines': [*lines, another]}
+        cleaned = {'imageBlob': blob, 'imageSha256': blob, 'width': 200, 'height': 200,
+                   'lines': data['lines'], 'attempted': True, 'maskOutcome': 'INK_REMOVED'}
+        unresolved = {'outcome': 'UNRESOLVED', 'reason': 'Verification still pending',
+                      'linesRegistered': True, 'rockPhotograph': True, 'remainingInk': []}
+        with connect() as db:
+            db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=%s", (f['source'],))
+            data['assetId'] = assets.remember(db, f['version'], {'imageSha256': blob, 'width': 200, 'height': 200}, blob)
+            for work, state in zip(work_ids, ('waiting', 'waiting', 'waiting', 'waiting', 'withdrawn')):
+                db.execute('''INSERT INTO climb_work(id,source_id,version_id,subject_id,state,generation,queued_generation,completed_generation)
+                    VALUES(%s,%s,%s,%s,%s,2,2,2)''', (work, f['source'], f['version'], uid(), state))
+            shared = requirements.require(db, f['version'], 'photo:'+data['assetId'], 'photo-preparation',
+                {'assetId': data['assetId'], 'lines': lines, 'displayPolicy': climb_topos.DISPLAY_POLICY})
+            also = requirements.require(db, f['version'], 'photo:'+data['assetId'], 'photo-preparation',
+                {'assetId': data['assetId'], 'lines': [another], 'displayPolicy': climb_topos.DISPLAY_POLICY})
+            other = requirements.require(db, f['version'], 'photo:'+data['assetId'], 'photo-preparation',
+                {'assetId': data['assetId'], 'lines': [{**another, 'label': 'different'}],
+                 'displayPolicy': climb_topos.DISPLAY_POLICY})
+            requirements.attach(db, first, 2, [shared, also])
+            requirements.attach(db, second, 2, [shared])
+            requirements.attach(db, mismatched, 2, [other])
+            requirements.attach(db, obsolete, 1, [shared])
+            requirements.attach(db, obsolete, 2, [other])
+            requirements.attach(db, retired, 2, [shared])
+
+        def generations():
+            with connect() as db:
+                values = db.execute('SELECT id,generation FROM climb_work WHERE id=ANY(%s::uuid[])', (work_ids,)).fetchall()
+                return {str(row['id']): row['generation'] for row in values}
+
+        for number in range(4):
+            with connect() as db:
+                key = 'photo-wake-'+str(number)
+                cleanup = add_unit(db, f['version'], 'climb_topo_cleanup', key, data)
+                db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb(cleaned), cleanup))
+                verify = add_unit(db, f['version'], 'climb_topo_verify', key,
+                                  {**data, 'cleanupId': cleanup, 'result': cleaned, 'images': [blob, blob]})
+                unit = db.execute('SELECT * FROM units WHERE id=%s', (verify,)).fetchone()
+                result = {**unresolved, 'outcome': 'CLEANED'} if number == 3 else unresolved
+                climb_topos.commit(db, unit, result)
+            with patch.object(workflows, 'schedule_next') as schedule:
+                workflows.advance_source_once(f['version'], cleanup)
+                workflows.advance_source_once(f['version'], verify)
+                self.assertEqual(schedule.call_count, 2)
+            if number < 3:
+                self.assertEqual(generations(), dict.fromkeys(work_ids, 2))
+                with connect() as db:
+                    self.assertEqual(db.execute('SELECT state FROM climb_requirements WHERE id=%s',
+                                                (shared['id'],)).fetchone()['state'], 'pending')
+        expected = {**dict.fromkeys(work_ids, 2), first: 3, second: 3}
+        self.assertEqual(generations(), expected)
+        with connect() as db:
+            receipt = db.execute('SELECT receipt FROM units WHERE id=%s', (verify,)).fetchone()['receipt']
+            settled = db.execute('SELECT state,receipt FROM climb_requirements WHERE id=%s', (shared['id'],)).fetchone()
+            self.assertEqual(settled, {'state': 'verified', 'receipt': {'preparation': receipt['preparation']}})
+            self.assertEqual(db.execute('SELECT state FROM climb_requirements WHERE id=%s',
+                                        (other['id'],)).fetchone()['state'], 'pending')
+            climb_topos.wake_prepared(db, unit, receipt)
+        self.assertEqual(generations(), expected)
+
     def test_old_trace_failure_retries_technical_cleanup_before_reopening_source_evidence(self):
         from rockingest_engine import topo_cleanup_recovery as recovery
         f=self.fixture();root='old-trace-'+uid()
@@ -685,6 +757,74 @@ class ClimbDeliveryTests(unittest.TestCase):
             # The bytes still need a receiver receipt before a climb can promise them.
             self.assertEqual(assets.photos(db,f['version']),([],[f['subject']]))
             self.assertEqual(assets.attachments(db,f['version'],True),attachments)
+
+    def test_pdf_panel_crop_uses_exact_raster_and_keeps_ambiguous_trace_fallback(self):
+        import pypdfium2
+        from rockingest_engine.capture import render_page
+
+        pdf_buffer = io.BytesIO()
+        with pypdfium2.PdfDocument.new() as document:
+            page = document.new_page(100, 100)
+            for width, height, left, bottom, color in [(60, 40, 10, 50, 'green'), (60, 30, 10, 10, 'blue')]:
+                encoded = io.BytesIO()
+                with Image.new('RGB', (360, 240), color) as image:
+                    image.save(encoded, 'JPEG')
+                obj = pypdfium2.PdfImage.new(document)
+                obj.load_jpeg(io.BytesIO(encoded.getvalue()))
+                obj.set_matrix(pypdfium2.PdfMatrix(width, 0, 0, height, left, bottom))
+                page.insert_obj(obj)
+            page.gen_content()
+            document.save(pdf_buffer)
+            page.close()
+        original_pdf = pdf_buffer.getvalue()
+        pdf = blobs.put(original_pdf)
+        original_page = render_page(pdf, 'application/pdf', 1, recognize_text=False)['image_blob']
+        raw = blobs.read(original_page)
+        f = self.fixture()
+        with connect() as db:
+            db.execute('UPDATE pages SET image_blob=%s WHERE id=%s', (original_page, f['page']))
+        for label, points in [('first', [(0.2, 0.2), (0.3, 0.4), (0.4, 0.53)]),
+                              ('second', [(0.3, 0.2), (0.35, 0.4), (0.45, 0.53)]),
+                              ('ambiguous', [(0.2, 0.3), (0.2, 0.8)])]:
+            self.add_fact(f, 'topo_line', {'imageSha256': original_page, 'meaning': 'Original printed topo',
+                'label': label, 'geometry': {'type': 'polyline', 'points': [{'x': x, 'y': y} for x, y in points]}})
+
+        with connect() as db:
+            # Older persisted whole-page associations remain eligible until the PDF plan succeeds.
+            before = assets.attachments(db, f['version'], True)
+            self.assertEqual(len(before), 1)
+            db.execute("UPDATE versions SET original_blob=%s,media_type='application/pdf' WHERE id=%s", (pdf, f['version']))
+            self.assertEqual(assets.attachments(db, f['version']), before)
+            assets.plan(db, f['version'])
+            with patch.object(assets.panels, 'detect', side_effect=AssertionError('persisted crop opened the PDF again')):
+                values = assets.attachments(db, f['version'])
+                self.assertEqual(assets.attachments(db, f['version'], True), values)
+            self.assertEqual(len(values), 2)
+            crop = next(value for value in values if 'originalPage' in value)
+            fallback = next(value for value in values if 'originalPage' not in value)
+            self.assertEqual([line['label'] for line in fallback['drawings']], ['ambiguous'])
+            self.assertEqual(fallback['assetId'], before[0]['assetId'])
+            self.assertEqual({line['label'] for line in crop['drawings']}, {'first', 'second'})
+            asset = db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s', (crop['assetId'],)).fetchone()
+            with Image.open(io.BytesIO(raw)) as frame, Image.open(io.BytesIO(blobs.read(asset['image_blob']))) as rendered:
+                self.assertEqual(frame.size, (200, 200))
+                self.assertEqual(rendered.size, (120, 87))
+            for line in crop['drawings']:
+                self.assertEqual(line['photoId'], crop['assetId'])
+                self.assertEqual(line['photoSha256'], asset['sha256'])
+                self.assertAlmostEqual(line['points'][-1]['y'], (106-20)/87)
+            self.assertEqual(blobs.read(original_page), raw)
+            self.assertEqual(blobs.read(pdf), original_pdf)
+            self.assertEqual(assets.photos(db, f['version']), ([], [f['subject']]))
+            # Independent classification still precedes cleanup and delivery.
+            db.execute("UPDATE units SET receipt=%s WHERE version_id=%s AND kind='climb_photo_check' AND input_key=%s",
+                       (Jsonb({'photograph': True}), f['version'], crop['assetId']))
+            assets.plan(db, f['version'])
+            units = db.execute("SELECT input FROM units WHERE version_id=%s AND kind='climb_topo_cleanup'",
+                               (f['version'],)).fetchall()
+            self.assertEqual(len(units), 1)
+            self.assertEqual(units[0]['input']['originalSha256'], asset['sha256'])
+            self.assertEqual({line['label'] for line in units[0]['input']['lines']}, {'first', 'second'})
 
     def attachment(self,f,image=None):
         """One of the source's own linked documents, adopted as its attachment, settled with one page."""
@@ -1091,6 +1231,23 @@ class ClimbDeliveryTests(unittest.TestCase):
 
 
 if __name__=='__main__':unittest.main()
+
+
+class PdfPanelPlacementTests(unittest.TestCase):
+    def trace(self, ys):
+        return [{'x': .4, 'y': y} for y in ys]
+
+    def test_growth_stops_at_the_neighbor_and_preserves_every_point(self):
+        panels = [(0.1, 0.2, 0.8, 0.6), (0.1, 0.64, 0.8, 0.9)]
+        self.assertEqual(assets.panels.crop(self.trace((.3, .4, .639)), panels, (1000, 1000)),
+                         (100, 200, 800, 640))
+        self.assertIsNone(assets.panels.crop(self.trace((.3, .4, .65)), panels, (1000, 1000)))
+
+    def test_never_grows_an_unshared_half_tie_or_beyond_the_cap(self):
+        panels = [(0.1, 0.2, 0.8, 0.4), (0.1, 0.7, 0.8, 0.9)]
+        self.assertIsNone(assets.panels.crop(self.trace((.3, .8)), panels, (1000, 1000)))
+        self.assertIsNone(assets.panels.crop(self.trace((.25, .3, .5)), panels, (1000, 1000)))
+        self.assertIsNone(assets.panels.crop(self.trace((.25, .3)), [(0, 0, 1, 1)], (1000, 1000)))
 
 
 class RecordRevisionTests(unittest.TestCase):
