@@ -40,21 +40,21 @@ FROM climb_inventories i
 ON CONFLICT (kind, subject) DO NOTHING;
 
 INSERT INTO progress_marks(kind, subject, occurred_at)
-SELECT 'line_found', i.version_id::text || ':' || i.sector_subject_id::text || ':' || item->>'id', i.created_at
+SELECT 'line_found', i.version_id::text || ':' || i.sector_subject_id::text || ':' || (item->>'id'), i.created_at
 FROM climb_inventories i
 CROSS JOIN LATERAL jsonb_array_elements(i.inventory->'climbs') AS climb(item)
 WHERE i.inventory ? 'climbs' AND item->>'id' IS NOT NULL
 ON CONFLICT (kind, subject) DO NOTHING;
 
 INSERT INTO progress_marks(kind, subject, occurred_at)
-SELECT CASE item->>'disposition'
+SELECT CASE (item->>'disposition')
          WHEN 'SAME_CLIMB' THEN 'line_same_climb'
          WHEN 'DUPLICATE' THEN 'line_duplicate'
          WHEN 'NOT_A_CLIMB' THEN 'line_not_a_climb'
          WHEN 'OUTSIDE_SECTOR' THEN 'line_outside_sector'
          WHEN 'UNRESOLVED' THEN 'line_unresolved'
        END,
-       i.version_id::text || ':' || i.sector_subject_id::text || ':' || item->>'subjectId',
+       i.version_id::text || ':' || i.sector_subject_id::text || ':' || (item->>'subjectId'),
        i.created_at
 FROM climb_inventories i
 CROSS JOIN LATERAL jsonb_array_elements(i.inventory->'readings') AS reading(item)
