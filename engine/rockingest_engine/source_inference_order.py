@@ -6,6 +6,8 @@ maintenance. Check them before admission and before any new paid call, including
 work queued by an older release. Running calls and retained results are never
 interrupted or discarded; ordinary durable retries return to arbitration.
 """
+import time
+
 from .inference_admission import AI_KINDS
 from .inference_lanes import PARSER_KINDS
 
@@ -39,6 +41,25 @@ WAKING_STAGES = ('sector_access', 'sector_access_verify')
 # FAIR_TURN_CALLS calls, instead of waiting hours to days behind Cabo (sidecar-e7, 2026-11-19).
 # Total spend is unchanged; only the order is.
 FAIR_TURN_CALLS = 10
+# The earlier-guide count is several seconds. Share it across admission passes, not only
+# inside one scheduling_scope. fair_turn is not cached, so a guide's turn still moves.
+ORDER_BUSY_SECONDS = 5
+_order_busy = {}
+
+
+def earlier_busy(version_id, compute):
+    """The earlier-guide count, reused for ORDER_BUSY_SECONDS, then computed again."""
+    now = time.monotonic()
+    cached = _order_busy.get(version_id)
+    if cached is not None and now - cached[0] < ORDER_BUSY_SECONDS:
+        return cached[1]
+    value = compute()
+    _order_busy[version_id] = (now, value)
+    if len(_order_busy) > 128:
+        oldest = min(_order_busy, key=lambda key: _order_busy[key][0])
+        if oldest != version_id:
+            _order_busy.pop(oldest, None)
+    return value
 
 
 def fair_turn(db, version_id):
@@ -134,16 +155,18 @@ def blocked(db, unit):
         from .climb_work import _SCHEDULING_SCOPE
         memo=_SCHEDULING_SCOPE.get();key=('source-order-busy',str(unit['version_id']))
         if memo is not None and key in memo:
-            return memo[key]
-        # Only the capacity threshold is used. Stop after that many guides
-        # instead of reevaluating every earlier guide's hot requirement graph.
-        busy=db.execute("SELECT count(*) n FROM (SELECT 1 "+earlier+" AND (EXISTS("+waiting+" AND (u.kind NOT LIKE 'climb\\_%%' OR "
-            +preparation_sql('u')+")) OR EXISTS("+flight+")) LIMIT %s) earlier_ready",
-            (unit['version_id'],kinds,kinds,CAPACITY)).fetchone()['n']
-        result=busy>=CAPACITY and not fair_turn(db, unit['version_id'])
-        if memo is not None:
-            memo[key]=result
-        return result
+            busy=memo[key]
+        else:
+            # Only the capacity threshold is used. Stop after that many guides
+            # instead of reevaluating every earlier guide's hot requirement graph.
+            def compute():
+                return db.execute("SELECT count(*) n FROM (SELECT 1 "+earlier+" AND (EXISTS("+waiting+" AND (u.kind NOT LIKE 'climb\\_%%' OR "
+                    +preparation_sql('u')+")) OR EXISTS("+flight+")) LIMIT %s) earlier_ready",
+                    (unit['version_id'],kinds,kinds,CAPACITY)).fetchone()['n']
+            busy=earlier_busy(str(unit['version_id']), compute)
+            if memo is not None:
+                memo[key]=busy
+        return busy>=CAPACITY and not fair_turn(db, unit['version_id'])
     held = db.execute("SELECT EXISTS(SELECT 1 "+earlier+" AND EXISTS("+waiting+")"
         +(" AND NOT EXISTS("+flight+")" if unit['kind'] in SHARED_KINDS else "")+") AS blocked",
         (unit['version_id'],kinds,*([kinds] if unit['kind'] in SHARED_KINDS else []))).fetchone()['blocked']

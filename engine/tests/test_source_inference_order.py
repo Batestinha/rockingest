@@ -22,6 +22,10 @@ class SourceInferenceOrderTests(unittest.TestCase):
         # database would otherwise count toward a guide's turn (test_a_held_guide_still_gets_a_fair_turn).
         patcher = patch.object(order, 'FAIR_TURN_CALLS', 10**9)
         patcher.start(); self.addCleanup(patcher.stop)
+        order._order_busy.clear()
+        self.addCleanup(order._order_busy.clear)
+        window = patch.object(order, 'ORDER_BUSY_SECONDS', 0)
+        window.start(); self.addCleanup(window.stop)
     tearDown=SourceFixture.tearDown
     isolated_roots=SourceFixture.isolated_roots
     queue_ages=SourceFixture.queue_ages
@@ -81,6 +85,34 @@ class SourceInferenceOrderTests(unittest.TestCase):
                 self.assertEqual(blocked(Counting(db),assess),alone,'one guide, one answer in a pass')
             self.assertEqual(blocked(Counting(db),verify),alone)
             self.assertEqual(len(counted),3,'asked once in the pass, and each time outside one')
+            db.rollback()
+
+    def test_busy_count_is_reused_within_the_short_window_and_refreshed_after(self):
+        fixtures = [self.fixture()[1] for _ in range(2)]
+        with connect() as db:
+            versions = self.isolated_roots(db, fixtures); self.queue_ages(db, versions, (2, 1))
+            db.execute('UPDATE settings SET interpretation_recipe=%s WHERE id=1', (knowledge.RECIPE,))
+            for version in versions:
+                db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=(SELECT source_id FROM versions WHERE id=%s)", (version,))
+            later = self.unit(db, versions[1])
+            counted = []
+            class Counting:
+                def __init__(self, db): self.db = db
+                def execute(self, query, *args, **kwargs):
+                    if 'SELECT count(*) n' in str(query): counted.append(1)
+                    return self.db.execute(query, *args, **kwargs)
+            clock = {'t': 1000.0}
+            order._order_busy.clear()
+            with patch.object(order, 'ORDER_BUSY_SECONDS', 5), patch.object(order.time, 'monotonic', lambda: clock['t']):
+                blocked(Counting(db), later)
+                blocked(Counting(db), later)
+                self.assertEqual(len(counted), 1, 'the count is reused inside the window')
+                clock['t'] += 4.9
+                blocked(Counting(db), later)
+                self.assertEqual(len(counted), 1)
+                clock['t'] += 0.2
+                blocked(Counting(db), later)
+                self.assertEqual(len(counted), 2, 'the count is computed again after the window')
             db.rollback()
 
     def test_migrated_guides_go_first_in_migration_order_and_legacy_last(self):

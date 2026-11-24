@@ -791,6 +791,9 @@ AGED_SECONDS = 7200
 KNOWN_SLOTS = 9
 DISCOVERY_SLOTS = 3
 AGED_SLOTS = 4
+# Receipt-complete climbs preempt a priority-1 batch. DBOS default priority is 0,
+# which this pass normalizes to 100, so preemption is not 0.
+PREEMPT_PRIORITY = -1
 # The owner's graph check refused a finished climb just before delivery. It follows owner
 # state Rockingest does not observe, so it retries with backoff like an assembler failure:
 # as a plain blocker, 128 Cabo climbs whose own work was done waited from 11-18 17:49 on.
@@ -818,6 +821,12 @@ CONTEXT_BLOCKERS = ('sector_access_incomplete%', 'original_links_pending%', 'inp
 WORK_BLOCKERS = ('pending_work:%', 'unfinished_media:%', 'unfinished_subject:%',
                  'approach_routing_pending:%', 'container_map_assessment_pending:%',
                  'required_processing_pending', 'climb_requirements_pending', 'guide_outline_pending')
+# A non-empty blocker identical to the last judgement does not get another fast-lane seat.
+# Those tickets otherwise refill priority 1 and hold the one completion worker.
+UNCHANGED_BLOCKER = """(jsonb_array_length(w.blocker)>0 AND w.blocker IS NOT DISTINCT FROM (
+    SELECT judged.details->'errors' FROM audit judged
+    WHERE judged.resource_id=w.id AND judged.action='rocksuite.climb_work.completed'
+    ORDER BY judged.created_at DESC LIMIT 1))"""
 
 
 def held_root_sql(requirement='r'):
@@ -861,9 +870,10 @@ def prioritize_pending(db):
     # writes nothing, and an admitted batch keeps its priority until consumed.
     db.execute('''UPDATE dbos.workflow_status q SET priority=100 WHERE q.workflow_uuid IN (
         SELECT q.workflow_uuid '''+scope+''') AND q.status='ENQUEUED'
-        AND (q.priority IS NULL OR q.priority NOT IN (1,100))''', (QUEUE, POLICY))
-    if db.execute('SELECT 1 '+scope+' AND q.priority=1 LIMIT 1', (QUEUE, POLICY)).fetchone():
-        return
+        AND (q.priority IS NULL OR q.priority NOT IN (%s,1,100))''', (QUEUE, POLICY, PREEMPT_PRIORITY))
+    # A priority-1 batch used to return here, before a climb whose requirements are now
+    # answered could be seen. Those climbs waited out the blocked batch (p50 280s).
+    lane_seated=db.execute('SELECT 1 '+scope+' AND q.priority=1 LIMIT 1', (QUEUE, POLICY)).fetchone()
     # A retained queue ticket predates new native media proof. Its old assembly
     # blocker stays pending until this invocation runs, so FIFO age alone can
     # leave a now-finishable climb behind dozens of unchanged blocked climbs.
@@ -925,6 +935,16 @@ def prioritize_pending(db):
             WHERE NOT (e.code LIKE ANY(%s)))
         LIMIT 64''',(QUEUE,POLICY,list(WORK_BLOCKERS))).fetchall()
     fresh_ids+=[r['workflow_uuid'] for r in answered if r['workflow_uuid'] not in fresh_ids]
+    ready=[]
+    for row in (*unblocked, *answered):
+        if row['workflow_uuid'] not in ready:
+            ready.append(row['workflow_uuid'])
+    if ready:
+        db.execute('''UPDATE dbos.workflow_status SET priority=%s
+            WHERE workflow_uuid=ANY(%s) AND status='ENQUEUED' AND priority IS DISTINCT FROM %s''',
+            (PREEMPT_PRIORITY, ready, PREEMPT_PRIORITY))
+    if lane_seated:
+        return
     # A climb held only for a person's review, whose proposal that person approved after
     # its last judgement, may now deliver. The approval wakes it, but its old review
     # blocker ranks it like owed work, behind the retained backlog (1,890 tickets on
@@ -961,7 +981,9 @@ def prioritize_pending(db):
                 jsonb_array_length(w.blocker),w.last_progress_at,q.created_at,w.id) position
         '''+scope+'''
         AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
+        AND q.priority=100
         AND w.state NOT IN ('running','superseded') AND NOT '''+DEAD_READING+'''
+        AND NOT '''+UNCHANGED_BLOCKER+'''
         AND (w.retry_at IS NULL OR w.retry_at<=now()))
         SELECT q.workflow_uuid FROM candidates c JOIN dbos.workflow_status q USING(workflow_uuid)
         WHERE q.status='ENQUEUED' AND q.queue_name=%s AND q.priority=100

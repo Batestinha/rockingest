@@ -488,7 +488,9 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             db.execute("UPDATE climb_work SET generation=1 WHERE version_id=%s",(f['version'],))
             with old_batch(work): work.prioritize_pending(db)
             chosen={r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=1",(tickets,))}
-            self.assertIn(tickets[4],chosen,'its last owed work is done: it may now complete')
+            ahead=db.execute("SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s",(tickets[4],)).fetchone()['priority']
+            self.assertEqual(ahead, work.PREEMPT_PRIORITY, 'its last owed work is done: it preempts the batch')
+            self.assertNotIn(tickets[4], chosen)
             self.assertEqual(len(chosen),4)
             ordered=db.execute("SELECT details FROM audit WHERE action='rocksuite.climb_completion_batch' ORDER BY id DESC LIMIT 1").fetchone()
             self.assertIsNotNone(ordered)
@@ -602,7 +604,9 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             db.execute("UPDATE climb_work SET generation=1 WHERE version_id=%s",(f['version'],))
             with old_batch(work): work.prioritize_pending(db)
             chosen={r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=1",(tickets,))}
-            self.assertIn(tickets[4],chosen,'nothing but a held reading is open: judging it again only says so')
+            ahead=db.execute("SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s",(tickets[4],)).fetchone()['priority']
+            self.assertEqual(ahead, work.PREEMPT_PRIORITY, 'nothing but a held reading is open: it preempts the batch')
+            self.assertNotIn(tickets[4],chosen)
             self.assertNotIn(tickets[5],chosen,'a reading still being worked is owed work')
             self.assertNotIn(tickets[6],chosen,'other owed work still blocks it')
             self.assertEqual(len(chosen),4)
@@ -641,9 +645,9 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                            ((60+index)*1000 if kind=='fresh' else (600+index)*1000,key))
             with old_batch(work): work.prioritize_pending(db)
             chosen={r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=1",(tickets,))}
-            self.assertEqual(len(chosen&set(tickets[:4])),3,'fresh climbs take the known slots, assembled or not')
+            preempted={r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=%s",(tickets,work.PREEMPT_PRIORITY))}
+            self.assertEqual(preempted,set(tickets[:4]),'a verified outline leaves nothing owed: those climbs preempt')
             self.assertEqual(len(chosen&set(tickets[7:])),1,'first-time climbs keep their discovery slot')
-            self.assertEqual(len(chosen),4)
 
     def test_a_climb_whose_owed_work_is_all_answered_jumps_the_retained_backlog(self):
         # 2026-11-22 10:10-10:20: climbs whose blocking units had all closed waited in the priority-100 FIFO (245 -> 312)
@@ -682,7 +686,9 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             from unittest.mock import patch as _patch
             with _patch.multiple(work, KNOWN_SLOTS=1, DISCOVERY_SLOTS=0, AGED_SLOTS=0): work.prioritize_pending(db)
             chosen={r['workflow_uuid'] for r in db.execute("SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) AND priority=1",(tickets,))}
-            self.assertEqual(chosen,{tickets[3]},'all its owed work answered: it takes the one slot over older tickets')
+            ahead=db.execute("SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s",(tickets[3],)).fetchone()['priority']
+            self.assertEqual(ahead, work.PREEMPT_PRIORITY, 'all its owed work answered: it preempts older tickets')
+            self.assertNotIn(tickets[3], chosen)
             self.assertNotIn(tickets[4],chosen,'its unit is still open')
             self.assertNotIn(tickets[5],chosen,'a requirement listing no unit is a question not asked yet')
             self.assertNotIn(tickets[6],chosen,'also held by something other than owed work')
@@ -1474,3 +1480,53 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
                 requirements.finish(db, requirement['id'], 'absent')
             with self.assertRaisesRegex(ValueError, 'requirements_pending'):
                 requirements.proofs(db, [requirement['id']])
+
+    def test_a_receipt_complete_climb_preempts_an_unchanged_blocked_fast_lane_ticket(self):
+        from rockingest_engine import climb_work as work, climb_requirements as requirements
+        from rockingest_engine.db import enqueue, add_unit
+        f = self.fixture()
+        fixtures = [f, *[self.fixture(f) for _ in range(2)]]
+        with connect() as db, db.transaction(force_rollback=True):
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s', (work.POLICY, f['source']))
+            work.discover(db, f['version'])
+            jobs = {str(r['subject_id']): r for r in db.execute(
+                'SELECT * FROM climb_work WHERE version_id=%s', (f['version'],))}
+            assembly = uid()
+            db.execute("INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state) VALUES(%s,%s,%s,%s,%s,'{}','pending')",
+                       (assembly, f['version'], uid(), f['subject'], 'a' * 64))
+            tickets = []
+            for fixture in fixtures:
+                job = jobs[fixture['subject']]
+                key = f"complete-climb:{job['id']}:1"
+                tickets.append(key)
+                enqueue(db, 'complete_climb', key, [str(job['id']), 1], queue='climbs')
+                db.execute('UPDATE climb_work SET queued_generation=1,completed_generation=1,generation=1,assembly_id=%s,state=%s WHERE id=%s',
+                           (assembly, 'blocked', job['id']))
+            unchanged, ready, opened = (jobs[fixtures[0]['subject']], jobs[fixtures[1]['subject']], jobs[fixtures[2]['subject']])
+            db.execute("UPDATE climb_work SET blocker=%s WHERE id=%s", (Jsonb(['physical_rock_unresolved']), unchanged['id']))
+            db.execute("UPDATE climb_work SET blocker=%s WHERE id=%s", (Jsonb(['pending_work:line']), ready['id']))
+            db.execute("UPDATE climb_work SET blocker=%s WHERE id=%s", (Jsonb(['sector_access_incomplete:gate']), opened['id']))
+            db.execute("""INSERT INTO audit(action,resource_id,details) VALUES
+                ('rocksuite.climb_work.completed',%s,%s)""",
+                (unchanged['id'], Jsonb({'errors': ['physical_rock_unresolved'], 'state': 'blocked'})))
+            unit = add_unit(db, f['version'], 'climb_assess', 'answered-' + uid(), {'subjectId': str(fixtures[1]['subject'])})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s", (unit,))
+            requirement = requirements.require(db, f['version'], 'line:' + str(ready['id']), 'omission:line',
+                                               {'subjectId': str(fixtures[1]['subject'])}, work_ids=[unit])
+            requirements.attach(db, ready['id'], 1, [requirement])
+            work.prioritize_pending(db)
+            priority = lambda job: db.execute(
+                "SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s",
+                (f"complete-climb:{job['id']}:1",)).fetchone()['priority']
+            self.assertEqual(priority(ready), work.PREEMPT_PRIORITY)
+            self.assertEqual(priority(unchanged), 100, 'an unchanged blocker does not take a fast-lane seat')
+            self.assertEqual(priority(opened), 1)
+            db.execute("UPDATE dbos.workflow_status SET priority=100 WHERE workflow_uuid=%s",
+                       (f"complete-climb:{ready['id']}:1",))
+            db.execute("UPDATE dbos.workflow_status SET priority=1 WHERE workflow_uuid=%s",
+                       (f"complete-climb:{unchanged['id']}:1",))
+            work.prioritize_pending(db)
+            self.assertEqual(priority(ready), work.PREEMPT_PRIORITY)
+            self.assertEqual(priority(unchanged), 1)
+            self.assertLess(priority(ready), priority(unchanged))
