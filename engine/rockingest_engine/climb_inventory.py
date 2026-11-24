@@ -610,10 +610,13 @@ def commit(db, unit, result):
         errors = structural_errors(data['inventoryInput'], proposal)
         audit(db, None, 'climb_inventory.proposed', unit['id'], {'round': data['round'], 'sector': sector,
               'climbs': len(proposal['climbs']), 'structuralErrors': errors[:50]})
+        from .progress import mark
+        mark(db, 'sector_reading', unit['id'])
         if not errors:
             add_unit(db, unit['version_id'], VERIFY, str(unit['id']), {**base, 'round': data['round'],
                 'readUnitId': str(unit['id']), 'proposal': proposal, 'structuralErrors': []})
         else:
+            mark(db, 'sector_structural_reject', unit['id'])
             next_round(proposal, [{'target': 'inventory', 'problem': e, 'correction': 'Satisfy this rule.',
                                    'resolution': 'CORRECT'} for e in errors])
     else:
@@ -633,6 +636,8 @@ def commit(db, unit, result):
         audit(db, None, 'climb_inventory.verified' if verified or applied else 'climb_inventory.rejected', unit['id'],
               {'round': data['round'], 'sector': sector, 'findings': findings[:100], 'advisory': advisory[:100],
                'appliedUnresolved': bool(applied)})
+        from .progress import mark
+        mark(db, 'sector_check_accepted' if verified or applied else 'sector_check_rejected', unit['id'])
         if verified or applied:
             adopt(db, version, sector, data['readUnitId'], unit['id'], applied or data['proposal'], data['inputSha256'],
                   review={'advisory': advisory[:200], 'appliedUnresolved': findings if applied else []})
@@ -662,6 +667,8 @@ def adopt(db, version, sector, read_unit_id, verify_unit_id, proposal, input_sha
     db.execute('''INSERT INTO climb_inventories(version_id,sector_subject_id,policy,input_sha256,read_unit_id,verify_unit_id,
         inventory,inventory_sha256,structure) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
         (version['id'], sector, POLICY, input_sha, read_unit_id, verify_unit_id, Jsonb(proposal), sha, Jsonb(structure)))
+    from .progress import inventory_marks, mark_many
+    mark_many(db, inventory_marks(version['id'], sector, proposal))
     row = requirement(db, version, sector)
     if row['receipt'] is None:
         requirements.finish(db, row['id'], 'verified', receipt={'inventorySha256': sha, 'verificationId': str(verify_unit_id)})
@@ -1215,6 +1222,10 @@ def commit_rocks(db, unit, result):
         errors = rock_errors(data['rocksInput'], proposal)
         audit(db, None, 'climb_inventory.rocks_proposed', unit['id'], {'round': data['round'], 'sector': sector,
               'rocks': len(proposal['rocks']), 'structuralErrors': errors[:50]})
+        from .progress import mark
+        mark(db, 'rock_reading', unit['id'])
+        if errors:
+            mark(db, 'rock_structural_reject', unit['id'])
         if not errors:
             add_unit(db, unit['version_id'], VERIFY, str(unit['id']), {**base, 'round': data['round'],
                      'readUnitId': str(unit['id']), 'proposal': proposal})
@@ -1230,6 +1241,8 @@ def commit_rocks(db, unit, result):
             'resolution': 'CORRECT'}])
         audit(db, None, 'climb_inventory.rocks_verified' if not findings else 'climb_inventory.rocks_rejected', unit['id'],
               {'round': data['round'], 'sector': sector, 'findings': findings[:100]})
+        from .progress import mark
+        mark(db, 'rock_check_accepted' if not findings else 'rock_check_rejected', unit['id'])
         if not findings:
             adopt_rocks(db, version, sector, data['readUnitId'], unit['id'], data['proposal'], rock_recipe)
         else:
@@ -1292,6 +1305,8 @@ def adopt_rocks(db, version, sector, read_unit_id, verify_unit_id, proposal, roc
         'assignments': assignments}}
     db.execute('UPDATE climb_inventories SET structure=%s WHERE version_id=%s AND sector_subject_id=%s',
                (Jsonb(structure), version['id'], sector))
+    from .progress import mark_many, rock_marks
+    mark_many(db, rock_marks(version['id'], sector, proposal))
     fresh = [f for f in facts if not db.execute('SELECT 1 FROM decisions WHERE fact_id=%s AND fact_sha256=%s',
                                                 (f['id'], f['fact_sha256'])).fetchone()]
     if fresh:

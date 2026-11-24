@@ -68,6 +68,8 @@ def finish(db, identifier, state, *, receipt=None, reason=None):
         (state, Jsonb(receipt) if receipt is not None else None, reason, identifier,
          state, Jsonb(receipt) if receipt is not None else None, reason)).fetchone()
     if changed:
+        from .progress import mark
+        mark(db, 'requirement_' + str(current['kind']) + '_' + state, identifier)
         # Only current consumers are woken. Historical dependency edges remain
         # audit evidence, but cannot re-open a completed unrelated revision.
         db.execute(f'''UPDATE climb_work w SET generation=generation+1,updated_at=now(),

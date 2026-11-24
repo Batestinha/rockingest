@@ -922,6 +922,8 @@ def adopt(db, version, read_unit_id, verify_unit_id, proposal, input_sha, review
     db.execute('''INSERT INTO guide_outlines(version_id,policy,input_sha256,read_unit_id,verify_unit_id,outline,outline_sha256,structure)
         VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(version_id) DO NOTHING''',
         (version['id'], POLICY, input_sha, read_unit_id, verify_unit_id, Jsonb(proposal), outline_sha, Jsonb(structure)))
+    from .progress import mark_many, sector_marks
+    mark_many(db, sector_marks(version['id'], structure['nodes']))
     facts = [f for f in created if f and not db.execute(
         'SELECT 1 FROM decisions d WHERE d.fact_id=%s AND d.fact_sha256=%s', (f['id'], f['fact_sha256'])).fetchone()]
     if facts:

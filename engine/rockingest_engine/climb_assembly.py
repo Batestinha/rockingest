@@ -1229,11 +1229,18 @@ def reconcile_inventory(db,version,owner):
     imported = {item['id'] for item in owner['imports']}
     revisions = {r['id']: r['revision'] for state in owner.get('records', ()) for r in (state['record'],)
                  if r['id'] in imported and 'revision' in r and r.get('visibility') == 'PUBLIC'}
+    prior = db.execute('SELECT inventory,source_record_revisions FROM climb_reconciliation WHERE source_id=%s',
+                       (version['source_id'],)).fetchone()
     db.execute('''INSERT INTO climb_reconciliation(source_id,inventory,source_record_revisions,checked_at) VALUES(%s,%s,%s,now())
         ON CONFLICT(source_id) DO UPDATE SET inventory=excluded.inventory,source_record_revisions=excluded.source_record_revisions,checked_at=excluded.checked_at
         WHERE climb_reconciliation.inventory IS DISTINCT FROM excluded.inventory
         OR climb_reconciliation.source_record_revisions IS DISTINCT FROM excluded.source_record_revisions
         OR climb_reconciliation.checked_at<now()-interval '10 minutes' ''',(version['source_id'],Jsonb(owner['imports']),Jsonb(revisions)))
+    # Only a source that already had a ledger gets new clocks. The first stored
+    # inventory is the history we already count, not a burst of new deliveries.
+    if prior:
+        from .progress import mark_many, owner_outcome_marks
+        mark_many(db, owner_outcome_marks(prior['inventory'], prior['source_record_revisions'], owner['imports'], revisions))
 
 
 @DBOS.workflow(name='assemble_climbs', max_recovery_attempts=None)
