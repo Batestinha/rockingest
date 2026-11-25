@@ -964,6 +964,9 @@ def prioritize_pending(db):
         db.execute('''UPDATE dbos.workflow_status SET priority=%s
             WHERE workflow_uuid=ANY(%s) AND status='ENQUEUED' AND priority IS DISTINCT FROM %s''',
             (PREEMPT_PRIORITY, ready, PREEMPT_PRIORITY))
+    else:
+        from .line_recovery_schedule import reassess
+        guarded(db, 'final_line_reassessment', reassess, timeout_seconds=2)
     if lane_seated:
         return
     # A climb held only for a person's review, whose proposal that person approved after

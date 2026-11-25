@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from psycopg.types.json import Jsonb
 from rockingest_engine import climb_requirements, fairness_budget, interpretation_schedule, line_recovery_schedule as line
-from rockingest_engine.db import add_unit, audit, connect, uid
+from rockingest_engine.db import add_unit, audit, connect, enqueue, uid
 from rockingest_engine.yielded_recovery import RETRIED
 
 
@@ -125,6 +125,42 @@ class LineRecoveryBindings(unittest.TestCase):
             db.execute("UPDATE interpretation_units SET state='verifying',revision_id=%s WHERE id=%s", (revised, root))
             review = unit('review_interpretation', revised)
             self.assertEqual(waits(review, repair), {review['id']: [direct]})
+            with db.transaction(force_rollback=True):
+                db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE queue_name='climbs' AND status='ENQUEUED'")
+                scoped, scoped_requirement = climb('p6', [assessment])
+                yielded('p6', 'same slice')
+                keys = {}
+                for waiter in (direct, scoped, wrong_slice, other_gate):
+                    db.execute("UPDATE climb_work SET generation=4,queued_generation=4 WHERE id=%s", (waiter,))
+                    keys[waiter] = f'complete-climb:{waiter}:4'
+                    enqueue(db, 'complete_climb', keys[waiter], [waiter, 4], queue='climbs', priority=100)
+                fairness_budget.record(db, line.FLOOR, review, {'climbWorkIds': list(keys),
+                    'rootId': root, 'qualifiedUnitId': review['id']})
+                def promoted():
+                    line.reassess(db)
+                    return {entry['workflow_uuid'] for entry in db.execute("""SELECT workflow_uuid FROM dbos.workflow_status
+                        WHERE workflow_uuid=ANY(%s) AND priority=-1""", (list(keys.values()),))}
+                self.assertEqual(promoted(), set(), 'a dispatched review owes an answer')
+                db.execute("""UPDATE units SET completed_at=now(),receipt='{"progress":{"advanced":true}}' WHERE id=%s""",
+                           (review['id'],))
+                self.assertEqual(promoted(), set(), 'the page is still busy')
+                db.execute("""UPDATE units SET completed_at=now(),receipt='{}' WHERE id=%s""", (other['id'],))
+                with db.transaction(force_rollback=True):
+                    audit(db, None, 'rocksuite.climb_work.completed', scoped, {})
+                    self.assertEqual(promoted(), {keys[direct]}, 'the other climb has already judged this evidence')
+                first = promoted()
+                self.assertEqual(len(first), 1)
+                self.assertEqual(promoted(), first, 'one queued reassessment at a time')
+                db.execute("UPDATE dbos.workflow_status SET priority=100 WHERE workflow_uuid=ANY(%s)", (list(first),))
+                second = promoted()
+                self.assertEqual(len(second), 1)
+                self.assertEqual(first | second, {keys[direct], keys[scoped]})
+                db.execute("UPDATE dbos.workflow_status SET priority=100 WHERE workflow_uuid=ANY(%s)", (list(second),))
+                self.assertEqual(promoted(), set(), 'a review can advance each existing ticket once')
+                self.assertEqual(db.execute("SELECT count(*) n FROM audit WHERE resource_id=%s AND action=%s",
+                                            (direct, line.REASSESS)).fetchone()['n'], 1)
+                self.assertIsNone(db.execute("SELECT receipt FROM climb_requirements WHERE id=%s",
+                                             (scoped_requirement['id'],)).fetchone()['receipt'])
             db.execute("INSERT INTO climb_source_rebuilds(id,source_id,actor_id,reason) VALUES(%s,%s,%s,'fixture')",
                        (uid(), source, uid()))
             self.assertEqual(waits(review), {})

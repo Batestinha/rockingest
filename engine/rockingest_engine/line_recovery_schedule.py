@@ -103,3 +103,74 @@ def choose(candidates, ranked):
         cost = expected_seconds(c, ranked.get('durations'))
         return -len(waits[str(c['id'])]) / cost, c['eligible_at'], c['ordinal'], str(c['id'])
     return min(eligible, key=order)
+
+
+REASSESS = 'rocksuite.final_line_reassessment'
+
+# The admission receipt identifies the page and the consumers that justified
+# its turn. Recheck each still-current binding after the review advances. The
+# existing ticket may predate that evidence by hours.
+REASSESS_SQL = f"""WITH picks AS MATERIALIZED (
+    SELECT details FROM audit WHERE resource_id=%(resource)s AND action=%(pick)s
+    AND created_at>now()-interval '1 day' AND details->>'floor'=%(floor)s
+    ORDER BY created_at DESC LIMIT 96),
+    reviews AS MATERIALIZED (
+        SELECT u.id, u.version_id, u.completed_at, i.id root, i.revision_id,
+            p.details->>'qualifiedUnitId' qualified, p.details->'climbWorkIds' waiters
+        FROM picks p JOIN units u ON u.id=(p.details->>'unitId')::uuid
+        JOIN interpretation_units i ON i.id=(p.details->>'rootId')::uuid AND i.version_id=u.version_id
+        WHERE u.kind='review_interpretation' AND u.error_code IS NULL AND u.completed_at IS NOT NULL
+        AND u.input->>'revisionId'=i.revision_id::text AND u.receipt IS NOT NULL
+        AND (u.receipt#>>'{{progress,advanced}}'='true' OR EXISTS (
+            SELECT 1 FROM audit closed WHERE closed.resource_id=i.id AND closed.action='rocksuite.native_requirement_completed'
+            AND closed.details->>'workId'=u.id::text))
+        AND NOT EXISTS (SELECT 1 FROM units busy WHERE busy.input->>'rootId'=i.id::text AND busy.receipt IS NULL))
+    SELECT q.workflow_uuid, w.id work_id, r.id requirement_id, review.id review_id
+    FROM reviews review CROSS JOIN LATERAL jsonb_array_elements_text(review.waiters) affected(id)
+    JOIN climb_work w ON w.id=affected.id::uuid AND w.version_id=review.version_id
+    JOIN versions v ON v.id=w.version_id AND v.source_id=w.source_id AND v.current
+    JOIN sources s ON s.id=w.source_id AND s.climb_workflow='requirements-v1' AND s.retired_at IS NULL
+    JOIN climb_dependencies d ON d.work_id=w.id AND d.generation={current_generation_sql('w')} AND d.blocking
+    JOIN climb_requirements r ON r.id=d.requirement_id AND r.version_id=w.version_id
+    JOIN dbos.workflow_status q ON q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
+    WHERE q.queue_name='climbs' AND q.name='complete_climb' AND q.status='ENQUEUED' AND q.priority IN (1,100)
+    AND w.queued_generation>w.completed_generation
+    AND w.state='blocked' AND w.blocker IN ('["pending_work:line"]'::jsonb,'["recovery_stalled:line"]'::jsonb)
+    AND (w.retry_at IS NULL OR w.retry_at<=now()) AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
+    AND NOT EXISTS (SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=s.id AND h.released_at IS NULL)
+    AND r.kind='omission:line' AND r.state='pending' AND r.receipt IS NULL
+    AND (r.work_ids && ARRAY[review.id,review.qualified::uuid] OR EXISTS (
+        SELECT 1 FROM interpretation_revisions rev WHERE rev.id=review.revision_id AND rev.work_id=ANY(r.work_ids))
+        OR EXISTS (SELECT 1 FROM audit a WHERE a.resource_id=review.root AND a.action=%(yielded)s
+            AND a.details->>'code'=%(busy)s AND (a.details#>'{{sharedOmission,kinds}}') ? r.kind
+            AND a.details#>>'{{sharedOmission,climbId}}'=r.input->>'climbId'
+            AND a.details#>>'{{sharedOmission,assessmentId}}'=ANY(r.work_ids::text[])))
+    AND NOT EXISTS (SELECT 1 FROM climb_dependencies other JOIN climb_requirements pending ON pending.id=other.requirement_id
+        WHERE other.work_id=w.id AND other.generation=d.generation AND other.blocking AND other.requirement_id<>r.id
+        AND NOT (pending.state IN ('verified','absent') AND pending.receipt IS NOT NULL))
+    AND NOT EXISTS (SELECT 1 FROM audit last WHERE last.resource_id=w.id AND last.action='rocksuite.climb_work.completed'
+        AND last.created_at>=review.completed_at
+        AND coalesce((last.details->>'receiptCheckStartedAt')::timestamptz,last.created_at)>=review.completed_at)
+    AND NOT EXISTS (SELECT 1 FROM audit used WHERE used.resource_id=w.id AND used.action=%(reassess)s
+        AND used.details->>'reviewId'=review.id::text)
+    ORDER BY review.completed_at,w.id LIMIT 1 FOR UPDATE OF q SKIP LOCKED"""
+
+
+def reassess(db):
+    from .climb_work import PREEMPT_PRIORITY
+    from .db import audit
+
+    # Share the existing completion priority. Leave one ticket at this priority
+    # at a time while normal discovery and aged batches continue to run.
+    if not db.execute("SELECT pg_try_advisory_xact_lock(hashtext(%s)) acquired", (REASSESS,)).fetchone()['acquired']:
+        return
+    if db.execute("""SELECT 1 FROM dbos.workflow_status WHERE queue_name='climbs' AND status='ENQUEUED'
+            AND priority=%s LIMIT 1""", (PREEMPT_PRIORITY,)).fetchone():
+        return
+    pick = db.execute(REASSESS_SQL, {'resource': fairness_budget.RESOURCE, 'pick': fairness_budget.PICK,
+        'floor': FLOOR, 'yielded': YIELDED, 'busy': BUSY, 'reassess': REASSESS}).fetchone()
+    if pick:
+        db.execute("UPDATE dbos.workflow_status SET priority=%s WHERE workflow_uuid=%s",
+                   (PREEMPT_PRIORITY, pick['workflow_uuid']))
+        audit(db, None, REASSESS, pick['work_id'], {'reviewId': str(pick['review_id']),
+              'requirementId': str(pick['requirement_id']), 'workflowId': pick['workflow_uuid']})
