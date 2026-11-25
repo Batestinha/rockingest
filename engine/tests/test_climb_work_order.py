@@ -634,4 +634,4 @@ class SharedSectorQuestionsEnterTheWindow(unittest.TestCase):
         self.assertIn('WHEN s.id IS NOT NULL THEN 2', sql)
         self.assertIn('ORDER BY e.access DESC NULLS LAST,e.climbs DESC NULLS LAST', sql, 'access first, then the climbs it holds')
         self.assertNotIn("input->>'assessmentScope'", sql, 'never read from the 15-25 KB inputs')
-        self.assertEqual(params[3], 'v')
+        self.assertEqual(params['version'], 'v')
