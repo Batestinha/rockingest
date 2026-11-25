@@ -183,6 +183,9 @@ def reassess(db):
         return
     pick = db.execute(REASSESS_SQL, {'resource': fairness_budget.RESOURCE, 'pick': fairness_budget.PICK,
         'floor': FLOOR, 'yielded': YIELDED, 'busy': BUSY, 'reassess': REASSESS}).fetchone()
+    if not pick:
+        from .climb_release import photo_reassessment
+        pick = photo_reassessment(db, REASSESS)
     if pick:
         db.execute("UPDATE dbos.workflow_status SET priority=%s WHERE workflow_uuid=%s",
                    (PREEMPT_PRIORITY, pick['workflow_uuid']))

@@ -531,9 +531,8 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             engine_db.dispatch_units(db,f['version'],v2=True,ordering=False)
             queued=self.queued(db,verify)
             self.assertEqual(queued['status'],'ENQUEUED','it goes beside the queued read')
-            self.assertEqual(queued['priority'],lanes.waking_priority(12),'the tier of the 12 climbs its photo holds')
-            self.assertLess(queued['priority'],lanes.map_priority(db,{'kind':'map_calibration','input':{}}),
-                            'ahead of map calibration that wakes nobody')
+            self.assertEqual(queued['priority'],lanes.DIRECT_PRIORITY,
+                             'ordinary topo verification keeps the idle tier beside the extract lane')
             self.assertEqual(lanes.live_priority(db,{'id':verify,'kind':'climb_topo_verify','version_id':f['version'],'input':{}}),
                              queued['priority'],'re-tiering keeps the media tier')
             engine_db.dispatch_units(db,f['version'],v2=True,ordering=False)

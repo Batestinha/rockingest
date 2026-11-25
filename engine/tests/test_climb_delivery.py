@@ -619,7 +619,7 @@ class ClimbDeliveryTests(unittest.TestCase):
                     self.assertIsNone(climb_release.dispatch_final_question(db),
                                       'a clean-topo review does not take the delivery seat')
                     unit = db.execute('SELECT * FROM units WHERE id=%s', (review,)).fetchone()
-                    self.assertFalse(source_inference_order.admitted_at_dispatch(db, unit) if unit.get('workflow_id') else True)
+                    self.assertIsNone(unit['workflow_id'])
                     with db.transaction(force_rollback=True):
                         db.execute("UPDATE climb_work SET blocker='[\"operator_held:photo\"]' WHERE id=%s",(work,))
                         self.assertFalse(source_inference_order.admitted_at_dispatch(db,unit))
@@ -630,8 +630,57 @@ class ClimbDeliveryTests(unittest.TestCase):
             rows = db.execute('SELECT workflow_uuid,priority FROM dbos.workflow_status WHERE workflow_uuid=ANY(%s) ORDER BY priority',
                               ([ordinary_workflow, f'unit:{review}:0'],)).fetchall()
             self.assertEqual([r['priority'] for r in rows], [9])
+
             self.assertEqual(db.execute('SELECT state,receipt FROM climb_requirements WHERE id=%s',
                                         (requirement['id'],)).fetchone(), {'state': 'pending', 'receipt': None})
+
+            # The same reviewed source trace can become the only way to deliver
+            # a line. The staged original is already present in this generation.
+            climb_requirements.attach(db, work, 2, [requirement], blocking=False)
+            db.execute('UPDATE climb_work SET blocker=%s WHERE id=%s', (Jsonb(['pending_work:line']), work))
+            line = climb_requirements.require(db, f['version'], subject, 'omission:line', {'climbId': 'p15'})
+            climb_requirements.attach(db, work, 2, [line])
+            staged = climb_requirements.require(db, f['version'], 'asset:' + asset, 'media-staging', {'assetId': asset})
+            climb_requirements.attach(db, work, 2, [staged])
+            with patch.dict(climb_release._cache, {'at': None}):
+                self.assertIsNone(climb_release.dispatch_final_question(db))
+            climb_requirements.finish(db, staged['id'], 'verified', receipt={'assetId': asset})
+            db.execute('UPDATE climb_media_assets SET receipt=%s WHERE asset_id=%s', (Jsonb({'sha256': f['sha']}), asset))
+            with patch.dict(climb_release._cache, {'at': None}):
+                self.assertIn(work, climb_release._current(db)['line_climbs'])
+                for sql, args in [
+                    ('UPDATE climb_work SET subject_id=%s WHERE id=%s', (uid(), work)),
+                    ('UPDATE units SET receipt=NULL WHERE id=%s', (cleanup,)),
+                    ("UPDATE units SET eligible_at=now()+interval '1 hour' WHERE id=%s", (review,)),
+                    ("UPDATE units SET input=jsonb_set(input,'{lines}','[]') WHERE id=%s", (review,)),
+                    ("INSERT INTO climb_source_rebuilds(id,source_id,reason) VALUES(%s,%s,'test')", (uid(), f['source'])),
+                ]:
+                    with self.subTest(photo_gate=sql), db.transaction(force_rollback=True):
+                        db.execute(sql, args)
+                        self.assertIsNone(climb_release.dispatch_final_question(db))
+                with db.transaction(force_rollback=True):
+                    other = climb_requirements.require(db, f['version'], subject, 'omission:name', {'element': 'name'})
+                    climb_requirements.attach(db, work, 2, [other])
+                    self.assertIsNone(climb_release.dispatch_final_question(db))
+                with db.transaction(force_rollback=True):
+                    from rockingest_engine import fairness_budget
+                    fairness_budget.record(db, climb_release.LINE_PHOTO_FLOOR, {'id': review, 'kind': 'climb_topo_verify'})
+                    self.assertIsNone(climb_release.dispatch_final_question(db))
+                self.assertEqual(climb_release.dispatch_final_question(db), f'unit:{review}:0')
+                dispatched = db.execute('SELECT * FROM units WHERE id=%s', (review,)).fetchone()
+                self.assertTrue(source_inference_order.admitted_at_dispatch(db, dispatched))
+                db.execute('UPDATE climb_work SET blocker=%s WHERE id=%s', (Jsonb(['operator_held:line']), work))
+                self.assertFalse(source_inference_order.admitted_at_dispatch(db, dispatched))
+                db.execute('UPDATE climb_work SET blocker=%s WHERE id=%s', (Jsonb(['pending_work:line']), work))
+                ticket = f'complete-climb:{work}:3'
+                enqueue(db, 'complete_climb', ticket, [work, 3], queue='climbs', priority=100)
+                from rockingest_engine import line_recovery_schedule
+                line_recovery_schedule.reassess(db)
+                self.assertEqual(db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s', (ticket,)).fetchone()['priority'], 100)
+                climb_requirements.finish(db, requirement['id'], 'verified', receipt={'preparation': {'outcome': 'CLEANED'}})
+                line_recovery_schedule.reassess(db)
+                self.assertEqual(db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s', (ticket,)).fetchone()['priority'], -1)
+
 
     def check_final_quota_reentry(self, db, unit, dispatch):
         blocked, alternate = uid(), uid()

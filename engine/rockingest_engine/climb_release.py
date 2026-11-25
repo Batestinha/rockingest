@@ -27,7 +27,8 @@ _cache = {'at': None, 'tiers': {}, 'one_answer_climbs': [], 'photo_climbs': []}
 NEEDED_SQL = f'''SELECT cw.id AS climb,
     array_agg(DISTINCT u.id::text) FILTER (WHERE u.id IS NOT NULL AND u.receipt IS NULL) AS open_units,
     count(DISTINCT r.id)=1 AND bool_and(r.kind='photo-preparation' AND r.state='pending'
-        AND r.receipt IS NULL AND cardinality(r.work_ids)=0) AS only_photo
+        AND r.receipt IS NULL AND cardinality(r.work_ids)=0) AS only_photo,
+    count(DISTINCT r.id)=1 AND bool_and(r.kind='omission:line' AND r.state='pending' AND r.receipt IS NULL) AS only_line
     FROM climb_work cw
     JOIN climb_dependencies d ON d.work_id=cw.id AND d.blocking AND d.generation={current_generation_sql('cw')}
     JOIN climb_requirements r ON r.id=d.requirement_id AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL)
@@ -58,7 +59,8 @@ def _current(db, clock=time.monotonic):
         rows = db.execute(NEEDED_SQL).fetchall()
         _cache.update(at=now, tiers=tiers_from(rows),
                       one_answer_climbs=[str(r['climb']) for r in rows if len(r['open_units'] or []) == 1],
-                      photo_climbs=[str(r['climb']) for r in rows if r.get('only_photo')])
+                      photo_climbs=[str(r['climb']) for r in rows if r.get('only_photo')],
+                      line_climbs=[str(r['climb']) for r in rows if r.get('only_line')])
     return _cache
 
 
@@ -149,8 +151,35 @@ FINAL_PHOTO_SQL = (PHOTO_READY_SQL +
     ' AND w.id=ANY(%s::uuid[]) ORDER BY w.last_progress_at DESC,w.id LIMIT 128')
 PHOTO_PROBE_LIMIT = 16
 PHOTO_ADMITTED = 'rocksuite.final_photo_admitted'
-FINAL_PHOTO_CONFIRM_SQL = (PHOTO_READY_SQL +
-    ' AND w.id=%s AND r.id=%s LIMIT 1 FOR NO KEY UPDATE OF v,w,r SKIP LOCKED')
+
+
+# A staged original can deliver immediately. When the source actually contains a
+# drawn line, the owner also needs its trace registered to verified display pixels.
+# Assembly already bound that trace to this climb and photo. Only its independent
+# review can make this particular drawing available.
+LINE_PHOTO_FLOOR = 'final_line_photo'
+LINE_PHOTO_INTERVAL = 1800
+LINE_PHOTO_BINDING = f"""SELECT w.id work_id,r.id requirement_id,line.id line_id,w.version_id,r.input,r.updated_at
+    FROM climb_work w JOIN versions v ON v.id=w.version_id AND v.source_id=w.source_id AND v.current
+    JOIN sources s ON s.id=w.source_id AND s.climb_workflow='requirements-v1' AND s.retired_at IS NULL
+    JOIN climb_dependencies d ON d.work_id=w.id AND d.generation={current_generation_sql('w')} AND NOT d.blocking
+    JOIN climb_requirements r ON r.id=d.requirement_id AND r.version_id=v.id AND r.kind='photo-preparation'
+    JOIN climb_dependencies owed ON owed.work_id=w.id AND owed.generation=d.generation AND owed.blocking
+    JOIN climb_requirements line ON line.id=owed.requirement_id AND line.version_id=v.id AND line.kind='omission:line'
+    WHERE w.state IN ('blocked','pending') AND w.blocker IN ('["pending_work:line"]'::jsonb,'["recovery_stalled:line"]'::jsonb)
+    AND (w.retry_at IS NULL OR w.retry_at<=now()) AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
+    AND r.input->>'displayPolicy'='clean-topo-pixels-v1'
+    AND r.input->'lines' @> jsonb_build_array(jsonb_build_object('subjectId',w.subject_id::text))
+    AND line.state='pending' AND line.receipt IS NULL
+    AND EXISTS (SELECT 1 FROM climb_dependencies staged JOIN climb_requirements asset ON asset.id=staged.requirement_id
+        WHERE staged.work_id=w.id AND staged.generation=d.generation AND asset.version_id=v.id AND asset.kind='media-staging'
+        AND asset.state='verified' AND asset.receipt IS NOT NULL AND asset.input->>'assetId'=r.input->>'assetId')
+    AND NOT EXISTS (SELECT 1 FROM climb_dependencies b JOIN climb_requirements pending ON pending.id=b.requirement_id
+        WHERE b.work_id=w.id AND b.generation=d.generation AND b.blocking AND b.requirement_id<>line.id
+        AND NOT (pending.state IN ('verified','absent') AND pending.receipt IS NOT NULL))
+    AND NOT EXISTS (SELECT 1 FROM climb_source_rebuilds hold WHERE hold.source_id=s.id AND hold.released_at IS NULL)"""
+
+LINE_PHOTO_SQL = LINE_PHOTO_BINDING+" AND r.state='pending' AND r.receipt IS NULL"
 
 
 def _final_photo(db, shortlist, quota_snapshot):
@@ -158,7 +187,19 @@ def _final_photo(db, shortlist, quota_snapshot):
 
     if not shortlist:
         return None
-    candidates = db.execute(FINAL_PHOTO_SQL, (shortlist,)).fetchall()
+    from . import fairness_budget
+    if db.execute("""SELECT 1 FROM audit WHERE resource_id=%s AND action=%s AND details->>'floor'=%s
+            AND created_at>now()-make_interval(secs=>%s) LIMIT 1""",
+            (fairness_budget.RESOURCE, fairness_budget.PICK, LINE_PHOTO_FLOOR, LINE_PHOTO_INTERVAL)).fetchone():
+        return None
+    candidates = db.execute(LINE_PHOTO_SQL + """
+        AND w.id=ANY(%s::uuid[]) AND EXISTS (SELECT 1 FROM units u WHERE u.version_id=w.version_id AND u.kind='climb_topo_verify'
+            AND u.input->>'assetId'=r.input->>'assetId' AND u.input->'lines'=r.input->'lines' AND u.receipt IS NULL
+            AND u.workflow_id IS NULL AND u.input#>>'{topoVerification,stage}'='review' AND (u.retry_at IS NULL OR u.retry_at<=now()))
+        ORDER BY EXISTS (SELECT 1 FROM climb_work served WHERE served.source_id=w.source_id AND served.state='imported'),
+                 EXISTS (SELECT 1 FROM audit past WHERE past.resource_id=w.id AND past.action='rocksuite.climb_work.completed'
+                    AND past.details->>'state'='imported'),
+                 w.last_progress_at,w.id,r.id LIMIT 128""", (shortlist,)).fetchall()
     seen = set()
     for item in candidates:
         if item['requirement_id'] in seen:
@@ -193,10 +234,12 @@ def _photo_candidate(db, item, quota_snapshot):
     unit = db.execute(f'''WITH latest AS MATERIALIZED (
         SELECT id FROM units WHERE version_id=%s AND kind='climb_topo_verify'
         AND input_key=ANY(%s) ORDER BY ordinal DESC LIMIT 1)
-        SELECT u.id,u.kind,u.attempt,u.error_code,u.input,c.receipt AS cleanup_receipt,a.sha256 AS original_sha
+        SELECT u.id,u.version_id,u.kind,u.attempt,u.error_code,u.input,c.receipt AS cleanup_receipt,a.sha256 AS original_sha
         FROM latest JOIN units u USING (id)
-        JOIN units c ON c.id=(u.input->>'cleanupId')::uuid
-        JOIN climb_media_assets a ON a.asset_id=(u.input->>'assetId')::uuid
+        JOIN units c ON c.id=(u.input->>'cleanupId')::uuid AND c.version_id=u.version_id
+            AND c.kind='climb_topo_cleanup' AND c.completed_at IS NOT NULL AND c.error_code IS NULL
+            AND c.input->>'assetId'=u.input->>'assetId' AND c.input->>'originalSha256'=u.input->>'originalSha256'
+        JOIN climb_media_assets a ON a.asset_id=(u.input->>'assetId')::uuid AND a.receipt->>'sha256'=a.sha256
         WHERE {NATIVE_DUE_SQL}
         FOR UPDATE OF u SKIP LOCKED''',
         (item['version_id'], climb_topo_review.keys(root))).fetchone()
@@ -212,8 +255,9 @@ def _photo_candidate(db, item, quota_snapshot):
     if climb_topos.reusable(db, item['version_id'], asset_id, lines):
         return None
     # Recheck current generation, source eligibility and holds under locks.
-    current = db.execute(FINAL_PHOTO_CONFIRM_SQL,
-                         (item['work_id'], item['requirement_id'])).fetchone()
+    current = db.execute(LINE_PHOTO_SQL + """
+        AND w.id=%s AND r.id=%s AND line.id=%s LIMIT 1 FOR NO KEY UPDATE OF v,w,r,line SKIP LOCKED""",
+        (item['work_id'], item['requirement_id'], item['line_id'])).fetchone()
     if not current or current['input'] != data:
         return None
     if not _quota_route_available(db, unit, quota_snapshot):
@@ -221,9 +265,12 @@ def _photo_candidate(db, item, quota_snapshot):
     workflow = f"unit:{unit['id']}:{unit['attempt']}"
     db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, unit['id']))
     enqueue(db, 'unit', workflow, [str(unit['id']), unit['attempt']], queue='inference', priority=ONE_ANSWER_PRIORITY)
-    audit(db, None, PHOTO_ADMITTED, unit['id'],
-          {'workId': str(item['work_id']), 'requirementId': str(item['requirement_id']),
-           'workflowId': workflow, 'priority': ONE_ANSWER_PRIORITY})
+    details = {'workId': str(item['work_id']), 'requirementId': str(item['requirement_id']),
+               'lineRequirementId': str(item['line_id']), 'assetId': asset_id,
+               'workflowId': workflow, 'priority': ONE_ANSWER_PRIORITY}
+    audit(db, None, PHOTO_ADMITTED, unit['id'], details)
+    from . import fairness_budget
+    fairness_budget.record(db, LINE_PHOTO_FLOOR, unit, details)
     return workflow
 
 
@@ -235,12 +282,42 @@ def photo_admitted(db, unit):
     if not ticket:
         return False
     details = ticket['details']
-    current = db.execute(PHOTO_READY_SQL+' AND w.id=%s AND r.id=%s LIMIT 1',
-                         (details['workId'], details['requirementId'])).fetchone()
+    if details.get('lineRequirementId'):
+        current = db.execute(LINE_PHOTO_SQL+' AND w.id=%s AND r.id=%s AND line.id=%s LIMIT 1',
+            (details['workId'], details['requirementId'], details['lineRequirementId'])).fetchone()
+    else:
+        current = db.execute(PHOTO_READY_SQL+' AND w.id=%s AND r.id=%s LIMIT 1',
+                             (details['workId'], details['requirementId'])).fetchone()
     if not current or current['version_id'] != unit['version_id']:
         return False
     required = current['input']
     return required.get('assetId') == unit['input'].get('assetId') and required.get('lines') == unit['input'].get('lines')
+
+
+def photo_reassessment(db, action):
+    from . import fairness_budget
+    # A clean photo can settle a line even when its earlier page recheck is still
+    # open. Reuse the exact current binding and the existing one-ticket allowance.
+    return db.execute("""WITH picks AS MATERIALIZED (
+        SELECT details FROM audit WHERE resource_id=%s AND action=%s AND details->>'floor'=%s
+        AND created_at>now()-interval '1 day' ORDER BY created_at DESC LIMIT 48)
+        SELECT q.workflow_uuid,b.work_id,b.line_id requirement_id,u.id review_id
+        FROM picks p JOIN units u ON u.id=(p.details->>'unitId')::uuid
+        CROSS JOIN LATERAL ("""+LINE_PHOTO_BINDING+"""
+            AND w.id=(p.details->>'workId')::uuid AND line.id=(p.details->>'lineRequirementId')::uuid
+            AND r.id=(p.details->>'requirementId')::uuid AND r.state='verified' AND r.receipt ? 'preparation'
+            AND r.receipt#>>'{preparation,outcome}' IN ('CLEANED','ALREADY_CLEAN') OFFSET 0) b
+        JOIN climb_work w ON w.id=b.work_id
+        JOIN dbos.workflow_status q ON q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
+        WHERE u.version_id=b.version_id AND u.kind='climb_topo_verify'
+        AND q.name='complete_climb' AND q.queue_name='climbs' AND q.status='ENQUEUED' AND q.priority IN (1,100)
+        AND w.queued_generation>w.completed_generation
+        AND NOT EXISTS (SELECT 1 FROM audit last WHERE last.resource_id=w.id AND last.action='rocksuite.climb_work.completed'
+            AND last.created_at>=b.updated_at AND coalesce((last.details->>'receiptCheckStartedAt')::timestamptz,last.created_at)>=b.updated_at)
+        AND NOT EXISTS (SELECT 1 FROM audit used WHERE used.resource_id=w.id AND used.action=%s
+            AND used.details->>'reviewId'=u.id::text)
+        ORDER BY b.updated_at,w.id LIMIT 1 FOR UPDATE OF q SKIP LOCKED""",
+        (fairness_budget.RESOURCE, fairness_budget.PICK, LINE_PHOTO_FLOOR, action)).fetchone()
 
 
 def _quota_route_available(db, unit, snapshot):
@@ -280,8 +357,11 @@ def dispatch_final_question(db):
         return None
     current = _current(db)
     quota_snapshot = {}
-    # Topo cleaning no longer takes the priority-3 seat. The original photograph
-    # is delivered first; the clean replacement runs at the idle tier.
+    # At most one existing final-answer position per half hour goes to the
+    # checked, cleaned photo that can supply a climb's only missing line.
+    photo = _final_photo(db, current.get('line_climbs', []), quota_snapshot)
+    if photo:
+        return photo
     return _final_omission(db, current['one_answer_climbs'], quota_snapshot)
 
 
