@@ -290,6 +290,7 @@ def work(model, deadline):
         try:
             # Versions whose cleanups preparation() admitted none of in this run (see below).
             passed = []
+            check_final_line = True
             while time.monotonic() < deadline:
                 busy = host_busy(deadline=deadline)
                 if busy:
@@ -303,7 +304,13 @@ def work(model, deadline):
                     from .climb_work import preparation_sql
                     from .climb_work_order import preparation,record_admission
                     unit = None
+                    if check_final_line:
+                        from .climb_release import final_line_cleanup
+                        unit = final_line_cleanup(db)
+                        check_final_line = False
                     for _ in range(PASS_LIMIT):
+                        if unit:
+                            break
                         # Match interpretation admission: finish the oldest source
                         # family first, including files discovered by that source.
                         # Assembly timing must not reorder sources' image work.

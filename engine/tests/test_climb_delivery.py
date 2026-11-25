@@ -199,7 +199,8 @@ class ClimbDeliveryTests(unittest.TestCase):
         def observe(data,*args):
             from rockingest_engine.topo_repair import RepairYielded
             seen.append(data['photo']);raise RepairYielded()
-        with patch.object(climb_topos,'clean',observe):climb_topos.work('unused-test-model',time.monotonic()+5)
+        with patch.object(climb_topos,'host_busy',return_value=None), patch.object(climb_topos,'clean',observe):
+            climb_topos.work('unused-test-model',time.monotonic()+5)
         self.assertEqual(seen,['first-correction'])
         with connect() as db:db.execute("DELETE FROM units WHERE version_id=%s AND kind='climb_topo_cleanup'",(f['version'],))
 
@@ -525,7 +526,11 @@ class ClimbDeliveryTests(unittest.TestCase):
         with connect() as db, db.transaction(force_rollback=True):
             db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=%s", (f['source'],))
             db.execute('UPDATE settings SET paused=false WHERE id=1')
-            work, subject, asset = uid(), uid(), uid()
+            work, subject = uid(), uid()
+            image = io.BytesIO()
+            Image.new('RGB', (100, 100), '#' + work[:6]).save(image, 'PNG')
+            sha = blobs.put(image.getvalue())
+            asset = assets.asset_id(sha)
             lines = [{'subjectId': subject, 'label': '15', 'points': [{'x': 0.2, 'y': 0.3}, {'x': 0.5, 'y': 0.7}]}]
             root = climb_topos.key(asset, lines)
             db.execute('''INSERT INTO climb_work(id,source_id,version_id,subject_id,state,generation,
@@ -533,15 +538,16 @@ class ClimbDeliveryTests(unittest.TestCase):
                 VALUES(%s,%s,%s,%s,'blocked',3,3,2,%s)''',
                 (work, f['source'], f['version'], subject, Jsonb(['unfinished_media:' + subject])))
             db.execute('''INSERT INTO climb_media_assets(asset_id,version_id,sha256,mime_type,width,height,image_blob)
-                VALUES(%s,%s,%s,'image/png',100,100,%s)''', (asset, f['version'], f['sha'], f['sha']))
-            cleaned = {'attempted': True, 'maskOutcome': 'INK_REMOVED', 'imageBlob': f['sha'], 'lines': lines}
+                VALUES(%s,%s,%s,'image/png',100,100,%s)''', (asset, f['version'], sha, sha))
+            cleaned = {'attempted': True, 'maskOutcome': 'INK_REMOVED', 'imageBlob': sha, 'imageSha256': sha,
+                       'width': 100, 'height': 100, 'lines': lines}
             cleanup = add_unit(db, f['version'], 'climb_topo_cleanup', root,
-                               {'assetId': asset, 'lines': lines, 'originalSha256': f['sha']})
+                               {'assetId': asset, 'lines': lines, 'originalSha256': sha})
             db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s', (Jsonb(cleaned), cleanup))
             review = add_unit(db, f['version'], 'climb_topo_verify', root,
                               climb_topo_review.input_for({'assetId': asset, 'lines': lines,
-                                  'originalSha256': f['sha'], 'cleanupId': cleanup, 'result': cleaned,
-                                  'images': [f['sha'], f['sha']]}, root))
+                                  'originalSha256': sha, 'imageBlob': sha, 'sourcePages': [1], 'cleanupId': cleanup, 'result': cleaned,
+                                  'images': [sha, sha]}, root))
             requirement = climb_requirements.require(db, f['version'], 'photo:' + asset,
                 'photo-preparation', {'assetId': asset, 'lines': lines,
                                       'displayPolicy': climb_topos.DISPLAY_POLICY})
@@ -598,7 +604,7 @@ class ClimbDeliveryTests(unittest.TestCase):
                     ink = add_unit(db, f['version'], 'climb_topo_verify',
                         climb_topo_review.step_key(root, 'ink'),
                         {**climb_topo_review.input_for({'assetId': asset, 'lines': lines,
-                            'originalSha256': f['sha'], 'cleanupId': cleanup, 'result': cleaned}, root),
+                            'originalSha256': sha, 'cleanupId': cleanup, 'result': cleaned}, root),
                          'topoVerification': {'policy': climb_topo_review.POLICY,
                              'stage': 'ink', 'rootKey': root, 'baseKey': root}})
                     self.assertNotEqual(ink, review)
@@ -645,7 +651,7 @@ class ClimbDeliveryTests(unittest.TestCase):
             with patch.dict(climb_release._cache, {'at': None}):
                 self.assertIsNone(climb_release.dispatch_final_question(db))
             climb_requirements.finish(db, staged['id'], 'verified', receipt={'assetId': asset})
-            db.execute('UPDATE climb_media_assets SET receipt=%s WHERE asset_id=%s', (Jsonb({'sha256': f['sha']}), asset))
+            db.execute('UPDATE climb_media_assets SET receipt=%s WHERE asset_id=%s', (Jsonb({'sha256': sha}), asset))
             with patch.dict(climb_release._cache, {'at': None}):
                 self.assertIn(work, climb_release._current(db)['line_climbs'])
                 for sql, args in [
@@ -666,6 +672,8 @@ class ClimbDeliveryTests(unittest.TestCase):
                     from rockingest_engine import fairness_budget
                     fairness_budget.record(db, climb_release.LINE_PHOTO_FLOOR, {'id': review, 'kind': 'climb_topo_verify'})
                     self.assertIsNone(climb_release.dispatch_final_question(db))
+                with db.transaction(force_rollback=True):
+                    self.check_final_line_repair(db, review, work, requirement['id'])
                 self.assertEqual(climb_release.dispatch_final_question(db), f'unit:{review}:0')
                 dispatched = db.execute('SELECT * FROM units WHERE id=%s', (review,)).fetchone()
                 self.assertTrue(source_inference_order.admitted_at_dispatch(db, dispatched))
@@ -677,10 +685,90 @@ class ClimbDeliveryTests(unittest.TestCase):
                 from rockingest_engine import line_recovery_schedule
                 line_recovery_schedule.reassess(db)
                 self.assertEqual(db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s', (ticket,)).fetchone()['priority'], 100)
-                climb_requirements.finish(db, requirement['id'], 'verified', receipt={'preparation': {'outcome': 'CLEANED'}})
+                proof = {'outcome': 'CLEANED', 'verificationId': str(review)}
+                climb_requirements.finish(db, requirement['id'], 'verified', receipt={'preparation': proof})
+                line_recovery_schedule.reassess(db)
+                self.assertEqual(db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s', (ticket,)).fetchone()['priority'], 100)
+                db.execute('UPDATE units SET completed_at=now(),receipt=%s WHERE id=%s',
+                           (Jsonb({'outcome': 'CLEANED', 'preparation': proof}), review))
                 line_recovery_schedule.reassess(db)
                 self.assertEqual(db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s', (ticket,)).fetchone()['priority'], -1)
 
+
+    def check_final_line_repair(self, db, review_id, work, requirement):
+        from rockingest_engine import climb_release, climb_topo_review, topo_ink_regions
+        from rockingest_engine.db import enqueue
+
+        def unit(identifier):
+            return db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+
+        def admission(step, *, ordinary=False):
+            workflow = f"unit:{step['id']}:{step['attempt']}"
+            with db.transaction(force_rollback=True):
+                if ordinary:
+                    db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (workflow, step['id']))
+                    enqueue(db, 'unit', workflow, [str(step['id']), step['attempt']], queue='inference', priority=9)
+                self.assertEqual(climb_release.dispatch_final_question(db), workflow)
+                self.assertEqual(db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s',
+                                           (workflow,)).fetchone()['priority'], climb_release.ONE_ANSWER_PRIORITY)
+                self.assertTrue(climb_release.photo_admitted(db, unit(step['id'])))
+                self.assertIsNone(climb_release.dispatch_final_question(db))
+
+        review = unit(review_id)
+        verdict = {'outcome': 'UNRESOLVED', 'reason': 'Printed ink remains', 'linesRegistered': True,
+                   'rockPhotograph': True, 'provider': {'attemptId': uid()}}
+        climb_topos.commit(db, review, verdict)
+        plan = unit(unit(review_id)['receipt']['localizationId'])
+        with db.transaction(force_rollback=True):
+            db.execute("UPDATE units SET receipt=receipt-'localizationId' WHERE id=%s", (review_id,))
+            self.assertIsNone(climb_release.dispatch_final_question(db))
+        admission(plan)
+        climb_topos.commit(db, plan, {'reason': 'Printed label', 'regions': [
+            {'left': .1, 'top': .1, 'right': .18, 'bottom': .18, 'reason': 'Ink'}], 'provider': {}})
+        parts = unit(plan['id'])['receipt']['parts']
+        self.assertEqual(len(parts), 1)
+        part = unit(parts[0])
+        admission(part, ordinary=True)
+        with db.transaction(force_rollback=True):
+            from rockingest_engine.db import audit
+            db.execute("UPDATE units SET attempt=attempt+1,error_code='topo_ink_region_reask' WHERE id=%s",
+                       (part['id'],))
+            self.assertIsNone(climb_release.dispatch_final_question(db))
+            audit(db, None, topo_ink_regions.REJECTED, part['id'], {'attempt': part['attempt'], 'round': 1})
+            admission(unit(part['id']))
+        climb_topos.commit(db, part, {'reason': 'Label stroke', 'remainingInk': [{'reason': 'Ink',
+            'points': [{'x': .1, 'y': .1}, {'x': .4, 'y': .1}, {'x': .4, 'y': .4}, {'x': .1, 'y': .4}]}],
+            'provider': {}})
+        join = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_topo_verify' AND input_key=%s",
+                          (review['version_id'], topo_ink_regions.keys(review['input_key'])[1])).fetchone()
+        admission(join)
+        climb_topos.commit(db, join, topo_ink_regions.combine(db, join))
+        self.assertEqual(unit(join['id'])['receipt']['repairStatus'], 'queued')
+        self.assertEqual(db.execute('SELECT state FROM climb_requirements WHERE id=%s',
+                                    (requirement,)).fetchone()['state'], 'pending')
+        self.assertIsNone(climb_release.dispatch_final_question(db))
+        db.execute('UPDATE sources s SET auto_publish=true FROM versions v WHERE v.id=%s AND v.source_id=s.id',
+                   (review['version_id'],))
+        with db.transaction(force_rollback=True):
+            db.execute("UPDATE climb_work SET blocker='[\"operator_held:line\"]' WHERE id=%s", (work,))
+            self.assertIsNone(climb_release.final_line_cleanup(db))
+        correction = climb_release.final_line_cleanup(db)
+        self.assertEqual(correction['input']['previousVerificationId'], str(join['id']))
+        # The CPU result can only feed a fresh, independent whole-image review.
+        cleaned = review['input']['result']
+        data = {**correction['input'], 'result': cleaned, 'cleanupId': str(correction['id']),
+                'images': [correction['input']['imageBlob'], cleaned['imageBlob']]}
+        db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s', (Jsonb(cleaned), correction['id']))
+        fresh = unit(add_unit(db, review['version_id'], 'climb_topo_verify', correction['input_key'],
+            climb_topo_review.input_for(data, correction['input']['cleanupRootKey'], correction['input_key'])))
+        admission(fresh)
+        self.assertIsNone(climb_release.final_line_cleanup(db))
+        self.assertEqual(db.execute('SELECT state FROM climb_requirements WHERE id=%s',
+                                    (requirement,)).fetchone()['state'], 'pending')
+        climb_topos.commit(db, fresh, {**verdict, 'outcome': 'CLEANED', 'reason': 'Label removed'})
+        proof = unit(fresh['id'])['receipt']['preparation']
+        self.assertEqual(proof['verificationId'], str(fresh['id']))
+        self.assertEqual(proof['cleanupId'], str(correction['id']))
 
     def check_final_quota_reentry(self, db, unit, dispatch):
         blocked, alternate = uid(), uid()

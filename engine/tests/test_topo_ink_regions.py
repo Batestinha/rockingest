@@ -185,7 +185,9 @@ class InkRegionTests(unittest.TestCase):
             self.assertIsNotNone(joined)
             self.assertEqual(work.eligible_units(db,[joined]),[joined])
             climb_topos.commit(db,joined,regions.combine(db,joined))
-            self.assertEqual(generation(),before+1,'The completed native union wakes its consumer')
+            self.assertEqual(generation(),before,'Only an independently checked photo wakes the climb')
+            self.assertEqual(db.execute('SELECT receipt FROM units WHERE id=%s',
+                (joined['id'],)).fetchone()['receipt']['repairStatus'], 'queued')
             self.assertEqual(advances(),queued+1)
             pending=db.execute('SELECT state,receipt FROM climb_requirements WHERE id=%s',(requirement['id'],)).fetchone()
             self.assertEqual(pending,{'state':'pending','receipt':None})
