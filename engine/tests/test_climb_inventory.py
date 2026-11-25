@@ -607,6 +607,35 @@ class SharedPhotoRulesTests(unittest.TestCase):
 
 
 class SharedPhotoOmissionTests(ClimbInventoryTests):
+    def test_present_line_binds_recovery_to_its_own_requirement_on_either_reading(self):
+        from rockingest_engine import climb_requirements as requirements
+        from rockingest_engine.db import add_unit
+        f = self.fixture()
+        with connect() as db, db.transaction(force_rollback=True):
+            key = 'shared-photo-' + uid()
+            data = {'climbSubjects': {'c1': [f['subject']]}}
+            assess = add_unit(db, f['version'], 'climb_assess', key, data)
+            verify = add_unit(db, f['version'], 'climb_verify_absence', key, data)
+            recovery = add_unit(db, f['version'], 'review_interpretation', 'recover-' + key, {})
+            def requirement(climb, element):
+                return requirements.require(db, f['version'], climb, 'omission:' + element,
+                                            {'climbId': climb}, work_ids=[assess])
+            line = requirement('c1', 'line')
+            photo = requirement('c1', 'photograph')
+            neighbour = requirement('c2', 'line')
+            result = {'assessments': _answer('c1', f['page'], line='PRESENT', photograph='ABSENT')}
+            for unit_id in (verify, assess, verify):
+                unit = db.execute('SELECT * FROM units WHERE id=%s', (unit_id,)).fetchone()
+                with patch.object(assessment, 'recover_missing', return_value=[recovery]):
+                    assessment.recover_shared(db, unit, result)
+                row = db.execute('SELECT state,receipt,work_ids FROM climb_requirements WHERE id=%s',
+                                 (line['id'],)).fetchone()
+                self.assertEqual((row['state'], row['receipt']), ('pending', None))
+                self.assertCountEqual(map(str, row['work_ids']), [assess, recovery])
+            for other in (photo, neighbour):
+                ids = db.execute('SELECT work_ids FROM climb_requirements WHERE id=%s', (other['id'],)).fetchone()
+                self.assertEqual(list(map(str, ids['work_ids'])), [assess])
+
     def adopted_climb(self):
         f = self.fixture()
         _, _, owner, _ = self.candidate(f)

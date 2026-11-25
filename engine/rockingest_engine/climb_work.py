@@ -828,6 +828,25 @@ UNCHANGED_BLOCKER = """(jsonb_array_length(w.blocker)>0 AND w.blocker IS NOT DIS
     WHERE judged.resource_id=w.id AND judged.action='rocksuite.climb_work.completed'
     ORDER BY judged.created_at DESC LIMIT 1))"""
 
+# A shared reading can have a receipt that says a drawn line exists, while recovery
+# still owes that line. Give the same judgement precedence again only after evidence
+# on a current blocking requirement changed. Older judgements get one pass to link
+# recoveries from retained receipts. Ordinary and aged queue admission still apply.
+FRESH_COMPLETION_EVIDENCE = f"""NOT EXISTS (
+    SELECT 1 FROM (SELECT a.details->'errors' errors,
+        (a.details->>'receiptCheckStartedAt')::timestamptz checked_at FROM audit a
+        WHERE a.resource_id=w.id AND a.action='rocksuite.climb_work.completed'
+        ORDER BY a.created_at DESC LIMIT 1) judged
+    WHERE judged.errors=w.blocker AND judged.checked_at IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
+        WHERE d.work_id=w.id AND d.generation={requirements.current_generation_sql()} AND d.blocking
+        AND (r.updated_at>judged.checked_at OR EXISTS (
+            SELECT 1 FROM unnest(r.work_ids) AS work(id) JOIN units u ON u.id=work.id
+            WHERE u.receipt IS NOT NULL AND u.completed_at>judged.checked_at)
+        OR (r.kind='native' AND EXISTS (SELECT 1 FROM interpretation_units root
+            WHERE root.id=CASE WHEN r.input->>'rootId' ~ '^[0-9a-f-]{{36}}$' THEN (r.input->>'rootId')::uuid END
+            AND root.version_id=r.version_id AND root.completed_at>judged.checked_at)))))"""
+
 
 def held_root_sql(requirement='r'):
     """SQL: a native requirement whose source reading is held (completion_policy.hold_root).
@@ -915,6 +934,7 @@ def prioritize_pending(db):
             AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL) AND NOT {held_root_sql('r')})
         AND jsonb_array_length(w.blocker)>0 AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) e(code)
             WHERE NOT (e.code LIKE ANY(%s)))
+        AND {FRESH_COMPLETION_EVIDENCE}
         LIMIT 64''',(QUEUE,POLICY,list(WORK_BLOCKERS))).fetchall()
     fresh_ids+=[r['workflow_uuid'] for r in unblocked if r['workflow_uuid'] not in fresh_ids]
     # A climb whose owed work is all ANSWERED (every unit its current blocking requirements list has a receipt) whose
@@ -933,6 +953,7 @@ def prioritize_pending(db):
                 WHERE u.receipt IS NULL)))
         AND jsonb_array_length(w.blocker)>0 AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) e(code)
             WHERE NOT (e.code LIKE ANY(%s)))
+        AND {FRESH_COMPLETION_EVIDENCE}
         LIMIT 64''',(QUEUE,POLICY,list(WORK_BLOCKERS))).fetchall()
     fresh_ids+=[r['workflow_uuid'] for r in answered if r['workflow_uuid'] not in fresh_ids]
     ready=[]
@@ -1200,7 +1221,8 @@ def _complete(work_id, generation):
             db.execute("""UPDATE climb_work SET state='waiting' WHERE id IN (SELECT id FROM climb_work WHERE id=%s
                 AND state<>'waiting' FOR UPDATE SKIP LOCKED)""", (work_id,))
             return
-        job = db.execute('SELECT * FROM climb_work WHERE id=%s FOR UPDATE', (work_id,)).fetchone()
+        job = db.execute('SELECT *,clock_timestamp() receipt_check_started_at FROM climb_work WHERE id=%s FOR UPDATE',
+                         (work_id,)).fetchone()
         if not job or job['completed_generation']>=generation or not enabled(db, job['version_id']):
             return
         version = db.execute('SELECT * FROM versions WHERE id=%s AND current', (job['version_id'],)).fetchone()
@@ -1447,7 +1469,8 @@ def _complete(work_id, generation):
         from .climb_owner_watch import observe
         observe(db,version,owner)
         audit(db,None,'rocksuite.climb_work.completed',work_id,{'generation':generation,'state':state,
-            'climbId':candidate['id'],'requirements':len(subjects),'errors':candidate['errors']})
+            'climbId':candidate['id'],'requirements':len(subjects),'errors':candidate['errors'],
+            'receiptCheckStartedAt':job['receipt_check_started_at'].isoformat()})
 
 
 # The owner unreachable for a moment (its API restarting) is a wait, never a failure: the climb waits OWNER_RETRY_SECONDS

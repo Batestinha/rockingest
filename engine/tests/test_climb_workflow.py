@@ -1530,3 +1530,21 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertEqual(priority(ready), work.PREEMPT_PRIORITY)
             self.assertEqual(priority(unchanged), 1)
             self.assertLess(priority(ready), priority(unchanged))
+
+            # Mito & Meca had both readings back, but both said the drawn line was
+            # present. Rejudging the same evidence left exactly the same blocker.
+            checked_at = db.execute('SELECT clock_timestamp() AS t').fetchone()['t']
+            db.execute("INSERT INTO audit(action,resource_id,details) VALUES('rocksuite.climb_work.completed',%s,%s)",
+                       (ready['id'], Jsonb({'errors': ['pending_work:line'], 'state': 'blocked',
+                                            'receiptCheckStartedAt': checked_at.isoformat()})))
+            db.execute("UPDATE dbos.workflow_status SET priority=100 WHERE workflow_uuid=%s", (tickets[1],))
+            work.prioritize_pending(db)
+            self.assertEqual(priority(ready), 100, 'the retained answers have already been judged')
+            recovery = add_unit(db, f['version'], 'review_interpretation', 'line-recovery-' + uid(), {})
+            requirements.require(db, f['version'], requirement['resource_key'], requirement['kind'],
+                                 requirement['input'], work_ids=[recovery])
+            work.prioritize_pending(db)
+            self.assertEqual(priority(ready), 100, 'its linked recovery still owes an answer')
+            db.execute("UPDATE units SET receipt='{}',completed_at=clock_timestamp() WHERE id=%s", (recovery,))
+            work.prioritize_pending(db)
+            self.assertEqual(priority(ready), work.PREEMPT_PRIORITY, 'fresh recovery evidence gets a turn')

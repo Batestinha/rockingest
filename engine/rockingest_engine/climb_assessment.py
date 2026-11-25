@@ -613,7 +613,19 @@ def recover_shared(db, unit, receipt):
         scoped = {**unit, 'id': stable_id(unit['id'], climb),
                   'input': {**data, 'subjectIds': subjects, 'elements': sorted({e['element'] for e in entries}),
                             'climb': {'id': row['climb_id'] if row else None}}}
-        recover_missing(db, scoped, {'assessments': entries})
+        recovery = recover_missing(db, scoped, {'assessments': entries})
+        if recovery:
+            # Both readings share the original assessment's key. A requirement always lists that
+            # assessment, even when its independent check finished before the next assembly pass.
+            # Bind the recovery to this climb and the elements found on this evidence slice only.
+            assessment_id = stable_id(unit['version_id'], 'climb_assess', unit['input_key'])
+            db.execute('''UPDATE climb_requirements r SET work_ids=ARRAY(
+                    SELECT DISTINCT id FROM unnest(r.work_ids || %(recovery)s::uuid[]) AS work(id) ORDER BY id)
+                WHERE r.version_id=%(version)s AND r.work_ids @> ARRAY[%(assessment)s::uuid]
+                AND r.input->>'climbId'=%(climb)s AND r.kind=ANY(%(kinds)s) AND r.state='pending'
+                AND NOT r.work_ids @> %(recovery)s::uuid[]''',
+                {'version': unit['version_id'], 'assessment': assessment_id, 'climb': climb,
+                 'kinds': ['omission:' + element for element in scoped['input']['elements']], 'recovery': recovery})
 
 
 def recover_missing(db,unit,result,*,request_id=None,climb_id=None):
