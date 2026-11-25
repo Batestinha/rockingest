@@ -82,6 +82,10 @@ def record_feedback(db, version, actor, request_id, fact, prompt):
 
 
 def prepare(db, actor, source_id, body):
+    from .operation_modes import approves_doubts
+    if approves_doubts(db):
+        # Automatic mode delivers to Rockdev. A fact decision is no longer the human gate.
+        fail('fact_review_retired', 410)
     from .climb_proposals import enabled as proposal_review
     if proposal_review(db):
         # People review climb import proposals instead (climb_proposal_review).

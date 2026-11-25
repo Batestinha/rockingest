@@ -8,13 +8,13 @@ The user decided on 2026-11-20 that Rockingest runs in one of three modes:
   imports its clean climbs unattended, and a person reviews only the climbs with a reading the
   checks could not settle. A source whose automatic approval is off still needs a person for
   every climb.
-- ``automatic``: no human review. Every source is processed unattended and every verified
-  reading is approved automatically; no climb waits for a person. A reading the checks could not
-  verify is held until Rockexplorer's owner and both apps can show a value as unverified (user,
-  2026-11-20: "hold until marked"): the imported record would otherwise carry it as a plain value.
-  The whole climb depending on it waits, saying why (``awaiting_unverified_marking``). Once
-  DOUBTS_MARKED is true, such readings flow automatically too, with the marking. Unfinished
-  technical work still holds a climb.
+- ``automatic``: no human review inside Rockingest. Every source is processed unattended and
+  every verified reading is approved automatically. A markable reading the checks could not
+  verify is delivered with an ``unverified`` mark, and the climb's ``assembly.humanReview`` is
+  ``REQUIRED`` when ``review_doubts`` would have asked a person, so Rockdev holds it until
+  submit. Identity, containment, geometry and position stay held
+  (``awaiting_unverified_marking``): a plain value of those is never delivered.
+  Unfinished technical work still holds a climb.
 
 Everything that decides whether something waits for a person asks this module: automatic fact
 approval (auto_publish), the import-proposal gate (climb_proposals.mode), a source's unattended
@@ -31,9 +31,11 @@ DEFAULT = 'review_doubts'
 # distinguishable from the clean-fact approvals of the review modes.
 AUTOMATIC_REASON = 'automatic mode, no human review'
 _MODE = '(SELECT operation_mode FROM settings WHERE id=1)'
-# Whether the owner, RockDB and Rockdev can show a value as unverified. Until they can, automatic
-# mode holds unverified readings and the climbs depending on them (user, 2026-11-20).
-DOUBTS_MARKED = False
+# The owner, RockDB and Rockdev show a value as unverified, and pending_delivery stamps that mark
+# before a doubtful reading can leave. Automatic mode therefore delivers markable doubts instead
+# of holding them. review_all and review_doubts do not consult this flag, so deploying the image
+# does not start pending deliveries: that starts when the operation mode is switched to automatic.
+DOUBTS_MARKED = True
 # review_need's answer in automatic mode while DOUBTS_MARKED is false: no person reviews anything,
 # but a climb with an unverified reading waits (climb_proposals.mark).
 UNVERIFIED = 'unverified'

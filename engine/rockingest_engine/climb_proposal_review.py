@@ -36,6 +36,13 @@ def _require_enabled(db):
         fail('proposal_review_disabled', 404)
 
 
+def _retired(db):
+    """Automatic delivery mode reviews in Rockdev. History stays readable."""
+    from .operation_modes import approves_doubts
+    if approves_doubts(db):
+        fail('proposal_review_retired', 410)
+
+
 def _version(db, source_id, run_id=None, *, lock=False):
     version = db.execute('''SELECT v.* FROM versions v JOIN sources s ON s.id=v.source_id
         WHERE v.source_id=%s AND v.current AND s.retired_at IS NULL AND (%s::uuid IS NULL OR v.id=%s::uuid)'''
@@ -136,6 +143,7 @@ def validate_envelope(payload):
 
 def prepare(db, actor, source_id, body):
     """Bind the person's decision to exactly what they reviewed; Platform signs an approval."""
+    _retired(db)
     _require_enabled(db)
     items = _checked(body)
     request_id = body['requestId']
@@ -190,6 +198,7 @@ def _feedback_targets(db, version, row):
 
 
 def commit(db, actor, source_id, request_id, authorization):
+    _retired(db)
     _require_enabled(db)
     row = db.execute('SELECT * FROM decision_requests WHERE id=%s FOR UPDATE', (request_id,)).fetchone()
     if not row or str(row['actor_id']) != actor or str(row['source_id']) != source_id or row['input'].get('kind') != 'proposal':
@@ -279,6 +288,7 @@ def _valid_value(fact, value):
 
 def edit(db, actor, source_id, proposal_id, body):
     """Write the person's own reading of facts shown in a proposal; the climb re-assembles."""
+    _retired(db)
     _require_enabled(db)
     if not isinstance(body, dict) or not _uuid(body.get('requestId')) or not isinstance(body.get('reviewSha256'), str) \
             or not isinstance(body.get('edits'), list) or not 1 <= len(body['edits']) <= MAX_EDITS:

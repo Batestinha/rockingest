@@ -933,7 +933,10 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     if identity_holds:
         candidate['errors'] = sorted({*candidate['errors'], *identity_holds})
     # Preparation and processing status participate in the immutable assembly identity.
-    # The same facts becoming complete must produce a new envelope.
+    # The same facts becoming complete must produce a new envelope. Marks are part of
+    # that identity: they are on the records before the hash, so the outbox binding matches.
+    from .pending_delivery import apply as apply_pending_delivery
+    apply_pending_delivery(db, version, candidate, raw_rows)
     candidate['dependencySha256']=wire_digest([candidate['dependencySha256'], candidate['records']])
     identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
     state = 'failed' if any(e.startswith('assembly_failed:') for e in candidate['errors']) else 'pending' if candidate['errors'] else 'ready'
@@ -1037,6 +1040,11 @@ def queue(db, version, payload, owner=None):
     # The outbox never accepts Raw Facts, even when invoked by recovery code.
     payload=compiler('validateGraph',{'payload':payload,'snapshot':owner if owner is not None else snapshot(str(version['source_id']))})
     assembly=db.execute('SELECT * FROM climb_assemblies WHERE id=%s',(payload['assembly']['id'],)).fetchone()
+    # The pinned validator predates this flag. It is owner-accepted and is added after validation,
+    # from the candidate stored above, so a machine-clean delivery still omits it.
+    flag = (assembly['candidate'] or {}).get('humanReview') if assembly else None
+    if flag in ('REQUIRED', 'SETTLED'):
+        payload['assembly']['humanReview'] = flag
     if not assembly or assembly['state']!='ready' or str(assembly['version_id'])!=str(version['id']) or assembly['climb_id']!=payload['climbId'] or         [{k:v for k,v in r.items() if k!='revision'} for r in payload['records']]!=assembly['candidate']['records']:
         raise ValueError('climb_assembly_binding')
     if payload['operation']=='UPSERT' and not assembly['candidate'].get('retraction'):

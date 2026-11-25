@@ -1356,6 +1356,8 @@ def _complete(work_id, generation):
     owner, owner_raw = assembly.completion_snapshot(str(version['source_id']))
     book = assembly.book_records(str(version['source_id']))
     phase('owner_snapshot')
+    from .review_learning import maybe_pull
+    maybe_pull()
     from .mito_archived_context import EDITION, archived_context
     historical = None
     if str(version['id']) == EDITION:
