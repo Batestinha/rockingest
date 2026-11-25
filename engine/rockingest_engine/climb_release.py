@@ -91,9 +91,22 @@ NATIVE_DUE_SQL = f'''u.receipt IS NULL AND u.workflow_id IS NULL
     AND (u.error_code IS NULL OR (
         -- A retained capacity wait spent no native call. Ordinary retry must
         -- clear the old workflow before we return it to the priority seat.
-        u.error_code='inference_account_wait' AND u.eligible_at<=now()-make_interval(secs=>{RELEASE_SECONDS})
+        (u.error_code='inference_account_wait' OR (
+            -- Recovery can replace an account wait before the page ever reaches
+            -- the provider. Re-admit only the exact, terminal, unpaid attempt.
+            u.error_code='worker_recovery' AND u.retry_at IS NULL
+            AND u.kind IN ('review_interpretation','repair_interpretation','diagnose_interpretation')
+            AND EXISTS (SELECT 1 FROM audit recovered JOIN dbos.workflow_status prior
+                ON prior.workflow_uuid=recovered.details->>'previousWorkflowId'
+                WHERE recovered.resource_id=u.id AND recovered.action='processing.workflow_recovered'
+                AND recovered.details->>'attempt'=u.attempt::text
+                AND recovered.details->>'previousAttempt'=(u.attempt-1)::text
+                AND prior.name='unit' AND prior.workflow_uuid='unit:'||u.id::text||':'||(u.attempt-1)::text
+                AND prior.status IN ('ERROR','CANCELLED','MAX_RECOVERY_ATTEMPTS_EXCEEDED'))
+            AND NOT EXISTS (SELECT 1 FROM agent_attempts paid WHERE paid.unit_id=u.id)))
+        AND u.eligible_at<=now()-make_interval(secs=>{RELEASE_SECONDS})
         AND EXISTS (SELECT 1 FROM provider_admissions p WHERE p.work_id=u.id AND p.state='waiting'
-            AND p.wait_code=u.error_code AND p.unit_attempt_at_request=u.attempt-1)) OR (
+            AND p.wait_code='inference_account_wait' AND p.unit_attempt_at_request=u.attempt-1)) OR (
         u.error_code IN ('provider_rate_limited','subscription_rate_limited') AND u.retry_at IS NULL
         AND u.eligible_at<=now()-make_interval(secs=>{RELEASE_SECONDS})
         AND EXISTS (SELECT 1 FROM provider_admissions p JOIN agent_attempts a ON a.unit_id=p.work_id

@@ -46,6 +46,46 @@ class LineRecoveryBindings(unittest.TestCase):
         from test_engine import PersistenceTests
         PersistenceTests.tearDownClass.__func__(cls)
 
+    def test_recovered_capacity_wait_requires_ended_workflow_and_unspent_call(self):
+        from rockingest_engine.climb_release import NATIVE_DUE_SQL
+        from rockingest_engine.workflows import recover_jobs
+
+        with connect() as db, db.transaction(force_rollback=True):
+            source, version = uid(), uid()
+            db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file','Guide')", (source, source))
+            db.execute("INSERT INTO versions(id,source_id,number) VALUES(%s,%s,1)", (version, source))
+            unit = add_unit(db, version, 'review_interpretation', 'page', {})
+            prior = f'unit:{unit}:0'
+            enqueue(db, 'unit', prior, [unit, 0], queue='inference')
+            db.execute("UPDATE units SET workflow_id=%s WHERE id=%s", (prior, unit))
+            db.execute("UPDATE dbos.workflow_status SET status='ERROR' WHERE workflow_uuid=%s", (prior,))
+            db.execute("""INSERT INTO provider_admissions(work_id,attempt,unit_attempt_at_request,task,
+                needs_vision,quality_first,route_offset,state,wait_code)
+                VALUES(%s,0,0,'topo_verification',true,true,0,'waiting','inference_account_wait')""", (unit,))
+            recover_jobs(db)
+
+            def due():
+                return bool(db.execute(f'SELECT 1 FROM units u WHERE u.id=%s AND {NATIVE_DUE_SQL}', (unit,)).fetchone())
+
+            self.assertFalse(due(), 'ordinary retry still owns the unit')
+            db.execute("""UPDATE units SET workflow_id=NULL,retry_at=NULL,eligible_at=now()-interval '3 minutes'
+                WHERE id=%s AND attempt=1 AND error_code='worker_recovery'""", (unit,))
+            self.assertTrue(due())
+            with db.transaction(force_rollback=True):
+                db.execute("UPDATE dbos.workflow_status SET status='PENDING' WHERE workflow_uuid=%s", (prior,))
+                self.assertFalse(due())
+            with db.transaction(force_rollback=True):
+                db.execute("UPDATE provider_admissions SET unit_attempt_at_request=1 WHERE work_id=%s", (unit,))
+                self.assertFalse(due())
+            with db.transaction(force_rollback=True):
+                db.execute("UPDATE units SET error_code='worker_recovery_repeated' WHERE id=%s", (unit,))
+                self.assertFalse(due())
+            db.execute("""INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,
+                settings_revision,reasoning_settings,prompt_sha256,state,finished_at)
+                VALUES(%s,%s,0,'topo_verification',%s,'fixture','fixture',1,'{}',%s,'succeeded',now())""",
+                (uid(), unit, uid(), 'a'*64))
+            self.assertFalse(due(), 'retained provider output must use its existing recovery path')
+
     def test_current_direct_and_scoped_shared_waiters_and_independent_review(self):
         with connect() as db:
             source, version, root, revision, assessment = [uid() for _ in range(5)]
