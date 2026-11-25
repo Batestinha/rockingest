@@ -126,6 +126,19 @@ class LineRecoveryBindings(unittest.TestCase):
             review = unit('review_interpretation', revised)
             self.assertEqual(waits(review, repair), {review['id']: [direct]})
             with db.transaction(force_rollback=True):
+                waiting, _ = climb('p7', [assessment])
+                stranger, _ = climb('p8', [assessment])
+                yielded('p7', 'repair consumer')
+                yielded('p8', 'different consumer')
+                db.execute("""UPDATE climb_work SET generation=4,state='pending' WHERE id=ANY(%s::uuid[])""",
+                           ([waiting, stranger, direct],))
+                self.assertEqual(waits(review), {}, 'rediscovery alone is not a priority hint')
+                fairness_budget.record(db, line.FLOOR, repair, {'rootId':root, 'qualifiedUnitId':repair['id'],
+                                       'climbWorkIds':[direct, waiting]})
+                self.assertEqual(waits(review), {review['id']: sorted([direct, waiting])})
+                db.execute("UPDATE units SET error_code='processing_error' WHERE id=%s", (repair['id'],))
+                self.assertEqual(waits(review), {}, 'the correction has to have succeeded')
+            with db.transaction(force_rollback=True):
                 db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE queue_name='climbs' AND status='ENQUEUED'")
                 scoped, scoped_requirement = climb('p6', [assessment])
                 yielded('p6', 'same slice')
@@ -134,6 +147,7 @@ class LineRecoveryBindings(unittest.TestCase):
                     db.execute("UPDATE climb_work SET generation=4,queued_generation=4 WHERE id=%s", (waiter,))
                     keys[waiter] = f'complete-climb:{waiter}:4'
                     enqueue(db, 'complete_climb', keys[waiter], [waiter, 4], queue='climbs', priority=100)
+                db.execute("UPDATE climb_work SET state='pending' WHERE id=%s", (scoped,))
                 fairness_budget.record(db, line.FLOOR, review, {'climbWorkIds': list(keys),
                     'rootId': root, 'qualifiedUnitId': review['id']})
                 def promoted():

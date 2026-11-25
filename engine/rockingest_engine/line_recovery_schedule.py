@@ -15,14 +15,19 @@ KINDS = ('repair_interpretation', 'review_interpretation', 'diagnose_interpretat
 # later provide evidence for that line.
 WAITERS_SQL = f"""WITH candidates AS MATERIALIZED (
     SELECT * FROM unnest(%(units)s::uuid[], %(roots)s::uuid[], %(versions)s::uuid[]) AS c(id,root,version_id)),
+    repairs AS MATERIALIZED (
+        SELECT details FROM audit WHERE resource_id='{fairness_budget.RESOURCE}' AND action='{fairness_budget.PICK}'
+        AND created_at>now()-interval '1 day' AND details->>'floor'='{FLOOR}' AND details->>'kind'='repair_interpretation'
+        ORDER BY created_at DESC LIMIT 96),
     lines AS MATERIALIZED (
-        SELECT w.id work_id, r.work_ids, r.input->>'climbId' printed, v.id version_id
+        SELECT w.id work_id, w.state, r.work_ids, r.input->>'climbId' printed, v.id version_id
         FROM (SELECT DISTINCT version_id FROM candidates) cv
         JOIN versions v ON v.id=cv.version_id AND v.current
         JOIN sources s ON s.id=v.source_id AND s.climb_workflow='requirements-v1' AND s.retired_at IS NULL
         JOIN interpretation_runs run ON run.version_id=v.id AND run.state='active'
-        JOIN LATERAL (SELECT id,subject_id,completed_generation,queued_generation FROM climb_work
-            WHERE source_id=s.id AND version_id=v.id AND state='blocked'
+        JOIN LATERAL (SELECT id,state,subject_id,completed_generation,queued_generation FROM climb_work
+            WHERE source_id=s.id AND version_id=v.id AND (state='blocked' OR
+                (state='pending' AND generation>completed_generation AND completed_generation>0))
             AND blocker IN ('["pending_work:line"]'::jsonb,'["recovery_stalled:line"]'::jsonb)
             AND (retry_at IS NULL OR retry_at<=now()) OFFSET 0) w ON true
         JOIN climb_dependencies d ON d.work_id=w.id AND d.generation={current_generation_sql('w')} AND d.blocking
@@ -57,12 +62,21 @@ WAITERS_SQL = f"""WITH candidates AS MATERIALIZED (
             AND retry.action='rocksuite.yielded_recovery_retried' AND retry.details->>'key'=a.key
             AND (retry.details->'woken') ? b.work_id::text))
     SELECT c.id, array_agg(DISTINCT l.work_id ORDER BY l.work_id) work_ids
-    FROM links l JOIN candidates c ON c.id=l.id
+    FROM links l JOIN candidates c ON c.id=l.id JOIN lines waiting ON waiting.work_id=l.work_id
     JOIN units u ON u.id=c.id AND u.version_id=c.version_id
     JOIN interpretation_units i ON i.id=c.root AND i.version_id=c.version_id
         AND u.input->>'rootId'=i.id::text AND u.input->>'revisionId'=i.revision_id::text
     WHERE (u.kind,i.state) IN (('repair_interpretation','repairing'),('review_interpretation','verifying'),
         ('diagnose_interpretation','diagnosing')) AND u.completed_at IS NULL AND {NATIVE_DUE_SQL}
+    -- Rediscovery marks climbs pending when their repair publishes. Keep its independent
+    -- review eligible on the exact revision and only for consumers that still have this line binding.
+    AND (waiting.state='blocked' OR (u.kind='review_interpretation' AND EXISTS (
+        SELECT 1 FROM repairs p JOIN units corrected ON corrected.id=(p.details->>'unitId')::uuid
+        JOIN interpretation_revisions rev ON rev.id=i.revision_id AND rev.interpretation_id=i.id AND rev.work_id=corrected.id
+        WHERE p.details->>'rootId'=i.id::text AND (p.details->'climbWorkIds') ? waiting.work_id::text
+        AND corrected.version_id=u.version_id AND corrected.receipt IS NOT NULL AND corrected.completed_at IS NOT NULL
+        AND corrected.error_code IS NULL AND (u.input#>>'{{climbContext,climbId}}')
+            IS NOT DISTINCT FROM (corrected.input#>>'{{climbContext,climbId}}'))))
     GROUP BY c.id"""
 
 
@@ -135,7 +149,7 @@ REASSESS_SQL = f"""WITH picks AS MATERIALIZED (
     JOIN dbos.workflow_status q ON q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
     WHERE q.queue_name='climbs' AND q.name='complete_climb' AND q.status='ENQUEUED' AND q.priority IN (1,100)
     AND w.queued_generation>w.completed_generation
-    AND w.state='blocked' AND w.blocker IN ('["pending_work:line"]'::jsonb,'["recovery_stalled:line"]'::jsonb)
+    AND w.state IN ('blocked','pending') AND w.blocker IN ('["pending_work:line"]'::jsonb,'["recovery_stalled:line"]'::jsonb)
     AND (w.retry_at IS NULL OR w.retry_at<=now()) AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
     AND NOT EXISTS (SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=s.id AND h.released_at IS NULL)
     AND r.kind='omission:line' AND r.state='pending' AND r.receipt IS NULL
