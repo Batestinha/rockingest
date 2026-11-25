@@ -55,31 +55,42 @@ def maintain(db, *, clock=None):
     # whose leading column is resource_id, and reads that whole index (cost 180k on live, 2026-11-22); this is a pkey range.
     rows = db.execute("""WITH recent AS MATERIALIZED (SELECT id, action FROM audit WHERE id > (SELECT coalesce(max(id), 0) FROM audit) - %s)
         SELECT DISTINCT ON (a.resource_id, coalesce(a.details->>'key', a.details->>'requestId'))
-            a.resource_id::text root, coalesce(a.details->>'key', a.details->>'requestId') key, a.details->>'requestId' "requestId"
+            a.resource_id::text root, coalesce(a.details->>'key', a.details->>'requestId') key, a.details->>'requestId' "requestId",
+            a.details->'sharedOmission' shared_omission
         FROM recent r JOIN audit a ON a.id=r.id WHERE r.action=%s AND a.details->>'code'=%s
         ORDER BY a.resource_id, coalesce(a.details->>'key', a.details->>'requestId'), a.id DESC""", (WINDOW, YIELDED, BUSY)).fetchall()
-    roots = sorted({r['root'] for r in rows})
-    idle = {}
-    for root in roots:
+    by_root = {}
+    for item in rows:
+        by_root.setdefault(item['root'], []).append(item)
+    ready = []
+    ready_roots = 0
+    for root in sorted(by_root):
         if db.execute("SELECT 1 FROM units WHERE input->>'interpretationId'=%s AND receipt IS NULL LIMIT 1", (root,)).fetchone():
             continue
         last = db.execute("""SELECT id::text FROM units WHERE input->>'interpretationId'=%s AND receipt IS NOT NULL
             ORDER BY completed_at DESC NULLS LAST, id DESC LIMIT 1""", (root,)).fetchone()
-        idle[root] = last['id'] if last else ''
-        if len(idle) >= RETRY_BATCH:
-            break
-    retried = {}
-    for root in idle:
+        retried = {}
         for row in db.execute("SELECT details FROM audit WHERE resource_id=%s::uuid AND action=%s", (root, RETRIED)).fetchall():
             retried.setdefault((root, row['details'].get('key')), set()).add(row['details'].get('after'))
+        items = due(by_root[root], {root: last['id'] if last else ''}, retried)
+        if items:
+            ready.extend(items)
+            ready_roots += 1
+            if ready_roots >= RETRY_BATCH:
+                break
     woken = []
-    for item in due([r for r in rows if r['root'] in idle], idle, retried):
-        try:
-            request = str(uuid.UUID(str(item['requestId'])))
-        except ValueError:
-            request = None  # A request id that is not a unit's has no omission requirement to wake.
-        requirements = [r['id'] for r in db.execute("""SELECT id FROM climb_requirements
-            WHERE work_ids @> ARRAY[%s::uuid] AND state='pending' AND starts_with(kind, 'omission:')""", (request,)).fetchall()] if request else []
+    for item in ready:
+        if shared := item['shared_omission']:
+            requirements = [r['id'] for r in db.execute("""SELECT id FROM climb_requirements
+                WHERE work_ids @> ARRAY[%s::uuid] AND state='pending' AND input->>'climbId'=%s
+                AND kind=ANY(%s)""", (shared['assessmentId'], shared['climbId'], shared['kinds'])).fetchall()]
+        else:
+            try:
+                request = str(uuid.UUID(str(item['requestId'])))
+            except ValueError:
+                request = None  # A request id that is not a unit's has no omission requirement to wake.
+            requirements = [r['id'] for r in db.execute("""SELECT id FROM climb_requirements
+                WHERE work_ids @> ARRAY[%s::uuid] AND state='pending' AND starts_with(kind, 'omission:')""", (request,)).fetchall()] if request else []
         work = []
         if requirements:
             # A climb already waiting to be judged again is not bumped a second time (book_reading's rule, sidecar-e7 11-21).

@@ -2,7 +2,7 @@
 import json
 
 from . import blobs,knowledge
-from .db import audit,stable_id
+from .db import audit,digest,stable_id
 
 
 def pending_key(reason):
@@ -22,7 +22,7 @@ def pending_key(reason):
     return hashlib.sha256(json.dumps(shape).encode()).hexdigest()
 
 
-def recheck(db,identifier,targets,reason,request_id,*,climb_id=None,escalation=False):
+def recheck(db,identifier,targets,reason,request_id,*,climb_id=None,escalation=False,shared_omission=None):
     from .interpretation import request_claim_recheck
     try:
         return request_claim_recheck(db,identifier,targets,reason,request_id,
@@ -36,9 +36,14 @@ def recheck(db,identifier,targets,reason,request_id,*,climb_id=None,escalation=F
         # its findings' shape, pending_key), never once per poll: every assembly pass asks again under a new request id, and a climb waiting on
         # Espinhaço's rock identification wrote it every 1-2 min, three at a time (~100 rows/h, b9, 2026-11-20).
         key=pending_key(reason)
+        # Grouped readings use synthetic per-climb request ids. Keep the real assessment and
+        # its consumer so an idle page can wake each climb that yielded on the same evidence.
+        consumer = {'sharedOmission': shared_omission} if shared_omission and code == 'recheck_work_in_progress' else {}
+        if consumer:
+            key = digest([key, shared_omission])
         if not db.execute("SELECT 1 FROM audit WHERE action='rocksuite.recheck_pending' AND resource_id=%s AND details->>'code'=%s AND details->>'key'=%s",
                           (identifier,code,key)).fetchone():
-            audit(db,None,'rocksuite.recheck_pending',identifier,{'requestId':request_id,'code':code,'key':key,'reason':reason})
+            audit(db,None,'rocksuite.recheck_pending',identifier,{'requestId':request_id,'code':code,'key':key,'reason':reason,**consumer})
         return None
 
 

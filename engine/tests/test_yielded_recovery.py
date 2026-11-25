@@ -3,6 +3,7 @@
 import inspect
 import os
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -47,7 +48,7 @@ class AYieldedRecoveryWakesItsClimbsOnce(unittest.TestCase):
         self.db.execute('''CREATE TEMP TABLE audit(id bigserial PRIMARY KEY,actor_id uuid,action text,resource_id uuid,details jsonb,
                 created_at timestamptz DEFAULT now());
             CREATE TEMP TABLE units(id uuid PRIMARY KEY,input jsonb,receipt jsonb,completed_at timestamptz);
-            CREATE TEMP TABLE climb_requirements(id uuid PRIMARY KEY,kind text,state text,work_ids uuid[]);
+            CREATE TEMP TABLE climb_requirements(id uuid PRIMARY KEY,kind text,state text,work_ids uuid[],input jsonb);
             CREATE TEMP TABLE climb_dependencies(work_id uuid,requirement_id uuid,generation integer,blocking boolean);
             CREATE TEMP TABLE climb_work(id uuid PRIMARY KEY,generation integer,completed_generation integer,state text,updated_at timestamptz);''')
         self.root, self.assess, self.requirement = str(uuid4()), str(uuid4()), str(uuid4())
@@ -73,6 +74,33 @@ class AYieldedRecoveryWakesItsClimbsOnce(unittest.TestCase):
                         (str(uuid4()), Jsonb({'interpretationId': self.root}), Jsonb({})))
         self.assertEqual(yielded.maintain(self.db, clock=lambda: 2 * 10 ** 6), [], 'its climb now waits at generation 4')
 
+    def test_shared_readings_wake_only_the_climb_and_element_that_yielded_on_the_page(self):
+        from rockingest_engine import climb_recovery
+        jobs = {}
+        self.db.execute('DELETE FROM audit WHERE resource_id=%s', (self.root,))
+        busy = str(uuid4())
+        self.db.execute('INSERT INTO units VALUES(%s,%s,NULL,NULL)', (busy, Jsonb({'interpretationId': self.root})))
+        for climb, kind in (('c34', 'line'), ('c35', 'line'), ('c38', 'line'), ('c34', 'photograph')):
+            req, job = str(uuid4()), str(uuid4())
+            jobs[climb, kind] = job
+            self.db.execute("INSERT INTO climb_requirements VALUES(%s,%s,'pending',%s::uuid[],%s)",
+                            (req, 'omission:' + kind, [self.assess], Jsonb({'climbId': climb})))
+            self.db.execute("INSERT INTO climb_work VALUES(%s,3,3,'blocked',now())", (job,))
+            self.db.execute('INSERT INTO climb_dependencies VALUES(%s,%s,3,true)', (job, req))
+        reason = 'Found a line: [{"element":"line","pageIds":["shared-page"]}]'
+        with patch('rockingest_engine.interpretation.request_claim_recheck', side_effect=ValueError(yielded.BUSY)):
+            for climb in ('c34', 'c35', 'c34'):
+                climb_recovery.recheck(self.db, self.root, ['feature:line'], reason, str(uuid4()),
+                    shared_omission={'assessmentId': self.assess, 'climbId': climb, 'kinds': ['omission:line']})
+        self.assertEqual(self.db.execute('SELECT count(*) n FROM audit WHERE action=%s',
+                                         (yielded.YIELDED,)).fetchone()['n'], 2)
+        self.assertEqual(yielded.maintain(self.db, clock=lambda: 0), [])
+        self.db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s", (busy,))
+        self.assertCountEqual(yielded.maintain(self.db, clock=lambda: 10 ** 6), [jobs['c34', 'line'], jobs['c35', 'line']])
+        self.assertEqual(self.generation(jobs['c38', 'line']), 3)
+        self.assertEqual(self.generation(jobs['c34', 'photograph']), 3)
+        self.assertEqual(yielded.maintain(self.db, clock=lambda: 2 * 10 ** 6), [])
+
     def test_the_pass_wakes_a_key_in_at_most_three_idle_states(self):
         for n in range(5):
             # Each wake is judged: the climb completes its generation and its requirement is attached to it again.
@@ -97,6 +125,14 @@ class AYieldedRecoveryWakesItsClimbsOnce(unittest.TestCase):
         self.db.execute("INSERT INTO units VALUES(%s,%s,NULL,NULL)", (str(uuid4()), Jsonb({'interpretationId': self.root})))
         self.assertEqual(yielded.maintain(self.db, clock=lambda: 0), [])
         self.assertEqual(self.generation(self.waiting), 3)
+
+    def test_an_idle_state_already_retried_leaves_the_batch_slot_for_the_next_root(self):
+        earlier = '00000000-0000-4000-8000-000000000000'
+        self.db.execute("INSERT INTO audit(action,resource_id,details) VALUES(%s,%s,%s),(%s,%s,%s)",
+            (yielded.YIELDED, earlier, Jsonb({'code': yielded.BUSY, 'key': 'old', 'requestId': str(uuid4())}),
+             yielded.RETRIED, earlier, Jsonb({'key': 'old', 'after': ''})))
+        with patch.object(yielded, 'RETRY_BATCH', 1):
+            self.assertEqual(yielded.maintain(self.db, clock=lambda: 0), [self.waiting])
 
     def test_a_request_that_is_not_a_unit_is_left_alone(self):
         self.db.execute("UPDATE audit SET details=details || '{\"requestId\": \"climb:abc\"}'::jsonb")

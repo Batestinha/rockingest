@@ -626,8 +626,10 @@ class SharedPhotoOmissionTests(ClimbInventoryTests):
             result = {'assessments': _answer('c1', f['page'], line='PRESENT', photograph='ABSENT')}
             for unit_id in (verify, assess, verify):
                 unit = db.execute('SELECT * FROM units WHERE id=%s', (unit_id,)).fetchone()
-                with patch.object(assessment, 'recover_missing', return_value=[recovery]):
+                with patch.object(assessment, 'recover_missing', return_value=[recovery]) as recover:
                     assessment.recover_shared(db, unit, result)
+                self.assertEqual(recover.call_args.kwargs['shared_omission'],
+                                 {'assessmentId': assess, 'climbId': 'c1', 'kinds': ['omission:line']})
                 row = db.execute('SELECT state,receipt,work_ids FROM climb_requirements WHERE id=%s',
                                  (line['id'],)).fetchone()
                 self.assertEqual((row['state'], row['receipt']), ('pending', None))
