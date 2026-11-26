@@ -120,6 +120,37 @@ class ReadingFollowThrough(unittest.TestCase):
         self.assertEqual(waits.maintain(self.db), [work])
         self.assertEqual(self.db.execute('SELECT generation FROM climb_work WHERE id=%s', (work,)).fetchone()['generation'], 5)
 
+    def test_an_exclusively_locked_page_stays_queued_while_other_history_is_restored(self):
+        # Native preparation holds its own transaction across the replay.
+        source, version, busy_root = uid(), uid(), uid()
+        with connect() as seed:
+            seed.execute("""INSERT INTO sources(id,identity,kind,display_name,climb_workflow)
+                VALUES(%s,%s,'file','Locked page fixture','requirements-v1')""", (source, source))
+            seed.execute('INSERT INTO versions(id,source_id,number) VALUES(%s,%s,1)', (version, source))
+            seed.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,'fixture','active')", (version,))
+            seed.execute("""INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state)
+                VALUES(%s,%s,'busy','fixture','[]',1,'repairing')""", (busy_root, version))
+            reading = add_unit(seed, version, 'climb_assess', 'old', {'climb': {'id': 'B'}, 'elements': ['line']})
+            requirements.require(seed, version, 'B', 'omission:line', {}, work_ids=[reading])
+            audit(seed, None, waits.YIELDED, busy_root, {'code': waits.BUSY, 'requestId': reading})
+        self.climb()
+        audit(self.db, None, waits.YIELDED, self.root, {'code': waits.BUSY, 'requestId': self.assess})
+        agreed = [{'element': 'line', 'status': 'ABSENT'}]
+        verifier = self.finish_readings(agreed, agreed)
+        self.db.execute('DELETE FROM climb_omission_answers WHERE verification_id=%s', (verifier,))
+        self.db.execute("INSERT INTO climb_reading_backfill VALUES('page',%s),('page',%s),('verifier',%s)",
+                        (busy_root, self.root, verifier))
+        with connect() as native:
+            native.execute('SELECT id FROM interpretation_units WHERE id=%s FOR UPDATE', (busy_root,))
+            self.db.execute("SET LOCAL lock_timeout='200ms'")
+            answers.backfill(self.db)
+            self.assertTrue(self.db.execute('SELECT 1 FROM climb_reading_backfill WHERE reading_id=%s', (busy_root,)).fetchone())
+            self.assertTrue(self.db.execute('SELECT 1 FROM climb_recovery_waits WHERE root_id=%s', (self.root,)).fetchone())
+            self.assertTrue(self.db.execute('SELECT 1 FROM climb_omission_answers WHERE verification_id=%s', (verifier,)).fetchone())
+        answers.backfill(self.db)
+        self.assertFalse(self.db.execute('SELECT 1 FROM climb_reading_backfill WHERE reading_id=%s', (busy_root,)).fetchone())
+        self.assertTrue(self.db.execute('SELECT 1 FROM climb_recovery_waits WHERE root_id=%s', (busy_root,)).fetchone())
+
     def test_legacy_group_verifier_and_individual_verifier_find_the_original_assessment(self):
         first, _ = self.climb('Climb A')
         second, _ = self.climb('B', 'p2')

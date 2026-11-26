@@ -45,9 +45,14 @@ def remember(db, verification_id):
 def backfill(db):
     from .yielded_recovery import restore
 
-    for kind in ('page', 'verifier'):
-        batch = db.execute("""SELECT reading_id FROM climb_reading_backfill WHERE kind=%s
-            ORDER BY reading_id LIMIT %s FOR UPDATE SKIP LOCKED""", (kind, BACKFILL_BATCH)).fetchall()
+    for kind, parent in (('page', 'interpretation_units'), ('verifier', 'units')):
+        # The insert later needs KEY SHARE on its native parent. Skip parents
+        # held by native work before taking a batch slot. An already removed
+        # parent can be consumed as an empty replay.
+        batch = db.execute(f"""SELECT b.reading_id FROM climb_reading_backfill b WHERE b.kind=%s
+            AND (EXISTS (SELECT 1 FROM {parent} p WHERE p.id=b.reading_id FOR KEY SHARE SKIP LOCKED)
+                OR NOT EXISTS (SELECT 1 FROM {parent} p WHERE p.id=b.reading_id OFFSET 0))
+            ORDER BY b.reading_id LIMIT %s FOR UPDATE OF b SKIP LOCKED""", (kind, BACKFILL_BATCH)).fetchall()
         ids = [r['reading_id'] for r in batch]
         if not ids:
             continue
