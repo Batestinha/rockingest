@@ -78,6 +78,41 @@ class RefusedIsNotAbsent(unittest.TestCase):
         self.assertEqual(access.RETIRED_KINDS, {'served_by_parking': 'parkings', 'approach_route': 'approaches'})
 
 
+class PrintedParkingDistance(unittest.TestCase):
+    quote = '1 minute from the parking. ... < P 50m'
+
+    def setUp(self):
+        self.lines = [{'subject': 'Peninha Nova', 'field': 'access', 'page': page, 'text': text}
+                      for page, text in [('heading', '1 minute from the parking.'), ('map', '< Cabo da Roca (N247)'),
+                                         ('other', 'Kalash 200m >'), ('map', '< P 50m')]]
+        self.context = {'sector': {'name': 'Peninha Nova', 'key': 'nova'}, 'said': self.lines,
+                        'parkings': {'P1': {'name': 'Place P', 'basis': 'printed', 'point': [-9.46, 38.77]}}}
+        self.approach = {'quote': self.quote, 'parking': None, 'metres': 50, 'minutes': 1}
+
+    def test_current_and_previously_refused_readings_keep_the_citation_and_owe_the_parking_check(self):
+        texts = [line['text'] for line in self.lines]
+        reading = {'parkings': [], 'approaches': [self.approach], 'tide': []}
+        self.assertEqual(access.checked(reading, texts, context=self.context), (reading, []))
+        empty, refused = access.checked(reading, texts)
+        self.assertEqual(access.recovered_quotes(self.context, {'reading': empty, 'refused': refused}), (reading, []))
+        self.assertIs(access._line_of(self.context, self.quote), self.lines[0])
+        self.assertIn('A0P1', [claim['id'] for claim in access.claims(self.context, reading)])
+
+    def test_distance_direction_and_sector_must_match_the_print(self):
+        for quote in (self.quote.replace('50m', '500m'), self.quote.replace('< P 50m', 'P 50m >'), '< P 50m'):
+            self.assertIsNone(access.parking_distance_citation(self.context, quote))
+        for other in ({'subject': 'Kalash'}, {'shared': 'area Peninha'}, {'field': 'description'}, {'page': None}):
+            lines = [*self.lines[:-1], {**self.lines[-1], **other}]
+            self.assertIsNone(access.parking_distance_citation({**self.context, 'said': lines}, self.quote))
+
+    def test_conflicting_arrows_or_ambiguous_parkings_stay_unresolved(self):
+        lines = [*self.lines, {**self.lines[-1], 'text': '< P 150m'}]
+        self.assertIsNone(access.parking_distance_citation({**self.context, 'said': lines}, self.quote))
+        parking = self.context['parkings']['P1']
+        for parks in ({}, {'P1': {**parking, 'basis': 'geocoded_landmark'}}, {'P1': parking, 'P2': parking}):
+            self.assertIsNone(access.parking_distance_citation({**self.context, 'parkings': parks}, self.quote))
+
+
 if __name__ == '__main__':
     unittest.main()
 

@@ -163,7 +163,36 @@ def direction_label(text):
     return bool(ARROWS.search(bare)) and len(re.findall(r'\w+', bare)) <= 6 and len(bare.strip()) <= 60
 
 
-def checked(reading, originals):
+PARKING_ARROW = re.compile(r'(?:[<←⟵]\s*p\s+\d+\s*m|p\s+\d+\s*m\s*[>→⟶])', re.IGNORECASE)
+
+
+def parking_distance_citation(context, quote):
+    """A sector's walking-time heading and its own printed distance arrow to the same parking."""
+    parts = [part.strip() for part in ELLIPSIS.split(quote or '')]
+    if len(parts) != 2 or not PARKING_ARROW.fullmatch(parts[1]):
+        return None
+    heading = plain(parts[0])
+    if not WALKING_TIME.fullmatch(heading) or not starts_from_the_parking(heading) or labels_in(heading):
+        return None
+    parkings = list(context.get('parkings', {}).values())
+    if len(parkings) != 1 or not parkings[0].get('point') or parkings[0].get('basis') == 'geocoded_landmark':
+        return None
+    # An arrow alone can point out of a neighbouring sector. Both lines must be the sector's own
+    # access evidence, with one unambiguous printed distance. Retain the arrow's actual direction.
+    sector = plain((context.get('sector') or {}).get('name'))
+    own = [line for line in context['said'] if sector and plain(line.get('subject')) == sector
+           and line.get('field') == 'access' and line.get('page') and not line.get('shared') and not line.get('whereabouts')]
+    arrows = {' '.join(line['text'].lower().split()) for line in own if PARKING_ARROW.fullmatch(line['text'].strip())}
+    if arrows != {' '.join(parts[1].lower().split())}:
+        return None
+    return next((line for line in own if plain(line['text']) == heading), None)
+
+
+def claim_quoted(kind, quote, originals, context):
+    return quoted(quote, originals) or bool(kind == 'approaches' and context and parking_distance_citation(context, quote))
+
+
+def checked(reading, originals, *, context=None):
     """(kept, refused): every quoted claim of a reading against this sector's own originals.
 
     A refused claim is kept in the receipt with its reason, so a refusal is visible and never published."""
@@ -174,7 +203,7 @@ def checked(reading, originals):
             quote = claim.get('quote') if 'quote' in claim else claim.get('evidence')
             if kind == 'approaches' and direction_label(quote):
                 refused.append({'kind': kind, 'claim': claim, 'reason': DIRECTION_LABEL})
-            elif quoted(quote, originals):
+            elif claim_quoted(kind, quote, originals, context):
                 kept[kind].append(claim)
             else:
                 refused.append({'kind': kind, 'claim': claim, 'reason': REFUSED_QUOTE})
@@ -1285,7 +1314,7 @@ def commit(db, unit, result):
     from psycopg.types.json import Jsonb
     from .db import add_unit, audit
     context = unit['input']['context']
-    kept, refused = checked(result['reading'], [line['text'] for line in context['said']])
+    kept, refused = checked(result['reading'], [line['text'] for line in context['said']], context=context)
     owed = claims(context, kept)
     receipt = {'reading': kept, 'refused': refused, 'claims': owed, 'verification': 'pending' if owed else 'not_needed',
                'provider': result['provider']}
@@ -1316,7 +1345,8 @@ def recovered_quotes(context, receipt):
     for refusal in receipt.get('refused') or ():
         claim, kind = refusal.get('claim') or {}, refusal.get('kind')
         quote = claim.get('quote') if 'quote' in claim else claim.get('evidence')
-        if refusal.get('reason') == REFUSED_QUOTE and quoted(quote, originals) and not (kind == 'approaches' and direction_label(quote)):
+        if (refusal.get('reason') == REFUSED_QUOTE and claim_quoted(kind, quote, originals, context)
+                and not (kind == 'approaches' and direction_label(quote))):
             back.setdefault(kind, []).append(claim)
         else:
             still.append(refusal)
@@ -1662,7 +1692,7 @@ def _line_of(context, quote):
         if quoted(quote, [line['text']]):
             return line
     if not quoted(quote, [line['text'] for line in context['said']]):
-        return None
+        return parking_distance_citation(context, quote)
     for part in sorted((plain(part) for part in ELLIPSIS.split(quote or '') if plain(part)), key=len, reverse=True):
         for line in context['said']:
             if part in plain(line['text']):
