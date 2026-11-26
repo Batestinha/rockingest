@@ -214,6 +214,7 @@ def final_line_cleanup(db):
 
 def _next_photo(db, shortlist, quota_snapshot, *, cleanup):
     from psycopg import Rollback
+    from . import fairness_budget
     from .inference_lanes import DIRECT_FLOOR
     from .operation_modes import unattended_sql
 
@@ -236,21 +237,35 @@ def _next_photo(db, shortlist, quota_snapshot, *, cleanup):
             WHEN u.input#>>'{topoVerification,stage}'<>'review' THEN 2 ELSE 3 END"""
     # A source edition often has several climbs on the same photograph. Read
     # its open photo steps once, then rank only steps matching the exact lines.
+    # Ink localization can fan out into many crops. Share those turns across
+    # sources and photographs. A finished correction still gets its verdict first.
     candidates = db.execute("WITH bound AS MATERIALIZED (" + LINE_PHOTO_SQL + mode + """
         AND w.id=ANY(%s::uuid[])), steps AS MATERIALIZED (
-            SELECT u.version_id,u.input->>'assetId' asset,u.input->'lines' lines, min(""" + rank + """) preference
+            SELECT u.version_id,u.input->>'assetId' asset,u.input->'lines' lines, min(""" + rank + """) preference,
+                   min(u.eligible_at) ready_since
             FROM (SELECT version_id,array_agg(DISTINCT input->>'assetId') assets FROM bound GROUP BY version_id) scope
             JOIN units u ON u.version_id=scope.version_id AND u.input->>'assetId'=ANY(scope.assets)
             WHERE """ + ready + """ AND u.receipt IS NULL AND u.eligible_at<=now()
             AND (u.retry_at IS NULL OR u.retry_at<=now())
-            GROUP BY u.version_id,u.input->>'assetId',u.input->'lines')
+            GROUP BY u.version_id,u.input->>'assetId',u.input->'lines'), turns AS MATERIALIZED (
+            SELECT w.source_id,p.requirement_id,p.created_at FROM (
+                SELECT created_at,(details->>'workId')::uuid work_id,(details->>'requirementId')::uuid requirement_id
+                FROM audit WHERE resource_id=%s AND action=%s AND details->>'floor'=%s
+                AND created_at>=now()-interval '2 days' ORDER BY created_at DESC LIMIT 96) p
+            JOIN climb_work w ON w.id=p.work_id)
         SELECT b.* FROM bound b JOIN steps ON steps.version_id=b.version_id
             AND steps.asset=b.input->>'assetId' AND steps.lines=b.input->'lines'
         ORDER BY steps.preference,
+                 CASE WHEN steps.preference=2 THEN
+                    (SELECT max(t.created_at) FROM turns t WHERE t.source_id=b.source_id) END NULLS FIRST,
+                 CASE WHEN steps.preference=2 THEN
+                    (SELECT max(t.created_at) FROM turns t WHERE t.requirement_id=b.requirement_id) END NULLS FIRST,
+                 CASE WHEN steps.preference=2 THEN steps.ready_since END,
                  EXISTS (SELECT 1 FROM climb_work served WHERE served.source_id=b.source_id AND served.state='imported'),
                  EXISTS (SELECT 1 FROM audit past WHERE past.resource_id=b.work_id AND past.action='rocksuite.climb_work.completed'
                     AND past.details->>'state'='imported'),
-                 b.last_progress_at,b.work_id,b.requirement_id LIMIT 128""", (shortlist,)).fetchall()
+                 b.last_progress_at,b.work_id,b.requirement_id LIMIT 128""",
+                 (shortlist, fairness_budget.RESOURCE, fairness_budget.PICK, LINE_PHOTO_FLOOR)).fetchall()
     seen = set()
     for item in candidates:
         if item['requirement_id'] in seen:

@@ -695,6 +695,62 @@ class ClimbDeliveryTests(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s', (ticket,)).fetchone()['priority'], -1)
 
 
+    def test_ink_repairs_share_turns_between_sources_and_photographs(self):
+        from rockingest_engine import climb_release, climb_requirements, fairness_budget
+
+        new_source, served_source = self.fixture(), self.fixture()
+        with connect() as db, db.transaction(force_rollback=True):
+            db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=ANY(%s::uuid[])",
+                       ([new_source['source'], served_source['source']],))
+            db.execute("""INSERT INTO climb_work(id,source_id,version_id,subject_id,state)
+                          VALUES(%s,%s,%s,%s,'imported')""", (uid(), served_source['source'], served_source['version'], uid()))
+
+            def waiting_photo(source):
+                work, subject, asset = uid(), uid(), uid()
+                lines = [{'subjectId': subject, 'label': '1', 'points': [{'x': .1, 'y': .1}, {'x': .3, 'y': .4}]}]
+                db.execute("""INSERT INTO climb_work(id,source_id,version_id,subject_id,state,generation,
+                    completed_generation,queued_generation,blocker) VALUES(%s,%s,%s,%s,'blocked',2,2,2,'["pending_work:line"]')""",
+                    (work, source['source'], source['version'], subject))
+                version=source['version']
+                line=climb_requirements.require(db,version,subject,'omission:line',{'climbId':subject})
+                photo=climb_requirements.require(db,version,'photo:'+asset,'photo-preparation',
+                    {'assetId':asset,'lines':lines,'displayPolicy':climb_topos.DISPLAY_POLICY})
+                staged=climb_requirements.require(db,version,'asset:'+asset,'media-staging',{'assetId':asset})
+                climb_requirements.attach(db,work,2,[photo],blocking=False)
+                climb_requirements.attach(db,work,2,[line,staged])
+                climb_requirements.finish(db,staged['id'],'verified',receipt={'assetId':asset})
+                unit=add_unit(db,version,'climb_topo_verify','fair-ink:'+asset,
+                              {'assetId':asset,'lines':lines,'topoVerification':{'stage':'ink_regions'}})
+                return work, str(photo['id']), unit
+
+            new, older, newer = waiting_photo(new_source), waiting_photo(served_source), waiting_photo(served_source)
+            works=[new[0], older[0], newer[0]]
+
+            def picked(photo, minutes):
+                work, requirement, unit=photo
+                db.execute("""INSERT INTO audit(resource_id,action,details,created_at)
+                    VALUES(%s,%s,%s,now()-make_interval(mins=>%s))""",
+                    (fairness_budget.RESOURCE, fairness_budget.PICK, Jsonb({'floor':climb_release.LINE_PHOTO_FLOOR,
+                     'workId':work,'requirementId':requirement,'unitId':unit}), minutes))
+
+            # Exercise the real shortlist and its ordering. Binding and admission of the
+            # selected native unit are exercised by the independent whole-chain test.
+            with patch.object(climb_release,'_photo_candidate',side_effect=lambda db,item,*args,**kwargs: str(item['work_id'])):
+                def next_work(scope):
+                    return climb_release._next_photo(db,scope,{},cleanup=False)
+                picked(older,240)
+                picked(newer,200)
+                picked(new,45)
+                self.assertEqual(next_work(works),older[0])
+                picked(older,40)
+                self.assertEqual(next_work(works),new[0])
+                picked(new,35)
+                self.assertEqual(next_work(works),newer[0])
+                self.assertEqual(next_work([new[0]]),new[0])
+                db.execute("""UPDATE units SET input=jsonb_set(input,'{topoVerification,stage}','"review"')
+                    || jsonb_build_object('previousVerificationId',%s::text) WHERE id=%s""",(uid(),new[2]))
+                self.assertEqual(next_work(works),new[0])
+
     def check_final_line_repair(self, db, review_id, work, requirement):
         from rockingest_engine import climb_release, climb_topo_review, topo_ink_regions
         from rockingest_engine.db import enqueue
