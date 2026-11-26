@@ -73,7 +73,7 @@ const id = '[0-9a-fA-F-]{36}';
 // The native module exposes only its own operations, including the private evidence a reviewer opens.
 export function nativeModuleRoute(method:string, path:string) {
   const routes:Record<string,RegExp[]> = {
-    GET:[/^\/(access|sources|settings)$/,new RegExp('^/sources/'+id+'/(climb-ledger|climb-proposals|processing-history|monitoring)$'),
+    GET:[/^\/(access|sources|settings|source-defaults)$/,new RegExp('^/sources/'+id+'/(climb-ledger|climb-proposals|processing-history|monitoring)$'),
       new RegExp('^/climb-proposals/'+id+'(/media/'+id+')?$'),new RegExp('^/pages/'+id+'/(image|text|original)$'),
       new RegExp('^/uploads/'+id+'$')],
     POST:[/^\/(uploads|web-sources)$/,new RegExp('^/uploads/'+id+'/complete$'),
