@@ -1,4 +1,5 @@
-import type {FastifyInstance, FastifyRequest} from 'fastify';
+import {RockdevIngestionAuthority, nativeModuleRoute, moduleSourceList, rockdevContext, rockdevModulePrefix} from './rockdevIngestion.js';
+import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
 import {Readable} from 'node:stream';
 import {z} from 'zod';
 import {ApprovedFactsEnvelopeSchema, ApprovedFactsEnvelopeV2Schema, canonicalFactsJson, FactDecisionInputSchema, CreateSourceUploadSchema,
@@ -72,16 +73,39 @@ async function json(response:Response) {
 }
 
 export async function registerEngineFacade(app:FastifyInstance,platform:TopomareBrowserUpstream,engine:EngineTransport,
-  archiveOrigin:string) {
+  archiveOrigin:string, native = new RockdevIngestionAuthority()) {
   app.addContentTypeParser('application/octet-stream',{parseAs:'buffer',bodyLimit:8*1024*1024},(_,body,done)=>done(null,body));
-  app.all('/api/workspace/v1/*',async(request,reply)=>{
-    const raw=request.raw.url!.slice('/api/workspace/v1'.length);
+  async function workspace(request:FastifyRequest,reply:FastifyReply,rockdev:boolean) {
+    const raw=request.raw.url!.slice((rockdev ? rockdevModulePrefix : '/api/workspace/v1').length);
     const path=raw.split('?')[0]!;
     const rule=paths.find(([method,pattern])=>method===request.method&&pattern.test(path));
-    if(!rule)return reply.code(404).send({error:'workspace_route_unavailable'});
+    if ((!rockdev && !rule) || (rockdev && !nativeModuleRoute(request.method,path))) return reply.code(404).send({error:'workspace_route_unavailable'});
     try {
-      const authorization=await authorizeWorkspaceRequest(platform,request.headers,{permission:rule[2],mutation:request.method!=='GET'});
-      const actor=authorization.actor.topomareUserId;
+      const mutation = request.method !== 'GET';
+      const context = rockdev ? rockdevContext(request.headers, mutation) : platform.context(request.headers);
+      let actor:string;
+      if (rockdev) {
+        reply.header('cache-control','private, no-store');
+        const access = await native.access(context);
+        if (path === '/access') return reply.send(access);
+        if (path === '/settings') {
+          if (!access.permissions.configure) return reply.code(403).send({error:'ingestion_access_denied'});
+          const response=await json(await engine.request('/processing-settings','GET',access.actorId));
+          return {revision:z.number().int().positive().parse(response.revision),
+            sourceDefaults:SourceDefaultsInputSchema.shape.sourceDefaults.parse(response.sourceDefaults)};
+        }
+        if (path === '/sources') return await moduleSourceList(raw,p=>engine.request(p,'GET',access.actorId));
+        if (!rule) return reply.code(404).send({error:'workspace_route_unavailable'});
+        const permission = rule[2] === 'read' ? 'view' : rule[2] === 'submit' ? 'review' : rule[2];
+        if (!access.permissions[permission]) return reply.code(403).send({error:'ingestion_access_denied'});
+        actor = access.actorId;
+      } else {
+        if (!rule) return reply.code(404).send({error:'workspace_route_unavailable'});
+        const authorization = await authorizeWorkspaceRequest(platform,request.headers,{permission:rule[2],mutation});
+        actor = authorization.actor.topomareUserId;
+      }
+      const sign = (body:string) => rockdev ? native.approve(context,body) : platform.fetch({method:'POST',
+        pathAndQuery:'/v1/integrations/climbing-ingest/approved-delivery-authorizations',context,contentType:'application/json',body});
       if(path.endsWith('/fact-decisions')) {
         const input=FactDecisionInputSchema.parse(request.body);
         const base=path.replace(/\/fact-decisions$/u,'/decisions');
@@ -93,9 +117,7 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
           const hash=v2?createHash('sha256').update(canonicalFactsJson(payload)).digest('hex'):evidenceHash(payload);
           if(payload.submittedByUserId!==actor||payload.idempotencyKey!==input.requestId||hash!==prepared.payloadSha256)
             return reply.code(502).send({error:'approval_binding_invalid'});
-          const response=await platform.fetch({method:'POST',pathAndQuery:'/v1/integrations/climbing-ingest/approved-delivery-authorizations',
-            context:authorization.context,contentType:'application/json',body:JSON.stringify({payloadSha256:prepared.payloadSha256,
-              idempotencyKey:input.requestId,destination:'rockdb'})});
+          const response=await sign(JSON.stringify({payloadSha256:prepared.payloadSha256, idempotencyKey:input.requestId,destination:'rockdb'}));
           if(!response.ok)return reply.code(503).send({error:'delivery_authorization_unavailable',message:'Platform approval authorization is temporarily unavailable. The facts remain pending.'});
           const value=DeliveryAuthorizationSchema.parse(await response.json());
           if(value.approvingUserId!==actor||value.payloadSha256!==prepared.payloadSha256||value.idempotencyKey!==input.requestId)
@@ -114,9 +136,7 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
           const hash=createHash('sha256').update(canonicalFactsJson(payload)).digest('hex');
           if(payload.submittedByUserId!==actor||payload.idempotencyKey!==input.requestId||hash!==prepared.payloadSha256)
             return reply.code(502).send({error:'approval_binding_invalid'});
-          const response=await platform.fetch({method:'POST',pathAndQuery:'/v1/integrations/climbing-ingest/approved-delivery-authorizations',
-            context:authorization.context,contentType:'application/json',body:JSON.stringify({payloadSha256:prepared.payloadSha256,
-              idempotencyKey:input.requestId,destination:'rockdb'})});
+          const response=await sign(JSON.stringify({payloadSha256:prepared.payloadSha256, idempotencyKey:input.requestId,destination:'rockdb'}));
           if(!response.ok)return reply.code(503).send({error:'delivery_authorization_unavailable',message:'Platform approval authorization is temporarily unavailable. The proposals remain awaiting review.'});
           const value=DeliveryAuthorizationSchema.parse(await response.json());
           if(value.approvingUserId!==actor||value.payloadSha256!==prepared.payloadSha256||value.idempotencyKey!==input.requestId)
@@ -149,7 +169,9 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
       request.log.error({name:error instanceof Error?error.name:'EngineError'},'Engine request unavailable');
       return reply.code(503).send({error:'engine_unavailable',message:'Processing is temporarily unavailable; saved work will resume automatically.'});
     }
-  });
+  }
+  app.all('/api/workspace/v1/*',(req,reply)=>workspace(req,reply,false));
+  app.all(rockdevModulePrefix+'/*',(req,reply)=>workspace(req,reply,true));
   app.all('/api/archive/v1/*',async(request,reply)=>{
     if(!['GET','HEAD'].includes(request.method))return reply.code(423).send({error:'workspace_archived'});
     try {

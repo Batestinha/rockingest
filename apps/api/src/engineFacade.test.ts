@@ -174,3 +174,40 @@ test('the public gateway lets every method the engine facade routes reach it',()
   assert.ok(methods.has('DELETE'));
   for(const method of methods)assert.ok(allowed.includes(method),`${method} is routed but the gateway refuses it`);
 });
+
+test('native RockDev requests require a fresh ingestion grant and retain the real actor and host',async()=>{
+  const {RockdevIngestionAuthority,rockdevModulePrefix:prefix}=await import('./rockdevIngestion.js');
+  let operate=false,requests=0;
+  const calls:string[][]=[];
+  const access=new RockdevIngestionAuthority(async input=>{
+    assert.equal(input.headers.get('host'),'rockdev.topomare.de');
+    assert.equal(input.pathAndQuery,'/v1/integrations/rockdev/ingestion/access');
+    assert.equal(input.headers.get('cookie'),'__Host-topomare-session=test; __Host-topomare-csrf=example');
+    requests++;
+    return Response.json({schemaVersion:1,actorId:actor,permissions:{view:true,operate,review:false,configure:false}});
+  });
+  const app=Fastify();
+  await registerEngineFacade(app,platform(),{request:async(path,method,verified)=>{
+    calls.push([path,method,verified]);
+    if(path.startsWith('/sources-overview'))return Response.json({total:1,pollAfterMs:5000,operationMode:'automatic',items:[
+      {sourceId:actor,documentId:other,displayName:'Guide',sourceKind:'file',processing:true,progress:{privateDiagnostic:'internal'}}]});
+    return Response.json({ok:true});
+  }},'http://archive.invalid',access);
+  const headers={host:'rockdev.topomare.de',cookie:'__Host-topomare-session=test; __Host-topomare-csrf=example',
+    origin:'https://rockdev.topomare.de','x-topomare-csrf':'example'};
+  try{
+    const page=await app.inject({url:prefix+'/sources?q=Guide&section=ignored',headers});
+    assert.equal(page.statusCode,200);assert.deepEqual(page.json().items,[{id:actor,version:other,name:'Guide',kind:'file',processing:true,climbs:null}]);
+    assert.equal(calls[0]![0],'/sources-overview/v2?q=Guide&offset=0&climbDetails=1');
+    const write=()=>app.inject({method:'POST',url:prefix+'/web-sources',headers,payload:{startUrl:'https://example.org/guide'}});
+    assert.equal((await write()).statusCode,403);
+    operate=true;assert.equal((await write()).statusCode,200);
+    operate=false;assert.equal((await write()).statusCode,403);
+    assert.deepEqual(calls.at(-1),['/web-sources','POST',actor]);
+    assert.equal((await app.inject({method:'POST',url:prefix+'/web-sources',headers:{...headers,'x-topomare-csrf':''},payload:{}})).statusCode,403);
+    assert.equal((await app.inject({url:prefix+'/access',headers:{...headers,host:'rockingest.topomare.de'}})).statusCode,403);
+    assert.equal((await app.inject({url:prefix+'/processing-settings',headers})).statusCode,404);
+    assert.equal((await app.inject({url:prefix+'/settings',headers})).statusCode,403);
+    assert.equal(requests,5);
+  }finally{await app.close();}
+});

@@ -202,7 +202,7 @@ export class TopomareBrowserError extends Error {
   }
 }
 
-function requestWithExactHost(input: {
+export function requestWithExactHost(input: {
   origin: string;
   pathAndQuery: string;
   method: "GET" | "POST";
