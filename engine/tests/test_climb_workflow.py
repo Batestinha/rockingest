@@ -17,6 +17,54 @@ from test_climb_delivery import ClimbDeliveryTests
 
 
 class ClimbWorkflowTests(ClimbDeliveryTests):
+    def test_location_reassembly_waits_for_the_reviewed_revision_to_close(self):
+        from rockingest_engine import climb_requirements, climb_work
+        from rockingest_engine.db import add_unit, enqueue
+        fixture = self.fixture()
+        version = fixture['version']
+        root, revision, climb = uid(), uid(), uid()
+        blocker = ['recovery_stalled:location']
+        with connect() as db, db.transaction(force_rollback=True):
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s', (climb_work.POLICY, fixture['source']))
+            climb_work.discover(db, version)
+            work = db.execute('SELECT id FROM climb_work WHERE subject_id=%s', (fixture['subject'],)).fetchone()['id']
+            db.execute("""UPDATE climb_work SET climb_id=%s,generation=3,queued_generation=2,completed_generation=1,
+                state='blocked',blocker=%s WHERE id=%s""", (climb, Jsonb(blocker), work))
+            ticket = f'complete-climb:{work}:2'
+            enqueue(db, 'complete_climb', ticket, [str(work), 2], queue='climbs')
+            db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,'fixture','active') ON CONFLICT DO NOTHING",
+                       (version,))
+            db.execute("""INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state,revision_id)
+                VALUES(%s,%s,%s,%s,'[]',1,'verifying',%s)""", (root, version, root, fixture['sha'], revision))
+            review = add_unit(db, version, 'review_interpretation', uid(), {'rootId': root, 'revisionId': revision})
+            db.execute("UPDATE units SET receipt='{}',completed_at=now() WHERE id=%s", (review,))
+            req = climb_requirements.require(db, version, climb, 'omission:location', {}, work_ids=[review])
+            climb_requirements.attach(db, work, 1, [req])
+
+            def judged():
+                db.execute("""INSERT INTO audit(action,resource_id,details) VALUES('rocksuite.climb_work.completed',%s,
+                    jsonb_build_object('errors',%s::jsonb,'receiptCheckStartedAt',clock_timestamp()))""", (work, Jsonb(blocker)))
+
+            def priority():
+                db.execute("UPDATE dbos.workflow_status SET priority=100 WHERE workflow_uuid=%s", (ticket,))
+                climb_work.prioritize_pending(db)
+                return db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s', (ticket,)).fetchone()['priority']
+
+            judged()
+            self.assertNotEqual(priority(), climb_work.PREEMPT_PRIORITY)
+            db.execute("UPDATE interpretation_units SET state='complete',completed_at=clock_timestamp(),revision_id=%s WHERE id=%s",
+                       (uid(), root))
+            self.assertNotEqual(priority(), climb_work.PREEMPT_PRIORITY, 'a different revision closed')
+            db.execute("UPDATE interpretation_units SET revision_id=%s WHERE id=%s", (revision, root))
+            busy = add_unit(db, version, 'repair_interpretation', uid(), {'rootId': root})
+            self.assertNotEqual(priority(), climb_work.PREEMPT_PRIORITY, 'an open repair still owns the page')
+            db.execute("UPDATE units SET receipt='{}',completed_at=clock_timestamp() WHERE id=%s", (busy,))
+            self.assertEqual(priority(), climb_work.PREEMPT_PRIORITY)
+            judged()
+            self.assertNotEqual(priority(), climb_work.PREEMPT_PRIORITY, 'the closure has already been judged')
+            self.assertEqual(db.execute('SELECT state,receipt FROM climb_requirements WHERE id=%s', (req['id'],)).fetchone(),
+                             {'state': 'pending', 'receipt': None})
+
     def test_satisfied_photo_requirements_stop_old_reviews_without_hiding_unfinished_work(self):
         from rockingest_engine import climb_work as work,climb_requirements as requirements,climb_work_order as ordering
         from rockingest_engine.db import add_unit

@@ -850,6 +850,28 @@ FRESH_COMPLETION_EVIDENCE = f"""NOT EXISTS (
             WHERE root.id=CASE WHEN r.input->>'rootId' ~ '^[0-9a-f-]{{36}}$' THEN (r.input->>'rootId')::uuid END
             AND root.version_id=r.version_id AND root.completed_at>judged.checked_at)))))"""
 
+# A location review may finish while another turn still owns its page. Its own receipt
+# then predates the climb's last judgement, although the page only became quiet afterwards.
+# Revisit the current binding once the same revision closes. Assembly verifies the rock,
+# source pages and inherited point through location_follow_through.settle.
+FRESH_LOCATION_CLOSURE = f"""EXISTS (
+    SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
+    CROSS JOIN LATERAL unnest(r.work_ids) linked(id)
+    JOIN units review ON review.id=linked.id AND review.version_id=r.version_id
+    CROSS JOIN LATERAL (VALUES (coalesce(review.input->>'rootId',review.input->>'interpretationId'))) src(id)
+    JOIN interpretation_units root ON root.id=CASE WHEN src.id ~ '^[0-9a-f]{{8}}(-[0-9a-f]{{4}}){{3}}-[0-9a-f]{{12}}$'
+        THEN src.id::uuid END AND root.version_id=w.version_id
+    WHERE d.work_id=w.id AND d.generation={requirements.current_generation_sql()} AND d.blocking
+    AND r.version_id=w.version_id AND r.resource_key=w.climb_id AND r.kind='omission:location'
+    AND r.state='pending' AND r.receipt IS NULL AND review.kind='review_interpretation'
+    AND review.error_code IS NULL AND review.receipt IS NOT NULL AND review.completed_at IS NOT NULL
+    AND root.state='complete' AND root.revision_id::text=review.input->>'revisionId'
+    AND root.completed_at>(SELECT coalesce((j.details->>'receiptCheckStartedAt')::timestamptz,j.created_at)
+        FROM audit j WHERE j.resource_id=w.id AND j.action='rocksuite.climb_work.completed'
+        ORDER BY j.created_at DESC,j.id DESC LIMIT 1)
+    AND NOT EXISTS (SELECT 1 FROM units busy WHERE busy.receipt IS NULL
+        AND (busy.input->>'rootId'=src.id OR busy.input->>'interpretationId'=src.id)))"""
+
 
 def held_root_sql(requirement='r'):
     """SQL: a native requirement whose source reading is held (completion_policy.hold_root).
@@ -954,9 +976,10 @@ def prioritize_pending(db):
             AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL)
             AND (cardinality(r.work_ids)=0 OR EXISTS(SELECT 1 FROM unnest(r.work_ids) x(id) JOIN units u ON u.id=x.id
                 WHERE u.receipt IS NULL)))
-        AND jsonb_array_length(w.blocker)>0 AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) e(code)
-            WHERE NOT (e.code LIKE ANY(%s)))
-        AND {FRESH_COMPLETION_EVIDENCE}
+        AND ((jsonb_array_length(w.blocker)>0 AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) e(code)
+            WHERE NOT (e.code LIKE ANY(%s))) AND {FRESH_COMPLETION_EVIDENCE})
+            OR (w.queued_generation>w.completed_generation AND w.blocker='["recovery_stalled:location"]'::jsonb
+                AND {FRESH_LOCATION_CLOSURE}))
         LIMIT 64''',(QUEUE,POLICY,list(WORK_BLOCKERS))).fetchall()
     fresh_ids+=[r['workflow_uuid'] for r in answered if r['workflow_uuid'] not in fresh_ids]
     ready=[]
