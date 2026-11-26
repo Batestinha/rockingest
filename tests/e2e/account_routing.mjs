@@ -45,7 +45,7 @@ try{
  const origin=`http://127.0.0.1:${server.address().port}`;
  await page.goto(origin+'/?view=settings');await page.getByText('Task configurations',{exact:true}).waitFor();
  assert.equal(await page.getByText('Default processing',{exact:true}).count(),0);
- assert.equal(await page.locator('.task-policy-card').count(),7);
+ assert.equal(await page.locator('.task-policy-card').count(),Object.keys(defaultRouting().tasks).length);
  assert.equal(await page.getByText('Starting category',{exact:true}).count(),0);
  await page.getByRole('combobox',{name:'Topo extraction add configuration',exact:true}).click();await page.locator('.ant-select-dropdown:visible').getByText('gpt-6-luna · OpenAI · Subscription sign-in',{exact:true}).click();
  await page.getByRole('combobox',{name:'Topo extraction · Primary reasoning.effort',exact:true}).click();await page.locator('.ant-select-dropdown:visible').getByText('high',{exact:true}).click();
@@ -70,11 +70,13 @@ try{
  assert.notEqual(await page.locator('.connection-card').nth(2).getByRole('img',{name:'DeepSeek',exact:true}).evaluate(el=>getComputedStyle(el).maskImage),'none','provider logo mask is valid CSS');
  await page.locator('.connection-card').nth(2).getByText('Manage account',{exact:true}).click();await page.getByLabel('Edit account email').fill('updated@example.org');await page.getByRole('button',{name:'Save email',exact:true}).click();await page.getByText('updated@example.org',{exact:true}).first().waitFor();
  await page.locator('.connection-card').first().getByText('Manage account',{exact:true}).click();await page.locator('.connection-card').first().getByRole('button',{name:'Disconnect',exact:true}).click();await page.locator('.connection-card').first().getByText('Disconnected',{exact:true}).waitFor();
- await page.getByRole('tab',{name:'Models & results',exact:true}).click();await page.getByLabel('Search models').fill('uncategorized');await page.locator('.ant-tabs-tabpane-active').getByText('uncategorized-new-model',{exact:true}).waitFor();assert.equal(await page.getByText('Unclassified',{exact:true}).count(),0);
- assert.ok(!calls.some(call=>call.path.endsWith('/test')),'browsing ran inference');
+ assert.equal(await page.getByRole('tab',{name:'Models & results',exact:true}).count(),0);
+ assert.equal(await page.getByRole('button',{name:'Test all accounts',exact:true}).count(),0);
+ assert.ok((await page.getByRole('link',{name:'Import processing in RockDev'}).getAttribute('href')).includes('adminView=imports'));
+ assert.ok(!calls.some(call=>call.path.endsWith('/test')),'opening settings ran inference');
  await page.getByRole('tab',{name:'Accounts',exact:true}).click();await page.setViewportSize({width:390,height:844});await page.screenshot({path:'node_modules/.native-accounts-mobile.png',fullPage:true,animations:'disabled'});
  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),'mobile horizontal overflow');
  await page.getByLabel('Language').first().click({force:true});await page.locator('.ant-select-dropdown:visible').getByText('Português',{exact:true}).click();await page.getByRole('tab',{name:'Contas',exact:true}).waitFor();
  await page.getByRole('tab',{name:'Tarefas',exact:true}).click();await page.getByText('Configurações de tarefas',{exact:true}).waitFor();await page.screenshot({path:'node_modules/.native-tasks-portuguese-mobile.png',fullPage:true,animations:'disabled'});
- assert.deepEqual(errors,[]);console.log(JSON.stringify({tabs:4,tasks:7,orderedFallbacks:true,nativeReasoning:true,independentSourceSave:true,draftRetainedAfterFailure:true,orderedPreferences:true,emailEditingWithoutKey:true,disconnect:true,browsingWithoutInference:true,mobile:true,portuguese:true}));
+ assert.deepEqual(errors,[]);console.log(JSON.stringify({tabs:3,tasks:Object.keys(defaultRouting().tasks).length,orderedFallbacks:true,nativeReasoning:true,independentSourceSave:true,draftRetainedAfterFailure:true,orderedPreferences:true,emailEditingWithoutKey:true,disconnect:true,browsingWithoutInference:true,mobile:true,portuguese:true}));
 }catch(error){if(activePage){console.log((await activePage.locator('body').innerText()).slice(0,6000));console.log(await activePage.getByText('Save task configurations',{exact:true}).evaluateAll(items=>items.map(item=>({html:item.closest('button')?.outerHTML,hidden:item.closest('[aria-hidden]')?.outerHTML.slice(0,300),inert:item.closest('[inert]')?.outerHTML.slice(0,100)}))));await activePage.screenshot({path:'node_modules/.native-browser-failure.png',fullPage:true});}throw error;}finally{await browser.close();await new Promise(done=>server.close(done));}

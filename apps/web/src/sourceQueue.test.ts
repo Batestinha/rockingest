@@ -1,5 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import type {SourceProgress} from '@topomare/rockingest-core';
+import {processingHealth} from './SourceProcessing.js';
 import {hasBackgroundWork,processingOrder,queueMoving,queuePages,queueSection,reviewedPages,recheckingPages,sectionStartsOpen,waitingItsTurn} from './sourceQueue.js';
 
 const progress=(values:object)=>({verification:{completed:5,total:20},...values}) as unknown as SourceProgress;
@@ -25,6 +26,7 @@ describe('source queue row',()=>{
     const p=progress({automatedComplete:true,verification:{completed:1,total:4},details:{fullyProcessedPages:3},facts:{pagesReviewed:4}});
     expect(queuePages(p)).toEqual({completed:3,total:4,percent:75});
     expect(recheckingPages(p)).toBe(2);
+    expect(processingHealth(p).text).not.toBe('Processing complete');
     expect(recheckingPages(progress({details:{fullyProcessedPages:3}}))).toBe(0);
   });
 });

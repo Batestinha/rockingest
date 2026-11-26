@@ -91,6 +91,26 @@ it('does not substitute the source age when no current-run clock is available',(
   const text=visibleText(renderToStaticMarkup(<SourceProcessing progress={progress} kind="web" onHistory={()=>{}}/>));
   expect(text).toContain('Current-run timing was not recorded.');expect(text).not.toContain('Current run elapsed:');
 });
+it('does not call a finished workflow complete while pages are still short',()=>{
+  publishPreferences({language:'en'});
+  const short=timingFixture();
+  short.automatedComplete=true;
+  short.verification={completed:21,total:23};
+  short.details!.fullyProcessedPages=21;
+  const health=processingHealth(short);
+  expect(health.text).toBe('21 / 23 pages processed');
+  expect(health.tone).not.toBe('success');
+  const done=timingFixture();
+  done.automatedComplete=true;
+  done.verification={completed:23,total:23};
+  done.details!.fullyProcessedPages=23;
+  expect(processingHealth(done)).toEqual({tone:'success',text:'Processing complete'});
+  const unknown=timingFixture();
+  unknown.automatedComplete=true;
+  unknown.verification={completed:0,total:null};
+  unknown.details!.fullyProcessedPages=0;
+  expect(processingHealth(unknown).text).toBe('Processing complete');
+});
 it('keeps a completed run on its recorded duration',()=>{
   publishPreferences({language:'en'});const progress=timingFixture();progress.automatedComplete=true;
   if(progress.interpretation?.schemaVersion===3)progress.interpretation.wallSeconds=25;

@@ -1,4 +1,4 @@
-import {RockdevIngestionAuthority, nativeModuleRoute, moduleSourceList, rockdevContext, rockdevModulePrefix} from './rockdevIngestion.js';
+import {RockdevIngestionAuthority, nativeDefaults, nativeProviders, backupEdit, nativeModuleRoute, moduleSourceList, rockdevContext, rockdevModulePrefix} from './rockdevIngestion.js';
 import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
 import {Readable} from 'node:stream';
 import {z} from 'zod';
@@ -88,11 +88,14 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
         reply.header('cache-control','private, no-store');
         const access = await native.access(context);
         if (path === '/access') return reply.send(access);
-        if (path === '/settings') {
+        if (path === '/settings' || path.startsWith('/settings/providers')) {
           if (!access.permissions.configure) return reply.code(403).send({error:'ingestion_access_denied'});
-          const response=await json(await engine.request('/processing-settings','GET',access.actorId));
-          return {revision:z.number().int().positive().parse(response.revision),
-            sourceDefaults:SourceDefaultsInputSchema.shape.sourceDefaults.parse(response.sourceDefaults)};
+          const body = mutation ? JSON.stringify(backupEdit.parse(request.body)) : undefined;
+          const result=await json(await engine.request(path,request.method,access.actorId,body));
+          const schema=mutation?z.object({revision:z.number().int().positive()}):path==='/settings'?nativeDefaults:nativeProviders;
+          const parsed=schema.safeParse(result);
+          if(!parsed.success)throw new TopomareBrowserError('central_response_invalid','Invalid import settings response.',502);
+          return parsed.data;
         }
         if (path === '/sources') return await moduleSourceList(raw,p=>engine.request(p,'GET',access.actorId));
         if (!rule) return reply.code(404).send({error:'workspace_route_unavailable'});
@@ -146,10 +149,13 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
         return await json(await engine.request(`${path}/commit`,'POST',actor,JSON.stringify({requestId:input.requestId,authorization:approval})));
       }
       let body=request.body;
+      if(rockdev&&path.endsWith('/remove')) {
+        body=z.object({requestId:z.string().uuid(),confirmSourceId:z.literal(path.split('/')[2]!)}).strict().parse(body);
+      }
       if(path.endsWith('/edits')&&request.method==='POST')body=ClimbProposalEditInputSchema.parse(body);
       if(path==='/uploads'&&request.method==='POST')body=CreateSourceUploadSchema.parse(body);
       if(path==='/task-routing'&&request.method==='PUT')body=TaskRoutingInputSchema.parse(body);
-      if(path.endsWith('/auto-publish'))body=z.object({enabled:z.boolean()}).strict().parse(body);
+      if(path.endsWith('/auto-publish'))body=z.object({enabled:z.boolean(),expectedEnabled:z.boolean().optional()}).strict().parse(body);
       if(path.endsWith('/fact-visibility'))return reply.code(410).send({error:'record_visibility_retired',message:'Climbing records are public.'});
       if(path==='/source-defaults'&&request.method==='PUT')body=SourceDefaultsInputSchema.parse(body);
       if(path.startsWith('/source-categories/')&&request.method==='PUT')body=SourceCategoryInputSchema.parse(body);

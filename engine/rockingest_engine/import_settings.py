@@ -1,0 +1,68 @@
+"""The settings RockDev needs to operate imports. Credentials stay with the broker."""
+from urllib.parse import urlsplit
+
+from .db import digest as choice_key
+
+
+def choices(configuration):
+    bank = {}
+    for policy in configuration['routing']['tasks'].values():
+        for item in [policy['primary'], *policy['fallbacks']]:
+            if item:
+                bank[choice_key(item)] = item
+    for account in configuration['connections']:
+        if not account['enabled'] or not account.get('credential_file') or account['capabilities'].get('archivedAt'):
+            continue
+        for check in account['capabilities'].get('verifiedConfigurations', []):
+            # Only offer additional configurations that passed the existing structured vision check.
+            if check.get('vision') and check.get('nativeContract'):
+                item = {'model': check['model'], 'provider': account['provider'], 'accessType': account['access_type'],
+                        'endpoint': account.get('endpoint'), 'reasoningSettings': check.get('reasoningSettings', {}),
+                        'accountPreferences': [account['id']]}
+                bank[choice_key(item)] = item
+    return bank
+
+
+def provider_settings(configuration, health, revision):
+    accounts = []
+    names = {account['id']: account['name'] for account in configuration['connections']}
+    for account in configuration['connections']:
+        if account['capabilities'].get('archivedAt'):
+            continue
+        state = health.get(account['id'])
+        if not account['enabled']:
+            state = 'disabled'
+        elif not account.get('credential_file'):
+            state = 'not_connected'
+        accounts.append({'id': account['id'], 'name': account['name'], 'provider': account['provider'],
+                         'accessType': account['access_type'], 'state': state or 'connected'})
+    options = []
+    for key, choice in choices(configuration).items():
+        options.append({'id': key, 'model': choice['model'], 'provider': choice['provider'],
+                        'accessType': choice['accessType'], 'preferences': [names.get(i, i) for i in choice.get('accountPreferences', [])],
+                        'reasoning': [f'{k}={v}' for k, v in sorted(choice.get('reasoningSettings', {}).items())],
+                        'host': urlsplit(choice['endpoint']).hostname if choice.get('endpoint') else None})
+    tasks = []
+    for task, policy in configuration['routing']['tasks'].items():
+        ordered = [choice_key(item) for item in [policy['primary'], *policy['fallbacks']] if item]
+        count = policy.get('primaryCount', 1)
+        tasks.append({'task': task, 'primary': ordered[:count], 'backups': ordered[count:]})
+    return {'revision': revision, 'accounts': accounts, 'options': options, 'tasks': tasks}
+
+
+def change_backups(configuration, task, ordered_ids):
+    policy = configuration['routing']['tasks'].get(task)
+    if policy is None or not policy['primary'] or not isinstance(ordered_ids, list):
+        raise ValueError('invalid_backup_models')
+    primary = policy['fallbacks'][:policy.get('primaryCount', 1) - 1]
+    primary_ids = {choice_key(item) for item in [policy['primary'], *primary]}
+    bank = choices(configuration)
+    if (len(ordered_ids) + len(primary) > 11 or
+            any(not isinstance(key, str) or key not in bank or key in primary_ids for key in ordered_ids)
+            or len(set(ordered_ids)) != len(ordered_ids)):
+        raise ValueError('invalid_backup_models')
+    backups = [*primary, *(bank[key] for key in ordered_ids)]
+    if backups == policy['fallbacks']:
+        return False
+    policy['fallbacks'] = backups
+    return True

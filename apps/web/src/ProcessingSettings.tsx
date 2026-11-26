@@ -7,7 +7,7 @@ import zaiMark from './assets/providers/zai.svg';
 import {t} from './i18n.js';
 import {getPreferences} from './workspace-preferences.js';
 import {useWorkspacePreferences} from './use-workspace-preferences.js';
-import {Alert,App,Button,Card,Collapse,Descriptions,Drawer,Input,InputNumber,List,Select,Space,Switch,Tag,Typography,Tabs,Grid,type TabsProps,Empty,Checkbox,Table} from 'antd';
+import {Alert,App,Button,Card,Collapse,Descriptions,Drawer,Input,InputNumber,List,Select,Space,Switch,Tag,Typography,Tabs,Grid,type TabsProps,Checkbox} from 'antd';
 import {Activity,ArrowDown,ArrowUp,LogOut,Network,Plus,RefreshCw,Trash2,X} from 'lucide-react';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {siAnthropic,siGooglegemini,siOpenai,siMeta,siMinimax,siMistralai} from 'simple-icons';
@@ -137,7 +137,7 @@ function ConnectionSetup({open,onClose,onSaved}:{open:boolean;onClose:()=>void;o
 }
 
 /** Sends a tiny real request through this one account and says whether it answered. */
-export function AccountResponse({connection,canConfigure,testAll}:{connection:Connection;canConfigure:boolean;testAll:number}){
+export function AccountResponse({connection,canConfigure}:{connection:Connection;canConfigure:boolean}){
   const [result,setResult]=useState<ResponseState>({state:'idle'}),[error,setError]=useState<string>();
   const running=useRef(false),mounted=useRef(true);
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
@@ -155,8 +155,6 @@ export function AccountResponse({connection,canConfigure,testAll}:{connection:Co
     }catch(failure){setResult({state:'idle'});setError(errorText(failure));}
     finally{running.current=false;}
   },[connection.id,check?.model]); // eslint-disable-line react-hooks/exhaustive-deps
-  const handled=useRef(testAll);
-  useEffect(()=>{if(testAll!==handled.current){handled.current=testAll;if(usable&&canConfigure)void start();}},[testAll,usable,canConfigure,start]);
   return <Space wrap className="account-response">
     <Button icon={<Activity size={14}/>} loading={result.state==='checking'} disabled={!usable||!canConfigure} aria-label={t('Test whether {0} responds',connection.name)} onClick={()=>void start()}>{t('Test response')}</Button>
     {result.state==='checking'?<Text type="secondary">{t('Waiting for {0} to answer…',result.model)}</Text>:null}
@@ -240,22 +238,15 @@ function ConnectionControls({connection,onUpdated,onDisconnect}:{connection:Conn
       {connection.assignedRoutes.length?<Text type="secondary">{t('Preferred for: {0}',connection.assignedRoutes.join(', '))}</Text>:null}</Space>{error||login?.errorCode?<Alert type="error" message={error??t(configurationError(login?.errorCode))}/>:null}</Space>;
 }
 
-const activityItems=(activity:Settings['activity'])=>[
-  {key:'attempts',label:t('Attempts'),children:activity.attempts},{key:'success',label:t('Succeeded'),children:activity.succeeded},
-  {key:'failed',label:t('Failed'),children:activity.failed},{key:'active',label:t('Active'),children:activity.active},
-  {key:'input',label:t('Input tokens'),children:activity.inputTokens?.toLocaleString()??t('Not reported')},
-  {key:'output',label:t('Output tokens'),children:activity.outputTokens?.toLocaleString()??t('Not reported')}
-];
-
 const roles=Object.keys(TASK_TYPES) as TaskRole[];
 const taskLabels:Record<TaskRole,string>={topo_extraction:'Topo extraction',topo_verification:'Topo verification',topo_escalation:'Topo escalation',runtime_review:'Source review',candidate_review:'Candidate review',fact_correction:'Fact correction',parser_repair:'Parser repair',targeted_repair:'Targeted repair'};
 const taskNotes={topo_escalation:'Used after topo verification spends a photo’s repair rounds. Adaptive selection can learn which commissioned models resolve these difficult cases.'};
-const tabs=['tasks','accounts','models','system'];
+const tabs=['tasks','accounts','system'];
 const initialTab=()=>{const key=new URLSearchParams(location.search).get('settingsTab')??'tasks';return tabs.includes(key)?key:'tasks';};
 const equal=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 const configurationLabel=(candidate:RoutingPreview['candidates'][number])=>candidate.model+' · '+t(nativeSettingsLabel(candidate.reasoningSettings));
-function TaskCard({role,value,connections,previews,dirty,busy,onChange,onExplain,onResults,onRefresh}:{role:TaskRole;value:TaskRouting['tasks'][TaskRole];connections:Connection[];
-  previews:RoutingPreview[];dirty:boolean;busy:boolean;onChange:(value:TaskRouting['tasks'][TaskRole])=>void;onExplain:(preview:RoutingPreview)=>void;onResults:(task:string)=>void;onRefresh:()=>void}){
+function TaskCard({role,value,connections,previews,dirty,busy,onChange,onExplain,onRefresh}:{role:TaskRole;value:TaskRouting['tasks'][TaskRole];connections:Connection[];
+  previews:RoutingPreview[];dirty:boolean;busy:boolean;onChange:(value:TaskRouting['tasks'][TaskRole])=>void;onExplain:(preview:RoutingPreview)=>void;onRefresh:()=>void}){
   const preview=previews.find(item=>item.task===role),next=preview?.next;
   const choices=availableModels(connections);
   const primaryCount=value.primaryCount??1;
@@ -284,7 +275,7 @@ function TaskCard({role,value,connections,previews,dirty,busy,onChange,onExplain
       {next?<><div>{configurationLabel(next)}</div><div>{connections.find(connection=>connection.id===next.connectionId)?connectionLabel(connections.find(connection=>connection.id===next.connectionId)!):null}</div><Tag>{t(next.basis==='primary'?'Primary':'Fallback')} {next.position||''}</Tag></>:
         <Paragraph>{t(preview?'Waiting for an eligible configuration':'Loading selection…')}</Paragraph>}
       {dirty?<Paragraph type="secondary">{t('Preview reflects saved policies. Save to apply your draft.')}</Paragraph>:null}
-      <Space wrap><Button size="small" disabled={!preview} onClick={()=>preview&&onExplain(preview)}>{t('Explain selection')}</Button><Button size="small" onClick={()=>onResults(role)}>{t('View task results')}</Button></Space>
+      <Space wrap><Button size="small" disabled={!preview} onClick={()=>preview&&onExplain(preview)}>{t('Explain selection')}</Button></Space>
     </div>
     {value.primary?[value.primary,...value.fallbacks].map((config,index)=><div className="task-configuration" key={index}>
       <Assignment label={`${t(taskLabels[role])} · ${index<primaryCount?t('Primary'):t('Fallback {0}',index-primaryCount+1)}`} value={config} connections={connections} busy={busy} onRefresh={onRefresh}
@@ -313,64 +304,21 @@ function SelectionDetails({preview,connections,onClose}:{preview:RoutingPreview|
   </Drawer>;
 }
 
-function ModelExplorer({settings,initialTask,onUpdated,previews}:{settings:Settings;initialTask:string;onUpdated:()=>void;previews:RoutingPreview[]}){
-  const [query,setQuery]=useState(''),[provider,setProvider]=useState('all'),[account,setAccount]=useState('all');
-  const [task,setTask]=useState(initialTask),[selected,setSelected]=useState<{connection:Connection;model:string}>(),[error,setError]=useState<string>(),[offset,setOffset]=useState(0);
-  const [results,setResults]=useState<Awaited<ReturnType<typeof ingestApi.modelResults>>>(),[busy,setBusy]=useState(false);
-  const [reasoningSettings,setReasoningSettings]=useState<NativeSettings>({}),[vision,setVision]=useState(true);
-  useEffect(()=>{setTask(initialTask);setOffset(0);},[initialTask]);
-  useEffect(()=>{let live=true;void ingestApi.modelResults({...task!=='all'?{task}:{},...account!=='all'?{accountId:account}:{},offset}).then(value=>{if(live)setResults(value);}).catch(error=>{if(live)setError(errorText(error));});return()=>{live=false;};},[task,account,offset,settings.revision]);
-  const entries=settings.connections.filter(connection=>connection.authenticationState==='connected').flatMap(connection=>[...new Set([...(connection.capabilities.modelCatalog?.models??[]),...(connection.capabilities.testedModels??[])])].map(model=>({key:connection.id+model,connection,model})));
-  const filtered=entries.filter(item=>(provider==='all'||item.connection.provider===provider)&&(account==='all'||item.connection.id===account)&&`${item.model} ${item.connection.name} ${item.connection.capabilities.accountIdentity?.email??''}`.toLowerCase().includes(query.toLowerCase())&&
-    (task==='all'||previews.find(item=>item.task===task)?.candidates.some(candidate=>candidate.connectionId===item.connection.id&&candidate.model===item.model)));
-  const invalid=selected?nativeSettingsError(selected.connection.provider,selected.model,selected.connection.accessType,selected.connection.capabilities,reasoningSettings):null;
-  const action=async(work:()=>Promise<unknown>)=>{setBusy(true);try{await work();onUpdated();setError(undefined);}catch(error){setError(errorText(error));}finally{setBusy(false);}};
-  return <Space direction="vertical" className="full-width" size="large">
-    <Card title={t('Model catalog')}><Paragraph type="secondary">{t('Models and reasoning controls depend on the account and access method. Browsing this catalog does not run models.')}</Paragraph>
-      <div className="model-filters"><Input.Search aria-label={t('Search models')} placeholder={t('Search models or accounts')} value={query} onChange={event=>setQuery(event.target.value)}/>
-        <Select aria-label={t('Filter provider')} value={provider} onChange={setProvider} options={[{value:'all',label:t('All providers')},...providers]}/>
-        <Select aria-label={t('Filter account')} value={account} onChange={value=>{setAccount(value);setOffset(0);}} options={[{value:'all',label:t('All accounts')},...settings.connections.map(connection=>({value:connection.id,label:connectionLabel(connection)}))]}/>
-        <Select aria-label={t('Filter task')} value={task} onChange={value=>{setTask(value);setOffset(0);}} options={[{value:'all',label:t('All tasks')},...Object.entries(taskLabels).map(([value,label])=>({value,label:t(label)}))]}/></div>
-      <List pagination={{pageSize:12,hideOnSinglePage:true}} dataSource={filtered} locale={{emptyText:t('No models match these filters.')}} renderItem={item=><List.Item actions={[<Button key="details" onClick={()=>{setSelected(item);setReasoningSettings({});}}>{t('Model details')}</Button>]}>
-        <Space direction="vertical"><Space wrap><ProviderLogo provider={item.connection.provider}/><Text strong>{item.model}</Text></Space>
-          <div>{connectionLabel(item.connection)}</div><Text type="secondary">{t(item.connection.capabilities.modelCatalog?.entries?.find(entry=>entry.model===item.model)?.suggested?'Suggested by provider documentation':'Discovered on this account')}</Text></Space></List.Item>}/>
-    </Card>
-    <Card title={t('Task results')}><Paragraph>{t('Completed requests are operational history. Only independent checks and attributable human decisions assess task quality. Unassessed and historical attempts remain pending; model agreement alone does not count as a pass.')}</Paragraph>
-      {results?<><Text type="secondary">{t('As of {0}',new Date(results.asOf).toLocaleString())}</Text><Table size="small" rowKey="id" dataSource={results.items} scroll={{x:760}} pagination={{current:offset/30+1,pageSize:30,total:results.total,onChange:page=>setOffset((page-1)*30),showSizeChanger:false}}
-        columns={[{title:t('Task'),dataIndex:'task',render:value=>t(taskLabels[value as TaskRole]??value)},{title:t('Configuration'),render:(_,row)=><><Text>{row.model}</Text><div>{row.reasoningSettings!==null?t(nativeSettingsLabel(row.reasoningSettings)):`${t('Historical settings')}: ${row.reasoningEffort}${row.reasoningBudget!==null?' · '+row.reasoningBudget:''}`} </div><Text type="secondary">{row.accountName}</Text></>},
-          {title:t('Request'),dataIndex:'state',render:value=>t(value)},{title:t('Quality assessment'),render:(_,row)=>row.assessments.length?<Tag color={row.assessments.some(item=>item.verdict==='failed')?'red':'green'}>{t(row.assessments.some(item=>item.verdict==='failed')?'Failed check':'Passed check')}</Tag>:<Tag>{t('Pending assessment')}</Tag>},
-          {title:t('When'),dataIndex:'createdAt',render:value=>new Date(value).toLocaleString()}]}
-        expandable={{columnTitle:t('Details'),columnWidth:80,expandedRowRender:row=><div><Text type="secondary">{t('Attempt {0}',row.id)}</Text><Paragraph>{t('Selection basis')}: {t(String(row.selection.basis??'Historical selection'))}</Paragraph>{row.assessments.map(item=><Paragraph key={item.sourceId}>{t(item.kind)} · {item.detail} · {item.sourceId}</Paragraph>)}{row.errorCode?<Text>{t(configurationError(row.errorCode))}</Text>:null}</div>}}/></>:<Empty/>}
-    </Card>
-    {error?<Alert type="error" message={error}/>:null}
-    <Drawer title={selected?.model??t('Model details')} width={560} open={Boolean(selected)} onClose={()=>setSelected(undefined)}>
-      {selected?<Space direction="vertical" className="full-width" size="middle">{connectionLabel(selected.connection)}
-        <NativeReasoning provider={selected.connection.provider} model={selected.model} accessType={selected.connection.accessType}
-          capabilities={selected.connection.capabilities} value={reasoningSettings} onChange={setReasoningSettings} disabled={busy}/>
-        <Checkbox checked={vision} onChange={event=>setVision(event.target.checked)}>{t('Include image input in the access check')}</Checkbox>
-        <Paragraph type="secondary">{t('Access checks confirm that the selected configuration can complete a small text or image request. They use provider usage and do not measure task quality.')}</Paragraph>
-        <Button loading={busy} disabled={Boolean(invalid)} onClick={()=>void action(()=>ingestApi.checkAgentAccess(selected.connection.id,{model:selected.model,reasoningSettings,needsVision:vision}))}>{t('Check access')}</Button>
-        <List size="small" dataSource={settings.checks.filter(check=>check.connectionId===selected.connection.id&&check.model===selected.model).slice(0,8)} renderItem={check=><List.Item><div>{t(check.state)} · {check.reasoningSettings===null?t('Historical settings'):t(nativeSettingsLabel(check.reasoningSettings))}{check.errorCode?<Paragraph type="secondary">{t(configurationError(check.errorCode))}</Paragraph>:null}</div></List.Item>}/>
-      </Space>:null}
-    </Drawer>
-  </Space>;
-}
-
 export function ProcessingSettingsScreen({access}:{access:WorkspaceAccess}){
-  useWorkspacePreferences();const {message}=App.useApp();const [testAll,setTestAll]=useState(0);const [settings,setSettings]=useState<Settings>(),[error,setError]=useState<string>(),[busy,setBusy]=useState(false),[adding,setAdding]=useState(false);
-  const [tab,setTab]=useState(initialTab),[resultsTask,setResultsTask]=useState('all'),[previews,setPreviews]=useState<RoutingPreview[]>([]),[explanation,setExplanation]=useState<RoutingPreview>();
+  useWorkspacePreferences();const {message}=App.useApp();const [settings,setSettings]=useState<Settings>(),[error,setError]=useState<string>(),[busy,setBusy]=useState(false),[adding,setAdding]=useState(false);
+  const [tab,setTab]=useState(initialTab),[previews,setPreviews]=useState<RoutingPreview[]>([]),[explanation,setExplanation]=useState<RoutingPreview>();
   const [taskDraft,setTaskDraft]=useState<{value:TaskRouting;base:TaskRouting}>(),[sourceDraft,setSourceDraft]=useState<{value:Settings['sourceDefaults'];base:Settings['sourceDefaults']}>();
   const refreshing=useRef(new Set<string>()),generation=useRef(0),alive=useRef(true);
   const load=useCallback(async()=>{const current=++generation.current;try{const value=await ingestApi.modelSettings();if(alive.current&&current===generation.current)setSettings(value);
     const preview=await ingestApi.routingPreview();if(alive.current&&current===generation.current){setPreviews(preview.previews);setError(undefined);}
   }catch(error){if(alive.current&&current===generation.current)setError(errorText(error));}},[]);
-  useEffect(()=>{alive.current=true;void load();const timer=setInterval(()=>{if(document.visibilityState==='visible')void load();},10000);const back=()=>setTab(initialTab());window.addEventListener('popstate',back);return()=>{alive.current=false;clearInterval(timer);window.removeEventListener('popstate',back);};},[load]);
+  useEffect(()=>{alive.current=true;void load();const back=()=>setTab(initialTab());window.addEventListener('popstate',back);return()=>{alive.current=false;window.removeEventListener('popstate',back);};},[load]);
   const changeTab=(key:string)=>{setTab(key);const url=new URL(location.href);url.searchParams.set('settingsTab',key);history.replaceState(history.state,'',url);};
   const refreshCatalogs=useCallback(()=>{if(!settings)return;for(const connection of settings.connections){
     const catalog=connection.capabilities.modelCatalog;if(!connection.enabled||connection.authenticationState!=='connected'||refreshing.current.has(connection.id)||catalog&&!catalog.stale&&catalog.fetchedAt&&Date.now()-Date.parse(catalog.fetchedAt)<3600000)continue;
     refreshing.current.add(connection.id);void ingestApi.refreshAgentModelCatalog(connection.id).then(()=>load()).catch(error=>setError(errorText(error)));
   }},[settings,load]);
-  useEffect(()=>{refreshCatalogs();},[refreshCatalogs]);
+
   const action=async(work:()=>Promise<unknown>)=>{setBusy(true);setError(undefined);try{await work();await load();}catch(error){setError(errorText(error));}finally{setBusy(false);}};
   const routing=taskDraft?.value??settings?.routing,source=sourceDraft?.value??settings?.sourceDefaults;
   const taskConflict=Boolean(taskDraft&&settings&&!equal(taskDraft.base,settings.routing));
@@ -384,6 +332,7 @@ export function ProcessingSettingsScreen({access}:{access:WorkspaceAccess}){
   const pause=()=>action(async()=>{if(!settings)return;const current=await ingestApi.automationControl();await ingestApi.changeAutomation({requestId:crypto.randomUUID(),expectedRevision:current.revision,action:settings.health.paused?'continue':'suspend'});});
   return <div className="settings-page adaptive-settings"><div className="page-heading"><div><Title level={1}>{t('Settings')}</Title><Paragraph type="secondary">{t('Task configurations, connected accounts and evidence from actual work.')}</Paragraph></div></div>
     {error?<Alert closable onClose={()=>setError(undefined)} type="error" message={error}/>:null}
+    <Button href="https://rockdev.topomare.de/?view=map&panel=administration&adminView=imports">{t('Import processing in RockDev')}</Button>
     {settings&&routing&&source?<SettingsSections activeKey={tab} onChange={changeTab} items={[
       {key:'tasks',label:<Space>{t('Tasks')}{taskDraft?<Tag color="gold">{t('Unsaved')}</Tag>:null}</Space>,children:<Space direction="vertical" className="full-width" size="large">
         <Card title={t('Task configurations')} extra={<Space>{taskDraft?<Button onClick={()=>setTaskDraft(undefined)}>{t('Discard draft')}</Button>:null}<Button type="primary" loading={busy} disabled={!taskDraft||taskConflict} onClick={()=>void saveTasks()}>{t('Save task configurations')}</Button></Space>}>
@@ -394,28 +343,26 @@ export function ProcessingSettingsScreen({access}:{access:WorkspaceAccess}){
           <Text type="secondary">{t('This preference applies when the account supports the selected configuration. Other suitable accounts remain available.')}</Text>
         </Card>
         {roles.map(role=><TaskCard key={role} role={role} value={routing.tasks[role]} connections={settings.connections} previews={previews} busy={busy} dirty={Boolean(taskDraft)} onRefresh={refreshCatalogs}
-          onChange={value=>changeRouting({...routing,tasks:{...routing.tasks,[role]:value}})} onExplain={setExplanation} onResults={task=>{setResultsTask(task);changeTab('models');}}/>)}
+          onChange={value=>changeRouting({...routing,tasks:{...routing.tasks,[role]:value}})} onExplain={setExplanation}/>)}
         <Alert type="info" message={t('Configurations are saved independently of access checks. Pending configurations cannot run tasks; eligible fallbacks continue processing.')}/>
       </Space>},
-      {key:'accounts',label:t('Accounts'),children:<Card title={t('Connected accounts')} extra={<Space wrap><Button icon={<Activity size={16}/>} disabled={!access.configure} onClick={()=>setTestAll(count=>count+1)}>{t('Test all accounts')}</Button><Button icon={<Plus size={16}/>} onClick={()=>setAdding(true)}>{t('Add account')}</Button></Space>}>
+      {key:'accounts',label:t('Accounts'),children:<Card title={t('Connected accounts')} extra={<Space wrap><Button icon={<Plus size={16}/>} onClick={()=>setAdding(true)}>{t('Add account')}</Button></Space>}>
         <Paragraph type="secondary">{t('Add multiple accounts from each provider. Assignment preferences are optional; accounts stay available when they are not preferred.')}</Paragraph>
         <List className="connection-list" dataSource={settings.connections} renderItem={connection=><List.Item key={connection.id}><Card size="small" className="connection-card" title={<Space wrap><ProviderLogo provider={connection.provider} size={24}/><Text strong>{connection.name}</Text><Tag>{providerLabel(connection.provider)}</Tag><Tag>{t(accessLabel(connection))}</Tag></Space>}>
           <div className="account-identity"><Text strong>{connection.capabilities.accountIdentity?.email??t('Email unavailable')}</Text>{connection.capabilities.accountIdentity?.source==='user'?<Tag>{t('User supplied')}</Tag>:null}{connection.capabilities.accountIdentity?.plan?<Tag>{connection.capabilities.accountIdentity.plan}</Tag>:null}</div>
           <AccountActions connection={connection} revision={settings.revision} canConfigure={access.configure} onUpdated={load} onRemoved={removeAccount}/>
-          <AccountResponse connection={connection} canConfigure={access.configure} testAll={testAll}/>
+          <AccountResponse connection={connection} canConfigure={access.configure}/>
           <Descriptions size="small" column={{xs:1,sm:2}} items={[{key:'auth',label:t('Authentication'),children:<Tag color={connection.authenticationState==='connected'?'green':'default'}>{t(connection.authenticationState==='connected'?'Connected':connection.authenticationState==='disconnected'?'Disconnected':'Sign-in required')}</Tag>},
             {key:'status',label:t('Provider status'),children:t(connection.providerStatus.state)},{key:'routes',label:t('Account preference'),children:connection.assignedRoutes.length?connection.assignedRoutes.map(route=>t(route)).join(', '):t(connection.enabled&&connection.authenticationState==='connected'?'Available automatically':'Not available')},
             {key:'models',label:t('Models in catalog'),children:connection.capabilities.modelCatalog?.models.length??0}]}/>
           <Collapse ghost items={[{key:'manage',label:t('Manage account'),children:<ConnectionControls connection={connection} onUpdated={load} onDisconnect={()=>disconnect(connection.id)}/>}]} /></Card></List.Item>}/>
       </Card>},
-      {key:'models',label:t('Models & results'),children:<ModelExplorer settings={settings} initialTask={resultsTask} onUpdated={load} previews={previews}/>},
       {key:'system',label:<Space>{t('Sources & system')}{sourceDraft?<Tag color="gold">{t('Unsaved')}</Tag>:null}</Space>,children:<Space direction="vertical" className="full-width" size="large">
         <Card title={t('Source defaults')} extra={<Space>{sourceDraft?<Button onClick={()=>setSourceDraft(undefined)}>{t('Discard draft')}</Button>:null}<Button loading={busy} disabled={!sourceDraft||sourceConflict} onClick={()=>void saveSources()}>{t('Save defaults')}</Button></Space>}>
           {sourceConflict?<Alert type="warning" message={t('Saved source defaults changed elsewhere. Your draft is preserved.')}/>:null}<Paragraph type="secondary">{t('These defaults apply to new URLs. Existing sources keep their own schedule and scope.')}</Paragraph>
           <Space wrap><Text>{t('Check every')}</Text><InputNumber aria-label={t('Default days between checks')} min={5/1440} max={365} value={source.checkIntervalMinutes/1440} onChange={days=>{if(days)setSourceDraft(current=>({base:current?.base??settings.sourceDefaults,value:{...source,checkIntervalMinutes:Math.round(days*1440)}}));}}/><Text>{t('days')}</Text>
             <Select aria-label={t('Default capture scope')} value={source.scope} options={[{value:'website',label:t('Same website')},{value:'section',label:t('This section')},{value:'page',label:t('This page')}]} onChange={scope=>setSourceDraft(current=>({base:current?.base??settings.sourceDefaults,value:{...source,scope}}))}/></Space>
         </Card>
-        <Card title={t('Activity')}><Paragraph type="secondary">{t('Observed requests and token counts reported by providers. Provider limits are not estimated across different access methods.')}</Paragraph><Descriptions column={{xs:1,sm:2,md:3}} items={activityItems(settings.activity)}/></Card>
         <AgentUnavailableNotices/>
         <Card title={t('System health')}><Descriptions column={{xs:1,sm:2}} items={[{key:'processing',label:t('Processing'),children:t(settings.health.paused?'Paused':'Enabled')},{key:'calls',label:t('Active agent calls'),children:settings.health.activeCalls},{key:'delivery',label:t('Pending deliveries'),children:settings.health.pendingDeliveries},
           {key:'backup',label:t('Latest backup'),children:settings.health.backupCompletedAt?new Date(settings.health.backupCompletedAt).toLocaleString(getPreferences().language==='pt'?'pt-PT':'en-GB'):t('No completed backup')},{key:'fresh',label:t('Backup health'),children:<Tag color={settings.health.backupFresh?'green':'gold'}>{t(settings.health.backupFresh?'Current':'Needs attention')}</Tag>}]}/>

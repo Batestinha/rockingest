@@ -211,3 +211,34 @@ test('native RockDev requests require a fresh ingestion grant and retain the rea
     assert.equal(requests,5);
   }finally{await app.close();}
 });
+
+test('RockDev provider recovery and backup changes require fresh configuration rights and CSRF',async()=>{
+  const {RockdevIngestionAuthority,rockdevModulePrefix:prefix}=await import('./rockdevIngestion.js');
+  const calls:unknown[][]=[];
+  let configure=false;
+  const native=new RockdevIngestionAuthority(async()=>Response.json({schemaVersion:1,actorId:actor,permissions:{view:true,operate:true,review:true,configure}}));
+  const app=Fastify();
+  await registerEngineFacade(app,platform(),{request:async(...args)=>{calls.push(args);
+    if(args[0]==='/settings/providers')return Response.json({revision:4,accounts:[{id:actor,name:'Test',provider:'openai',accessType:'subscription',state:'connected',credential_file:'private'}],options:[],tasks:[],private:'extra'});
+    if(args[0]==='/settings')return Response.json({revision:4,sourceDefaults:{scope:'page',checkIntervalMinutes:60}});
+    return Response.json({revision:4});}},'http://archive.invalid',native);
+  const headers={host:'rockdev.topomare.de',cookie:'__Host-topomare-session=test; __Host-topomare-csrf=example',origin:'https://rockdev.topomare.de','x-topomare-csrf':'example'};
+  const backups={expectedRevision:3,task:'parser_repair',backups:['a'.repeat(64)]};
+  const put=()=>app.inject({method:'PUT',url:prefix+'/settings/providers/backups',headers,payload:backups});
+  const login=()=>app.inject({method:'POST',url:prefix+'/agent-connections/'+other+'/login',headers,payload:{}});
+  try {
+    assert.equal((await app.inject({url:prefix+'/settings/providers',headers})).statusCode,403);
+    assert.equal((await login()).statusCode,403);assert.equal((await put()).statusCode,403);assert.equal(calls.length,0);
+    configure=true;
+    assert.equal((await put()).statusCode,200);
+    assert.deepEqual(calls[0],['/settings/providers/backups','PUT',actor,JSON.stringify(backups)]);
+    assert.equal((await login()).statusCode,200);
+    assert.equal((await app.inject({method:'POST',url:prefix+'/agent-connections/'+other+'/login/code',headers:{...headers,'x-topomare-csrf':'wrong'},payload:{code:'dummy'}})).statusCode,403);
+    assert.equal((await app.inject({method:'POST',url:prefix+'/agent-connections/'+other+'/test',headers,payload:{}})).statusCode,404);
+    assert.equal((await app.inject({method:'PUT',url:prefix+'/settings/providers/backups',headers,payload:{...backups,routing:{}}})).statusCode,400);
+    assert.equal((await app.inject({url:prefix+'/settings',headers})).statusCode,200);
+    assert.equal(calls.at(-1)?.[0],'/settings');
+    const visible=await app.inject({url:prefix+'/settings/providers',headers});
+    assert.equal(visible.statusCode,200);assert.ok(!visible.body.includes('private'));
+  } finally {await app.close();}
+});

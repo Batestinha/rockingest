@@ -361,10 +361,17 @@ async def label(source_id: UUID, request: Request):
 
 @app.put('/sources/{source_id}/auto-publish')
 async def source_auto_publish(source_id: UUID, request: Request):
-    enabled = (await request.json())['enabled']
+    body = await request.json()
+    enabled = body['enabled']
     with connect() as db:
-        if not db.execute('UPDATE sources SET auto_publish=%s WHERE id=%s RETURNING id', (bool(enabled), source_id)).fetchone():
+        row = db.execute("SELECT coalesce(auto_publish,kind='file') AS enabled,retired_at FROM sources WHERE id=%s FOR UPDATE", (source_id,)).fetchone()
+        if not row:
             intake.fail('source_not_found', 404)
+        if row['retired_at'] or ('expectedEnabled' in body and body['expectedEnabled'] != row['enabled']):
+            intake.fail('source_review_setting_changed')
+        if enabled == row['enabled']:
+            return {'enabled': enabled}
+        db.execute('UPDATE sources SET auto_publish=%s WHERE id=%s', (enabled, source_id))
         audit(db, request.headers['x-engine-actor'], 'source.auto_publish', source_id, {'enabled': bool(enabled)})
         return {'enabled': bool(enabled)}
 
@@ -399,6 +406,47 @@ def defaults():
     with connect() as db:
         row = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
     return row['configuration']['sourceDefaults'] if row else {'scope': 'website', 'checkIntervalMinutes': 43200}
+
+
+@app.get('/settings')
+def import_defaults():
+    with connect() as db:
+        row = db.execute("SELECT revision, configuration->'sourceDefaults' AS defaults FROM settings WHERE id=1").fetchone()
+        if not row:
+            intake.fail('provider_configuration_unavailable', 503)
+        return {'revision': row['revision'], 'sourceDefaults': row['defaults']}
+
+
+@app.get('/settings/providers')
+def import_providers():
+    from .import_settings import provider_settings
+    with connect() as db:
+        row = db.execute('SELECT revision,configuration FROM settings WHERE id=1').fetchone()
+        if not row:
+            intake.fail('provider_configuration_unavailable', 503)
+        health = {str(a['connection_id']): a['state'] for a in db.execute('SELECT connection_id,state FROM connection_health')}
+        return provider_settings(row['configuration'], health, row['revision'])
+
+
+@app.put('/settings/providers/backups')
+async def save_import_backups(request: Request):
+    from .import_settings import change_backups
+    body = await request.json()
+    with connect() as db:
+        row = db.execute('SELECT revision,configuration FROM settings WHERE id=1 FOR UPDATE').fetchone()
+        if not row or row['revision'] != body.get('expectedRevision'):
+            intake.fail('settings_revision_changed')
+        configuration = row['configuration']
+        try:
+            changed = change_backups(configuration, body['task'], body['backups'])
+        except (KeyError, TypeError, ValueError):
+            intake.fail('invalid_backup_models', 400)
+        if not changed:
+            return {'revision': row['revision']}
+        revision = row['revision'] + 1
+        db.execute('UPDATE settings SET revision=%s,configuration=%s,updated_at=now() WHERE id=1', (revision, Jsonb(configuration)))
+        audit(db, request.headers['x-engine-actor'], 'settings.routing', None, {'revision': revision, 'task': body['task']})
+        return {'revision': revision}
 
 
 @app.get('/processing-settings')
@@ -468,6 +516,8 @@ async def save_settings(request: Request):
             intake.fail('settings_revision_changed')
         key = 'routing' if request.url.path == '/task-routing' else 'sourceDefaults'
         configuration = row['configuration']
+        if configuration[key] == body[key]:
+            return {'revision': row['revision'], **({'checksQueued': False} if key == 'routing' else {})}
         configuration[key] = body[key]
         db.execute('UPDATE settings SET revision=revision+1,configuration=%s,updated_at=now() WHERE id=1', (Jsonb(configuration),))
         audit(db, request.headers['x-engine-actor'], 'settings.' + key, None, {'revision': row['revision'] + 1})
@@ -634,7 +684,10 @@ def monitoring(source_id: UUID):
     with connect() as db:
         row = db.execute('SELECT * FROM sources WHERE id=%s', (source_id,)).fetchone()
         if not row: intake.fail('source_not_found', 404)
-    return {'url': row['url'], 'minutes': row['monitor_minutes'], 'scope': row['scope'], 'retired': row['retired_at'] is not None}
+        from .operation_modes import current
+        mode = current(db)
+    return {'url': row['url'], 'minutes': row['monitor_minutes'], 'scope': row['scope'], 'retired': row['retired_at'] is not None,
+            'autoPublish': row['auto_publish'] if row['auto_publish'] is not None else row['kind'] == 'file', 'operationMode': mode}
 
 
 @app.put('/sources/{source_id}/monitoring')
@@ -645,6 +698,10 @@ async def change_monitoring(source_id: UUID, request: Request):
     with connect() as db:
         row = db.execute('SELECT * FROM sources WHERE id=%s FOR UPDATE', (source_id,)).fetchone()
         if not row or not row['url'] or row['retired_at']: intake.fail('source_not_monitored')
+        if 'expectedMinutes' in body and row['monitor_minutes'] != body['expectedMinutes']:
+            intake.fail('monitoring_schedule_changed')
+        if row['monitor_minutes'] == minutes:
+            return {'ok': True}
         key = None
         if minutes:
             number = db.execute('SELECT max(number)+1 AS n FROM versions WHERE source_id=%s', (source_id,)).fetchone()['n']
@@ -658,16 +715,22 @@ async def change_monitoring(source_id: UUID, request: Request):
 
 @app.post('/sources/{source_id}/remove')
 async def retire_source(source_id: UUID, request: Request):
-    from .db import uid
     body = await request.json()
     if body.get('confirmSourceId') != str(source_id): intake.fail('source_confirmation_required', 400)
     with connect() as db:
-        if not db.execute('UPDATE sources SET retired_at=coalesce(retired_at,now()),monitor_minutes=NULL,next_check_at=NULL WHERE id=%s RETURNING id', (source_id,)).fetchone():
+        source = db.execute('SELECT retired_at FROM sources WHERE id=%s FOR UPDATE', (source_id,)).fetchone()
+        if not source:
             intake.fail('source_not_found', 404)
+        prior = db.execute('SELECT id FROM climb_withdrawal_requests WHERE source_id=%s', (source_id,)).fetchone()
+        if source['retired_at'] and prior:
+            return {'id': str(prior['id']), 'sourceId': str(source_id)}
+        db.execute('UPDATE sources SET retired_at=coalesce(retired_at,now()),monitor_minutes=NULL,next_check_at=NULL WHERE id=%s', (source_id,))
         db.execute("UPDATE deliveries SET state='revoked',error_code='source_retired' WHERE version_id IN(SELECT id FROM versions WHERE source_id=%s) AND state<>'delivered'", (source_id,))
         db.execute('INSERT INTO climb_withdrawal_requests(source_id,id,actor_id,reason) VALUES(%s,%s,%s,%s) ON CONFLICT(source_id) DO NOTHING',
             (source_id,body['requestId'],request.headers['x-engine-actor'],'The source was retired by its reviewer'))
         from .climb_assembly import request as assemble_request
         for v in db.execute('SELECT id FROM versions WHERE source_id=%s AND current',(source_id,)).fetchall():assemble_request(db,v['id'])
-        audit(db, request.headers['x-engine-actor'], 'source.retired', source_id, {'requestId': body['requestId']})
-    return {'id': body['requestId'], 'sourceId': str(source_id)}
+        # A previously prepared source withdrawal keeps its original receipt.
+        receipt = str(prior['id']) if prior else body['requestId']
+        audit(db, request.headers['x-engine-actor'], 'source.retired', source_id, {'requestId': receipt})
+    return {'id': receipt, 'sourceId': str(source_id)}

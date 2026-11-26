@@ -23,7 +23,7 @@ function Demo(){
   ingestApi.removeAgentConnection=async(id,revision)=>{calls.push({action:'account-remove',id,input:revision});setRemoved(true);return {id,state:'removed',revision:revision+1};};
   ingestApi.removeSource=async(id,input)=>{calls.push({action:'source-remove',id,input});return {id:input.requestId,sourceId:id};};
   return <Space direction="vertical" style={{display:'flex',padding:16}}>
-    {!removed?<Card title="Fixture account"><AccountResponse connection={account} canConfigure={query.get('readOnly')!=='1'} testAll={0}/><AccountActions connection={{...account,enabled}} revision={7} canConfigure={query.get('readOnly')!=='1'}
+    {!removed?<Card title="Fixture account"><AccountResponse connection={account} canConfigure={query.get('readOnly')!=='1'}/><AccountActions connection={{...account,enabled}} revision={7} canConfigure={query.get('readOnly')!=='1'}
       onUpdated={async()=>{}} onRemoved={async id=>{await ingestApi.removeAgentConnection(id,7);}}/></Card>:<p>Account no longer listed</p>}
     {!sourceRemoved?<Card title="Fixture source"><SourceRemoval sourceId={id} name="Fixture source" onRemoved={()=>setSourceRemoved(true)}/></Card>:<p>Source no longer listed</p>}
   </Space>;

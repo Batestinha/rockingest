@@ -7,7 +7,7 @@ import {latestReading} from './latestReading.js';
 import {t} from './i18n.js';
 import {getPreferences} from './workspace-preferences.js';
 import {SourceCaptureProgress,SourceReviewProgress,SourceActivityProgress,progressAge} from './SourceProgress.js';
-import {hasBackgroundWork,recheckingPages} from './sourceQueue.js';
+import {hasBackgroundWork,queuePages,recheckingPages} from './sourceQueue.js';
 import {climbCounts,hasClimbs} from './climbStates.js';
 import {captureBlockDetail,captureBlockText,captureBlocked,fileBlocked,websiteBlocked} from './captureBlock.js';
 
@@ -95,7 +95,12 @@ type Health={tone:'success'|'warning'|'danger'|'secondary';text:string};
 export function processingHealth(p:SourceProgress,now=Date.now(),waitingTurn=false):Health{
   if(p.automatedComplete&&p.followUp?.delivery.failed)return {tone:'warning',text:t('Review available · delivery retrying')};
   if(p.automatedComplete&&hasBackgroundWork(p))return {tone:'success',text:t('Review available · background activity')};
-  if(p.automatedComplete)return {tone:'success',text:t('Processing complete')};
+  if(p.automatedComplete){
+    const pages=queuePages(p);
+    // The workflow can be finished while the page counter is still short (Bloco, 21 of 23).
+    if(pages.total>0&&pages.completed<pages.total)return {tone:'warning',text:t('{0} / {1} pages processed',pages.completed,pages.total)};
+    return {tone:'success',text:t('Processing complete')};
+  }
   // A website blocking its capture, or a file that cannot be read as it is, is settled and shown as such, never as a
   // Rockingest failure (16k).
   const blocking=p.issues.find(issue=>(issue.kind==='defect'||issue.kind==='external')&&!captureBlocked(issue));
