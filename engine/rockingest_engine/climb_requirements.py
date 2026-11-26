@@ -68,6 +68,9 @@ def finish(db, identifier, state, *, receipt=None, reason=None):
         (state, Jsonb(receipt) if receipt is not None else None, reason, identifier,
          state, Jsonb(receipt) if receipt is not None else None, reason)).fetchone()
     if changed:
+        if state in SATISFIED and current['kind'].startswith('omission:'):
+            from .yielded_recovery import settled
+            settled(db, current)
         from .progress import mark
         mark(db, 'requirement_' + str(current['kind']) + '_' + state, identifier)
         # Only current consumers are woken. Historical dependency edges remain

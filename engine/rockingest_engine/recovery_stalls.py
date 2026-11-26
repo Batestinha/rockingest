@@ -120,10 +120,13 @@ def _set(db, requirement_id, reason):
 
 def _yields(db):
     """(assessment id -> (root, key)) of recent yields and ((root, key) -> idle states retried), from a pkey range."""
-    from .yielded_recovery import WINDOW, YIELDED, BUSY, RETRIED
+    from .yielded_recovery import YIELDED, BUSY, RETRIED
+    # Preserve old diagnostics only while their durable interests are being restored.
+    if not db.execute("SELECT 1 FROM climb_reading_backfill WHERE kind='page' LIMIT 1").fetchone():
+        return {}, {}
     rows = db.execute("""WITH recent AS MATERIALIZED (SELECT id, action FROM audit WHERE id > (SELECT coalesce(max(id), 0) FROM audit) - %s)
         SELECT a.action, a.resource_id::text root, a.details FROM recent r JOIN audit a ON a.id=r.id
-        WHERE r.action=ANY(%s)""", (WINDOW, [YIELDED, RETRIED])).fetchall()
+        WHERE r.action=ANY(%s)""", (60000, [YIELDED, RETRIED])).fetchall()
     yields, retried = {}, {}
     for row in rows:
         details = row['details'] or {}
@@ -258,12 +261,21 @@ def replan(db, requirement, recoveries):
         if held_marker(db, root['id']):
             return []
     joined = []
-    for unit in recovering(_units(db, requirement['work_ids'] or [])):
+    for answer in recovering(_units(db, requirement['work_ids'] or [])):
+        unit = db.execute('SELECT * FROM units WHERE id=%s', (answer['id'],)).fetchone()
         joined += recover_missing(db, unit, unit['receipt'], request_id=stable_id(REPLAN, str(unit['id'])))
     if joined:
         require(db, requirement['version_id'], requirement['resource_key'], requirement['kind'], requirement['input'],
                 work_ids=joined)
     return joined
+
+
+def waiting_requirements(db, rows):
+    return {r['id'] for r in db.execute("""SELECT r.id FROM climb_requirements r
+        WHERE r.id=ANY(%s::uuid[]) AND EXISTS (SELECT 1 FROM unnest(r.work_ids) u(id)
+            JOIN climb_recovery_waits t ON t.assessment_id=u.id AND t.kind=r.kind
+            WHERE (t.member='' OR t.member=r.input->>'climbId') AND (t.climb_id='' OR t.climb_id=r.resource_key))""",
+        ([r['id'] for r in rows],)).fetchall()} if rows else set()
 
 
 def maintain(db, *, clock=None, now=None):
@@ -283,7 +295,12 @@ def maintain(db, *, clock=None, now=None):
     # The next pass continues after the last candidate judged; a short page ends the sweep and the next one restarts.
     _cursor[0] = (candidates[-1]['updated_at'], str(candidates[-1]['id'])) if len(candidates) == BATCH else None
     last = after if after[0] is not None else None
+    marked = db.execute(STALLED_SQL, (BATCH,)).fetchall()
+    waiting = waiting_requirements(db, candidates + marked)
     for requirement in candidates:
+        if requirement['id'] in waiting:
+            last = (requirement['updated_at'], str(requirement['id']))
+            continue
         try:
             found, units, recoveries = judge(db, requirement, yields, retries, now, memo, budget)
         except NotLoaded:
@@ -298,7 +315,12 @@ def maintain(db, *, clock=None, now=None):
                 'assessments': [str(u['id']) for u in recovering(units)],
                 'recoveries': [str(u['id']) for u in recoveries][-5:]})
             stalled.append(str(requirement['id']))
-    for requirement in db.execute(STALLED_SQL, (BATCH,)).fetchall():
+    for requirement in marked:
+        if requirement['id'] in waiting:
+            if _set(db, requirement['id'], None):
+                audit(db, None, UNSTALLED_AUDIT, str(requirement['id']), {'was': requirement['reason'], 'waitingForPage': True})
+                released.append(str(requirement['id']))
+            continue
         units = _units(db, requirement['work_ids'] or [])
         try:
             recoveries = _recoveries(db, requirement['version_id'], [u['id'] for u in recovering(units)], memo, budget)

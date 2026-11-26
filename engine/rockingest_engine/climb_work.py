@@ -675,6 +675,8 @@ def maintain(db):
     from .topo_unanswered import maintain as reopen_unanswered_topos
     guarded(db, 'topo_unanswered', reopen_unanswered_topos)
     # An omission recovery that yielded to a busy root is tried again once that root is idle (yielded_recovery).
+    from . import omission_reassessment
+    guarded(db, 'reading_backfill', omission_reassessment.backfill, timeout_seconds=5)
     from .yielded_recovery import maintain as retry_yielded_recoveries
     guarded(db, 'yielded_recovery', retry_yielded_recoveries)
     # An omission recovery with nothing live behind it ends visibly, and is released or planned again (recovery_stalls).
@@ -716,6 +718,7 @@ def maintain(db):
             enqueue(db, 'complete_climb', key, [str(row['id']), row['generation']], queue='climbs')
             db.execute('UPDATE climb_work SET queued_generation=%s,retry_at=NULL WHERE id=%s', (row['generation'], row['id']))
     prioritize_pending(db)
+    guarded(db, 'verified_omission_reassessment', omission_reassessment.reassess, timeout_seconds=3)
 
 
 # A step that fails FAILING_AFTER passes in a row says so once (an error log and an audit b9 can alert on): the

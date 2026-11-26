@@ -20,7 +20,7 @@ WAITERS_SQL = f"""WITH candidates AS MATERIALIZED (
         AND created_at>now()-interval '1 day' AND details->>'floor'='{FLOOR}' AND details->>'kind'='repair_interpretation'
         ORDER BY created_at DESC LIMIT 96),
     lines AS MATERIALIZED (
-        SELECT w.id work_id, w.state, r.work_ids, r.input->>'climbId' printed, v.id version_id
+        SELECT w.id work_id, w.state, r.work_ids, r.resource_key, r.input->>'climbId' printed, v.id version_id
         FROM (SELECT DISTINCT version_id FROM candidates) cv
         JOIN versions v ON v.id=cv.version_id AND v.current
         JOIN sources s ON s.id=v.source_id AND s.climb_workflow='requirements-v1' AND s.retired_at IS NULL
@@ -39,7 +39,7 @@ WAITERS_SQL = f"""WITH candidates AS MATERIALIZED (
             WHERE other.work_id=w.id AND other.generation=d.generation AND other.blocking AND other.requirement_id<>r.id
             AND NOT (pending.state IN ('verified','absent') AND pending.receipt IS NOT NULL))),
     bindings AS MATERIALIZED (
-        SELECT l.work_id, l.printed, l.version_id, linked.id FROM lines l CROSS JOIN LATERAL unnest(l.work_ids) linked(id)),
+        SELECT l.work_id, l.resource_key, l.printed, l.version_id, linked.id FROM lines l CROSS JOIN LATERAL unnest(l.work_ids) linked(id)),
     links AS MATERIALIZED (
         SELECT c.id, b.work_id FROM bindings b JOIN candidates c ON c.id=b.id AND c.version_id=b.version_id
         UNION
@@ -51,6 +51,10 @@ WAITERS_SQL = f"""WITH candidates AS MATERIALIZED (
             AND revision.work_id=repair.id
         JOIN units review ON review.id=c.id AND review.kind='review_interpretation'
             AND (review.input#>>'{{climbContext,climbId}}') IS NOT DISTINCT FROM (repair.input#>>'{{climbContext,climbId}}')
+        UNION
+        SELECT c.id,b.work_id FROM candidates c JOIN climb_recovery_waits t ON t.root_id=c.root AND t.kind='omission:line'
+        JOIN bindings b ON b.version_id=c.version_id AND b.id=t.assessment_id
+            AND (t.climb_id='' OR b.resource_key=t.climb_id) AND (t.member='' OR b.printed=t.member)
         UNION
         SELECT c.id, b.work_id FROM candidates c
         CROSS JOIN LATERAL (SELECT details->'sharedOmission' consumer, details->>'key' key FROM audit

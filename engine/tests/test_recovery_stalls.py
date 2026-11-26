@@ -93,7 +93,7 @@ class TheClimbSaysIt(unittest.TestCase):
     def test_a_shared_sector_question_recovers_for_the_judged_climb_never_the_sector(self):
         from unittest import mock
         asked = []
-        unit = {'id': 'u1', 'version_id': 'v', 'input': {'subjectIds': ['s'], 'elements': ['location'],
+        unit = {'id': 'u1', 'input_key': 'question', 'version_id': 'v', 'input': {'subjectIds': ['s'], 'elements': ['location'],
                                                          'climb': {'id': 'sector-9f71b32b', 'kind': 'SECTOR'}}}
         result = {'assessments': [{'element': 'location', 'status': 'PRESENT', 'pageIds': ['p']}]}
 

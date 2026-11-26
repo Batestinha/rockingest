@@ -22,11 +22,15 @@ def pending_key(reason):
     return hashlib.sha256(json.dumps(shape).encode()).hexdigest()
 
 
-def recheck(db,identifier,targets,reason,request_id,*,climb_id=None,escalation=False,shared_omission=None):
+def recheck(db,identifier,targets,reason,request_id,*,climb_id=None,escalation=False,shared_omission=None,omission=None):
     from .interpretation import request_claim_recheck
     try:
-        return request_claim_recheck(db,identifier,targets,reason,request_id,
+        work = request_claim_recheck(db,identifier,targets,reason,request_id,
             technical=True,identity=True,include_evidence=True,climb_id=climb_id,escalation=escalation)
+        if work and omission:
+            from .yielded_recovery import handed_to_native
+            handed_to_native(db, identifier, omission)
+        return work
     except ValueError as error:
         code=str(error)
         if code not in ('recheck_work_in_progress','recheck_requires_interpretation','recheck_requires_existing_claims'):
@@ -41,6 +45,12 @@ def recheck(db,identifier,targets,reason,request_id,*,climb_id=None,escalation=F
         consumer = {'sharedOmission': shared_omission} if shared_omission and code == 'recheck_work_in_progress' else {}
         if consumer:
             key = digest([key, shared_omission])
+        if omission and code == 'recheck_work_in_progress':
+            from .yielded_recovery import remember
+            if not consumer:
+                key = digest([key, omission])
+            remember(db, identifier, request_id, key, omission)
+            consumer['omission'] = omission
         if not db.execute("SELECT 1 FROM audit WHERE action='rocksuite.recheck_pending' AND resource_id=%s AND details->>'code'=%s AND details->>'key'=%s",
                           (identifier,code,key)).fetchone():
             audit(db,None,'rocksuite.recheck_pending',identifier,{'requestId':request_id,'code':code,'key':key,'reason':reason,**consumer})

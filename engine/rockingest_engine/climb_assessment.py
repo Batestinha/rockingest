@@ -571,6 +571,9 @@ def commit(db, unit, result):
     elif not absent:
         # Evidence found or unresolved is technical recovery, never permission to omit it.
         recover_missing(db,unit,result)
+    if unit['kind'] == 'climb_verify_absence':
+        from .omission_reassessment import remember
+        remember(db, unit['id'])
     request(db, unit['version_id'],unit_id=unit['id'])
     enqueue(db, 'advance_source', 'climb-assessment:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])
     audit(db, None, 'rocksuite.omission_assessed', unit['id'], receipt)
@@ -590,6 +593,9 @@ def commit_shared(db, unit, result):
     if unit['kind'] == 'climb_assess' and any(a['status'] == 'ABSENT' for a in result['assessments']):
         add_unit(db, unit['version_id'], 'climb_verify_absence', unit['input_key'], {**data, 'proposal': result['assessments']})
     recover_shared(db, unit, receipt)
+    if unit['kind'] == 'climb_verify_absence':
+        from .omission_reassessment import remember
+        remember(db, unit['id'])
     request(db, unit['version_id'], unit_id=unit['id'])
     enqueue(db, 'advance_source', 'climb-assessment:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])
     audit(db, None, 'rocksuite.omission_assessed', unit['id'], {k: v for k, v in receipt.items() if k != 'assessments'} |
@@ -666,7 +672,11 @@ def recover_missing(db,unit,result,*,request_id=None,climb_id=None,shared_omissi
                 if current:
                     joined.append(current)
                     continue
+            omission = {'assessmentId': (shared_omission or {}).get('assessmentId') or
+                        stable_id(unit['version_id'], 'climb_assess', unit['input_key']),
+                        'climbId': str(climb_id or ''), 'member': (shared_omission or {}).get('climbId', ''),
+                        'kinds': ['omission:' + e for e in data['elements']]}
             work=recheck(db,row['interpretation_id'],selected,reason,request_id or str(unit['id']),
-                         climb_id=climb_id,shared_omission=shared_omission)
+                         climb_id=climb_id,shared_omission=shared_omission,omission=omission)
             if work:joined.append(str(work))
     return joined
