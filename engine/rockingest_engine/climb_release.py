@@ -31,7 +31,9 @@ def _own_pending_line(requirement, work):
         AND {requirement}.resource_key=coalesce({work}.climb_id,{work}.subject_id::text))"""
 
 
-NEEDED_SQL = f'''SELECT cw.id AS climb,
+LINE_BLOCKER = """IN ('["pending_work:line"]'::jsonb,'["recovery_stalled:line"]'::jsonb)"""
+
+NEEDED_SQL = f'''SELECT cw.id AS climb,cw.state,
     array_agg(DISTINCT u.id::text) FILTER (WHERE u.id IS NOT NULL AND u.receipt IS NULL) AS open_units,
     count(DISTINCT r.id)=1 AND bool_and(r.kind='photo-preparation' AND r.state='pending'
         AND r.receipt IS NULL AND cardinality(r.work_ids)=0) AS only_photo,
@@ -40,7 +42,8 @@ NEEDED_SQL = f'''SELECT cw.id AS climb,
     JOIN climb_dependencies d ON d.work_id=cw.id AND d.blocking AND d.generation={current_generation_sql('cw')}
     JOIN climb_requirements r ON r.id=d.requirement_id AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL)
     LEFT JOIN units u ON u.id=ANY(r.work_ids)
-    WHERE cw.state='blocked' AND jsonb_typeof(cw.blocker)='array' AND jsonb_array_length(cw.blocker)=1
+    WHERE (cw.state='blocked' AND jsonb_typeof(cw.blocker)='array' AND jsonb_array_length(cw.blocker)=1)
+       OR (cw.state='pending' AND cw.blocker {LINE_BLOCKER})
     GROUP BY cw.id'''
 
 
@@ -64,9 +67,10 @@ def _current(db, clock=time.monotonic):
     now = clock()
     if _cache['at'] is None or now - _cache['at'] >= RELEASE_SECONDS:
         rows = db.execute(NEEDED_SQL).fetchall()
-        _cache.update(at=now, tiers=tiers_from(rows),
-                      one_answer_climbs=[str(r['climb']) for r in rows if len(r['open_units'] or []) == 1],
-                      photo_climbs=[str(r['climb']) for r in rows if r.get('only_photo')],
+        blocked = [r for r in rows if r['state'] == 'blocked']
+        _cache.update(at=now, tiers=tiers_from(blocked),
+                      one_answer_climbs=[str(r['climb']) for r in blocked if len(r['open_units'] or []) == 1],
+                      photo_climbs=[str(r['climb']) for r in blocked if r.get('only_photo')],
                       line_climbs=[str(r['climb']) for r in rows if r.get('only_line')])
     return _cache
 
@@ -194,7 +198,7 @@ LINE_PHOTO_BINDING = f"""SELECT w.id work_id,r.id requirement_id,line.id line_id
         HAVING bool_and({_own_pending_line('pending', 'w')})
     ) remaining ON true
     JOIN climb_requirements line ON line.id=remaining.line_id
-    WHERE w.state IN ('blocked','pending') AND w.blocker IN ('["pending_work:line"]'::jsonb,'["recovery_stalled:line"]'::jsonb)
+    WHERE w.state IN ('blocked','pending') AND w.blocker {LINE_BLOCKER}
     AND (w.retry_at IS NULL OR w.retry_at<=now()) AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
     AND r.input->>'displayPolicy'='clean-topo-pixels-v1'
     AND r.input->'lines' @> jsonb_build_array(jsonb_build_object('subjectId',w.subject_id::text))
@@ -384,30 +388,37 @@ def photo_admitted(db, unit):
 
 def photo_reassessment(db, action):
     from . import fairness_budget
-    # A clean photo can settle a line even when its earlier page recheck is still
-    # open. Reuse the exact current binding and the existing one-ticket allowance.
-    return db.execute("""WITH picks AS MATERIALIZED (
-        SELECT details FROM audit WHERE resource_id=%s AND action=%s AND details->>'floor'=%s
-        AND created_at>now()-interval '1 day' ORDER BY created_at DESC LIMIT 48)
-        SELECT q.workflow_uuid,b.work_id,b.line_id requirement_id,u.id review_id
-        FROM picks p
-        CROSS JOIN LATERAL ("""+LINE_PHOTO_BINDING+"""
-            AND w.id=(p.details->>'workId')::uuid AND line.id=(p.details->>'lineRequirementId')::uuid
-            AND r.id=(p.details->>'requirementId')::uuid AND r.state='verified' AND r.receipt ? 'preparation'
-            AND r.receipt#>>'{preparation,outcome}' IN ('CLEANED','ALREADY_CLEAN') OFFSET 0) b
-        JOIN units u ON u.id=coalesce(b.preparation->>'verificationId',p.details->>'unitId')::uuid
+    # One review can verify several climbs' line sets. The proof belongs to
+    # every current consumer, including reviews done outside the priority lane.
+    shortlist = _current(db).get('line_climbs', [])
+    if not shortlist:
+        return None
+    return db.execute("""WITH bound AS MATERIALIZED ("""+LINE_PHOTO_BINDING+"""
+        AND w.id=ANY(%s::uuid[]) AND r.state='verified'
+        AND r.receipt#>>'{preparation,outcome}' IN ('CLEANED','ALREADY_CLEAN'))
+        SELECT CASE WHEN w.queued_generation>w.completed_generation THEN q.workflow_uuid END workflow_uuid,
+            b.work_id,b.line_id requirement_id,u.id review_id,w.generation,w.completed_generation
+        FROM bound b JOIN units u ON u.id=coalesce(b.preparation->>'verificationId',(
+            SELECT a.details->>'unitId' FROM audit a WHERE a.resource_id=%s AND a.action=%s
+            AND a.details->>'floor'=%s AND a.details->>'workId'=b.work_id::text
+            AND a.details->>'requirementId'=b.requirement_id::text AND a.details->>'lineRequirementId'=b.line_id::text
+            AND a.created_at>now()-interval '1 day' ORDER BY a.created_at DESC LIMIT 1))::uuid
             AND u.receipt->'preparation'=b.preparation AND u.receipt->>'outcome'=b.preparation->>'outcome'
+            AND u.completed_at IS NOT NULL AND u.error_code IS NULL AND u.input->>'assetId'=b.input->>'assetId'
+            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(b.input->'lines') wanted(line)
+                WHERE NOT EXISTS (SELECT 1 FROM jsonb_array_elements(u.input->'lines') checked(line) WHERE checked.line=wanted.line))
         JOIN climb_work w ON w.id=b.work_id
-        JOIN dbos.workflow_status q ON q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
+        LEFT JOIN dbos.workflow_status q ON q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
         WHERE u.version_id=b.version_id AND u.kind='climb_topo_verify'
-        AND q.name='complete_climb' AND q.queue_name='climbs' AND q.status='ENQUEUED' AND q.priority IN (1,100)
-        AND w.queued_generation>w.completed_generation
+        AND ((w.queued_generation>w.completed_generation AND q.name='complete_climb' AND q.queue_name='climbs'
+                AND q.status='ENQUEUED' AND q.priority IN (1,100))
+            OR (w.queued_generation<=w.completed_generation AND coalesce(q.status,'') NOT IN ('ENQUEUED','PENDING','DELAYED')))
         AND NOT EXISTS (SELECT 1 FROM audit last WHERE last.resource_id=w.id AND last.action='rocksuite.climb_work.completed'
             AND last.created_at>=b.updated_at AND coalesce((last.details->>'receiptCheckStartedAt')::timestamptz,last.created_at)>=b.updated_at)
         AND NOT EXISTS (SELECT 1 FROM audit used WHERE used.resource_id=w.id AND used.action=%s
             AND used.details->>'reviewId'=u.id::text)
-        ORDER BY b.updated_at,w.id LIMIT 1 FOR UPDATE OF q SKIP LOCKED""",
-        (fairness_budget.RESOURCE, fairness_budget.PICK, LINE_PHOTO_FLOOR, action)).fetchone()
+        ORDER BY b.updated_at,w.id LIMIT 1 FOR UPDATE OF w SKIP LOCKED""",
+        (shortlist, fairness_budget.RESOURCE, fairness_budget.PICK, LINE_PHOTO_FLOOR, action)).fetchone()
 
 
 def _quota_route_available(db, unit, snapshot):

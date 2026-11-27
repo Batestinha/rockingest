@@ -707,6 +707,28 @@ class ClimbDeliveryTests(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s', (ticket,)).fetchone()['priority'], 100)
                 db.execute('UPDATE units SET completed_at=now(),receipt=%s WHERE id=%s',
                            (Jsonb({'outcome': 'CLEANED', 'preparation': proof}), review))
+                with db.transaction(force_rollback=True), patch.dict(climb_release._cache, {'at': None}):
+                    # The ordinary verifier can settle a neighbour's requirement
+                    # even though that neighbour never took a priority photo turn.
+                    from rockingest_engine import fairness_budget
+                    db.execute("DELETE FROM audit WHERE resource_id=%s AND action=%s AND details->>'unitId'=%s",
+                               (fairness_budget.RESOURCE, fairness_budget.PICK, str(review)))
+                    db.execute("UPDATE climb_work SET state='pending' WHERE id=%s", (work,))
+                    with db.transaction(force_rollback=True):
+                        db.execute("UPDATE units SET input=jsonb_set(input,'{lines}','[]') WHERE id=%s", (review,))
+                        line_recovery_schedule.reassess(db)
+                        self.assertEqual(db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s',
+                                                    (ticket,)).fetchone()['priority'], 100)
+                    with db.transaction(force_rollback=True):
+                        db.execute("UPDATE climb_work SET generation=4,queued_generation=2 WHERE id=%s", (work,))
+                        line_recovery_schedule.reassess(db)
+                        idle = db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s',
+                                          (f'complete-climb:{work}:4',)).fetchone()
+                        self.assertIsNotNone(idle)
+                        self.assertEqual(idle['priority'], -1)
+                    line_recovery_schedule.reassess(db)
+                    self.assertEqual(db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s',
+                                                (ticket,)).fetchone()['priority'], -1)
                 line_recovery_schedule.reassess(db)
                 self.assertEqual(db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s', (ticket,)).fetchone()['priority'], -1)
 

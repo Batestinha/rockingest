@@ -61,11 +61,16 @@ class AUnitWhoseAnswerReleasesAClimbComesFirst(unittest.TestCase):
         class Db:
             def execute(self, sql, params=None):
                 calls.append(sql)
-                return type('R', (), {'fetchall': lambda _s: [{'climb': 'a', 'open_units': ['unit-1']}]})()
+                return type('R', (), {'fetchall': lambda _s: [
+                    {'climb': 'a', 'state': 'blocked', 'open_units': ['unit-1']},
+                    {'climb': 'b', 'state': 'pending', 'open_units': ['unit-2'], 'only_line': True},
+                ]})()
         climb_release._cache.update(at=None, tiers={})
         self.addCleanup(climb_release._cache.update, at=None, tiers={})
         self.assertEqual(climb_release.units(Db(), clock=lambda: 0.0), frozenset({'unit-1'}))
         climb_release.units(Db(), clock=lambda: climb_release.RELEASE_SECONDS - 1)
+        self.assertEqual(climb_release._cache['line_climbs'], ['b'])
+        self.assertEqual(climb_release._cache['one_answer_climbs'], ['a'])
         self.assertEqual(len(calls), 1, 'cached within RELEASE_SECONDS')
         climb_release.units(Db(), clock=lambda: climb_release.RELEASE_SECONDS + 1)
         self.assertEqual(len(calls), 2)
