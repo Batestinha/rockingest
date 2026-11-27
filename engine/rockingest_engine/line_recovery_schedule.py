@@ -155,8 +155,8 @@ REASSESS = 'rocksuite.final_line_reassessment'
 LOCATION_REASSESS = 'rocksuite.final_location_reassessment'
 
 # The admission receipt identifies the page and the consumers that justified
-# its turn. Recheck each still-current binding after the review advances. The
-# existing ticket may predate that evidence by hours.
+# its turn. A shared location repair may wake only the climb named in its
+# context. Its neighbours can have an old ticket or no ticket at all.
 REASSESS_SQL = f"""WITH picks AS MATERIALIZED (
     SELECT details FROM audit WHERE resource_id=%(resource)s AND action=%(pick)s
     AND created_at>now()-interval '1 day' AND details->>'floor'=ANY(%(floors)s)
@@ -172,16 +172,19 @@ REASSESS_SQL = f"""WITH picks AS MATERIALIZED (
             SELECT 1 FROM audit closed WHERE closed.resource_id=i.id AND closed.action='rocksuite.native_requirement_completed'
             AND closed.details->>'workId'=u.id::text))
         AND NOT EXISTS (SELECT 1 FROM units busy WHERE busy.input->>'rootId'=i.id::text AND busy.receipt IS NULL))
-    SELECT q.workflow_uuid, w.id work_id, r.id requirement_id, review.id review_id,r.kind
+    SELECT CASE WHEN w.queued_generation>w.completed_generation THEN q.workflow_uuid END workflow_uuid,
+        w.id work_id, w.generation, w.completed_generation, r.id requirement_id, review.id review_id,r.kind
     FROM reviews review CROSS JOIN LATERAL jsonb_array_elements_text(review.waiters) affected(id)
     JOIN climb_work w ON w.id=affected.id::uuid AND w.version_id=review.version_id
     JOIN versions v ON v.id=w.version_id AND v.source_id=w.source_id AND v.current
     JOIN sources s ON s.id=w.source_id AND s.climb_workflow='requirements-v1' AND s.retired_at IS NULL
     JOIN climb_dependencies d ON d.work_id=w.id AND d.generation={current_generation_sql('w')} AND d.blocking
     JOIN climb_requirements r ON r.id=d.requirement_id AND r.version_id=w.version_id
-    JOIN dbos.workflow_status q ON q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
-    WHERE q.queue_name='climbs' AND q.name='complete_climb' AND q.status='ENQUEUED' AND q.priority IN (1,100)
-    AND w.queued_generation>w.completed_generation
+    LEFT JOIN dbos.workflow_status q ON q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
+    WHERE ((w.queued_generation>w.completed_generation AND q.queue_name='climbs' AND q.name='complete_climb'
+            AND q.status='ENQUEUED' AND q.priority IN (1,100))
+        OR (r.kind='omission:location' AND w.queued_generation<=w.completed_generation
+            AND coalesce(q.status,'') NOT IN ('ENQUEUED','PENDING','DELAYED')))
     AND w.state IN ('blocked','pending')
     AND (w.retry_at IS NULL OR w.retry_at<=now()) AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
     AND NOT EXISTS (SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=s.id AND h.released_at IS NULL)
@@ -205,7 +208,8 @@ REASSESS_SQL = f"""WITH picks AS MATERIALIZED (
         AND coalesce((last.details->>'receiptCheckStartedAt')::timestamptz,last.created_at)>=review.completed_at)
     AND NOT EXISTS (SELECT 1 FROM audit used WHERE used.resource_id=w.id AND used.action=ANY(%(reassess)s)
         AND used.details->>'reviewId'=review.id::text)
-    ORDER BY review.completed_at,w.id LIMIT 1 FOR UPDATE OF q SKIP LOCKED"""
+    ORDER BY review.completed_at,w.queued_generation>w.completed_generation DESC,w.id
+    LIMIT 1 FOR UPDATE OF w SKIP LOCKED"""
 
 
 def reassess(db):
@@ -226,8 +230,16 @@ def reassess(db):
         from .climb_release import photo_reassessment
         pick = photo_reassessment(db, REASSESS)
     if pick:
-        db.execute("UPDATE dbos.workflow_status SET priority=%s WHERE workflow_uuid=%s",
-                   (PREEMPT_PRIORITY, pick['workflow_uuid']))
+        job = pick['workflow_uuid']
+        if job:
+            if not db.execute("""UPDATE dbos.workflow_status SET priority=%s WHERE workflow_uuid=(
+                    SELECT workflow_uuid FROM dbos.workflow_status WHERE workflow_uuid=%s
+                    AND status='ENQUEUED' AND priority IN (1,100) FOR UPDATE SKIP LOCKED) RETURNING workflow_uuid""",
+                    (PREEMPT_PRIORITY, job)).fetchone():
+                return
+        else:
+            from .omission_reassessment import enqueue_reassessment
+            job = enqueue_reassessment(db, pick)
         action = LOCATION_REASSESS if pick.get('kind') == 'omission:location' else REASSESS
         audit(db, None, action, pick['work_id'], {'reviewId': str(pick['review_id']),
-              'requirementId': str(pick['requirement_id']), 'workflowId': pick['workflow_uuid']})
+              'requirementId': str(pick['requirement_id']), 'workflowId': job})

@@ -97,11 +97,11 @@ class LineRecoveryBindings(unittest.TestCase):
                 VALUES(%s,%s,%s,'guide','{}')""", (revised, root, repair['id']))
             db.execute("UPDATE interpretation_units SET state='verifying',revision_id=%s WHERE id=%s", (revised, root))
             review = turn('review_interpretation', revised)
-            db.execute("UPDATE climb_work SET state='pending',generation=2,queued_generation=2 WHERE id=ANY(%s::uuid[])",
-                       (list(consumers),))
+            anchor, neighbour = consumers
+            db.execute("UPDATE climb_work SET state='pending',generation=2,queued_generation=2 WHERE id=%s", (anchor,))
             self.assertEqual(line.waiters(db, [review]), {review['id']: consumers})
-            for work in consumers:
-                enqueue(db, 'complete_climb', f'complete-climb:{work}:2', [work, 2], queue='climbs', priority=100)
+            anchor_job = f'complete-climb:{anchor}:2'
+            enqueue(db, 'complete_climb', anchor_job, [anchor, 2], queue='climbs', priority=100)
             fairness_budget.record(db, line.LOCATION_FLOOR, review, {'rootId': root,
                 'qualifiedUnitId': review['id'], 'climbWorkIds': sorted(consumers)})
             self.assertFalse(line.available(db), 'line and location share the same fifteen-minute allowance')
@@ -110,7 +110,18 @@ class LineRecoveryBindings(unittest.TestCase):
             raised = db.execute("""SELECT resource_id FROM audit WHERE action=%s AND resource_id=ANY(%s::uuid[])""",
                                 (line.LOCATION_REASSESS, list(consumers))).fetchall()
             self.assertEqual(len(raised), 1)
-            self.assertIn(str(raised[0]['resource_id']), consumers)
+            self.assertEqual(str(raised[0]['resource_id']), anchor)
+            db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE workflow_uuid=%s", (anchor_job,))
+            line.reassess(db)
+            neighbour_job = f'complete-climb:{neighbour}:2'
+            ticket = db.execute("""SELECT q.status,q.priority,w.generation,w.queued_generation FROM climb_work w
+                JOIN dbos.workflow_status q ON q.workflow_uuid=%s WHERE w.id=%s""", (neighbour_job, neighbour)).fetchone()
+            self.assertEqual((ticket['status'],ticket['priority'],ticket['generation'],ticket['queued_generation']),
+                             ('ENQUEUED',-1,2,2))
+            db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE workflow_uuid=%s", (neighbour_job,))
+            db.execute("UPDATE climb_work SET completed_generation=2 WHERE id=%s", (neighbour,))
+            line.reassess(db)
+            self.assertEqual(db.execute("SELECT generation FROM climb_work WHERE id=%s", (neighbour,)).fetchone()['generation'], 2)
             self.assertIsNone(db.execute("SELECT receipt FROM climb_requirements WHERE id=%s", (req['id'],)).fetchone()['receipt'])
 
     def test_recovered_capacity_wait_requires_ended_workflow_and_unspent_call(self):

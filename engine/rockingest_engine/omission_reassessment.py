@@ -101,6 +101,20 @@ PICK_SQL = f"""WITH matches AS MATERIALIZED (
     ORDER BY d.ready_at,w.id,d.requirement_id LIMIT 1 FOR UPDATE OF w SKIP LOCKED"""
 
 
+def enqueue_reassessment(db, pick):
+    """Create the next completion ticket while the caller holds the idle climb's row lock."""
+    from .climb_execution import QUEUE
+    from .climb_work import PREEMPT_PRIORITY
+
+    work_id = str(pick['work_id'])
+    generation = max(pick['generation'], pick['completed_generation'] + 1)
+    job = f'complete-climb:{work_id}:{generation}'
+    enqueue(db, 'complete_climb', job, [work_id, generation], queue=QUEUE, priority=PREEMPT_PRIORITY)
+    db.execute('UPDATE climb_work SET generation=%s,queued_generation=%s,updated_at=now() WHERE id=%s',
+               (generation, generation, work_id))
+    return job
+
+
 def reassess(db):
     from .climb_execution import QUEUE
     from .climb_work import PREEMPT_PRIORITY
@@ -126,11 +140,7 @@ def reassess(db):
                 (PREEMPT_PRIORITY, job, QUEUE)).fetchone():
             return
     else:
-        generation = max(pick['generation'], pick['completed_generation'] + 1)
-        job = f'complete-climb:{work_id}:{generation}'
-        enqueue(db, 'complete_climb', job, [work_id, generation], queue=QUEUE, priority=PREEMPT_PRIORITY)
-        db.execute('UPDATE climb_work SET generation=%s,queued_generation=%s,updated_at=now() WHERE id=%s',
-                   (generation, generation, work_id))
+        job = enqueue_reassessment(db, pick)
     db.execute('INSERT INTO climb_work_events(version_id,event_key) VALUES(%s,%s) ON CONFLICT DO NOTHING',
                (pick['version_id'], pick['event_key']))
     audit(db, None, ACTION, RESOURCE, {'workId': work_id, 'workflowId': job, 'requirementId': str(pick['requirement_id']),
