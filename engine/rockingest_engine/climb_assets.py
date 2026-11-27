@@ -291,7 +291,7 @@ def bind_requirements(db, version_id, job, values):
         # The verifier takes this same row before committing its receipt and
         # waking consumers. Keep the proof read a separate READ COMMITTED
         # statement so it sees a verifier that committed while we waited.
-        db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (version_id,))
+        requirements.lock_source_version(db, version_id)
     ready = prepared(db, version_id, values) if photos else {}
     candidate={'_workId':job['id'],'_generation':job['generation']}
     for asset,group in photos.items():

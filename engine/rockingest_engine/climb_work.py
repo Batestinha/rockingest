@@ -1127,7 +1127,7 @@ def ensure_native(db, version_id, candidate):
         # Native interpretation consistently takes version then root. Do not
         # hold a climb row lock while joining that short planning transaction.
         db.execute("SET LOCAL statement_timeout='150s'")
-        db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version_id,))
+        requirements.lock_source_version(db, version_id)
     for root, pending in candidate.get('requiredWork',{}).items():
         # Existing work keeps its paid request and budget. Queue arbitration
         # scopes unspent work against these same durable dependency edges.
@@ -1470,11 +1470,10 @@ def _complete(work_id, generation):
         # recovery below take the native version lock before any requirement
         # completion can wake and lock another climb. This transaction only
         # prepares one climb; the owner HTTP request already finished above.
-        # A source preparation pass holds this lock for its whole pass; waiting for
-        # it is ordinary, and failing after 30 s only retried the climb later.
+        # A long source preparation yields this lane. The fresh reads below still hold the version lock.
         db.execute("SET LOCAL statement_timeout='150s'")
         phase('compile')
-        db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE',(version['id'],))
+        requirements.lock_source_version(db, version['id'])
         phase('version_lock_wait')
         # Under the lock only the revision ids are compared: reading every payload here held
         # Cabo's version lock 20-40 s for wide climbs (2026-11-19).
@@ -1539,10 +1538,14 @@ OWNER_RETRY_SECONDS = 60
 def record_failure(db, work_id, generation, error):
     """Record a completion that raised; True when the error must propagate (a failure), False for a passing wait."""
     from .climb_assembly import OwnerUnavailable
-    if isinstance(error, OwnerUnavailable):
-        db.execute('''UPDATE climb_work SET state='pending',blocker=%s,generation=greatest(generation,%s+1),
+    if isinstance(error, (OwnerUnavailable, requirements.SourceVersionBusy)):
+        reason, delay = (OWNER_UNAVAILABLE, OWNER_RETRY_SECONDS) if isinstance(error, OwnerUnavailable) else (
+            SOURCE_BUSY, SOURCE_BUSY_RETRY_SECONDS)
+        # A retained ticket can have consumed hundreds of newer input generations. Admission requires
+        # generation > queued_generation even when only the version lock or the owner was busy.
+        db.execute('''UPDATE climb_work SET state='pending',blocker=%s,generation=greatest(generation,queued_generation+1,%s+1),
             completed_generation=greatest(completed_generation,%s),retry_at=now()+make_interval(secs=>%s),
-            updated_at=now() WHERE id=%s''', (Jsonb([OWNER_UNAVAILABLE]), generation, generation, OWNER_RETRY_SECONDS, work_id))
+            updated_at=now() WHERE id=%s''', (Jsonb([reason]), generation, generation, delay, work_id))
         return False
     code = str(error)[:200] if isinstance(error,ValueError) else type(error).__name__
     db.execute('''UPDATE climb_work SET state='failed',blocker=%s,updated_at=now(),

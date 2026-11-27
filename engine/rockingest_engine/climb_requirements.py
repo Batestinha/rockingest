@@ -3,6 +3,7 @@
 This ledger records evidence-backed results; it never grants native acceptance
 or fact approval. Its immutable inputs do not include scheduler/assembly state.
 """
+from psycopg.errors import LockNotAvailable
 from psycopg.types.json import Jsonb
 
 from .db import stable_id
@@ -10,6 +11,29 @@ from .fact_revisions import wire_digest
 
 POLICY = 'climb-requirements-v1'
 SATISFIED = frozenset(('verified', 'absent'))
+
+
+class SourceVersionBusy(Exception):
+    """The completion can try again after the current source transaction commits."""
+
+
+def lock_source_version(db, version_id):
+    """Serialize proof reads with their verifier, yielding a busy completion lane after one second."""
+    lock = 'SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE'
+    if db.execute(lock + ' SKIP LOCKED', (version_id,)).fetchone():
+        return
+    try:
+        with db.transaction():
+            # Preserve a shorter caller timeout and restore the setting before any proof read.
+            prior = int(db.execute("SELECT setting FROM pg_settings WHERE name='lock_timeout'").fetchone()['setting'])
+            cap = not prior or prior > 1000
+            if cap:
+                db.execute("SET LOCAL lock_timeout='1s'")
+            db.execute(lock, (version_id,))
+            if cap:
+                db.execute("SELECT set_config('lock_timeout',%s,true)", (str(prior),))
+    except LockNotAvailable as error:
+        raise SourceVersionBusy() from error
 
 
 def current_generation_sql(work='w'):

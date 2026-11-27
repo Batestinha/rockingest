@@ -417,6 +417,45 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
              patch.object(auto_publish,'review_context',side_effect=ValueError('another_error')),self.assertRaises(ValueError):
             work.complete(str(job['id']),row['generation'])
 
+    def test_a_busy_photo_proof_lock_defers_an_old_ticket_past_its_claimed_generation(self):
+        from rockingest_engine import climb_assets, climb_work
+        f = self.fixture()
+        job = {'id': uid(), 'generation': 11}
+        photo = {'kind': 'PHOTO', 'assetId': uid(), 'subjectId': f['subject'], 'sourcePages': [1]}
+        with connect() as db:
+            db.execute('''INSERT INTO climb_work(id,source_id,version_id,subject_id,state,generation,
+                queued_generation,completed_generation) VALUES(%s,%s,%s,%s,'running',11,11,1)''',
+                (job['id'], f['source'], f['version'], f['subject']))
+        with connect() as holder:
+            holder.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (f['version'],))
+            with self.assertRaises(Exception) as raised, connect() as follower:
+                follower.execute("SET LOCAL statement_timeout='2400ms'")
+                climb_assets.bind_requirements(follower, f['version'], job, [photo])
+            with connect() as db:
+                self.assertFalse(climb_work.record_failure(db, job['id'], 3, raised.exception))
+                row = db.execute('SELECT *,retry_at>now() AS later FROM climb_work WHERE id=%s',
+                                 (job['id'],)).fetchone()
+                self.assertEqual((row['state'], row['blocker'], row['attempts'], row['later']),
+                                 ('pending', [climb_work.SOURCE_BUSY], 0, True))
+                self.assertEqual((row['queued_generation'], row['generation']), (11, 12))
+                self.assertFalse(db.execute('SELECT 1 FROM climb_dependencies WHERE work_id=%s', (job['id'],)).fetchone())
+                self.assertFalse(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='rocksuite.climb_work.failed'",
+                                            (job['id'],)).fetchone())
+
+    def test_an_owner_wait_on_an_old_ticket_leaves_an_admissible_generation(self):
+        from rockingest_engine import climb_assembly, climb_work
+        f = self.fixture()
+        with connect() as db, db.transaction(force_rollback=True):
+            job = uid()
+            db.execute('''INSERT INTO climb_work(id,source_id,version_id,subject_id,state,generation,
+                queued_generation,completed_generation) VALUES(%s,%s,%s,%s,'running',11,11,1)''',
+                (job, f['source'], f['version'], f['subject']))
+            error = climb_assembly.OwnerUnavailable(climb_work.OWNER_UNAVAILABLE)
+            self.assertFalse(climb_work.record_failure(db, job, 3, error))
+            row = db.execute('SELECT * FROM climb_work WHERE id=%s', (job,)).fetchone()
+            self.assertEqual((row['state'], row['attempts'], row['blocker']), ('pending', 0, [climb_work.OWNER_UNAVAILABLE]))
+            self.assertGreater(row['generation'], row['queued_generation'])
+
     def test_completion_batch_finishes_known_work_without_starving_discovery(self):
         from rockingest_engine import climb_work as work
         from rockingest_engine.db import enqueue
