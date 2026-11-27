@@ -26,6 +26,48 @@ GENERATIONS = (
     ('identity-rekey-v1', None, ('owning_route_unresolved', 'source_identity_split', 'assembly_failed')),
 )
 VERSIONS_PER_TICK = 2
+REVOKED_HOLDS = 'revoked-source-review-holds-v1'
+HOLDS_PER_TICK = 16
+
+
+def rejudge_revoked_holds(db):
+    """Revisit idle climbs whose last judgement missed a held reading with a retained proof."""
+    from .climb_requirements import current_generation_sql
+    from .climb_work import held_root_sql
+
+    version = db.execute("""SELECT v.id,s.climb_rollout_subjects FROM versions v JOIN sources s ON s.id=v.source_id
+        WHERE v.current AND s.retired_at IS NULL AND s.scope<>'attachment' AND s.reading_policy IS NULL
+        AND s.climb_workflow='requirements-v1' AND NOT EXISTS(SELECT 1 FROM climb_source_rebuilds h
+            WHERE h.source_id=s.id AND h.released_at IS NULL)
+        AND NOT EXISTS(SELECT 1 FROM climb_work_events e WHERE e.version_id=v.id AND e.event_key=%s)
+        ORDER BY v.id LIMIT 1""", (REVOKED_HOLDS,)).fetchone()
+    if not version:
+        return
+    # Serialize the cursor without taking a source-version lock away from its readers.
+    if not db.execute('SELECT pg_try_advisory_xact_lock(hashtext(%s)) AS acquired', (REVOKED_HOLDS,)).fetchone()['acquired']:
+        return
+    # Let an outstanding generation run normally. Mark each requested climb within the
+    # transaction so another unresolved assembly error cannot reopen it every pass.
+    rows = db.execute(f"""SELECT w.id FROM climb_work w WHERE w.version_id=%s AND w.state='blocked'
+        AND w.assembly_id IS NOT NULL AND w.generation=w.completed_generation
+        AND (%s::uuid[] IS NULL OR w.subject_id=ANY(%s::uuid[]))
+        AND NOT EXISTS(SELECT 1 FROM climb_work_events e WHERE e.version_id=w.version_id AND e.event_key=%s||':'||w.id)
+        AND EXISTS(SELECT 1 FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
+            WHERE d.work_id=w.id AND d.blocking AND d.generation={current_generation_sql()}
+            AND r.version_id=w.version_id AND r.state='blocked' AND r.receipt IS NOT NULL
+            AND r.reason='native_proof_revoked' AND {held_root_sql('r')}
+            AND NOT (w.blocker ? ('source_review_held:' || (r.input->>'rootId')))
+        )
+        ORDER BY w.id LIMIT %s FOR UPDATE OF w""",
+        (version['id'],version['climb_rollout_subjects'],version['climb_rollout_subjects'],REVOKED_HOLDS,HOLDS_PER_TICK)).fetchall()
+    ids = [row['id'] for row in rows]
+    if ids:
+        db.execute("""UPDATE climb_work SET generation=generation+1,updated_at=now() WHERE id=ANY(%s::uuid[])""", (ids,))
+        db.execute("""INSERT INTO climb_work_events(version_id,event_key)
+            SELECT %s,%s||':'||id FROM unnest(%s::uuid[]) id ON CONFLICT DO NOTHING""", (version['id'], REVOKED_HOLDS, ids))
+    if len(ids) < HOLDS_PER_TICK:
+        db.execute('INSERT INTO climb_work_events(version_id,event_key) VALUES(%s,%s) ON CONFLICT DO NOTHING',
+                   (version['id'], REVOKED_HOLDS))
 
 
 def maintain(db):

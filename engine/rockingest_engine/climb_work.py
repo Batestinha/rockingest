@@ -630,8 +630,9 @@ def maintain(db):
     from .climb_proposals import expire_prepared
     expire_prepared(db)
     # A release's change to delivered content reaches live climbs by itself, a few versions per tick (climb_refresh).
-    from .climb_refresh import maintain as refresh_content
+    from .climb_refresh import maintain as refresh_content, rejudge_revoked_holds
     guarded(db, 'climb_refresh', refresh_content)
+    guarded(db, 'revoked_review_holds', rejudge_revoked_holds, timeout_seconds=2)
     # Projections that split one entity across two subjects are projected again, a few roots a minute (source_identity).
     from .source_identity import maintain as rekey_identities
     guarded(db, 'source_identity', rekey_identities)

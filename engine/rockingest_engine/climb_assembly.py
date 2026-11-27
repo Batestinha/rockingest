@@ -785,7 +785,8 @@ def held_roots(db, version_id, subject_id):
     return [row['root'] for row in db.execute(f'''SELECT DISTINCT r.input->>'rootId' root FROM climb_work w
         JOIN climb_dependencies d ON d.work_id=w.id AND d.generation={current_generation_sql('w')}
         JOIN climb_requirements r ON r.id=d.requirement_id
-        WHERE w.version_id=%s AND w.subject_id=%s AND r.receipt IS NULL AND {held_root_sql('r')} ORDER BY 1''',
+        WHERE w.version_id=%s AND w.subject_id=%s AND d.blocking AND r.version_id=w.version_id
+        AND (r.state NOT IN ('verified','absent') OR r.receipt IS NULL) AND {held_root_sql('r')} ORDER BY 1''',
         (version_id, subject_id)).fetchall()]
 
 
@@ -793,8 +794,6 @@ def label_held_roots(db, version_id, candidate):
     """A climb already blocked by assembly is not read through processing_holds again, but a held reading its
     requirements name must still say so (b9 and ingestion speed, 2026-11-20: 452 climbs on 31 held roots, 0 said it,
     showing unfinished_subject or required_processing_pending as if more work would come)."""
-    if any(error.startswith('source_review_held:') for error in candidate['errors']):
-        return
     held = held_roots(db, version_id, candidate['subjectId'])
     if held:
         candidate['errors'] = sorted({*candidate['errors'], *('source_review_held:' + root for root in held)})
