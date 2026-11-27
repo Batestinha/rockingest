@@ -83,6 +83,21 @@ class LineRecoveryBindings(unittest.TestCase):
             finish(prior)
             self.assertEqual(line.waiters(db, [repair]), {repair['id']: consumers})
             with db.transaction(force_rollback=True):
+                question = add_unit(db, version, 'climb_assess', uid(), {'elements': ['location']})
+                direct = turn('review_interpretation', revision, cycle=question, climb=None)
+                db.execute("UPDATE interpretation_units SET state='verifying' WHERE id=%s", (root,))
+                climb_requirements.require(db, version, climb, 'omission:location', {'climbId': climb},
+                                           work_ids=[question, direct['id']])
+                self.assertEqual(line.waiters(db, [direct]), {}, 'an unanswered assessment cannot request a priority turn')
+                db.execute("""UPDATE units SET completed_at=now(),receipt=%s WHERE id=%s""",
+                           (Jsonb({'assessments': [{'element': 'location', 'status': 'PRESENT'}]}), question))
+                self.assertEqual(line.waiters(db, [direct]), {direct['id']: {work: 'omission:location'}})
+                unbound = turn('review_interpretation', revision, cycle=question, climb=None)
+                self.assertEqual(line.waiters(db, [unbound]), {}, 'another turn on the same root is unbound')
+                db.execute("UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s",
+                           (Jsonb({'replacedByIdentityHandoff': unbound['id']}), direct['id']))
+                self.assertEqual(line.waiters(db, [unbound]), {unbound['id']: {work: 'omission:location'}})
+            with db.transaction(force_rollback=True):
                 other_cycle = turn('repair_interpretation', revision, cycle=uid())
                 other_climb = turn('repair_interpretation', revision, cycle=prior['id'], climb=uid())
                 stale = turn('repair_interpretation', uid(), cycle=prior['id'])

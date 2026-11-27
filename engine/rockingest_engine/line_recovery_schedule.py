@@ -14,7 +14,9 @@ KINDS = ('repair_interpretation', 'review_interpretation', 'diagnose_interpretat
 # A current location requirement can name the review that requested a repair.
 # The repair itself and its independent review have different work IDs. Follow
 # the immutable request and publication on the same page and climb context.
-LOCATION_FOLLOWUP = """EXISTS (
+# A new shared location assessment can also explicitly request a page review.
+# The current requirement must bind both that assessment and the requested unit.
+LOCATION_FOLLOWUP = """(EXISTS (
     SELECT 1 FROM unnest(r.work_ids) linked(id)
     JOIN units prior ON prior.id=linked.id AND prior.version_id=u.version_id AND prior.kind='review_interpretation'
         AND prior.error_code IS NULL AND prior.receipt IS NOT NULL AND prior.completed_at IS NOT NULL
@@ -27,7 +29,18 @@ LOCATION_FOLLOWUP = """EXISTS (
     AND repair.input->>'cycle'=prior.id::text AND repair.input->>'revisionId'=prior.input->>'revisionId'
     AND nullif(prior.input#>>'{climbContext,climbId}','')=repair.input#>>'{climbContext,climbId}'
     AND u.input#>>'{climbContext,climbId}'=repair.input#>>'{climbContext,climbId}'
-    AND (repair.id=u.id OR (repair.error_code IS NULL AND repair.receipt IS NOT NULL AND repair.completed_at IS NOT NULL)))"""
+    AND (repair.id=u.id OR (repair.error_code IS NULL AND repair.receipt IS NOT NULL AND repair.completed_at IS NOT NULL)))
+    OR (u.kind='review_interpretation' AND EXISTS (
+        SELECT 1 FROM unnest(r.work_ids) linked(id)
+        JOIN units requested ON requested.id=linked.id AND requested.version_id=u.version_id AND requested.kind=u.kind
+        JOIN units assessment ON assessment.id=ANY(r.work_ids) AND assessment.version_id=u.version_id
+            AND assessment.id::text=requested.input->>'cycle'
+        WHERE (requested.id=u.id OR requested.receipt->>'replacedByIdentityHandoff'=u.id::text)
+        AND requested.input->>'rootId'=i.id::text AND requested.input->>'revisionId'=i.revision_id::text
+        AND u.input->>'cycle'=assessment.id::text AND assessment.kind='climb_assess'
+        AND assessment.error_code IS NULL AND assessment.completed_at IS NOT NULL
+        AND assessment.input->'elements'='["location"]'::jsonb
+        AND assessment.receipt->'assessments' @> '[{"element":"location","status":"PRESENT"}]'::jsonb)))"""
 
 # A grouped reading can yield on somebody else's open work on the same page.
 # This gives the holder a turn. Only the original per-climb requirement can
