@@ -17,6 +17,61 @@ from test_climb_delivery import ClimbDeliveryTests
 
 
 class ClimbWorkflowTests(ClimbDeliveryTests):
+    def test_fresh_parking_connection_preempts_only_its_sectors_last_blocker(self):
+        from rockingest_engine import climb_work, sector_access
+        from rockingest_engine.db import enqueue
+        f = self.fixture()
+        climb, sector_id, assembly = uid(), uid(), uid()
+        route = self.add_fact({**f, 'subject': f['sector'], 'subject_kind': 'sector'}, 'approach_route',
+                              {'schemaVersion': 1, 'name': None, 'directions': 'From parking P1 to the sector.',
+                               'parking': {'name': 'Place P1', 'point': [-9.38, 38.78], 'where': 'Tapada'},
+                               'metres': 950, 'minutes': None, 'line': None, 'lineOrigin': None,
+                               'safetyStars': None, 'steepnessStars': None})
+        blocker = ['sector_access_incomplete:parking_connection:' + sector_id]
+        origin = {'subjectId': f['sector'], 'sourceId': f['source']}
+        sector = {'id': sector_id, 'fields': {'kind': 'SECTOR', 'sources': [origin]}}
+        with connect() as db, db.transaction(force_rollback=True):
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s', (climb_work.POLICY, f['source']))
+            climb_work.discover(db, f['version'])
+            work = db.execute('SELECT id FROM climb_work WHERE subject_id=%s', (f['subject'],)).fetchone()['id']
+            db.execute('''INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state)
+                VALUES(%s,%s,%s,%s,%s,%s,'pending')''',
+                (assembly, f['version'], climb, f['subject'], f['sha'], Jsonb({'records': [sector]})))
+            db.execute('''UPDATE climb_work SET climb_id=%s,generation=3,queued_generation=2,completed_generation=1,
+                assembly_id=%s,neighbourhood=%s,state='blocked',blocker=%s WHERE id=%s''',
+                (climb, assembly, Jsonb({'sectorId': sector_id}), Jsonb(blocker), work))
+            ticket = f'complete-climb:{work}:2'
+            enqueue(db, 'complete_climb', ticket, [str(work), 2], queue='climbs')
+
+            def priority():
+                db.execute('UPDATE dbos.workflow_status SET priority=100 WHERE workflow_uuid=%s', (ticket,))
+                climb_work.prioritize_pending(db)
+                return db.execute('SELECT priority FROM dbos.workflow_status WHERE workflow_uuid=%s', (ticket,)).fetchone()['priority']
+
+            def judged(when):
+                db.execute('''INSERT INTO audit(action,resource_id,details) VALUES('rocksuite.climb_work.completed',%s,
+                    jsonb_build_object('errors',%s::jsonb,'receiptCheckStartedAt',%s::timestamptz))''', (work, Jsonb(blocker), when))
+
+            judged(db.execute("SELECT now()-interval '1 hour' AS at").fetchone()['at'])
+            self.assertNotEqual(priority(), climb_work.PREEMPT_PRIORITY, 'a different reading produced this fact')
+            db.execute('UPDATE facts SET recipe=%s WHERE id=%s', (sector_access.RECIPE, route['id']))
+            self.assertEqual(priority(), climb_work.PREEMPT_PRIORITY)
+            origin['subjectId'] = f['rock']
+            db.execute('UPDATE climb_assemblies SET candidate=%s WHERE id=%s', (Jsonb({'records': [sector]}), assembly))
+            self.assertNotEqual(priority(), climb_work.PREEMPT_PRIORITY, 'another subject owns the route')
+            origin['subjectId'] = f['sector']
+            db.execute('UPDATE climb_assemblies SET candidate=%s WHERE id=%s', (Jsonb({'records': [sector]}), assembly))
+            db.execute('UPDATE climb_work SET blocker=%s WHERE id=%s', (Jsonb(blocker + ['pending_work:line']), work))
+            self.assertNotEqual(priority(), climb_work.PREEMPT_PRIORITY, 'the climb still owes a line')
+            db.execute('UPDATE climb_work SET blocker=%s WHERE id=%s', (Jsonb(blocker), work))
+            db.execute('UPDATE facts SET removed=true WHERE id=%s', (route['id'],))
+            self.assertNotEqual(priority(), climb_work.PREEMPT_PRIORITY, 'this route was withdrawn')
+            db.execute('UPDATE facts SET removed=false WHERE id=%s', (route['id'],))
+            judged(db.execute('SELECT clock_timestamp() AS at').fetchone()['at'])
+            self.assertNotEqual(priority(), climb_work.PREEMPT_PRIORITY, 'the new connection has already been judged')
+            self.assertEqual(db.execute('SELECT state,blocker FROM climb_work WHERE id=%s', (work,)).fetchone(),
+                             {'state': 'blocked', 'blocker': blocker})
+
     def test_location_reassembly_waits_for_the_reviewed_revision_to_close(self):
         from rockingest_engine import climb_requirements, climb_work
         from rockingest_engine.db import add_unit, enqueue

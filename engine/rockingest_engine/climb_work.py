@@ -982,8 +982,36 @@ def prioritize_pending(db):
                 AND {FRESH_LOCATION_CLOSURE}))
         LIMIT 64''',(QUEUE,POLICY,list(WORK_BLOCKERS))).fetchall()
     fresh_ids+=[r['workflow_uuid'] for r in answered if r['workflow_uuid'] not in fresh_ids]
+    # A sector's verified walk is shared context, outside the climb's requirement
+    # receipts. Its old parking_connection blocker still matches the last judgement
+    # after the new approach lands. Recheck only that sector's current publication
+    # once it is newer than the climb's check, including tickets queued before it.
+    from .sector_access import RECIPE as sector_access_recipe
+    connected = db.execute('''SELECT q.workflow_uuid '''+scope+'''
+        AND w.state='blocked' AND w.queued_generation>w.completed_generation
+        AND q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
+        AND (w.retry_at IS NULL OR w.retry_at<=now())
+        AND w.neighbourhood->>'sectorId' IS NOT NULL
+        AND w.blocker=jsonb_build_array('sector_access_incomplete:parking_connection:'||(w.neighbourhood->>'sectorId'))
+        AND EXISTS (SELECT 1 FROM climb_assemblies a
+            CROSS JOIN LATERAL jsonb_array_elements(a.candidate->'records') sector
+            CROSS JOIN LATERAL jsonb_array_elements(sector#>'{fields,sources}') origin
+            JOIN source_entity_bindings b ON b.source_subject_id=CASE WHEN origin->>'subjectId' ~
+                '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN (origin->>'subjectId')::uuid END
+            JOIN facts f ON f.subject_key=b.entity_key AND f.field='approach_route'
+            JOIN source_fact_revisions rev ON rev.id=f.delivery_revision_id AND rev.fact_id=f.id
+            WHERE a.id=w.assembly_id AND a.version_id=w.version_id AND sector->>'id'=w.neighbourhood->>'sectorId'
+              AND sector#>>'{fields,kind}'='SECTOR' AND origin->>'sourceId'=w.source_id::text
+              AND f.version_id=w.version_id AND f.recipe=%s AND f.ready AND NOT f.uncertain AND NOT f.removed AND NOT f.superseded
+              AND jsonb_typeof(f.value#>'{parking,point,0}')='number' AND jsonb_typeof(f.value#>'{parking,point,1}')='number'
+              AND rev.created_at>coalesce((SELECT coalesce((j.details->>'receiptCheckStartedAt')::timestamptz,j.created_at)
+                  FROM audit j WHERE j.resource_id=w.id AND j.action='rocksuite.climb_work.completed'
+                  ORDER BY j.created_at DESC,j.id DESC LIMIT 1),a.created_at)
+              AND (SELECT d.decision FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=f.fact_sha256
+                   AND d.evidence_sha256=f.evidence_sha256 ORDER BY d.created_at DESC,d.id DESC LIMIT 1) IN ('approved','corrected'))
+        LIMIT 8''', (QUEUE, POLICY, sector_access_recipe)).fetchall()
     ready=[]
-    for row in (*unblocked, *answered):
+    for row in (*unblocked, *answered, *connected):
         if row['workflow_uuid'] not in ready:
             ready.append(row['workflow_uuid'])
     if ready:
