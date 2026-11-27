@@ -7,6 +7,7 @@ from .db import audit
 
 POLICY = 'native-review-continuation-v1'
 ORDER_POLICY = 'climb-dependency-review-order-v1'
+UUID_TEXT = '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
 
 
 def ordered_targets(graph, targets):
@@ -81,16 +82,20 @@ def refresh(db, version_id):
     """
     from . import blobs, interpretation as engine, knowledge as k
 
+    # Start with the pending review and look up its predecessor and root by primary key.
+    # Older cycles can be labels. Only the original canonical UUID spelling is a reference.
     pending = db.execute('''SELECT u.*,p.id AS prior_id,p.input AS prior_input,
         p.receipt AS prior_receipt FROM units u
-        JOIN units p ON p.id::text=u.input->>'cycle' AND p.version_id=u.version_id
-        JOIN interpretation_units i ON i.id::text=u.input->>'rootId'
-        WHERE u.version_id=%s AND u.kind='review_interpretation'
+        JOIN units p ON p.id=CASE WHEN u.input->>'cycle' ~ %(uuid_text)s
+            THEN (u.input->>'cycle')::uuid END AND p.version_id=u.version_id
+        JOIN interpretation_units i ON i.id=CASE WHEN u.input->>'rootId' ~ %(uuid_text)s
+            THEN (u.input->>'rootId')::uuid END
+        WHERE u.version_id=%(version)s AND u.kind='review_interpretation'
         AND u.receipt IS NULL AND u.workflow_id IS NULL AND u.attempt=0
         AND (u.retry_at IS NULL OR u.retry_at<=now())
         AND u.input ? 'checkBatchSize' AND NOT(u.input ? 'scope')
         AND (NOT(u.input ? 'repairPlan') OR u.input->'repairPlan'='[]'::jsonb)
-        AND coalesce(u.input->'reviewFollowup'->>'policy','')<>%s
+        AND coalesce(u.input->'reviewFollowup'->>'policy','')<>%(policy)s
         AND i.state='verifying' AND i.revision_id::text=u.input->>'revisionId'
         AND p.input->>'revisionId'=i.revision_id::text
         AND p.input->>'rootId'=u.input->>'rootId'
@@ -103,10 +108,10 @@ def refresh(db, version_id):
         AND NOT EXISTS(SELECT 1 FROM agent_attempts a WHERE a.unit_id=u.id)
         AND NOT EXISTS(SELECT 1 FROM execution_spans s WHERE s.unit_id=u.id)
         ORDER BY u.ordinal LIMIT 8 FOR UPDATE OF u SKIP LOCKED''',
-        (version_id, POLICY)).fetchall()
+        {'uuid_text': UUID_TEXT, 'version': version_id, 'policy': POLICY}).fetchall()
     refreshed = 0
     for unit in pending:
-        row = db.execute('SELECT * FROM interpretation_units WHERE id::text=%s FOR UPDATE',
+        row = db.execute('SELECT * FROM interpretation_units WHERE id=%s FOR UPDATE',
                          (unit['input']['rootId'],)).fetchone()
         packet = json.loads(blobs.read(row['evidence_blob']))
         graph = engine.graph_for(db, row)

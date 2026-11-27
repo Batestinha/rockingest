@@ -159,6 +159,27 @@ class ReviewBatchPersistenceTests(unittest.TestCase):
                 self.assertEqual(db.execute('SELECT count(*) n FROM facts WHERE version_id=%s', (root['version_id'],)).fetchone()['n'], 0)
                 db.rollback()
 
+    def test_legacy_and_noncanonical_references_remain_outside_batch_adoption(self):
+        with connect() as db:
+            root, prior, pending, *_ = self.queued_remainder(db)
+
+            def set_reference(units, field, value):
+                db.execute('''UPDATE units SET input=jsonb_set(input, ARRAY[%s::text], %s)
+                    WHERE id=ANY(%s::uuid[])''', (field, Jsonb(value), units))
+
+            for field, original, units in (('cycle', str(prior), [pending]),
+                                           ('rootId', str(root['id']), [prior, pending])):
+                for value in (None, 'initial', original.replace('-', ''), '{' + original + '}',
+                              original.upper(), original + '\n'):
+                    if value == original:
+                        continue
+                    with self.subTest(field=field, value=value):
+                        set_reference(units, field, value)
+                        self.assertEqual(batches.refresh(db, root['version_id']), 0)
+                set_reference(units, field, original)
+            self.assertEqual(batches.refresh(db, root['version_id']), 1)
+            db.rollback()
+
     def test_dispatched_attempted_and_executed_requests_are_not_rewritten(self):
         for mode in ('dispatched', 'attempted', 'executed', 'native_attempt'):
             with self.subTest(mode=mode), connect() as db:
