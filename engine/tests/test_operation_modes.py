@@ -1,5 +1,7 @@
 """Operation modes (user decision 2026-11-20): who reviews what; isolated PostgreSQL only."""
 import collections
+import copy
+import json
 import time
 import unittest
 from unittest.mock import patch
@@ -9,7 +11,7 @@ from psycopg.types.json import Jsonb
 from rockingest_engine import auto_publish, climb_assembly as assembly, climb_assessment as assessment
 from rockingest_engine import climb_proposals as proposals, climb_work as work, fact_revisions, operation_modes as modes
 from rockingest_engine import review_learning
-from rockingest_engine.db import connect, uid
+from rockingest_engine.db import audit, connect, uid
 import test_climb_proposals as proposal_tests  # a module, so its TestCase is not collected again here
 
 
@@ -135,6 +137,7 @@ class OperationModeTests(unittest.TestCase):
         version, rows, owner, candidate = self.build(f, None)
         self.assertFalse({proposals.OPEN_FACTS, proposals.UNVERIFIED_HELD} & set(candidate['errors']))
         self.assertIn(str(approved), candidate['evidenceRevisionIds'])
+        original = copy.deepcopy(candidate)
         with connect() as db, patch.object(assessment, 'omissions', return_value=self.omissions(f, candidate['missing'])):
             assembly.persist_candidate(db, version, candidate, rows, owner)
             self.assertFalse(proposals.review_held(db, f['version'], f['source'], candidate))
@@ -150,6 +153,19 @@ class OperationModeTests(unittest.TestCase):
         downgraded = {**outbox['payload'], 'assembly': {**outbox['payload']['assembly'], 'humanReview': 'SETTLED'}}
         with connect() as db, self.assertRaisesRegex(ValueError, 'climb_assembly_binding'):
             assembly.queue(db, version, downgraded, owner)
+        with connect() as db, db.transaction(force_rollback=True), patch.object(
+                assessment, 'omissions', return_value=self.omissions(f, original['missing'])):
+            db.execute("UPDATE climb_outbox SET state='superseded',error_code='climb_rules_refused' WHERE id=%s", (outbox['id'],))
+            audit(db, None, 'rocksuite.climb_delivery.superseded', outbox['id'], {'detail': json.dumps({
+                'error': 'climb_rules_refused', 'reason': 'unverified_readings_disabled'})})
+            for _ in range(2):
+                assembly.persist_candidate(db, version, copy.deepcopy(original), rows, owner)
+            fresh = db.execute("""SELECT id,payload FROM climb_outbox WHERE assembly_id=%s AND state='pending'""",
+                               (outbox['assembly_id'],)).fetchall()
+            self.assertEqual(len(fresh), 1)
+            self.assertNotEqual(fresh[0]['id'], outbox['id'])
+            self.assertEqual(fresh[0]['payload']['records'], outbox['payload']['records'])
+            self.assertEqual(fresh[0]['payload']['assembly']['humanReview'], 'REQUIRED')
         with connect() as db:
             automatic = {str(r['request_id']) for r in db.execute('SELECT request_id FROM decisions WHERE fact_id=ANY(%s::uuid[])',
                                                                  ([str(name['id']), str(grade['id'])],)).fetchall()}

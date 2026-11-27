@@ -33,7 +33,7 @@ CONFLICT_RETRY_SECONDS = 3600
 def retry_delay(code, attempt):
     if code == 'fact_predecessor_missing':
         return min(PREDECESSOR_RETRY_MAX_SECONDS, 10 * 2 ** min(attempt, 7))
-    if code in ('fact_revision_conflict', 'delivery_conflict'):
+    if code in ('fact_revision_conflict', 'delivery_conflict', 'unverified_readings_disabled'):
         return CONFLICT_RETRY_SECONDS
     # Waiting holds up the source's later facts, so a long failure is still tried often.
     return min(MOST_RETRY_SECONDS, 30 * 2 ** min(attempt, 7))

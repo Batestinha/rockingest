@@ -7,6 +7,13 @@ from rockingest_engine import climb_assembly as assembly
 
 
 class Terminal(unittest.TestCase):
+    def test_disabled_marked_readings_wait_for_the_owner_with_the_sealed_payload(self):
+        from rockingest_engine.delivery import retry_delay, CONFLICT_RETRY_SECONDS
+        reply = {'error': 'climb_rules_refused', 'reason': 'unverified_readings_disabled'}
+        self.assertFalse(assembly.terminal_refusal(422, reply))
+        self.assertEqual(assembly.refusal_code(reply), 'unverified_readings_disabled')
+        self.assertEqual(retry_delay(assembly.refusal_code(reply), 0), CONFLICT_RETRY_SECONDS)
+        self.assertTrue(assembly.terminal_refusal(422, {**reply, 'reason': 'unverified_field_not_markable'}))
     def test_every_named_422_is_terminal_including_a_route_on_a_boulder(self):
         for error in ('climb_rules_refused', 'climb_rock_kind_mismatch', 'unverified_field_not_markable'):
             self.assertTrue(assembly.terminal_refusal(422, {'error': error}), error)
@@ -34,6 +41,8 @@ class Named(unittest.TestCase):
         self.assertEqual(assembly.owner_refusal(self.db(detail), 'delivery-1'), 'climb_rock_kind_mismatch')
         self.assertIsNone(assembly.owner_refusal(self.db(None), 'delivery-1'))
         self.assertIsNone(assembly.owner_refusal(self.db('not json'), 'delivery-1'))
+        disabled = json.dumps({'error': 'climb_rules_refused', 'reason': 'unverified_readings_disabled'})
+        self.assertEqual(assembly.owner_refusal(self.db(disabled), 'delivery-1'), assembly.UNVERIFIED_DISABLED)
 
     def test_the_same_envelope_is_held_with_the_reason_instead_of_sent_again(self):
         source = inspect.getsource(assembly)
