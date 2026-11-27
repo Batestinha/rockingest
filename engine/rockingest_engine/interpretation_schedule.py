@@ -123,10 +123,10 @@ def choose(candidates, costs, last_served=None, *, finish_reviews=False,
             floor=[c for c in candidates if c['input'].get('lane','recovery') in starved]
             if floor:return min(floor,key=lambda c:(c['ordinal'],str(c['id'])))
         from . import line_recovery_schedule
-        line=line_recovery_schedule.choose(candidates,ranked)
-        if line:
-            line['line_recovery_floor']=True
-            return line
+        recovery=line_recovery_schedule.choose(candidates,ranked)
+        if recovery:
+            recovery['final_omission_floor']=True
+            return recovery
         # The first-read, source and aged-unit floors share one budget with the aged lifts (fairness_budget).
         # Readings first, from the shared budget or their own reserve (fairness_budget.reading_room).
         if ranked.get('floor_room',1)>0 or ranked.get('reading_floor_room',0)>0:
@@ -479,9 +479,9 @@ def schedule(db, handover=False):
         try:
             with db.transaction():
                 if line_recovery_schedule.available(db):
-                    ranked['line_waiters']=line_recovery_schedule.waiters(db,candidates)
+                    ranked['omission_waiters']=line_recovery_schedule.waiters(db,candidates)
         except Exception:
-            logging.getLogger(__name__).exception('line recovery ranking unavailable for this admission')
+            logging.getLogger(__name__).exception('final omission ranking unavailable for this admission')
     for candidate in candidates:
         key=(str(candidate['version_id']),candidate['input'].get('rootId'))
         candidate['awaited_reading']=key in readings
@@ -571,12 +571,12 @@ def schedule(db, handover=False):
         if not db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE SKIP LOCKED',
                           (selected['version_id'],)).fetchone():
             deferred_versions.add(str(selected['version_id']));continue
-        line_work=None
-        if selected.pop('line_recovery_floor',False):
+        consumers=None
+        if selected.pop('final_omission_floor',False):
             qualified_id=str(selected['id'])
-            line_work=line_recovery_schedule.waiters(db,[selected]).get(qualified_id)
-            if not line_work:
-                ranked['line_waiters'].pop(qualified_id,None)
+            consumers=line_recovery_schedule.waiters(db,[selected]).get(qualified_id)
+            if not consumers:
+                ranked['omission_waiters'].pop(qualified_id,None)
                 continue
         # Pin fresh identity/source context at the actual handoff. Refreshing
         # every waiting root on every maintenance pass holds the source lock
@@ -596,11 +596,13 @@ def schedule(db, handover=False):
         key=f"unit:{selected['id']}:{selected['attempt']}"
         db.execute('UPDATE units SET workflow_id=%s WHERE id=%s',(key,selected['id']))
         enqueue(db,'unit',key,[str(selected['id']),selected['attempt']],queue=QUEUE)
-        if line_work:
+        if consumers:
             from .fairness_budget import record
-            record(db,line_recovery_schedule.FLOOR,selected,{
-                'rootId':selected['input']['rootId'],'qualifiedUnitId':qualified_id,'climbWorkIds':line_work})
-            ranked['line_waiters']={}
+            kinds=sorted(set(consumers.values()))
+            floor=line_recovery_schedule.LOCATION_FLOOR if kinds==['omission:location'] else line_recovery_schedule.FLOOR
+            record(db,floor,selected,{'rootId':selected['input']['rootId'],'qualifiedUnitId':qualified_id,
+                'climbWorkIds':sorted(consumers),'omissionKinds':kinds})
+            ranked['omission_waiters']={}
             ranked['floor_room']=max(0,ranked['floor_room']-1)
         if ranked is not None and not ranked.get('long_running'):
             from .root_value import long_call

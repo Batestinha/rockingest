@@ -19,7 +19,7 @@ class LineRecoveryOrder(unittest.TestCase):
         direct = unit('direct', 'review_interpretation', 'recovery')
         read = unit('first', 'understand', 'advance')
         candidates = [read, direct, shared]
-        ranked = {'line_waiters': {'shared': list('abcdefg'), 'direct': ['h']}, 'held': {}, 'now': now.timestamp()}
+        ranked = {'omission_waiters': {'shared': list('abcdefg'), 'direct': ['h']}, 'held': {}, 'now': now.timestamp()}
         def pick(**kw):
             return interpretation_schedule.choose(candidates, {}, ranked=ranked, **kw)
         self.assertIs(pick(), shared)
@@ -29,7 +29,7 @@ class LineRecoveryOrder(unittest.TestCase):
         direct['retained_result_retry'] = False
         ranked.update(hold_long=True, long_running=True, durations={'kind': {'repair_interpretation': 400}})
         self.assertIs(pick(), direct)
-        ranked.update(line_waiters={})
+        ranked.update(omission_waiters={})
         self.assertIsNone(line.choose(candidates, ranked))
 
 
@@ -45,6 +45,73 @@ class LineRecoveryBindings(unittest.TestCase):
     def tearDownClass(cls):
         from test_engine import PersistenceTests
         PersistenceTests.tearDownClass.__func__(cls)
+
+    def test_shared_location_repair_keeps_its_consumers_through_independent_review(self):
+        with connect() as db, db.transaction(force_rollback=True):
+            source, version, root, revision, member = [uid() for _ in range(5)]
+            db.execute("""INSERT INTO sources(id,identity,kind,display_name,climb_workflow)
+                VALUES(%s,%s,'file','Guide','requirements-v1')""", (source, source))
+            db.execute("INSERT INTO versions(id,source_id,number) VALUES(%s,%s,1)", (version, source))
+            db.execute("INSERT INTO interpretation_runs(version_id,recipe,state) VALUES(%s,'guide','active')", (version,))
+            db.execute("""INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state,revision_id)
+                VALUES(%s,%s,'pdf:1','guide','[]',1,'repairing',%s)""", (root, version, revision))
+
+            def turn(kind, rev, *, cycle=None, climb=member):
+                data = {'rootId': root, 'revisionId': rev, 'climbContext': {'climbId': climb, 'rootId': root}}
+                if cycle:
+                    data['cycle'] = cycle
+                unit = add_unit(db, version, kind, uid(), data)
+                return {'id': unit, 'kind': kind, 'input': data, 'version_id': version}
+
+            def finish(unit):
+                db.execute("""UPDATE units SET completed_at=now(),receipt='{"progress":{"advanced":true}}'
+                    WHERE id=%s""", (unit['id'],))
+
+            prior = turn('review_interpretation', revision)
+            repair = turn('repair_interpretation', revision, cycle=prior['id'])
+            consumers = {}
+            for climb in (member, uid()):
+                work = uid()
+                db.execute("""INSERT INTO climb_work(id,source_id,version_id,subject_id,climb_id,state,generation,
+                    queued_generation,completed_generation,blocker) VALUES(%s,%s,%s,%s,%s,'blocked',1,1,1,%s)""",
+                    (work, source, version, uid(), climb, Jsonb(['recovery_stalled:location'])))
+                req = climb_requirements.require(db, version, climb, 'omission:location', {'climbId': climb},
+                                                 work_ids=[prior['id']])
+                climb_requirements.attach(db, work, 1, [req])
+                consumers[work] = 'omission:location'
+            self.assertEqual(line.waiters(db, [repair]), {}, 'the requesting review must finish')
+            finish(prior)
+            self.assertEqual(line.waiters(db, [repair]), {repair['id']: consumers})
+            with db.transaction(force_rollback=True):
+                other_cycle = turn('repair_interpretation', revision, cycle=uid())
+                other_climb = turn('repair_interpretation', revision, cycle=prior['id'], climb=uid())
+                stale = turn('repair_interpretation', uid(), cycle=prior['id'])
+                self.assertEqual(line.waiters(db, [other_cycle, other_climb, stale]), {})
+                second = climb_requirements.require(db, version, member, 'native', {})
+                climb_requirements.attach(db, work, 1, [second])
+                self.assertEqual(set(line.waiters(db, [repair])[repair['id']]), consumers.keys() - {work})
+
+            finish(repair)
+            revised = uid()
+            db.execute("""INSERT INTO interpretation_revisions(id,interpretation_id,work_id,graph_blob,validation)
+                VALUES(%s,%s,%s,'guide','{}')""", (revised, root, repair['id']))
+            db.execute("UPDATE interpretation_units SET state='verifying',revision_id=%s WHERE id=%s", (revised, root))
+            review = turn('review_interpretation', revised)
+            db.execute("UPDATE climb_work SET state='pending',generation=2,queued_generation=2 WHERE id=ANY(%s::uuid[])",
+                       (list(consumers),))
+            self.assertEqual(line.waiters(db, [review]), {review['id']: consumers})
+            for work in consumers:
+                enqueue(db, 'complete_climb', f'complete-climb:{work}:2', [work, 2], queue='climbs', priority=100)
+            fairness_budget.record(db, line.LOCATION_FLOOR, review, {'rootId': root,
+                'qualifiedUnitId': review['id'], 'climbWorkIds': sorted(consumers)})
+            self.assertFalse(line.available(db), 'line and location share the same fifteen-minute allowance')
+            finish(review)
+            line.reassess(db)
+            raised = db.execute("""SELECT resource_id FROM audit WHERE action=%s AND resource_id=ANY(%s::uuid[])""",
+                                (line.LOCATION_REASSESS, list(consumers))).fetchall()
+            self.assertEqual(len(raised), 1)
+            self.assertIn(str(raised[0]['resource_id']), consumers)
+            self.assertIsNone(db.execute("SELECT receipt FROM climb_requirements WHERE id=%s", (req['id'],)).fetchone()['receipt'])
 
     def test_recovered_capacity_wait_requires_ended_workflow_and_unspent_call(self):
         from rockingest_engine.climb_release import NATIVE_DUE_SQL
@@ -124,7 +191,7 @@ class LineRecoveryBindings(unittest.TestCase):
             yielded('p4', 'old-slice')
             other = unit('repair_interpretation', uid())
             def waits(*units):
-                return line.waiters(db, list(units))
+                return {unit: sorted(consumers) for unit, consumers in line.waiters(db, list(units)).items()}
             self.assertEqual(waits(repair, other), {repair['id']: sorted([direct, shared])})
             # Dispatch the qualifying repair through the normal queue, leaving the
             # requirements pending. The fixture has no evidence blobs to refresh.
