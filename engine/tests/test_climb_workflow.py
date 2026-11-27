@@ -17,6 +17,57 @@ from test_climb_delivery import ClimbDeliveryTests
 
 
 class ClimbWorkflowTests(ClimbDeliveryTests):
+    def test_unchecked_original_gets_the_media_turn_for_its_current_climb(self):
+        from rockingest_engine import climb_requirements, climb_work, climb_work_order, inference_lanes, media_seats
+        from rockingest_engine.db import add_unit
+
+        f = self.fixture()
+        version, source, subject = f['version'], f['source'], f['subject']
+        asset, other, climb, assembly = uid(), uid(), uid(), uid()
+        fields = {'kind': 'PROBLEM', 'sources': [{'sourceId': source, 'subjectId': subject}],
+                  'media': [{'assetId': asset, 'kind': 'TOPO', 'imageView': {'role': 'ORIGINAL', 'processing': 'PENDING'}}]}
+        with connect() as db, db.transaction(force_rollback=True):
+            db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=%s", (source,))
+            climb_work.discover(db, version)
+            work = db.execute('SELECT id FROM climb_work WHERE version_id=%s AND subject_id=%s', (version, subject)).fetchone()['id']
+            gates = ['unfinished_media:' + subject, 'pending_work:line']
+            candidate = {'records': [{'id': climb, 'fields': fields}], 'errors': gates, 'dependencies': [subject]}
+            db.execute("""INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state)
+                VALUES(%s,%s,%s,%s,%s,%s,'pending')""", (assembly, version, climb, subject, f['sha'], Jsonb(candidate)))
+            db.execute("""UPDATE climb_work SET climb_id=%s,assembly_id=%s,state='blocked',blocker=%s,
+                generation=2,queued_generation=2,completed_generation=1 WHERE id=%s""", (climb, assembly, Jsonb(gates), work))
+            for key in (asset, other):
+                req = climb_requirements.require(db, version, 'photo:'+key, 'photo-preparation', {'assetId': key})
+                climb_requirements.attach(db, work, 1, [req], blocking=False)
+            # The older check shares the neighbourhood and the verification shares the exact image.
+            unrelated = add_unit(db, version, 'climb_photo_check', other, {'assetId': other})
+            verification = add_unit(db, version, 'climb_topo_verify', uid(), {'assetId': asset})
+            check = add_unit(db, version, 'climb_photo_check', asset, {'assetId': asset})
+            self.assertEqual(inference_lanes.media_climbs(db, {'id': check}), 1, 'the pending original still needs identification')
+            self.assertEqual(inference_lanes.media_climbs(db, {'id': unrelated}), 0)
+            self.assertEqual(inference_lanes.media_climbs(db, {'id': verification}), 0)
+            first = db.execute('SELECT * FROM units WHERE id=%s', (unrelated,)).fetchone()
+            selected = climb_work_order.preparation(db, first, inference_lanes.MEDIA_KINDS, held={})
+            self.assertEqual(str(selected['id']), check)
+            self.assertEqual(inference_lanes.media_priority(db, selected), inference_lanes.waking_priority(1))
+
+            def fresh():
+                with patch.object(media_seats, '_check_consumers', {}):
+                    return media_seats.photo_check_consumers(db, version)
+
+            db.execute('UPDATE climb_work SET blocker=%s WHERE id=%s', (Jsonb(['unfinished_media:'+uid()]), work))
+            self.assertEqual(fresh(), {}, 'a hold on another subject does not credit this image')
+            db.execute('UPDATE climb_work SET blocker=%s WHERE id=%s', (Jsonb(gates), work))
+            db.execute("UPDATE units SET error_code='operator_held:review' WHERE id=%s", (check,))
+            self.assertEqual(fresh(), {})
+            db.execute('UPDATE units SET error_code=NULL WHERE id=%s', (check,))
+            db.execute('UPDATE sources SET climb_rollout_subjects=%s::uuid[] WHERE id=%s', ([uid()], source))
+            self.assertEqual(fresh(), {})
+            db.execute('UPDATE sources SET climb_rollout_subjects=NULL WHERE id=%s', (source,))
+            self.assertEqual(fresh(), {check: [work]})
+            db.execute('UPDATE climb_work SET completed_generation=2 WHERE id=%s', (work,))
+            self.assertEqual(fresh(), {}, 'a new judgement drops the historical consumer')
+
     def test_fresh_parking_connection_preempts_only_its_sectors_last_blocker(self):
         from rockingest_engine import climb_work, sector_access
         from rockingest_engine.db import enqueue

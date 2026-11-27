@@ -30,6 +30,7 @@ _limits = {'at': None, 'value': (SEATS, BACKLOG)}
 CACHE_SECONDS = 600
 SEAT = 'rocksuite.media_lane_seat'
 _held = {}
+_check_consumers = {}
 
 
 def limits(db, *, clock=time.monotonic):
@@ -96,11 +97,50 @@ def holding_units(held):
     return sum(units for _, units in held.values())
 
 
-def prefer(rows, held):
+def photo_check_consumers(db, version_id, *, clock=time.monotonic):
+    """Climbs whose last assembly used this unchecked original and flagged its source subject."""
+    from .climb_requirements import current_generation_sql
+    now, key = clock(), str(version_id)
+    hit = _check_consumers.get(key)
+    if hit and now - hit[0] < CACHE_SECONDS:
+        return hit[1]
+    # Cleaning an original is optional. Identifying the photograph used by a
+    # held record can still be required, including on generations predating this lookup.
+    rows = db.execute(f"""WITH checks AS MATERIALIZED (
+            SELECT id, version_id, input_key AS asset FROM units
+            WHERE version_id=%s AND kind='climb_photo_check' AND receipt IS NULL
+              AND input->>'assetId'=input_key AND NOT starts_with(coalesce(error_code,''),'operator_held'))
+        SELECT c.id, array_agg(DISTINCT w.id) AS climbs FROM checks c
+        JOIN climb_requirements r ON r.version_id=c.version_id AND r.resource_key='photo:'||c.asset
+            AND r.kind='photo-preparation'
+        JOIN climb_dependencies d ON d.requirement_id=r.id
+        JOIN climb_work w ON w.id=d.work_id AND w.version_id=c.version_id AND d.generation={current_generation_sql('w')}
+        JOIN versions v ON v.id=w.version_id AND v.current
+        JOIN sources s ON s.id=v.source_id AND s.id=w.source_id
+        JOIN climb_assemblies a ON a.id=w.assembly_id AND a.version_id=w.version_id AND a.climb_id=w.climb_id
+        WHERE s.climb_workflow='requirements-v1' AND s.retired_at IS NULL
+          AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
+          AND w.state NOT IN ('imported','withdrawn','superseded')
+          AND NOT EXISTS (SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=s.id AND h.released_at IS NULL)
+          AND EXISTS (SELECT 1 FROM jsonb_array_elements(a.candidate->'records') rec
+              WHERE rec#>'{{fields,media}}' @> jsonb_build_array(jsonb_build_object(
+                  'assetId',c.asset,'kind','TOPO','imageView',jsonb_build_object('role','ORIGINAL','processing','PENDING')))
+              AND EXISTS (SELECT 1 FROM jsonb_array_elements(rec#>'{{fields,sources}}') src
+                  WHERE src->>'sourceId'=s.id::text AND w.blocker ? ('unfinished_media:'||(src->>'subjectId'))))
+        GROUP BY c.id""", (version_id,)).fetchall()
+    demand = {str(row['id']): row['climbs'] for row in rows}
+    if len(_check_consumers) >= 256:
+        _check_consumers.clear()
+    _check_consumers[key] = (now, demand)
+    return demand
+
+
+def prefer(rows, held, check_consumers=None):
     """The candidates on the photo holding the most climbs (all of them when none holds one): within a source, the photo
     whose verification releases the most climbs is worked first."""
     def climbs(row):
         asset = ((row.get('input') or {}).get('assetId'))
-        return held.get(str(asset), (0, 0))[0] if asset else 0
+        held_climbs = held.get(str(asset), (0, 0))[0] if asset else 0
+        return max(held_climbs, len((check_consumers or {}).get(str(row['id']), ())))
     top = max((climbs(r) for r in rows), default=0)
     return [r for r in rows if climbs(r) == top] if top > 0 else rows

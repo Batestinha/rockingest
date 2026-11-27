@@ -36,7 +36,7 @@ class TheOrderWithinASource(unittest.TestCase):
     def test_preparation_applies_it_before_choosing(self):
         source = inspect.getsource(climb_work_order.preparation)
         self.assertIn('def preparation(db, first, kinds, held=None):', source)
-        self.assertLess(source.index('rows = prefer(rows, held)'), source.index('selected = choose(rows) or rows[0]'))
+        self.assertLess(source.index('rows = prefer(rows,'), source.index('selected = choose(rows) or rows[0]'))
 
 
 class _Result:

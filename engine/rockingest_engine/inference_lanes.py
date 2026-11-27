@@ -148,6 +148,10 @@ def media_climbs(db, row):
     if not unit:
         return 0
     asset = unit['asset'] or (unit['input_key'] if unit['kind'] == 'climb_photo_check' else None)
+    consumers = ()
+    if unit['kind'] == 'climb_photo_check':
+        from .media_seats import photo_check_consumers
+        consumers = photo_check_consumers(db, unit['version_id']).get(str(row['id']), ())
     live = f"""JOIN climb_dependencies d ON d.requirement_id=r.id JOIN climb_work cw ON cw.id=d.work_id
         WHERE d.blocking AND d.generation={current_generation_sql('cw')}
         AND cw.state NOT IN ('imported','withdrawn','superseded')
@@ -156,8 +160,9 @@ def media_climbs(db, row):
         SELECT cw.id FROM climb_requirements r {live} AND r.work_ids @> ARRAY[%s::uuid]
         UNION
         SELECT cw.id FROM climb_requirements r {live} AND r.version_id=%s AND r.kind='photo-preparation'
-            AND r.input->>'assetId'=%s) released""",
-        (str(row['id']), str(unit['version_id']), asset)).fetchone()['held'])
+            AND r.input->>'assetId'=%s
+        UNION SELECT unnest(%s::uuid[])) released""",
+        (str(row['id']), str(unit['version_id']), asset, list(consumers))).fetchone()['held'])
 
 
 def media_priority(db, row):

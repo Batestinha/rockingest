@@ -74,6 +74,13 @@ def preparation(db, first, kinds, held=None):
     # held all 7 of its climbs, blocked on nothing else, behind ~5,000 older ones (Cabo, 2026-11-20). Found from the
     # requirements' ids, never from the 15-25 KB inputs; read per version at most every SHARED_SECONDS (shared_questions).
     shared = shared_questions(db, first['version_id'])
+    check_consumers = {}
+    if 'climb_photo_check' in kinds:
+        from .media_seats import photo_check_consumers
+        check_consumers = photo_check_consumers(db, first['version_id'])
+        # Include the exact checks before the bounded ranking window. An
+        # optional topo verification on the same asset keeps its own rank.
+        shared = {**shared, **{unit: (0, len(climbs)) for unit, climbs in check_consumers.items()}}
     ids = sorted(shared)
     version_sql = '%(version)s::uuid'
     rows = db.execute('''WITH shared AS MATERIALIZED (
@@ -145,10 +152,10 @@ def preparation(db, first, kinds, held=None):
     if structure:
         selected = structure[0]
     else:
-        if held:
+        if held or check_consumers:
             # Photo work (media_seats.prefer): the photo whose preparation holds the most live climbs first.
             from .media_seats import prefer
-            rows = prefer(rows, held)
+            rows = prefer(rows, held or {}, check_consumers)
         annotate(db, rows)
         selected = choose(rows) or rows[0]
     # Callers executing cleanup need the exact original input, not the hints.
