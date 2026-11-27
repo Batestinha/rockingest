@@ -56,10 +56,12 @@ class LineRecoveryBindings(unittest.TestCase):
             db.execute("""INSERT INTO interpretation_units(id,version_id,source_key,evidence_blob,page_ids,ordinal,state,revision_id)
                 VALUES(%s,%s,'pdf:1','guide','[]',1,'repairing',%s)""", (root, version, revision))
 
-            def turn(kind, rev, *, cycle=None, climb=member):
+            def turn(kind, rev, *, cycle=None, climb=member, preferred_batch=False):
                 data = {'rootId': root, 'revisionId': rev, 'climbContext': {'climbId': climb, 'rootId': root}}
                 if cycle:
                     data['cycle'] = cycle
+                if preferred_batch:
+                    data['reviewFollowup'] = {'policy': line.REVIEW_CONTINUATION, 'afterWorkId': cycle, 'preferred': True}
                 unit = add_unit(db, version, kind, uid(), data)
                 return {'id': unit, 'kind': kind, 'input': data, 'version_id': version}
 
@@ -97,6 +99,13 @@ class LineRecoveryBindings(unittest.TestCase):
                 db.execute("UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s",
                            (Jsonb({'replacedByIdentityHandoff': unbound['id']}), direct['id']))
                 self.assertEqual(line.waiters(db, [unbound]), {unbound['id']: {work: 'omission:location'}})
+                remainder = turn('review_interpretation', revision, cycle=unbound['id'], preferred_batch=True)
+                self.assertEqual(line.waiters(db, [remainder]), {}, 'the parent must show verified progress')
+                finish(unbound)
+                self.assertEqual(line.waiters(db, [remainder]), {remainder['id']: {work: 'omission:location'}})
+                finish(remainder)
+                chain = turn('review_interpretation', revision, cycle=remainder['id'], preferred_batch=True)
+                self.assertEqual(line.waiters(db, [chain]), {}, 'a continuation cannot renew its preference')
             with db.transaction(force_rollback=True):
                 other_cycle = turn('repair_interpretation', revision, cycle=uid())
                 other_climb = turn('repair_interpretation', revision, cycle=prior['id'], climb=uid())

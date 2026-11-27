@@ -4,6 +4,7 @@ import logging
 from . import fairness_budget
 from .climb_requirements import current_generation_sql
 from .climb_release import NATIVE_DUE_SQL
+from .review_batches import POLICY as REVIEW_CONTINUATION
 from .yielded_recovery import BUSY, YIELDED
 
 FLOOR = 'line_recovery'
@@ -16,6 +17,7 @@ KINDS = ('repair_interpretation', 'review_interpretation', 'diagnose_interpretat
 # the immutable request and publication on the same page and climb context.
 # A new shared location assessment can also explicitly request a page review.
 # The current requirement must bind both that assessment and the requested unit.
+# A preferred second batch can finish that exact review on its current revision.
 LOCATION_FOLLOWUP = """(EXISTS (
     SELECT 1 FROM unnest(r.work_ids) linked(id)
     JOIN units prior ON prior.id=linked.id AND prior.version_id=u.version_id AND prior.kind='review_interpretation'
@@ -33,14 +35,24 @@ LOCATION_FOLLOWUP = """(EXISTS (
     OR (u.kind='review_interpretation' AND EXISTS (
         SELECT 1 FROM unnest(r.work_ids) linked(id)
         JOIN units requested ON requested.id=linked.id AND requested.version_id=u.version_id AND requested.kind=u.kind
+        JOIN units direct ON direct.id=CASE WHEN u.input#>>'{reviewFollowup,policy}'='__CONTINUATION__'
+            AND u.input#>'{reviewFollowup,preferred}'='true'::jsonb AND coalesce(u.input->>'lane','recovery')='recovery'
+            AND u.input#>>'{reviewFollowup,afterWorkId}'=u.input->>'cycle'
+            AND u.input->>'cycle' ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+            THEN (u.input->>'cycle')::uuid ELSE u.id END
         JOIN units assessment ON assessment.id=ANY(r.work_ids) AND assessment.version_id=u.version_id
             AND assessment.id::text=requested.input->>'cycle'
-        WHERE (requested.id=u.id OR requested.receipt->>'replacedByIdentityHandoff'=u.id::text)
+        WHERE (requested.id=direct.id OR requested.receipt->>'replacedByIdentityHandoff'=direct.id::text)
         AND requested.input->>'rootId'=i.id::text AND requested.input->>'revisionId'=i.revision_id::text
-        AND u.input->>'cycle'=assessment.id::text AND assessment.kind='climb_assess'
+        AND direct.kind=u.kind AND direct.version_id=u.version_id AND direct.input->>'rootId'=i.id::text
+        AND direct.input->>'revisionId'=i.revision_id::text AND direct.input->>'cycle'=assessment.id::text
+        AND (direct.id=u.id OR (direct.completed_at IS NOT NULL AND direct.error_code IS NULL
+            AND direct.receipt#>'{progress,advanced}'='true'::jsonb))
+        AND assessment.kind='climb_assess'
         AND assessment.error_code IS NULL AND assessment.completed_at IS NOT NULL
         AND assessment.input->'elements'='["location"]'::jsonb
-        AND assessment.receipt->'assessments' @> '[{"element":"location","status":"PRESENT"}]'::jsonb)))"""
+        AND assessment.receipt->'assessments' @> '[{"element":"location","status":"PRESENT"}]'::jsonb)))""".replace(
+            '__CONTINUATION__', REVIEW_CONTINUATION)
 
 # A grouped reading can yield on somebody else's open work on the same page.
 # This gives the holder a turn. Only the original per-climb requirement can
@@ -77,6 +89,11 @@ WAITERS_SQL = f"""WITH candidates AS MATERIALIZED (
     bindings AS MATERIALIZED (
         SELECT l.work_id, l.resource_key, l.printed, l.version_id, linked.id FROM omissions l
         CROSS JOIN LATERAL unnest(l.work_ids) linked(id) WHERE l.kind='omission:line'),
+    location_roots AS MATERIALIZED (
+        SELECT DISTINCT r.work_id,r.version_id,bound.input->>'rootId' root
+        FROM omissions r CROSS JOIN LATERAL unnest(r.work_ids) linked(id)
+        JOIN units bound ON bound.id=linked.id AND bound.version_id=r.version_id AND bound.kind='review_interpretation'
+        WHERE r.kind='omission:location'),
     links AS MATERIALIZED (
         SELECT c.id, b.work_id FROM bindings b JOIN candidates c ON c.id=b.id AND c.version_id=b.version_id
         UNION
@@ -103,9 +120,10 @@ WAITERS_SQL = f"""WITH candidates AS MATERIALIZED (
             AND retry.action='rocksuite.yielded_recovery_retried' AND retry.details->>'key'=a.key
             AND (retry.details->'woken') ? b.work_id::text)
         UNION
-        SELECT c.id,r.work_id FROM omissions r JOIN candidates c ON c.version_id=r.version_id
+        SELECT c.id,r.work_id FROM location_roots held JOIN candidates c ON c.version_id=held.version_id AND c.root::text=held.root
+        JOIN omissions r ON r.work_id=held.work_id AND r.kind='omission:location'
         JOIN units u ON u.id=c.id JOIN interpretation_units i ON i.id=c.root
-        WHERE r.kind='omission:location' AND {LOCATION_FOLLOWUP})
+        WHERE {LOCATION_FOLLOWUP})
     SELECT c.id, jsonb_object_agg(l.work_id::text,waiting.kind) consumers
     FROM links l JOIN candidates c ON c.id=l.id JOIN omissions waiting ON waiting.work_id=l.work_id
     JOIN units u ON u.id=c.id AND u.version_id=c.version_id
