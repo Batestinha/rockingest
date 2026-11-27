@@ -965,6 +965,15 @@ def attempt_unit(unit_id, attempt):
             # slot frees every few minutes, so this costs at most half a minute.
             delay = max(delay, min(WAIT_RETRY_MAX_SECONDS, 5 * 2 ** min(attempt, 3)))
         with connect() as db:
+            # A ticket already dispatched at suspension has spent its DBOS key. Leave
+            # its next attempt for ordinary admission on resume, without preparing the
+            # source while the operator is holding it. Only touch this exact attempt.
+            if code == 'administrative_pause' and db.execute('''UPDATE units
+                    SET attempt=attempt+1,workflow_id=NULL,retry_at=NULL,error_code='administrative_pause'
+                    WHERE id=%s AND attempt=%s AND receipt IS NULL AND workflow_id IS NOT DISTINCT FROM %s
+                    AND (SELECT paused FROM settings WHERE id=1) RETURNING id''',
+                    (unit_id, attempt, unit['workflow_id'])).fetchone():
+                return {'waiting': code}
             locked = lock_work_unit(db, unit_id)
             if locked['receipt'] is not None or locked['attempt'] != attempt:
                 return {'alreadyCommitted': True}
@@ -1103,12 +1112,19 @@ def advance_source_workflow(version_id:str,unit_id:str):
 
 @DBOS.step()
 def retry_once(unit_id, attempt, quota_check=0):
+    retry = f'retry:{unit_id}:{attempt}'
+    expected = f'{retry}:quota:{quota_check}' if quota_check else retry
     with connect() as db:
+        # Older workers scheduled a delayed retry for a pause. It already owns the
+        # next attempt number. Release only its exact ticket, keeping it ready on resume.
+        if db.execute('''UPDATE units SET workflow_id=NULL,retry_at=NULL
+                WHERE id=%s AND attempt=%s AND workflow_id=%s AND receipt IS NULL
+                AND error_code='administrative_pause' AND (SELECT paused FROM settings WHERE id=1)
+                RETURNING id''', (unit_id, attempt, expected)).fetchone():
+            return
         unit = lock_work_unit(db, unit_id)
         if not unit:
             return
-        retry = f'retry:{unit_id}:{attempt}'
-        expected = f'{retry}:quota:{quota_check}' if quota_check else retry
         if unit['receipt'] is not None or unit['attempt'] != attempt or unit['workflow_id'] != expected:
             return
         from .account_health import unpaid_quota_wait

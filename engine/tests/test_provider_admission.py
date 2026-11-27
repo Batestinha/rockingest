@@ -55,6 +55,77 @@ class AdmissionTests(unittest.TestCase):
             unit=db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone()
         return unit
 
+    def test_source_preparation_keeps_inference_out_of_the_queue_until_resume(self):
+        from rockingest_engine import db as engine_db
+        unit = self.unit('extract')
+        with connect() as db, db.transaction(force_rollback=True), \
+                patch('rockingest_engine.inference_admission.dispatch_paused', return_value=None), \
+                patch('rockingest_engine.source_inference_order.blocked', return_value=False), \
+                patch.object(engine_db, '_dispatch_media', wraps=engine_db._dispatch_media) as media:
+            capture = add_unit(db, unit['version_id'], 'capture', uid(), {'url': 'https://example.org/fixture'})
+            db.execute('UPDATE settings SET paused=true WHERE id=1')
+            engine_db.dispatch_units(db, unit['version_id'], v2=False, ordering=False)
+            self.assertIsNotNone(db.execute('SELECT workflow_id FROM units WHERE id=%s', (capture,)).fetchone()['workflow_id'])
+            self.assertIsNone(db.execute('SELECT workflow_id FROM units WHERE id=%s', (unit['id'],)).fetchone()['workflow_id'])
+            media.assert_not_called()
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            engine_db.dispatch_units(db, unit['version_id'], v2=False, ordering=False)
+            media.assert_called_once()
+            ticket = db.execute('SELECT q.queue_name,u.attempt FROM units u JOIN dbos.workflow_status q '
+                                'ON q.workflow_uuid=u.workflow_id WHERE u.id=%s', (unit['id'],)).fetchone()
+            self.assertEqual(ticket, {'queue_name': 'inference', 'attempt': 0})
+
+    def test_a_dispatched_reading_parks_once_without_preparing_the_paused_source(self):
+        from rockingest_engine import workflows, db as engine_db
+        unit = self.unit('extract')
+        identifier = str(unit['id'])
+        with connect() as db:
+            ticket = f'unit:{identifier}:0'
+            db.execute("UPDATE units SET workflow_id=%s,last_execution_error='agent_incomplete_output' WHERE id=%s",
+                       (ticket, identifier))
+            db.execute('UPDATE settings SET paused=true WHERE id=1')
+        with patch.object(workflows, 'perform') as perform, patch.object(workflows, 'schedule_next') as prepare, \
+                patch.object(workflows, 'lock_work_unit', wraps=workflows.lock_work_unit) as lock:
+            self.assertEqual(workflows.attempt_unit(identifier, 0)['waiting'], 'administrative_pause')
+            self.assertEqual(workflows.attempt_unit(identifier, 0), {'alreadyCommitted': True})
+            perform.assert_not_called()
+            prepare.assert_not_called()
+            lock.assert_not_called()
+        with connect() as db:
+            row = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual((row['attempt'], row['workflow_id'], row['retry_at'], row['receipt']), (1, None, None, None))
+            self.assertEqual((row['error_code'], row['last_execution_error'], row['input']),
+                             ('administrative_pause', 'agent_incomplete_output', unit['input']))
+            self.assertFalse(db.execute('SELECT 1 FROM dbos.workflow_status WHERE workflow_uuid=%s',
+                                        (f'retry:{identifier}:1',)).fetchone())
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            with patch('rockingest_engine.source_inference_order.blocked', return_value=False), \
+                    patch('rockingest_engine.inference_admission.dispatch_paused', return_value=None):
+                engine_db.dispatch_units(db, unit['version_id'], v2=False, ordering=False)
+            self.assertEqual(db.execute('SELECT workflow_id FROM units WHERE id=%s', (identifier,)).fetchone()['workflow_id'],
+                             f'unit:{identifier}:1')
+
+    def test_an_existing_pause_retry_releases_only_its_own_ticket(self):
+        from rockingest_engine import workflows
+        unit = self.unit('climb_assess')
+        identifier = str(unit['id'])
+        ticket = f'retry:{identifier}:7'
+        with connect() as db:
+            db.execute('UPDATE settings SET paused=true WHERE id=1')
+            db.execute("UPDATE units SET attempt=7,error_code='administrative_pause',workflow_id=%s,retry_at=now() WHERE id=%s",
+                       (ticket, identifier))
+        with patch.object(workflows, 'schedule_next') as prepare:
+            workflows.retry_once(identifier, 7, 1)
+            with connect() as db:
+                self.assertEqual(db.execute('SELECT workflow_id FROM units WHERE id=%s', (identifier,)).fetchone()['workflow_id'], ticket)
+            with patch.object(workflows, 'lock_work_unit', wraps=workflows.lock_work_unit) as lock:
+                workflows.retry_once(identifier, 7)
+                lock.assert_not_called()
+            prepare.assert_not_called()
+        with connect() as db:
+            row = db.execute('SELECT attempt,workflow_id,retry_at,receipt,input FROM units WHERE id=%s', (identifier,)).fetchone()
+            self.assertEqual(row, {'attempt': 7, 'workflow_id': None, 'retry_at': None, 'receipt': None, 'input': unit['input']})
+
     def test_unpaid_quota_retry_waits_out_the_shared_cooldown_on_control(self):
         from rockingest_engine import account_health, workflows
         unit = self.unit('review_interpretation')

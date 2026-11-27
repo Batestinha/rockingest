@@ -307,6 +307,10 @@ def _dispatch_units(db,version_id,*,v2,ordering,climbs_only=False):
         if v2 and queue=='extract': kinds=[k for k in kinds if k not in ('extract','correct','verify')]
         if ordering:kinds=[kind for kind in kinds if kind not in ('extract','correct','verify','transcribe')]
         if queue=='extract':
+            # Ordinary source preparation also uses this lane. Its media and reading
+            # tickets must wait for the same operator resume as climb-only preparation.
+            if db.execute('SELECT 1 FROM settings WHERE id=1 AND paused').fetchone():
+                continue
             # Photo checks and topo verifications have their own slot beside the extract lane (inference_lanes.MEDIA_KINDS).
             from .inference_lanes import MEDIA_KINDS
             media=[kind for kind in kinds if kind in MEDIA_KINDS]
