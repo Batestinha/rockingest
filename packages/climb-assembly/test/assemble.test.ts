@@ -52,6 +52,18 @@ function envelope(candidate:Candidate,input:AssemblyInput,version:string,sha:str
     sources:[{sourceDocumentId:version,sha256:sha}],releaseContextIds:[],retireLegacyContext:candidate.retireLegacyContext};
 }
 describe('producer-owned climb assembly',()=>{
+  it('preserves the owner review status through validation and refuses unknown values',()=>{
+    const f=fixture();
+    const climb=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    const base=envelope(climb,f.input,f.version,f.sha);
+    const marked=(humanReview:string)=>({...base,assembly:{...base.assembly,humanReview}});
+    for(const status of ['REQUIRED','SETTLED']){
+      expect(validate(marked(status)).assembly.humanReview).toBe(status);
+    }
+    expect(validate(base).assembly).not.toHaveProperty('humanReview');
+    expect(()=>validate(marked('PENDING'))).toThrow();
+  });
+
   it('prints the canonical rock label without changing a climb label, including a route on a cliff',()=>{
     const f=fixture();
     f.input.rows.push(f.row('rock','source_label','E'),f.row('climb','source_label','7'));

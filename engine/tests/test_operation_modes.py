@@ -146,6 +146,10 @@ class OperationModeTests(unittest.TestCase):
                      if (record.get('fields') or {}).get('name') == 'Unverified reading of the climb')
         self.assertEqual(named.get('unverified'), [{'field': 'name', 'reason': 'DOUBTFUL'}])
         self.assertEqual(outbox['payload']['assembly'].get('humanReview'), 'REQUIRED')
+        self.assertEqual(assembly.compiler('validate', outbox['payload']), outbox['payload'])
+        downgraded = {**outbox['payload'], 'assembly': {**outbox['payload']['assembly'], 'humanReview': 'SETTLED'}}
+        with connect() as db, self.assertRaisesRegex(ValueError, 'climb_assembly_binding'):
+            assembly.queue(db, version, downgraded, owner)
         with connect() as db:
             automatic = {str(r['request_id']) for r in db.execute('SELECT request_id FROM decisions WHERE fact_id=ANY(%s::uuid[])',
                                                                  ([str(name['id']), str(grade['id'])],)).fetchall()}

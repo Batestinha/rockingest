@@ -1023,6 +1023,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         'sources': [{'sourceDocumentId': str(r['id']), 'sha256': r['sha256']} for r in source_rows],
         'releaseContextIds': release,
         'retireLegacyContext': candidate['retireLegacyContext']}
+    if candidate.get('humanReview') is not None:
+        payload['assembly']['humanReview'] = candidate['humanReview']
     try:
         queue(db, version, payload, owner)
     except ValueError as error:
@@ -1040,16 +1042,13 @@ def queue(db, version, payload, owner=None):
     # The outbox never accepts Raw Facts, even when invoked by recovery code.
     payload=compiler('validateGraph',{'payload':payload,'snapshot':owner if owner is not None else snapshot(str(version['source_id']))})
     assembly=db.execute('SELECT * FROM climb_assemblies WHERE id=%s',(payload['assembly']['id'],)).fetchone()
-    # The pinned validator predates this flag. It is owner-accepted and is added after validation,
-    # from the candidate stored above, so a machine-clean delivery still omits it.
-    flag = (assembly['candidate'] or {}).get('humanReview') if assembly else None
-    if flag in ('REQUIRED', 'SETTLED'):
-        payload['assembly']['humanReview'] = flag
     if not assembly or assembly['state']!='ready' or str(assembly['version_id'])!=str(version['id']) or assembly['climb_id']!=payload['climbId'] or         [{k:v for k,v in r.items() if k!='revision'} for r in payload['records']]!=assembly['candidate']['records']:
         raise ValueError('climb_assembly_binding')
     if payload['operation']=='UPSERT' and not assembly['candidate'].get('retraction'):
         # A retraction (climb_retraction) sends only what the owner holds minus held values: no new evidence to gate.
         candidate=assembly['candidate'];dependencies=candidate['dependencies']
+        if payload['assembly'].get('humanReview') != candidate.get('humanReview'):
+            raise ValueError('climb_assembly_binding')
         from .climb_proposals import review_held
         if review_held(db,version['id'],version['source_id'],candidate):
             raise ValueError('climb_review_pending')
