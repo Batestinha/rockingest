@@ -24,11 +24,18 @@ ONE_ANSWER_PRIORITY = 3
 FEW_ANSWERS_PRIORITY = 4
 _cache = {'at': None, 'tiers': {}, 'one_answer_climbs': [], 'photo_climbs': []}
 
+
+def _own_pending_line(requirement, work):
+    return f"""({requirement}.kind='omission:line' AND {requirement}.state='pending'
+        AND {requirement}.receipt IS NULL AND {requirement}.version_id={work}.version_id
+        AND {requirement}.resource_key=coalesce({work}.climb_id,{work}.subject_id::text))"""
+
+
 NEEDED_SQL = f'''SELECT cw.id AS climb,
     array_agg(DISTINCT u.id::text) FILTER (WHERE u.id IS NOT NULL AND u.receipt IS NULL) AS open_units,
     count(DISTINCT r.id)=1 AND bool_and(r.kind='photo-preparation' AND r.state='pending'
         AND r.receipt IS NULL AND cardinality(r.work_ids)=0) AS only_photo,
-    count(DISTINCT r.id)=1 AND bool_and(r.kind='omission:line' AND r.state='pending' AND r.receipt IS NULL) AS only_line
+    bool_and({_own_pending_line('r', 'cw')}) AS only_line
     FROM climb_work cw
     JOIN climb_dependencies d ON d.work_id=cw.id AND d.blocking AND d.generation={current_generation_sql('cw')}
     JOIN climb_requirements r ON r.id=d.requirement_id AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL)
@@ -169,7 +176,8 @@ PHOTO_ADMITTED = 'rocksuite.final_photo_admitted'
 # A staged original can deliver immediately. When the source actually contains a
 # drawn line, the owner also needs its trace registered to verified display pixels.
 # Assembly already bound that trace to this climb and photo. Only its independent
-# review can make this particular drawing available.
+# review can make this particular drawing available. Several page questions may
+# reference that one line. Keep each requirement and choose one stable audit ID.
 LINE_PHOTO_FLOOR = 'final_line_photo'
 LINE_PHOTO_INTERVAL = 1800
 LINE_PHOTO_BINDING = f"""SELECT w.id work_id,r.id requirement_id,line.id line_id,w.version_id,w.source_id,
@@ -178,19 +186,21 @@ LINE_PHOTO_BINDING = f"""SELECT w.id work_id,r.id requirement_id,line.id line_id
     JOIN sources s ON s.id=w.source_id AND s.climb_workflow='requirements-v1' AND s.retired_at IS NULL
     JOIN climb_dependencies d ON d.work_id=w.id AND d.generation={current_generation_sql('w')} AND NOT d.blocking
     JOIN climb_requirements r ON r.id=d.requirement_id AND r.version_id=v.id AND r.kind='photo-preparation'
-    JOIN climb_dependencies owed ON owed.work_id=w.id AND owed.generation=d.generation AND owed.blocking
-    JOIN climb_requirements line ON line.id=owed.requirement_id AND line.version_id=v.id AND line.kind='omission:line'
+    JOIN LATERAL (
+        SELECT (array_agg(pending.id ORDER BY pending.id))[1] line_id
+        FROM climb_dependencies owed JOIN climb_requirements pending ON pending.id=owed.requirement_id
+        WHERE owed.work_id=w.id AND owed.generation=d.generation AND owed.blocking
+        AND NOT (pending.state IN ('verified','absent') AND pending.receipt IS NOT NULL)
+        HAVING bool_and({_own_pending_line('pending', 'w')})
+    ) remaining ON true
+    JOIN climb_requirements line ON line.id=remaining.line_id
     WHERE w.state IN ('blocked','pending') AND w.blocker IN ('["pending_work:line"]'::jsonb,'["recovery_stalled:line"]'::jsonb)
     AND (w.retry_at IS NULL OR w.retry_at<=now()) AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
     AND r.input->>'displayPolicy'='clean-topo-pixels-v1'
     AND r.input->'lines' @> jsonb_build_array(jsonb_build_object('subjectId',w.subject_id::text))
-    AND line.state='pending' AND line.receipt IS NULL
     AND EXISTS (SELECT 1 FROM climb_dependencies staged JOIN climb_requirements asset ON asset.id=staged.requirement_id
         WHERE staged.work_id=w.id AND staged.generation=d.generation AND asset.version_id=v.id AND asset.kind='media-staging'
         AND asset.state='verified' AND asset.receipt IS NOT NULL AND asset.input->>'assetId'=r.input->>'assetId')
-    AND NOT EXISTS (SELECT 1 FROM climb_dependencies b JOIN climb_requirements pending ON pending.id=b.requirement_id
-        WHERE b.work_id=w.id AND b.generation=d.generation AND b.blocking AND b.requirement_id<>line.id
-        AND NOT (pending.state IN ('verified','absent') AND pending.receipt IS NOT NULL))
     AND NOT EXISTS (SELECT 1 FROM climb_source_rebuilds hold WHERE hold.source_id=s.id AND hold.released_at IS NULL)"""
 
 LINE_PHOTO_SQL = LINE_PHOTO_BINDING+" AND r.state='pending' AND r.receipt IS NULL"
@@ -208,7 +218,7 @@ def _final_photo(db, shortlist, quota_snapshot):
 
 
 def final_line_cleanup(db):
-    """One correction per native cleanup run, on its ordinary serialized worker."""
+    """One exact line photo per native cleanup run, on its ordinary serialized worker."""
     return _next_photo(db, _current(db).get('line_climbs', []), {}, cleanup=True)
 
 
@@ -222,9 +232,8 @@ def _next_photo(db, shortlist, quota_snapshot, *, cleanup):
         return None
     if cleanup:
         mode = ' AND ' + unattended_sql()
-        ready = """u.kind='climb_topo_cleanup' AND u.workflow_id IS NULL
-            AND (u.input ? 'previousVerificationId' OR u.input ? 'sourceLineRegistration')"""
-        rank = '0'
+        ready = "u.kind='climb_topo_cleanup' AND u.workflow_id IS NULL"
+        rank = "CASE WHEN u.input ? 'previousVerificationId' OR u.input ? 'sourceLineRegistration' THEN 0 ELSE 1 END"
     else:
         mode = ''
         ready = f"""u.kind='climb_topo_verify'
@@ -237,7 +246,7 @@ def _next_photo(db, shortlist, quota_snapshot, *, cleanup):
             WHEN u.input#>>'{topoVerification,stage}'='review' AND u.attempt=0 AND u.error_code IS NULL
                 AND u.eligible_at<now()-interval '1 day'
                 AND NOT EXISTS (SELECT 1 FROM turns t JOIN units picked ON picked.id=t.unit_id
-                    WHERE t.created_at>=now()-interval '2 hours' AND picked.input#>>'{topoVerification,stage}'='review'
+                    WHERE t.created_at>=now()-interval '1 hour' AND picked.input#>>'{topoVerification,stage}'='review'
                     AND NOT (picked.input ? 'previousVerificationId' OR picked.input ? 'sourceLineRegistration'))
                 AND NOT EXISTS (SELECT 1 FROM units newer WHERE newer.version_id=u.version_id AND newer.kind=u.kind
                     AND newer.input->>'assetId'=u.input->>'assetId' AND newer.input->'lines'=u.input->'lines'
@@ -246,7 +255,7 @@ def _next_photo(db, shortlist, quota_snapshot, *, cleanup):
     # A source edition often has several climbs on the same photograph. Read
     # its open photo steps once, then rank only steps matching the exact lines.
     # Ink localization can fan out into many crops. Share those turns across
-    # sources and photographs. After two hours without an initial review, let
+    # sources and photographs. After an hour without an initial review, let
     # an untouched day-old whole photo use a crop turn. Corrections and joins
     # still finish first and the half-hour admission limit stays shared.
     candidates = db.execute("WITH bound AS MATERIALIZED (" + LINE_PHOTO_SQL + mode + """
@@ -308,7 +317,7 @@ def _photo_candidate(db, item, quota_snapshot, *, cleanup):
     if not db.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE SKIP LOCKED',
                       (item['version_id'],)).fetchone():
         return None
-    lookup = line_photo_recovery.correction if cleanup else line_photo_recovery.verification
+    lookup = line_photo_recovery.cleanup if cleanup else line_photo_recovery.verification
     unit = lookup(db, item['version_id'], root, asset_id, lines)
     if not unit:
         return None

@@ -542,7 +542,7 @@ class ClimbDeliveryTests(unittest.TestCase):
             cleaned = {'attempted': True, 'maskOutcome': 'INK_REMOVED', 'imageBlob': sha, 'imageSha256': sha,
                        'width': 100, 'height': 100, 'lines': lines}
             cleanup = add_unit(db, f['version'], 'climb_topo_cleanup', root,
-                               {'assetId': asset, 'lines': lines, 'originalSha256': sha})
+                               {'assetId': asset, 'lines': lines, 'originalSha256': sha, 'imageBlob': sha})
             db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s', (Jsonb(cleaned), cleanup))
             review = add_unit(db, f['version'], 'climb_topo_verify', root,
                               climb_topo_review.input_for({'assetId': asset, 'lines': lines,
@@ -643,9 +643,12 @@ class ClimbDeliveryTests(unittest.TestCase):
             # The same reviewed source trace can become the only way to deliver
             # a line. The staged original is already present in this generation.
             climb_requirements.attach(db, work, 2, [requirement], blocking=False)
-            db.execute('UPDATE climb_work SET blocker=%s WHERE id=%s', (Jsonb(['pending_work:line']), work))
-            line = climb_requirements.require(db, f['version'], subject, 'omission:line', {'climbId': 'p15'})
-            climb_requirements.attach(db, work, 2, [line])
+            climb_id = uid()
+            db.execute('UPDATE climb_work SET blocker=%s,climb_id=%s WHERE id=%s',
+                       (Jsonb(['pending_work:line']), climb_id, work))
+            lines_owed = [climb_requirements.require(db, f['version'], climb_id, 'omission:line',
+                         {'question': 'line', 'slice': page}) for page in ('sector listing', 'route detail')]
+            climb_requirements.attach(db, work, 2, lines_owed)
             staged = climb_requirements.require(db, f['version'], 'asset:' + asset, 'media-staging', {'assetId': asset})
             climb_requirements.attach(db, work, 2, [staged])
             with patch.dict(climb_release._cache, {'at': None}):
@@ -654,6 +657,8 @@ class ClimbDeliveryTests(unittest.TestCase):
             db.execute('UPDATE climb_media_assets SET receipt=%s WHERE asset_id=%s', (Jsonb({'sha256': sha}), asset))
             with patch.dict(climb_release._cache, {'at': None}):
                 self.assertIn(work, climb_release._current(db)['line_climbs'])
+                bound = db.execute(climb_release.LINE_PHOTO_SQL + ' AND w.id=%s', (work,)).fetchall()
+                self.assertEqual([row['line_id'] for row in bound], [min(r['id'] for r in lines_owed)])
                 for sql, args in [
                     ('UPDATE climb_work SET subject_id=%s WHERE id=%s', (uid(), work)),
                     ('UPDATE units SET receipt=NULL WHERE id=%s', (cleanup,)),
@@ -664,14 +669,25 @@ class ClimbDeliveryTests(unittest.TestCase):
                     with self.subTest(photo_gate=sql), db.transaction(force_rollback=True):
                         db.execute(sql, args)
                         self.assertIsNone(climb_release.dispatch_final_question(db))
-                with db.transaction(force_rollback=True):
-                    other = climb_requirements.require(db, f['version'], subject, 'omission:name', {'element': 'name'})
-                    climb_requirements.attach(db, work, 2, [other])
-                    self.assertIsNone(climb_release.dispatch_final_question(db))
+                for resource, kind in ((climb_id, 'omission:name'), (uid(), 'omission:line')):
+                    with self.subTest(other=kind), db.transaction(force_rollback=True):
+                        other = climb_requirements.require(db, f['version'], resource, kind, {'element': kind})
+                        climb_requirements.attach(db, work, 2, [other])
+                        self.assertIsNone(climb_release.dispatch_final_question(db))
                 with db.transaction(force_rollback=True):
                     from rockingest_engine import fairness_budget
                     fairness_budget.record(db, climb_release.LINE_PHOTO_FLOOR, {'id': review, 'kind': 'climb_topo_verify'})
                     self.assertIsNone(climb_release.dispatch_final_question(db))
+                with db.transaction(force_rollback=True):
+                    db.execute("UPDATE sources SET auto_publish=true WHERE id=%s", (f['source'],))
+                    db.execute("DELETE FROM units WHERE id=%s", (review,))
+                    db.execute("UPDATE units SET receipt=NULL,completed_at=NULL WHERE id=%s", (cleanup,))
+                    with db.transaction(force_rollback=True):
+                        db.execute("UPDATE climb_media_assets SET receipt='{}' WHERE asset_id=%s", (asset,))
+                        self.assertIsNone(climb_release.final_line_cleanup(db))
+                    self.assertEqual(str(climb_release.final_line_cleanup(db)['id']), str(cleanup))
+                    self.assertEqual(db.execute("SELECT count(*) n FROM climb_requirements WHERE id=ANY(%s)"
+                        " AND state='pending' AND receipt IS NULL", ([r['id'] for r in lines_owed],)).fetchone()['n'], 2)
                 with db.transaction(force_rollback=True):
                     self.check_final_line_repair(db, review, work, requirement['id'])
                 self.assertEqual(climb_release.dispatch_final_question(db), f'unit:{review}:0')
@@ -752,7 +768,7 @@ class ClimbDeliveryTests(unittest.TestCase):
                         self.assertEqual(next_work(scope), older[0], 'finish the joined review first')
                     picked(initial, 50)
                     self.assertEqual(next_work(scope), older[0], 'crop turns resume after an initial review')
-                    db.execute("""UPDATE audit SET created_at=now()-interval '3 hours' WHERE resource_id=%s AND action=%s
+                    db.execute("""UPDATE audit SET created_at=now()-interval '65 minutes' WHERE resource_id=%s AND action=%s
                         AND details->>'unitId'=%s""", (fairness_budget.RESOURCE, fairness_budget.PICK, str(initial[2])))
                     self.assertEqual(next_work(scope), initial[0])
                 picked(older,240)

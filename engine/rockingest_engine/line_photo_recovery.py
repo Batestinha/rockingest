@@ -80,12 +80,22 @@ def verification(db, version, root, asset, lines):
     return unit
 
 
-def correction(db, version, root, asset, lines):
+def cleanup(db, version, root, asset, lines):
     from . import topo_cleanup_recovery, topo_line_registration
 
     head = latest(db, version, root)
     if not head:
-        return None
+        # The planned original can wait behind an older source for days. It
+        # starts the ordinary cleanup/review chain and conveys no display proof.
+        return db.execute("""SELECT u.* FROM units u JOIN climb_media_assets a
+            ON a.asset_id=%s AND a.receipt->>'sha256'=a.sha256
+            WHERE u.version_id=%s AND u.kind='climb_topo_cleanup' AND u.input_key=%s
+            AND u.receipt IS NULL AND u.workflow_id IS NULL AND u.eligible_at<=now()
+            AND (u.retry_at IS NULL OR u.retry_at<=now())
+            AND u.input->>'assetId'=%s AND u.input->>'originalSha256'=a.sha256
+            AND u.input->>'imageBlob'=a.image_blob AND u.input->'lines'=%s::jsonb
+            AND NOT (u.input ? 'previousVerificationId' OR u.input ? 'sourceLineRegistration')
+            FOR UPDATE OF u SKIP LOCKED""", (asset, version, root, asset, Jsonb(lines))).fetchone()
     review = db.execute("""SELECT input FROM units WHERE id=%s AND completed_at IS NOT NULL
         AND receipt->>'outcome'='UNRESOLVED' AND receipt->>'repairStatus'='queued'""", (head['id'],)).fetchone()
     if not review:
