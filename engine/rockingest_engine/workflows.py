@@ -1102,12 +1102,24 @@ def advance_source_workflow(version_id:str,unit_id:str):
 
 
 @DBOS.step()
-def retry_once(unit_id, attempt):
+def retry_once(unit_id, attempt, quota_check=0):
     with connect() as db:
         unit = lock_work_unit(db, unit_id)
         if not unit:
             return
-        if unit['receipt'] is not None or unit['attempt'] != attempt or unit['workflow_id'] != f'retry:{unit_id}:{attempt}':
+        retry = f'retry:{unit_id}:{attempt}'
+        expected = f'{retry}:quota:{quota_check}' if quota_check else retry
+        if unit['receipt'] is not None or unit['attempt'] != attempt or unit['workflow_id'] != expected:
+            return
+        from .account_health import unpaid_quota_wait
+        delay = unpaid_quota_wait(db, unit)
+        if delay:
+            # Poll the shared cooldown on the control queue. No inference worker,
+            # provider attempt or source preparation is needed until it expires.
+            key = f'{retry}:quota:{quota_check + 1}'
+            db.execute('UPDATE units SET workflow_id=%s,retry_at=now()+make_interval(secs=>%s) WHERE id=%s',
+                       (key, delay, unit_id))
+            enqueue(db, 'retry', key, [unit_id, attempt, quota_check + 1], delay=delay)
             return
         # Delayed retries return to source arbitration. They must not each
         # enter the resource queue and crowd out other sources when due.
@@ -1116,8 +1128,8 @@ def retry_once(unit_id, attempt):
 
 
 @DBOS.workflow(name='retry', max_recovery_attempts=None)
-def retry_workflow(unit_id: str, attempt: int):
-    retry_once(unit_id, attempt)
+def retry_workflow(unit_id: str, attempt: int, quota_check: int = 0):
+    retry_once(unit_id, attempt, quota_check)
 
 
 @DBOS.step(retries_allowed=True, interval_seconds=5, max_attempts=100000, backoff_rate=1)

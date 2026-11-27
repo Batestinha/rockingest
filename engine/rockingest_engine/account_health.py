@@ -122,6 +122,27 @@ def work_retry_delay(connection_ids, states):
     return max(1, min(waits)) if waits else 60
 
 
+def unpaid_quota_wait(db, unit):
+    """Seconds to recheck an unpaid refusal while every enabled account is cooling down."""
+    if unit['error_code'] != 'provider_rate_limited':
+        return 0
+    # A connection that was enabled or recovered since the refusal gets ordinary
+    # route arbitration immediately. A retained native result can be consumed offline.
+    row = db.execute("""SELECT CASE WHEN count(*)>0 AND count(*)=count(c.key) THEN
+            least(60,ceil(extract(epoch FROM min(c.until_at)-now()))::int) END AS seconds
+        FROM provider_admissions p JOIN settings s ON s.id=1 AND NOT s.paused
+        CROSS JOIN LATERAL jsonb_array_elements(s.configuration->'connections') a
+        LEFT JOIN cooldowns c ON c.key='provider:'||(a->>'id')
+            AND position('rate_limit' in c.reason)>0 AND c.until_at>now()
+        WHERE p.work_id=%s AND p.unit_attempt_at_request=%s AND p.state='waiting'
+          AND p.wait_code='provider_rate_limited' AND a->'enabled'='true'::jsonb
+          AND nullif(a->>'credential_file','') IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM agent_attempts paid WHERE paid.unit_id=p.work_id
+            AND (paid.state='running' OR (paid.state='succeeded' AND paid.output_blob IS NOT NULL)))""",
+        (unit['id'], unit['attempt'] - 1)).fetchone()
+    return row['seconds'] or 0
+
+
 def schedule_quota_refresh(db):
     """Recheck native quota pauses, including capacity restored before reset."""
     row = db.execute('SELECT paused,configuration FROM settings WHERE id=1').fetchone()
@@ -193,7 +214,8 @@ def release_quota_waits(db, account):
         AND u.error_code IN ('provider_rate_limited','subscription_rate_limited',
                             'agent_auth_revoked','agent_auth_refresh_reused','agent_auth_expired',
                             'agent_auth_invalid','agent_auth_unavailable','agent_auth_required','provider_authentication_required')
-        AND u.workflow_id='retry:'||u.id::text||':'||u.attempt::text
+        AND (u.workflow_id='retry:'||u.id::text||':'||u.attempt::text
+             OR u.workflow_id LIKE 'retry:'||u.id::text||':'||u.attempt::text||':quota:%%')
         ORDER BY u.ordinal FOR UPDATE OF u SKIP LOCKED)
         UPDATE units u SET workflow_id=NULL,retry_at=NULL FROM waiting w
         WHERE u.id=w.id RETURNING u.id""", (kinds,)).fetchall()

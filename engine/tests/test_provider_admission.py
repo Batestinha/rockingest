@@ -55,6 +55,60 @@ class AdmissionTests(unittest.TestCase):
             unit=db.execute('SELECT * FROM units WHERE id=%s',(work,)).fetchone()
         return unit
 
+    def test_unpaid_quota_retry_waits_out_the_shared_cooldown_on_control(self):
+        from rockingest_engine import account_health, workflows
+        unit = self.unit('review_interpretation')
+        identifier = str(unit['id'])
+        ticket = f'retry:{identifier}:1'
+        key = 'provider:' + self.account['id']
+        with connect() as db:
+            db.execute("""UPDATE units SET error_code='provider_rate_limited',attempt=1,workflow_id=%s WHERE id=%s""",
+                       (ticket, identifier))
+            db.execute("""INSERT INTO provider_admissions(work_id,attempt,unit_attempt_at_request,task,needs_vision,
+                quality_first,route_offset,wait_code) VALUES(%s,0,0,'topo_verification',true,true,0,'provider_rate_limited')""",
+                       (identifier,))
+            db.execute("INSERT INTO cooldowns VALUES(%s,now()+interval '5 minutes','subscription_rate_limited')", (key,))
+
+        def pending():
+            with connect() as db:
+                return db.execute('SELECT workflow_id,attempt,receipt FROM units WHERE id=%s', (identifier,)).fetchone()
+
+        try:
+            with patch.object(workflows, 'schedule_next') as schedule:
+                workflows.retry_once(identifier, 1)
+                self.assertEqual(pending(), {'workflow_id': ticket + ':quota:1', 'attempt': 1, 'receipt': None})
+                workflows.retry_once(identifier, 1)
+                workflows.retry_once(identifier, 1, 1)
+                self.assertEqual(pending()['workflow_id'], ticket + ':quota:2')
+                schedule.assert_not_called()
+                with connect() as db:
+                    delayed = db.execute('''SELECT name,status,queue_name,delay_until_epoch_ms-created_at AS delay
+                        FROM dbos.workflow_status WHERE workflow_uuid=%s''', (ticket + ':quota:2',)).fetchone()
+                    self.assertEqual((delayed['name'], delayed['status'], delayed['queue_name']), ('retry','DELAYED','control'))
+                    self.assertTrue(59000 <= delayed['delay'] <= 61000)
+                    self.assertEqual(db.execute('SELECT count(*) n FROM agent_attempts WHERE unit_id=%s',
+                                                (identifier,)).fetchone()['n'], 0)
+                    # A different enabled account can serve a fallback before the first account resets.
+                    prior = copy.deepcopy(self.settings['configuration'])
+                    config = copy.deepcopy(prior)
+                    config['connections'].append({**self.account, 'id': uid()})
+                    db.execute('UPDATE settings SET configuration=%s WHERE id=1', (Jsonb(config),))
+                workflows.retry_once(identifier, 1, 1)
+                schedule.assert_not_called()
+                workflows.retry_once(identifier, 1, 2)
+                schedule.assert_called_once()
+                self.assertEqual(pending(), {'workflow_id': None, 'attempt': 1, 'receipt': None})
+                with connect() as db:
+                    db.execute('UPDATE settings SET configuration=%s WHERE id=1', (Jsonb(prior),))
+                    db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (ticket + ':quota:3', identifier))
+                    self.assertIn(unit['id'], [r['id'] for r in account_health.release_quota_waits(db, self.account)])
+                    db.execute("UPDATE provider_admissions SET state='cancelled' WHERE work_id=%s", (identifier,))
+                    current = db.execute('SELECT * FROM units WHERE id=%s', (identifier,)).fetchone()
+                    self.assertEqual(account_health.unpaid_quota_wait(db, current), 0)
+        finally:
+            with connect() as db:
+                db.execute('DELETE FROM cooldowns WHERE key=%s', (key,))
+
     def session(self,stack):
         db=stack.enter_context(connect());db.autocommit=True
         return db
