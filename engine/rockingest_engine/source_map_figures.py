@@ -229,7 +229,7 @@ def assessed_map_pages(db, version_id):
     return {(row['page_id'], row['sha256']) for row in rows}
 
 
-def inputs(db, version_id):
+def inputs(db, version_id, existing=None):
     from .current_publications import active_sql
     # A marker discovers an original to inspect; it does not establish map
     # ownership or georeferencing. Requiring an earlier calibration here loses
@@ -244,7 +244,17 @@ def inputs(db, version_id):
     pages = {row['number']: {k: str(v) if k == 'id' else v for k, v in row.items() if k != 'is_map'}
              for row in rows if row['image_blob']}
     sightings = assessed_map_pages(db, version_id)
-    targets = [row['number'] for row in rows if row['is_map'] or (str(row['id']), row['sha256']) in sightings]
+    # Completing a climb prunes its old requirement edges. An independent inspection that established a
+    # figure on these exact originals still supplies coverage when its original question goes away.
+    existing = readings(db, version_id) if existing is None else existing
+    inspected = set()
+    for row in readings_on_pages(pages, existing).values():
+        receipt = row['receipt'] or {}
+        assessment = receipt.get('assessment') or {}
+        if receipt.get('reading') and assessment.get('targetComplete') and assessment.get('figures'):
+            inspected.add(row['input']['targetPdfPage'])
+    targets = [row['number'] for row in rows
+               if row['is_map'] or row['number'] in inspected or (str(row['id']), row['sha256']) in sightings]
     if not targets:
         return []
     owners = roster(db.execute("""SELECT e.key,e.kind,e.name,e.parent_key,e.source_label,b.source_subject_id,
@@ -414,6 +424,10 @@ def compatible_readings(wanted, existing):
     a withdrawn competitor cannot invalidate an unrelated accepted sector map.
     """
     pages = {p['number']: p for w in wanted for p in w['input']['pages']}
+    return readings_on_pages(pages, existing)
+
+
+def readings_on_pages(pages, existing):
     return {key: row for key, row in existing.items()
             if (row.get('receipt') or {}).get('state') != 'superseded'
             and row['input'].get('stage') == STAGE
@@ -593,7 +607,7 @@ def due(db, version):
                       (version['source_id'],)).fetchone():
         return []
     existing = readings(db, version['id'])
-    candidates = recovery_inputs(inputs(db, version['id']), existing)
+    candidates = recovery_inputs(inputs(db, version['id'], existing), existing)
     # One inventory in flight per source; neighbouring reads can satisfy later pages.
     if any(not row['receipt'] for row in compatible_readings(candidates, existing).values()):
         return []
@@ -631,7 +645,7 @@ def replan_unspent(db, unit, settings):
     # evidence. Otherwise it hides its own replacement as already in flight.
     existing = {key: row for key, row in readings(db, unit['version_id']).items()
                 if str(row['id']) != str(unit['id'])}
-    candidates = recovery_inputs(inputs(db, unit['version_id']), existing)
+    candidates = recovery_inputs(inputs(db, unit['version_id'], existing), existing)
     coverage = state(candidates, existing)
     if context['targetPdfPage'] in coverage['complete']:
         return {'replacement': None}
@@ -741,7 +755,7 @@ def publication(db, version_id):
     inventory as a complete replacement of the guide.
     """
     existing = readings(db, version_id)
-    wanted = recovery_inputs(inputs(db, version_id), existing)
+    wanted = recovery_inputs(inputs(db, version_id, existing), existing)
     status = state(wanted, existing)
     result, accepted, candidates = {}, [], []
     for context, assessment in status['readings']:

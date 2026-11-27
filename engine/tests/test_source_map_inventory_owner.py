@@ -72,6 +72,17 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
             db.execute("UPDATE climb_work SET state='withdrawn' WHERE id=%s", (work,))
             self.assertEqual(targets(), [])
 
+            db.execute("UPDATE climb_work SET state='blocked' WHERE id=%s", (work,))
+            self.inventory(db, 2, self.key, split=False)
+            db.execute('UPDATE climb_work SET completed_generation=2,generation=2 WHERE id=%s', (work,))
+            self.assertIsNone(db.execute('SELECT 1 FROM climb_dependencies WHERE work_id=%s', (work,)).fetchone())
+            self.assertEqual(targets(), [2], 'the inspected map survives completion of the requesting climb')
+            self.assertEqual(figures.due(db, version), [])
+            published = figures.publication(db, self.version)
+            self.assertEqual([f['spread']['pages'] for f in published['places'][self.key]], [[2]])
+            db.execute("UPDATE pages SET image_blob=%s WHERE id=%s", ('f' * 64, self.pages[2]))
+            self.assertEqual(targets(), [])
+
     def test_rejected_unmarked_parking_map_is_recovered_and_published_by_ordinary_planning(self):
         save_settings(self, {'configuration': {}, 'revision': 1})
         book_reader = self.patches.enter_context(patch.object(guide_book_context, 'context', return_value=None))
