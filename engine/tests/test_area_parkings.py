@@ -195,6 +195,50 @@ class WhatTheAreaStates(unittest.TestCase):
         lone = {'nodes': {self.sector: {'kind': 'SECTOR', 'name': 'Lone', 'parentSubjectId': None}}, 'legacy': {}}
         self.assertEqual(access.area_parkings(self.db, self.version, lone, self.sector), [])
 
+    def test_only_current_approved_directions_of_the_pin_or_its_parent_on_its_page_are_shown(self):
+        db, version = self.db, self.version['id']
+        db.execute('''ALTER TABLE facts ADD COLUMN page_id uuid, ADD COLUMN citation jsonb,
+            ADD COLUMN delivery_revision_id uuid, ADD COLUMN verification_note text''')
+        for table in ('pages', 'source_fact_revisions', 'decisions', 'decision_requests'):
+            db.execute(f'CREATE TEMP TABLE {table} AS SELECT * FROM public.{table} WITH NO DATA')
+        page, other_page, place, request = (str(uuid4()) for _ in range(4))
+        self.bind(place, self.area)
+        db.execute('INSERT INTO pages(id,version_id,number) VALUES(%s,%s,5),(%s,%s,6)', (page, version, other_page, version))
+        db.execute("INSERT INTO decision_requests(id,state,input) VALUES(%s,'committed','{}')", (request,))
+        self.parking(place, 'Place P')
+        pin = str(db.execute("SELECT id FROM facts WHERE field='spatial_observation'").fetchone()['id'])
+        listed = {'P1': {'fact': pin, 'basis': 'printed', 'point': [1, 2]}}
+
+        def approve(fact, on_page):
+            revision = str(uuid4())
+            db.execute('INSERT INTO source_fact_revisions(id,fact_id,observation_id,revision,sha256) VALUES(%s,%s,%s,1,%s)',
+                       (revision, fact, str(uuid4()), revision))
+            db.execute('UPDATE facts SET delivery_revision_id=%s,page_id=%s,citation=%s WHERE id=%s',
+                       (revision, on_page, Jsonb({'pageId': on_page}), fact))
+            db.execute("""INSERT INTO decisions(id,request_id,fact_id,fact_sha256,decision,created_at)
+                VALUES(%s,%s,%s,%s,'approved',now())""", (str(uuid4()), request, fact, revision))
+
+        def direction(subject, on_page, words):
+            fact = str(uuid4())
+            db.execute("""INSERT INTO facts(id,version_id,subject_key,subject_name,field,value)
+                VALUES(%s,%s,%s,'Peninha','access',%s)""", (fact, version, 'key-' + subject, Jsonb(words)))
+            approve(fact, on_page)
+            return fact
+
+        approve(pin, page)
+        words = 'Park in the Sanctuary parking.'
+        wanted = direction(self.area, page, words)
+        direction(self.area, other_page, 'Park beside the old bridge.')
+        direction(self.sector, page, 'Park beside the beach.')
+        direction(self.area, page, 'Follow the river.')
+        removed = direction(place, page, 'Park beside the chapel.')
+        db.execute('UPDATE facts SET removed=true WHERE id=%s', (removed,))
+        rows = access.parking_page_directions(db, version, listed)
+        self.assertEqual([(r['fact'], r['text'], r['page'], r['parkingsOnPage']) for r in rows], [(wanted, words, 5, ['P1'])])
+        self.assertEqual(access.parking_page_directions(db, str(uuid4()), listed), [])
+        db.execute("UPDATE decisions SET decision='rejected' WHERE fact_id=%s", (wanted,))
+        self.assertEqual(access.parking_page_directions(db, version, listed), [])
+
 
 @unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL'), 'isolated PostgreSQL required')
 class TheCitationOfAnInheritedPin(unittest.TestCase):

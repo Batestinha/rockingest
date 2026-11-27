@@ -633,6 +633,30 @@ class AbanoIsReadWithItsOwnWhereabouts(unittest.TestCase):
         self.assertIsNone(start(set()))
         self.assertEqual(start({'A0P1'})['point'], parkings[0]['point'])
 
+    def test_a_printed_parking_keeps_its_page_directions_for_independent_matching(self):
+        from unittest.mock import patch
+        parking = {'name': 'Place P', 'basis': 'printed', 'point': [-9.46, 38.77], 'where': 'printed point',
+                   'sharedFrom': 'area Peninha', 'areaLevel': True, 'fact': 'pin'}
+        line = {'page': 5, 'pageId': 'page-5', 'subject': 'Peninha', 'parkingsOnPage': ['P1'],
+                'fact': 'fact', 'revision': 'revision', 'text': 'Park at the Sanctuary of Peninha.'}
+        own = ('1 minute from the parking.',)
+        with patch.object(access, 'area_parkings', return_value=[parking]), \
+                patch.object(access, 'parking_page_directions', return_value=[], create=True):
+            before, _ = self.context(own=own, sibling=())
+        with patch.object(access, 'area_parkings', return_value=[parking]), \
+                patch.object(access, 'parking_page_directions', return_value=[line], create=True):
+            after, _ = self.context(own=own, sibling=())
+        self.assertEqual(after.get('parkingPageDirections'), [line])
+        self.assertNotEqual(access.sector_key('sector', before), access.sector_key('sector', after))
+        self.assertNotIn(line['text'], [s['text'] for s in after['said']])
+        body = access.shown(after)
+        self.assertIn({'page': 5, 'subject': 'Peninha', 'parkingsOnPage': ['P1'], 'text': line['text']},
+                      body["directions on the listed parkings' original pages"])
+        reading = {'parkings': [{'name': 'Sanctuary parking', 'parking': 'P1', 'quote': '1 minute from the parking.'}],
+                   'approaches': [], 'tide': []}
+        self.assertTrue(any(c['kind'] == 'parking_match' for c in access.claims(after, reading)))
+        self.assertFalse(any(field == 'served_by_parking' for field, *_ in access.wanted_facts(after, reading, set())))
+
     def test_a_sector_read_from_its_own_words_is_read_as_before(self):
         context, calls = self.context(own=('Park by the fort.',))
         self.assertEqual([(line['text'], line.get('whereabouts')) for line in context['said']], [('Park by the fort.', None)],

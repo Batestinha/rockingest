@@ -279,6 +279,8 @@ VERIFY_PROMPT = '''Independently check each claim below against the guide's own 
 listed. A claim links the guide's words to a listed parking. Confirm it only if the quoted words identify THAT parking:
 its name, or a landmark or place the parking is at, and nothing in the lines points to a different one. Reject it when the
 words could equally mean another parking, when the parking is a different place, or when the words are about another sector.
+Directions on a parking's original page name the source subject that states them. Check which printed parking those words
+identify and whether the sector's own directions lead from it. Reject a match supported by page proximity alone.
 A claim with "readFor" quotes words the guide gives for another place: the sibling sector whose page also lists this sector's
 climbs, or the area that holds it. Confirm it only if those words also describe reaching THIS sector (for example the parking
 or the path serves both); reject it when they describe reaching only the other place.
@@ -528,12 +530,14 @@ def sector_context(db, version, structure, place_key, place):
         AND w.state<>'superseded' AND EXISTS(SELECT 1 FROM jsonb_array_elements_text(w.blocker) code
             WHERE code LIKE 'sector_access_incomplete%%')''', (version['id'], sorted(members))).fetchone()['n']
     listed = parking_refs(parkings, said)
+    directions = parking_page_directions(db, version['id'], listed) if said else []
     # Part of the reading's key: a sector the only-parking claim now applies to is read again, once (2026-11-20).
     only = only_parking({'said': said, 'parkings': listed})
     only_sector = only_sector_of(structure, place['subject'], shared) if not settled_own(db, version, place['subject']) else None
     return {'sector': {'key': place_key, 'subject': place['subject'], 'name': place['name']}, 'said': said,
             **({'onlySectorOf': only_sector} if only_sector else {}),
             'parkings': listed, 'trails': trails, 'drawn': drawn,
+            **({'parkingPageDirections': directions} if directions else {}),
             **({'inherited': inherited} if inherited else {}), **({'landmarks': near} if near else {}),
             **({'onlyParking': only[0]} if only else {}), '_blocked': members_blocked}
 
@@ -840,6 +844,57 @@ def only_sector_of(structure, me, shared):
 MOST_PAGE_PARKINGS = 3
 
 
+def parking_page_directions(db, version_id, listed):
+    """Approved directions printed beside a listed parking, attributed to their page and source subject.
+
+    Peninha's area page gives both a point labelled P and the instruction to park at the Sanctuary.
+    Its sector names that parking, but the coordinates and the sector's words alone do not identify it.
+    Several pins can share a page. Its directions are context for independent matching.
+    """
+    from .auto_publish import doubt, sent_back
+    from .current_publications import active_sql
+    from .retired_reviewers import lapsed
+
+    pins = {ref: p['fact'] for ref, p in listed.items() if p.get('basis') == 'printed' and p.get('point') and p.get('fact')}
+    if not pins:
+        return []
+    rows = db.execute(f"""WITH pairs AS MATERIALIZED (
+        SELECT pin.id pin, line.id line FROM facts pin
+        JOIN entities e ON e.version_id=pin.version_id AND e.key=pin.subject_key
+        JOIN facts line ON line.version_id=pin.version_id AND line.page_id=pin.page_id
+            AND line.subject_key IN (pin.subject_key,e.parent_key)
+        WHERE pin.version_id=%s AND pin.id=ANY(%s::uuid[]) AND pin.field='spatial_observation'
+            AND pin.value->>'role'='parking' AND pin.value#>>'{{normalized,geometry,type}}'='Point'
+            AND line.field='access' AND jsonb_typeof(line.value)='string'
+            AND length(line.value#>>'{{}}') BETWEEN 1 AND 2000),
+        reviewed AS MATERIALIZED (
+        SELECT f.id,f.delivery_revision_id FROM (SELECT pin id FROM pairs UNION SELECT line FROM pairs) ids
+        JOIN facts f USING(id) JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.fact_id=f.id
+        JOIN LATERAL (SELECT d.id,d.decision,d.actor_id,d.request_id FROM decisions d WHERE d.fact_id=f.id AND d.fact_sha256=r.sha256
+            ORDER BY d.created_at DESC,d.id DESC LIMIT 1) d ON d.decision='approved'
+        JOIN decision_requests q ON q.id=d.request_id AND q.state='committed'
+        WHERE NOT f.superseded AND NOT f.removed AND NOT {doubt('f.')}
+            AND f.citation->>'pageId'=f.page_id::text AND {active_sql('f', keyed_absence=True)}
+            AND NOT {lapsed('d')} AND NOT {sent_back('r')}
+            AND NOT EXISTS(SELECT 1 FROM deliveries old WHERE old.id=q.id AND old.state='revoked'))
+        SELECT f.id,f.subject_name,f.value AS words,p.number,p.id AS page_id,line.delivery_revision_id,
+            array_agg(DISTINCT pairs.pin::text) AS pins
+        FROM pairs JOIN reviewed pin ON pin.id=pairs.pin JOIN reviewed line ON line.id=pairs.line
+        JOIN facts f ON f.id=line.id JOIN pages p ON p.id=f.page_id AND p.version_id=f.version_id
+        GROUP BY f.id,f.subject_name,f.value,p.number,p.id,line.delivery_revision_id
+        ORDER BY p.number,f.id""", (version_id, sorted(set(pins.values())))).fetchall()
+    directions, size = [], 0
+    for row in rows:
+        words = row['words']
+        if size + len(words) > MOST_WHEREABOUTS or not OWN_PARKING_WORDS.search(plain(words)):
+            continue
+        size += len(words)
+        directions.append({'page': row['number'], 'pageId': str(row['page_id']), 'subject': row['subject_name'],
+                           'fact': str(row['id']), 'revision': str(row['delivery_revision_id']), 'text': words,
+                           'parkingsOnPage': sorted(ref for ref, pin in pins.items() if pin in row['pins'])})
+    return directions
+
+
 def page_parkings(db, version, said, listed):
     """Positioned parkings the guide prints on the pages of this sector's own lines, at most MOST_PAGE_PARKINGS, each once by
     its point; one already listed is not repeated. Each says which page prints it (sharedFrom 'page <n>')."""
@@ -1137,6 +1192,9 @@ def not_stated(db, version, key, place, context, blocked):
 
 def shown(context):
     return {'sector': context['sector']['name'],
+            **({'directions on the listed parkings\' original pages': [
+                {key: line[key] for key in ('page', 'subject', 'parkingsOnPage', 'text')}
+                for line in context['parkingPageDirections']]} if context.get('parkingPageDirections') else {}),
             **({ONLY_SECTOR_SHOWN: context['onlySectorOf']} if context.get('onlySectorOf') else {}),
             'lines': {line['ref']: f"{line['subject']} ({line['field']}{'; read for the ' + line['shared'] if line.get('shared') else ''}"
                       f"{'; ' + WHEREABOUTS_LABEL if line.get('whereabouts') else ''}): {line['text']}" for line in context['said']},
