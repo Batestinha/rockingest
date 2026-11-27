@@ -234,33 +234,45 @@ def _next_photo(db, shortlist, quota_snapshot, *, cleanup):
         rank = """CASE WHEN u.input#>>'{topoVerification,stage}'='review'
             AND (u.input ? 'previousVerificationId' OR u.input ? 'sourceLineRegistration') THEN 0
             WHEN u.input#>>'{topoVerification,stage}'='ink_join' THEN 1
-            WHEN u.input#>>'{topoVerification,stage}'<>'review' THEN 2 ELSE 3 END"""
+            WHEN u.input#>>'{topoVerification,stage}'='review' AND u.attempt=0 AND u.error_code IS NULL
+                AND u.eligible_at<now()-interval '1 day'
+                AND NOT EXISTS (SELECT 1 FROM turns t JOIN units picked ON picked.id=t.unit_id
+                    WHERE t.created_at>=now()-interval '2 hours' AND picked.input#>>'{topoVerification,stage}'='review'
+                    AND NOT (picked.input ? 'previousVerificationId' OR picked.input ? 'sourceLineRegistration'))
+                AND NOT EXISTS (SELECT 1 FROM units newer WHERE newer.version_id=u.version_id AND newer.kind=u.kind
+                    AND newer.input->>'assetId'=u.input->>'assetId' AND newer.input->'lines'=u.input->'lines'
+                    AND newer.ordinal>u.ordinal) THEN 2
+            WHEN u.input#>>'{topoVerification,stage}'<>'review' THEN 3 ELSE 4 END"""
     # A source edition often has several climbs on the same photograph. Read
     # its open photo steps once, then rank only steps matching the exact lines.
     # Ink localization can fan out into many crops. Share those turns across
-    # sources and photographs. A finished correction still gets its verdict first.
+    # sources and photographs. After two hours without an initial review, let
+    # an untouched day-old whole photo use a crop turn. Corrections and joins
+    # still finish first and the half-hour admission limit stays shared.
     candidates = db.execute("WITH bound AS MATERIALIZED (" + LINE_PHOTO_SQL + mode + """
-        AND w.id=ANY(%s::uuid[])), steps AS MATERIALIZED (
+        AND w.id=ANY(%s::uuid[])), turns AS MATERIALIZED (
+            SELECT w.source_id,p.requirement_id,p.unit_id,p.created_at FROM (
+                SELECT created_at,(details->>'workId')::uuid work_id,(details->>'requirementId')::uuid requirement_id,
+                    (details->>'unitId')::uuid unit_id
+                FROM audit WHERE resource_id=%s AND action=%s AND details->>'floor'=%s
+                AND created_at>=now()-interval '2 days' ORDER BY created_at DESC LIMIT 96) p
+            JOIN climb_work w ON w.id=p.work_id), steps AS MATERIALIZED (
             SELECT u.version_id,u.input->>'assetId' asset,u.input->'lines' lines, min(""" + rank + """) preference,
                    min(u.eligible_at) ready_since
             FROM (SELECT version_id,array_agg(DISTINCT input->>'assetId') assets FROM bound GROUP BY version_id) scope
             JOIN units u ON u.version_id=scope.version_id AND u.input->>'assetId'=ANY(scope.assets)
             WHERE """ + ready + """ AND u.receipt IS NULL AND u.eligible_at<=now()
             AND (u.retry_at IS NULL OR u.retry_at<=now())
-            GROUP BY u.version_id,u.input->>'assetId',u.input->'lines'), turns AS MATERIALIZED (
-            SELECT w.source_id,p.requirement_id,p.created_at FROM (
-                SELECT created_at,(details->>'workId')::uuid work_id,(details->>'requirementId')::uuid requirement_id
-                FROM audit WHERE resource_id=%s AND action=%s AND details->>'floor'=%s
-                AND created_at>=now()-interval '2 days' ORDER BY created_at DESC LIMIT 96) p
-            JOIN climb_work w ON w.id=p.work_id)
+            GROUP BY u.version_id,u.input->>'assetId',u.input->'lines')
         SELECT b.* FROM bound b JOIN steps ON steps.version_id=b.version_id
             AND steps.asset=b.input->>'assetId' AND steps.lines=b.input->'lines'
         ORDER BY steps.preference,
-                 CASE WHEN steps.preference=2 THEN
-                    (SELECT max(t.created_at) FROM turns t WHERE t.source_id=b.source_id) END NULLS FIRST,
-                 CASE WHEN steps.preference=2 THEN
-                    (SELECT max(t.created_at) FROM turns t WHERE t.requirement_id=b.requirement_id) END NULLS FIRST,
                  CASE WHEN steps.preference=2 THEN steps.ready_since END,
+                 CASE WHEN steps.preference=3 THEN
+                    (SELECT max(t.created_at) FROM turns t WHERE t.source_id=b.source_id) END NULLS FIRST,
+                 CASE WHEN steps.preference=3 THEN
+                    (SELECT max(t.created_at) FROM turns t WHERE t.requirement_id=b.requirement_id) END NULLS FIRST,
+                 CASE WHEN steps.preference=3 THEN steps.ready_since END,
                  EXISTS (SELECT 1 FROM climb_work served WHERE served.source_id=b.source_id AND served.state='imported'),
                  EXISTS (SELECT 1 FROM audit past WHERE past.resource_id=b.work_id AND past.action='rocksuite.climb_work.completed'
                     AND past.details->>'state'='imported'),

@@ -738,6 +738,23 @@ class ClimbDeliveryTests(unittest.TestCase):
             with patch.object(climb_release,'_photo_candidate',side_effect=lambda db,item,*args,**kwargs: str(item['work_id'])):
                 def next_work(scope):
                     return climb_release._next_photo(db,scope,{},cleanup=False)
+                with db.transaction(force_rollback=True):
+                    initial = waiting_photo(served_source)
+                    db.execute("""UPDATE units SET input=jsonb_set(input,'{topoVerification,stage}','"review"')
+                        WHERE id=%s""", (initial[2],))
+                    scope = [older[0], initial[0]]
+                    self.assertEqual(next_work(scope), older[0], 'a fresh review waits behind the active crop')
+                    db.execute("UPDATE units SET eligible_at=now()-interval '2 days' WHERE id=%s", (initial[2],))
+                    self.assertEqual(next_work(scope), initial[0], 'an untried whole photo can take a crop turn')
+                    with db.transaction(force_rollback=True):
+                        db.execute("""UPDATE units SET input=jsonb_set(input,'{topoVerification,stage}','"ink_join"')
+                            WHERE id=%s""", (older[2],))
+                        self.assertEqual(next_work(scope), older[0], 'finish the joined review first')
+                    picked(initial, 50)
+                    self.assertEqual(next_work(scope), older[0], 'crop turns resume after an initial review')
+                    db.execute("""UPDATE audit SET created_at=now()-interval '3 hours' WHERE resource_id=%s AND action=%s
+                        AND details->>'unitId'=%s""", (fairness_budget.RESOURCE, fairness_budget.PICK, str(initial[2])))
+                    self.assertEqual(next_work(scope), initial[0])
                 picked(older,240)
                 picked(newer,200)
                 picked(new,45)
