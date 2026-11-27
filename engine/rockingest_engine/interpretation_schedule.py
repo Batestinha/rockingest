@@ -583,8 +583,12 @@ def schedule(db, handover=False):
         # and churns immutable inputs that cannot use an inference slot yet.
         from .interpretation import refresh_pending_handoffs
         replacements=refresh_pending_handoffs(db,selected['version_id'],selected['id'])
-        replacement=replacements.get(str(selected['id']))
-        if replacement:
+        selected_id = str(selected['id'])
+        replacement = replacements.get(selected_id, selected_id)
+        if replacement is None:
+            occupied.add(selected['input']['rootId'])
+            continue
+        if replacement != selected_id:
             hints={key:selected[key] for key in ('climb_work','climb_focus','climb_anchor') if key in selected}
             selected=db.execute('SELECT * FROM units WHERE id=%s',(replacement,)).fetchone()
             selected.update(hints)

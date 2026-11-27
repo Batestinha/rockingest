@@ -87,12 +87,28 @@ class ReviewHandoffPersistenceTests(unittest.TestCase):
                 (uid(),prior,unit['version_id'],start,start,start,outcome))
         return identifier,work
 
-    def run_schedule(self,db):
+    def run_schedule(self,db,*,refresh=None):
         # Each fixture is its own source; these tests are about turns between
         # roots, which is how work is ordered inside the source being finished.
-        with patch.object(engine,'refresh_pending_handoffs',return_value={}),patch.object(scheduler,'admission_reason',return_value=None),\
+        with patch.object(engine,'refresh_pending_handoffs',side_effect=refresh,return_value={}),patch.object(scheduler,'admission_reason',return_value=None),\
              patch.object(scheduler,'first_in_queue',side_effect=lambda candidates:candidates):
             scheduler.schedule(db)
+
+    def test_a_declined_handoff_leaves_the_seat_for_another_root(self):
+        tried = []
+        def refresh(db, version, work):
+            tried.append(str(work))
+            return {str(work): None} if len(tried) == 1 else {}
+
+        with connect() as db, patch.object(scheduler, 'CAPACITY', 1):
+            first = self.pending(db, 'repair_interpretation', 8)
+            second = self.pending(db, 'repair_interpretation', 4)
+            self.run_schedule(db, refresh=refresh)
+            self.assertCountEqual(tried, [first[1], second[1]])
+            queued = db.execute('SELECT id FROM units WHERE id=ANY(%s::uuid[]) AND workflow_id IS NOT NULL',
+                                (tried,)).fetchall()
+            self.assertEqual([str(r['id']) for r in queued], [tried[1]])
+            db.rollback()
 
     def test_one_preferred_followup_keeps_the_other_slot_in_fair_rotation(self):
         with connect() as db:

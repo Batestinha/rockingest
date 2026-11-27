@@ -803,7 +803,8 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
 
     Native attempts, including failures awaiting replay, keep their exact input.
     Admission refreshes only the selected unit. Queued roots retain their
-    position without repeatedly rebuilding context before they can run.
+    position without repeatedly rebuilding context before they can run. A None
+    value tells admission to skip the original without dispatching a successor.
     """
     pending=db.execute('''SELECT u.* FROM units u WHERE u.version_id=%s AND u.receipt IS NULL
         AND u.kind=ANY(%s) AND u.kind<>'format_interpretation'
@@ -819,6 +820,14 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
             continue
         row,packet,graph=request_context(db,unit)
         if str(row['revision_id'])!=str(unit['input']['revisionId']):continue
+        if unit['kind'] != 'understand' and stays_held(db, row, unit['input']):
+            # An unpaid round can predate its root's hold. Close that round so
+            # the scheduler can serve the next root and a later reopening can run.
+            db.execute('''UPDATE units SET receipt=%s,completed_at=now(),retry_at=NULL,error_code=NULL
+                WHERE id=%s AND receipt IS NULL''', (Jsonb({'technicalBlocker': 'source_review_held',
+                    'revisionId': str(row['revision_id']), 'acceptedCoverage': False}), unit['id']))
+            replacements[str(unit['id'])] = None
+            continue
         image_scope=unit['input'].get('scope')
         if image_scope is None and unit['kind']=='review_interpretation':
             image_scope=sorted(set(unit['input'].get('targets',[]))|{f['target'] for f in findings(db,row['id'])})
@@ -860,6 +869,9 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
                     'The native step instructions and all remaining steps are retained below.\n'+
                     (extra.get('instructions') or ''))
             replacement=work(db,row,'review_interpretation',packet,_prepared_handoff=refreshed,**extra)
+            if replacement is None:
+                replacements[str(unit['id'])] = None
+                continue
             db.execute("""UPDATE interpretation_units SET state=CASE WHEN EXISTS(
                 SELECT 1 FROM units WHERE id=%s AND kind='diagnose_interpretation')
                 THEN 'diagnosing' ELSE 'verifying' END,completed_at=NULL WHERE id=%s""",
@@ -869,6 +881,9 @@ def refresh_pending_handoffs(db, version_id,unit_id=None):
                 'evidenceScope':evidence_scope,'remainingPlanPreserved':True,
                 'candidateChanged':False,'nativeChecksAuthored':False})
         else:replacement=work(db,row,unit['kind'],packet,_prepared_handoff=refreshed,**extra)
+        if replacement is None:
+            replacements[str(unit['id'])] = None
+            continue
         replacements[str(unit['id'])]=str(replacement)
         # The replacement keeps the original's place and age in the queue (inherit_position).
         inherit_position(db,replacement,unit['id'])

@@ -73,6 +73,29 @@ class ReviewPreflightPersistenceTests(unittest.TestCase):
             self.assertEqual(db.execute("SELECT value FROM facts WHERE version_id=%s AND field='source_grade' AND ready AND NOT superseded",(review['version_id'],)).fetchone()['value'],graph['claims'][0]['value'])
             self.assertFalse(db.execute("SELECT 1 FROM facts WHERE version_id=%s AND field='grade' AND ready",(review['version_id'],)).fetchone())
 
+    def test_unpaid_review_with_a_standing_hold_closes_without_a_replacement(self):
+        from rockingest_engine import completion_policy
+        root, _ = self.invalid()
+        original = self.next_work(root)
+        key = str(original['id'])
+        with connect() as db:
+            row = db.execute('SELECT * FROM interpretation_units WHERE id=%s', (root,)).fetchone()
+            reason = 'interpretation_review_loop'
+            completion_policy.hold_root(db, row, reason)
+            result = engine.refresh_pending_handoffs(db, row['version_id'], unit_id=key)
+            self.assertEqual(result, {key: None})
+            closed = db.execute('SELECT input,receipt FROM units WHERE id=%s', (key,)).fetchone()
+            self.assertEqual(closed['input'], original['input'])
+            self.assertEqual(closed['receipt'], {'technicalBlocker': 'source_review_held',
+                'revisionId': str(row['revision_id']), 'acceptedCoverage': False})
+            self.assertEqual(engine.held_marker(db, root)['reason'], reason)
+            self.assertFalse(db.execute("""SELECT 1 FROM audit WHERE resource_id=%s
+                AND action='interpretation.identity_handoff' AND details->>'previousWorkId'=%s""",
+                (root, key)).fetchone())
+            self.assertEqual(engine.refresh_pending_handoffs(db, row['version_id'], unit_id=key), {})
+            self.assertEqual(completion_policy.reopen_settled(db, row['version_id'], [reason], [root]), [root])
+            self.assertIsNone(engine.held_marker(db, root))
+
     def test_a_failed_paid_review_retains_its_exact_input_and_role(self):
         root,_=self.invalid();original=self.next_work(root)
         with connect() as db:
