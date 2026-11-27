@@ -85,6 +85,42 @@ class LineRecoveryBindings(unittest.TestCase):
             finish(prior)
             self.assertEqual(line.waiters(db, [repair]), {repair['id']: consumers})
             with db.transaction(force_rollback=True):
+                anchor, neighbour = consumers
+                db.execute("UPDATE climb_dependencies SET blocking=false WHERE work_id=ANY(%s::uuid[])", (list(consumers),))
+                for waiter in consumers:
+                    climb_id = db.execute("SELECT climb_id FROM climb_work WHERE id=%s", (waiter,)).fetchone()['climb_id']
+                    db.execute("UPDATE climb_work SET blocker=%s WHERE id=%s", (Jsonb(['pending_work:line']), waiter))
+                    requirement = climb_requirements.require(db, version, climb_id, 'omission:line',
+                        {'climbId': 'c15'}, work_ids=[prior['id']])
+                    climb_requirements.attach(db, waiter, 1, [requirement])
+                expected = {anchor: 'omission:line'}
+                self.assertEqual(line.waiters(db, [repair]), {repair['id']: expected})
+                unrelated = turn('repair_interpretation', revision, cycle=uid())
+                self.assertEqual(line.waiters(db, [unrelated]), {})
+                finish(unrelated)
+                fairness_budget.record(db, line.FLOOR, repair, {'rootId': root, 'qualifiedUnitId': repair['id'],
+                    'climbWorkIds': [anchor]})
+                finish(repair)
+                revised = uid()
+                db.execute("""INSERT INTO interpretation_revisions(id,interpretation_id,work_id,graph_blob,validation)
+                    VALUES(%s,%s,%s,'guide','{}')""", (revised, root, repair['id']))
+                db.execute("UPDATE interpretation_units SET state='verifying',revision_id=%s WHERE id=%s", (revised, root))
+                review = turn('review_interpretation', revised)
+                self.assertEqual(line.waiters(db, [review]), {review['id']: expected})
+                fairness_budget.record(db, line.FLOOR, review, {'rootId': root, 'qualifiedUnitId': review['id'],
+                    'climbWorkIds': list(consumers)})
+                line.reassess(db)
+                self.assertIsNone(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action=%s",
+                                             (anchor, line.REASSESS)).fetchone())
+                finish(review)
+                line.reassess(db)
+                line.reassess(db)
+                raised = db.execute("SELECT resource_id FROM audit WHERE resource_id=ANY(%s::uuid[]) AND action=%s",
+                                    (list(consumers), line.REASSESS)).fetchall()
+                self.assertEqual([str(row['resource_id']) for row in raised], [anchor])
+                self.assertIsNone(db.execute("SELECT 1 FROM dbos.workflow_status WHERE workflow_uuid=%s",
+                                             (f'complete-climb:{neighbour}:2',)).fetchone())
+            with db.transaction(force_rollback=True):
                 question = add_unit(db, version, 'climb_assess', uid(), {'elements': ['location']})
                 direct = turn('review_interpretation', revision, cycle=question, climb=None)
                 db.execute("UPDATE interpretation_units SET state='verifying' WHERE id=%s", (root,))

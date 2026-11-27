@@ -12,13 +12,15 @@ LOCATION_FLOOR = 'location_recovery'
 INTERVAL_SECONDS = 900
 KINDS = ('repair_interpretation', 'review_interpretation', 'diagnose_interpretation')
 
-# A current location requirement can name the review that requested a repair.
+# A current omission requirement can name the review that requested a repair.
 # The repair itself and its independent review have different work IDs. Follow
 # the immutable request and publication on the same page and climb context.
+# A shared line question owes each member its own geometry. Only the line's
+# named climb can claim the repair. Location evidence can serve a whole sector.
 # A new shared location assessment can also explicitly request a page review.
 # The current requirement must bind both that assessment and the requested unit.
 # A preferred second batch can finish that exact review on its current revision.
-LOCATION_FOLLOWUP = """(EXISTS (
+OMISSION_FOLLOWUP = """(EXISTS (
     SELECT 1 FROM unnest(r.work_ids) linked(id)
     JOIN units prior ON prior.id=linked.id AND prior.version_id=u.version_id AND prior.kind='review_interpretation'
         AND prior.error_code IS NULL AND prior.receipt IS NOT NULL AND prior.completed_at IS NOT NULL
@@ -31,8 +33,9 @@ LOCATION_FOLLOWUP = """(EXISTS (
     AND repair.input->>'cycle'=prior.id::text AND repair.input->>'revisionId'=prior.input->>'revisionId'
     AND nullif(prior.input#>>'{climbContext,climbId}','')=repair.input#>>'{climbContext,climbId}'
     AND u.input#>>'{climbContext,climbId}'=repair.input#>>'{climbContext,climbId}'
+    AND (r.kind='omission:location' OR u.input#>>'{climbContext,climbId}'=r.resource_key)
     AND (repair.id=u.id OR (repair.error_code IS NULL AND repair.receipt IS NOT NULL AND repair.completed_at IS NOT NULL)))
-    OR (u.kind='review_interpretation' AND EXISTS (
+    OR (r.kind='omission:location' AND u.kind='review_interpretation' AND EXISTS (
         SELECT 1 FROM unnest(r.work_ids) linked(id)
         JOIN units requested ON requested.id=linked.id AND requested.version_id=u.version_id AND requested.kind=u.kind
         JOIN units direct ON direct.id=CASE WHEN u.input#>>'{reviewFollowup,policy}'='__CONTINUATION__'
@@ -64,7 +67,7 @@ WAITERS_SQL = f"""WITH candidates AS MATERIALIZED (
         AND created_at>now()-interval '1 day' AND details->>'floor'='{FLOOR}' AND details->>'kind'='repair_interpretation'
         ORDER BY created_at DESC LIMIT 96),
     omissions AS MATERIALIZED (
-        SELECT w.id work_id, w.state, r.kind, r.work_ids, r.resource_key, r.input->>'climbId' printed, v.id version_id
+        SELECT w.id work_id, w.state, w.climb_id, r.kind, r.work_ids, r.resource_key, r.input->>'climbId' printed, v.id version_id
         FROM (SELECT DISTINCT version_id FROM candidates) cv
         JOIN versions v ON v.id=cv.version_id AND v.current
         JOIN sources s ON s.id=v.source_id AND s.climb_workflow='requirements-v1' AND s.retired_at IS NULL
@@ -89,11 +92,11 @@ WAITERS_SQL = f"""WITH candidates AS MATERIALIZED (
     bindings AS MATERIALIZED (
         SELECT l.work_id, l.resource_key, l.printed, l.version_id, linked.id FROM omissions l
         CROSS JOIN LATERAL unnest(l.work_ids) linked(id) WHERE l.kind='omission:line'),
-    location_roots AS MATERIALIZED (
+    bound_roots AS MATERIALIZED (
         SELECT DISTINCT r.work_id,r.version_id,bound.input->>'rootId' root
         FROM omissions r CROSS JOIN LATERAL unnest(r.work_ids) linked(id)
         JOIN units bound ON bound.id=linked.id AND bound.version_id=r.version_id AND bound.kind='review_interpretation'
-        WHERE r.kind='omission:location'),
+        WHERE r.kind='omission:location' OR (r.resource_key=r.climb_id AND bound.input#>>'{{climbContext,climbId}}'=r.climb_id)),
     links AS MATERIALIZED (
         SELECT c.id, b.work_id FROM bindings b JOIN candidates c ON c.id=b.id AND c.version_id=b.version_id
         UNION
@@ -120,10 +123,10 @@ WAITERS_SQL = f"""WITH candidates AS MATERIALIZED (
             AND retry.action='rocksuite.yielded_recovery_retried' AND retry.details->>'key'=a.key
             AND (retry.details->'woken') ? b.work_id::text)
         UNION
-        SELECT c.id,r.work_id FROM location_roots held JOIN candidates c ON c.version_id=held.version_id AND c.root::text=held.root
-        JOIN omissions r ON r.work_id=held.work_id AND r.kind='omission:location'
+        SELECT c.id,r.work_id FROM bound_roots held JOIN candidates c ON c.version_id=held.version_id AND c.root::text=held.root
+        JOIN omissions r ON r.work_id=held.work_id
         JOIN units u ON u.id=c.id JOIN interpretation_units i ON i.id=c.root
-        WHERE {LOCATION_FOLLOWUP})
+        WHERE {OMISSION_FOLLOWUP})
     SELECT c.id, jsonb_object_agg(l.work_id::text,waiting.kind) consumers
     FROM links l JOIN candidates c ON c.id=l.id JOIN omissions waiting ON waiting.work_id=l.work_id
     JOIN units u ON u.id=c.id AND u.version_id=c.version_id
@@ -214,23 +217,25 @@ REASSESS_SQL = f"""WITH picks AS MATERIALIZED (
     LEFT JOIN dbos.workflow_status q ON q.workflow_uuid='complete-climb:'||w.id||':'||w.queued_generation
     WHERE ((w.queued_generation>w.completed_generation AND q.queue_name='climbs' AND q.name='complete_climb'
             AND q.status='ENQUEUED' AND q.priority IN (1,100))
-        OR (r.kind='omission:location' AND w.queued_generation<=w.completed_generation
+        OR (w.queued_generation<=w.completed_generation
             AND coalesce(q.status,'') NOT IN ('ENQUEUED','PENDING','DELAYED')))
     AND w.state IN ('blocked','pending')
     AND (w.retry_at IS NULL OR w.retry_at<=now()) AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
     AND NOT EXISTS (SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=s.id AND h.released_at IS NULL)
     AND r.state='pending' AND r.receipt IS NULL
-    AND ((r.kind='omission:line' AND w.blocker IN ('["pending_work:line"]'::jsonb,'["recovery_stalled:line"]'::jsonb)
+    AND ((r.kind='omission:line' AND w.queued_generation>w.completed_generation
+        AND w.blocker IN ('["pending_work:line"]'::jsonb,'["recovery_stalled:line"]'::jsonb)
         AND (r.work_ids && ARRAY[review.id,review.qualified::uuid] OR EXISTS (
         SELECT 1 FROM interpretation_revisions rev WHERE rev.id=review.revision_id AND rev.work_id=ANY(r.work_ids))
         OR EXISTS (SELECT 1 FROM audit a WHERE a.resource_id=review.root AND a.action=%(yielded)s
             AND a.details->>'code'=%(busy)s AND (a.details#>'{{sharedOmission,kinds}}') ? r.kind
             AND a.details#>>'{{sharedOmission,climbId}}'=r.input->>'climbId'
             AND a.details#>>'{{sharedOmission,assessmentId}}'=ANY(r.work_ids::text[]))))
-        OR (r.kind='omission:location' AND r.resource_key=w.climb_id
-            AND w.blocker IN ('["pending_work:location"]'::jsonb,'["recovery_stalled:location"]'::jsonb)
+        OR (r.resource_key=w.climb_id AND ((r.kind='omission:location'
+            AND w.blocker IN ('["pending_work:location"]'::jsonb,'["recovery_stalled:location"]'::jsonb))
+            OR (r.kind='omission:line' AND w.blocker IN ('["pending_work:line"]'::jsonb,'["recovery_stalled:line"]'::jsonb)))
             AND EXISTS (SELECT 1 FROM units u JOIN interpretation_units i ON i.id=review.root
-                WHERE u.id=review.id AND {LOCATION_FOLLOWUP})))
+                WHERE u.id=review.id AND {OMISSION_FOLLOWUP})))
     AND NOT EXISTS (SELECT 1 FROM climb_dependencies other JOIN climb_requirements pending ON pending.id=other.requirement_id
         WHERE other.work_id=w.id AND other.generation=d.generation AND other.blocking AND other.requirement_id<>r.id
         AND NOT (pending.state IN ('verified','absent') AND pending.receipt IS NOT NULL))
