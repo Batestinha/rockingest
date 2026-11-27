@@ -607,6 +607,32 @@ class AbanoIsReadWithItsOwnWhereabouts(unittest.TestCase):
         context, _calls = self.context(sibling=())
         self.assertEqual(context['said'], [], 'nothing about reaching it: still not stated')
 
+    def test_numbered_access_keeps_its_own_parking_evidence_and_verifies_the_start(self):
+        from unittest.mock import patch
+        parkings = [{'name': 'Place P' + str(n), 'basis': 'printed', 'point': [-9.38, 38.78 + n / 100],
+                     'sharedFrom': 'area Tapada', 'areaLevel': True, 'where': 'guide map'} for n in (1, 2)]
+        heading = '20 minutes from parking P1'
+        arrow = '< P1 (950m)'
+        with patch.object(access, 'area_parkings', return_value=parkings):
+            context, calls = self.context(own=('Opening in ruined wall', arrow), sibling=(),
+                where=(heading, '30 minutes from parking P2', 'Near a ruined wall'))
+        self.assertEqual([line['text'] for line in context['said'] if line.get('whereabouts')], [heading])
+        self.assertIn((['abano'], None, True), calls)
+        self.assertEqual(set(context['parkings']), {'P1', 'P2'})
+        self.assertEqual(access.worth_listing([{'field': 'access', 'text': arrow}], parkings), parkings)
+        self.assertEqual(access.worth_listing([{'field': 'access', 'text': '< P3 (950m)'}], parkings), [])
+
+        quote = 'Opening in ruined wall...20 minutes from parking P1'
+        reading = {'approaches': [{'quote': quote, 'parking': None, 'minutes': 20, 'metres': None,
+                                   'steepness': None, 'safety': None}], 'parkings': [], 'tide': []}
+        asked = [c for c in access.claims(context, reading) if c['kind'] == 'approach_parking']
+        self.assertEqual([(c['id'], c['parking']) for c in asked], [('A0P1', 'P1')])
+        def start(confirmed):
+            return next(v['parking'] for kind, _, v, _ in access.wanted_facts(context, reading, confirmed)
+                        if kind == 'approach_route')
+        self.assertIsNone(start(set()))
+        self.assertEqual(start({'A0P1'})['point'], parkings[0]['point'])
+
     def test_a_sector_read_from_its_own_words_is_read_as_before(self):
         context, calls = self.context(own=('Park by the fort.',))
         self.assertEqual([(line['text'], line.get('whereabouts')) for line in context['said']], [('Park by the fort.', None)],

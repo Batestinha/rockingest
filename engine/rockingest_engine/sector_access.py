@@ -225,9 +225,9 @@ MOST_SAID = 24000
 # The guide's own words placing the sector ("Near Forte do Guincho, you can also find some boulders"): shown beside the words
 # read for its sibling's page or its area, so the verifier can see whether access stated for that other place also reaches
 # this one. Boulder do Abano, Cabo da Roca 2026-11-20: its verifier refused Cinzentos' "park at Forte do Guincho" because it
-# never saw Abano's own "near Forte do Guincho". Only a sector read from another place's words gets them: one read from its
-# own needs no link (and its whereabouts are mostly coordinates, captions and headings; adding them would re-read 38 of 57
-# settled sectors on 2026-11-20 for nothing). They never make a reading on their own and never change which fallback is read.
+# never saw Abano's own "near Forte do Guincho". A sector read from its own words gets only a parking statement matching
+# its access label. General whereabouts include coordinates, captions and headings; adding them to all sectors would have
+# re-read 38 of 57 settled sectors on 2026-11-20. They never make a reading on their own or change the fallback selection.
 WHEREABOUTS = ('location_description',)
 MOST_WHEREABOUTS = 2000
 WHEREABOUTS_LABEL = "where this sector is, in the guide's own words"
@@ -439,6 +439,19 @@ def sector_context(db, version, structure, place_key, place):
         # not repeated.
         said += _lines(db, version, members, {'size': 0, 'seen': budget['seen']}, fields=WHEREABOUTS, most=MOST_WHEREABOUTS,
                        whereabouts=True)
+    else:
+        # An outline can file the walk from P1 under the sector's whereabouts
+        # while its access page prints only "< P1 (950m)". Keep the sector's
+        # own matching statement even when no neighbouring place is being read.
+        labels = {label for line in said if line['field'] == 'access' for label in parking_numbers(line['text'])}
+        if labels and not any(PARKING_ELSEWHERE.search(plain(line['text'])) and labels & parking_numbers(line['text'])
+                              for line in said):
+            whereabouts = _lines(db, version, {place['subject']}, {'size': 0, 'seen': set(budget['seen'])},
+                                 fields=WHEREABOUTS, most=MOST_WHEREABOUTS, whereabouts=True)
+            for line in whereabouts:
+                if PARKING_ELSEWHERE.search(plain(line['text'])) and labels & parking_numbers(line['text']):
+                    said.append(line)
+                    budget['seen'].add(plain(line['text']))
     parkings = []
     # Read from a sibling's page or the area: the parkings the guide's maps pin for THAT place are candidates too. They
     # are not this sector's own map statement (mapped), so a confirmed one is written for this sector.
@@ -527,6 +540,10 @@ def sector_context(db, version, structure, place_key, place):
 
 # A guide's own parking label: "From parking P1", "Place P2", "park P 1".
 PRINTED_LABEL = re.compile(r'\bP\s?(\d{1,2})\b')
+
+
+def parking_numbers(text):
+    return {int(number) for number in PRINTED_LABEL.findall((text or '').upper())}
 
 
 def parking_refs(parkings, said):
@@ -944,10 +961,11 @@ def worth_listing(said, area):
         return area
     # Or the area's own words, read for this sector, name its parkings (Pedra Amarela, 2026-11-20: "From P1, take the dirt
     # road uphill … From P2, pass the gate"): listed so those words can be tied to them, each confirmed for this sector.
-    labels = {f'P{int(n)}' for p in area for n in PRINTED_LABEL.findall(p.get('name') or '')}
+    labels = {number for p in area for number in parking_numbers(p.get('name'))}
     def names_one(text):
-        return OWN_PARKING_WORDS.search(plain(text)) or labels & {f'P{int(n)}' for n in PRINTED_LABEL.findall(text or '')}
-    if any(str(line.get('shared') or '').startswith('area ') and names_one(line['text']) for line in said):
+        return OWN_PARKING_WORDS.search(plain(text)) or labels & parking_numbers(text)
+    if any((str(line.get('shared') or '').startswith('area ') or not line.get('shared') and line.get('field') == 'access')
+           and names_one(line['text']) for line in said):
         return area
     return area if only_parking({'said': said, 'parkings': {f'P{i}': p for i, p in enumerate(area, 1)}}) else []
 
@@ -1248,8 +1266,9 @@ def claims(context, reading):
     for index, approach in enumerate(reading['approaches']):
         if approach.get('parking'):
             continue
+        labels = parking_numbers(approach['quote'])
         asked = [ref for ref, p in sorted(context['parkings'].items()) if p.get('point') and p.get('basis') != 'geocoded_landmark'
-                 and landmark_shared(p, approach['quote'])]
+                 and (labels & parking_numbers(p.get('name')) or landmark_shared(p, approach['quote']))]
         # And the parkings asked about a parking the guide states in the same line (Bikini and Endomorfismo, 2026-11-20:
         # "Av. Rei Humberto II de Itália, with parking P beside Roulote Hot Dogs and stairs down the cliffs to the boulders").
         line = _line_of(context, approach['quote'])
