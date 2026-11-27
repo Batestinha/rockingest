@@ -80,6 +80,8 @@ def batches(db):
     reading. Cabo's attachment "topo" became a batch alone on 2026-11-19 and its unit looped (bbbf6678)."""
     from .source_attachments import SCOPE as ATTACHMENT
     rows = db.execute('''SELECT s.id,s.display_name,s.created_at,v.id AS version_id,v.capture_closed,
+            (SELECT p.id FROM pages p WHERE p.version_id=v.id AND p.container_page_id IS NULL
+             ORDER BY p.number LIMIT 1) AS first_page_id,
             r.reading_version,now()-s.created_at AS age FROM sources s JOIN versions v ON v.source_id=s.id AND v.current
         LEFT JOIN source_regions r ON r.source_id=s.id WHERE s.retired_at IS NULL AND s.scope IS DISTINCT FROM %s
         ORDER BY s.created_at,s.id''', (ATTACHMENT,)).fetchall()
@@ -93,7 +95,8 @@ def batches(db):
 
 
 def _due(batch):
-    return (any(row['reading_version'] != READING_VERSION for row in batch) and all(row['capture_closed'] for row in batch)
+    return (any(row['first_page_id'] and row['reading_version'] != READING_VERSION for row in batch)
+            and all(row['capture_closed'] for row in batch)
             and batch[-1]['age'].total_seconds() > SETTLE_MINUTES * 60)
 
 
@@ -118,18 +121,20 @@ def maintain(db):
     for batch in batches(db):
         if not _due(batch):
             continue
-        ids = [str(row['id']) for row in batch]
-        anchor = batch[0]['version_id']
-        page = db.execute('SELECT id FROM pages WHERE version_id=%s AND container_page_id IS NULL ORDER BY number LIMIT 1', (anchor,)).fetchone()
-        if not page:
+        # Keep the upload together while capture settles. Only files with an original
+        # page can supply book evidence, and a page-less archive can arrive first.
+        parts = [row for row in batch if row['first_page_id']]
+        ids = [str(row['id']) for row in parts]
+        anchor = parts[0]['version_id']
+        key = UNIT_VERSION + ':pages:' + stable_id(*(row['first_page_id'] for row in parts))
+        # A previous reading of this upload may have another anchor or an older key.
+        # Preserve its retry. Adding original pages can request a new reading after it finishes.
+        if db.execute("""SELECT 1 FROM units WHERE kind='map_calibration' AND
+                ((version_id=%s AND input_key=%s) OR
+                 (version_id=ANY(%s::uuid[]) AND receipt IS NULL AND input->>'stage'='book')) LIMIT 1""",
+                (anchor, key, [row['version_id'] for row in batch])).fetchone():
             continue
-        key = UNIT_VERSION + ':' + str(stable_id(*ids))
-        if db.execute('SELECT 1 FROM units WHERE version_id=%s AND input_key=%s', (anchor, key)).fetchone():
-            # Already read, or waiting or failing under its own retry (which the loop above restarts). Starting it
-            # again "from attempt 0" pointed it back at its first, finished workflow: recovery then re-ran it every
-            # 1.6 min and threw each run's result away (bbbf6678, 19 attempts, 2026-11-19).
-            continue
-        unit = add_unit(db, anchor, 'map_calibration', key, {'pageId': str(page['id']), 'stage': 'book', 'sourceIds': ids})
+        unit = add_unit(db, anchor, 'map_calibration', key, {'pageId': str(parts[0]['first_page_id']), 'stage': 'book', 'sourceIds': ids})
         _start(db, unit, 0)
         return
 
@@ -225,7 +230,8 @@ def perform(unit, settings):
     from .db import connect
     with connect() as db:
         rows = db.execute('''SELECT s.id,s.display_name,v.id AS version_id FROM sources s JOIN versions v ON v.source_id=s.id AND v.current
-            WHERE s.id=ANY(%s::uuid[]) ORDER BY s.created_at,s.id''', (readable(db, unit['input']['sourceIds']),)).fetchall()
+            WHERE s.id=ANY(%s::uuid[]) AND EXISTS (SELECT 1 FROM pages p WHERE p.version_id=v.id AND p.container_page_id IS NULL)
+            ORDER BY s.created_at,s.id''', (readable(db, unit['input']['sourceIds']),)).fetchall()
         if not rows:
             return {'reading': {'books': []}, 'sources': {}, 'provider': None}
         described = [describe(db, row) for row in rows]

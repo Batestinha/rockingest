@@ -7,7 +7,8 @@ from rockingest_engine import book_reading as books
 
 
 def row(minutes, age=60, reading=None, closed=True):
-    return {'id': str(minutes), 'display_name': f'{minutes}.pdf', 'version_id': str(minutes), 'capture_closed': closed, 'reading_version': reading,
+    return {'id': str(minutes), 'display_name': f'{minutes}.pdf', 'version_id': str(minutes), 'first_page_id': f'page-{minutes}',
+            'capture_closed': closed, 'reading_version': reading,
             'created_at': datetime.datetime(2026, 11, 2, 21, 0) + datetime.timedelta(minutes=minutes), 'age': datetime.timedelta(minutes=age)}
 
 
@@ -33,6 +34,10 @@ class Batches(unittest.TestCase):
         self.assertFalse(books._due([row(0), row(1, closed=False)]))
         self.assertFalse(books._due([row(0, reading=books.READING_VERSION)]))
         self.assertTrue(books._due([row(0, reading=books.READING_VERSION), row(1)]))
+        archive = {**row(0), 'first_page_id': None}
+        self.assertFalse(books._due([archive, row(1, reading=books.READING_VERSION)]))
+        self.assertTrue(books._due([archive, row(1)]))
+        self.assertFalse(books._due([row(0), {**archive, 'capture_closed': False}]))
 
 
 class Reading(unittest.TestCase):
@@ -87,8 +92,6 @@ class Script:
             self.rows = []
         elif "error_code IS NULL LIMIT 1" in sql:
             self.rows = []
-        elif 'FROM pages' in sql:
-            self.rows = [{'id': 'page-1'}]
         elif 'input_key=%s' in sql:
             self.rows = [{'?column?': 1}] if self.existing else []
         else:

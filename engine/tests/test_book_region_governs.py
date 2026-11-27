@@ -19,6 +19,61 @@ class BookRegionGoverns(unittest.TestCase):
     source = fixtures.PersistenceTests.source
     ready_fact = fixtures.PersistenceTests.ready_fact
 
+    def test_book_reading_uses_original_pages_when_an_upload_starts_with_an_archive(self):
+        from contextlib import nullcontext
+        from rockingest_engine.db import add_unit, stable_id
+        from unittest.mock import patch
+
+        with connect() as db, patch.object(book_reading, 'PUBLISH_REGIONS', False):
+            sources, versions = [], []
+            for minute, name in enumerate(('archive.zip', 'guide.pdf', 'map.pdf')):
+                source, version = uid(), uid()
+                db.execute("""INSERT INTO sources(id,identity,kind,display_name,created_at)
+                    VALUES(%s,%s,'file',%s,'2000-01-01'::timestamptz + make_interval(mins=>%s))""",
+                           (source, source, name, minute))
+                db.execute('INSERT INTO versions(id,source_id,number,capture_closed) VALUES(%s,%s,1,true)', (version, source))
+                sources.append(source)
+                versions.append(version)
+            pages = []
+            for version in versions[1:]:
+                page = uid()
+                capture = add_unit(db, version, 'capture', 'cover', {})
+                db.execute("""INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256)
+                    VALUES(%s,%s,%s,1,'Cover','The guide','fixture',%s)""", (page, version, capture, 'a'*64))
+                pages.append(page)
+            batch = next(b for b in book_reading.batches(db) if str(b[0]['id']) == sources[0])
+            key = 'book-v2:pages:' + stable_id(*pages)
+            def planned():
+                return db.execute('SELECT id,version_id,input FROM units WHERE version_id=%s AND input_key=%s',
+                                  (versions[1], key)).fetchone()
+            with patch.object(book_reading, 'batches', return_value=[batch]), patch.object(book_reading, '_open', return_value=False):
+                db.execute('UPDATE settings SET paused=true WHERE id=1')
+                book_reading.maintain(db)
+                self.assertIsNone(planned())
+                db.execute('UPDATE settings SET paused=false WHERE id=1')
+                legacy = add_unit(db, versions[0], 'map_calibration', 'book-v2:' + stable_id(*sources),
+                                  {'stage': 'book', 'sourceIds': sources})
+                db.execute("""UPDATE units SET attempt=3,error_code='provider_rate_limited',
+                            retry_at=now()+interval '1 hour' WHERE id=%s""", (legacy,))
+                book_reading.maintain(db)
+                self.assertIsNone(planned(), 'the existing attempt owns its retry')
+                db.execute("UPDATE units SET receipt='{}' WHERE id=%s", (legacy,))
+                book_reading.maintain(db)
+                work = planned()
+                self.assertIsNotNone(work, 'the two PDFs need a book reading')
+                self.assertEqual(work['input'], {'pageId':pages[0], 'stage':'book', 'sourceIds':sources[1:]})
+                book_reading.maintain(db)
+                self.assertEqual(planned()['id'], work['id'])
+
+            # A legacy ticket may still include the archive when it reaches execution.
+            book = {'title': 'Guide', 'parts': [{'file': name, 'area': None} for name in ('guide.pdf', 'map.pdf')],
+                    'region': {'name': 'Coast', 'kind': 'coast', 'stated': True, 'evidence': 'Cover'}}
+            with patch('rockingest_engine.db.connect', return_value=nullcontext(db)), \
+                    patch('rockingest_engine.provider.invoke', return_value={'output': {'books': [book]}, 'provider': {}}):
+                result = book_reading.perform({'id':legacy, 'attempt':3, 'input':{'sourceIds':sources}}, {})
+            self.assertEqual(set(result['sources'].values()), set(sources[1:]))
+            db.rollback()
+
     def outline(self, db, base, source, *, book='Serra da Estrela', book_entity=False, outline_region='Pedra do Urso'):
         """An adopted outline REGION over an AREA, the book reading's region, and optionally its stated entity."""
         version = db.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
