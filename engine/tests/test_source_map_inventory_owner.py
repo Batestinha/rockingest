@@ -3,8 +3,11 @@ import copy
 import unittest
 from unittest.mock import Mock, patch
 
-from rockingest_engine import guide_book_context, source_map_figures as figures, source_maps
-from rockingest_engine.db import add_unit, connect
+from psycopg.types.json import Jsonb
+
+from rockingest_engine import climb_requirements, guide_book_context, source_map_figures as figures, source_maps
+from rockingest_engine.db import add_unit, connect, uid
+from rockingest_engine.fact_revisions import wire_digest
 from test_engine import only_source, save_settings
 from test_source_map_adoption import SourceMapAdoptionTests
 
@@ -15,6 +18,59 @@ class SourceMapInventoryPersistenceTests(unittest.TestCase):
     setUp = SourceMapAdoptionTests.setUp
     _fact = SourceMapAdoptionTests._fact
     now = staticmethod(SourceMapAdoptionTests.now)
+
+    def test_a_cited_map_page_enters_inventory_without_a_marker(self):
+        self.patches.enter_context(patch.object(guide_book_context, 'context', return_value=None))
+        with connect() as db, db.transaction(force_rollback=True):
+            db.execute("UPDATE sources SET climb_workflow='requirements-v1' WHERE id=%s", (self.source,))
+            db.execute('DELETE FROM source_map_calibrations WHERE version_id=%s', (self.version,))
+            db.execute("UPDATE facts SET superseded=true WHERE version_id=%s AND field='map_position'", (self.version,))
+            work, subject, container = uid(), uid(), uid()
+            db.execute('INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)', (subject, self.source))
+            db.execute('''INSERT INTO climb_work(id,source_id,version_id,subject_id,climb_id,completed_generation)
+                          VALUES(%s,%s,%s,%s,%s,1)''', (work, self.source, self.version, subject, uid()))
+            rows = db.execute('SELECT id,sha256 FROM pages WHERE version_id=%s AND number IN (2,3,4) ORDER BY number',
+                              (self.version,)).fetchall()
+            evidence = [{'id': str(row['id']), 'sha256': row['sha256']} for row in rows]
+            evidence[-1]['sha256'] = '0' * 64  # Page 4 was cited with different pixels.
+            dependency = wire_digest(evidence)
+            question = {'element': 'guidebook_map', 'dependencySha256': dependency}
+            data = {'climb': {'id': container}, 'evidence': evidence, 'dependencySha256': dependency}
+            unit = add_unit(db, self.version, 'climb_assess', uid(), data)
+            answer = {'element': 'guidebook_map', 'status': 'PRESENT',
+                      'pageIds': [self.pages[2], self.pages[4], self.pages[5]]}  # Page 5 is outside the slice.
+            receipt = {'assessments': [answer], 'dependencySha256': dependency, 'evidenceSha256': wire_digest(evidence)}
+            db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s', (Jsonb(receipt), unit))
+            req = climb_requirements.require(db, self.version, container, 'omission:guidebook_map',
+                                             {'question': question, 'slice': wire_digest(evidence)}, work_ids=[unit])
+            climb_requirements.attach(db, work, 1, [req])
+            version = db.execute('SELECT * FROM versions WHERE id=%s', (self.version,)).fetchone()
+
+            def targets():
+                return [item['input']['targetPdfPage'] for item in figures.inputs(db, self.version)]
+
+            self.assertEqual(targets(), [2], 'the cited original requires a map inspection')
+            result = figures.publication(db, self.version)
+            self.assertEqual(result['unresolvedPages'], [2])
+            self.assertEqual(result['places'], {})
+            db.execute('UPDATE settings SET paused=true WHERE id=1')
+            self.assertEqual(figures.due(db, version), [])
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            with patch.object(figures, 'fallback_scope', return_value={'fixture': True}):
+                self.assertEqual([w['input']['targetPdfPage'] for w in figures.due(db, version)], [2])
+
+            db.execute('UPDATE sources SET climb_rollout_subjects=%s::uuid[] WHERE id=%s', ([uid()], self.source))
+            self.assertEqual(targets(), [])
+            db.execute('UPDATE sources SET climb_rollout_subjects=NULL WHERE id=%s', (self.source,))
+            for changed in ({'evidenceSha256': 'wrong'}, {'dependencySha256': 'wrong'},
+                            {'assessments': [{**answer, 'status': 'UNRESOLVED'}]}):
+                db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb({**receipt, **changed}), unit))
+                self.assertEqual(targets(), [])
+            db.execute('UPDATE units SET receipt=%s WHERE id=%s', (Jsonb(receipt), unit))
+            db.execute("UPDATE climb_work SET state='imported' WHERE id=%s", (work,))
+            self.assertEqual(targets(), [2])
+            db.execute("UPDATE climb_work SET state='withdrawn' WHERE id=%s", (work,))
+            self.assertEqual(targets(), [])
 
     def test_rejected_unmarked_parking_map_is_recovered_and_published_by_ordinary_planning(self):
         save_settings(self, {'configuration': {}, 'revision': 1})

@@ -194,6 +194,41 @@ def roster(rows):
     return sorted(groups.values(), key=lambda group: group['ref'])
 
 
+def assessed_map_pages(db, version_id):
+    """Page ID and original hash from a retained container map sighting. Ownership is decided by inventory."""
+    # The requirement binds a paid answer to one evidence slice. Keep its sighting useful once the climb
+    # is assembled, but only while its source and a consuming climb remain in scope. Look up the bound
+    # units by primary key: joining on version alone reads tens of thousands of unrelated answers on Cabo.
+    rows = db.execute("""WITH sightings AS MATERIALIZED (
+        SELECT DISTINCT r.id AS requirement_id, e->>'id' AS page_id, e->>'sha256' AS sha256
+        FROM climb_requirements r CROSS JOIN LATERAL unnest(r.work_ids) AS bound(unit_id)
+        CROSS JOIN LATERAL (SELECT version_id, kind, input, receipt, error_code FROM units
+                            WHERE id=bound.unit_id OFFSET 0) u
+        CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(u.receipt->'assessments')='array'
+                                                THEN u.receipt->'assessments' END) a
+        CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(u.input->'evidence')='array'
+                                                THEN u.input->'evidence' END) e
+        WHERE r.version_id=%s AND r.kind='omission:guidebook_map'
+          AND r.state IN ('pending','running','waiting','verified')
+          AND u.version_id=r.version_id AND u.kind IN ('climb_assess','climb_verify_absence') AND u.error_code IS NULL
+          AND u.input#>>'{climb,id}'=r.resource_key
+          AND u.receipt->>'dependencySha256'=r.input#>>'{question,dependencySha256}'
+          AND u.receipt->>'evidenceSha256'=r.input->>'slice'
+          AND a->>'element'='guidebook_map' AND a->>'status'='PRESENT' AND a->'pageIds' ? (e->>'id'))
+    SELECT DISTINCT m.page_id, m.sha256 FROM sightings m JOIN versions v ON v.id=%s
+    JOIN sources s ON s.id=v.source_id
+    WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow='requirements-v1'
+      AND s.reading_policy IS NULL AND s.scope<>'attachment'
+      AND NOT EXISTS (SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=s.id AND h.released_at IS NULL)
+      AND EXISTS (SELECT 1 FROM (SELECT work_id FROM climb_dependencies
+                                 WHERE requirement_id=m.requirement_id AND blocking OFFSET 0) d
+          JOIN climb_work w ON w.id=d.work_id
+          WHERE w.source_id=s.id AND w.version_id=v.id AND w.state NOT IN ('withdrawn','superseded')
+            AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects)))
+    """, (version_id, version_id)).fetchall()
+    return {(row['page_id'], row['sha256']) for row in rows}
+
+
 def inputs(db, version_id):
     from .current_publications import active_sql
     # A marker discovers an original to inspect; it does not establish map
@@ -208,7 +243,8 @@ def inputs(db, version_id):
         WHERE p.version_id=%s ORDER BY p.number""", (version_id,)).fetchall()
     pages = {row['number']: {k: str(v) if k == 'id' else v for k, v in row.items() if k != 'is_map'}
              for row in rows if row['image_blob']}
-    targets = [row['number'] for row in rows if row['is_map']]
+    sightings = assessed_map_pages(db, version_id)
+    targets = [row['number'] for row in rows if row['is_map'] or (str(row['id']), row['sha256']) in sightings]
     if not targets:
         return []
     owners = roster(db.execute("""SELECT e.key,e.kind,e.name,e.parent_key,e.source_label,b.source_subject_id,
