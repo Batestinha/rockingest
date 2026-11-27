@@ -245,6 +245,8 @@ class AFailingMaintenanceStepNeverTakesAdmission(unittest.TestCase):
                     raise
 
             def execute(self, sql, params=None):
+                if sql == 'SELECT pg_try_advisory_xact_lock(hashtext(%s)) ok':
+                    return Rows([{'ok': False}])
                 rows = [{'paused': False}] if 'FROM settings' in sql else \
                     [{'id': 'work-1', 'generation': 3}] if 'complete_climb' in sql and 'LIMIT' in sql else []
                 return Rows(rows)
