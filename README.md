@@ -23,6 +23,13 @@ inference workers from the production service. Automatic imports stopped.
 The read-only workspace retained the original captures, review history, and
 delivery receipts.
 
+The isolated Baía foreground trial on 28 November delivered zero of 140
+numbered climbs to Rockexplorer. Platform issued the automatic approvals, but
+Rockingest could not verify all the printed topo lines or deliver the photographs.
+The trial stopped on *Alicate de Crimpar*. Its line still deviated by 110 pixels
+after native repair against a 10-pixel tolerance.
+[Measured Baía trial](docs/MAJOR_DESIGN_FAILURE_2026-10-15.md#baía-foreground-trial).
+
 ## Product promise
 
 The agreed qualification required all three frozen sources to reach complete,

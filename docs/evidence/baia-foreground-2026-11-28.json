@@ -1,0 +1,162 @@
+{
+  "trial": "Baía do Mexilhoeiro, isolated foreground import",
+  "status": "FAILED",
+  "trialStartedAt": "2026-11-28T21:27:50Z",
+  "referenceSha256": "cf752f236d10a7acf876ef04feeacbec50bbc51aa390313dbba3479d90cda120",
+  "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+  "sourceId": "fe13bb30-d4b7-4f3f-b0af-f509c8c2888e",
+  "editionId": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "archiveBytes": 3903375,
+  "archiveReceiptSha256": "56152604e9a675f170aba36b54035839bd31cd4d3d21afba4b743838e8127f49",
+  "images": {
+    "pg": "sha256:2ed748fc602dd3031c6724db8cb289e1578c2deb552a4f6e291f6f7e5e6e4f69",
+    "platform": "sha256:d5c90259fb479dda51dc03ea7ad7fe0168e08da6bac1600256b89747c9c6e926",
+    "owner": "sha256:2fac87534541fa1428dc0355956ad2eb0bfca2e4f37b028e6e01d295885003cd",
+    "runner": "sha256:1bf21e4d5ccceec9f68e77d323ba9576431631ef21853e4c03878ed0beffc994",
+    "archive": "sha256:bf26c372b5cdad2ff23f9d38c3c6cf4b0583d4804352852a14abeb08ce4d9ed8",
+    "judge": "sha256:1bf21e4d5ccceec9f68e77d323ba9576431631ef21853e4c03878ed0beffc994"
+  },
+  "engineAndPlatformSourceOverlays": true,
+  "beforeIdentity": {
+    "eligible": 531,
+    "grants": 0,
+    "approvedRevisions": 0,
+    "imports": 0
+  },
+  "afterIdentity": {
+    "eligible": 531,
+    "grants": 2,
+    "approvedRevisions": 531,
+    "imports": 0
+  },
+  "coldRun": {
+    "startedAt": "2026-11-28T22:11:07.266167+00:00",
+    "finishedAt": "2026-11-28T22:11:20.570100+00:00",
+    "elapsedSeconds": 13.3,
+    "sourceReading": {
+      "lineCandidates": 137,
+      "maps": 2,
+      "numberedEntries": 140,
+      "pages": 20,
+      "photos": 64,
+      "rocks": 34
+    },
+    "assembly": {
+      "approvedRevisions": 747,
+      "assemblyErrors": {
+        "printed_topo_line_verification_outstanding": 140,
+        "source_photograph_preparation_outstanding": 140
+      },
+      "compiledClimbs": 140,
+      "missingElements": {
+        "line": 140,
+        "location": 140,
+        "name": 22,
+        "photograph": 140
+      },
+      "settledSubjects": 177
+    },
+    "delivery": {
+      "pending": 0,
+      "posts": 0,
+      "receipts": [],
+      "refusals": []
+    },
+    "owner": {
+      "after": 0,
+      "before": 0,
+      "complete": 0
+    },
+    "provider": {
+      "attempts": 0,
+      "entries": 0,
+      "settledMicroUsd": 0,
+      "unsettled": 0
+    }
+  },
+  "foregroundExitCode": 1,
+  "scorerExitCode": 1,
+  "recordedUploader": false,
+  "humanDecisions": 0,
+  "systemIdentity": {
+    "kind": "SERVICE",
+    "userAccount": false,
+    "submittingPrincipal": "2520bcb7-3e88-428b-9ad7-f696f9289129",
+    "auditedFreshGrants": 2,
+    "principalId": "2520bcb7-3e88-428b-9ad7-f696f9289129",
+    "sealedBatches": 2,
+    "sealedFacts": 759,
+    "workspaceSampleApprovals": 759,
+    "humanReviewerOnSample": false,
+    "reissuedSameGrant": true,
+    "refusals": {
+      "cookieWithCredential": 401,
+      "otherCredential": 401,
+      "changedPayload": 409,
+      "differentSource": 403,
+      "differentPrincipal": 403
+    },
+    "sampleAuthorizationId": "4d04bce2-5f74-4e5b-ac8d-d97d1e4afc0d",
+    "revokedGrantRejectedByProducerSeal": true,
+    "authorizationId": "4d04bce2-5f74-4e5b-ac8d-d97d1e4afc0d",
+    "sameGrantAfterRollbackAndReversedInput": true,
+    "facts": 2,
+    "grantId": "10d69805-1680-4c09-b702-f9d8b12d9244"
+  },
+  "ownerReadback": {
+    "ownerImports": 0,
+    "correct": 0,
+    "incorrect": 0,
+    "missing": 140,
+    "duplicated": 0,
+    "unexpected": 0,
+    "sourceContext": {
+      "originalMaps": false,
+      "printedParking": false,
+      "walkMinutes": false,
+      "inlineVariants": false
+    }
+  },
+  "ownerReadbackSha256": "c338031fceb6c28abddabfdf8f20c966f48945d762d746f5a57c9095f3073e38",
+  "ownerBeforeSha256": "036cef31a23c7f6a2e693ca3251961cd10c056d40afdf16f8b6082ad15d3ad83",
+  "ownerAfterSha256": "036cef31a23c7f6a2e693ca3251961cd10c056d40afdf16f8b6082ad15d3ad83",
+  "printedEntries": {
+    "expected": 140,
+    "matched": 140,
+    "duplicates": 0,
+    "unexpected": 0
+  },
+  "sourceTopos": {
+    "expected": 142,
+    "matched": 100,
+    "wrongTrace": 36,
+    "extra": 0,
+    "missing": 5,
+    "wrongLabel": 1
+  },
+  "stopItem": {
+    "climb": "Alicate de Crimpar",
+    "grade": "6c+",
+    "page": 3,
+    "panel": 4,
+    "rock": "C",
+    "number": "3",
+    "labelErrorPixels": 8.4,
+    "traceErrorPixels": 111.9,
+    "result": "wrongTrace",
+    "afterNativeRegistration": {
+      "page": 3,
+      "panel": 4,
+      "rock": "C",
+      "number": "3",
+      "recipe": "printed-ink-pixel-v2",
+      "traceErrorPixels": 110.0,
+      "tolerancePixels": 10,
+      "matched": false
+    }
+  },
+  "productionProcessingEnabled": false,
+  "formal48HourRunStarted": false,
+  "trialStopItemScoredAt": "2026-11-28T22:15:18.997620+00:00",
+  "elapsedToScoredStopSeconds": 2849.0
+}

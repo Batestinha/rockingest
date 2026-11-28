@@ -1,0 +1,88 @@
+"""Read numbered entries and their evidence from a two-column bouldering guide.
+
+This reader consumes the captured source. It knows no source identities, expected
+counts or answer keys. Native semantics validates the cited graph page by page.
+"""
+import re
+
+from rockingest_engine import semantics
+
+PRIMES = str.maketrans({"’": "'", "‘": "'", "′": "'"})
+HEADING = re.compile(r"^Boulder\s+([A-Z]+['’′]?)(?:\s+[-–—]\s+(.+))?$")
+ENTRY = re.compile(r"^(\d+['’′]?)\.\s+(.+)$")
+GRADE = r"(?:[1-9][abc]?[+−-]?|[IVX]+[+-]?)"
+GRADE_CELL = re.compile(rf"^(?:{GRADE}|\?+|Proj\.?)$", re.I)
+FOOTER = re.compile(r"^DRAFT\s*/\s*NOT FOR DISTRIBUTION.*$")
+VARIANT = re.compile(rf"\b((?:Stand|Sit|Low|Crouch) start[^.!?]*?)\s+is\s+({GRADE})\s+and is called\s+([^.!?]+)", re.I)
+
+
+def lines(text):
+    return [s.strip() for s in text.splitlines() if s.strip() and not FOOTER.match(s.strip())]
+
+
+def entries(text):
+    panels = []
+    for line in lines(text):
+        header = HEADING.fullmatch(line)
+        if header:
+            panels.append({"rock": header[1].translate(PRIMES), "printedRock": header[1], "rockName": header[2],
+                           "heading": line, "entries": []})
+            continue
+        if not panels:
+            continue
+        match = ENTRY.fullmatch(line)
+        if not match:
+            if panels[-1]["entries"]:
+                panels[-1]["entries"][-1]["body"].append(line)
+            else:
+                raise ValueError(f"unexpected text below {panels[-1]['heading']}: {line}")
+            continue
+        body = match[2]
+        stars = re.search(r"\s*(\*+)\s*$", body)
+        if stars:
+            body = body[:stars.start()].strip()
+        cells = re.split(r"\s+[-–—]\s+", body)
+        if not GRADE_CELL.fullmatch(cells[-1]):
+            raise ValueError(f"unrecognized numbered entry: {line}")
+        name = " - ".join(cells[:-1])
+        panels[-1]["entries"].append({"number": match[1].translate(PRIMES), "printedNumber": match[1], "header": line,
+            "name": name if name and not semantics.placeholder(name) else None,
+            "grade": cells[-1] if not semantics.placeholder_grade(cells[-1]) else None,
+            "quality": stars[1] if stars else None, "body": []})
+    for panel in panels:
+        if not panel["entries"]:
+            raise ValueError(f"no entries under {panel['heading']}")
+        for entry in panel["entries"]:
+            body = " ".join(entry.pop("body"))
+            entry["description"] = body or None
+            entry["variants"] = [{"start": m[1], "grade": m[2], "name": m[3]} for m in VARIANT.finditer(body)]
+    return panels
+
+
+def attribute(field, value, page_number, quote):
+    return {"field": field, "sourceField": "", "value": value, "pageNumber": page_number,
+            "quote": quote, "region": None, "uncertain": False, "note": ""}
+
+
+def entity(ref, kind, label, name, parent, number, quote):
+    return {"ref": ref, "kind": kind, "name": name or "", "label": label, "parentRef": parent,
+            "citation": {"pageNumber": number, "quote": quote, "region": None}, "facts": []}
+
+
+def structure(page, panels, area, sector):
+    members = {area["ref"]: area, sector["ref"]: sector}
+    for panel in panels:
+        rock = "rock:" + panel["rock"]
+        members.setdefault(rock, entity(rock, "boulder", panel["printedRock"], panel["rockName"],
+                                        sector["ref"], page, panel["heading"]))
+        for entry in panel["entries"]:
+            key = rock + "/" + entry["number"]
+            if key in members:
+                raise ValueError(f"repeated printed entry in the same rock: {key}")
+            problem = entity(key, "problem", entry["printedNumber"], entry["name"], rock, page, entry["header"])
+            for field in ("grade", "quality", "description"):
+                value = entry[field]
+                if value:
+                    problem["facts"].append(attribute(field, value, page, value if field == "description" else entry["header"]))
+            members[key] = problem
+    return {"entities": list(members.values())}

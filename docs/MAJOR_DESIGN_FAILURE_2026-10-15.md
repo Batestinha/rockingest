@@ -68,3 +68,52 @@ The audit stored detailed evidence on the development host and included a portab
 At the 2026-10-15 19:26 UTC deployment check, engine release `4b20b61d3b7e` remained active. Qualified update `3d89ca3a21b7` was imported and staged but not activated. Its 59 passing checks covered ambiguous amendments and withheld-fact repair priority. The complete-source requirement remained open.
 
 At the October 15 handoff, the user's autonomous supervision goal was **paused**. The escalation recorded the instructions to preserve evidence and approvals, require explicit website PDF selection, keep `https://cabodaroca.pt/` as the website base, and proceed without rollbacks.
+
+## Baía foreground trial
+
+On 28 November 2026 an isolated foreground import of the frozen 20-page Baía do
+Mexilhoeiro PDF delivered **0 of 140 numbered climbs**. An independent process
+read Rockexplorer's source snapshot before and after. RockDB verified the
+3,903,375-byte original. The references covered 34 rocks, 64 photographs and
+142 numbered line appearances. Two climbs appeared in two photographs each.
+
+The first attempt found 531 verified fields and approved zero. Baía had no
+recorded uploader or previous human reviewer. After Platform issued its
+Rockingest service identity, the same 531 fields received automatic approval.
+In a fresh engine database with additional rock relationships and locality
+evidence, two grants sealed 759 decisions. The assembly used 747 distinct
+approved revisions and produced 140 candidates. No candidate had a verified
+photograph and line ready for delivery. The delivery queue stayed empty.
+
+The independent comparison matched 100 of 142 line appearances. It found 36
+incorrect traces, one incorrect number position and five missing lines.
+On page 3, panel 4, the reader identified *Alicate de Crimpar*, problem C3,
+and grade 6c+. Its line deviated by 111.9 pixels from the hand trace. Native
+ink registration reduced the deviation to 110.0 pixels. The tolerance was
+10 pixels in a 578 × 820 page. The trial stopped there. The cold foreground
+command took 13.3 seconds and made zero model-provider calls. Production
+processing stayed retired and the 48-hour qualification did not start.
+[Measured trial record](evidence/baia-foreground-2026-11-28.json).
+
+The reader and scorer ran in separate containers. The reader mounted only
+the PDF and its output. It used the native RockDB archive, the Rockexplorer
+climbing API, the isolated Platform issuer and a fresh Rockingest database
+marked `rockingest.qualification=foreground` in automatic mode. The
+scorer could read the frozen reference, the original and the run output.
+The following commands show the two entry points with their container mount
+paths. The source guard, TLS trust and private peer credentials came from
+the isolated environment.
+
+```sh
+python -B /qualification/foreground_boulder_guide.py \
+  --pdf /input/guide.pdf \
+  --sha256 e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c \
+  --source-id fe13bb30-d4b7-4f3f-b0af-f509c8c2888e \
+  --version-id baf30c71-889f-43f1-a72f-315940e8bf79 --output /out/fresh-01
+
+python -B /judge/compare_foreground_guide.py \
+  --gold /judge/gold/baia-inventory-20261128.json --fields /judge/gold/baia.jsonl \
+  --pdf /readings/evidence-fresh/sha256/e9/e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c \
+  --origin https://owner:8443 --ca /run/qa/owner-ca --token /run/qa/producer \
+  --run /readings/fresh-01 --output /scored/cold.json
+```
