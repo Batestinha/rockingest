@@ -1356,7 +1356,7 @@ def _complete(work_id, generation):
         phase('context')
         from .auto_publish import review_context
         try:
-            reviewed = review_context(db,version,subjects)
+            reviewed = review_context(db,version,subjects,retry_busy=job['blocker']==[SOURCE_BUSY])
         except ValueError as error:
             if str(error) != SOURCE_BUSY:
                 raise

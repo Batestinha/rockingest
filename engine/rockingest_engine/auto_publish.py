@@ -230,7 +230,7 @@ def reason(db):
     return AUTOMATIC_REASON if automatic_mode(db) else REASON
 
 
-def review_context(db,version,subjects):
+def review_context(db,version,subjects,*,retry_busy=False):
     """Apply existing automatic review authority to one climb's exact context.
 
     The source-wide upkeep loop can be busy with another source. Independent
@@ -238,16 +238,28 @@ def review_context(db,version,subjects):
     An active human review, source hold or pause retains its existing authority.
     """
     if not subjects:return False
-    eligible=db.execute('''SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
+    eligible='''SELECT 1 FROM versions v JOIN sources s ON s.id=v.source_id
         WHERE v.id=%s AND v.current AND s.retired_at IS NULL
         AND s.climb_workflow='requirements-v1' AND '''+approves_sql()+'''
         AND v.sha256 IS NOT NULL AND NOT (SELECT paused FROM settings WHERE id=1)
         AND NOT EXISTS(SELECT 1 FROM decision_requests q WHERE q.source_id=s.id AND q.state='prepared')
         AND NOT EXISTS(SELECT 1 FROM deliveries d WHERE d.version_id=v.id AND d.state NOT IN ('delivered','revoked','reviewed'))
-        AND NOT EXISTS(SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=s.id AND h.released_at IS NULL)''',
-        (version['id'],)).fetchone()
-    if not eligible or not clean_facts(db,version['id'],limit=1,subjects=subjects):return False
-    if not db.execute('SELECT id FROM versions WHERE id=%s AND current FOR NO KEY UPDATE SKIP LOCKED',(version['id'],)).fetchone():
+        AND NOT EXISTS(SELECT 1 FROM climb_source_rebuilds h WHERE h.source_id=s.id AND h.released_at IS NULL)'''
+    version_args=(version['id'],)
+    if not db.execute(eligible,version_args).fetchone() or not clean_facts(db,version['id'],limit=1,subjects=subjects):
+        return False
+    if retry_busy:
+        # Repeated SKIP LOCKED misses can starve a climb behind continuous source
+        # work. Join the lock queue for the same bounded interval as proof reads.
+        from .climb_requirements import lock_source_version, SourceVersionBusy
+        try:
+            lock_source_version(db,version['id'])
+        except SourceVersionBusy as error:
+            raise ValueError('climb_review_source_busy') from error
+    elif not db.execute('SELECT id FROM versions WHERE id=%s AND current FOR NO KEY UPDATE SKIP LOCKED',version_args).fetchone():
+        raise ValueError('climb_review_source_busy')
+    # A pause, human review or source hold may have committed during the handoff.
+    if not db.execute(eligible,version_args).fetchone():
         raise ValueError('climb_review_source_busy')
     facts=paced(db,version['id'],clean_facts(db,version['id'],subjects=subjects))
     request=deliver(db,version,facts,reason(db))

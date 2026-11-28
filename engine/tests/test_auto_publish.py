@@ -70,6 +70,58 @@ class WhatReachesTheCatalogue(unittest.TestCase):
             self.assertTrue(all(d['note'].startswith('Automatic:') and d['input'].get('system') for d in decisions))
             db.rollback()
 
+    def test_busy_context_joins_the_source_queue_and_rechecks_pause_before_review(self):
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+
+        fixtures.save_settings(self, {'configuration': {}, 'revision': 1})
+        source, base = self.ready_fact()
+        with connect() as setup:
+            version = setup.execute('SELECT * FROM versions WHERE id=%s', (base['version_id'],)).fetchone()
+            subject = fact_revisions.bind_subject(setup, source['id'], {'key': base['subject_key']})
+            fact_revisions.materialize(setup, base, subject_id=subject,
+                observation=fact_revisions.observation_id(setup, source['id'], subject, base['field']))
+            setup.execute("UPDATE sources SET climb_workflow='requirements-v1',auto_publish=true WHERE id=%s", (source['id'],))
+
+        with connect() as holder, connect() as reviewer, ThreadPoolExecutor(max_workers=1) as pool:
+            lock = 'SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE'
+            holder.execute(lock, (version['id'],))
+            with self.assertRaisesRegex(ValueError, 'climb_review_source_busy'):
+                auto_publish.review_context(reviewer, version, [subject])
+            reviewer.execute("SET LOCAL lock_timeout='75ms'")
+            with self.assertRaisesRegex(ValueError, 'climb_review_source_busy'):
+                auto_publish.review_context(reviewer, version, [subject], retry_busy=True)
+            self.assertEqual(reviewer.execute('SHOW lock_timeout').fetchone()['lock_timeout'], '75ms')
+            reviewer.rollback()
+
+            def handoff():
+                reviewer_pid = reviewer.info.backend_pid
+                future = pool.submit(auto_publish.review_context, reviewer, version, [subject], retry_busy=True)
+                try:
+                    deadline = time.monotonic() + 2
+                    while time.monotonic() < deadline and not future.done():
+                        if holder.execute('SELECT pg_backend_pid()=ANY(pg_blocking_pids(%s)) AS waiting',
+                                          (reviewer_pid,)).fetchone()['waiting']:
+                            break
+                        time.sleep(0.01)
+                    else:
+                        self.fail('The deferred review did not enter the source-lock queue')
+                finally:
+                    holder.commit()
+                return future.result(timeout=5)
+
+            # A pause becomes visible just as the waiting review gets the lock.
+            holder.execute('UPDATE settings SET paused=true WHERE id=1')
+            with self.assertRaisesRegex(ValueError, 'climb_review_source_busy'):
+                handoff()
+            reviewer.rollback()
+            self.assertFalse(holder.execute('SELECT 1 FROM decisions WHERE fact_id=%s', (base['id'],)).fetchone())
+            holder.execute('UPDATE settings SET paused=false WHERE id=1')
+            holder.commit()
+            holder.execute(lock, (version['id'],))
+            self.assertTrue(handoff())
+            self.assertFalse(auto_publish.review_context(reviewer, version, [subject], retry_busy=True))
+
     def released(self, *facts, native=False, fresh=True, accepted=True, retired=False):
         """Fields released for each (subject, kind, field, value, uncertain) of an invented place."""
         source, base = self.ready_fact()

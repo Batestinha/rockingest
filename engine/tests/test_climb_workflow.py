@@ -546,8 +546,9 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             work.discover(db,f['version'])
             job=db.execute('SELECT * FROM climb_work WHERE subject_id=%s',(f['subject'],)).fetchone()
         with patch.object(assembly,'_snapshot_text',return_value=json.dumps(owner)),\
-             patch.object(auto_publish,'review_context',side_effect=ValueError(work.SOURCE_BUSY)):
+             patch.object(auto_publish,'review_context',side_effect=ValueError(work.SOURCE_BUSY)) as first:
             work.complete(str(job['id']),job['generation'])
+            self.assertFalse(first.call_args.kwargs.get('retry_busy'))
         with connect() as db:
             row=db.execute('SELECT *,retry_at>now() later FROM climb_work WHERE id=%s',(job['id'],)).fetchone()
             self.assertEqual((row['state'],row['blocker']),('pending',[work.SOURCE_BUSY]))
@@ -556,8 +557,10 @@ class ClimbWorkflowTests(ClimbDeliveryTests):
             self.assertEqual(row['attempts'],job['attempts'],'a wait is not an attempt')
             self.assertFalse(db.execute("SELECT 1 FROM audit WHERE resource_id=%s AND action='rocksuite.climb_work.failed'",(job['id'],)).fetchone())
         with patch.object(assembly,'_snapshot_text',return_value=json.dumps(owner)),\
-             patch.object(auto_publish,'review_context',side_effect=ValueError('another_error')),self.assertRaises(ValueError):
-            work.complete(str(job['id']),row['generation'])
+             patch.object(auto_publish,'review_context',side_effect=ValueError('another_error')) as retry:
+            with self.assertRaisesRegex(ValueError,'another_error'):
+                work.complete(str(job['id']),row['generation'])
+            self.assertTrue(retry.call_args.kwargs.get('retry_busy'), 'A deferred review must get a bounded source-lock turn')
 
     def test_a_busy_photo_proof_lock_defers_an_old_ticket_past_its_claimed_generation(self):
         from rockingest_engine import climb_assets, climb_work
