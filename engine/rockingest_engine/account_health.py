@@ -123,24 +123,32 @@ def work_retry_delay(connection_ids, states):
 
 
 def unpaid_quota_wait(db, unit):
-    """Seconds to recheck an unpaid refusal while every enabled account is cooling down."""
+    """Seconds to recheck an unpaid refusal while all of this task's routes are cooling down."""
     if unit['error_code'] != 'provider_rate_limited':
         return 0
-    # A connection that was enabled or recovered since the refusal gets ordinary
-    # route arbitration immediately. A retained native result can be consumed offline.
-    row = db.execute("""SELECT CASE WHEN count(*)>0 AND count(*)=count(c.key) THEN
-            least(60,ceil(extract(epoch FROM min(c.until_at)-now()))::int) END AS seconds
-        FROM provider_admissions p JOIN settings s ON s.id=1 AND NOT s.paused
-        CROSS JOIN LATERAL jsonb_array_elements(s.configuration->'connections') a
-        LEFT JOIN cooldowns c ON c.key='provider:'||(a->>'id')
-            AND position('rate_limit' in c.reason)>0 AND c.until_at>now()
+    from . import model_learning, provider_admission
+    request = db.execute("""SELECT p.*,u.id AS unit_id,u.kind AS unit_kind,u.version_id,s.configuration
+        FROM provider_admissions p JOIN units u ON u.id=p.work_id JOIN settings s ON s.id=1 AND NOT s.paused
         WHERE p.work_id=%s AND p.unit_attempt_at_request=%s AND p.state='waiting'
-          AND p.wait_code='provider_rate_limited' AND a->'enabled'='true'::jsonb
-          AND nullif(a->>'credential_file','') IS NOT NULL
+          AND p.wait_code='provider_rate_limited'
           AND NOT EXISTS (SELECT 1 FROM agent_attempts paid WHERE paid.unit_id=p.work_id
             AND (paid.state='running' OR (paid.state='succeeded' AND paid.output_blob IS NOT NULL)))""",
         (unit['id'], unit['attempt'] - 1)).fetchone()
-    return row['seconds'] or 0
+    if not request:
+        return 0
+    configuration = request.pop('configuration')
+    request.update(attempt=request['attempt'] + 1, pinned=None)
+    model_learning.decorate(db, configuration, [request])
+    # Include API fallbacks in the comparison. A usable fallback must return to
+    # normal arbitration when the subscriptions that usually take precedence cool down.
+    routes = provider_admission.options(configuration, request, [], subscription_guard=False)
+    keys = sorted({'provider:' + account['id'] for account, _ in routes})
+    if not keys:
+        return 0
+    row = db.execute("""SELECT least(60,ceil(extract(epoch FROM min(until_at)-now()))::int) AS seconds
+        FROM cooldowns WHERE key=ANY(%s::text[]) AND position('rate_limit' in reason)>0 AND until_at>now()
+        HAVING count(*)=%s""", (keys, len(keys))).fetchone()
+    return row['seconds'] if row else 0
 
 
 def schedule_quota_refresh(db):

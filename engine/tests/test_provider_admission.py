@@ -132,7 +132,12 @@ class AdmissionTests(unittest.TestCase):
         identifier = str(unit['id'])
         ticket = f'retry:{identifier}:1'
         key = 'provider:' + self.account['id']
+        config = copy.deepcopy(self.settings['configuration'])
+        # This API account is commissioned but has no route for the task yet.
+        api = {**self.account, 'id': uid(), 'provider': 'openai', 'access_type': 'api'}
+        config['connections'].append(api)
         with connect() as db:
+            db.execute('UPDATE settings SET configuration=%s WHERE id=1', (Jsonb(config),))
             db.execute("""UPDATE units SET error_code='provider_rate_limited',attempt=1,workflow_id=%s WHERE id=%s""",
                        (ticket, identifier))
             db.execute("""INSERT INTO provider_admissions(work_id,attempt,unit_attempt_at_request,task,needs_vision,
@@ -159,10 +164,9 @@ class AdmissionTests(unittest.TestCase):
                     self.assertTrue(59000 <= delayed['delay'] <= 61000)
                     self.assertEqual(db.execute('SELECT count(*) n FROM agent_attempts WHERE unit_id=%s',
                                                 (identifier,)).fetchone()['n'], 0)
-                    # A different enabled account can serve a fallback before the first account resets.
-                    prior = copy.deepcopy(self.settings['configuration'])
-                    config = copy.deepcopy(prior)
-                    config['connections'].append({**self.account, 'id': uid()})
+                    # Assigning this same account as a fallback lets the next retry run.
+                    config['routing']['tasks']['topo_verification']['fallbacks'].append(
+                        {**self.choice, 'provider': api['provider'], 'accessType': api['access_type']})
                     db.execute('UPDATE settings SET configuration=%s WHERE id=1', (Jsonb(config),))
                 workflows.retry_once(identifier, 1, 1)
                 schedule.assert_not_called()
@@ -170,7 +174,7 @@ class AdmissionTests(unittest.TestCase):
                 schedule.assert_called_once()
                 self.assertEqual(pending(), {'workflow_id': None, 'attempt': 1, 'receipt': None})
                 with connect() as db:
-                    db.execute('UPDATE settings SET configuration=%s WHERE id=1', (Jsonb(prior),))
+                    db.execute('UPDATE settings SET configuration=%s WHERE id=1', (Jsonb(self.settings['configuration']),))
                     db.execute('UPDATE units SET workflow_id=%s WHERE id=%s', (ticket + ':quota:3', identifier))
                     self.assertIn(unit['id'], [r['id'] for r in account_health.release_quota_waits(db, self.account)])
                     db.execute("UPDATE provider_admissions SET state='cancelled' WHERE work_id=%s", (identifier,))
