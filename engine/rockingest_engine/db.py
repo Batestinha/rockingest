@@ -267,11 +267,7 @@ def enqueue(db, name: str, key: str, args: list, *, queue='control', delay=0, pr
 
 
 def add_unit(db, version_id, kind, key, data):
-    unit_id = stable_id(version_id, kind, key)
-    db.execute('''INSERT INTO units(id,version_id,kind,input_key,input)
-                  VALUES(%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
-               (unit_id, version_id, kind, key, Jsonb(data)))
-    return unit_id
+    raise SchedulerRetired('ingestion_scheduler_retired')
 
 
 def dispatch_units(db, version_id, *, v2, ordering, climbs_only=False):

@@ -20,9 +20,21 @@ class RetirementTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn('unrecognized arguments', result.stderr)
 
+    def test_topo_cli_and_old_unit_runner_are_retired(self):
+        from rockingest_engine import workflows
+        self.assertFalse(hasattr(workflows, 'schedule_repair'))
+        self.assertFalse(hasattr(workflows, 'perform'))
+        for command in ('work', 'queue'):
+            with self.subTest(command=command):
+                result = subprocess.run([sys.executable, '-B', '-m', 'rockingest_engine.topo_repair', command],
+                                        capture_output=True, text=True, timeout=10)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('ingestion_scheduler_retired', result.stderr)
+
     def test_retired_publishers_never_touch_the_database(self):
         connection = Mock()
         for submit in (lambda: db.enqueue(connection, 'review', 'key', []),
+                       lambda: db.add_unit(connection, 'edition', 'extract', 'key', {}),
                        lambda: db.dispatch_units(connection, 'edition', v2=True, ordering=[]),
                        lambda: db.schedule_next(connection, 'edition')):
             with self.assertRaisesRegex(db.SchedulerRetired, 'ingestion_scheduler_retired'):

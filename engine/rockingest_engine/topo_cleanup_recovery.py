@@ -8,7 +8,6 @@ run its own bounded rounds (user, 2026-11-16: "when the budget is exhausted
 (3 rounds) escalate to more intelligent model if one exists").
 """
 import copy
-import time
 
 import jsonschema
 
@@ -19,11 +18,11 @@ RECIPE = 'topo-cleanup-recovery-v1'
 MASK_RECIPE = 'topo-native-ink-margin-v2'
 MASK_RECIPES = ('topo-native-ink-margin-v1', MASK_RECIPE)
 CANVAS_RECIPE = 'topo-native-ink-display-canvas-v1'
+SWEEP_SECONDS = 600
 MAX_ROUNDS = 2
 ESCALATION_POLICY = 'topo-escalation-v1'
 ESCALATION_TASK = 'topo_escalation'
 ESCALATION_ROUNDS = 2
-SWEEP_SECONDS = 600
 MAX_REGION_SHARE = .02
 MAX_MASK_SHARE = .12
 MAX_LOCALIZATION_PARTS = 64
@@ -306,11 +305,6 @@ def park_escalation(db, unit, code):
     return True
 
 
-def wake_parked(db):
-    return db.execute("""UPDATE units SET retry_at=NULL WHERE kind='climb_topo_verify' AND error_code=%s
-        AND receipt IS NULL AND workflow_id IS NULL AND input ? 'escalation' RETURNING id,version_id""", (PARKED,)).fetchall()
-
-
 def root_of(unit):
     data = unit['input']
     return (data.get('topoVerification') or {}).get('rootKey') or data.get('cleanupRootKey', unit['input_key'])
@@ -343,35 +337,3 @@ def escalate(db, unit):
             'policy': ESCALATION_POLICY, 'task': ESCALATION_TASK, 'repairRound': number,
             'reason': 'repair_budget_exhausted', 'acceptedCoverage': False})
     return 'escalation_queued'
-
-
-_swept = [float('-inf')]
-
-
-def sweep(db, *, clock=time.monotonic):
-    """Escalate photos that spent their budget before an escalation model was chosen."""
-    if clock() - _swept[0] < SWEEP_SECONDS or not escalation_route(db):
-        return 0
-    _swept[0] = clock()
-    if escalation_available(db):
-        woken = wake_parked(db)
-        if woken:
-            audit(db, None, 'topo.escalation_woken', None, {'units': len(woken)})
-    from .climb_topo_review import keys
-    # Before escalation existed, a spent review step was recorded as an unresolved localization.
-    rows = db.execute("""SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id AND v.current
-        JOIN sources s ON s.id=v.source_id AND s.retired_at IS NULL
-        WHERE u.kind='climb_topo_verify' AND u.receipt->>'outcome'='UNRESOLVED'
-        AND u.receipt->>'repairStatus' IN ('budget_exhausted','repair_localization_unresolved')
-        AND COALESCE((u.input->>'repairRound')::int,0)>=%s AND NOT u.input ? 'escalation'
-        ORDER BY u.ordinal""", (MAX_ROUNDS,)).fetchall()
-    queued = 0
-    for row in rows:
-        if not spent(row['input'], row['receipt']):
-            continue
-        latest = db.execute("""SELECT id FROM units WHERE version_id=%s AND kind='climb_topo_verify'
-            AND input_key=ANY(%s) ORDER BY ordinal DESC LIMIT 1""", (row['version_id'], keys(root_of(row)))).fetchone()
-        # Only the photo's current verdict; a newer review or repair already supersedes it.
-        if latest and latest['id'] == row['id'] and escalate(db, row):
-            queued += 1
-    return queued

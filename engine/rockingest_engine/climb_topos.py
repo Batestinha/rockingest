@@ -5,19 +5,15 @@ use the same bounded ink removal and independent quality check. Originals are
 immutable. A failed/unrun job never becomes a preservation decision.
 """
 import copy
-from datetime import datetime
 import hashlib
 import io
 import json
-import math
-import time
 
 import jsonschema
 from PIL import Image
 from psycopg.types.json import Jsonb
 
 from . import blobs
-from .operation_modes import unattended_sql
 from .db import add_unit, connect, enqueue
 from .fact_revisions import wire_digest
 from . import topo_cleanup_recovery as recovery
@@ -195,193 +191,6 @@ def original_pdf_photo(original):
                 if x1>x0 and y1>y0: matches.append(((right-left)*(bottom-top),rgb[max(0,y0):min(height,y1),max(0,x0):min(width,x1)]))
             return min(matches,key=lambda p:p[0])[1] if matches else None
         finally: page.close()
-
-
-PASS_LIMIT = 16  # versions one selection may pass over before the run ends
-
-
-BACKGROUND_THROTTLE = '/run/topomare/workload-summary/background-throttle.json'
-IO_BUSY_AT = 5.0
-PRESSURE_MAX_AGE_SECONDS = 30
-PRESSURE_MIRROR_LAG_SECONDS = 45
-PRESSURE_MIRROR_WAIT_SECONDS = 5.5
-
-
-def _fresh_observation(value, now):
-    if not isinstance(value, str):
-        return False
-    try:
-        observed = datetime.fromisoformat(value)
-        return observed.tzinfo is not None and abs(now - observed.timestamp()) <= PRESSURE_MAX_AGE_SECONDS
-    except (ValueError, OverflowError, OSError):
-        return False
-
-
-def _mirror_lag(value, now):
-    """Only a recently valid primary sample can be waiting for the 5s public mirror."""
-    if not isinstance(value, str):
-        return False
-    try:
-        observed = datetime.fromisoformat(value)
-        return (observed.tzinfo is not None
-                and PRESSURE_MAX_AGE_SECONDS < now - observed.timestamp() <= PRESSURE_MIRROR_LAG_SECONDS)
-    except (ValueError, OverflowError, OSError):
-        return False
-
-
-def host_busy(*, load=None, state_path=BACKGROUND_THROTTLE, now=None, deadline=None, _retry=True):
-    """Admit the next cleanup only with a fresh public guard reading and room under the configured load limit."""
-    import os
-    from .topo_repair import WORK_LOAD_LIMIT
-    load1 = (load or os.getloadavg)()[0]
-    if load1 >= WORK_LOAD_LIMIT:
-        return 'load %.2f >= %.2f' % (load1, WORK_LOAD_LIMIT)
-    try:
-        # Open by name on each admission: Platform atomically replaces this file.
-        with open(state_path) as handle:
-            state = json.load(handle)
-    except (OSError, ValueError):
-        return 'host pressure summary unavailable'
-    now = time.time() if now is None else now
-    if (not isinstance(state, dict) or state.get('schemaVersion') != 'topomare.background-throttle.v1'
-            or not _fresh_observation(state.get('observedAt'), now)):
-        return 'host pressure summary invalid or stale'
-    signals = state.get('signals')
-    guard = signals.get('pressureGuard') if isinstance(signals, dict) else None
-    if not isinstance(guard, dict):
-        return 'host pressure guard unavailable or stale'
-    fresh = _fresh_observation(guard.get('observedAt'), now)
-    lag = not fresh and _retry and _mirror_lag(guard.get('observedAt'), now)
-    if not fresh and not lag:
-        return 'host pressure guard unavailable or stale'
-    io10, streak, emergency = signals.get('protectedIo'), guard.get('consecutiveIoSamples'), guard.get('emergencyMode')
-    starving, throttled = state.get('starving'), state.get('throttled')
-    if (type(io10) not in (int, float) or not 0 <= io10 <= 100 or not math.isfinite(io10)
-            or type(streak) is not int or streak < 0
-            or any(type(flag) is not bool for flag in (emergency, starving, throttled))):
-        return 'host pressure guard invalid'
-    if io10 >= IO_BUSY_AT or streak or emergency:
-        return f'io {io10:.2f}, consecutive {streak}, emergency {emergency}'
-    if starving or throttled:
-        return 'host background work is being held'
-    if lag:
-        # Platform refreshes the primary every ~31s and mirrors it every 5s.
-        # Wait once only in this narrow gap; never admit using the old reading.
-        remaining = PRESSURE_MIRROR_WAIT_SECONDS if deadline is None else min(
-            PRESSURE_MIRROR_WAIT_SECONDS, deadline - time.monotonic())
-        if remaining <= 0:
-            return 'host pressure guard unavailable or stale'
-        time.sleep(remaining)
-        return host_busy(load=load, state_path=state_path,
-                         now=None if now is None else now + remaining,
-                         deadline=deadline, _retry=False)
-    return None
-
-
-def work(model, deadline):
-    """Native timer lane; no provider call or long transaction while inpainting."""
-    from .topo_repair import RepairYielded
-    with connect() as lock:
-        # This session lock spans slow image processing, not a transaction.
-        # An idle transaction would be killed after 60 seconds, silently
-        # releasing exclusivity while the cleanup worker is still running.
-        lock.autocommit = True
-        if not lock.execute("SELECT pg_try_advisory_lock(hashtextextended('climb-topo-cleanup',0)) held").fetchone()['held']: return
-        try:
-            # Versions whose cleanups preparation() admitted none of in this run (see below).
-            passed = []
-            check_final_line = True
-            while time.monotonic() < deadline:
-                busy = host_busy(deadline=deadline)
-                if busy:
-                    # Background work yields to the people using the apps (user rule 2026-11-09); the timer starts it again.
-                    print('photo cleanup stops for this run:', busy, flush=True)
-                    return
-                if time.monotonic() >= deadline:
-                    return
-                with connect() as db:
-                    if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']: return
-                    from .climb_work import preparation_sql
-                    from .climb_work_order import preparation,record_admission
-                    unit = None
-                    if check_final_line:
-                        from .climb_release import final_line_cleanup
-                        unit = final_line_cleanup(db)
-                        check_final_line = False
-                    for _ in range(PASS_LIMIT):
-                        if unit:
-                            break
-                        # Match interpretation admission: finish the oldest source
-                        # family first, including files discovered by that source.
-                        # Assembly timing must not reorder sources' image work.
-                        # The requirement boundary applies before LIMIT: the lane
-                        # picks one unit and preparation() ranks only that unit's
-                        # version, so a version whose cleanups no requirement needs
-                        # stopped the whole lane (Cabo's last 4, 2026-11-20 12:49:
-                        # nothing ran for any source, 953 cleanups waiting).
-                        first = db.execute("""SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id
-                            JOIN sources s ON s.id=v.source_id LEFT JOIN sources parent ON parent.id=s.parent_id
-                            LEFT JOIN units photo_root ON photo_root.version_id=u.version_id
-                                AND photo_root.kind='climb_topo_cleanup' AND photo_root.input_key=u.input->>'cleanupRootKey'
-                            WHERE u.kind='climb_topo_cleanup' AND u.receipt IS NULL
-                            AND v.current AND s.retired_at IS NULL AND """+unattended_sql()+"""
-                            AND (u.retry_at IS NULL OR u.retry_at<=now())
-                            AND NOT (u.version_id=ANY(%s::uuid[])) AND """+preparation_sql('u')+"""
-                            ORDER BY coalesce(parent.created_at,s.created_at),s.created_at,
-                                coalesce(photo_root.ordinal,u.ordinal),u.ordinal LIMIT 1""", (passed,)).fetchone()
-                        if not first: break
-                        unit = preparation(db, first, ['climb_topo_cleanup'])
-                        if unit: break
-                        # Nothing admissible there after all: the next source's photos go on.
-                        passed.append(str(first['version_id']))
-                    if unit:
-                        record_admission(db, unit)
-                if not unit: return
-                def checkpoint():
-                    if time.monotonic() >= deadline: raise RepairYielded()
-                    with connect() as db:
-                        if db.execute('SELECT paused FROM settings WHERE id=1').fetchone()['paused']: raise RepairYielded()
-                try:
-                    if unit['input'].get('reusePreparationId'):
-                        with connect() as db:
-                            prior=db.execute('SELECT input,receipt FROM units WHERE id=%s AND version_id=%s',
-                                (unit['input']['reusePreparationId'],unit['version_id'])).fetchone()
-                            if (not prior or not prior['receipt'] or not prior['receipt'].get('preparation')
-                                    or prior['input']['originalSha256']!=unit['input']['originalSha256']):
-                                raise ValueError('topo_reuse_proof_binding')
-                            result = None
-                            if display_ready(prior['receipt']):
-                                asset=db.execute('SELECT * FROM climb_media_assets WHERE asset_id=%s',
-                                    (prior['receipt']['assetId'],)).fetchone()
-                                result={**prior['input']['result'],'imageBlob':asset['image_blob'],
-                                    'imageSha256':asset['sha256'],'width':asset['width'],'height':asset['height'],
-                                    'lines':unit['input']['lines'],'reusedVerificationId':unit['input']['reusePreparationId']}
-                        if result is None:
-                            result = clean(unit['input'], model, checkpoint)
-                    elif unit['input'].get('sourceLineRegistration'):
-                        with connect() as db:
-                            result = registration.result(db, unit)
-                    else:
-                        result = clean(unit['input'], model, checkpoint)
-                    checkpoint()
-                    with connect() as db:
-                        db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s AND receipt IS NULL',
-                                   (Jsonb(result), unit['id']))
-                        from .climb_topo_review import input_for
-                        add_unit(db, unit['version_id'], 'climb_topo_verify', unit['input_key'], input_for({
-                            **unit['input'], 'cleanupId': str(unit['id']), 'result': result,
-                            'images': [unit['input']['imageBlob'], result['imageBlob']]},
-                            unit['input'].get('cleanupRootKey', unit['input_key']), unit['input_key']))
-                        enqueue(db, 'advance_source', 'topo-cleaned:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])
-                    print('climb topo cleaned', unit['id'], result['maskOutcome'], flush=True)
-                except RepairYielded: return
-                except Exception as error:
-                    with connect() as db:
-                        db.execute("UPDATE units SET attempt=attempt+1,error_code=%s,retry_at=now()+interval '1 hour' WHERE id=%s AND receipt IS NULL",
-                                   ('topo_cleanup_failed:'+type(error).__name__, unit['id']))
-                    print('climb topo remains pending', unit['id'], type(error).__name__, flush=True)
-        finally:
-            lock.execute("SELECT pg_advisory_unlock(hashtextextended('climb-topo-cleanup',0))")
 
 
 VERIFY_SCHEMA = {'type': 'object', 'properties': {
