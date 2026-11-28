@@ -227,15 +227,31 @@ class AdmissionTests(unittest.TestCase):
                 self.assertEqual(pending()['workflow_id'], ticket + ':quota:2')
                 schedule.assert_not_called()
                 with connect() as db:
-                    delayed = db.execute('''SELECT name,status,queue_name,delay_until_epoch_ms-created_at AS delay
+                    delayed = db.execute('''SELECT name,status,queue_name,priority,delay_until_epoch_ms-created_at AS delay
                         FROM dbos.workflow_status WHERE workflow_uuid=%s''', (ticket + ':quota:2',)).fetchone()
                     self.assertEqual((delayed['name'], delayed['status'], delayed['queue_name']), ('retry','DELAYED','control'))
-                    self.assertTrue(59000 <= delayed['delay'] <= 61000)
+                    self.assertGreater(delayed['priority'], 0, 'Source advancement must precede parked quota checks')
+                    self.assertTrue(119000 <= delayed['delay'] <= 121000)
                     self.assertEqual(db.execute('SELECT count(*) n FROM agent_attempts WHERE unit_id=%s',
                                                 (identifier,)).fetchone()['n'], 0)
                     # Assigning this same account as a fallback lets the next retry run.
                     config['routing']['tasks']['topo_verification']['fallbacks'].append(
                         {**self.choice, 'provider': api['provider'], 'accessType': api['access_type']})
+                    # Use the real routing-change consumer. Its digest and delayed deadlines
+                    # are isolated from the other tests that share this database.
+                    from rockingest_engine import completion_policy
+                    with db.transaction(force_rollback=True):
+                        old = db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
+                        digest = completion_policy.routing_digest(db, old['configuration'])
+                        db.execute('''INSERT INTO routing_epoch(id,digest) VALUES(1,%s)
+                            ON CONFLICT(id) DO UPDATE SET digest=excluded.digest''', (digest,))
+                        db.execute('UPDATE settings SET configuration=%s WHERE id=1', (Jsonb(config),))
+                        completion_policy.reopen_on_routing_change(db)
+                        due = db.execute('''SELECT q.status,q.delay_until_epoch_ms<=
+                            (extract(epoch FROM clock_timestamp())*1000)::bigint AS due,
+                            u.retry_at<=clock_timestamp() AS visible FROM units u JOIN dbos.workflow_status q
+                            ON q.workflow_uuid=u.workflow_id WHERE u.id=%s''',(identifier,)).fetchone()
+                        self.assertEqual(due, {'status': 'DELAYED', 'due': True, 'visible': True})
                     db.execute('UPDATE settings SET configuration=%s WHERE id=1', (Jsonb(config),))
                 workflows.retry_once(identifier, 1, 1)
                 schedule.assert_not_called()
@@ -261,6 +277,45 @@ class AdmissionTests(unittest.TestCase):
         finally:
             with connect() as db:
                 db.execute('DELETE FROM cooldowns WHERE key=%s', (key,))
+
+    def test_long_quota_wait_observes_the_first_reset_and_wakes_the_exact_direct_task_on_restoration(self):
+        from rockingest_engine import account_health
+        from rockingest_engine.db import enqueue
+        unit = self.unit('climb_topo_verify')
+        identifier = str(unit['id'])
+        base = f'retry:{identifier}:3:quota:'
+        key = 'provider:' + self.account['id']
+        with connect() as db, db.transaction(force_rollback=True):
+            for check in (17, 18):
+                enqueue(db, 'retry', base + str(check), [identifier, 3, check], delay=600, priority=1)
+            current = db.execute("""UPDATE units SET attempt=3,error_code='provider_rate_limited',
+                retry_at=now()+interval '10 minutes',workflow_id=%s WHERE id=%s RETURNING *""",
+                (base + '18', identifier)).fetchone()
+            db.execute("""INSERT INTO provider_admissions(work_id,attempt,unit_attempt_at_request,task,
+                needs_vision,quality_first,route_offset,wait_code) VALUES(%s,0,2,'topo_verification',
+                true,true,0,'provider_rate_limited')""", (identifier,))
+            db.execute("INSERT INTO cooldowns VALUES(%s,now()+interval '2 days','subscription_rate_limited')", (key,))
+            self.assertEqual([account_health.unpaid_quota_wait(db, current, quota_check=n) for n in (0,1,2,3,4,1900)],
+                             [60,120,240,480,600,600])
+            db.execute("UPDATE cooldowns SET until_at=now()+interval '23 seconds' WHERE key=%s", (key,))
+            self.assertEqual(account_health.unpaid_quota_wait(db, current, quota_check=18), 23)
+
+            def ready():
+                return [r['workflow_uuid'] for r in db.execute("""SELECT workflow_uuid FROM dbos.workflow_status
+                    WHERE workflow_uuid=ANY(%s) AND delay_until_epoch_ms<=(extract(epoch FROM clock_timestamp())*1000)::bigint""",
+                    ([base+'17',base+'18'],)).fetchall()]
+
+            account_health.wake_parked_quota_checks(db, ['parser_repair'])
+            db.execute('UPDATE settings SET paused=true WHERE id=1')
+            account_health.wake_parked_quota_checks(db)
+            self.assertEqual(ready(), [])
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute('DELETE FROM cooldowns WHERE key=%s', (key,))
+            account_health.release_quota_waits(db, self.account)
+            self.assertEqual(ready(), [base+'18'])
+            row = db.execute("""SELECT workflow_id,receipt,attempt,retry_at<=clock_timestamp() AS due
+                FROM units WHERE id=%s""", (identifier,)).fetchone()
+            self.assertEqual(row, {'workflow_id': base+'18', 'receipt': None, 'attempt': 3, 'due': True})
 
     def session(self,stack):
         db=stack.enter_context(connect());db.autocommit=True

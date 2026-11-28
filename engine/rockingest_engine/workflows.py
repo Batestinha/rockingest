@@ -1125,7 +1125,7 @@ def advance_source_workflow(version_id:str,unit_id:str):
 
 def _park_unpaid_retry(db, unit, quota_check, *, initial_refusal=False):
     from .account_health import unpaid_quota_wait
-    delay = unpaid_quota_wait(db, unit, initial_refusal=initial_refusal)
+    delay = unpaid_quota_wait(db, unit, initial_refusal=initial_refusal, quota_check=quota_check)
     if not delay:
         return 0
     unit_id = str(unit['id'])
@@ -1134,7 +1134,9 @@ def _park_unpaid_retry(db, unit, quota_check, *, initial_refusal=False):
     key = f'retry:{unit_id}:{attempt}:quota:{next_check}'
     db.execute("""UPDATE units SET workflow_id=%s,attempt=%s,error_code='provider_rate_limited',
                   retry_at=now()+make_interval(secs=>%s) WHERE id=%s""", (key, attempt, delay, unit_id))
-    enqueue(db, 'retry', key, [unit_id, attempt, next_check], delay=delay)
+    # The ordinary control queue uses priority zero. Source advances and
+    # maintenance must get their turn before a background availability check.
+    enqueue(db, 'retry', key, [unit_id, attempt, next_check], delay=delay, priority=1)
     return delay
 
 

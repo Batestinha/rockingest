@@ -305,7 +305,9 @@ class AccountHealthTests(unittest.TestCase):
         from psycopg.types.json import Jsonb
         with connect() as db:
             db.execute('SET LOCAL search_path=pg_temp')
-            db.execute('CREATE TEMP TABLE settings(id int,configuration jsonb) ON COMMIT DROP')
+            db.execute('CREATE TEMP TABLE settings(id int,configuration jsonb,paused boolean DEFAULT false) ON COMMIT DROP')
+            db.execute('''CREATE TEMP TABLE provider_admissions(work_id uuid,unit_attempt_at_request int,
+                task text,state text,wait_code text) ON COMMIT DROP''')
             db.execute('CREATE TEMP TABLE cooldowns(key text,until_at timestamptz,reason text) ON COMMIT DROP')
             db.execute('CREATE TEMP TABLE sources(id uuid,retired_at timestamptz) ON COMMIT DROP')
             db.execute('CREATE TEMP TABLE versions(id uuid,source_id uuid,current boolean) ON COMMIT DROP')

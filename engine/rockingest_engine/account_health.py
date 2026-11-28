@@ -122,7 +122,7 @@ def work_retry_delay(connection_ids, states):
     return max(1, min(waits)) if waits else 60
 
 
-def unpaid_quota_wait(db, unit, *, initial_refusal=False):
+def unpaid_quota_wait(db, unit, *, initial_refusal=False, quota_check=0):
     """Seconds to recheck an unpaid refusal while all of this task's routes are cooling down."""
     if not initial_refusal and unit['error_code'] != 'provider_rate_limited':
         return 0
@@ -147,9 +147,12 @@ def unpaid_quota_wait(db, unit, *, initial_refusal=False):
     keys = sorted({'provider:' + account['id'] for account, _ in routes})
     if not keys:
         return 0
-    row = db.execute("""SELECT least(60,ceil(extract(epoch FROM min(until_at)-now()))::int) AS seconds
+    # Repeated observations of the same unpaid attempt should not fill the
+    # control queue while the provider has given every route a distant reset.
+    probe_seconds = min(600, 60 * 2 ** min(quota_check, 4))
+    row = db.execute("""SELECT least(%s,ceil(extract(epoch FROM min(until_at)-now()))::int) AS seconds
         FROM cooldowns WHERE key=ANY(%s::text[]) AND position('rate_limit' in reason)>0 AND until_at>now()
-        HAVING count(*)=%s""", (keys, len(keys))).fetchone()
+        HAVING count(*)=%s""", (probe_seconds, keys, len(keys))).fetchone()
     return row['seconds'] if row else 0
 
 
@@ -204,6 +207,30 @@ def quota_restored(snapshot):
     return True
 
 
+def wake_parked_quota_checks(db, tasks=None):
+    """Bring forward the current timers on a routing change or an early native reset."""
+    # Lock the unit first. DBOS owns the delayed-to-enqueued transition; only
+    # its deadline changes. Each awakened timer rechecks the real routes.
+    db.execute("""WITH parked AS MATERIALIZED (
+        SELECT u.id,u.workflow_id FROM provider_admissions p JOIN units u ON u.id=p.work_id
+        JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
+        JOIN dbos.workflow_status q ON q.workflow_uuid=u.workflow_id
+        WHERE p.state='waiting' AND p.wait_code='provider_rate_limited'
+          AND p.unit_attempt_at_request=u.attempt-1 AND u.error_code='provider_rate_limited'
+          AND u.receipt IS NULL AND v.current AND s.retired_at IS NULL
+          AND NOT (SELECT paused FROM settings WHERE id=1)
+          AND (%s::text[] IS NULL OR p.task=ANY(%s::text[]))
+          AND q.name='retry' AND q.queue_name='control' AND q.status='DELAYED'
+          AND q.workflow_uuid LIKE 'retry:'||u.id::text||':'||u.attempt::text||':quota:%%'
+          AND q.delay_until_epoch_ms>(extract(epoch FROM statement_timestamp())*1000)::bigint
+        ORDER BY u.id FOR UPDATE OF u SKIP LOCKED
+    ), woken AS (
+        UPDATE dbos.workflow_status q SET delay_until_epoch_ms=(extract(epoch FROM statement_timestamp())*1000)::bigint,
+            updated_at=(extract(epoch FROM statement_timestamp())*1000)::bigint FROM parked
+        WHERE q.workflow_uuid=parked.workflow_id AND q.status='DELAYED' RETURNING parked.id)
+        UPDATE units u SET retry_at=statement_timestamp() FROM woken WHERE u.id=woken.id""", (tasks, tasks))
+
+
 def release_quota_waits(db, account):
     """Restore normal arbitration; old delayed retries become harmless no-ops."""
     from .provider import configured_accounts
@@ -212,12 +239,14 @@ def release_quota_waits(db, account):
     tasks = {'understand': 'topo_extraction', 'review_interpretation': 'topo_verification',
              'repair_interpretation': 'fact_correction', 'diagnose_interpretation': 'fact_correction',
              'format_interpretation': 'fact_correction'}
-    kinds = [kind for kind, task in tasks.items() if task in routes and any(
-        a['id'] == account['id'] for choice in [routes[task]['primary'], *routes[task].get('fallbacks', [])]
-        if choice for a in configured_accounts(row['configuration'], choice))]
-    if not kinds:
+    from climbing_ingest_worker.task_routing import configurations
+    compatible = [task for task, policy in routes.items() if any(
+        a['id'] == account['id'] for choice in configurations(policy)
+        for a in configured_accounts(row['configuration'], choice))]
+    if not compatible:
         return []
-    return db.execute("""WITH waiting AS (
+    kinds = [kind for kind, task in tasks.items() if task in compatible]
+    released = db.execute("""WITH waiting AS (
         SELECT u.id FROM units u JOIN versions v ON v.id=u.version_id
         JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
         AND u.kind=ANY(%s) AND u.receipt IS NULL
@@ -229,6 +258,8 @@ def release_quota_waits(db, account):
         ORDER BY u.ordinal FOR UPDATE OF u SKIP LOCKED)
         UPDATE units u SET workflow_id=NULL,retry_at=NULL FROM waiting w
         WHERE u.id=w.id RETURNING u.id""", (kinds,)).fetchall()
+    wake_parked_quota_checks(db, compatible)
+    return released
 
 
 def apply_quota_snapshot(db, account, body, snapshot):

@@ -295,6 +295,8 @@ def reopen_on_routing_change(db):
         DO UPDATE SET digest=excluded.digest,updated_at=now()""", (current,))
     if not prior:
         return []
+    from .account_health import wake_parked_quota_checks
+    wake_parked_quota_checks(db)
     from .db import audit
     reopened = []
     versions = db.execute("""SELECT DISTINCT i.version_id FROM interpretation_units i JOIN versions v ON v.id=i.version_id
