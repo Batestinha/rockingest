@@ -357,9 +357,6 @@ def sweep(db, *, clock=time.monotonic):
         woken = wake_parked(db)
         if woken:
             audit(db, None, 'topo.escalation_woken', None, {'units': len(woken)})
-            from .climb_execution import hand_off
-            for version_id in sorted({str(r['version_id']) for r in woken}):
-                hand_off(version_id)
     from .climb_topo_review import keys
     # Before escalation existed, a spent review step was recorded as an unresolved localization.
     rows = db.execute("""SELECT u.* FROM units u JOIN versions v ON v.id=u.version_id AND v.current

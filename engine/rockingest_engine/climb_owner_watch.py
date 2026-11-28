@@ -110,8 +110,3 @@ def reconcile_once(version_id,attempt=0):
         with connect() as db:
             enqueue(db,'reconcile_climb_inventory',f'reconcile-climbs:{version_id}:{int(time.time())//60}:retry:{attempt+1}',
                 [version_id,attempt+1],queue='climbs',delay=min(3600,60*2**min(attempt,6)))
-
-
-@DBOS.workflow(name='reconcile_climb_inventory',max_recovery_attempts=None)
-def reconcile_workflow(version_id:str,attempt:int=0):
-    reconcile_once(version_id,attempt)

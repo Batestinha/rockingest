@@ -114,7 +114,7 @@ class ReloadHealthTest(unittest.TestCase):
             self.assertEqual(sum(c.args[0] for c in sleeper.call_args_list), 180)
 
     def test_stopped_or_wrong_release_containers_fail_immediately(self):
-        bad_labels = self.snapshot()[5]['labels'] | {'com.docker.compose.config-hash': 'previous-config'}
+        bad_labels = self.snapshot()[tuple(deploy.ENGINE_SERVICE_IMAGES).index('api')]['labels'] | {'com.docker.compose.config-hash': 'previous-config'}
         for changes in ({'status': 'exited'}, {'image': 'previous-image'}, {'labels': bad_labels}):
             with self.subTest(changes=changes), self.runtime([self.snapshot(**changes)]) as (_, reloads, _, _, sleeper):
                 with self.assertRaises(RuntimeError):

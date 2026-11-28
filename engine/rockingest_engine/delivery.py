@@ -156,8 +156,3 @@ def deliver_once(delivery_id, attempt):
         db.execute("UPDATE deliveries SET state='reviewed',error_code='raw_fact_delivery_retired' WHERE id=%s", (delivery_id,))
         from .climb_assembly import request
         request(db, row['version_id'])
-
-
-@DBOS.workflow(name='deliver', max_recovery_attempts=None)
-def deliver_workflow(delivery_id: str, attempt: int):
-    deliver_once(delivery_id, attempt)

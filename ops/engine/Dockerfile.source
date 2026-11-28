@@ -4,7 +4,7 @@ FROM rockingest-engine-runtime AS engine-dependencies
 USER 0:0
 RUN apt-get update && apt-get install -y --no-install-recommends chromium && rm -rf /var/lib/apt/lists/*
 COPY engine/requirements.txt /app/requirements.txt
-RUN python -m pip install --no-cache-dir -r /app/requirements.txt
+RUN rm -f /app/engine/rockingest_engine/recovery_intents.py && python -m pip install --no-cache-dir -r /app/requirements.txt
 USER 62005:62005
 
 FROM rockingest-node-toolchain AS climb-assembly

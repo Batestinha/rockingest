@@ -849,9 +849,3 @@ def run_account(identifier):
                 return max(1, int(getattr(error, 'retry_after', 5)))
         with connect() as db:
             db.execute("UPDATE account_tasks SET state='failed',error_code=%s,public='{}',login_code=NULL WHERE id=%s AND state<>'cancelled'", (code, identifier))
-
-
-@DBOS.workflow(name='account', max_recovery_attempts=None)
-def account_workflow(identifier: str):
-    while delay := run_account(identifier):
-        DBOS.sleep(delay)

@@ -20,23 +20,6 @@ class MigrationOnlyTest(unittest.TestCase):
             self.assertEqual(deploy.engine_compose_arguments(), ['--file', str(deploy.CURRENT / 'ops/production/compose.engine.yaml')])
         self.assertEqual(deploy.ROLES['engine'][0], 'ROCKINGEST_ENGINE_IMAGE')
 
-    def test_engine_release_becomes_the_parser_baseline(self):
-        with tempfile.TemporaryDirectory() as directory:
-            config=Path(directory)/'config.json';config.write_text(json.dumps({'repository':'/repo'}))
-            commit='a'*40;calls=[]
-            def run(*args,**kwargs):
-                calls.append(args)
-                if 'list-heads' in args:return commit+' refs/heads/main'
-                if 'inspect' in args:return 'sha256:'+'b'*64
-                return '{}'
-            with patch.object(deploy,'PARSER_CONFIG',config),patch.object(deploy,'run',side_effect=run):
-                deploy.register_parser_release(commit,Path('/bundle'))
-            self.assertIn(f'refs/heads/main:refs/heads/engine-releases/{commit}',calls[1])
-            self.assertEqual(calls[-1][-3:],('rockingest_engine.parser_release',commit,'sha256:'+'b'*64))
-            # A failed registration must not undo a release that is already active.
-            with patch.object(deploy,'PARSER_CONFIG',config),patch.object(deploy,'run',side_effect=RuntimeError('no')):
-                deploy.register_parser_release(commit,Path('/bundle'))
-
     def test_a_release_cannot_silently_remove_a_landed_parser_improvement(self):
         from types import SimpleNamespace
         with patch.object(deploy,'run',return_value='c'*40+'\n'),patch.object(deploy.subprocess,'run',return_value=SimpleNamespace(returncode=1)):

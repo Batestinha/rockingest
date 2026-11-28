@@ -149,40 +149,6 @@ def request(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb
         ON CONFLICT(version_id) DO UPDATE SET generation=climb_assembly_requests.generation+1''', (version_id,))
 
 
-def maintain(db):
-    from .climb_work import maintain as maintain_work
-    maintain_work(db)
-    # Bounded owner reconciliation also notices permanent identity merges and human enrichment.
-    due=db.execute("""SELECT v.id FROM versions v JOIN climb_reconciliation c ON c.source_id=v.source_id
-        LEFT JOIN climb_assembly_requests q ON q.version_id=v.id WHERE v.current
-        AND c.checked_at<now()-interval '10 minutes' AND coalesce(q.generation,0)=coalesce(q.queued_generation,0)
-        AND coalesce(q.completed_generation,0)>=coalesce(q.queued_generation,0)
-        ORDER BY c.checked_at LIMIT 2""").fetchall()
-    from .climb_work import enabled
-    for row in due:
-        if enabled(db,row['id']):
-            enqueue(db,'reconcile_climb_inventory',f"reconcile-climbs:{row['id']}:{int(time.time())//600}",
-                [str(row['id']),0],queue='climbs')
-        else:request(db,row['id'])
-    rows = db.execute('''SELECT q.* FROM climb_assembly_requests q JOIN versions v ON v.id=q.version_id
-        JOIN sources s ON s.id=v.source_id WHERE q.generation>q.queued_generation AND v.current
-        AND v.sha256 IS NOT NULL AND (s.retired_at IS NULL OR EXISTS(SELECT 1 FROM climb_withdrawal_requests w WHERE w.source_id=s.id)) ORDER BY q.version_id LIMIT 4 FOR UPDATE OF q SKIP LOCKED''').fetchall()
-    for row in rows:
-        from .climb_work import enabled, discover
-        from .source_attachments import version_is_attachment
-        if version_is_attachment(db, row['version_id']):
-            db.execute('UPDATE climb_assembly_requests SET queued_generation=generation,completed_generation=generation WHERE version_id=%s', (row['version_id'],))
-            continue
-        if enabled(db, row['version_id']) and not db.execute('''SELECT 1 FROM versions v
-            JOIN climb_withdrawal_requests w ON w.source_id=v.source_id WHERE v.id=%s''',(row['version_id'],)).fetchone():
-            discover(db, row['version_id'])
-            db.execute('UPDATE climb_assembly_requests SET queued_generation=generation,completed_generation=generation WHERE version_id=%s', (row['version_id'],))
-            continue
-        enqueue(db, 'assemble_climbs', f"assemble-climbs:{row['version_id']}:{row['generation']}",
-                [str(row['version_id']), row['generation']], queue='delivery')
-        db.execute('UPDATE climb_assembly_requests SET queued_generation=%s WHERE version_id=%s', (row['generation'], row['version_id']))
-
-
 # A climb's readers (approved_rows, climb_proposals.proposed_rows) find its facts from its subjects' bindings, not from
 # every fact of the source: context() reads one ancestry level at a time (~5 reads per climb), and each read scanned
 # all ~60.5k facts of Cabo da Roca, then filtered them by binding (a text comparison its index cannot serve). Proven
@@ -1261,11 +1227,6 @@ def reconcile_inventory(db,version,owner):
         mark_many(db, owner_outcome_marks(prior['inventory'], prior['source_record_revisions'], owner['imports'], revisions))
 
 
-@DBOS.workflow(name='assemble_climbs', max_recovery_attempts=None)
-def assemble_workflow(version_id: str, generation: int):
-    assemble_once(version_id, generation)
-
-
 SEAL_CHECK_SECONDS = 120
 
 
@@ -1576,8 +1537,3 @@ def deliver_once(delivery_id, attempt):
         with connect() as db:
             db.execute("UPDATE climb_outbox SET state='waiting',attempt=%s,error_code=%s WHERE id=%s", (attempt+1, code[:200], delivery_id))
             enqueue(db, 'deliver_climb', f'deliver-climb:{delivery_id}:{attempt+1}', [delivery_id, attempt+1], queue='climb-delivery', delay=retry_delay(code, attempt))
-
-
-@DBOS.workflow(name='deliver_climb', max_recovery_attempts=None)
-def delivery_workflow(delivery_id: str, attempt: int):
-    deliver_once(delivery_id, attempt)

@@ -54,7 +54,16 @@ async def private_boundary(request: Request, call_next):
             UUID(request.headers.get('x-engine-actor', ''))
         except ValueError:
             return JSONResponse({'error': 'authenticated_actor_required'}, 403)
+    if request.method not in ('GET', 'HEAD', 'OPTIONS') and not (
+        request.method == 'POST' and request.url.path in ('/approval-seal', '/climb-seal', '/automation-control')
+    ):
+        return scheduler_retired()
     return await call_next(request)
+
+
+def scheduler_retired():
+    return JSONResponse({'error': 'ingestion_scheduler_retired',
+                         'message': 'The ingestion scheduler was retired. The workspace is read-only.'}, 410)
 
 
 @app.exception_handler(HTTPException)
@@ -66,12 +75,12 @@ async def known_error(request, error):
 def health():
     with connect() as db:
         db.execute('SELECT 1')
-    return {'ok': True, 'engine': 'dbos', 'workspace': 'active'}
+    return {'ok': True, 'engine': 'read-only', 'workspace': 'active', 'scheduler': 'retired'}
 
 
 @app.get('/workspace-state')
 def state():
-    return {'mode': 'active', 'engine': 'durable-v1', 'archiveAvailable': True}
+    return {'mode': 'active', 'engine': 'read-only', 'archiveAvailable': True, 'scheduler': 'retired'}
 
 
 @app.get('/sources-overview/v2')
@@ -792,24 +801,18 @@ async def climb_seal(request: Request):
 @app.get('/automation-control')
 def automation():
     with connect() as db:
-        row = db.execute('SELECT revision,paused FROM settings WHERE id=1').fetchone()
-    return {'state': 'suspended' if row['paused'] else 'active', 'revision': row['revision']}
+        row = db.execute('SELECT revision FROM settings WHERE id=1').fetchone()
+    return {'state': 'suspended', 'revision': row['revision']}
 
 
 @app.post('/automation-control')
 async def change_automation(request: Request):
     body = await request.json()
-    if body.get('action') not in ('suspend', 'continue'):
-        intake.fail('invalid_automation_action', 400)
-    with connect() as db:
-        row = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone()
-        paused = body['action'] == 'suspend'
-        if row['paused'] == paused:
-            return {'state':'suspended' if paused else 'active','revision':row['revision']}
-        if row['revision'] != body['expectedRevision']: intake.fail('settings_revision_changed')
-        db.execute('UPDATE settings SET paused=%s,revision=revision+1 WHERE id=1', (paused,))
-        audit(db, request.headers['x-engine-actor'], 'processing.' + body['action'], None, {})
-    return {'state': 'suspended' if paused else 'active', 'revision': row['revision'] + 1}
+    if body.get('action') == 'suspend':
+        return automation()
+    if body.get('action') == 'continue':
+        return scheduler_retired()
+    intake.fail('invalid_automation_action', 400)
 
 
 @app.get('/sources/{source_id}/monitoring')

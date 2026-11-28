@@ -48,6 +48,26 @@ class DirectDropInTest(unittest.TestCase):
                 self.assertEqual(dropin.read_text(), text)
                 run.assert_called_once_with('systemctl', 'daemon-reload')
 
+    def test_retirement_survives_reload_and_restores_dropins_on_failed_activation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            units = Path(directory)
+            dropin = units / 'topomare-rockingest.service.d' / 'direct.conf'
+            dropin.parent.mkdir()
+            engine = dropin.with_name('redesign-engine.conf')
+            engine.write_text('old service graph')
+            with patch.object(deploy, 'DROPIN', dropin), patch.object(deploy.os, 'access', return_value=True), \
+                    patch.object(deploy, 'activity_compose_arguments', return_value=[]), patch.object(deploy, 'run') as run:
+                previous = deploy.install_dropin(SOURCE)
+                conditions = [units / (name + '.service.d') / '90-retired-processing.conf'
+                              for name in deploy.RETIRED_PROCESSING_UNITS]
+                self.assertTrue(all('ExecCondition=/usr/bin/false' in path.read_text() for path in conditions))
+                self.assertNotIn('inference-', engine.read_text())
+                self.assertEqual(deploy.install_dropin(SOURCE), {})
+                deploy.restore_dropins(previous)
+                self.assertEqual(engine.read_text(), 'old service graph')
+                self.assertFalse(any(path.exists() for path in [dropin, *conditions]))
+                self.assertEqual(run.call_count, 2)
+
 
 if __name__ == '__main__':
     unittest.main()

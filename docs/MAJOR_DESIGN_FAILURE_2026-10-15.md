@@ -1,14 +1,14 @@
 # Major design failure in unattended Rockingest ingestion
 
-**Classification: major design failure. Status: open. Impact: blocks functional qualification of unattended ingestion.**
+**Rockingest never demonstrated unattended ingestion of the three complete sources. Rockingest retired the scheduler and recovery system on 28 November 2026.**
 
-Rockingest's promised outcome is correct, source-grounded facts ready for human review after a source is added, with the application owning extraction, verification, recovery and technical remediation. Cabo da Roca currently requires repeated engineering intervention and spends nearly all recorded processing time on corrections and verification while completing very little new work. This is an architecture and effectiveness failure, not an acceptable consequence of having no source-level deadline.
+In October, the system repeatedly needed engineering intervention on Cabo da Roca. In the November 28 observation, seven engine releases addressed stalls. Between 16:43 and 20:17 UTC the delivery ledger recorded one update and zero first-time climb deliveries. The formal 48-hour qualification never started. Rockingest removed the dispatcher and recovery loops, stopped its production workers, and kept the source evidence and delivery receipts available for review. The requirement for a replacement is recorded in the [complete-source qualification procedure](UNATTENDED_QUALIFICATION.md).
 
-The user explicitly requested this escalation on 15 October 2026. GitHub Issues is disabled in the private repository, so this escalation is maintained as a repository change for review. Required remediation must address end-to-end convergence and useful throughput, in addition to individual defects.
+The October 15 escalation recorded how little source material reached verified completion and how often engineers had to intervene.
 
 **Measured impact**
 
-The audited window was **2026-10-15 16:20:42–19:20:42 UTC**. These are historical measurements, not a claim about the live counters at issue creation.
+The audited window was **2026-10-15 16:20:42–19:20:42 UTC**.
 
 | Measure | Observed result |
 |---|---:|
@@ -26,29 +26,24 @@ The audited window was **2026-10-15 16:20:42–19:20:42 UTC**. These are histori
 | Calls on one Espinhaço constructed page | 55: 29 corrections and 26 verifications |
 | Recorded time attributable to those calls | 87.5 minutes |
 
-Correction and verification account for approximately **94% of recorded execution time**. The remaining wall time includes interruptions, deployment holds and queueing; it must not all be attributed to a single cause without evidence. All 96 recorded provider attempts had returned successfully by the diagnostic read. Request success did not establish semantic correctness.
+Correction and verification accounted for approximately **94% of recorded execution time**. Interruptions, deployment holds and queueing also contributed to elapsed time. All 96 provider calls had returned successfully by the time of the audit.
 
-The 1,323-page denominator includes both English and Portuguese constructed editions. The principal costly page contains two dense Espinhaço topo images. Its 55 calls cover multiple subdivisions and correction chains, rather than 55 identical requests. Page completion also requires all applicable work to finish, so accepted subdivisions do not necessarily increment the completed-page count. Neither distinction explains away the poor overall completion rate.
+The 1,323 constructed pages included English and Portuguese editions. The 55 calls on the Espinhaço page covered two dense topo images, several subdivisions and multiple correction chains. The page counter advanced only after all applicable work had finished. Baía's separate 20-page run reported 1,407 ready facts. Neither observation established complete, correct imports into Rockexplorer.
 
-Baía's existing 20-page run was reported complete with 1,407 ready facts. That result does not prove Cabo's correctness or an intervention-free end-to-end workflow.
+**Observed design faults**
 
-**Observed design faults and required corrective work**
+1. **First-pass acceptance was low.** Of 19 fresh drafts from the configured GPT-6 Luna extractor, 18 failed evidence checks or their first AI review. Findings included unsupported identity citations, attributes assigned to the wrong target, incorrect field meanings and duplicate references.
+2. **Small corrections triggered broad reviews.** Each correction could change at most six attributes. The next review reassessed coverage across the whole target region. Dense pages accumulated repeated rounds over grades, route ownership, circles, crosses and connecting lines.
+3. **Recovery kept repeating unresolved work.** The engine compared hashes of candidate content and issue text, kept a short history, subdivided work and rotated models. A wording change could conceal a recurring defect. Delayed corrections continued even at the maximum subdivision depth.
+4. **Job counts hid the cost of repair.** Fresh work received turns, but repair and verification consumed most of the measured execution time. One Espinhaço page accounted for 87.5 minutes.
+5. **Accepted reviews admitted incorrect relationships.** One accepted review duplicated Bloco Superior across pages. A subsequent consistency check withheld 45 affected facts and queued them for repair.
+6. **Status reports overstated progress.** Healthy services, completed calls and deployed fixes showed activity. The reports provided no proof that the outstanding climbs had reached Rockexplorer.
 
-1. **Low first-pass acceptance creates a growing repair load.** The 19 fresh drafts used the configured GPT-6 Luna extractor; 18 failed either evidence checks or their first AI review. Failures included unsupported identity citations, context attributes copied onto the wrong target, incorrect field meanings and duplicate references. Model/task assignments, evidence packaging and context must be evaluated together against native, source-grounded cases. Changing a model alone is not proven to solve the problem. Any model changes remain versioned and explicitly authorized; existing attempts must retain their pinned inputs and routing.
+The October audit traced these behaviors to `recovery.py`, `workflows.py`, `db.py`, `provider.py` and `review_feedback.py` in the engine revision examined. The audit did not isolate the contribution of each mechanism.
 
-2. **Small correction batches incur broad repeated review.** The recovery prompt permits at most six new or changed attributes per call, while the next semantic review assesses coverage of the whole target region. Dense visual evidence therefore accumulates rounds about grades, route ownership, circles, crosses and connecting lines. Introduce stable, source-backed feature and relationship identities, dependency-aware corrections and reuse of verified work. Retain full coverage checks at appropriate completion boundaries.
+**Acceptance criteria recorded in October**
 
-3. **Recovery lacks a sufficiently effective measure of convergence.** Current repeat detection hashes candidate content and issue text, keeps a short history, subdivides work and rotates configured models. Changed wording or partial edits can leave the same underlying defect unresolved. At the maximum subdivision depth, delayed corrections continue. Track unresolved evidence/relationship obligations by stable identity, measure resolved obligations and regressions, and change the native recovery strategy when it makes no substantive progress. Preserve unfinished work and ambiguity; do not discard evidence or declare success to terminate a loop.
-
-4. **Scheduling fairness by job count permits costly repair work to dominate.** Fresh work receives turns, but expensive repair/review pairs occupy most execution time. Scheduling must account for measured processing cost and provide progress across source pages while respecting real dependencies and shared-host admission. A difficult topo must not consume nearly all productive capacity indefinitely.
-
-5. **Semantic acceptance has also admitted incorrect relationships.** A native accepted review created a duplicate Bloco Superior container across pages; a subsequently deployed consistency check automatically withheld 45 affected facts and queued native repair. This demonstrates that accepted reviews and passing regression tests alone are insufficient evidence of correct completion. Establish consistent, evidence-backed identities across text, images, repeated headings and source versions, while preserving actual source disagreements.
-
-6. **Progress reporting must distinguish activity from completion.** Expose useful completed coverage, new extraction, correction/review effort, recurring unresolved findings, reopened facts and external waiting separately. Shared-host interruptions and engineering deployments contributed downtime, but the execution-time distribution independently demonstrates a pipeline problem.
-
-These mechanisms are grounded in the inspected engine code: `recovery.py::CHECKPOINT_RULES`, `workflows.py::schedule_repair` and `split_visual_work`, `db.py::fresh_extraction_due` and `schedule_next`, `provider.py::invoke`, and `review_feedback.py`. Their relative causal contribution beyond the reported measurements must be verified through controlled native runs.
-
-**Closure requires all of the following**
+These were the checks the team set for closing the escalation. They remained open when the design was retired.
 
 - [ ] A revised ingestion/recovery design explicitly addresses the faults above, with measurable progress and regression criteria defined before qualification.
 - [ ] Rockingest's own configured agents fully process **both Baía do Mexilhoeiro and Cabo da Roca** into correct, source-grounded, review-ready facts without engineering or operator processing actions during the qualification run. Preserve the existing originals, receipts and human decisions; use an isolated fresh qualification run where needed.
@@ -57,11 +52,11 @@ These mechanisms are grounded in the inspected engine code: `recovery.py::CHECKP
 - [ ] A dense-page fairness drill shows other source pages continue to advance. Report complete source coverage, first-pass acceptance, review/correction time, repeated findings, useful completion per active hour and external waiting against the audited baseline. A faster partial subset is insufficient for closure.
 - [ ] Current-state evidence proves required automatic work is finished for both sources and their review surfaces remain usable. Human fact approval remains a separate authenticated action.
 
-The existing failure to complete is the escalation. Unit-test counts, healthy services, successful provider calls, a larger ready-fact count, or deployment of another patch cannot close it by themselves. No source-level deadline or arbitrary retry limit is being introduced as a substitute for completion.
+The escalation stayed open because the system failed to complete the sources. Deployments, healthy services, successful API calls and increases in ready facts never established that outcome.
 
-**Evidence and current operating state**
+**Evidence and October operating state**
 
-The portable [measurement summary](evidence/rockingest-major-design-failure-2026-10-15.json) accompanies this report. Detailed evidence is retained on the development host under:
+The audit stored detailed evidence on the development host and included a portable [measurement summary](evidence/rockingest-major-design-failure-2026-10-15.json). The evidence directory was
 `/home/sidecar/rockingest-ingestion-supervision-20261014-audit/`
 
 - `throughput-diagnosis-20261015T1920.json` — summary, SHA-256 `e13eb2f679058bfe7583be8237e9fc74234bafb83da3c709a00fa00326caa750`.
@@ -70,6 +65,6 @@ The portable [measurement summary](evidence/rockingest-major-design-failure-2026
 - `native-duplicate-reference-input.json` — actual Moedinhas duplicate-declaration failure.
 - `supervision-pause-20261015T1920.json` — pause and pending-release record.
 
-At the 2026-10-15 19:26 UTC deployment check, engine release `4b20b61d3b7e` remained active. Qualified update `3d89ca3a21b7` was imported and staged but not activated. Its 59 passing checks address ambiguous amendments and withheld-fact repair priority; they do not qualify a remedy for this overall design failure.
+At the 2026-10-15 19:26 UTC deployment check, engine release `4b20b61d3b7e` remained active. Qualified update `3d89ca3a21b7` was imported and staged but not activated. Its 59 passing checks covered ambiguous amendments and withheld-fact repair priority. The complete-source requirement remained open.
 
-The user's autonomous supervision goal is **paused**. This escalation does not resume it or change application processing, model assignments, approvals, shared-host policy or deployments. Corrective work must preserve immutable evidence and existing approvals, keep website PDFs subject to explicit selection, retain `https://cabodaroca.pt/` as the website base, and proceed without rollbacks.
+At the October 15 handoff, the user's autonomous supervision goal was **paused**. The escalation recorded the instructions to preserve evidence and approvals, require explicit website PDF selection, keep `https://cabodaroca.pt/` as the website base, and proceed without rollbacks.

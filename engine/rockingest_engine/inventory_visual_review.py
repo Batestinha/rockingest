@@ -313,21 +313,18 @@ def main():
     actions.add_argument('--adopt', metavar='APPROVAL_HASH')
     args = parser.parse_args()
     scope = (args.source, args.version, args.source_sha, args.sector, args.inventory_sha, args.verify_unit)
-    if (args.queue or args.review or args.adopt) and not args.hold:
+    if args.queue:
+        parser.error('the ingestion scheduler was retired')
+    if (args.review or args.adopt) and not args.hold:
         parser.error('--hold is required for queued review or adoption')
     with connect(statement_timeout_ms=1500) as db:
         if not args.queue and not args.adopt:
             db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         db.execute("SET LOCAL lock_timeout='220ms'")
-        if args.queue:
-            result = {'readUnitId': queue(db, scope, args.hold, args.queue, args.by)}
-        elif args.review or args.adopt:
+        if args.review or args.adopt:
             result = adoption(db, scope, args.hold, expected=args.adopt, by=args.by)
         else:
             result = preview(db, *scope)
-    if args.queue:
-        from .climb_execution import hand_off
-        hand_off(args.version)
     print(json.dumps(result))
 
 

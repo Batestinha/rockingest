@@ -5,138 +5,51 @@ Rockexplorer, RockDev and RockDB. RockSuite has no separate repository.
 The [RockSuite climbing model and delivery contract](docs/rocksuite-climb-delivery.md)
 defines the agreed change to producer-owned climb assembly and one-climb imports,
 including the distinction between genuine omissions and unfinished processing.
-**Raw Facts** stay inside Rockingest. It assembles and validates **RockSuite
-Climbs** expressed in the **RockSuite Language** before delivery, with no Raw Fact
-fallback or expectation that Rockexplorer will finish or correct the assembly.
-That delivery migration is not yet implemented.
+**Raw Facts** stay inside Rockingest. The delivery contract requires Rockingest to
+assemble and validate each **RockSuite Climb** in the **RockSuite Language**
+before sending it to Rockexplorer.
 
-The deployed legacy workflow is described below:
+## Major design failure in unattended ingestion
 
-Rockingest captures uploaded guidebooks and monitored websites, extracts cited
-climbing facts, verifies them and brings them to human review. Processing,
-recovery and verified parser improvement run unattended. Once a human approves
-facts, Rockingest delivers exactly those approved values and their source
-evidence to RockDB automatically, including after the browser closes.
+**Rockingest retired its scheduler and recovery system on 28 November 2026.**
+The engine repeatedly requeued blocked work on Cabo da Roca without getting it
+through to delivery. Between 16:43 and 20:17 UTC, seven engine releases addressed
+individual stalls. Across all sources, Rockingest updated one previously imported
+climb and delivered zero new climbs. The formal 48-hour run never started.
+See the [major design failure escalation](docs/MAJOR_DESIGN_FAILURE_2026-10-15.md).
 
-**Qualification status: major design failure, open.** Cabo da Roca's ingestion
-does not reliably converge without engineering intervention. Unattended
-ingestion remains unqualified until the requirements in the
-[major design failure escalation](docs/MAJOR_DESIGN_FAILURE_2026-10-15.md) are proven.
-
-**Discard the current scheduler and recovery design.** On 28 November 2026,
-seven engine releases addressed individual stalls between 16:43 and 20:17 UTC.
-Across all sources, Rockingest updated one previously imported climb and
-delivered zero new climbs in that interval. The formal 48-hour run never started.
-
-To qualify a replacement, all three frozen sources must finish within 48 hours
-without engineering intervention. Independently check the imported climbs
-against the source inventories and confirm their Rockexplorer delivery receipts.
-See the [unattended ingestion qualification procedure](docs/UNATTENDED_QUALIFICATION.md).
+The retirement removed the workflow dispatcher, retry and recovery loops, and
+inference workers from the production service. Automatic imports stopped.
+The read-only workspace retained the original captures, review history, and
+delivery receipts.
 
 ## Product promise
 
-Add supported files or monitored URLs. Rockingest processes each accepted source
-fully unattended until its extracted facts are ready for human review and
-approval. Humans add sources, review and correct the extracted facts, and
-approve or refuse them. Rockingest owns every technical step between those
-actions: capture, preparation and OCR, parsing, extraction, automated review and
-verification, scheduling, retries, recovery, and any required technical repair.
-Users do not need to keep the browser open or manually start, advance, retry,
-repair, or resume processing. Monitored URLs repeat that workflow for each new
-source version. Review feedback that requires reprocessing also resumes it
-automatically.
-
-Technical failures remain the application's responsibility. They must stay
-visible and retain durable work while automatic recovery or remediation
-continues. Missing evidence or unfinished processing never counts as completed
-review. Actual human approval remains required; the application never supplies
-it. Approve and submit seals exact values, evidence and the approving Platform
-UUID. A durable delivery queue retries transport independently of the browser,
-rechecking current Platform authority. Rockexplorer owns the shared climbing
-records; RockDB presents them. No later technical action is required from the
-source reviewer.
-
-This is the required product contract. Current implementation gaps and the
-acceptance criteria are recorded in
-[Capture and document review](docs/CAPTURE_AND_DOCUMENT_REVIEW.md#unattended-processing-contract).
+The agreed qualification required all three frozen sources to reach complete,
+independently checked Rockexplorer imports within 48 hours, without engineering
+intervention. The retired system never demonstrated that result. The same
+criterion applies to a replacement. [Unattended ingestion qualification](docs/UNATTENDED_QUALIFICATION.md).
 
 Rockexplorer owns authoritative climbing state. Rockingest never creates a second
 authoritative catalogue or writes another application's SQL. Versioned approved-source intake is distinct from
 the preserved strict V1 proposal boundary. Platform alone owns users, sessions,
 roles, grants and exact approved-delivery authorizations.
 
-## Source and fact workflow
+## Historical source and fact workflow
 
-The responsive Ant Design workspace at `https://rockingest.topomare.de` follows
-the source through preparation, extraction, review and its final result.
+Before retirement, the workspace grouped sources as Ready for review, Processing
+or Approved. Uploads and URLs entered capture, extraction and verification. URLs
+defaulted to a 30-day monitoring interval. The engine assigned categories from
+captured content, accepted human corrections and queued follow-up verification.
+It carried verified approvals across unchanged versions and recorded decisions
+against the source evidence. Facility sources had separate weekly checks.
+The [pre-retirement workflow description](https://github.com/Batestinha/rockingest/blob/99cee7f86e18bdc2cb945105b3db204db9afb6a0/README.md)
+recorded the detailed behavior and exceptions.
 
-- **Sources** groups rows by Ready for review, Processing and Approved.
-  Ready for review means extracted facts need a human decision. Processing
-  means capture, extraction, verification or recovery is underway. Approved
-  means no new facts await review; URL monitoring continues and the row shows
-  its next scheduled check. Ready facts take precedence over other processing.
-- **Add and process** accepts mixed supported files and URLs. Names, editions,
-  URL scope and schedule are optional. New URLs default to site scope and a
-  30-day interval; each source can override that interval.
-- **Categories** filter sources within each processing-state tab. Category
-  names, descriptions, order and archive state are editable by users with
-  configuration access; source operators can choose one or more categories during
-  intake or from source details. Topos and Gyms are initial records, not code
-  branches or an enum. New categories need no deployment. Unassigned sources
-  remain visible under Uncategorised and continue processing normally.
-  New uploads, URLs and accepted linked files are automatically categorised
-  once captured content is available, using the active category names and
-  descriptions and the configured extraction model. One durable task samples
-  up to six pages (6,000 text characters each) and three images for sparse text;
-  ambiguous or unmatched content stays Uncategorised. Original evidence and
-  provider receipts are retained. Manual saves, including an empty selection,
-  take precedence over automatic results. Existing sources can receive the same
-  durable task through `source_categorization.backfill`, an explicit catch-up
-  limited to 100 sources per call. It skips manual choices, existing assignments
-  and sources with any prior classification task; repeating it is safe. Later
-  monitored versions are not automatically reclassified. Renamed or archived
-  choices are checked again before an automatic result is applied.
-  Renaming preserves category IDs and assignments. Archiving prevents new
-  assignments while keeping existing ones visible, and can be reversed.
-  Each processing tab remembers its own category filter. Counts and filtering
-  happen before pagination; linked files stay with their source family, so a
-  matching child keeps its parent visible as context. Multi-category families
-  can contribute to several category counts. Processing-state counts remain
-  independent of the category filter. Category edits do not alter source
-  evidence, extracted facts, approval or delivery.
-- **Fact review** presents subjects as rows and facts as columns, alongside the
-  original quote and captured page image. Coherent verified sections appear as
-  they become ready. Search and Needs review focus attention. Select facts to
-  approve and submit, reject, or correct through structured field controls.
-  Corrections automatically queue verification before another decision.
-- **Source versions** preserve immutable evidence and the original approval
-  identity. Confident, verified unchanged facts carry their actual prior human
-  approval. Changed, new, uncertain and completely verified removals require a
-  decision. Partial captures never prove absence.
-- **Settings** exposes new-URL defaults; multiple connected accounts for each AI
-  provider; exact provider/model/reasoning assignments with optional ordered
-  account preferences; observed attempt and token activity; and processing
-  health with an optional administrative pause. Provider limits appear only
-  when the provider reports them.
-
-Source originals, rendered evidence, web manifests, captured assets, snapshots,
-page versions and approvals are immutable. Ending or removing a source requires
-confirmation; its recorded history and submitted receipts remain available.
-
-Public climbing-facility coverage combines directories with municipal and public
-operator pages in `data/facilities/portugal-monitoring.json`. Official Lisbon
-facility, public-registration and outdoor-sports pages cover Casal Vistoso and
-Vale do Silêncio; the IPDJ Jamor page adds its public-use conditions. These
-bounded pages are checked weekly, with automatic publication disabled. Municipal
-ownership alone does not establish public admission: review the facility's own
-registration, booking or access terms. A park's opening hours are not necessarily
-the climbing wall's supervised hours. School-only and private walls do not
-qualify; artificial public outdoor walls do. None of these sources establishes
-national completeness, and a queued capture is not acquired evidence. Time Out's
-Vale do Silêncio listing and Pumpkin's Areeiro listing provide independent
-public-access corroboration when municipal websites reject automated requests.
-Retain their provenance as secondary sources; an HTTP 403 remains a failed
-capture and cannot be represented as evidence from the municipality.
+The workspace and archive retained source editions, originals, page images,
+review decisions, and delivery receipts. A historical Processing label recorded
+where work stopped. Resuming automation or submitting a new source returns
+`410 ingestion_scheduler_retired` from the engine.
 
 ## Trust flow
 
@@ -169,49 +82,12 @@ and Origin, the exact session cookie, a matching CSRF cookie/header, and no
 browser `Authorization` header. Mutation bodies cannot supply identity fields;
 audit attribution comes only from Platform.
 
-## Provider-neutral runtime
+## Historical provider runtime
 
-Settings has four tabs: Tasks, Accounts, Models & results, and Sources & system.
-Each of the seven tasks has an optional exact primary configuration and an explicit
-ordered fallback list. Each entry pins provider, model, access method, endpoint and
-provider-native reasoning settings. Empty controls use provider defaults. There
-are no Rockingest categories, shared effort presets or automatic model choices.
-Preferred accounts run in order, then the optional global preferred account, then
-other suitable accounts for that entry. An unconfigured task waits for configuration.
-
-Native API adapters cover OpenAI, Anthropic, Google, xAI, DeepSeek, Qwen, Mistral,
-Meta, Kimi, Cohere, Z.ai, MiniMax, and compatible endpoints. Official subscription
-clients are release-pinned: Codex `0.159.3`, Claude Code `2.1.286`, Gemini CLI
-`0.62.0` and Grok Build `1.0.49`. Account catalogs and documented provider contracts describe their native
-controls. Unknown models can use provider defaults and discovered controls after
-an access check; model names never imply a capability category.
-
-Account cards and selectors show provider logos, email and access type. Provider
-sessions supply subscription identity; new API connections require a user-supplied
-email, editable without re-entering the key. Identity lookup failures do not block
-model discovery. Credentials remain private files. Subscription children receive
-isolated staged caches and read-only evidence; same-account refresh is atomic.
-Public provider egress permits HTTPS and rejects private/host destinations. A
-separately commissioned internal model service can use only
-`http://rockingest-local-model:8000/v1` through the optional local-model overlay.
-
-Configuration saves queue bounded background access checks. Browsing catalogs does not
-run inference. Checks prove access to the exact model and native settings and required
-modality, not task quality. Every execution pins its actual account, provider,
-model, native settings, configuration revision, selection basis and receipt. Independent
-task checks and attributable human reviews can exclude unsuitable configured entries; request
-success or agreement between models cannot. See [task routing](docs/TASK_ROUTING.md)
-for evidence rules and current assessment coverage.
-
-Accounts stay connected when they are not preferred. Disconnect archives the
-connection, deletes its credential, and removes its preferences. Active work
-blocks disconnect; saved preferences do not. Provider usage remains observed
-request/token data, with no generalized subscription quota estimate.
-
-Heavy work shares a PostgreSQL advisory lease
-and starts only below the configured one-minute load threshold with sufficient
-`MemAvailable`. Compose also bounds CPU, memory, PIDs, capabilities, filesystems,
-tmpfs, secrets, and networks.
+The retired workers selected provider accounts from the configured task routing
+and recorded the model, settings, account and receipt for each attempt. Access
+checks and retry decisions had separate records. Settings retained the
+configuration and recorded usage. [Task routing and evidence rules](docs/TASK_ROUTING.md).
 
 ## Production and rollout
 
@@ -228,9 +104,8 @@ running append-only migrations. A failed activation restores the prior Compose
 environment and images; applied migrations are never reversed.
 
 The former release authority, signed seven-image inventory, registry
-publication, and restricted GitHub deploy path are retired. Recovery execution
-remains a separate bounded operation selected by the host profile. The local
-Restic repository and off-host recovery coverage protect persistent data.
+publication, and restricted GitHub deploy path are retired. The host profile selects where backup restoration runs. The local
+Restic repository and off-host backups protect persistent data.
 
 See [the operations runbook](docs/OPERATIONS.md),
 [architecture](docs/architecture.md), and

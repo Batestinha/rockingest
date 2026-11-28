@@ -1,5 +1,7 @@
 # Unattended complete-source qualification
 
+Rockingest retired the previous scheduler and recovery system on 28 November 2026. The engineering observation ended without a formal qualification run. This procedure applies to a replacement.
+
 The acceptance target is complete, correct owner-confirmed imports for three
 frozen sources within 48 elapsed hours, without engineering intervention.
 Job completion, empty queues, extracted facts and a daily import count are not

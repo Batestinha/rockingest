@@ -1086,11 +1086,6 @@ def deliver_once(delivery_id, attempt):
                     queue=DELIVERY, delay=retry_delay(code, attempt))
 
 
-@DBOS.workflow(name='deliver_facility', max_recovery_attempts=None)
-def delivery_workflow(delivery_id: str, attempt: int):
-    deliver_once(delivery_id, attempt)
-
-
 @DBOS.step(name='assemble_rocksuite_facilities_once')
 def assemble_once(generation):
     try:
@@ -1111,11 +1106,6 @@ def assemble_once(generation):
             retry_at=NULL,failure=NULL WHERE id=1''', (generation,))
         logging.getLogger(__name__).info('facility assembly %s: %s venues, %s waiting without identity', generation,
                                          summary['facilities'], summary['unidentified'])
-
-
-@DBOS.workflow(name='assemble_facilities', max_recovery_attempts=None)
-def assemble_workflow(generation: int):
-    assemble_once(generation)
 
 
 def work_view(db, limit=200):

@@ -6,7 +6,6 @@ activation never deletes images or repeats completed builds.
 """
 
 import argparse
-import concurrent.futures
 import contextlib
 import fcntl
 import hashlib
@@ -27,7 +26,6 @@ RELEASES = BASE / "releases"
 CURRENT = BASE / "direct-current"
 BUNDLES = BASE / "source-bundles"
 BUNDLE_LINK = BASE / "source.bundle"
-PARSER_CONFIG = Path("/etc/topomare/rockingest/engine-parser-production.json")
 ENV_STORE = Path("/etc/topomare/rockingest/direct-releases/current.env")
 RUNTIME_ENV = Path("/etc/topomare/rockingest/runtime.env")
 SECURITY_COMPOSE = Path("/etc/topomare/rockingest/compose.security.yaml")
@@ -56,8 +54,6 @@ ROLES = {
 ENGINE_SERVICE_IMAGES = {
     "database": "ROCKINGEST_DATABASE_IMAGE",
     "engine": "ROCKINGEST_ENGINE_IMAGE",
-    "inference-a": "ROCKINGEST_ENGINE_IMAGE",
-    "inference-b": "ROCKINGEST_ENGINE_IMAGE",
     "archive": "ROCKINGEST_ARCHIVE_API_IMAGE",
     "api": "ROCKINGEST_API_IMAGE",
     "web": "ROCKINGEST_WEB_IMAGE",
@@ -268,8 +264,6 @@ def compose(*args, capture=False, timeout=None):
 ENGINE_FIRST_TIMEOUT = 300
 # Services recreated right after the engine and before the graph reload (never the workers or the database).
 SERVICES_FIRST = ("archive", "api", "web", "gateway")
-# Inference workers, each recreated on its own (workers_each).
-WORKERS = ("inference-a", "inference-b")
 # While the graph reload waits (a worker draining a paid call), say so this often.
 DRAIN_WARNING_SECONDS = 60
 
@@ -294,29 +288,6 @@ def engine_first():
     if services:
         compose("--profile", "core", "up", "-d", "--no-build", "--pull", "never", "--no-deps",
                 "--wait", "--wait-timeout", str(ENGINE_FIRST_TIMEOUT), *services)
-
-
-def workers_each():
-    """Recreate each inference worker on its own, side by side, before the graph reload.
-
-    Each worker drains its own paid call before it is replaced. The graph reload replaced
-    both together, so a worker whose call had ended stayed down until the other's drain
-    ended too: one of the two inference slots idled ~8 minutes (train 4, 2026-11-20). Here
-    each is replaced as soon as its own call ends; the reload then finds them current."""
-    if not engine_compose_arguments():
-        return
-    workers = [w for w in WORKERS if w in ENGINE_SERVICE_IMAGES]
-    if not workers:
-        return
-    with concurrent.futures.ThreadPoolExecutor(len(workers)) as pool:
-        swaps = [pool.submit(compose, "--profile", "core", "up", "-d", "--no-build", "--pull", "never", "--no-deps", w)
-                 for w in workers]
-        for worker, swap in zip(workers, swaps):
-            try:
-                swap.result()
-            except Exception as error:  # the graph reload below still replaces it
-                print(f"{worker} not replaced on its own ({type(error).__name__}); the graph reload replaces it",
-                      file=sys.stderr, flush=True)
 
 
 @contextlib.contextmanager
@@ -442,15 +413,48 @@ def active_direct_source():
     return prior
 
 
+RETIRED_PROCESSING_UNITS = (
+    'topomare-rockingest-workers', 'topomare-rockingest-engine-parser',
+    'topomare-rockingest-topo-repair', 'topomare-rockingest-v4c-qualification',
+)
+
+
 def install_dropin(source):
     expected = (source / "ops/direct-release/direct.conf").read_text()
     if str(STOP_GUARD) in expected and not os.access(STOP_GUARD, os.X_OK):
-        # Without the guard every stop of the unit would fail to execute.
         raise RuntimeError(f"{STOP_GUARD} is missing; install the platform host tools first")
     if activity_compose_arguments():
         expected = expected.replace(" --profile core", " --file ops/production/compose.activity.yaml --profile core")
-    if not DROPIN.exists() or DROPIN.read_text() != expected:
-        atomic_text(DROPIN, expected, 0o644)
+    files = {DROPIN: expected}
+    engine_unit = DROPIN.with_name("redesign-engine.conf")
+    if engine_unit.exists():
+        files[engine_unit] = (source / 'ops/engine/redesign-engine.conf').read_text()
+        retired = (source / 'ops/engine/retired-processing.conf').read_text()
+        for name in RETIRED_PROCESSING_UNITS:
+            files[DROPIN.parent.parent / (name + '.service.d') / '90-retired-processing.conf'] = retired
+    previous = {}
+    try:
+        for path, content in files.items():
+            prior = path.read_text() if path.exists() else None
+            if prior != content:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                previous[path] = prior
+                atomic_text(path, content, 0o644)
+        if previous:
+            run("systemctl", "daemon-reload")
+    except Exception:
+        restore_dropins(previous)
+        raise
+    return previous
+
+
+def restore_dropins(previous):
+    for path, content in previous.items():
+        if content is None:
+            path.unlink(missing_ok=True)
+        else:
+            atomic_text(path, content, 0o644)
+    if previous:
         run("systemctl", "daemon-reload")
 
 
@@ -523,23 +527,6 @@ def require_live_parser_improvement(source):
                            "in the production repository); this release would silently remove it")
 
 
-def register_parser_release(commit, bundle):
-    """Parser improvements build on the live engine, so hand them this one."""
-    try:
-        configuration = json.loads(PARSER_CONFIG.read_text())
-        repository = configuration["repository"]
-        heads = run("git", "bundle", "list-heads", str(bundle), capture=True).split("\n")
-        reference = next(line.split()[1] for line in heads if line.startswith(commit))
-        run("git", "-c", "core.hooksPath=/dev/null", "-C", repository, "fetch", "--quiet", str(bundle),
-            f"{reference}:refs/heads/engine-releases/{commit}")
-        image = run("docker", "inspect", "rockingest-engine-1", "--format", "{{.Image}}", capture=True).strip()
-        print(run("docker", "exec", "rockingest-engine-1", "python", "-m", "rockingest_engine.parser_release",
-                  commit, image, capture=True), flush=True)
-    except Exception as error:
-        # Stale improvements are refused without pausing, so the release stands.
-        print(f"parser baseline was not updated: {error}", file=sys.stderr)
-
-
 def engine_schema_receipt(source_dir, commit, image, receipt_file):
     """A native engine upgrade needs its own tested backup, separate from the legacy API database."""
     target = int(re.search(r'^SCHEMA_VERSION = (\d+)$',
@@ -586,8 +573,6 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate, engine_r
                           and not (previous_source / 'db/migrations/076_durable_workflows.sql').exists())
     if workflow_migration and not migrate:
         raise RuntimeError('The durable workflow cutover requires a coordinated deployment with --migrate')
-    previous_dropin = DROPIN.read_text() if DROPIN.exists() else None
-    install_dropin(source)
     previous_env = ENV_STORE.read_text()
     previous_bundle = BUNDLE_LINK.resolve() if BUNDLE_LINK.exists() else None
     updated = read_env()
@@ -603,6 +588,7 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate, engine_r
         atomic_text(attempt / "previous-release.env", previous_env)
     native_migration = False
     snapshot = native_routing_snapshot(source_dir, attempt) if migrate and not (attempt / 'migration.done').exists() else None
+    previous_dropins = install_dropin(source)
     try:
         atomic_text(ENV_STORE, "".join(f"{key}={value}\n" for key, value in sorted(updated.items())))
         atomic_link(CURRENT, source_dir)
@@ -632,7 +618,6 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate, engine_r
             atomic_text(engine_barrier, json.dumps(native_schema) + '\n')
         engine_first()
         with drain_watch():
-            workers_each()
             reload_services()
         compose("--profile", "core", "ps", "--status", "running")
         atomic_text(attempt / "active.json", json.dumps({"commit": commit, "tree": tree,
@@ -650,15 +635,10 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate, engine_r
         atomic_link(CURRENT, previous_source)
         if previous_bundle is not None:
             atomic_link(BUNDLE_LINK, previous_bundle)
-        if previous_dropin is None:
-            DROPIN.unlink(missing_ok=True)
-        else:
-            atomic_text(DROPIN, previous_dropin, 0o644)
-        run("systemctl", "daemon-reload")
+        restore_dropins(previous_dropins)
         try:
             engine_first()
             with drain_watch():
-                workers_each()
                 reload_services()
         except Exception as error:
             print(f"rollback reload failed: {error}", file=sys.stderr)
@@ -764,8 +744,6 @@ def main():
                                      scratch_root=args.scratch_root)
         if args.action == "deploy":
             activate(source_dir, commit, tree, source_dir, bundle, images, args.migrate, args.engine_schema_receipt)
-            if "engine" in images:
-                register_parser_release(commit, bundle)
 
 
 if __name__ == "__main__":

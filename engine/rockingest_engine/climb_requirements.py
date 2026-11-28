@@ -126,8 +126,6 @@ def relink_replaced(db, version_id, old_unit, new_unit):
 
 def attach(db, work_id, generation, requirements, *, blocking=True):
     for requirement in requirements:
-        from .recovery_intents import track_requirement
-        track_requirement(db, requirement)
         db.execute('''INSERT INTO climb_dependencies(work_id,generation,requirement_id,blocking)
             VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
             (work_id, generation, requirement['id'], blocking))

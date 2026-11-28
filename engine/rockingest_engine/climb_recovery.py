@@ -23,42 +23,8 @@ def pending_key(reason):
 
 
 def recheck(db,identifier,targets,reason,request_id,*,climb_id=None,escalation=False,shared_omission=None,omission=None):
-    from .interpretation import request_claim_recheck
-    from . import recovery_intents
-    intent = recovery_intents.remember(db,identifier,targets,reason,request_id,climb_id=climb_id,escalation=escalation)
-    try:
-        work = request_claim_recheck(db,identifier,targets,reason,request_id,
-            technical=True,identity=True,include_evidence=True,climb_id=climb_id,escalation=escalation)
-        recovery_intents.dispatched(db,intent,work)
-        if work and omission:
-            from .yielded_recovery import handed_to_native
-            handed_to_native(db, identifier, omission)
-        return work
-    except ValueError as error:
-        code=str(error)
-        if code not in ('recheck_work_in_progress','recheck_requires_interpretation','recheck_requires_existing_claims'):
-            raise
-        recovery_intents.waiting(db,intent,code)
-        # A changed native graph owes fresh recovery, not an absence verdict.
-        # Retain this branch's finding without rolling back other ready climbs. Said once per pending state (code and
-        # its findings' shape, pending_key), never once per poll: every assembly pass asks again under a new request id, and a climb waiting on
-        # Espinhaço's rock identification wrote it every 1-2 min, three at a time (~100 rows/h, b9, 2026-11-20).
-        key=pending_key(reason)
-        # Grouped readings use synthetic per-climb request ids. Keep the real assessment and
-        # its consumer so an idle page can wake each climb that yielded on the same evidence.
-        consumer = {'sharedOmission': shared_omission} if shared_omission and code == 'recheck_work_in_progress' else {}
-        if consumer:
-            key = digest([key, shared_omission])
-        if omission and code == 'recheck_work_in_progress':
-            from .yielded_recovery import remember
-            if not consumer:
-                key = digest([key, omission])
-            remember(db, identifier, request_id, key, omission)
-            consumer['omission'] = omission
-        if not db.execute("SELECT 1 FROM audit WHERE action='rocksuite.recheck_pending' AND resource_id=%s AND details->>'code'=%s AND details->>'key'=%s",
-                          (identifier,code,key)).fetchone():
-            audit(db,None,'rocksuite.recheck_pending',identifier,{'requestId':request_id,'code':code,'key':key,'reason':reason,**consumer})
-        return None
+    from .db import SchedulerRetired
+    raise SchedulerRetired('ingestion_scheduler_retired')
 
 
 def recheck_attachment(db,version_id,revision_id,reason):

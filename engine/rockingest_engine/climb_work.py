@@ -402,8 +402,6 @@ def changed(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb
     root = data.get('rootId') or data.get('interpretationId')
     climb = climb_id or (data.get('climb') or {}).get('id') or (data.get('climbContext') or {}).get('climbId')
     asset = str(asset_id) if asset_id else data.get('assetId')
-    from .recovery_intents import event as continuation_event
-    continuation_event(db,version_id,unit_id=unit_id,root=root,subjects=related,asset=asset)
     if not (related or root or climb or asset or unit_id):
         return
     # A superseded or withdrawn climb is never judged again by a dependency event: the 02:34 outline follow-up on
@@ -622,123 +620,6 @@ def outline_structure(db, version):
     return row['structure'] if row else None
 
 
-def maintain(db):
-    settings = db.execute('SELECT paused FROM settings WHERE id=1').fetchone()
-    if not settings or settings['paused']:
-        return
-    from .recovery_intents import maintain as continue_recovery, requirements as reconcile_requirements
-    guarded(db, 'recovery_continuations', continue_recovery)
-    guarded(db, 'requirement_continuations', reconcile_requirements)
-    from .climb_discovery import maintain as discover_entries
-    discover_entries(db)
-    resume_details(db)
-    from .climb_proposals import expire_prepared
-    expire_prepared(db)
-    # A release's change to delivered content reaches live climbs by itself, a few versions per tick (climb_refresh).
-    from .climb_refresh import maintain as refresh_content, rejudge_revoked_holds
-    guarded(db, 'climb_refresh', refresh_content)
-    guarded(db, 'revoked_review_holds', rejudge_revoked_holds, timeout_seconds=2)
-    # Projections that split one entity across two subjects are projected again, a few roots a minute (source_identity).
-    from .source_identity import maintain as rekey_identities
-    guarded(db, 'source_identity', rekey_identities)
-    # Approach-classification units rules 6 left behind are closed as obsolete, once (climb_preparation).
-    from .climb_preparation import maintain_obsolete_access, maintain_stale_questions
-    guarded(db, 'obsolete_access', maintain_obsolete_access)
-    guarded(db, 'stale_questions', maintain_stale_questions)
-    # Review loops whose next round is still queued are ended now, so their climbs say why (interpretation_budget).
-    from .interpretation_budget import maintain_review_loops
-    guarded(db, 'review_loops', maintain_review_loops)
-    # Queued direct and extract units take their live tier, aged, so none waits behind work that releases fewer climbs.
-    from .inference_lanes import retier_queued, clear_stale_wait_codes
-    guarded(db, 'inference_retier', retier_queued)
-    # Wait codes whose pause or busy account has passed say so no longer (inference_lanes.clear_stale_wait_codes).
-    guarded(db, 'stale_wait_codes', clear_stale_wait_codes)
-    # Climbs of a held outline judged before it was held say so (guide_outline.held).
-    from .guide_outline import maintain_held as maintain_held_outlines
-    guarded(db, 'outline_held', maintain_held_outlines)
-    # Sector readings settled before a question was asked of their words get it now, verified, never re-read.
-    from .sector_access import maintain_late_questions
-    guarded(db, 'late_access_questions', maintain_late_questions)
-    # Climbs held on a drawn topo, no longer owed (climb_assets.photos), are judged again once.
-    from .climb_assets import maintain_drawn_wake, maintain_original_topos
-    guarded(db, 'drawn_topos', maintain_drawn_wake)
-    # Photographs held for ink removal go out on the original, a window at a time.
-    guarded(db, 'original_topos', maintain_original_topos)
-    # Delivered climbs whose shared context the owner holds an older reading of: one per context, paced (context_refresh).
-    from .context_refresh import maintain as refresh_contexts
-    guarded(db, 'context_refresh', refresh_contexts)
-    # Catalogue bolt cells once read as protection are filed again where they belong, a few roots a pass.
-    from .interpretation_publish import maintain_catalogue_cells
-    guarded(db, 'catalogue_cells', maintain_catalogue_cells)
-    # Bolt-condition and rebolted cells read as protection, gear or hazard are held from climbs (bolt_cells).
-    from .bolt_cells import maintain as hold_bolt_cells
-    guarded(db, 'bolt_cells', hold_bolt_cells)
-    # A delivered climb still carrying a held value is re-delivered without it, whatever else it waits for (climb_retraction).
-    from .climb_retraction import maintain as retract_held_values
-    # Its candidate read is the heaviest climb maintenance read on a restart wave: 120 s, not the connection's 30 s.
-    guarded(db, 'retraction', retract_held_values, timeout_seconds=RETRACTION_TIMEOUT_SECONDS)
-    # An unanswered topo verification reopens once when another provider is available (topo_unanswered).
-    from .topo_unanswered import maintain as reopen_unanswered_topos
-    guarded(db, 'topo_unanswered', reopen_unanswered_topos)
-    # An omission recovery that yielded to a busy root is tried again once that root is idle (yielded_recovery).
-    from . import omission_reassessment
-    guarded(db, 'reading_backfill', omission_reassessment.backfill, timeout_seconds=5)
-    from .yielded_recovery import maintain as retry_yielded_recoveries
-    guarded(db, 'yielded_recovery', retry_yielded_recoveries)
-    # An omission recovery with nothing live behind it ends visibly, and is released or planned again (recovery_stalls).
-    from .recovery_stalls import maintain as mark_recovery_stalls
-    guarded(db, 'recovery_stalls', mark_recovery_stalls)
-    # A deploy that changes how climbs are judged asks its guard-held climbs again, once and paced (deploy_rejudge).
-    from .deploy_rejudge import maintain as rejudge_after_deploy
-    guarded(db, 'deploy_rejudge', rejudge_after_deploy)
-    # One outstanding invocation per climb. Dependency events coalesce in its
-    # generation until that invocation starts; they must not fill the serialized
-    # queue with repeated assemblies of the same current evidence.
-    from .db import LIVE_WORKFLOWS
-    eligible = '''WITH active AS MATERIALIZED (
-        SELECT DISTINCT split_part(workflow_uuid,':',2) work_id FROM '''+LIVE_WORKFLOWS+''' live
-        WHERE name='complete_climb' AND workflow_uuid LIKE 'complete-climb:%%')
-        SELECT w.id,w.generation FROM climb_work w JOIN versions v ON v.id=w.version_id
-        JOIN sources s ON s.id=w.source_id WHERE v.current AND s.retired_at IS NULL AND s.climb_workflow=%s
-        AND (s.climb_rollout_subjects IS NULL OR w.subject_id=ANY(s.climb_rollout_subjects))
-        AND w.generation>w.queued_generation AND w.state NOT IN ('running','superseded')
-        AND NOT {dead} AND NOT '''+HELD_SOURCE+'''
-        AND NOT EXISTS(SELECT 1 FROM active a WHERE a.work_id=w.id::text)
-        AND (w.retry_at IS NULL OR w.retry_at<=now()) {aged}
-        ORDER BY {order} LIMIT %s FOR UPDATE OF w SKIP LOCKED'''
-    ranked = '''CASE WHEN w.assembly_id IS {preference} NULL THEN 0 ELSE 1 END,
-            jsonb_array_length(w.blocker),w.last_progress_at,w.id'''
-    # Reserve one admission for a climb whose requirements have never been
-    # discovered. Keep the other three for finishing known work. Neither lane
-    # can monopolize admission while shared evidence keeps changing.
-    # The lanes rank by blocker count, so a woken climb with a blocker lost every turn to new
-    # climbs with none: 15 Cabo climbs held as climb_inventory_mismatch stayed unticketed for 2 h
-    # behind a 1,800-climb first-time wave (2026-11-19). The eligible climb judged longest ago (LAST_JUDGED) also
-    # gets one admission per pass.
-    def admit(order, condition, limit, params=(), priority=None):
-        rows = db.execute(eligible.format(order=order, aged=condition, dead=DEAD_READING),
-                          (POLICY, *params, limit)).fetchall()
-        for row in rows:
-            key = f"complete-climb:{row['id']}:{row['generation']}"
-            enqueue(db, 'complete_climb', key, [str(row['id']), row['generation']], queue='climbs', priority=priority)
-            db.execute('UPDATE climb_work SET queued_generation=%s,retry_at=NULL WHERE id=%s', (row['generation'], row['id']))
-        return len(rows)
-
-    # A technical wait replaces the climb's last evidence blockers. Once its
-    # receipts settle, it can miss both admission by blocker count and the
-    # evidence priority that applies only to an already-issued ticket.
-    retried = admit('w.retry_at,w.id', EVIDENCED_RETRY, 1,
-                    (AGED_ADMISSION_SECONDS, Jsonb([SOURCE_BUSY]), Jsonb([OWNER_UNAVAILABLE]), PREEMPT_PRIORITY,
-                     list(WORK_BLOCKERS) + ['awaiting_unverified_marking']), priority=PREEMPT_PRIORITY)
-    admit(ranked.format(preference=''), '', 1)
-    admit(ranked.format(preference='NOT'), '', 3 - retried)
-    admit(LAST_JUDGED+',w.id', "AND "+LAST_JUDGED+"<now()-interval '%d seconds'" % AGED_ADMISSION_SECONDS, 1)
-    prioritize_pending(db)
-    guarded(db, 'verified_omission_reassessment', omission_reassessment.reassess, timeout_seconds=3)
-
-
-# A step that fails FAILING_AFTER passes in a row says so once (an error log and an audit b9 can alert on): the
-# retraction candidates timed out at 17:54 and 21:04 on 2026-11-21, both restart waves, and nothing counted it.
 FAILING_AFTER = 3
 RETRACTION_TIMEOUT_SECONDS = 120
 FAILING = 'rocksuite.climb_maintenance_step_failing'
@@ -1603,8 +1484,3 @@ def complete_once(work_id, generation):
             failure = record_failure(db, work_id, generation, error)
         if failure:
             raise
-
-
-@DBOS.workflow(name='complete_climb',max_recovery_attempts=None)
-def complete_workflow(work_id: str, generation: int):
-    complete_once(work_id, generation)

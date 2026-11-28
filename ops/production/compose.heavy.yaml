@@ -1,126 +1,18 @@
+# Retained host job names must never fall back to the pre-engine workers in compose.yaml.
+x-retired-worker: &retired-worker
+  profiles: [heavy]
+  restart: "no"
+  entrypoint: [/bin/false]
+  command: []
+
 services:
-  source-preparation-worker:
-    profiles: [heavy]
-    restart: "no"
-    mem_limit: 1536m
-    memswap_limit: 1536m
-    environment:
-      WORKER_RUN_ONCE: "true"
-      TOPOMARE_WORK_JOB: rockingest-preparation
-
-  web-extraction-worker:
-    profiles: [heavy]
-    restart: "no"
-    mem_limit: 768m
-    memswap_limit: 768m
-    environment:
-      WORKER_RUN_ONCE: "true"
-      TOPOMARE_WORK_JOB: rockingest-web-extraction
-
-  evidence-worker:
-    profiles: [heavy]
-    restart: "no"
-    mem_limit: 768m
-    memswap_limit: 768m
-    environment:
-      WORKER_RUN_ONCE: "true"
-      TOPOMARE_WORK_JOB: rockingest-evidence
-
-  ingestion-worker:
-    profiles: [heavy]
-    restart: "no"
-    mem_limit: 1536m
-    memswap_limit: 1536m
-    environment:
-      WORKER_RUN_ONCE: "true"
-
-  auto-patch:
-    profiles: [heavy]
-    restart: "no"
-    environment:
-      AUTO_PATCH_RUN_ONCE: "true"
-
-  codex-topo-records:
-    profiles: [heavy]
-    restart: "no"
-    command:
-      - |
-        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
-        exec /app/.venv/bin/python -m climbing_ingest_worker.resource_receipt --command /app/.venv/bin/python -m climbing_ingest_worker.topo_record_jobs once
-
-  codex-candidate-review:
-    profiles: [heavy]
-    restart: "no"
-    environment:
-      CODEX_CANDIDATE_AUTOMATION_RUN_ONCE: "true"
-    command:
-      - |
-        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
-        exec /app/.venv/bin/python -m climbing_ingest_worker.resource_receipt --command node apps/api/dist/run-codex-candidate-automation.js
-
-  agent-connection-check:
-    profiles: [heavy]
-    restart: "no"
-    command:
-      - |
-        export DATABASE_URL="$$(cat /run/secrets/runtime-database-url)"
-        exec /app/.venv/bin/python -m climbing_ingest_worker.resource_receipt --command /app/.venv/bin/python -m climbing_ingest_worker.agent_broker check-quantum
-
-  web-capture:
-    profiles: [heavy]
-    restart: "no"
-    stop_grace_period: 1890s
-    pids_limit: 256
-    image: "${ROCKINGEST_ENGINE_IMAGE}"
-    entrypoint: [python, -m, climbing_ingest_worker.resource_receipt, --command, python, -m, rockingest_engine.main]
-    command: [--worker]
-    environment:
-      ENGINE_DATABASE_URL_FILE: /run/secrets/engine-database-url
-      ENGINE_EVIDENCE_DIR: /var/lib/rockingest/engine
-      ENGINE_QUEUES: capture
-      ENGINE_EXECUTOR_ID: engine-capture
-      ENGINE_WORKER_SECONDS: "600"
-    secrets: !override
-      - source: engine_database_url
-        target: engine-database-url
-    volumes: !override
-      - type: bind
-        source: /srv/topomare-data/apps/rockingest/evidence/engine-v1
-        target: /var/lib/rockingest/engine
-        bind: {create_host_path: false}
-
-  codex-runtime-review:
-    profiles: [heavy]
-    restart: "no"
-    stop_grace_period: 1890s
-    user: "0:62005"
-    image: "${ROCKINGEST_ENGINE_IMAGE}"
-    entrypoint: [python, -m, climbing_ingest_worker.resource_receipt, --command, python, -m, rockingest_engine.main]
-    command: [--worker]
-    environment:
-      ENGINE_DATABASE_URL_FILE: /run/secrets/engine-database-url
-      ENGINE_EVIDENCE_DIR: /var/lib/rockingest/engine
-      ENGINE_QUEUES: extract
-      ENGINE_EXECUTOR_ID: engine-extract
-      ENGINE_WORKER_SECONDS: "600"
-    secrets: !override
-      - source: engine_database_url
-        target: engine-database-url
-    volumes: !override
-      - type: bind
-        source: /srv/topomare-data/apps/rockingest/evidence/engine-v1
-        target: /var/lib/rockingest/engine
-        bind: {create_host_path: false}
-      - type: bind
-        source: "${ROCKINGEST_AGENT_CONNECTIONS_DIR}"
-        target: /etc/topomare/rockingest/secrets/agent-connections
-        bind: {create_host_path: false}
-      - type: bind
-        source: "${ROCKINGEST_CODEX_SUBSCRIPTION_AUTH_DIR}"
-        target: /etc/topomare/rockingest/secrets/codex-subscription
-        bind: {create_host_path: false}
-
-
-secrets:
-  engine_database_url:
-    file: /etc/topomare/rockingest/secrets/engine-database-url
+  source-preparation-worker: *retired-worker
+  web-extraction-worker: *retired-worker
+  evidence-worker: *retired-worker
+  ingestion-worker: *retired-worker
+  auto-patch: *retired-worker
+  codex-topo-records: *retired-worker
+  codex-candidate-review: *retired-worker
+  agent-connection-check: *retired-worker
+  web-capture: *retired-worker
+  codex-runtime-review: *retired-worker

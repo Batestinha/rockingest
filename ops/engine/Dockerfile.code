@@ -42,5 +42,5 @@ COPY --from=climb-assembly /overlay/ /
 # that runs is unchanged. The step fails the build if it cannot tell which copy is installed.
 USER 0:0
 RUN --network=none --mount=type=bind,source=ops/engine/dedupe-dist-info.py,target=/tmp/dedupe-dist-info.py \
-    python /tmp/dedupe-dist-info.py && python /tmp/dedupe-dist-info.py --check
+    rm -f /app/engine/rockingest_engine/recovery_intents.py && python /tmp/dedupe-dist-info.py && python /tmp/dedupe-dist-info.py --check
 USER 62005:62005
