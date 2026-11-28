@@ -8,14 +8,17 @@ COPY packages/climb-assembly/package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY packages/climb-assembly/src ./src
 RUN npm run build
+# Prepare one code tree before overlaying the qualified runtime. Repeated
+# releases otherwise add six layers each and exhaust Docker's depth limit.
+COPY engine /overlay/app/engine
+COPY workers/web_capture/src/climbing_web_capture /overlay/app/adapters/climbing_web_capture
+COPY workers/ingestion/src/climbing_ingest_worker /overlay/app/adapters/climbing_ingest_worker
+COPY workers/ingestion/tests /overlay/protected-tests
+RUN mkdir -p /overlay/app/engine/rockingest_engine/assembly && cp dist/assembler.mjs /overlay/app/engine/rockingest_engine/assembly/assembler.mjs
 FROM ${QUALIFIED_ENGINE}
 ARG RELEASE_COMMIT
 ENV ROCKINGEST_ENGINE_REVISION=$RELEASE_COMMIT
-COPY engine /app/engine
-COPY --from=climb-assembly /assembly-input/packages/climb-assembly/dist/assembler.mjs /app/engine/rockingest_engine/assembly/assembler.mjs
-COPY workers/web_capture/src/climbing_web_capture /app/adapters/climbing_web_capture
-COPY workers/ingestion/src/climbing_ingest_worker /app/adapters/climbing_ingest_worker
-COPY workers/ingestion/tests /protected-tests
+COPY --from=climb-assembly /overlay/ /
 # The qualified base carries 8 stale duplicate .dist-info directories from Dockerfile.visual's site-packages
 # overlay (2026-11-10). Drop the ones whose RECORD does not match the installed files: metadata only, the code
 # that runs is unchanged. The step fails the build if it cannot tell which copy is installed.
