@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
 import test from 'node:test';
 import Fastify from 'fastify';
-import {archivedWorkspacePath,nativeArchiveUrl,registerNativeArchive} from './nativeArchive.js';
+import {archivedWorkspacePath,nativeArchiveUrl,registerNativeArchive,requestArchive} from './nativeArchive.js';
 import {RockdevIngestionAuthority} from './rockdevBrowser.js';
 
 const id='10000000-0000-4000-8000-000000000001',version='10000000-0000-4000-8000-000000000002';
@@ -54,4 +55,20 @@ test('archive downloads use a fresh RockDev view grant and forward the same sess
     assert.equal(response.headers['content-disposition'],'attachment; filename="guide.pdf"');
     assert.equal(count,1);
   }finally{await app.close();}
+});
+
+
+test('streaming archive transport preserves the actual HTTP Host',async()=>{
+  const upstream=createServer((request,response)=>{
+    response.setHeader('content-type','text/plain');
+    response.end(request.headers.host);
+  });
+  await new Promise<void>(resolve=>upstream.listen(0,'127.0.0.1',resolve));
+  try{
+    const address=upstream.address();
+    assert.ok(address&&typeof address==='object');
+    const result=await requestArchive(new URL('http://127.0.0.1:'+address.port+'/frozen-guide'),
+      {headers:{host:'rockdev.topomare.de'},signal:AbortSignal.timeout(2000)});
+    assert.equal(await result.text(),'rockdev.topomare.de');
+  }finally{await new Promise<void>(resolve=>upstream.close(()=>resolve()));}
 });

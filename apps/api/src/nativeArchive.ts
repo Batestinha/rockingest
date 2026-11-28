@@ -1,4 +1,4 @@
-import type {IncomingHttpHeaders,IncomingMessage} from 'node:http';
+import {request as httpRequest,type IncomingHttpHeaders,type IncomingMessage} from 'node:http';
 import type {FastifyInstance} from 'fastify';
 import {Readable} from 'node:stream';
 import {z} from 'zod';
@@ -39,7 +39,34 @@ export function archivedWorkspacePath(raw:string):string|null {
   return archiveReadAllowed(mapped)&&(documentPattern.test(path)||imagePattern.test(path))?mapped.pathname:null;
 }
 
-export function registerNativeArchive(app:FastifyInstance,archiveOrigin:string,native:RockdevIngestionAuthority,transport=fetch) {
+type ArchiveTransport=(url:URL,options:{headers:Record<string,string>;signal:AbortSignal})=>Promise<Response>;
+
+// Node fetch replaces a supplied Host header. The frozen archive uses that
+// exact host to check the browser's session audience. Stream the body so saved
+// documents do not fill the facade's memory.
+export const requestArchive:ArchiveTransport=(url,{headers,signal})=>new Promise((resolve,reject)=>{
+  const request=httpRequest(url,{method:'GET',headers,signal},incoming=>{
+    const status=incoming.statusCode??502;
+    if(status>=300&&status<400){
+      incoming.destroy();reject(new Error('Unexpected archive redirect'));return;
+    }
+    const resultHeaders=new Headers();
+    for(const name of ['content-type','content-disposition','content-length']){
+      const value=incoming.headers[name];
+      if(typeof value==='string')resultHeaders.set(name,value);
+    }
+    if(status===204){
+      incoming.resume();
+      resolve(new Response(null,{status,headers:resultHeaders}));
+      return;
+    }
+    resolve(new Response(Readable.toWeb(incoming) as ReadableStream<Uint8Array>,{status,headers:resultHeaders}));
+  });
+  request.on('error',reject);
+  request.end();
+});
+
+export function registerNativeArchive(app:FastifyInstance,archiveOrigin:string,native:RockdevIngestionAuthority,transport:ArchiveTransport=requestArchive) {
   app.all(archivePrefix+'/*',async(request,reply)=>{
     reply.header('cache-control','private, no-store');
     if(request.method!=='GET')return reply.code(423).send({error:'workspace_archived'});
@@ -53,7 +80,7 @@ export function registerNativeArchive(app:FastifyInstance,archiveOrigin:string,n
       const headers:Record<string,string>={host:rockdevHost,'x-forwarded-proto':'https'};
       if(context.cookie)headers.cookie=context.cookie;
       if(context.origin)headers.origin=context.origin;
-      const response=await transport(new URL(path,archiveOrigin),{headers,redirect:'error',signal:AbortSignal.timeout(45_000)});
+      const response=await transport(new URL(path,archiveOrigin),{headers,signal:AbortSignal.timeout(45_000)});
       reply.code(response.status).header('content-type',response.headers.get('content-type')??'application/json');
       reply.header('x-content-type-options','nosniff');
       const disposition=response.headers.get('content-disposition');
