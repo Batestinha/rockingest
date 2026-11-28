@@ -37,13 +37,22 @@ def pick(db, version_id, kinds, *, clock=time.monotonic):
         WHERE resource_id=%s AND action=%s AND created_at > now()-interval '1 hour' ''', (key, RESOURCE, PICK)).fetchone()
     if used['n'] >= PER_HOUR or used['mine'] >= PER_SOURCE_HOUR:
         return None
-    found = db.execute(f'''SELECT u.id FROM units u WHERE u.version_id=%s AND u.kind=ANY(%s) AND u.receipt IS NULL
-        AND u.workflow_id IS NULL AND (u.retry_at IS NULL OR u.retry_at<=now())
-        AND u.eligible_at < now()-make_interval(secs=>%s)
-        AND EXISTS(SELECT 1 FROM climb_requirements r JOIN climb_dependencies d ON d.requirement_id=r.id AND d.blocking
-            JOIN climb_work cw ON cw.id=d.work_id AND d.generation={current_generation_sql('cw')}
-            AND cw.state NOT IN ('imported','withdrawn','superseded')
-            WHERE r.work_ids @> ARRAY[u.id] AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL))
+    # Walk the due questions in age order. The lateral lookup follows each
+    # question's requirement IDs and stops at its first live blocking edge.
+    # Without that order, PostgreSQL compared every due question on Cabo
+    # against the materialized requirements for all climbs before sorting.
+    found = db.execute(f'''SELECT u.id FROM (
+            SELECT id,eligible_at,ordinal FROM units WHERE version_id=%s AND kind=ANY(%s)
+            AND receipt IS NULL AND workflow_id IS NULL AND (retry_at IS NULL OR retry_at<=now())
+            AND eligible_at < now()-make_interval(secs=>%s) ORDER BY eligible_at,ordinal OFFSET 0) u
+        CROSS JOIN LATERAL (
+            SELECT 1 FROM climb_requirements r
+            CROSS JOIN LATERAL (SELECT d.work_id,d.generation FROM climb_dependencies d
+                WHERE d.requirement_id=r.id AND d.blocking OFFSET 0) edge
+            JOIN climb_work cw ON cw.id=edge.work_id AND edge.generation={current_generation_sql('cw')}
+                AND cw.state NOT IN ('imported','withdrawn','superseded')
+            WHERE r.work_ids @> ARRAY[u.id] AND NOT (r.state IN ('verified','absent') AND r.receipt IS NOT NULL)
+            LIMIT 1) holding
         ORDER BY u.eligible_at, u.ordinal LIMIT 1''', (version_id, kinds, AGED_SECONDS)).fetchone()
     if not found:
         _empty[key] = now

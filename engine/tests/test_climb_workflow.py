@@ -17,6 +17,32 @@ from test_climb_delivery import ClimbDeliveryTests
 
 
 class ClimbWorkflowTests(ClimbDeliveryTests):
+    def test_aged_pick_walks_past_nonblocking_questions_in_eligibility_order(self):
+        from rockingest_engine import climb_aged, climb_requirements
+        from rockingest_engine.db import add_unit
+
+        f = self.fixture()
+        version, work = f['version'], uid()
+        with connect() as db, db.transaction(force_rollback=True):
+            db.execute('''INSERT INTO climb_work(id,source_id,version_id,subject_id,state,
+                generation,completed_generation,queued_generation) VALUES(%s,%s,%s,%s,'blocked',2,1,2)''',
+                (work, f['source'], version, uid()))
+            units = {}
+            for key in ('unlinked', 'stale', 'optional', 'answered', 'first', 'second'):
+                units[key] = add_unit(db, version, 'climb_assess', key, {})
+                if key == 'unlinked':
+                    continue
+                requirement = climb_requirements.require(db, version, key, 'source-evidence', {}, work_ids=[units[key]])
+                if key == 'answered':
+                    climb_requirements.finish(db, requirement['id'], 'verified', receipt={'fixture': True})
+                climb_requirements.attach(db, work, 1 if key == 'stale' else 2, [requirement], blocking=key != 'optional')
+            db.execute("UPDATE units SET eligible_at=now()-interval '2 days' WHERE id=ANY(%s::uuid[])",
+                       (list(units.values()),))
+            picked = climb_aged.pick(db, version, ['climb_assess'])
+            self.assertEqual(str(picked['id']), units['first'])
+            db.execute("UPDATE units SET retry_at=now()+interval '1 hour' WHERE id=%s", (units['first'],))
+            self.assertEqual(str(climb_aged.pick(db, version, ['climb_assess'])['id']), units['second'])
+
     def test_unchecked_original_gets_the_media_turn_for_its_current_climb(self):
         from rockingest_engine import climb_requirements, climb_work, climb_work_order, inference_lanes, media_seats
         from rockingest_engine.db import add_unit

@@ -22,7 +22,7 @@ class _Db:
         if 'FROM audit' in sql:
             version = params[0]
             return R({'n': len(db.picks), 'mine': sum(1 for v, _ in db.picks if v == version)})
-        if sql.lstrip().startswith('SELECT u.id FROM units u'):
+        if 'FROM climb_requirements r' in sql:
             db.candidate_reads += 1
             version = params[0]
             left = [u for u in db.aged.get(version, []) if (version, u['id']) not in db.picks]
