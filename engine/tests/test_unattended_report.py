@@ -63,6 +63,14 @@ class ReportTests(unittest.TestCase):
         self.assertIn('api_allowance_exceeded:account',result['failures'])
         self.assertIn('incomplete_billing:account',result['unproven'])
 
+    def test_a_later_healthy_observation_cannot_erase_a_window_failure(self):
+        self.current['paused']=True
+        failed=self.check()
+        self.current['paused']=False
+        later=self.check(prior_failures=failed['failures'])
+        self.assertEqual(later['status'],'fail')
+        self.assertIn('processing_not_automatic',later['failures'])
+
 
 class ReportDatabaseTests(unittest.TestCase):
     @classmethod

@@ -76,10 +76,12 @@ def snapshot(db, manifest, cursor=None):
     return result
 
 
-def evaluate(manifest, baseline, current, *, actor_events=(), comparison=None):
+def evaluate(manifest, baseline, current, *, actor_events=(), comparison=None, prior_failures=()):
     start=datetime.fromisoformat(baseline['observedAt']);now=datetime.fromisoformat(current['observedAt'])
     hours=(now-start).total_seconds()/3600
-    failures=[];unproven=[]
+    # A later healthy sample cannot erase an observed pause, policy change or
+    # other failure during the elapsed acceptance window.
+    failures=list(prior_failures);unproven=[]
     if current['engineRevision']!=baseline['engineRevision']:failures.append('candidate_changed')
     if current['policySha256']!=baseline['policySha256']:failures.append('processing_policy_changed')
     if current['paused'] or current['operationMode']!='automatic':failures.append('processing_not_automatic')
@@ -124,7 +126,7 @@ def evaluate(manifest, baseline, current, *, actor_events=(), comparison=None):
     return {'schemaVersion':'rockingest.unattended-observation.v1','status':'fail' if failures else 'unproven' if unproven else 'pass',
         'observedAt':current['observedAt'],'startedAt':baseline['observedAt'],'elapsedHours':round(hours,3),
         'deadlineHours':manifest['deadlineHours'],'elapsedTimeExcludesNothing':True,'qualificationClockStarted':qualified,
-        'failures':failures,'unproven':unproven,'sources':sources,'actorEvents':list(actor_events),
+        'failures':sorted(set(failures)),'unproven':unproven,'sources':sources,'actorEvents':list(actor_events),
         'budgets':current['budgets'],'observationSha256':digest(current)}
 
 
@@ -154,13 +156,15 @@ def main():
     events={r['id']:r for r in state.get('actorEvents',[])}
     events.update({r['id']:r for r in current['actorEvents']})
     comparison=json.loads(args.comparison.read_text()) if args.comparison else None
-    report=evaluate(manifest,baseline,current,actor_events=events.values(),comparison=comparison)
+    report=evaluate(manifest,baseline,current,actor_events=events.values(),comparison=comparison,
+        prior_failures=state.get('failures',[]))
     write(args.output/'observation.json',current)
     write(args.output/'report.json',report)
     for hour in (24,48):
         path=args.output/f'report-{hour}h.json'
         if report['elapsedHours']>=hour and not path.exists():write(path,report)
-    write(state_file,{'manifestSha256':digest(manifest),'auditCursor':current['auditCursor'],'actorEvents':list(events.values())})
+    write(state_file,{'manifestSha256':digest(manifest),'auditCursor':current['auditCursor'],
+        'actorEvents':list(events.values()),'failures':report['failures']})
     print(json.dumps({'status':report['status'],'elapsedHours':report['elapsedHours'],'sources':report['sources']}))
 
 
