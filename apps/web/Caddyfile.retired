@@ -1,0 +1,18 @@
+:8080 {
+    header Cache-Control "no-store"
+    header Referrer-Policy "no-referrer"
+    @history query workspace=archive
+    handle @history {
+        redir https://rockdev.topomare.de/?view=map&panel=imports&sourceArchive=1&source={query.source}&sourceVersion={query.document}&archivePage={query.page}&sourceTab={query.tab} 302
+    }
+    @settings query view=settings
+    handle @settings {
+        redir https://rockdev.topomare.de/?view=map&panel=administration&adminView=imports 302
+    }
+    handle / {
+        redir https://rockdev.topomare.de/?view=map&panel=imports&source={query.source}&sourceVersion={query.document} 302
+    }
+    handle {
+        respond "RockIngest has moved to RockDev." 410
+    }
+}

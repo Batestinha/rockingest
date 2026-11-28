@@ -1,24 +1,3 @@
-# node:22-bookworm-slim
-FROM node@sha256:4d676821dff059fd00d277ee4261ef34ea712317fed0737c03941481b5760c96 AS build
-
-WORKDIR /app
-
-COPY package.json package-lock.json tsconfig.base.json ./
-COPY packages/core/package.json packages/core/package.json
-COPY apps/api/package.json apps/api/package.json
-COPY apps/web/package.json apps/web/package.json
-COPY apps/development-mobile/package.json apps/development-mobile/package.json
-
-RUN npm ci --workspace @topomare/rockingest-web --include-workspace-root
-
-COPY packages/core packages/core
-COPY apps/web apps/web
-# The shared guarded builder has no memory limit of its own (2026-11-22: memory.max=max, lifetime peak 5.9 GiB across
-# every build): this build's Node heap is capped so it can never be the one that swaps the host.
-ENV NODE_OPTIONS=--max-old-space-size=2048
-RUN npm --workspace @topomare/rockingest-core run build \
-  && npm --workspace @topomare/rockingest-web run build
-
 # Rebuild the exact stable Caddy source with the current Go toolchain and
 # explicit module floors. The upstream runtime image currently carries a
 # Caddy binary built before these standard-library and module fixes.
@@ -65,8 +44,7 @@ FROM caddy@sha256:98eb57d882ccd5213d1688764db10c1ca2c58a1ca3a6717a3411ad798f7a42
 
 ENV HOME=/tmp/caddy-home
 
-COPY apps/web/Caddyfile /etc/caddy/Caddyfile
-COPY --from=build /app/apps/web/dist /srv
+COPY apps/web/Caddyfile.retired /etc/caddy/Caddyfile
 COPY --from=caddy-builder --chown=0:0 --chmod=0755 /usr/local/bin/caddy /usr/bin/caddy
 RUN set -eux; \
   apk upgrade --no-cache; \
