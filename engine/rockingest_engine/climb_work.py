@@ -715,14 +715,24 @@ def maintain(db):
     # climbs with none: 15 Cabo climbs held as climb_inventory_mismatch stayed unticketed for 2 h
     # behind a 1,800-climb first-time wave (2026-11-19). The eligible climb judged longest ago (LAST_JUDGED) also
     # gets one admission per pass.
-    lanes = [(ranked.format(preference=''), '', 1), (ranked.format(preference='NOT'), '', 3),
-             (LAST_JUDGED+',w.id', "AND "+LAST_JUDGED+"<now()-interval '%d seconds'" % AGED_ADMISSION_SECONDS, 1)]
-    for order, aged, limit in lanes:
-        rows = db.execute(eligible.format(order=order, aged=aged, dead=DEAD_READING), (POLICY, limit)).fetchall()
+    def admit(order, condition, limit, params=(), priority=None):
+        rows = db.execute(eligible.format(order=order, aged=condition, dead=DEAD_READING),
+                          (POLICY, *params, limit)).fetchall()
         for row in rows:
             key = f"complete-climb:{row['id']}:{row['generation']}"
-            enqueue(db, 'complete_climb', key, [str(row['id']), row['generation']], queue='climbs')
+            enqueue(db, 'complete_climb', key, [str(row['id']), row['generation']], queue='climbs', priority=priority)
             db.execute('UPDATE climb_work SET queued_generation=%s,retry_at=NULL WHERE id=%s', (row['generation'], row['id']))
+        return len(rows)
+
+    # A technical wait replaces the climb's last evidence blockers. Once its
+    # receipts settle, it can miss both admission by blocker count and the
+    # evidence priority that applies only to an already-issued ticket.
+    retried = admit('w.retry_at,w.id', EVIDENCED_RETRY, 1,
+                    (AGED_ADMISSION_SECONDS, Jsonb([SOURCE_BUSY]), Jsonb([OWNER_UNAVAILABLE]), PREEMPT_PRIORITY,
+                     list(WORK_BLOCKERS) + ['awaiting_unverified_marking']), priority=PREEMPT_PRIORITY)
+    admit(ranked.format(preference=''), '', 1)
+    admit(ranked.format(preference='NOT'), '', 3 - retried)
+    admit(LAST_JUDGED+',w.id', "AND "+LAST_JUDGED+"<now()-interval '%d seconds'" % AGED_ADMISSION_SECONDS, 1)
     prioritize_pending(db)
     guarded(db, 'verified_omission_reassessment', omission_reassessment.reassess, timeout_seconds=3)
 
@@ -830,6 +840,26 @@ CONTEXT_BLOCKERS = ('sector_access_incomplete%', 'original_links_pending%', 'inp
 WORK_BLOCKERS = ('pending_work:%', 'unfinished_media:%', 'unfinished_subject:%',
                  'approach_routing_pending:%', 'container_map_assessment_pending:%',
                  'required_processing_pending', 'climb_requirements_pending', 'guide_outline_pending')
+
+# One existing known-work seat may retry an overdue, interrupted assembly.
+# Check the last actual judgement and the latest attached generation. A settled
+# subset from an interrupted run is a reason to assemble again; the assembler
+# still checks every requirement, source hold and review before delivery.
+EVIDENCED_RETRY = f"""AND w.assembly_id IS NOT NULL AND w.retry_at<=now()-make_interval(secs=>%s)
+    AND ((w.state='pending' AND w.blocker IN (%s,%s))
+        OR (w.state='failed' AND w.blocker='["QueryCanceled"]'::jsonb))
+    AND NOT EXISTS(SELECT 1 FROM dbos.workflow_status q WHERE q.queue_name='climbs' AND q.name='complete_climb'
+        AND q.status='ENQUEUED' AND q.priority=%s)
+    AND EXISTS(SELECT 1 FROM (
+        SELECT j.details->'errors' errors,coalesce((j.details->>'receiptCheckStartedAt')::timestamptz,j.created_at) checked_at
+        FROM audit j WHERE j.resource_id=w.id AND j.action='rocksuite.climb_work.completed'
+        ORDER BY j.created_at DESC,j.id DESC LIMIT 1) judged
+        WHERE jsonb_typeof(judged.errors)='array' AND NOT EXISTS(
+            SELECT 1 FROM jsonb_array_elements_text(judged.errors) e(code) WHERE NOT (e.code LIKE ANY(%s)))
+        AND (SELECT bool_and(r.state IN ('verified','absent') AND r.receipt IS NOT NULL)
+                    AND max(r.updated_at)>judged.checked_at
+            FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
+            WHERE d.work_id=w.id AND d.generation={requirements.current_generation_sql()} AND d.blocking))"""
 # A non-empty blocker identical to the last judgement does not get another fast-lane seat.
 # Those tickets otherwise refill priority 1 and hold the one completion worker.
 UNCHANGED_BLOCKER = """(jsonb_array_length(w.blocker)>0 AND w.blocker IS NOT DISTINCT FROM (

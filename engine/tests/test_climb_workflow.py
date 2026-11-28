@@ -17,6 +17,71 @@ from test_climb_delivery import ClimbDeliveryTests
 
 
 class ClimbWorkflowTests(ClimbDeliveryTests):
+    def test_overdue_technical_retry_with_new_receipts_gets_one_known_seat(self):
+        from rockingest_engine import climb_requirements, climb_work
+        from rockingest_engine.db import audit
+        from test_engine import save_settings
+
+        save_settings(self, {'configuration': {}, 'revision': 1})
+        f = self.fixture()
+        version, source, assembly = f['version'], f['source'], uid()
+        with connect() as db, db.transaction(force_rollback=True):
+            db.execute("UPDATE sources SET climb_workflow='legacy' WHERE climb_workflow<>'legacy'")
+            db.execute('UPDATE sources SET climb_workflow=%s WHERE id=%s', (climb_work.POLICY, source))
+            db.execute('UPDATE settings SET paused=false WHERE id=1')
+            db.execute("""INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state)
+                VALUES(%s,%s,%s,%s,%s,'{}','pending')""", (assembly, version, uid(), f['subject'], 'a' * 64))
+
+            def job(label, *, reason=None, hours=0, evidence='new', held=False):
+                work_id = uid()
+                state = 'failed' if reason == 'QueryCanceled' else 'pending'
+                db.execute("""INSERT INTO climb_work(id,source_id,version_id,subject_id,assembly_id,state,blocker,
+                    generation,queued_generation,completed_generation,retry_at) VALUES(%s,%s,%s,%s,%s,%s,%s,3,2,1,
+                    CASE WHEN %s<>0 THEN now()-make_interval(hours=>%s) END)""",
+                    (work_id, source, version, uid(), None if label == 'discovery' else assembly, state,
+                     Jsonb([reason] if reason else []), hours, hours))
+                if reason:
+                    req = climb_requirements.require(db, version, label, 'source-evidence', {})
+                    if evidence != 'open':
+                        climb_requirements.finish(db, req['id'], 'verified', receipt={'fixture': label})
+                    climb_requirements.attach(db, work_id, 2, [req])
+                    checked = db.execute("SELECT now()-make_interval(hours=>%s) t",
+                                         (0 if evidence == 'unchanged' else 4,)).fetchone()['t']
+                    audit(db, None, 'rocksuite.climb_work.completed', work_id, {
+                        'errors': ['source_review_held:fixture'] if held else ['awaiting_unverified_marking', 'pending_work:line'],
+                        'receiptCheckStartedAt': checked.isoformat()})
+                return work_id
+
+            first = job('timeout', reason='QueryCanceled', hours=3)
+            second = job('busy', reason=climb_work.SOURCE_BUSY, hours=2)
+            job('owner', reason=climb_work.OWNER_UNAVAILABLE, hours=-1)
+            job('held', reason=climb_work.SOURCE_BUSY, hours=6, held=True)
+            job('unchecked', reason=climb_work.SOURCE_BUSY, hours=6, evidence='open')
+            job('unchanged', reason=climb_work.SOURCE_BUSY, hours=6, evidence='unchanged')
+            discovery = job('discovery')
+            regular = {job(str(i)) for i in range(7)}
+
+            def tickets():
+                return {str(r['id']): r['priority'] for r in db.execute("""SELECT w.id,q.priority FROM climb_work w
+                    JOIN dbos.workflow_status q ON q.workflow_uuid='complete-climb:'||w.id||':'||w.generation
+                    WHERE w.version_id=%s AND q.status='ENQUEUED'""", (version,))}
+
+            with patch('rockingest_engine.climb_discovery.maintain'), patch.object(climb_work, 'resume_details'):
+                climb_work.maintain(db)
+                issued = tickets()
+                self.assertIn(discovery, issued)
+                self.assertEqual({w for w,p in issued.items() if p == climb_work.PREEMPT_PRIORITY}, {first},
+                                 'The overdue evidenced retry must receive a runnable ticket')
+                self.assertEqual(len(regular & issued.keys()), 2)
+                climb_work.maintain(db)
+                self.assertNotEqual(tickets().get(second), climb_work.PREEMPT_PRIORITY)
+                db.execute("UPDATE dbos.workflow_status SET status='SUCCESS' WHERE workflow_uuid=%s",
+                           (f'complete-climb:{first}:3',))
+                climb_work.maintain(db)
+                self.assertEqual(tickets().get(second), climb_work.PREEMPT_PRIORITY)
+            self.assertEqual(db.execute('SELECT count(*) n FROM climb_outbox WHERE version_id=%s',
+                                        (version,)).fetchone()['n'], 0)
+
     def test_aged_pick_walks_past_nonblocking_questions_in_eligibility_order(self):
         from rockingest_engine import climb_aged, climb_requirements
         from rockingest_engine.db import add_unit
