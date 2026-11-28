@@ -23,6 +23,16 @@ does not reliably converge without engineering intervention. Unattended
 ingestion remains unqualified until the requirements in the
 [major design failure escalation](docs/MAJOR_DESIGN_FAILURE_2026-10-15.md) are proven.
 
+**Discard the current scheduler and recovery design.** On 28 November 2026,
+seven engine releases addressed individual stalls between 16:43 and 20:17 UTC.
+Across all sources, Rockingest updated one previously imported climb and
+delivered zero new climbs in that interval. The formal 48-hour run never started.
+
+To qualify a replacement, all three frozen sources must finish within 48 hours
+without engineering intervention. Independently check the imported climbs
+against the source inventories and confirm their Rockexplorer delivery receipts.
+See the [unattended ingestion qualification procedure](docs/UNATTENDED_QUALIFICATION.md).
+
 ## Product promise
 
 Add supported files or monitored URLs. Rockingest processes each accepted source
