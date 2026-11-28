@@ -144,6 +144,7 @@ services:
         exec node apps/api/dist/archiveServer.js
     environment:
       NODE_ENV: production
+      NODE_OPTIONS: --max-old-space-size=576
       API_HOST: 0.0.0.0
       API_PORT: "4100"
       STORAGE_DIR: /var/lib/rockingest/evidence
@@ -162,7 +163,9 @@ services:
         read_only: true
     networks: [app, database, providers]
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=32m,uid=62005,gid=62005,mode=0700"]
-    mem_limit: 256m
+    # Archived captures may contain complete page and reading histories.
+    mem_limit: 768m
+    memswap_limit: 768m
     cpus: 0.5
     pids_limit: 64
 
