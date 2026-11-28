@@ -122,18 +122,20 @@ def work_retry_delay(connection_ids, states):
     return max(1, min(waits)) if waits else 60
 
 
-def unpaid_quota_wait(db, unit):
+def unpaid_quota_wait(db, unit, *, initial_refusal=False):
     """Seconds to recheck an unpaid refusal while all of this task's routes are cooling down."""
-    if unit['error_code'] != 'provider_rate_limited':
+    if not initial_refusal and unit['error_code'] != 'provider_rate_limited':
         return 0
     from . import model_learning, provider_admission
+    # The dispatched unit is still on the refused attempt. A retry already owns the next one.
+    refused_attempt = unit['attempt'] if initial_refusal else unit['attempt'] - 1
     request = db.execute("""SELECT p.*,u.id AS unit_id,u.kind AS unit_kind,u.version_id,s.configuration
         FROM provider_admissions p JOIN units u ON u.id=p.work_id JOIN settings s ON s.id=1 AND NOT s.paused
         WHERE p.work_id=%s AND p.unit_attempt_at_request=%s AND p.state='waiting'
           AND p.wait_code='provider_rate_limited'
           AND NOT EXISTS (SELECT 1 FROM agent_attempts paid WHERE paid.unit_id=p.work_id
-            AND (paid.state='running' OR (paid.state='succeeded' AND paid.output_blob IS NOT NULL)))""",
-        (unit['id'], unit['attempt'] - 1)).fetchone()
+            AND (%s OR paid.state='running' OR (paid.state='succeeded' AND paid.output_blob IS NOT NULL)))""",
+        (unit['id'], refused_attempt, initial_refusal)).fetchone()
     if not request:
         return 0
     configuration = request.pop('configuration')

@@ -974,6 +974,19 @@ def attempt_unit(unit_id, attempt):
                     AND (SELECT paused FROM settings WHERE id=1) RETURNING id''',
                     (unit_id, attempt, unit['workflow_id'])).fetchone():
                 return {'waiting': code}
+            if code == 'provider_rate_limited' and unit['workflow_id'] == f'unit:{unit_id}:{attempt}':
+                # An admission refusal produced no evidence. Park its own dispatch
+                # without preparing the entire source while climbs need that lock.
+                refused = db.execute('''SELECT id,attempt,error_code FROM units
+                    WHERE id=%s AND attempt=%s AND workflow_id=%s AND receipt IS NULL
+                    FOR UPDATE''', (unit_id, attempt, unit['workflow_id'])).fetchone()
+                if not refused:
+                    return {'alreadyCommitted': True}
+                wait = _park_unpaid_retry(db, refused, 0, initial_refusal=True)
+                if wait:
+                    return {'waiting': code, 'retryAfter': wait}
+                # Paid history or a usable route needs the ordinary failure handlers.
+                db.commit()
             locked = lock_work_unit(db, unit_id)
             if locked['receipt'] is not None or locked['attempt'] != attempt:
                 return {'alreadyCommitted': True}
@@ -1110,18 +1123,19 @@ def advance_source_workflow(version_id:str,unit_id:str):
     advance_source_once(version_id,unit_id)
 
 
-def _park_unpaid_retry(db, unit, quota_check):
+def _park_unpaid_retry(db, unit, quota_check, *, initial_refusal=False):
     from .account_health import unpaid_quota_wait
-    delay = unpaid_quota_wait(db, unit)
+    delay = unpaid_quota_wait(db, unit, initial_refusal=initial_refusal)
     if not delay:
-        return False
-    unit_id, attempt = str(unit['id']), unit['attempt']
+        return 0
+    unit_id = str(unit['id'])
+    attempt = unit['attempt'] + 1 if initial_refusal else unit['attempt']
     next_check = quota_check + 1
     key = f'retry:{unit_id}:{attempt}:quota:{next_check}'
-    db.execute('UPDATE units SET workflow_id=%s,retry_at=now()+make_interval(secs=>%s) WHERE id=%s',
-               (key, delay, unit_id))
+    db.execute("""UPDATE units SET workflow_id=%s,attempt=%s,error_code='provider_rate_limited',
+                  retry_at=now()+make_interval(secs=>%s) WHERE id=%s""", (key, attempt, delay, unit_id))
     enqueue(db, 'retry', key, [unit_id, attempt, next_check], delay=delay)
-    return True
+    return delay
 
 
 @DBOS.step()
@@ -1136,17 +1150,16 @@ def retry_once(unit_id, attempt, quota_check=0):
                 AND error_code='administrative_pause' AND (SELECT paused FROM settings WHERE id=1)
                 RETURNING id''', (unit_id, attempt, expected)).fetchone():
             return
-        if quota_check:
-            # A parked timer owns only its unit. While the same routes are cooling
-            # down it can renew that ticket without competing with climb assembly.
-            parked = db.execute('''SELECT id,attempt,error_code FROM units
-                WHERE id=%s AND attempt=%s AND workflow_id=%s AND receipt IS NULL
-                FOR UPDATE''', (unit_id, attempt, expected)).fetchone()
-            if not parked or _park_unpaid_retry(db, parked, quota_check):
-                return
-            # Release the unit before taking the source lock. The handoff below
-            # revalidates the ticket and quota under the normal lock order.
-            db.commit()
+        # An ordinary retry from an older worker can be the first quota check.
+        # A timer needs only its own unit to renew an unanswered admission.
+        parked = db.execute('''SELECT id,attempt,error_code FROM units
+            WHERE id=%s AND attempt=%s AND workflow_id=%s AND receipt IS NULL
+            FOR UPDATE''', (unit_id, attempt, expected)).fetchone()
+        if not parked or _park_unpaid_retry(db, parked, quota_check):
+            return
+        # Release the unit before taking the source lock. Revalidate the ticket
+        # and route under the normal lock order before handing it to arbitration.
+        db.commit()
         unit = lock_work_unit(db, unit_id)
         if not unit:
             return

@@ -126,6 +126,71 @@ class AdmissionTests(unittest.TestCase):
             row = db.execute('SELECT attempt,workflow_id,retry_at,receipt,input FROM units WHERE id=%s', (identifier,)).fetchone()
             self.assertEqual(row, {'attempt': 7, 'workflow_id': None, 'retry_at': None, 'receipt': None, 'input': unit['input']})
 
+    def test_quota_refusal_parks_before_source_preparation_only_when_the_unit_has_no_native_history(self):
+        from rockingest_engine import workflows
+        cooldown = 'provider:' + self.account['id']
+        with connect() as db:
+            db.execute("INSERT INTO cooldowns VALUES(%s,now()+interval '5 minutes','subscription_rate_limited')",
+                       (cooldown,))
+
+        def refuse(unit, source, version):
+            with connect() as db:
+                db.autocommit = True
+                with admission.reserve(db, 'topo_verification', unit['id'], 0, self.settings, needs_vision=True):
+                    self.fail('The only assigned account is cooling down')
+
+        try:
+            for paid_history in (False, True):
+                with self.subTest(paid_history=paid_history):
+                    unit = self.unit('review_interpretation')
+                    identifier = str(unit['id'])
+                    dispatch = f'unit:{identifier}:0'
+                    retry = f'retry:{identifier}:1'
+                    with connect() as db:
+                        db.execute("UPDATE units SET workflow_id=%s,last_execution_error='agent_timeout' WHERE id=%s",
+                                   (dispatch, identifier))
+                        if paid_history:
+                            db.execute("""INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,
+                                model,settings_revision,reasoning_settings,prompt_sha256,state)
+                                VALUES(%s,%s,0,'topo_verification',%s,'xai','fixture',1,'{}','fixture','failed')""",
+                                (uid(), identifier, self.account['id']))
+
+                    take_source_lock = workflows.lock_work_unit
+                    def check_lock_order(db, unit_id):
+                        with connect() as observer:
+                            observer.execute('SELECT id FROM units WHERE id=%s FOR UPDATE NOWAIT', (unit_id,))
+                        return take_source_lock(db, unit_id)
+
+                    with ExitStack() as stack:
+                        if not paid_history:
+                            assembly = stack.enter_context(connect())
+                            assembly.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (unit['version_id'],))
+                        stack.enter_context(patch.object(workflows, 'VERSION_LOCK_STEP_SECONDS', 1))
+                        stack.enter_context(patch.object(workflows, 'VERSION_LOCK_PATIENCE_SECONDS', 1))
+                        stack.enter_context(patch('rockingest_engine.source_inference_order.admitted_at_dispatch', return_value=True))
+                        perform = stack.enter_context(patch.object(workflows, 'perform', side_effect=refuse))
+                        lock = stack.enter_context(patch.object(workflows, 'lock_work_unit', side_effect=check_lock_order))
+                        prepare = stack.enter_context(patch.object(workflows, 'schedule_next'))
+                        self.assertEqual(workflows.attempt_unit(identifier, 0)['waiting'], 'provider_rate_limited')
+                        self.assertEqual(workflows.attempt_unit(identifier, 0), {'alreadyCommitted': True})
+                        perform.assert_called_once()
+                        self.assertEqual((lock.call_count, prepare.call_count), (int(paid_history), int(paid_history)))
+
+                    with connect() as db:
+                        row = db.execute('SELECT attempt,workflow_id,receipt,last_execution_error FROM units WHERE id=%s',
+                                         (identifier,)).fetchone()
+                        key = retry if paid_history else retry + ':quota:1'
+                        self.assertEqual(row, {'attempt': 1, 'workflow_id': key, 'receipt': None,
+                                               'last_execution_error': 'agent_timeout'})
+                        tickets = db.execute("""SELECT workflow_uuid,status,queue_name FROM dbos.workflow_status
+                            WHERE workflow_uuid IN (%s,%s)""", (retry, retry + ':quota:1')).fetchall()
+                        self.assertEqual(tickets, [{'workflow_uuid': key, 'status': 'DELAYED', 'queue_name': 'control'}])
+                        self.assertEqual(db.execute('SELECT count(*) n FROM agent_attempts WHERE unit_id=%s',
+                                                    (identifier,)).fetchone()['n'], int(paid_history))
+        finally:
+            with connect() as db:
+                db.execute('DELETE FROM cooldowns WHERE key=%s', (cooldown,))
+
     def test_unpaid_quota_retry_waits_out_the_shared_cooldown_on_control(self):
         from rockingest_engine import account_health, workflows
         unit = self.unit('review_interpretation')
@@ -151,12 +216,12 @@ class AdmissionTests(unittest.TestCase):
 
         try:
             with patch.object(workflows, 'schedule_next') as schedule:
-                workflows.retry_once(identifier, 1)
-                self.assertEqual(pending(), {'workflow_id': ticket + ':quota:1', 'attempt': 1, 'receipt': None})
-                workflows.retry_once(identifier, 1)
                 with connect() as assembly, patch.object(workflows, 'VERSION_LOCK_STEP_SECONDS', 1), \
                         patch.object(workflows, 'VERSION_LOCK_PATIENCE_SECONDS', 1):
                     assembly.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (unit['version_id'],))
+                    workflows.retry_once(identifier, 1)
+                    self.assertEqual(pending(), {'workflow_id': ticket + ':quota:1', 'attempt': 1, 'receipt': None})
+                    workflows.retry_once(identifier, 1)
                     workflows.retry_once(identifier, 1, 1)
                     workflows.retry_once(identifier, 1, 1)  # replay of the same timer
                 self.assertEqual(pending()['workflow_id'], ticket + ':quota:2')
