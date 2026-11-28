@@ -154,7 +154,11 @@ class AdmissionTests(unittest.TestCase):
                 workflows.retry_once(identifier, 1)
                 self.assertEqual(pending(), {'workflow_id': ticket + ':quota:1', 'attempt': 1, 'receipt': None})
                 workflows.retry_once(identifier, 1)
-                workflows.retry_once(identifier, 1, 1)
+                with connect() as assembly, patch.object(workflows, 'VERSION_LOCK_STEP_SECONDS', 1), \
+                        patch.object(workflows, 'VERSION_LOCK_PATIENCE_SECONDS', 1):
+                    assembly.execute('SELECT id FROM versions WHERE id=%s FOR NO KEY UPDATE', (unit['version_id'],))
+                    workflows.retry_once(identifier, 1, 1)
+                    workflows.retry_once(identifier, 1, 1)  # replay of the same timer
                 self.assertEqual(pending()['workflow_id'], ticket + ':quota:2')
                 schedule.assert_not_called()
                 with connect() as db:
@@ -170,7 +174,16 @@ class AdmissionTests(unittest.TestCase):
                     db.execute('UPDATE settings SET configuration=%s WHERE id=1', (Jsonb(config),))
                 workflows.retry_once(identifier, 1, 1)
                 schedule.assert_not_called()
-                workflows.retry_once(identifier, 1, 2)
+                take_source_lock = workflows.lock_work_unit
+
+                def check_lock_order(db, work_id):
+                    with connect() as observer:
+                        observer.execute('SELECT id FROM units WHERE id=%s FOR UPDATE NOWAIT', (work_id,))
+                    return take_source_lock(db, work_id)
+
+                with patch.object(workflows, 'lock_work_unit', side_effect=check_lock_order) as handoff:
+                    workflows.retry_once(identifier, 1, 2)
+                    handoff.assert_called_once()
                 schedule.assert_called_once()
                 self.assertEqual(pending(), {'workflow_id': None, 'attempt': 1, 'receipt': None})
                 with connect() as db:

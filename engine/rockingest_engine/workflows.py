@@ -1110,6 +1110,20 @@ def advance_source_workflow(version_id:str,unit_id:str):
     advance_source_once(version_id,unit_id)
 
 
+def _park_unpaid_retry(db, unit, quota_check):
+    from .account_health import unpaid_quota_wait
+    delay = unpaid_quota_wait(db, unit)
+    if not delay:
+        return False
+    unit_id, attempt = str(unit['id']), unit['attempt']
+    next_check = quota_check + 1
+    key = f'retry:{unit_id}:{attempt}:quota:{next_check}'
+    db.execute('UPDATE units SET workflow_id=%s,retry_at=now()+make_interval(secs=>%s) WHERE id=%s',
+               (key, delay, unit_id))
+    enqueue(db, 'retry', key, [unit_id, attempt, next_check], delay=delay)
+    return True
+
+
 @DBOS.step()
 def retry_once(unit_id, attempt, quota_check=0):
     retry = f'retry:{unit_id}:{attempt}'
@@ -1122,20 +1136,23 @@ def retry_once(unit_id, attempt, quota_check=0):
                 AND error_code='administrative_pause' AND (SELECT paused FROM settings WHERE id=1)
                 RETURNING id''', (unit_id, attempt, expected)).fetchone():
             return
+        if quota_check:
+            # A parked timer owns only its unit. While the same routes are cooling
+            # down it can renew that ticket without competing with climb assembly.
+            parked = db.execute('''SELECT id,attempt,error_code FROM units
+                WHERE id=%s AND attempt=%s AND workflow_id=%s AND receipt IS NULL
+                FOR UPDATE''', (unit_id, attempt, expected)).fetchone()
+            if not parked or _park_unpaid_retry(db, parked, quota_check):
+                return
+            # Release the unit before taking the source lock. The handoff below
+            # revalidates the ticket and quota under the normal lock order.
+            db.commit()
         unit = lock_work_unit(db, unit_id)
         if not unit:
             return
         if unit['receipt'] is not None or unit['attempt'] != attempt or unit['workflow_id'] != expected:
             return
-        from .account_health import unpaid_quota_wait
-        delay = unpaid_quota_wait(db, unit)
-        if delay:
-            # Poll the shared cooldown on the control queue. No inference worker,
-            # provider attempt or source preparation is needed until it expires.
-            key = f'{retry}:quota:{quota_check + 1}'
-            db.execute('UPDATE units SET workflow_id=%s,retry_at=now()+make_interval(secs=>%s) WHERE id=%s',
-                       (key, delay, unit_id))
-            enqueue(db, 'retry', key, [unit_id, attempt, quota_check + 1], delay=delay)
+        if _park_unpaid_retry(db, unit, quota_check):
             return
         # Delayed retries return to source arbitration. They must not each
         # enter the resource queue and crowd out other sources when due.
