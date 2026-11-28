@@ -1,6 +1,24 @@
 # The release controller verifies unchanged dependency inputs and pins this
 # previously qualified runtime by its image digest before using this target.
 ARG QUALIFIED_ENGINE=rockingest-qualified-engine
+ARG RUNTIME_BASE=qualified
+FROM ${QUALIFIED_ENGINE} AS qualified
+# Opt in only near Docker's layer-depth limit. This copies the same filesystem
+# once, preserving the qualified runtime's environment and launch contract.
+FROM scratch AS compacted
+COPY --from=qualified / /
+ENV PATH=/usr/local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    LANG=C.UTF-8 \
+    GPG_KEY=7169605F62C751356D054A26A821E680E5FA6305 \
+    PYTHON_VERSION=3.12.14 \
+    PYTHON_SHA256=5c8462af5790baf43a321a1559dbe0db06d1be4300fb85fb53c40060668e548a \
+    PYTHONPATH=/app/engine:/app/adapters \
+    PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 \
+    OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1 MALLOC_ARENA_MAX=2
+WORKDIR /app
+USER 62005:62005
+CMD ["python", "-m", "rockingest_engine.main"]
 FROM node@sha256:4d676821dff059fd00d277ee4261ef34ea712317fed0737c03941481b5760c96 AS climb-assembly
 WORKDIR /assembly-input/packages/climb-assembly
 COPY vendor/rockexplorer /assembly-input/vendor/rockexplorer
@@ -15,7 +33,7 @@ COPY workers/web_capture/src/climbing_web_capture /overlay/app/adapters/climbing
 COPY workers/ingestion/src/climbing_ingest_worker /overlay/app/adapters/climbing_ingest_worker
 COPY workers/ingestion/tests /overlay/protected-tests
 RUN mkdir -p /overlay/app/engine/rockingest_engine/assembly && cp dist/assembler.mjs /overlay/app/engine/rockingest_engine/assembly/assembler.mjs
-FROM ${QUALIFIED_ENGINE}
+FROM ${RUNTIME_BASE}
 ARG RELEASE_COMMIT
 ENV ROCKINGEST_ENGINE_REVISION=$RELEASE_COMMIT
 COPY --from=climb-assembly /overlay/ /
