@@ -8,7 +8,8 @@ const count = z.number().int().nonnegative();
 const list = z.object({total:count, operationMode:z.enum(['automatic','review_all','review_doubts']), items:z.array(z.object({
   sourceId:z.string().uuid(), documentId:z.string().uuid().nullable(), displayName:z.string(), sourceKind:z.enum(['file','web']),
   parentSourceId:z.string().uuid().nullable().optional(),categoryIds:z.array(z.string().uuid()).optional(),
-  processing:z.boolean(), progress:z.object({climbs:z.object({listed:count,imported:count.nullable(),awaitingReview:count,failed:count}).optional()})
+  processing:z.boolean(), progress:z.object({climbs:z.object({listed:count,imported:count.nullable(),awaitingReview:count,failed:count,
+    open:count.optional(),delivering:count.optional()}).optional()})
 })),pollAfterMs:count,categories:z.array(SourceCategorySchema).optional(),
   sections:z.object({processing:count,ready_for_review:count,reviewed:count,pending:count}).optional(),
   host:z.object({state:z.string()}).optional()});

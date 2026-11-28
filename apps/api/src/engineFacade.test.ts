@@ -283,7 +283,9 @@ test('native family lists page whole families and preserve the producer category
     const query=new URL(path,'https://example.test').searchParams;
     for(const [k,v] of Object.entries({families:'1',categories:'1',interpretation:'v3',section:'processing',category:other,offset:'30',q:'Guide'}))assert.equal(query.get(k),v);
     return Response.json({total:31,operationMode:'automatic',host:{state:'paused'},pollAfterMs:5000,sections:{processing:31,ready_for_review:0,reviewed:0,pending:0},
-      categories:[],items:[{sourceId:other,documentId:actor,parentSourceId:actor,categoryIds:[other],displayName:'Guide',sourceKind:'file',processing:true,progress:{}}]});
+      categories:[],items:[{sourceId:other,documentId:actor,parentSourceId:actor,categoryIds:[other],displayName:'Guide',sourceKind:'file',processing:true,
+        progress:{climbs:{listed:4,imported:0,awaitingReview:0,failed:1,open:3,delivering:1}}}]});
   });
   assert.equal(reply.total,31);assert.equal(reply.paused,true);assert.equal(reply.items[0]?.parentId,actor);assert.deepEqual(reply.items[0]?.categoryIds,[other]);
+  assert.deepEqual(reply.items[0]?.climbs,{listed:4,imported:0,awaitingReview:0,failed:1,open:3,delivering:1});
 });
