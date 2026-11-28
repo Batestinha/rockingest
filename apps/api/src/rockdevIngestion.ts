@@ -1,12 +1,9 @@
-import type {IncomingHttpHeaders} from 'node:http';
 import {z} from 'zod';
 import {AdaptiveTaskPolicySchema,NativeSettingsSchema,SourceCategorySchema,SourceDefaultsInputSchema,TaskNameSchema} from '@topomare/rockingest-core';
-import {PLATFORM_INTERNAL_API_ORIGIN, TOPOMARE_CSRF_HEADER, TopomareBrowserError, requestWithExactHost,
-  requireBrowserMutationCsrf, requireNoBrowserAuthorization, type TopomareBrowserRequestContext} from './topomareBrowser.js';
+import {TopomareBrowserError} from './topomareBrowser.js';
+export {RockdevIngestionAuthority,rockdevContext,type RockdevAccess} from './rockdevBrowser.js';
 
 export const rockdevModulePrefix = '/api/rockdev/ingestion/v1';
-const platformPrefix = '/v1/integrations/rockdev/ingestion';
-const rockdevHost = 'rockdev.topomare.de';
 const count = z.number().int().nonnegative();
 const list = z.object({total:count, operationMode:z.enum(['automatic','review_all','review_doubts']), items:z.array(z.object({
   sourceId:z.string().uuid(), documentId:z.string().uuid().nullable(), displayName:z.string(), sourceKind:z.enum(['file','web']),
@@ -53,49 +50,6 @@ export const backupEdit=z.object({expectedRevision:revision,task:TaskNameSchema,
 
 export const routingEdit=backupEdit.extend({primary:z.array(choiceId).min(1).max(12),
   adaptive:AdaptiveTaskPolicySchema,preferredAccountId:z.string().uuid().nullable()}).strict();
-
-const permissions = z.object({view:z.literal(true), operate:z.boolean(), review:z.boolean(), configure:z.boolean()}).strict();
-const access = z.object({schemaVersion:z.literal(1), actorId:z.string().uuid(), permissions}).strict();
-export type RockdevAccess = z.infer<typeof access>;
-
-export function rockdevContext(headers: IncomingHttpHeaders, mutation: boolean): TopomareBrowserRequestContext {
-  if (headers.host !== rockdevHost)
-    throw new TopomareBrowserError('untrusted_host','This module requires the RockDev host.',403);
-  const context = {host:rockdevHost, expectedOrigin:'https://' + rockdevHost,
-    ...(typeof headers.origin === 'string' ? {origin:headers.origin} : {}),
-    ...(typeof headers.cookie === 'string' ? {cookie:headers.cookie} : {}),
-    ...(typeof headers[TOPOMARE_CSRF_HEADER] === 'string' ? {csrf:headers[TOPOMARE_CSRF_HEADER]} : {}),
-    browserAuthorizationPresent:headers.authorization !== undefined};
-  if (mutation) requireBrowserMutationCsrf(context);
-  else requireNoBrowserAuthorization(context);
-  return context;
-}
-
-// The RockDev session goes to its issuer with the original Host and Origin. The private engine sees only the verified actor.
-export class RockdevIngestionAuthority {
-  constructor(private readonly transport = requestWithExactHost) {}
-  private request(context:TopomareBrowserRequestContext, body?:string) {
-    const headers = new Headers({host:rockdevHost, accept:'application/json'});
-    if (context.cookie) headers.set('cookie',context.cookie);
-    if (context.origin) headers.set('origin',context.origin);
-    if (context.csrf) headers.set(TOPOMARE_CSRF_HEADER,context.csrf);
-    if (body !== undefined) headers.set('content-type','application/json');
-    return this.transport({origin:PLATFORM_INTERNAL_API_ORIGIN, headers, timeoutMs:5000,
-      method:body === undefined ? 'GET' : 'POST', ...(body === undefined ? {} : {body}),
-      pathAndQuery:platformPrefix + (body === undefined ? '/access' : '/approved-delivery-authorizations')});
-  }
-  async access(context:TopomareBrowserRequestContext):Promise<RockdevAccess> {
-    const response = await this.request(context);
-    if (!response.ok) throw new TopomareBrowserError('central_rejected','Access to sources was denied.',
-      response.status === 401 || response.status === 403 ? response.status : 502);
-    const parsed = access.safeParse(await response.json());
-    if (!parsed.success) throw new TopomareBrowserError('central_response_invalid','Invalid ingestion permissions.',502);
-    return parsed.data;
-  }
-  approve(context:TopomareBrowserRequestContext, body:string) {
-    return this.request(context,body);
-  }
-}
 
 const id = '[0-9a-fA-F-]{36}';
 // The native module exposes only its own operations, including the private evidence a reviewer opens.

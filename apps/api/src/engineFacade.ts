@@ -1,3 +1,4 @@
+import {registerNativeArchive} from './nativeArchive.js';
 import {RockdevIngestionAuthority, nativeDefaults, nativeProviders, backupEdit, routingEdit, nativeModuleRoute, moduleSourceList, rockdevContext, rockdevModulePrefix} from './rockdevIngestion.js';
 import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
 import {Readable} from 'node:stream';
@@ -206,6 +207,7 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
     }
   }
   app.all('/api/workspace/v1/*',(req,reply)=>workspace(req,reply,false));
+  registerNativeArchive(app,archiveOrigin,native);
   app.all(rockdevModulePrefix+'/*',(req,reply)=>workspace(req,reply,true));
   app.all('/api/archive/v1/*',async(request,reply)=>{
     if(!['GET','HEAD'].includes(request.method))return reply.code(423).send({error:'workspace_archived'});

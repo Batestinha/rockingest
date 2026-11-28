@@ -43,6 +43,7 @@ LOCK = Path("/run/lock/rockingest-direct-release.lock")
 
 ROLES = {
     "database": ("ROCKINGEST_DATABASE_IMAGE", "ops/images/Dockerfile.database"),
+    "archive": ("ROCKINGEST_ARCHIVE_API_IMAGE", "apps/api/Dockerfile"),
     "api": ("ROCKINGEST_API_IMAGE", "apps/api/Dockerfile"),
     "web": ("ROCKINGEST_WEB_IMAGE", "apps/web/Dockerfile"),
     "engine": ("ROCKINGEST_ENGINE_IMAGE", "ops/engine/Dockerfile.source"),
@@ -684,6 +685,8 @@ def main():
         runtime_bases[role] = reference
     if 'engine' in args.role:
         parser.error("engine updates require a qualified code image via --reuse engine=IMAGE")
+    if "archive" in args.role:
+        parser.error("archive updates require a qualified read-only code image via --reuse archive=IMAGE")
     if runtime_bases and args.scratch_root is None:
         parser.error("--runtime-base requires --scratch-root")
     if args.action == "migrate" and (args.role or reused or args.migrate or runtime_bases):

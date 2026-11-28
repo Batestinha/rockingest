@@ -1,3 +1,4 @@
+import {NativeArchiveBrowser,nativeArchiveUrl} from './nativeArchive.js';
 import multipart from "@fastify/multipart";
 import Fastify, { LogController } from "fastify";
 import { CatalogProposalApiClient, CatalogPublicationService } from "./catalogPublication.js";
@@ -42,12 +43,17 @@ import {
   workspaceFacadeRewriteUrl
 } from "./workspaceFacade.js";
 
+const rejectedReads=new WeakSet<object>();
 const app = Fastify({
   logger: true,
   // Browser mutations may contain evidence annotations. Request bodies must
   // never be emitted by access logging.
   logController: new LogController({ disableRequestLogging: true }),
-  rewriteUrl: workspaceFacadeRewriteUrl
+  rewriteUrl: request=>{
+    if(nativeArchiveUrl(request))return workspaceFacadeRewriteUrl(request);
+    rejectedReads.add(request);
+    return '/archive-route-unavailable';
+  }
 });
 
 await app.register(multipart, {
@@ -67,6 +73,7 @@ app.get("/health", async () => {
 app.addHook('onRequest', async (request, reply) => {
   const path = (request.raw.url ?? '').split('?')[0]!;
   reply.header('x-rockingest-workspace', 'archive');
+  if(rejectedReads.has(request.raw))return reply.code(404).send({error:'archive_route_unavailable'});
   if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)
       && !['/api/v1/auth/logout', '/api/v1/auth/logout/workspace'].includes(path)) {
     return reply.code(423).send({ error: 'workspace_archived',
@@ -74,7 +81,7 @@ app.addHook('onRequest', async (request, reply) => {
   }
 });
 
-const platformBrowser = new TopomareBrowserUpstream({
+const platformBrowser = new NativeArchiveBrowser({
   provider: "platform",
   origin: config.PLATFORM_API_ORIGIN,
   browserOrigins: [ROCKINGEST_CANONICAL_ORIGIN],
