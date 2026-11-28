@@ -1,0 +1,488 @@
+{
+  "source": "Baía do Mexilhoeiro",
+  "sourceVersionId": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+  "pageCount": 20,
+  "fieldReference": {
+    "file": "baia.jsonl",
+    "sha256": "2b269f58e1cfd867643a142f70495a848e922a8df0794c1009e2130632e467a1",
+    "acceptance": "acceptance-20261023.json"
+  },
+  "scope": "Numbered inventory, rock membership, original topo panels and points beside printed line labels. The accepted field reference supplies name, grade, description and safety checks. These annotation points do not establish a complete line trace or an approach verification.",
+  "annotation": {
+    "source": "Original PDF independently inspected page by page before running the importer",
+    "frame": "Page rendered upright, origin top left",
+    "width": 578,
+    "height": 820,
+    "pointMeaning": "Point at the numbered end of each printed line, in full-page pixels",
+    "comparisonTolerancePixels": 18
+  },
+  "maps": [
+    {
+      "page": 2,
+      "title": "Bikini & Endomorfismo",
+      "rocks": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H",
+        "I",
+        "J",
+        "K",
+        "L",
+        "M",
+        "N",
+        "O",
+        "P",
+        "Q",
+        "R",
+        "S"
+      ]
+    },
+    {
+      "page": 13,
+      "title": "Porco Voador & Preto e Branco",
+      "rocks": [
+        "T",
+        "U",
+        "V",
+        "W",
+        "X",
+        "Y",
+        "Z",
+        "A'",
+        "B'",
+        "C'",
+        "D'",
+        "E'",
+        "F'",
+        "G'",
+        "H'"
+      ]
+    }
+  ],
+  "numberedClimbs": 140,
+  "photoPanels": 64,
+  "lineAppearances": 142,
+  "inlineVariants": [
+    {
+      "page": 9,
+      "rock": "O",
+      "number": "7",
+      "name": "Americanóide",
+      "grade": "7b+",
+      "parent": "Portuguesóide",
+      "basis": "Named stand-start variation described inside the numbered parent entry"
+    }
+  ],
+  "exceptionalIdentities": [
+    {
+      "page": 11,
+      "rock": "S",
+      "numbers": [
+        "3",
+        "3'"
+      ],
+      "basis": "Distinct numbered climbs on the same photograph"
+    },
+    {
+      "page": 20,
+      "rock": "H'",
+      "numbers": [
+        "5",
+        "6"
+      ],
+      "basis": "Two printed climbs with the same name and grade, different starts and different lines"
+    }
+  ],
+  "panels": [
+    {
+      "page": 3,
+      "panel": 1,
+      "rock": "A",
+      "markers": { "1": [ 157, 161 ], "2": [ 225, 192 ] }
+    },
+    {
+      "page": 3,
+      "panel": 2,
+      "rock": "A",
+      "markers": { "3": [ 175, 359 ] }
+    },
+    {
+      "page": 3,
+      "panel": 3,
+      "rock": "B",
+      "markers": { "1": [ 100, 536 ], "2": [ 242, 554 ], "3": [ 243, 489 ] }
+    },
+    {
+      "page": 3,
+      "panel": 4,
+      "rock": "C",
+      "markers": { "1": [ 108, 705 ], "2": [ 163, 732 ], "3": [ 202, 753 ], "4": [ 238, 754 ] }
+    },
+    {
+      "page": 4,
+      "panel": 1,
+      "rock": "C",
+      "markers": { "5": [ 247, 174 ] }
+    },
+    {
+      "page": 4,
+      "panel": 2,
+      "rock": "D",
+      "markers": { "1": [ 200, 376 ] }
+    },
+    {
+      "page": 4,
+      "panel": 3,
+      "rock": "E",
+      "markers": { "1": [ 181, 554 ] }
+    },
+    {
+      "page": 4,
+      "panel": 4,
+      "rock": "E",
+      "markers": { "2": [ 134, 744 ], "3": [ 196, 754 ] }
+    },
+    {
+      "page": 5,
+      "panel": 1,
+      "rock": "F",
+      "markers": { "1": [ 168, 176 ] }
+    },
+    {
+      "page": 5,
+      "panel": 2,
+      "rock": "G",
+      "markers": { "1": [ 241, 333 ] }
+    },
+    {
+      "page": 5,
+      "panel": 3,
+      "rock": "H",
+      "markers": { "1": [ 112, 566 ] }
+    },
+    {
+      "page": 5,
+      "panel": 4,
+      "rock": "H",
+      "markers": { "2": [ 152, 721 ], "3": [ 166, 726 ] }
+    },
+    {
+      "page": 6,
+      "panel": 1,
+      "rock": "I",
+      "markers": { "1": [ 183, 171 ] }
+    },
+    {
+      "page": 6,
+      "panel": 2,
+      "rock": "J",
+      "markers": { "1": [ 111, 340 ], "2": [ 113, 360 ], "3": [ 223, 356 ], "4": [ 248, 335 ] }
+    },
+    {
+      "page": 6,
+      "panel": 3,
+      "rock": "K",
+      "markers": { "1": [ 107, 528 ], "2": [ 186, 565 ], "3": [ 216, 561 ] }
+    },
+    {
+      "page": 6,
+      "panel": 4,
+      "rock": "K",
+      "markers": { "4": [ 190, 747 ], "5": [ 234, 739 ] }
+    },
+    {
+      "page": 7,
+      "panel": 1,
+      "rock": "K",
+      "markers": { "6": [ 93, 171 ] }
+    },
+    {
+      "page": 7,
+      "panel": 2,
+      "rock": "L",
+      "markers": { "1": [ 134, 382 ], "2": [ 175, 381 ] }
+    },
+    {
+      "page": 7,
+      "panel": 3,
+      "rock": "M",
+      "markers": { "1": [ 140, 550 ], "2": [ 211, 558 ] }
+    },
+    {
+      "page": 7,
+      "panel": 4,
+      "rock": "M",
+      "markers": { "3": [ 202, 734 ] }
+    },
+    {
+      "page": 8,
+      "panel": 1,
+      "rock": "N",
+      "markers": { "1": [ 144, 176 ], "2": [ 232, 176 ] }
+    },
+    {
+      "page": 8,
+      "panel": 2,
+      "rock": "N",
+      "markers": { "3": [ 140, 365 ], "4": [ 195, 364 ] }
+    },
+    {
+      "page": 8,
+      "panel": 3,
+      "rock": "N",
+      "markers": { "5": [ 137, 555 ] }
+    },
+    {
+      "page": 8,
+      "panel": 4,
+      "rock": "O",
+      "markers": { "1": [ 93, 712 ], "2": [ 146, 756 ], "3": [ 150, 698 ], "4": [ 215, 736 ] }
+    },
+    {
+      "page": 9,
+      "panel": 1,
+      "rock": "O",
+      "markers": { "5": [ 121, 196 ], "6": [ 180, 180 ], "7": [ 172, 143 ], "8": [ 241, 138 ] }
+    },
+    {
+      "page": 9,
+      "panel": 2,
+      "rock": "O",
+      "markers": { "9": [ 216, 380 ] }
+    },
+    {
+      "page": 9,
+      "panel": 3,
+      "rock": "P",
+      "markers": { "1": [ 110, 529 ], "2": [ 168, 547 ], "3": [ 81, 509 ], "4": [ 149, 510 ] }
+    },
+    {
+      "page": 9,
+      "panel": 4,
+      "rock": "P",
+      "markers": { "5": [ 174, 729 ], "6": [ 208, 727 ], "7": [ 254, 741 ], "8": [ 240, 696 ] }
+    },
+    {
+      "page": 10,
+      "panel": 1,
+      "rock": "P",
+      "markers": { "9": [ 91, 145 ], "10": [ 105, 121 ], "11": [ 156, 161 ], "12": [ 208, 174 ] }
+    },
+    {
+      "page": 10,
+      "panel": 2,
+      "rock": "P",
+      "markers": { "13": [ 202, 361 ], "14": [ 170, 318 ], "15": [ 238, 365 ], "16": [ 265, 360 ] }
+    },
+    {
+      "page": 10,
+      "panel": 3,
+      "rock": "P",
+      "markers": { "16": [ 88, 566 ], "17": [ 144, 538 ], "18": [ 204, 525 ], "19": [ 277, 499 ], "20": [ 187, 500 ] }
+    },
+    {
+      "page": 10,
+      "panel": 4,
+      "rock": "Q",
+      "markers": { "1": [ 98, 719 ], "2": [ 145, 721 ], "3": [ 212, 742 ] }
+    },
+    {
+      "page": 11,
+      "panel": 1,
+      "rock": "Q",
+      "markers": { "4": [ 135, 178 ], "5": [ 212, 161 ] }
+    },
+    {
+      "page": 11,
+      "panel": 2,
+      "rock": "R",
+      "markers": { "1": [ 142, 362 ], "2": [ 231, 374 ] }
+    },
+    {
+      "page": 11,
+      "panel": 3,
+      "rock": "R",
+      "markers": { "3": [ 149, 554 ], "4": [ 212, 558 ], "5": [ 263, 553 ] }
+    },
+    {
+      "page": 11,
+      "panel": 4,
+      "rock": "S",
+      "markers": { "1": [ 98, 743 ], "2": [ 149, 745 ], "3": [ 188, 742 ], "4": [ 229, 746 ], "3'": [ 212, 746 ] }
+    },
+    {
+      "page": 12,
+      "panel": 1,
+      "rock": "S",
+      "markers": { "5": [ 96, 170 ], "6": [ 165, 193 ] }
+    },
+    {
+      "page": 14,
+      "panel": 1,
+      "rock": "T",
+      "markers": { "1": [ 103, 147 ], "2": [ 145, 148 ], "3": [ 213, 184 ], "4": [ 246, 175 ] }
+    },
+    {
+      "page": 14,
+      "panel": 2,
+      "rock": "T",
+      "markers": { "5": [ 119, 369 ], "6": [ 152, 367 ], "7": [ 238, 368 ], "8": [ 253, 367 ] }
+    },
+    {
+      "page": 14,
+      "panel": 3,
+      "rock": "U",
+      "markers": { "1": [ 207, 550 ] }
+    },
+    {
+      "page": 14,
+      "panel": 4,
+      "rock": "V",
+      "markers": { "1": [ 198, 741 ] }
+    },
+    {
+      "page": 15,
+      "panel": 1,
+      "rock": "W",
+      "markers": { "1": [ 81, 161 ], "2": [ 194, 161 ], "3": [ 263, 160 ] }
+    },
+    {
+      "page": 15,
+      "panel": 2,
+      "rock": "W",
+      "markers": { "4": [ 181, 362 ] }
+    },
+    {
+      "page": 15,
+      "panel": 3,
+      "rock": "X",
+      "markers": { "1": [ 147, 551 ] }
+    },
+    {
+      "page": 15,
+      "panel": 4,
+      "rock": "X",
+      "markers": { "2": [ 144, 755 ] }
+    },
+    {
+      "page": 16,
+      "panel": 1,
+      "rock": "Y",
+      "markers": { "1": [ 142, 194 ], "2": [ 200, 162 ] }
+    },
+    {
+      "page": 16,
+      "panel": 2,
+      "rock": "Z",
+      "markers": { "1": [ 155, 350 ], "2": [ 266, 335 ] }
+    },
+    {
+      "page": 16,
+      "panel": 3,
+      "rock": "Z",
+      "markers": { "3": [ 235, 530 ], "4": [ 214, 543 ] }
+    },
+    {
+      "page": 16,
+      "panel": 4,
+      "rock": "A'",
+      "markers": { "1": [ 201, 731 ] }
+    },
+    {
+      "page": 17,
+      "panel": 1,
+      "rock": "A'",
+      "markers": { "2": [ 90, 170 ], "3": [ 237, 188 ] }
+    },
+    {
+      "page": 17,
+      "panel": 2,
+      "rock": "B'",
+      "markers": { "1": [ 127, 371 ], "2": [ 165, 366 ], "3": [ 194, 359 ] }
+    },
+    {
+      "page": 17,
+      "panel": 3,
+      "rock": "C'",
+      "markers": { "1": [ 180, 572 ] }
+    },
+    {
+      "page": 17,
+      "panel": 4,
+      "rock": "D'",
+      "markers": { "1": [ 178, 714 ] }
+    },
+    {
+      "page": 18,
+      "panel": 1,
+      "rock": "E'",
+      "markers": { "1": [ 199, 174 ] }
+    },
+    {
+      "page": 18,
+      "panel": 2,
+      "rock": "F'",
+      "markers": { "1": [ 196, 360 ] }
+    },
+    {
+      "page": 18,
+      "panel": 3,
+      "rock": "F'",
+      "markers": { "2": [ 168, 566 ] }
+    },
+    {
+      "page": 18,
+      "panel": 4,
+      "rock": "F'",
+      "markers": { "3": [ 185, 760 ] }
+    },
+    {
+      "page": 19,
+      "panel": 1,
+      "rock": "G'",
+      "markers": { "1": [ 115, 174 ], "2": [ 151, 173 ], "3": [ 203, 189 ], "4": [ 252, 185 ] }
+    },
+    {
+      "page": 19,
+      "panel": 2,
+      "rock": "G'",
+      "markers": { "5": [ 116, 369 ], "6": [ 157, 371 ], "7": [ 202, 363 ], "8": [ 259, 355 ] }
+    },
+    {
+      "page": 19,
+      "panel": 3,
+      "rock": "G'",
+      "markers": { "8": [ 92, 547 ], "9": [ 112, 553 ], "10": [ 145, 549 ] }
+    },
+    {
+      "page": 19,
+      "panel": 4,
+      "rock": "H'",
+      "markers": { "1": [ 100, 758 ] }
+    },
+    {
+      "page": 20,
+      "panel": 1,
+      "rock": "H'",
+      "markers": { "2": [ 162, 179 ], "3": [ 199, 182 ], "4": [ 227, 179 ] }
+    },
+    {
+      "page": 20,
+      "panel": 2,
+      "rock": "H'",
+      "markers": { "5": [ 99, 364 ], "6": [ 135, 360 ], "7": [ 206, 370 ] }
+    },
+    {
+      "page": 20,
+      "panel": 3,
+      "rock": "H'",
+      "markers": { "8": [ 137, 568 ], "9": [ 223, 532 ] }
+    }
+  ]
+}
