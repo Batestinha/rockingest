@@ -826,7 +826,7 @@ def state_parent_omissions(candidate, assessed):
             record['fields']['parentOmission'] = next(o for o in assessed if o['element'] == element)
 
 
-def persist_candidate(db, version, candidate, raw_rows, owner):
+def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_delivery=True):
     from .climb_preparation import assessment_ids
     reference_book_region(db, version, candidate, owner)
     from .climb_processing import expose_processing, pending_element, reflect_failed_work, only_work
@@ -1003,7 +1003,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
     if candidate.get('humanReview') is not None:
         payload['assembly']['humanReview'] = candidate['humanReview']
     try:
-        queue(db, version, payload, owner)
+        queue(db, version, payload, owner, schedule_delivery=schedule_delivery)
     except ValueError as error:
         candidate['errors'].append(str(error))
         if getattr(error, 'detail', None):
@@ -1012,7 +1012,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner):
         db.execute('UPDATE climb_assemblies SET state=%s,candidate=%s WHERE id=%s',(state,Jsonb(candidate),identifier))
 
 
-def queue(db, version, payload, owner=None):
+def queue(db, version, payload, owner=None, *, schedule_delivery=True):
     from .source_attachments import is_attachment
     if is_attachment(db, version['source_id']):
         raise ValueError('attachment_never_delivers')
@@ -1038,8 +1038,9 @@ def queue(db, version, payload, owner=None):
     db.execute('''INSERT INTO climb_outbox(id,assembly_id,source_id,version_id,climb_id,revision,payload,payload_sha256)
         VALUES(%s,%s,%s,%s,%s,%s,%s,%s)''', (payload['idempotencyKey'], payload['assembly']['id'], version['source_id'], version['id'],
         payload['climbId'], payload['revision'], Jsonb(payload), wire_digest(payload)))
-    from .climb_execution import DELIVERY
-    enqueue(db, 'deliver_climb', f"deliver-climb:{payload['idempotencyKey']}:0", [payload['idempotencyKey'], 0], queue=DELIVERY)
+    if schedule_delivery:
+        from .climb_execution import DELIVERY
+        enqueue(db, 'deliver_climb', f"deliver-climb:{payload['idempotencyKey']}:0", [payload['idempotencyKey'], 0], queue=DELIVERY)
 
 
 def withdraw_climb(db,version,owner,head,authorization,review=None):
@@ -1257,6 +1258,21 @@ def proof(db, body, *, recent=True):
             AND checked_at>now()-%s*interval '1 second' ''',
             (row['id'], row['payload_sha256'], candidate['dependency_sha256'], SEAL_CHECK_SECONDS)).fetchone()
         if checked:
+            from .system_submitter import authorize
+            references = {a['requestId']:a for a in row['payload']['approvals']}
+            if references:
+                grants = db.execute("""SELECT id,authorization_id,payload_sha256,
+                        payload->>'submittedByPrincipalId' AS principal,payload->>'sourceId' AS source,
+                        payload->>'sourceDocumentId' AS edition,payload->>'sourceSha256' AS original
+                    FROM decision_requests WHERE id=ANY(%s::uuid[]) AND input->>'issuer'='PLATFORM'""",
+                    (list(references),)).fetchall()
+                for g in grants:
+                    ref=references[str(g['id'])]
+                    if ref['actorId']!=g['principal'] or ref['payloadSha256']!=g['payload_sha256'] or ref['authorizationId']!=str(g['authorization_id']):
+                        raise EvidenceChanged('approval_binding')
+                    authorize({'idempotencyKey':ref['requestId'],'submittedByPrincipalId':g['principal'],
+                        'sourceId':g['source'],'sourceDocumentId':g['edition'],'sourceSha256':g['original']},
+                        g['payload_sha256'],g['authorization_id'])
             return seal(row, candidate)
     owner=snapshot(str(row['source_id']))
     try:compiler('validateGraph',{'payload':row['payload'],'snapshot':owner})
@@ -1281,7 +1297,7 @@ def proof(db, body, *, recent=True):
             if not r or not processing_gate(db,row['version_id'],[subject]) or [str(r['revision_id'])]!=candidate['candidate']['evidenceRevisionIds'] or withdrawal!=dict(kind='CLIMB_RETRACTED',requestId=str(r['request_id']),actorId=str(r['actor_id']),reason=r['payload']['retractionReason']):
                 raise EvidenceChanged('withdrawal_evidence')
             from .review import proof as review_proof
-            review_proof(db,{'schemaVersion':2,'contract':'rockingest.approval-seal.request.v2','idempotencyKey':str(r['request_id']),
+            review_proof(db,{'idempotencyKey':str(r['request_id']),
                 'payloadSha256':r['payload_sha256'],'authorizationId':str(r['authorization_id'])})
         return seal(row,candidate)
     if source_rebuild_held(db,row['source_id']):raise ValueError('climb_source_rebuild_held')
@@ -1331,8 +1347,7 @@ def proof(db, body, *, recent=True):
             raise EvidenceChanged('approval_binding')
     from .review import proof as review_proof
     for approval in row['payload']['approvals']:
-        review_proof(db, {'schemaVersion': 2, 'contract': 'rockingest.approval-seal.request.v2',
-            'idempotencyKey': approval['requestId'], 'payloadSha256': approval['payloadSha256'], 'authorizationId': approval['authorizationId']})
+        review_proof(db, {'idempotencyKey': approval['requestId'], 'payloadSha256': approval['payloadSha256'], 'authorizationId': approval['authorizationId']})
     return seal(row,candidate)
 
 

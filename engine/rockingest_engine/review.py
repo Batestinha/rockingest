@@ -201,12 +201,14 @@ def decision_receipt(db, request_id):
 def proof(db, body):
     row = db.execute('''SELECT * FROM deliveries WHERE id=%s AND payload_sha256=%s AND authorization_id=%s''',
                      (body['idempotencyKey'], body['payloadSha256'], body['authorizationId'])).fetchone()
-    v2=bool(row and row['payload'].get('schemaVersion')==2)
-    fingerprint=fact_revisions.wire_digest if v2 else digest
+    schema_version = row['payload'].get('schemaVersion', 1) if row else 1
+    revised = schema_version in (2,3)
+    machine = schema_version == 3
+    fingerprint=fact_revisions.wire_digest if revised else digest
     if not row or row['state'] == 'revoked' or fingerprint(row['payload']) != row['payload_sha256']:
         fail('approval_seal_unavailable')
-    if body.get('schemaVersion') not in (None,2 if v2 else 1) or body.get('contract') not in (
-            None,'rockingest.approval-seal.request.v2' if v2 else 'rockingest.approval-seal.request.v1'):
+    if body.get('schemaVersion') not in (None,schema_version) or body.get('contract') not in (
+            None,f'rockingest.approval-seal.request.v{schema_version}'):
         fail('approval_seal_version_mismatch',400)
     payload = row['payload']
     version = db.execute('SELECT * FROM versions WHERE id=%s', (payload['sourceDocumentId'],)).fetchone()
@@ -214,15 +216,23 @@ def proof(db, body):
         fail('approval_seal_invalid')
     if db.execute('SELECT 1 FROM sources WHERE id=%s AND retired_at IS NOT NULL', (version['source_id'],)).fetchone():
         fail('approval_source_retired')
-    system = v2 and bool(payload['facts']) and all(fact['approval']['kind'] == 'system_derivation' for fact in payload['facts'])
+    actor = payload['submittedByPrincipalId' if machine else 'submittedByUserId']
+    system = revised and bool(payload['facts']) and all(fact['approval']['kind'] == 'system_derivation' for fact in payload['facts'])
+    if machine and not system:
+        fail('approval_seal_invalid')
     if system:
-        # A retained machine derivation is its own authority. The compatibility
-        # actor field never turns it into an exact human approval.
+        # Historical v2 system decisions retain their original compatibility actor.
+        # Current decisions bind the Platform service grant to the exact payload.
         request = db.execute('SELECT * FROM decision_requests WHERE id=%s', (row['id'],)).fetchone()
         if not request or request['state'] != 'committed' or not isinstance(request['input'].get('system'), str) or \
                 request['payload'] != payload or request['payload_sha256'] != row['payload_sha256'] or \
                 request['authorization_id'] != row['authorization_id']:
             fail('approval_seal_invalid')
+        if machine:
+            from . import system_submitter
+            if request['input'].get('issuer') != 'PLATFORM' or request['input'].get('principalId') != actor:
+                fail('approval_seal_invalid')
+            system_submitter.authorize(payload, row['payload_sha256'], row['authorization_id'])
     # One read per table, not three per fact: a climb seal checks every approval
     # it cites, and a batch approval can hold hundreds of facts (Cabo, 2026-11-15:
     # 24 approvals took 9 s of a seal the owner allows 10 s).
@@ -230,7 +240,7 @@ def proof(db, body):
     decisions = {str(r['id']): r for r in db.execute('SELECT * FROM decisions WHERE id=ANY(%s::uuid[])',
                                                        (sorted({f['approval']['id'] for f in facts}),)).fetchall()}
     revisions = {str(r['id']): r for r in db.execute('SELECT * FROM source_fact_revisions WHERE id=ANY(%s::uuid[])',
-                                                       (sorted({f['revisionId'] for f in facts}),)).fetchall()} if v2 else {}
+                                                       (sorted({f['revisionId'] for f in facts}),)).fetchall()} if revised else {}
     pages = {str(r['id']): r for r in db.execute('SELECT id,version_id FROM pages WHERE id=ANY(%s::uuid[])',
                                                    (sorted({f['citation']['pageId'] for f in facts}),)).fetchall()}
     for fact in facts:
@@ -238,13 +248,14 @@ def proof(db, body):
         # Old automatic withdrawal receipts retained the previous candidate's
         # value. The exact immutable revision below still has to prove the null
         # retraction, hash and citation, bound to this same machine request.
-        retained_withdrawal = bool(system and approved and fact['operation'] == 'retract' and fact['value'] is None and
+        retained_withdrawal = bool(schema_version == 2 and system and approved and fact['operation'] == 'retract' and fact['value'] is None and
                                    approved['request_id'] == row['id'] and approved['note'].startswith('Automatic:'))
-        if not approved or approved['decision'] != 'approved' or str(approved['actor_id']) != payload['submittedByUserId'] or \
+        if not approved or approved['decision'] != 'approved' or str(approved['actor_id']) != actor or \
+                (machine and (approved['request_id'] != row['id'] or fact['approval']['actorPrincipalId'] != actor)) or \
                 approved['fact_sha256'] != fact['factSha256'] or (approved['value'] != fact['value'] and not retained_withdrawal) or \
                 approved['evidence_sha256'] != fact['citation']['evidenceSha256']:
             fail('approval_seal_invalid')
-        if v2:
+        if revised:
             revision=revisions.get(str(fact['revisionId']))
             if not revision or revision['fact_id']!=approved['fact_id'] or revision['sha256']!=fact['factSha256'] or revision['payload']!={
                     key:value for key,value in fact.items() if key not in ('approval','factSha256')}:
@@ -253,17 +264,17 @@ def proof(db, body):
         if not page or str(page['version_id']) != fact['citation']['sourceDocumentId']:
             fail('approval_seal_invalid')
     ids = {payload['sourceDocumentId'], *[fact['citation']['sourceDocumentId'] for fact in payload['facts']]}
-    if v2:
+    if revised:
         ids.update(fact['sourceVersionId'] for fact in payload['facts'])
         ids.update(fact['approval']['documentId'] for fact in payload['facts'])
     sources = db.execute('SELECT id,sha256 FROM versions WHERE id=ANY(%s::uuid[]) ORDER BY id', (list(ids),)).fetchall()
     if len(sources) != len(ids):
         fail('approval_seal_invalid')
     now = datetime.now(timezone.utc)
-    unsigned = {'schemaVersion': 2 if v2 else 1, 'contract': 'rockingest.approval-seal.v2' if v2 else 'rockingest.approval-seal.v1',
+    unsigned = {'schemaVersion': schema_version, 'contract': f'rockingest.approval-seal.v{schema_version}',
                 'idempotencyKey': body['idempotencyKey'], 'payloadSha256': row['payload_sha256'],
                 'authorizationId': body['authorizationId'], 'sourceDocumentId': str(version['id']),
-                'sourceSha256': version['sha256'], 'approvingUserId': payload['submittedByUserId'],
+                'sourceSha256': version['sha256'], ('approvingPrincipalId' if machine else 'approvingUserId'): actor,
                 'factCount': len(payload['facts']), 'sources': [{'sourceDocumentId': str(item['id']), 'sha256': item['sha256']} for item in sources],
                 'generatedAt': now.isoformat(), 'expiresAt': (now + timedelta(seconds=120)).isoformat()}
     return {**unsigned, 'evidenceSha256': fingerprint(unsigned)}

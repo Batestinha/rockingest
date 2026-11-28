@@ -621,10 +621,12 @@ def fact_rows(db, version_id, *, summary=False, subject_keys=None):
     columns = ','.join('f.' + name for name in _fact_columns)
     return db.execute(f'''SELECT {columns},{citation_sql('f.citation', summary)} AS citation, e.parent_key,e.source_label,e.name AS entity_name,e.kind AS entity_kind, d.id AS decision_id,
         CASE WHEN d.decision='approved' AND delivery.state='revoked' THEN NULL ELSE d.decision END AS decision,d.actor_id,d.value AS decision_value,d.note AS decision_note,
+        coalesce(request.input->>'issuer'='PLATFORM',false) AS service_principal,
         original.version_id AS approval_version_id,d.fact_sha256 AS approved_fact_sha256,d.evidence_sha256 AS approved_evidence_sha256 FROM facts f
         LEFT JOIN entities e ON e.key=f.subject_key
         LEFT JOIN LATERAL(SELECT * FROM decisions WHERE fact_id=f.id OR id=f.inherited_decision_id ORDER BY created_at DESC,id DESC LIMIT 1) d ON true
         LEFT JOIN deliveries delivery ON delivery.id=d.request_id
+        LEFT JOIN decision_requests request ON request.id=d.request_id
         LEFT JOIN facts original ON original.id=d.fact_id
         WHERE f.version_id=%s AND NOT f.superseded AND (%s::text[] IS NULL OR f.subject_key=ANY(%s::text[]))
         ORDER BY f.created_at,f.subject_key,f.field,f.id''', (version_id, subject_keys, subject_keys)).fetchall()
@@ -962,8 +964,13 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
                                            'section': fact['entity_kind'] or fact['subject_kind'], 'facts': [], 'ready': True, 'waitingReason': None})
         if fact['entity_name'] is not None:
             subject.update(parentKey=fact['parent_key'], sourceLabel=fact['source_label'])
-        approval = {'id': str(fact['decision_id']), 'actorUserId': str(fact['actor_id']), 'documentId': str(fact['approval_version_id']),
-                    'factSha256': fact['approved_fact_sha256'], 'evidenceSha256': fact['approved_evidence_sha256'], 'kind': 'fact_decision'} if fact['decision'] == 'approved' else None
+        machine = fact.get('service_principal', False)
+        approval = None
+        if fact['decision'] == 'approved':
+            approval = {'id': str(fact['decision_id']), 'documentId': str(fact['approval_version_id']),
+                        'factSha256': fact['approved_fact_sha256'], 'evidenceSha256': fact['approved_evidence_sha256'],
+                        'kind': 'system_derivation' if machine else 'fact_decision',
+                        ('actorPrincipalId' if machine else 'actorUserId'): str(fact['actor_id'])}
         subject['facts'].append({'key': str(fact['id']), 'field': fact['field'], 'value': fact['value'],
                                 'factSha256': fact['fact_sha256'], 'citation': fact['citation'], 'decision': fact['decision'] or 'pending',
                                 'automatic': bool(fact['decision'] == 'approved' and (fact['decision_note'] or '').startswith('Automatic:')),
@@ -975,7 +982,7 @@ def workspace(db, source_id, version_id=None, *, language=None, guidebook=False,
                                     [*citations, *fact['citation']['locator'].get('contextCitations', [])]
                                     if cite['pageId'] in by_id and (cite in citations or fact['field'] in ('parent','subject_relation'))],
                                 'supportingCitations': [*extra,*fact['citation']['locator'].get('contextCitations', [])],
-                                'reviewerUserId': str(fact['actor_id']) if fact['actor_id'] else None, 'approval': approval,
+                                'reviewerUserId': str(fact['actor_id']) if fact['actor_id'] and not machine else None, 'approval': approval,
                                 'removed': fact['removed'], 'verificationNote': fact['verification_note'], 'uncertain': fact['uncertain'],
                                 'ready': fact['ready'] and version['sha256'] is not None})
         # Located; keep only what ordering and the review UI read so each fact's

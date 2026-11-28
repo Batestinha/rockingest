@@ -11,13 +11,31 @@ import rfc8785
 from psycopg.types.json import Jsonb
 
 from rockingest_engine import fact_revisions as revisions, reviewed_contract, review, versions, blobs
-from rockingest_engine.db import connect, uid, digest, add_unit
+from rockingest_engine.db import connect, uid, digest, add_unit, stable_id
 import test_engine as fixtures
 from test_engine import ACTOR
 
 FIXTURES=json.loads((Path(__file__).parents[1]/'rockingest_engine/contracts/spatial-facts.fixtures.v1.json').read_text())
 
 class ContractTests(unittest.TestCase):
+    def test_machine_envelope_preserves_the_revision_and_requires_only_a_service_actor(self):
+        from jsonschema import ValidationError
+        packet=copy.deepcopy(FIXTURES['wire']['payload'])
+        reviewed_contract.validate_envelope(packet)
+        packet.update(schemaVersion=3,contract='rockingest.approved-facts.v3')
+        principal=uid()
+        del packet['submittedByUserId']
+        packet['submittedByPrincipalId']=principal
+        approval=packet['facts'][0]['approval']
+        del approval['actorUserId']
+        approval.update(actorPrincipalId=principal,kind='system_derivation')
+        reviewed_contract.validate_envelope(packet)
+        approval['actorUserId']=principal
+        with self.assertRaises(ValidationError):reviewed_contract.validate_envelope(packet)
+        del approval['actorUserId']
+        approval['actorPrincipalId']=uid()
+        with self.assertRaisesRegex(ValueError,'reviewed_actor_mismatch'):reviewed_contract.validate_envelope(packet)
+
     def test_shared_cross_language_bytes_and_hashes(self):
         reviewed_contract.validate_envelope(FIXTURES['wire']['payload'])
         self.assertEqual(revisions.wire_digest(FIXTURES['wire']['payload']),FIXTURES['payloadSha256'])
@@ -35,6 +53,24 @@ class RevisionTests(unittest.TestCase):
     def setUpClass(cls):fixtures.PersistenceTests.setUpClass.__func__(cls)
     @classmethod
     def tearDownClass(cls):fixtures.PersistenceTests.tearDownClass.__func__(cls)
+
+    def retained_system_v2(self,db,request):
+        """Recreate a historical automatic receipt only inside this synthetic migration fixture."""
+        row=db.execute('SELECT * FROM decision_requests WHERE id=%s',(request,)).fetchone()
+        payload=copy.deepcopy(row['payload'])
+        del payload['submittedByPrincipalId']
+        payload.update(schemaVersion=2,contract='rockingest.approved-facts.v2',submittedByUserId=ACTOR)
+        for fact in payload['facts']:
+            del fact['approval']['actorPrincipalId']
+            fact['approval']['actorUserId']=ACTOR
+        sha=revisions.wire_digest(payload)
+        authorization=stable_id(request,'system-authorization')
+        db.execute('UPDATE decision_requests SET actor_id=%s,input=%s,input_sha256=%s,payload=%s,payload_sha256=%s,authorization_id=%s WHERE id=%s',
+                   (ACTOR,Jsonb({'system':row['input']['system']}),sha,Jsonb(payload),sha,authorization,request))
+        db.execute('UPDATE deliveries SET payload=%s,payload_sha256=%s,authorization_id=%s WHERE id=%s',(Jsonb(payload),sha,authorization,request))
+        db.execute('UPDATE decisions SET actor_id=%s WHERE request_id=%s',(ACTOR,request))
+        return {'schemaVersion':2,'contract':'rockingest.approval-seal.request.v2','authorizationId':authorization,
+                'payloadSha256':sha,'idempotencyKey':str(request)}
 
     def fixture(self):
         source,version,page,subject,observation=[uid() for _ in range(5)]
@@ -201,6 +237,7 @@ class RevisionTests(unittest.TestCase):
             final=db.execute('SELECT * FROM facts WHERE id=%s',(first['id'],)).fetchone()
             with patch.object(revisions,'chain_system_facts',side_effect=lambda db,facts:facts):
                 request=place_positions.deliver(db,version,[final],'synthetic retained broken chain')
+            self.retained_system_v2(db,request)
             db.execute("UPDATE deliveries SET state='waiting',error_code='fact_predecessor_missing' WHERE id=%s",(request,))
             row=db.execute('SELECT * FROM deliveries WHERE id=%s',(request,)).fetchone()
         return f,first,final,row
@@ -226,8 +263,7 @@ class RevisionTests(unittest.TestCase):
             self.assertEqual((new['revision'],new['previousRevisionId']),(2,str(first['delivery_revision_id'])))
             self.assertEqual(str(revisions.latest_approved(db,f['observation'])['id']),new['revisionId'])
             def seal(row):
-                return review.proof(db,{'schemaVersion':2,'contract':'rockingest.approval-seal.request.v2',
-                    'idempotencyKey':str(row['id']),'payloadSha256':row['payload_sha256'],'authorizationId':str(row['authorization_id'])})
+                return review.proof(db,{'idempotencyKey':str(row['id']),'payloadSha256':row['payload_sha256'],'authorizationId':str(row['authorization_id'])})
             with self.assertRaises(HTTPException):seal(retained)
             seal(outgoing)
 
@@ -350,12 +386,15 @@ class RevisionTests(unittest.TestCase):
             delivery=db.execute('SELECT * FROM deliveries WHERE id=%s',(request,)).fetchone()
             wire=delivery['payload']['facts'][0]
             self.assertEqual(wire['operation'],'retract');self.assertIsNone(wire['value'])
-            body={'schemaVersion':2,'contract':'rockingest.approval-seal.request.v2','authorizationId':str(delivery['authorization_id']),
+            body={'schemaVersion':3,'contract':'rockingest.approval-seal.request.v3','authorizationId':str(delivery['authorization_id']),
                   'payloadSha256':delivery['payload_sha256'],'idempotencyKey':str(request)}
             decision=db.execute('SELECT * FROM decisions WHERE id=%s',(wire['approval']['id'],)).fetchone()
-            self.assertIsNone(decision['value']);review.proof(db,body)
+            self.assertIsNone(decision['value'])
+            reviewed_contract.validate_schema('rockingest.approval-seal.v3',review.proof(db,body))
             # Reconstruct the old receipt format only in this isolated fixture.
             db.execute('UPDATE decisions SET value=%s WHERE id=%s',(Jsonb(fact['value']),decision['id']))
+            with self.assertRaises(HTTPException):review.proof(db,body)
+            body=self.retained_system_v2(db,request)
             reviewed_contract.validate_schema('rockingest.approval-seal.v2',review.proof(db,body))
             self.assertEqual(db.execute('SELECT value FROM decisions WHERE id=%s',(decision['id'],)).fetchone()['value'],fact['value'])
             db.execute("UPDATE decision_requests SET input='{}'::jsonb WHERE id=%s",(request,))

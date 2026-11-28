@@ -82,6 +82,8 @@ export const FactCitationSchema=z.object({sourceDocumentId:z.string().uuid(),pag
 export const FactApprovalSchema=z.object({id:z.string().uuid(),actorUserId:z.string().uuid(),documentId:z.string().uuid(),
   factSha256:z.string().regex(/^[a-f0-9]{64}$/u),evidenceSha256:z.string().regex(/^[a-f0-9]{64}$/u),
   kind:z.enum(['fact_decision','topo_export'])}).strict();
+const SystemFactApprovalSchema=FactApprovalSchema.omit({actorUserId:true}).extend({
+  actorPrincipalId:z.string().uuid(),kind:z.literal('system_derivation')}).strict();
 export const ReviewFactSchema=z.object({key:z.string(),field:z.string(),value:FactValueSchema,
   factSha256:z.string().regex(/^[a-f0-9]{64}$/u),citation:FactCitationSchema,
   supportingCitations:z.array(FactCitationSchema).max(500).optional(),
@@ -91,7 +93,7 @@ export const ReviewFactSchema=z.object({key:z.string(),field:z.string(),value:Fa
   repeatedFactKeys:z.array(z.string()).optional(),repeatedPageIds:z.array(z.string()).optional(),
   alternatives:z.array(z.object({value:FactValueSchema,citation:FactCitationSchema}).strict()).max(100).optional(),
   decision:z.enum(['pending','approved','rejected','corrected']),automatic:z.boolean().optional(),reviewerUserId:z.string().uuid().nullable(),
-  approval:FactApprovalSchema.nullable(),removed:z.boolean().default(false),verificationNote:z.string().nullable().default(null),
+  approval:z.union([FactApprovalSchema,SystemFactApprovalSchema]).nullable(),removed:z.boolean().default(false),verificationNote:z.string().nullable().default(null),
   sourceLocations:z.array(z.object({pageId:z.string().uuid(),pageNumber:z.number().int(),
     boxes:z.array(z.object({x:z.number(),y:z.number(),width:z.number(),height:z.number()}).strict()),
     order:z.array(z.number()).max(4),role:z.enum(['main','support','context']).optional(),approximate:z.literal(true).optional()}).strict()).optional(),

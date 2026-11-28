@@ -1304,61 +1304,38 @@ def pending_system_facts(db, version_id, eligible_subjects=None):
             list(eligible_subjects) if eligible_subjects is not None else None, BATCH)).fetchall()
 
 
-def deliver(db, version, facts, reason):
-    """Record and queue one automatic delivery. No person approved these exact revisions."""
+def deliver(db, version, facts, reason, *, request_assembly=True):
+    """Approve these exact revisions as the Platform-issued Rockingest service principal."""
     if not facts:
         return None
+    from . import system_submitter
     from .reviewed_contract import validate_envelope
-    # Older sources record no uploader; the person who approved its facts stands in. A reviewer whose authority ended
-    # (retired_reviewers) stands in only when no current decider and no uploader exists: Cabo da Roca's every human
-    # decision came from six retired cohort accounts and it records no uploader (2026-11-20), and its deliveries never
-    # stop for that. That case is audited once per version and actor; the real fix is a service submitter (contract).
-    stand_in = db.execute('''SELECT coalesce((SELECT d.actor_id FROM facts f CROSS JOIN LATERAL (SELECT d.actor_id,d.created_at
-            FROM decisions d WHERE d.fact_id=f.id AND d.note NOT LIKE 'Automatic:%%'
-            AND NOT EXISTS(SELECT 1 FROM retired_reviewers rr WHERE rr.user_id=d.actor_id) OFFSET 0) d
-            WHERE f.version_id=%(version)s ORDER BY d.created_at DESC LIMIT 1),
-        (SELECT actor_id FROM sources WHERE id=%(source)s)) AS actor''',
-        {'version': version['id'], 'source': version['source_id']}).fetchone()
-    actor = stand_in['actor']
-    # The newest decider, retired or not, is read only when no current one or uploader exists (a second scan of the
-    # version's decisions on every automatic delivery otherwise, ingestion speed 2026-11-20).
-    newest = db.execute('''SELECT d.actor_id FROM facts f CROSS JOIN LATERAL (SELECT d.actor_id,d.created_at FROM decisions d
-            WHERE d.fact_id=f.id AND d.note NOT LIKE 'Automatic:%%' OFFSET 0) d
-            WHERE f.version_id=%s ORDER BY d.created_at DESC LIMIT 1''',
-        (version['id'],)).fetchone() if actor is None else None
-    if actor is None and newest and newest.get('actor_id') is not None:
-        actor = newest['actor_id']
-        if not db.execute('''SELECT 1 FROM audit WHERE resource_id=%s AND action='facts.stand_in_retired'
-                AND details->>'actor'=%s LIMIT 1''', (version['id'], str(actor))).fetchone():
-            audit(db, None, 'facts.stand_in_retired', version['id'],
-                  {'actor': str(actor), 'reason': 'stand-in: no current decider or uploader'})
-    if actor is None:
-        # Nobody has uploaded or approved this source, so nothing of it has left: its current facts go when it is published.
-        return None
-    actor = str(actor)
     source = str(version['source_id'])
     request_id = stable_id(version['id'], 'system-delivery', reason, *sorted(str(f['fact_sha256']) for f in facts))
     if db.execute('SELECT 1 FROM decision_requests WHERE id=%s', (request_id,)).fetchone():
         return request_id
-    facts = fact_revisions.chain_system_facts(db, facts)
+    # A crashed producer may have a Platform grant but no local transaction.
+    # Rebuilding its request in another query order must give the same bytes.
+    facts = sorted(fact_revisions.chain_system_facts(db, facts), key=lambda f: str(f['fact_sha256']))
     request_id = stable_id(version['id'], 'system-delivery', reason, *sorted(str(f['fact_sha256']) for f in facts))
     if db.execute('SELECT 1 FROM decision_requests WHERE id=%s', (request_id,)).fetchone():
         return request_id
+    actor = system_submitter.principal()
     items = []
     for fact in facts:
         revision = fact_revisions.exact_revision(db, fact)
         items.append({**revision['payload'], 'factSha256': revision['sha256'],
-                      'approval': {'id': stable_id(request_id, str(fact['id'])), 'actorUserId': actor, 'documentId': str(version['id']),
+                      'approval': {'id': stable_id(request_id, str(fact['id'])), 'actorPrincipalId': actor, 'documentId': str(version['id']),
                                    'factSha256': revision['sha256'], 'evidenceSha256': fact['evidence_sha256'], 'kind': 'system_derivation'}})
-    payload = {'schemaVersion': 2, 'contract': 'rockingest.approved-facts.v2', 'sourceSystem': 'CLIMBING_INGEST', 'sourceId': source,
+    payload = {'schemaVersion': 3, 'contract': 'rockingest.approved-facts.v3', 'sourceSystem': 'CLIMBING_INGEST', 'sourceId': source,
                'sourceDocumentId': str(version['id']), 'ingestionRunId': str(version['id']), 'sourceSha256': version['sha256'],
-               'idempotencyKey': request_id, 'submittedByUserId': actor, 'facts': items}
+               'idempotencyKey': request_id, 'submittedByPrincipalId': actor, 'facts': items}
     validate_envelope(payload)
     sha = fact_revisions.wire_digest(payload)
-    authorization = stable_id(request_id, 'system-authorization')
+    authorization = system_submitter.authorize(payload, sha)
     db.execute('''INSERT INTO decision_requests(id,source_id,actor_id,input_sha256,input,payload,payload_sha256,state,authorization_id)
         VALUES(%s,%s,%s,%s,%s,%s,%s,'committed',%s)''',
-        (request_id, source, actor, sha, Jsonb({'system': reason}), Jsonb(payload), sha, authorization))
+        (request_id, source, actor, sha, Jsonb({'system': reason, 'issuer': 'PLATFORM', 'principalId': actor}), Jsonb(payload), sha, authorization))
     db.execute("INSERT INTO deliveries(id,version_id,payload,payload_sha256,authorization_id,workflow_id,state) VALUES(%s,%s,%s,%s,%s,%s,'reviewed')",
                (request_id, version['id'], Jsonb(payload), sha, authorization, f'deliver:{request_id}:0'))
 
@@ -1367,8 +1344,9 @@ def deliver(db, version, facts, reason):
             VALUES(%s,%s,%s,%s,'approved',%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
             (stable_id(request_id, str(fact['id'])), request_id, fact['id'], actor, fact['fact_sha256'], fact['evidence_sha256'],
              Jsonb(item['value']), 'Automatic: ' + reason))
-    from .climb_assembly import request as request_assembly
-    request_assembly(db, version['id'],subjects=sorted({item['sourceSubjectId'] for item in items}))
+    if request_assembly:
+        from .climb_assembly import request
+        request(db, version['id'],subjects=sorted({item['sourceSubjectId'] for item in items}))
     audit(db, None, 'facts.system_reviewed', version['source_id'], {'requestId': request_id, 'count': len(facts), 'reason': reason,
                                                                      'humanApprovalCreated': False})
     return request_id

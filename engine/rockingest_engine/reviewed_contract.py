@@ -54,14 +54,16 @@ def validate_value(value):
 
 
 def validate_envelope(payload):
-    validate_schema('rockingest.approved-facts.v2',payload)
+    machine = payload.get('schemaVersion') == 3
+    validate_schema('rockingest.approved-facts.v3' if machine else 'rockingest.approved-facts.v2',payload)
+    actor = payload['submittedByPrincipalId' if machine else 'submittedByUserId']
     if len({fact['revisionId'] for fact in payload['facts']})!=len(payload['facts']):
         raise ValueError('duplicate_reviewed_revision')
     for fact in payload['facts']:
         validate_value(fact['value'])
         if fact['operation'] == 'upsert':
             validate_claim(fact['subjectKind'], fact['field'], fact['value'])
-        if fact['approval']['actorUserId']!=payload['submittedByUserId']:
+        if fact['approval']['actorPrincipalId' if machine else 'actorUserId']!=actor:
             raise ValueError('reviewed_actor_mismatch')
         if (fact['revision']==1)!=(fact['previousRevisionId'] is None) or fact['revisionId']==fact['previousRevisionId']:
             raise ValueError('invalid_reviewed_predecessor')
