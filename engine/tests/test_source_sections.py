@@ -24,6 +24,12 @@ class SourceSectionTests(unittest.TestCase):
         families = {rows[0]['sourceId']: (SECTIONS[index], [row['sourceId'] for row in rows]) for index, rows in _families(items)}
         self.assertEqual(families, {'web': ('processing', ['web', 'pdf']), 'book': ('reviewed', ['book'])})
 
+    def test_nested_and_orphaned_rows_remain_visible_once(self):
+        items = [{'sourceId': i, 'parentSourceId': parent, 'progress': progress(i != 'leaf', reviewed=1)}
+                 for i, parent in [('leaf','guide'),('guide','site'),('site',None),('orphan','absent'),('broken','broken')]]
+        families = [(SECTIONS[index], [r['sourceId'] for r in rows]) for index,rows in _families(items)]
+        self.assertEqual(families,[('processing',['site','guide','leaf']),('reviewed',['orphan']),('reviewed',['broken'])])
+
 
 if __name__ == '__main__':
     unittest.main()

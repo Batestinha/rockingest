@@ -376,7 +376,7 @@ def listing(db, source_id, *, state='awaiting_review', sector=None, offset=0, li
         count(*) OVER() total FROM climb_proposals WHERE version_id=%s AND state=%s
         AND (%s::text IS NULL OR sector_id IS NOT DISTINCT FROM %s::text)
         ORDER BY summary#>>'{sector,name}' NULLS LAST,summary#>>'{climb,name}' NULLS LAST,id
-        OFFSET %s LIMIT %s''', (version['id'], state, sector, sector, offset, limit)).fetchall()
+        OFFSET %s LIMIT %s''', (version['id'], state, sector, None if sector in ('', '__unassigned__') else sector, offset, limit)).fetchall()
     return {'sourceId': source_id, 'runId': str(version['id']), 'mode': mode(db, version['id']),
             'sectors': [{'id': r['sector_id'], 'name': r['sector_name'], 'awaiting': r['awaiting'], 'approved': r['approved'],
                          'sentBack': r['sent_back']} for r in sectors],

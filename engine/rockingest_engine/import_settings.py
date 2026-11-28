@@ -24,6 +24,7 @@ def choices(configuration):
 
 
 def provider_settings(configuration, health, revision):
+    from .model_policy import policy as adaptive_policy
     accounts = []
     names = {account['id']: account['name'] for account in configuration['connections']}
     for account in configuration['connections']:
@@ -35,19 +36,21 @@ def provider_settings(configuration, health, revision):
         elif not account.get('credential_file'):
             state = 'not_connected'
         accounts.append({'id': account['id'], 'name': account['name'], 'provider': account['provider'],
-                         'accessType': account['access_type'], 'state': state or 'connected'})
+                         'accessType': account['access_type'], 'enabled': account['enabled'], 'state': state or 'connected'})
     options = []
     for key, choice in choices(configuration).items():
         options.append({'id': key, 'model': choice['model'], 'provider': choice['provider'],
                         'accessType': choice['accessType'], 'preferences': [names.get(i, i) for i in choice.get('accountPreferences', [])],
-                        'reasoning': [f'{k}={v}' for k, v in sorted(choice.get('reasoningSettings', {}).items())],
+                        'reasoningSettings': choice.get('reasoningSettings', {}), 'reasoning': [f'{k}={v}' for k, v in sorted(choice.get('reasoningSettings', {}).items())],
                         'host': urlsplit(choice['endpoint']).hostname if choice.get('endpoint') else None})
     tasks = []
     for task, policy in configuration['routing']['tasks'].items():
         ordered = [choice_key(item) for item in [policy['primary'], *policy['fallbacks']] if item]
         count = policy.get('primaryCount', 1)
-        tasks.append({'task': task, 'primary': ordered[:count], 'backups': ordered[count:]})
-    return {'revision': revision, 'accounts': accounts, 'options': options, 'tasks': tasks}
+        tasks.append({'task': task, 'primary': ordered[:count], 'backups': ordered[count:],
+                      'adaptive': adaptive_policy(policy)})
+    return {'revision': revision, 'accounts': accounts, 'options': options, 'tasks': tasks,
+            'preferredAccountId': configuration['routing'].get('preferredAccountId')}
 
 
 def change_backups(configuration, task, ordered_ids):
@@ -65,4 +68,28 @@ def change_backups(configuration, task, ordered_ids):
     if backups == policy['fallbacks']:
         return False
     policy['fallbacks'] = backups
+    return True
+
+
+def change_routing(configuration, body):
+    """Apply one reviewed task edit. Choices come only from saved or commissioned configurations."""
+    from .model_policy import policy as adaptive_policy
+    routing = configuration['routing']
+    task = routing['tasks'][body['task']]
+    primary, backups = body['primary'], body['backups']
+    ordered = primary + backups
+    bank = choices(configuration)
+    preferred = body['preferredAccountId']
+    if (not primary or len(ordered) > 12 or len(set(ordered)) != len(ordered) or any(key not in bank for key in ordered)
+            or preferred is not None and not any(a['id'] == preferred and not a['capabilities'].get('archivedAt')
+                                                  for a in configuration['connections'])):
+        raise ValueError('invalid_task_configurations')
+    adaptive = adaptive_policy({'adaptive': body['adaptive']})
+    updated = {**task, 'primary': bank[primary[0]], 'primaryCount': len(primary),
+               'fallbacks': [bank[key] for key in ordered[1:]], 'adaptive': adaptive}
+    old = {**task, 'primaryCount': task.get('primaryCount', 1), 'adaptive': adaptive_policy(task)}
+    if old == updated and preferred == routing.get('preferredAccountId'):
+        return False
+    routing['tasks'][body['task']] = updated
+    routing['preferredAccountId'] = preferred
     return True

@@ -234,11 +234,56 @@ test('RockDev provider recovery and backup changes require fresh configuration r
     assert.deepEqual(calls[0],['/settings/providers/backups','PUT',actor,JSON.stringify(backups)]);
     assert.equal((await login()).statusCode,200);
     assert.equal((await app.inject({method:'POST',url:prefix+'/agent-connections/'+other+'/login/code',headers:{...headers,'x-topomare-csrf':'wrong'},payload:{code:'dummy'}})).statusCode,403);
-    assert.equal((await app.inject({method:'POST',url:prefix+'/agent-connections/'+other+'/test',headers,payload:{}})).statusCode,404);
+    assert.equal((await app.inject({method:'POST',url:prefix+'/agent-connections/'+other+'/test',headers,payload:{}})).statusCode,400);
     assert.equal((await app.inject({method:'PUT',url:prefix+'/settings/providers/backups',headers,payload:{...backups,routing:{}}})).statusCode,400);
     assert.equal((await app.inject({url:prefix+'/settings',headers})).statusCode,200);
     assert.equal(calls.at(-1)?.[0],'/settings');
     const visible=await app.inject({url:prefix+'/settings/providers',headers});
     assert.equal(visible.statusCode,200);assert.ok(!visible.body.includes('private'));
   } finally {await app.close();}
+});
+
+
+test('global automation requires configuration and operation grants, while source evidence and categories use their own grants',async()=>{
+  const {RockdevIngestionAuthority,rockdevModulePrefix:prefix}=await import('./rockdevIngestion.js');
+  const rights={view:true,operate:false,configure:true,review:false};
+  const native=new RockdevIngestionAuthority(async()=>Response.json({schemaVersion:1,actorId:actor,permissions:rights}));
+  const app=Fastify(),calls:{path:string;actor:string;body?:string|Buffer|undefined}[]=[];
+  await registerEngineFacade(app,platform(),{request:async(path,method,subject,body)=>{calls.push({path,actor:subject,body});return Response.json({ok:true});}},'http://archive.invalid',native);
+  const headers={host:'rockdev.topomare.de',origin:'https://rockdev.topomare.de',cookie:'__Host-topomare-csrf=fixture','x-topomare-csrf':'fixture'};
+  const pause=()=>app.inject({method:'POST',url:prefix+'/automation-control',headers,payload:{requestId:other,expectedRevision:3,action:'suspend'}});
+  try{
+    assert.equal((await app.inject({url:prefix+'/automation-control',headers})).statusCode,200);
+    assert.equal((await pause()).statusCode,403);rights.operate=true;rights.configure=false;assert.equal((await pause()).statusCode,403);
+    rights.configure=true;assert.equal((await pause()).statusCode,200);
+    rights.operate=false;rights.configure=false;
+    const path='/sources/'+other+'/editions/'+actor+'/original';
+    assert.equal((await app.inject({url:prefix+path,headers})).statusCode,200);
+    assert.deepEqual(calls.at(-1),{path,actor,body:undefined});
+    assert.equal((await app.inject({method:'PATCH',url:prefix+'/sources/'+other+'/label',headers,payload:{}})).statusCode,403);
+    rights.operate=true;
+    assert.equal((await app.inject({method:'PATCH',url:prefix+'/sources/'+other+'/label',headers,payload:{displayName:'Guide'}})).statusCode,400);
+    const metadata={versionId:actor,displayName:'Guide',edition:null,publicationDate:null};
+    assert.equal((await app.inject({method:'PATCH',url:prefix+'/sources/'+other+'/label',headers,payload:{displayName:'Topo',edition:'2',publicationDate:'2020',expected:metadata}})).statusCode,200);
+    const assignments={categoryIds:[actor],expectedCategoryIds:[]};
+    assert.equal((await app.inject({method:'PUT',url:prefix+'/sources/'+other+'/categories',headers,payload:assignments})).statusCode,200);
+    assert.equal((await app.inject({method:'PUT',url:prefix+'/source-categories/'+actor,headers,payload:{}})).statusCode,403);
+    const change={expectedRevision:3,replacementId:other};
+    assert.equal((await app.inject({method:'POST',url:prefix+'/agent-connections/'+actor+'/replace',headers,payload:change})).statusCode,403);
+    rights.configure=true;
+    assert.equal((await app.inject({method:'POST',url:prefix+'/agent-connections/'+actor+'/replace',headers,payload:change})).statusCode,200);
+    assert.equal((await app.inject({method:'POST',url:'/api/workspace/v1/agent-connections/'+actor+'/replace',headers,payload:change})).statusCode,404);
+    assert.equal((await app.inject({method:'POST',url:prefix+'/sources/'+actor+'/climb-proposals/decisions',headers,payload:{}})).statusCode,403);
+  }finally{await app.close();}
+});
+
+test('native family lists page whole families and preserve the producer category and status filters',async()=>{
+  const {moduleSourceList}=await import('./rockdevIngestion.js');
+  const reply=await moduleSourceList('/sources?families=1&category='+other+'&q=Guide&section=processing&offset=30',async path=>{
+    const query=new URL(path,'https://example.test').searchParams;
+    for(const [k,v] of Object.entries({families:'1',categories:'1',interpretation:'v3',section:'processing',category:other,offset:'30',q:'Guide'}))assert.equal(query.get(k),v);
+    return Response.json({total:31,operationMode:'automatic',host:{state:'paused'},pollAfterMs:5000,sections:{processing:31,ready_for_review:0,reviewed:0,pending:0},
+      categories:[],items:[{sourceId:other,documentId:actor,parentSourceId:actor,categoryIds:[other],displayName:'Guide',sourceKind:'file',processing:true,progress:{}}]});
+  });
+  assert.equal(reply.total,31);assert.equal(reply.paused,true);assert.equal(reply.items[0]?.parentId,actor);assert.deepEqual(reply.items[0]?.categoryIds,[other]);
 });

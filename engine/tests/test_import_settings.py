@@ -2,7 +2,7 @@ import copy
 import json
 import unittest
 
-from rockingest_engine.import_settings import change_backups, choice_key, provider_settings
+from rockingest_engine.import_settings import change_backups, change_routing, choice_key, provider_settings
 
 
 class ImportSettingsTests(unittest.TestCase):
@@ -47,6 +47,39 @@ class ImportSettingsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 change_backups(self.config, 'topo_extraction', ids)
             self.assertEqual(self.config, before)
+
+    def test_routing_promotes_commissioned_choices_and_preserves_other_tasks(self):
+        original = copy.deepcopy(self.config)
+        task = self.view['tasks'][0]
+        body = {'task': task['task'], 'primary':task['backups'], 'backups':task['primary'],
+                'adaptive':{**task['adaptive'], 'maxDailyExplorations':3}, 'preferredAccountId':None}
+        self.assertTrue(change_routing(self.config,body))
+        self.assertFalse(change_routing(self.config,body))
+        self.assertEqual(self.config['routing']['tasks']['topo_verification'],original['routing']['tasks']['topo_verification'])
+        self.assertEqual(self.config['routing']['tasks'][task['task']]['adaptive']['maxDailyExplorations'],3)
+        before = copy.deepcopy(self.config)
+        for change in ({'primary':[]},{'primary':['unknown']},{'backups':task['backups']},{'preferredAccountId':'old'},{'adaptive':{'maxDailyExplorations':-1}}):
+            with self.assertRaises(ValueError):
+                change_routing(self.config,{**body,**change})
+            self.assertEqual(self.config,before)
+
+    def test_replacement_requires_the_exact_verified_models_before_moving_preferences(self):
+        from fastapi import HTTPException
+        from rockingest_engine.accounts import switch_account
+        before = self.config['connections'][0]
+        replacement = {**before, 'id':'new', 'capabilities':{'verifiedConfigurations':[]}}
+        original = copy.deepcopy(self.config)
+        with self.assertRaises(HTTPException):
+            switch_account(self.config,before,replacement)
+        self.assertEqual(self.config,original)
+        replacement['capabilities']['verifiedConfigurations'] = [
+            {'model':v,'vision':True,'nativeContract':'2026-10-06.1','reasoningSettings':{'effort':'high'}}
+            for v in ('climb-a','climb-b','climb-c')]
+        switch_account(self.config,before,replacement)
+        self.assertFalse(before['enabled'])
+        self.assertEqual(self.config['routing']['preferredAccountId'],'new')
+        self.assertEqual(self.policy['primary']['accountPreferences'],['new'])
+        self.assertEqual(self.policy['fallbacks'][0]['accountPreferences'],['new'])
 
 
 class SourceWithdrawalTests(unittest.IsolatedAsyncioTestCase):

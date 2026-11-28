@@ -520,17 +520,27 @@ def queue_section(progress):
 def _families(items):
     """Linked files stay with their source; a family sits in the earliest section any of its rows is in."""
     ids = {item['sourceId'] for item in items}
-    families = []
-    for parent in items:
-        if parent.get('parentSourceId') and parent['parentSourceId'] in ids:
+    children = {}
+    for item in items:
+        children.setdefault(item.get('parentSourceId'), []).append(item)
+    roots = [item for item in items if item.get('parentSourceId') not in ids]
+    families, seen = [], set()
+    for root in [*roots, *items]:
+        if root['sourceId'] in seen:
             continue
-        rows = [parent] + [item for item in items if item.get('parentSourceId') == parent['sourceId']]
+        rows, pending = [], [root]
+        while pending:
+            child = pending.pop()
+            if child['sourceId'] not in seen:
+                seen.add(child['sourceId'])
+                rows.append(child)
+                pending.extend(reversed(children.get(child['sourceId'], [])))
         families.append((min(SECTIONS.index(queue_section(row['progress'])) for row in rows), rows))
     return families
 
 
 def overview(db, q='', offset=0, *, review_page_progress=False, processing_details=False, interpretation=False, reviewed_pages=False, human_review=False, lifecycle=False,
-             section=None, categories=False, category=None, capture_details=False, climb_details=False):
+             section=None, categories=False, category=None, capture_details=False, climb_details=False, family_search=False):
     from . import source_categories
     catalog = source_categories.catalog(db) if categories or category else None
     if category and category != 'uncategorised' and category not in {item['id'] for item in catalog}:
@@ -546,7 +556,15 @@ def overview(db, q='', offset=0, *, review_page_progress=False, processing_detai
     if section in SECTIONS or categories or category:
         # One section is its own workspace (user, 2026-11-12): its sources are paged and counted on their own, so
         # every matching source's row is read (from the row cache) to know which section it is in.
-        rows = db.execute(f'SELECT s.id FROM sources s WHERE {matches} ORDER BY created_at DESC', {'q': f'%{q}%'}).fetchall()
+        sql = f'SELECT s.id FROM sources s WHERE {matches} ORDER BY created_at DESC,s.id'
+        if family_search and q:
+            # Include a matching attachment's ancestors and their active descendants, even across editions of a family.
+            sql = f"""WITH RECURSIVE ancestors(id,parent_id) AS (SELECT s.id,s.parent_id FROM sources s WHERE {matches}
+                UNION SELECT s.id,s.parent_id FROM sources s JOIN ancestors a ON s.id=a.parent_id WHERE s.retired_at IS NULL),
+                family(id) AS (SELECT id FROM ancestors UNION SELECT s.id FROM sources s JOIN family f ON s.parent_id=f.id
+                WHERE s.retired_at IS NULL)
+                SELECT s.id FROM sources s JOIN family f ON s.id=f.id ORDER BY s.created_at DESC,s.id"""
+        rows = db.execute(sql, {'q': f'%{q}%'}).fetchall()
         everything, missing = overview_rows(db, [str(row['id']) for row in rows], **options) if rows else ([], [])
         if catalog is not None:
             everything = source_categories.decorate(db, everything)

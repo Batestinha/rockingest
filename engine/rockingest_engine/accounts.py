@@ -20,7 +20,7 @@ from dbos import DBOS
 from fastapi import APIRouter, Request
 from psycopg.types.json import Jsonb
 
-from .db import APP, connect, uid, enqueue, audit, canonical, digest
+from .db import APP, connect, uid, stable_id, enqueue, audit, canonical, digest
 from .intake import fail
 from . import provider
 from climbing_ingest_worker.agent_catalog import catalog_entries, openai_agent_catalog, openai_session_identity, openai_subscription_catalog, openai_subscription_rate_limits, public_identity
@@ -97,9 +97,12 @@ def save(db, row, configuration):
     return row['revision'] + 1
 
 
-def task(db, connection_id, kind, body):
-    identifier = uid()
-    db.execute('INSERT INTO account_tasks(id,connection_id,kind,input) VALUES(%s,%s,%s,%s)', (identifier, connection_id, kind, Jsonb(body)))
+def task(db, connection_id, kind, body, *, identifier=None):
+    identifier = identifier or uid()
+    inserted = db.execute('''INSERT INTO account_tasks(id,connection_id,kind,input) VALUES(%s,%s,%s,%s)
+        ON CONFLICT (id) DO NOTHING RETURNING id''', (identifier, connection_id, kind, Jsonb(body))).fetchone()
+    if not inserted:
+        return identifier
     # The persistent inference workers own the official-client sandbox. The
     # former extract queue no longer has a consumer in this runtime.
     enqueue(db, 'account', 'account:' + identifier, [identifier], queue='inference')
@@ -315,7 +318,14 @@ async def create(request: Request):
     with connect() as db:
         row = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone()
         configuration = row['configuration']
-        identifier = uid()
+        # Native retries of the same request reuse the account, including after a lost response.
+        identifier = (stable_id('provider-account',request.headers['x-engine-actor'],body['requestId'],
+                                digest({k:v for k,v in body.items() if k not in ('requestId','expectedRevision')}))
+                      if 'requestId' in body else uid())
+        if any(a['id'] == identifier for a in configuration['connections']):
+            return {'id': identifier}
+        if 'expectedRevision' in body and row['revision'] != body['expectedRevision']:
+            fail('settings_revision_changed',409)
         connection = {'id': identifier, 'name': body['name'], 'provider': body['provider'], 'access_type': body['accessType'],
                       'endpoint': body.get('endpoint'), 'credential_file': None, 'enabled': True, 'capabilities': {}}
         if body.get('apiKey'):
@@ -329,6 +339,51 @@ async def create(request: Request):
             task(db, identifier, 'catalog', {})
         audit(db, request.headers['x-engine-actor'], 'connection.created', identifier, {'provider': body['provider']})
     return {'id': identifier}
+
+
+def switch_account(configuration, previous, replacement):
+    """Switch preferences after the replacement has proved the configured model access."""
+    if previous['id'] == replacement['id'] or not replacement['enabled'] or not replacement.get('credential_file'):
+        fail('replacement_account_unavailable')
+    if previous['provider'] != replacement['provider'] or previous['access_type'] != replacement['access_type']:
+        fail('replacement_account_incompatible')
+    def endpoint(account):
+        return provider.endpoint(account['provider'], account['access_type'], account.get('endpoint'))
+    if endpoint(previous) != endpoint(replacement):
+        fail('replacement_account_incompatible')
+    verified = [v for v in replacement['capabilities'].get('verifiedConfigurations', [])
+                if v.get('vision') and v.get('nativeContract') == '2026-10-06.1']
+    routes = configuration['routing']
+    choices = [v for policy in routes['tasks'].values() for v in [policy['primary'], *policy['fallbacks']] if v]
+    if not verified or any(not any(v['model'] == choice['model'] and v.get('reasoningSettings', {}) == choice.get('reasoningSettings', {})
+                                   for v in verified) for choice in choices if previous['id'] in choice.get('accountPreferences', [])):
+        fail('replacement_model_check_required')
+    for choice in choices:
+        ids = choice.get('accountPreferences', [])
+        if previous['id'] in ids:
+            choice['accountPreferences'] = list(dict.fromkeys(replacement['id'] if i == previous['id'] else i for i in ids))
+    if routes.get('preferredAccountId') == previous['id']:
+        routes['preferredAccountId'] = replacement['id']
+    previous['enabled'] = False
+
+
+@router.post('/agent-connections/{connection_id}/replace')
+async def replace(connection_id: UUID, request: Request):
+    body = await request.json()
+    with connect() as db:
+        row = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone()
+        if row['revision'] != body['expectedRevision']:
+            fail('settings_revision_changed')
+        config = row['configuration']
+        previous, replacement = lookup(config, connection_id), lookup(config, body['replacementId'])
+        health = db.execute('SELECT state FROM connection_health WHERE connection_id=%s', (replacement['id'],)).fetchone()
+        if health and health['state'] != 'available':
+            fail('replacement_account_unavailable')
+        switch_account(config, previous, replacement)
+        db.execute("UPDATE account_tasks SET state='cancelled',public='{}',login_code=NULL WHERE connection_id=%s AND state='queued' AND kind<>'credential_cleanup'", (connection_id,))
+        revision = save(db, row, config)
+        audit(db, request.headers['x-engine-actor'], 'connection.replaced', connection_id, {'replacementId':replacement['id']})
+    return {'id': str(connection_id), 'revision': revision}
 
 
 @router.patch('/agent-connections/{connection_id}')
@@ -449,8 +504,14 @@ async def check(connection_id: UUID, request: Request):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}', str(body.get('model', ''))):
         fail('invalid_model', 400)
     with connect() as db:
-        lookup(db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()['configuration'], connection_id)
-        identifier = task(db, connection_id, 'test', body)
+        account = lookup(db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()['configuration'], connection_id)
+        request_id = body.pop('requestId',None)
+        identifier = None
+        if request_id:
+            from .connection_health import generation
+            identifier = stable_id('provider-test',request.headers['x-engine-actor'],str(connection_id),request_id,digest(body))
+            body['credentialGeneration'] = generation(account)
+        identifier = task(db, connection_id, 'test', body, identifier=identifier)
     return {'testId': identifier, 'state': 'queued', 'model': body['model'], 'errorCode': None}
 
 

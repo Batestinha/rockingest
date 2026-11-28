@@ -75,11 +75,11 @@ def state():
 
 
 @app.get('/sources-overview/v2')
-def overview(q: str = '', offset: int = 0, reviewPageProgress: bool = False, processingDetails: bool = False, interpretation: str | None = None, reviewedPages: bool = False, humanReview: bool = False, lifecycle: bool = False, section: str | None = None, categories: bool = False, category: str | None = None, captureDetails: bool = False, climbDetails: bool = False):
+def overview(q: str = '', offset: int = 0, reviewPageProgress: bool = False, processingDetails: bool = False, interpretation: str | None = None, reviewedPages: bool = False, humanReview: bool = False, lifecycle: bool = False, section: str | None = None, categories: bool = False, category: str | None = None, captureDetails: bool = False, climbDetails: bool = False, families: bool = False):
     with connect() as db:
         return views.overview(db, q[:200], max(0, offset), review_page_progress=reviewPageProgress, processing_details=processingDetails,
                               interpretation='v3' if interpretation=='v3' else interpretation=='v2', reviewed_pages=reviewedPages, human_review=humanReview, lifecycle=lifecycle,
-                              section=section, categories=categories, category=category, capture_details=captureDetails, climb_details=climbDetails)
+                              section=section, categories=categories, category=category, capture_details=captureDetails, climb_details=climbDetails, family_search=families)
 
 
 @app.get('/processing-activity')
@@ -268,18 +268,85 @@ def review_document(source_id: UUID, documentId: UUID | None = None, language: s
         return views.guidebook_projection(db,version['id'],language)
 
 
-@app.get('/sources/{source_id}/captured')
-def captured(source_id: UUID, q: str = '', offset: int = 0):
+@app.get('/sources/{source_id}/editions')
+def source_editions(source_id: UUID, offset: int = 0, selected: UUID | None = None):
     with connect() as db:
-        rows = db.execute('''SELECT p.id,p.number,p.title,p.url,p.sha256,p.image_blob,p.captured_at,left(p.text,16000) AS text FROM pages p JOIN versions v ON v.id=p.version_id
-            WHERE v.source_id=%s AND v.current AND (v.web_recipe IS NULL OR EXISTS(SELECT 1 FROM captured_documents c WHERE c.id=p.id)) AND (p.text ILIKE %s OR p.title ILIKE %s)
-            ORDER BY p.number LIMIT 30 OFFSET %s''', (source_id, f'%{q[:200]}%', f'%{q[:200]}%', max(0, offset))).fetchall()
-        total = db.execute('''SELECT count(*) AS n FROM pages p JOIN versions v ON v.id=p.version_id
-            WHERE v.source_id=%s AND v.current AND (v.web_recipe IS NULL OR EXISTS(SELECT 1 FROM captured_documents c WHERE c.id=p.id)) AND (p.text ILIKE %s OR p.title ILIKE %s)''', (source_id, f'%{q[:200]}%', f'%{q[:200]}%')).fetchone()['n']
+        columns = """SELECT v.id,v.number,v.captured_at,v.current,(s.kind='file' AND v.original_blob IS NOT NULL) AS original
+            FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.source_id=%s"""
+        rows = db.execute(columns + ' ORDER BY v.number DESC LIMIT 31 OFFSET %s', (source_id, max(0,offset))).fetchall()
+        def present(row):
+            return {'id':str(row['id']), 'number':row['number'], 'current':row['current'],
+                    'capturedAt':views.iso(row['captured_at']), 'hasOriginal':row['original']}
+        result = {'items':[present(row) for row in rows[:30]], 'hasMore':len(rows)>30}
+        if selected and all(row['id'] != selected for row in rows[:30]):
+            match = db.execute(columns+' AND v.id=%s', (source_id,selected)).fetchone()
+            if match:
+                result['selected'] = present(match)
+        return result
+
+
+def edition_file(row):
+    from mimetypes import guess_extension
+    if not row or not row['original_blob']:
+        intake.fail('original_not_found', 404)
+    extension = guess_extension(row['media_type'] or 'application/octet-stream') or '.bin'
+    return FileResponse(blobs.path(row['original_blob']), media_type='application/octet-stream',
+                        filename=f"source-{row['edition_id']}{extension}",
+                        headers={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'})
+
+
+@app.get('/sources/{source_id}/editions/{version_id}/original')
+def source_original(source_id: UUID, version_id: UUID):
+    with connect() as db:
+        row = db.execute("""SELECT v.id AS edition_id,v.original_blob,v.media_type FROM versions v
+            JOIN sources s ON s.id=v.source_id WHERE s.id=%s AND s.kind='file' AND v.id=%s""",
+                         (source_id,version_id)).fetchone()
+    return edition_file(row)
+
+
+def bibliography(db, source_id, *, lock=False):
+    row = db.execute("""SELECT s.display_name,s.edition,v.id AS version_id,
+        coalesce(v.publication_date,CASE WHEN v.number=1 THEN s.publication_date END) AS publication_date
+        FROM sources s JOIN versions v ON v.source_id=s.id AND v.current
+        WHERE s.id=%s""" + (' FOR UPDATE OF s,v' if lock else ''), (source_id,)).fetchone()
+    if not row:
+        intake.fail('source_not_found', 404)
+    return {'displayName': row['display_name'], 'edition': row['edition'],
+            'versionId': str(row['version_id']), 'publicationDate': row['publication_date']}
+
+
+@app.get('/sources/{source_id}/bibliography')
+def source_bibliography(source_id: UUID):
+    with connect() as db:
+        return bibliography(db, source_id)
+
+
+@app.get('/sources/{source_id}/captured')
+def captured(source_id: UUID, q: str = '', offset: int = 0, documentId: UUID | None = None, language: str | None = None, editions: bool = False):
+    with connect() as db:
+        version = db.execute('SELECT id,web_recipe FROM versions WHERE source_id=%s AND ' +
+                             ('id=%s' if documentId else 'current'), (source_id, documentId) if documentId else (source_id,)).fetchone()
+        if not version:
+            if documentId:
+                intake.fail('source_version_not_found', 404)
+            return {'items': [], 'total': 0, **({'languages': []} if editions else {})}
+        params = {'version': version['id'], 'raw': version['web_recipe'] is not None, 'q': q.strip()[:200],
+                  'language': language, 'offset': max(0, offset)}
+        where = """ FROM pages p LEFT JOIN captured_documents c ON c.id=p.id
+            WHERE p.version_id=%(version)s AND (NOT %(raw)s OR c.id IS NOT NULL)
+            AND (%(language)s::text IS NULL OR c.language=%(language)s)
+            AND (%(q)s='' OR strpos(lower(p.text),lower(%(q)s))>0 OR strpos(lower(p.title),lower(%(q)s))>0)"""
+        rows = db.execute("""SELECT p.id,p.number,p.title,p.url,p.sha256,p.image_blob,p.captured_at,
+            substring(p.text FROM greatest(1,strpos(lower(p.text),lower(%(q)s))-240) FOR 16000) AS text""" +
+            where + ' ORDER BY p.number,p.id LIMIT 30 OFFSET %(offset)s', params).fetchall()
+        total = db.execute('SELECT count(*) AS n' + where, params).fetchone()['n']
+        languages = db.execute('SELECT DISTINCT language FROM captured_documents WHERE version_id=%s ORDER BY language',
+                               (version['id'],)).fetchall() if editions else []
         return {'items': [{'id': str(row['id']), 'pageNumber': row['number'], 'title': row['title'],
                            'text': row['text'], 'sourceUrl': row['url'], 'sha256': row['sha256'],
                            'imageUrl': f"/api/workspace/v1/pages/{row['id']}/image" if row['image_blob'] else None,
-                           'capturedAt': views.iso(row['captured_at'])} for row in rows], 'total': total}
+                           'capturedAt': views.iso(row['captured_at'])} for row in rows], 'total': total,
+                **({'versionId': str(version['id']), 'languages': [r['language'] for r in languages]} if editions else {})}
 
 
 @app.get('/sources/{source_id}/pdf-links')
@@ -309,10 +376,14 @@ def image(page_id: UUID):
 
 
 @app.get('/pages/{page_id}/text')
-def page_text(page_id: UUID):
+def page_text(page_id: UUID, excerpt: bool = False, q: str = ''):
     from fastapi.responses import PlainTextResponse
     with connect() as db:
-        row = db.execute('SELECT text FROM pages WHERE id=%s', (page_id,)).fetchone()
+        if excerpt:
+            row = db.execute("""SELECT substring(text FROM greatest(1,strpos(lower(text),lower(%s))-600) FOR 4000)
+                AS text FROM pages WHERE id=%s""", (q[:200],page_id)).fetchone()
+        else:
+            row = db.execute('SELECT text FROM pages WHERE id=%s', (page_id,)).fetchone()
         if not row:
             intake.fail('page_not_found', 404)
     return PlainTextResponse(row['text'], headers={'Cache-Control': 'private, no-store',
@@ -322,8 +393,11 @@ def page_text(page_id: UUID):
 @app.get('/pages/{page_id}/original')
 def captured_original(page_id: UUID):
     with connect() as db:
-        row=db.execute('SELECT p.* FROM pages p JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id WHERE p.id=%s AND s.kind=\'web\'',(page_id,)).fetchone()
+        row=db.execute("""SELECT p.*,v.original_blob,v.media_type,v.id AS edition_id,s.kind FROM pages p
+            JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id WHERE p.id=%s""",(page_id,)).fetchone()
         if not row:intake.fail('original_not_found',404)
+        if row['kind']=='file':
+            return edition_file(row)
         refs=(row['web_evidence'] or {}).get('sourceBlocks',[])
         if refs:
             row=db.execute('SELECT blob,id FROM pages WHERE id=%s',(refs[0]['captureId'],)).fetchone()
@@ -346,7 +420,13 @@ async def label(source_id: UUID, request: Request):
         try:date.fromisoformat(publication+'-01-01' if len(publication)==4 else publication+'-01' if len(publication)==7 else publication)
         except ValueError:intake.fail('invalid_publication_date',400)
     with connect() as db:
-        if not db.execute('UPDATE sources SET display_name=%s,edition=%s,publication_date=CASE WHEN %s AND NOT EXISTS(SELECT 1 FROM versions v WHERE v.source_id=sources.id AND v.number>1) THEN %s ELSE publication_date END WHERE id=%s RETURNING id',
+        if 'expected' in body:
+            before = bibliography(db, source_id, lock=True)
+            if before != body['expected']:
+                intake.fail('source_metadata_changed', 409)
+            if (before['displayName'],before['edition'],before['publicationDate']) == (name,body.get('edition'),publication):
+                return {'id': str(source_id)}
+        if not db.execute('UPDATE sources SET display_name=%s,edition=%s,publication_date=CASE WHEN %s AND EXISTS(SELECT 1 FROM versions v WHERE v.source_id=sources.id AND v.current AND v.number=1) THEN %s ELSE publication_date END WHERE id=%s RETURNING id',
                           (name, body.get('edition'), 'publicationDate' in body, publication, source_id)).fetchone():
             intake.fail('source_not_found', 404)
         if 'publicationDate' in body:
@@ -430,7 +510,16 @@ def import_providers():
 
 @app.put('/settings/providers/backups')
 async def save_import_backups(request: Request):
-    from .import_settings import change_backups
+    return await save_import_policy(request, routing=False)
+
+
+@app.put('/settings/providers/routing')
+async def save_import_routing(request: Request):
+    return await save_import_policy(request, routing=True)
+
+
+async def save_import_policy(request, *, routing):
+    from .import_settings import change_backups, change_routing
     body = await request.json()
     with connect() as db:
         row = db.execute('SELECT revision,configuration FROM settings WHERE id=1 FOR UPDATE').fetchone()
@@ -438,9 +527,12 @@ async def save_import_backups(request: Request):
             intake.fail('settings_revision_changed')
         configuration = row['configuration']
         try:
-            changed = change_backups(configuration, body['task'], body['backups'])
+            if routing:
+                changed = change_routing(configuration, body)
+            else:
+                changed = change_backups(configuration, body['task'], body['backups'])
         except (KeyError, TypeError, ValueError):
-            intake.fail('invalid_backup_models', 400)
+            intake.fail('invalid_task_configurations' if routing else 'invalid_backup_models', 400)
         if not changed:
             return {'revision': row['revision']}
         revision = row['revision'] + 1
@@ -672,8 +764,10 @@ async def change_automation(request: Request):
         intake.fail('invalid_automation_action', 400)
     with connect() as db:
         row = db.execute('SELECT * FROM settings WHERE id=1 FOR UPDATE').fetchone()
-        if row['revision'] != body['expectedRevision']: intake.fail('settings_revision_changed')
         paused = body['action'] == 'suspend'
+        if row['paused'] == paused:
+            return {'state':'suspended' if paused else 'active','revision':row['revision']}
+        if row['revision'] != body['expectedRevision']: intake.fail('settings_revision_changed')
         db.execute('UPDATE settings SET paused=%s,revision=revision+1 WHERE id=1', (paused,))
         audit(db, request.headers['x-engine-actor'], 'processing.' + body['action'], None, {})
     return {'state': 'suspended' if paused else 'active', 'revision': row['revision'] + 1}

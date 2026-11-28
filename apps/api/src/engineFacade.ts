@@ -1,4 +1,4 @@
-import {RockdevIngestionAuthority, nativeDefaults, nativeProviders, backupEdit, nativeModuleRoute, moduleSourceList, rockdevContext, rockdevModulePrefix} from './rockdevIngestion.js';
+import {RockdevIngestionAuthority, nativeDefaults, nativeProviders, backupEdit, routingEdit, nativeModuleRoute, moduleSourceList, rockdevContext, rockdevModulePrefix} from './rockdevIngestion.js';
 import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
 import {Readable} from 'node:stream';
 import {z} from 'zod';
@@ -15,8 +15,9 @@ import {createHash} from 'node:crypto';
 const UUID='[0-9a-fA-F-]{36}';
 const paths:ReadonlyArray<[string, RegExp, WorkspacePermission]> = [
   ['GET', /^\/(workspace-state|sources-overview\/v2|source-defaults|processing-activity)$/, 'read'],
-  ['GET', new RegExp(`^/sources/${UUID}/(facts|captured|pdf-links|processing-history|review-document|climb-ledger)$`), 'read'],
+  ['GET', new RegExp(`^/sources/${UUID}/(facts|captured|pdf-links|processing-history|review-document|climb-ledger|bibliography|editions)$`), 'read'],
   ['GET', new RegExp(`^/sources/${UUID}/processing-history/${UUID}$`), 'read'],
+  ['GET', new RegExp(`^/sources/${UUID}/editions/${UUID}/original$`), 'read'],
   ['GET', new RegExp(`^/pages/${UUID}/(image|text|original)$`), 'read'],
   ['GET', new RegExp(`^/uploads/${UUID}$`), 'operate'],
   ['POST', /^\/(web-sources|uploads)$/, 'operate'],
@@ -44,7 +45,7 @@ const paths:ReadonlyArray<[string, RegExp, WorkspacePermission]> = [
   ['POST', /^\/agent-connections$/, 'configure'],
   ['PATCH', new RegExp(`^/agent-connections/${UUID}$`), 'configure'],
   ['DELETE', new RegExp(`^/agent-connections/${UUID}$`), 'configure'],
-  ['POST', new RegExp(`^/agent-connections/${UUID}/(test|disconnect|model-catalog/refresh|login|login/code|login/${UUID}/cancel)$`), 'configure'],
+  ['POST', new RegExp(`^/agent-connections/${UUID}/(test|replace|disconnect|model-catalog/refresh|login|login/code|login/${UUID}/cancel)$`), 'configure'],
   ['GET', new RegExp(`^/agent-connections/${UUID}/(login|tests/${UUID})$`), 'configure'],
   ['GET', new RegExp(`^/agent-connections/${UUID}/notifications$`), 'configure'],
   ['PUT', new RegExp(`^/agent-connections/${UUID}/notifications$`), 'configure'],
@@ -79,7 +80,7 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
     const raw=request.raw.url!.slice((rockdev ? rockdevModulePrefix : '/api/workspace/v1').length);
     const path=raw.split('?')[0]!;
     const rule=paths.find(([method,pattern])=>method===request.method&&pattern.test(path));
-    if ((!rockdev && !rule) || (rockdev && !nativeModuleRoute(request.method,path))) return reply.code(404).send({error:'workspace_route_unavailable'});
+    if ((!rockdev && (!rule||path.endsWith('/replace'))) || (rockdev && !nativeModuleRoute(request.method,path))) return reply.code(404).send({error:'workspace_route_unavailable'});
     try {
       const mutation = request.method !== 'GET';
       const context = rockdev ? rockdevContext(request.headers, mutation) : platform.context(request.headers);
@@ -90,7 +91,8 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
         if (path === '/access') return reply.send(access);
         if (path === '/settings' || path.startsWith('/settings/providers')) {
           if (!access.permissions.configure) return reply.code(403).send({error:'ingestion_access_denied'});
-          const body = mutation ? JSON.stringify(backupEdit.parse(request.body)) : undefined;
+          const editSchema=path.endsWith('/routing')?routingEdit:backupEdit;
+          const body = mutation ? JSON.stringify(editSchema.parse(request.body)) : undefined;
           const result=await json(await engine.request(path,request.method,access.actorId,body));
           const schema=mutation?z.object({revision:z.number().int().positive()}):path==='/settings'?nativeDefaults:nativeProviders;
           const parsed=schema.safeParse(result);
@@ -101,6 +103,8 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
         if (!rule) return reply.code(404).send({error:'workspace_route_unavailable'});
         const permission = rule[2] === 'read' ? 'view' : rule[2] === 'submit' ? 'review' : rule[2];
         if (!access.permissions[permission]) return reply.code(403).send({error:'ingestion_access_denied'});
+        if (path==='/automation-control' && mutation && !access.permissions.operate)
+          return reply.code(403).send({error:'ingestion_access_denied'});
         actor = access.actorId;
       } else {
         if (!rule) return reply.code(404).send({error:'workspace_route_unavailable'});
@@ -132,7 +136,12 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
       if(path.endsWith('/climb-proposals/decisions')) {
         // As for fact decisions: the engine binds the decision, Platform signs an approval's exact payload.
         const input=ClimbProposalDecisionInputSchema.parse(request.body);
-        const prepared=await json(await engine.request(`${path}/prepare`,'POST',actor,JSON.stringify(input)));
+        const response=await engine.request(`${path}/prepare`,'POST',actor,JSON.stringify(input));
+        if (rockdev && response.status===400) {
+          const failure=await response.clone().json().catch(()=>null);
+          if (failure?.error==='proposal_batch_too_large') return reply.code(400).send({error:'proposal_batch_too_large'});
+        }
+        const prepared=await json(response);
         let approval:unknown=null;
         if(prepared.payload&&prepared.state!=='committed') {
           const payload=ClimbProposalApprovalEnvelopeV1Schema.parse(prepared.payload);
@@ -149,6 +158,15 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
         return await json(await engine.request(`${path}/commit`,'POST',actor,JSON.stringify({requestId:input.requestId,authorization:approval})));
       }
       let body=request.body;
+      if (rockdev && path==='/automation-control' && mutation)
+        body=z.object({requestId:z.string().uuid(),expectedRevision:z.number().int().positive(),action:z.enum(['suspend','continue'])}).strict().parse(body);
+      if (rockdev && path.endsWith('/label') && mutation)
+        body=z.object({displayName:z.string().trim().min(1).max(500),edition:z.string().max(200).nullable(),publicationDate:z.string().max(10).nullable(),
+          expected:z.object({versionId:z.string().uuid(),displayName:z.string(),edition:z.string().nullable(),publicationDate:z.string().nullable()}).strict()}).strict().parse(body);
+      if (rockdev && request.method==='PATCH' && path.startsWith('/agent-connections/'))
+        body=z.object({enabled:z.boolean(),expectedRevision:z.number().int().positive()}).strict().parse(body);
+      if (rockdev && path.endsWith('/replace'))
+        body=z.object({expectedRevision:z.number().int().positive(),replacementId:z.string().uuid()}).strict().parse(body);
       if(rockdev&&path.endsWith('/remove')) {
         body=z.object({requestId:z.string().uuid(),confirmSourceId:z.literal(path.split('/')[2]!)}).strict().parse(body);
       }
@@ -160,12 +178,23 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
       if(path==='/source-defaults'&&request.method==='PUT')body=SourceDefaultsInputSchema.parse(body);
       if(path.startsWith('/source-categories/')&&request.method==='PUT')body=SourceCategoryInputSchema.parse(body);
       if(path.endsWith('/categories')&&request.method==='PUT')body=SourceCategoryAssignmentInputSchema.parse(body);
-      if(path==='/agent-connections'&&request.method==='POST')body=AgentConnectionInputSchema.parse(body);
-      if((path.endsWith('/notifications')||path==='/notification-preferences/ai-agent-unavailable')&&request.method==='PUT')body=z.object({email:z.boolean(),whatsapp:z.boolean()}).strict().parse(body);
-      if(path.endsWith('/test')&&request.method==='POST')body=z.object({model:z.string().min(1).max(160),reasoningSettings:NativeSettingsSchema,needsVision:z.boolean()}).strict().parse(body);
+      if(path==='/agent-connections'&&request.method==='POST'){
+        if(rockdev){
+          const {expectedRevision,requestId,...account}=z.object({expectedRevision:z.number().int().positive(),requestId:z.string().uuid()}).passthrough().parse(body);
+          body={...AgentConnectionInputSchema.parse(account),expectedRevision,requestId};
+        }else body=AgentConnectionInputSchema.parse(body);
+      }
+      if((path.endsWith('/notifications')||path==='/notification-preferences/ai-agent-unavailable')&&request.method==='PUT'){
+        const channels=z.object({email:z.boolean(),whatsapp:z.boolean()}).strict();
+        body=(rockdev?channels.extend({expected:channels}):channels).parse(body);
+      }
+      if(path.endsWith('/test')&&request.method==='POST'){
+        const test=z.object({model:z.string().min(1).max(160),reasoningSettings:NativeSettingsSchema,needsVision:z.boolean()}).strict();
+        body=(rockdev?test.extend({requestId:z.string().uuid()}):test).parse(body);
+      }
       const response=await engine.request(raw,request.method,actor,body===undefined?undefined:Buffer.isBuffer(body)?body:JSON.stringify(body),
         Buffer.isBuffer(body)?{'content-type':'application/octet-stream','x-upload-sha256':String(request.headers['x-upload-sha256']??'')}:{});
-      reply.code(response.status).header('cache-control',response.headers.get('cache-control')??'no-store');
+      reply.code(response.status).header('cache-control',rockdev?'private, no-store':response.headers.get('cache-control')??'no-store');
       reply.header('content-type',response.headers.get('content-type')??'application/json');
       if(path.endsWith('/original'))reply.header('content-disposition',response.headers.get('content-disposition')??'attachment').header('x-content-type-options','nosniff');
       return response.body?reply.send(Readable.fromWeb(response.body as never)):reply.send();

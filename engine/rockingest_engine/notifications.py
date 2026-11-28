@@ -36,6 +36,25 @@ def known_connection(db, connection_id):
     raise HTTPException(404, {'error': 'connection_not_found', 'message': 'This provider account no longer exists.'})
 
 
+def notice_update(body):
+    if not isinstance(body, dict):
+        raise HTTPException(400, {'error':'invalid_notification_preference'})
+    value = {k:v for k,v in body.items() if k != 'expected'}
+    expected = body.get('expected')
+    for choices in [value, *([expected] if 'expected' in body else [])]:
+        if not isinstance(choices, dict) or set(choices) != set(CHANNELS) or any(type(v) is not bool for v in choices.values()):
+            raise HTTPException(400, {'error':'invalid_notification_preference','message':'Choose email and WhatsApp on or off.'})
+    return value, expected
+
+
+def notice_changed(current, requested, expected):
+    if requested == current:
+        return False
+    if expected is not None and expected != current:
+        raise HTTPException(409, {'error':'notification_preference_changed'})
+    return True
+
+
 @router.get('/agent-connections/{connection_id}/notifications')
 def get_preference(connection_id: UUID, request: Request):
     with connect() as db:
@@ -45,12 +64,14 @@ def get_preference(connection_id: UUID, request: Request):
 
 @router.put('/agent-connections/{connection_id}/notifications')
 async def put_preference(connection_id: UUID, request: Request):
-    body = await request.json()
-    if not isinstance(body, dict) or set(body) != set(CHANNELS) or not all(isinstance(body[c], bool) for c in CHANNELS):
-        raise HTTPException(400, {'error': 'invalid_notification_preference', 'message': 'Choose email and WhatsApp on or off.'})
+    body, expected = notice_update(await request.json())
     actor = request.headers['x-engine-actor']
     with connect() as db:
         known_connection(db, connection_id)
+        db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('notice:'+str(connection_id)+':'+actor,))
+        current = preference(db,connection_id,actor)
+        if not notice_changed(current,body,expected):
+            return current
         db.execute('''INSERT INTO connection_notification_preferences(connection_id,user_id,email,whatsapp)
             VALUES(%s,%s,%s,%s) ON CONFLICT(connection_id,user_id) DO UPDATE SET email=excluded.email,
             whatsapp=excluded.whatsapp,updated_at=now()''', (connection_id, actor, body['email'], body['whatsapp']))
@@ -172,11 +193,13 @@ def get_workspace_preference(request: Request):
 
 @router.put('/notification-preferences/ai-agent-unavailable')
 async def put_workspace_preference(request: Request):
-    body = await request.json()
-    if not isinstance(body, dict) or set(body) != set(CHANNELS) or not all(isinstance(body[c], bool) for c in CHANNELS):
-        raise HTTPException(400, {'error': 'invalid_notification_preference', 'message': 'Choose email and WhatsApp on or off.'})
+    body, expected = notice_update(await request.json())
     actor = request.headers['x-engine-actor']
     with connect() as db:
+        db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', ('notice:'+TOPIC+':'+actor,))
+        current = workspace_preference(db,actor)
+        if not notice_changed(current,body,expected):
+            return current
         db.execute('''INSERT INTO workspace_notification_preferences(user_id,topic,email,whatsapp) VALUES(%s,%s,%s,%s)
             ON CONFLICT(user_id,topic) DO UPDATE SET email=excluded.email,whatsapp=excluded.whatsapp,updated_at=now()''',
                    (actor, TOPIC, body['email'], body['whatsapp']))
