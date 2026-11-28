@@ -174,6 +174,7 @@ class SupervisionDatabase(unittest.TestCase):
         self.session=connect()
         self.db=self.session.__enter__()
         self.addCleanup(self.rollback)
+        self.db.execute("INSERT INTO settings(id,revision,configuration,paused) VALUES(1,1,'{}',false) ON CONFLICT DO NOTHING")
         self.version,self.source,self.record,self.sector,self.work=uid(),uid(),uid(),uid(),uid()
         self.sha=digest(self.version)
         self.db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'web','Cabo fixture')",(self.source,self.source))
@@ -241,10 +242,10 @@ class SupervisionDatabase(unittest.TestCase):
         task='topo_extraction'
         trial=uid()
         low,high=model_policy.key(a),model_policy.key(b)
-        self.db.execute("""INSERT INTO model_routing_trials(id,task,incumbent,challenger,evidence_sha256,baseline_lower,state)
-          VALUES(%s,%s,%s,%s,%s,.25,'canary')""",(trial,task,low,high,digest('native evidence')))
+        self.db.execute("""INSERT INTO model_routing_trials(id,task,incumbent,challenger,evidence_sha256,baseline_lower,state,task_profile)
+          VALUES(%s,%s,%s,%s,%s,.25,'canary','reasoning')""",(trial,task,low,high,digest('native evidence')))
         request={'task':task,'work_id':self.work,'attempt':0,'_adaptive':{'first':high,'challenger':high,
-                   'revision':9,'group':digest(self.work),'trial':{'id':trial}}}
+                   'revision':9,'group':digest(self.work),'trial':{'id':trial},'profile':'reasoning'}}
         prior=model_trials.allowance(self.db)
         for _ in range(2):
             model_learning.admitted(self.db,request,b)
@@ -260,15 +261,12 @@ class SupervisionDatabase(unittest.TestCase):
         self.assertEqual(self.db.execute('SELECT state FROM model_routing_trials WHERE id=%s',(trial,)).fetchone()['state'],'reverted')
         self.assertIsNone(model_trials.next_canary(self.db,task,digest('another case'),[low,high]))
 
-    def test_quality_first_follows_measured_order_or_the_configured_prior(self):
+    def test_quality_first_requires_a_promoted_order_not_better_raw_statistics(self):
         task='topo_verification'
-        incumbent,challenger=choice('incumbent'),choice('challenger')
+        incumbent,challenger=choice('gpt-6.1-sol'),choice('gpt-6.2-sol')
         config={'routing':{'tasks':{task:{'primary':incumbent}}}}
         preview=source_campaign.campaign(self.db,self.version,True)
         source_campaign.campaign(self.db,self.version,True,preview['sha256'])
-        # A saved ordering must not promote an untried model. No measurements: the configured prior.
-        self.db.execute("""INSERT INTO model_routing_plans(task,revision,configuration_sha256,evidence_sha256,ordering,statistics)
-            VALUES(%s,1,%s,%s,%s,'{}')""",(task,digest('config'),digest('tests'),Jsonb([challenger,incumbent])))
         def decorate(**extra):
             request={'work_id':self.work,'unit_id':self.work,'version_id':self.version,'task':task,
                      'needs_vision':True,'quality_first':True,'route_offset':1,'attempt':1,**extra}
@@ -278,7 +276,13 @@ class SupervisionDatabase(unittest.TestCase):
             self.assertEqual(decorate()['_adaptive_choices'],[incumbent])
             measured={model_policy.key(challenger):{'cases':10,'lower':0.8,'completedCalls':10,'otherCalls':0,'meanSeconds':20},
                       model_policy.key(incumbent):{'cases':10,'lower':0.4,'completedCalls':10,'otherCalls':0,'meanSeconds':40}}
-            self.db.execute('UPDATE model_routing_plans SET statistics=%s WHERE task=%s',(Jsonb(measured),task))
+            self.db.execute("""INSERT INTO model_routing_plans(task,task_profile,revision,configuration_sha256,evidence_sha256,ordering,statistics)
+                VALUES(%s,'reasoning',1,%s,%s,%s,%s)""",
+                (task,digest('config'),digest('tests'),Jsonb([incumbent,challenger]),Jsonb(measured)))
+            self.assertEqual(decorate()['_adaptive_choices'],[incumbent,challenger])
+            # Only the trial machinery writes the promoted order.
+            self.db.execute("UPDATE model_routing_plans SET ordering=%s WHERE task=%s AND task_profile='reasoning'",
+                (Jsonb([challenger,incumbent]),task))
             selected=decorate()
             self.assertEqual(selected['_adaptive_choices'],[challenger,incumbent])
             self.assertIsNone(selected['_adaptive']['challenger'])
@@ -291,19 +295,24 @@ class SupervisionDatabase(unittest.TestCase):
         low,high=model_policy.key(a),model_policy.key(b)
         task='candidate_review'
         trial=uid()
-        self.db.execute("""INSERT INTO model_routing_trials(id,task,incumbent,challenger,evidence_sha256,baseline_lower,state)
-            VALUES(%s,%s,%s,%s,%s,.2,'canary')""",(trial,task,low,high,digest(trial)))
+        self.db.execute("""INSERT INTO model_routing_trials(id,task,incumbent,challenger,evidence_sha256,baseline_lower,state,task_profile)
+            VALUES(%s,%s,%s,%s,%s,.2,'canary','reasoning')""",(trial,task,low,high,digest(trial)))
         for n in range(10):
             work,identifier=uid(),uid()
             case=digest([trial,n])
             request={'task':task,'work_id':work,'attempt':0,'_adaptive':{'first':high,'challenger':high,
-                     'revision':1,'group':case,'trial':{'id':trial}}}
+                     'revision':1,'group':case,'trial':{'id':trial},'profile':'reasoning'}}
             model_learning.admitted(self.db,request,b)
             self.db.execute("""INSERT INTO agent_attempts(id,unit_id,attempt,task,connection_id,provider,model,settings_revision,
                 reasoning_settings,prompt_sha256,state,created_at) VALUES(%s,%s,0,%s,%s,'openai','challenger',1,'{}',%s,'succeeded',clock_timestamp())""",
                 (identifier,work,task,uid(),digest(work)))
-            item={'id':identifier,'task':task,'choice':b,'case_group':case,'prompt_sha256':digest(work),
+            item={'id':identifier,'task':task,'task_profile':'routine','choice':b,'case_group':case,'prompt_sha256':digest(work),
                   'created_at':self.time,'source_key':self.source}
+            # Even ten successful scores from another complexity class cannot promote it.
+            model_learning.retain(self.db,model_learning.observation(item,'independent_review',True,'routine:'+work))
+            order,changes=model_trials.update(self.db,task,[a,b],[low,high],[],model_policy.policy({}))
+            self.assertEqual((order,changes),([low,high],[]))
+            item['task_profile']='reasoning'
             model_learning.retain(self.db,model_learning.observation(item,'independent_review',True,'fixture:'+work))
             if n==8:
                 order,changes=model_trials.update(self.db,task,[a,b],[low,high],[],model_policy.policy({}))

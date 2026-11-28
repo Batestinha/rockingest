@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 APP = 'rockingest-engine'
-SCHEMA_VERSION = 73
+SCHEMA_VERSION = 74
 NAMESPACE = UUID('f208c794-6bf2-4cc9-a380-ae41a89c28dd')
 
 
@@ -158,8 +158,30 @@ def connect(statement_timeout_ms=30000):
 
 
 def migrate():
+    # Hold the same schema lock across transactional DDL and concurrent index
+    # construction. A retry completes an interrupted index before serving.
+    with _open(120000) as lock:
+        lock.autocommit = True
+        lock.execute("SELECT pg_advisory_lock(hashtext('rockingest-engine-schema'))")
+        try:
+            _migrate_schema()
+            for name, definition in (
+                ('model_routing_trial_profile_identity', 'UNIQUE INDEX CONCURRENTLY model_routing_trial_profile_identity ON model_routing_trials(task,task_profile,incumbent,challenger,evidence_sha256)'),
+                ('model_routing_one_canary', "UNIQUE INDEX CONCURRENTLY model_routing_one_canary ON model_routing_trials(task,task_profile) WHERE state='canary'"),
+                ('model_routing_evidence_profile', 'INDEX CONCURRENTLY model_routing_evidence_profile ON model_routing_evidence(task,task_profile,observed_at)'),
+                ('climb_outbox_delivered_version', "INDEX CONCURRENTLY climb_outbox_delivered_version ON climb_outbox(version_id,climb_id,revision DESC) WHERE state='delivered'")):
+                existing = lock.execute('SELECT indisvalid FROM pg_index WHERE indexrelid=to_regclass(%s)', (name,)).fetchone()
+                if existing and existing['indisvalid']:
+                    continue
+                if existing:
+                    lock.execute('DROP INDEX CONCURRENTLY '+name)
+                lock.execute('CREATE '+definition)
+        finally:
+            lock.execute("SELECT pg_advisory_unlock(hashtext('rockingest-engine-schema'))")
+
+
+def _migrate_schema():
     with connect() as db:
-        db.execute("SELECT pg_advisory_xact_lock(hashtext('rockingest-engine-schema'))")
         installed = 0
         if db.execute("SELECT to_regclass('engine_schema') AS name").fetchone()['name']:
             installed = db.execute('SELECT max(version) AS version FROM engine_schema').fetchone()['version']
@@ -197,7 +219,9 @@ def migrate():
             db.execute(Path(__file__).with_name('migration_071.sql').read_text())
         if not installed or installed < 72:
             db.execute(Path(__file__).with_name('migration_072.sql').read_text())
-        db.execute(Path(__file__).with_name('migration_073.sql').read_text())
+        if not installed or installed < 73:
+            db.execute(Path(__file__).with_name('migration_073.sql').read_text())
+        db.execute(Path(__file__).with_name('migration_074.sql').read_text())
 
 
 # Workflows not yet finished. DBOS's partial indexes cover ENQUEUED/PENDING and DELAYED separately; one IN over all

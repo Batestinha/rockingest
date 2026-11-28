@@ -43,10 +43,19 @@ export async function moduleSourceList(raw:string, read:(path:string)=>Promise<R
 const revision=z.number().int().positive();
 const choiceId=z.string().regex(/^[a-f0-9]{64}$/u);
 export const nativeDefaults=z.object({revision,sourceDefaults:SourceDefaultsInputSchema.shape.sourceDefaults});
+const providerBudget=z.object({currency:z.literal('USD'),monthlyLimit:z.number().nonnegative(),spent:z.number().nonnegative(),
+  reserved:z.number().nonnegative(),remaining:z.number().nonnegative(),resetAt:z.string(),unknownCalls:z.number().int().nonnegative(),accountingReady:z.boolean()});
+const roster=z.object({family:z.string().nullable(),generation:z.array(z.number()).nullable(),modelClass:z.string(),releaseChannel:z.string(),
+  releasedAt:z.union([z.string(),z.number()]).nullable(),firstSeenAt:z.string().nullable(),provenance:z.string()});
+const profileResult=z.object({profile:z.enum(['routine','reasoning']),revision:z.number(),models:z.array(z.object({choiceId,
+  cases:z.number(),sources:z.number(),qualified:z.boolean(),passed:z.number(),failed:z.number()}))});
 export const nativeProviders=z.object({revision,accounts:z.array(z.object({id:z.string().uuid(),name:z.string(),provider:z.string(),
-  accessType:z.enum(['subscription','api']),state:z.string(),enabled:z.boolean().optional()})),preferredAccountId:z.string().uuid().nullable().optional(),options:z.array(z.object({id:choiceId,model:z.string(),provider:z.string(),
-  accessType:z.enum(['subscription','api']),host:z.string().nullable(),preferences:z.array(z.string()),reasoning:z.array(z.string()),reasoningSettings:NativeSettingsSchema.optional()})),
-  tasks:z.array(z.object({task:TaskNameSchema,primary:z.array(choiceId),backups:z.array(choiceId),adaptive:AdaptiveTaskPolicySchema.optional()}))});
+  accessType:z.enum(['subscription','api']),state:z.string(),enabled:z.boolean().optional(),connectionState:z.string().optional(),
+  identity:z.object({email:z.string().nullable(),plan:z.string().nullable()}).optional(),budget:providerBudget.nullable().optional(),
+  cooldown:z.object({reason:z.string(),seconds:z.number()}).nullable().optional()})),preferredAccountId:z.string().uuid().nullable().optional(),options:z.array(z.object({id:choiceId,model:z.string(),provider:z.string(),
+  accessType:z.enum(['subscription','api']),host:z.string().nullable(),preferences:z.array(z.string()),reasoning:z.array(z.string()),reasoningSettings:NativeSettingsSchema.optional(),roster:roster.optional()})),
+  tasks:z.array(z.object({task:TaskNameSchema,primary:z.array(choiceId),backups:z.array(choiceId),adaptive:AdaptiveTaskPolicySchema.optional(),profiles:z.array(profileResult).optional()}))});
+export const budgetEdit=z.object({expectedRevision:revision,connectionId:z.string().uuid(),monthlyLimit:z.number().min(0).max(1000000)}).strict();
 export const backupEdit=z.object({expectedRevision:revision,task:TaskNameSchema,backups:z.array(choiceId).max(11)}).strict();
 
 export const routingEdit=backupEdit.extend({primary:z.array(choiceId).min(1).max(12),
@@ -63,7 +72,7 @@ export function nativeModuleRoute(method:string, path:string) {
     POST:[/^\/(uploads|web-sources|automation-control|agent-connections)$/,new RegExp('^/uploads/'+id+'/complete$'),
       new RegExp('^/sources/'+id+'/remove$'),new RegExp('^/agent-connections/'+id+'/(test|replace|login(/code|/'+id+'/cancel)?)$'),
       new RegExp('^/sources/'+id+'/climb-proposals/(decisions|'+id+'/edits)$')],
-    PUT:[/^\/settings\/providers\/(backups|routing)$/, /^\/(source-defaults|notification-preferences\/ai-agent-unavailable)$/,
+    PUT:[/^\/settings\/providers\/(backups|routing|budget)$/, /^\/(source-defaults|notification-preferences\/ai-agent-unavailable)$/,
       new RegExp('^/source-categories/'+id+'$'),new RegExp('^/uploads/'+id+'/chunks/[0-9]+$'),new RegExp('^/sources/'+id+'/(monitoring|auto-publish|categories)$'),
       new RegExp('^/agent-connections/'+id+'/notifications$')],
     PATCH:[new RegExp('^/sources/'+id+'/label$'),new RegExp('^/agent-connections/'+id+'$')],

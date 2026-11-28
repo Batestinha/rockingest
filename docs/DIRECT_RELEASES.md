@@ -19,6 +19,18 @@ encrypted data volume, runs pending migrations, and reconciles runtime access.
 Those steps have per-commit markers
 so a retry does not redo a completed step.
 
+Native engine schema upgrades use a separate database, `rockingest_engine_v1`.
+Pass `--engine-schema-receipt PATH` for such a release. The root-owned receipt
+must bind the exact commit/image, schema versions, retained private backup,
+and successful isolated restore/migration with preserved ledger counts
+(`rockingest.engine-schema-qualification.v1`). A backup of only the tables
+changed by a migration is appropriate when every other change is additive.
+An upgrade records a barrier before starting the engine; an activation failure
+keeps the candidate configuration so the same release can resume. Restoring
+older code requires preserving subsequent history and restoring the affected
+native schema from its backup. The legacy `--migrate` flag does not substitute
+for this receipt.
+
 For additive maintenance SQL that is compatible with the running application,
 `sudo python3 ops/direct-release/deploy.py migrate --source "$PWD"` stages the
 exact clean `main` checkpoint and saves the same verified database backup. It

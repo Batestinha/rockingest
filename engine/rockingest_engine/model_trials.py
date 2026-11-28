@@ -59,9 +59,9 @@ def ranked_keys(choices, previous):
     return sorted(order,key=lambda k:by_key[k]['accessType']!='subscription'),by_key
 
 
-def update(db, task, choices, previous, evidence, options):
+def update(db, task, choices, previous, evidence, options, *, profile='reasoning'):
     order, by_key = ranked_keys(choices, previous)
-    trials = db.execute('SELECT * FROM model_routing_trials WHERE task=%s ORDER BY started_at,id FOR UPDATE', (task,)).fetchall()
+    trials = db.execute('SELECT * FROM model_routing_trials WHERE task=%s AND task_profile=%s ORDER BY started_at,id FOR UPDATE', (task,profile)).fetchall()
     changes = []
     banned = {t['challenger'] for t in trials if t['state'] in ('reverted','rejected')}
     # A reverted configuration stays behind its incumbent after a process restart.
@@ -82,7 +82,7 @@ def update(db, task, choices, previous, evidence, options):
              JOIN agent_attempts a ON a.unit_id=d.work_id AND a.attempt=d.attempt
              JOIN model_routing_evidence e ON e.attempt_id=a.id AND e.case_key=d.case_key
              WHERE d.trial_id=%s AND d.mode='canary' AND e.kind<>'execution' AND e.passed IS NOT NULL
-               AND e.configuration_key=d.configuration_key""",(live['id'],)).fetchall()
+               AND e.configuration_key=d.configuration_key AND e.task_profile=d.task_profile""",(live['id'],)).fetchall()
         score=policy.statistics(results,options).get(live['challenger'],{})
         if score.get('cases',0)<10:
             incomplete=db.execute("""SELECT count(*) issued,bool_or(a.state IN ('partial','failed')) failed,
@@ -109,9 +109,9 @@ def update(db, task, choices, previous, evidence, options):
     proposed=candidate(order,by_key,evidence,options,banned)
     if proposed:
         uid=uuid4()
-        created=db.execute("""INSERT INTO model_routing_trials(id,task,incumbent,challenger,evidence_sha256,baseline_lower,state)
-            VALUES(%s,%s,%s,%s,%s,%s,'canary') ON CONFLICT DO NOTHING RETURNING id""",
-            (uid,task,proposed['incumbent'],proposed['challenger'],proposed['digest'],proposed['baseline'])).fetchone()
+        created=db.execute("""INSERT INTO model_routing_trials(id,task,incumbent,challenger,evidence_sha256,baseline_lower,state,task_profile)
+            VALUES(%s,%s,%s,%s,%s,%s,'canary',%s) ON CONFLICT DO NOTHING RETURNING id""",
+            (uid,task,proposed['incumbent'],proposed['challenger'],proposed['digest'],proposed['baseline'],profile)).fetchone()
         if created:
             audit(db,None,'routing.canary_started',uid,proposed)
     return order,changes
@@ -121,7 +121,7 @@ def integrity_failure(db, attempt_id, reason, observed_at=None):
     """Fence further dispatch as soon as a current trial's own answer fails integrity."""
     trial=db.execute("""SELECT t.* FROM agent_attempts a JOIN model_routing_decisions d
         ON d.work_id=a.unit_id AND d.attempt=a.attempt JOIN model_routing_trials t
-        ON t.task=d.task AND t.challenger=d.configuration_key AND a.created_at>=t.started_at
+        ON t.task=d.task AND t.task_profile=d.task_profile AND t.challenger=d.configuration_key AND a.created_at>=t.started_at
         WHERE a.id=%s AND a.reused_from_id IS NULL AND coalesce(%s::timestamptz,clock_timestamp())>=t.started_at
         AND t.state IN ('promoted','canary') ORDER BY t.started_at DESC LIMIT 1 FOR UPDATE OF t""",(attempt_id,observed_at)).fetchone()
     if not trial:
@@ -139,11 +139,11 @@ def allowance(db):
         FROM (SELECT date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' today) bounds""").fetchone()['n']
 
 
-def next_canary(db,task,group,order):
+def next_canary(db,task,group,order,*,profile='reasoning'):
     if not group:
         return None
     trial=db.execute("""SELECT t.id,t.challenger FROM model_routing_trials t
-        WHERE t.task=%s AND t.state='canary'
+        WHERE t.task=%s AND t.task_profile=%s AND t.state='canary'
         AND (SELECT count(*) FROM model_routing_decisions d WHERE d.trial_id=t.id AND d.mode='canary')<10
-        AND NOT EXISTS(SELECT 1 FROM model_routing_decisions d WHERE d.trial_id=t.id AND d.case_key=%s)""",(task,group)).fetchone()
+        AND NOT EXISTS(SELECT 1 FROM model_routing_decisions d WHERE d.trial_id=t.id AND d.case_key=%s)""",(task,profile,group)).fetchone()
     return trial if trial and trial['challenger'] in order else None

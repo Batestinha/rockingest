@@ -50,6 +50,16 @@ def catalog_entries(items: list[Any], *, codex: bool = False, google: bool = Fal
             continue
         name = item.get('displayName') or item.get('display_name') or model
         entry: dict[str, Any] = {'model': model, 'displayName': name[:200] if isinstance(name, str) and name else model}
+        for source in ('created_at','created'):
+            released=item.get(source)
+            if type(released) is int and released>0 or isinstance(released,str) and len(released)<80:
+                entry['releasedAt']=released
+                break
+        for field in ('family','modelClass','releaseChannel'):
+            if isinstance(item.get(field),str) and len(item[field])<80:
+                entry[field]=item[field]
+        if isinstance(item.get('generation'),list) and all(type(n) is int and 0<=n<10000 for n in item['generation'][:4]):
+            entry['generation']=item['generation'][:4]
         efforts = item.get('supportedReasoningEfforts')
         if isinstance(efforts, list):
             entry['reasoningEfforts'] = list(dict.fromkeys(value['reasoningEffort'] for value in efforts

@@ -486,7 +486,34 @@ class AdmissionTests(unittest.TestCase):
         api,config=self.subscription_and_api()
         for values in ({},{'attempt':1},{'route_offset':1},{'quality_first':True}):
             self.assertEqual([account['id'] for account,_ in admission.options(config,self.request(**values),[])],
-                             [self.account['id'],api['id']],values)
+                             [self.account['id']],values)
+
+    def test_pinned_api_experiment_cannot_bypass_a_usable_subscription(self):
+        api,config=self.subscription_and_api()
+        request=self.request(pinned={'connection':api,'choice':config['routing']['tasks']['topo_extraction']['primary']})
+        self.assertEqual(admission.options(config,request,[]),[])
+
+    def test_other_ready_source_gets_capacity_before_second_call_from_same_source(self):
+        config=self.settings['configuration']
+        first=self.request(version_id='first');second=self.request(version_id='second')
+        planned=admission.plan([first,second],config,[],slots=1,active_versions=['first'])
+        self.assertEqual(list(planned),[str(second['work_id'])])
+
+    def test_transport_circuit_allows_one_probe_and_recovers_after_lease_loss(self):
+        from rockingest_engine import provider_circuits as circuit
+        first,second=uid(),uid()
+        with connect() as db,db.transaction(force_rollback=True):
+            circuit.failed(db,self.account,'agent_provider_unavailable')
+            self.assertFalse(circuit.claim(db,self.account,first))
+            db.execute('UPDATE provider_circuits SET next_probe_at=now() WHERE connection_id=%s',(self.account['id'],))
+            self.assertTrue(circuit.claim(db,self.account,first))
+            db.execute("""INSERT INTO provider_admissions(work_id,attempt,task,needs_vision,quality_first,route_offset,state)
+                VALUES(%s,0,'topo_extraction',false,false,0,'running')""",(first,))
+            self.assertFalse(circuit.claim(db,self.account,second))
+            db.execute("UPDATE provider_admissions SET state='finished' WHERE work_id=%s",(first,))
+            self.assertTrue(circuit.claim(db,self.account,second))
+            circuit.succeeded(db,self.account['id'])
+            self.assertFalse(db.execute('SELECT 1 FROM provider_circuits WHERE connection_id=%s',(self.account['id'],)).fetchone())
 
     def test_api_takes_work_only_when_no_subscription_is_usable(self):
         api,config=self.subscription_and_api()

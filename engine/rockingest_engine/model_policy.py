@@ -45,7 +45,7 @@ def candidate_pool(configuration, task, *, vision=True):
     choices = list(configurations(task_policy))
     if policy(task_policy)['discoverModels']:
         for account in configuration['connections']:
-            if account['access_type'] != 'subscription' or not account.get('enabled') or not account.get('credential_file'):
+            if not account.get('enabled') or not account.get('credential_file'):
                 continue
             for checked in (account.get('capabilities') or {}).get('verifiedConfigurations', []):
                 if checked.get('nativeContract') != '2026-10-06.1' or vision and checked.get('vision') is not True:

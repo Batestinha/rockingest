@@ -415,6 +415,7 @@ def native_api(connection: dict[str, Any], model: str, request: AgentRequest) ->
             payload["text"] = {"format": {"type": "json_schema", "name": "rockingest_result",
                                            "schema": request.output_schema, "strict": True}}
         payload.update(parameters)
+        payload['service_tier']='default'
         value = observed_post((endpoint or "https://api.openai.com/v1").rstrip("/") + "/responses",
                          {"Authorization": f"Bearer {key}"}, payload, request.timeout_seconds)
         if value.get("status") != "completed":
@@ -435,6 +436,7 @@ def native_api(connection: dict[str, Any], model: str, request: AgentRequest) ->
         output_config.update(parameters.pop('output_config',{}))
         if output_config:payload["output_config"]=output_config
         payload.update(parameters)
+        payload['service_tier']='standard_only'
         value = observed_post((endpoint or "https://api.anthropic.com/v1").rstrip("/") + "/messages",
                          {"x-api-key": key, "anthropic-version": "2023-06-01"}, payload, request.timeout_seconds)
         if value.get("stop_reason") != "end_turn":

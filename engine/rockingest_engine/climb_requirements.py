@@ -92,6 +92,7 @@ def finish(db, identifier, state, *, receipt=None, reason=None):
         (state, Jsonb(receipt) if receipt is not None else None, reason, identifier,
          state, Jsonb(receipt) if receipt is not None else None, reason)).fetchone()
     if changed:
+        db.execute("UPDATE requirement_continuations SET state='waiting',next_at=now() WHERE requirement_id=%s", (identifier,))
         if state in SATISFIED and current['kind'].startswith('omission:'):
             from .yielded_recovery import settled
             settled(db, current)
@@ -99,7 +100,7 @@ def finish(db, identifier, state, *, receipt=None, reason=None):
         mark(db, 'requirement_' + str(current['kind']) + '_' + state, identifier)
         # Only current consumers are woken. Historical dependency edges remain
         # audit evidence, but cannot re-open a completed unrelated revision.
-        db.execute(f'''UPDATE climb_work w SET generation=generation+1,updated_at=now(),
+        db.execute(f'''UPDATE climb_work w SET generation=greatest(generation,queued_generation+1),updated_at=now(),
             last_progress_at=CASE WHEN %s THEN now() ELSE last_progress_at END
             WHERE EXISTS(SELECT 1 FROM climb_dependencies d WHERE d.work_id=w.id
                 AND d.generation={current_generation_sql()} AND d.requirement_id=%s)''',
@@ -125,6 +126,8 @@ def relink_replaced(db, version_id, old_unit, new_unit):
 
 def attach(db, work_id, generation, requirements, *, blocking=True):
     for requirement in requirements:
+        from .recovery_intents import track_requirement
+        track_requirement(db, requirement)
         db.execute('''INSERT INTO climb_dependencies(work_id,generation,requirement_id,blocking)
             VALUES(%s,%s,%s,%s) ON CONFLICT DO NOTHING''',
             (work_id, generation, requirement['id'], blocking))

@@ -23,8 +23,11 @@ def choices(configuration):
     return bank
 
 
-def provider_settings(configuration, health, revision):
+def provider_settings(configuration, health, revision, *, budgets=None, cooldowns=None, profiles=None):
     from .model_policy import policy as adaptive_policy
+    from .model_roster import metadata, entries
+    from climbing_ingest_worker.agent_catalog import public_identity
+    catalog=entries(configuration)
     accounts = []
     names = {account['id']: account['name'] for account in configuration['connections']}
     for account in configuration['connections']:
@@ -35,20 +38,25 @@ def provider_settings(configuration, health, revision):
             state = 'disabled'
         elif not account.get('credential_file'):
             state = 'not_connected'
+        identity=public_identity((account.get('capabilities') or {}).get('accountIdentity'))
         accounts.append({'id': account['id'], 'name': account['name'], 'provider': account['provider'],
-                         'accessType': account['access_type'], 'enabled': account['enabled'], 'state': state or 'connected'})
+            'accessType': account['access_type'], 'enabled': account['enabled'], 'state': state or 'connected',
+            'connectionState':health.get(account['id']) or ('connected' if account.get('credential_file') else 'not_connected'),
+            'identity':{'email':identity.get('email'),'plan':identity.get('plan')},
+            'budget':(budgets or {}).get(account['id']), 'cooldown':(cooldowns or {}).get(account['id'])})
     options = []
     for key, choice in choices(configuration).items():
         options.append({'id': key, 'model': choice['model'], 'provider': choice['provider'],
                         'accessType': choice['accessType'], 'preferences': [names.get(i, i) for i in choice.get('accountPreferences', [])],
                         'reasoningSettings': choice.get('reasoningSettings', {}), 'reasoning': [f'{k}={v}' for k, v in sorted(choice.get('reasoningSettings', {}).items())],
-                        'host': urlsplit(choice['endpoint']).hostname if choice.get('endpoint') else None})
+                        'host': urlsplit(choice['endpoint']).hostname if choice.get('endpoint') else None,
+                        'roster':metadata(choice['provider'],choice['model'],catalog.get((choice['provider'],choice['model'])))})
     tasks = []
     for task, policy in configuration['routing']['tasks'].items():
         ordered = [choice_key(item) for item in [policy['primary'], *policy['fallbacks']] if item]
         count = policy.get('primaryCount', 1)
         tasks.append({'task': task, 'primary': ordered[:count], 'backups': ordered[count:],
-                      'adaptive': adaptive_policy(policy)})
+                      'adaptive': adaptive_policy(policy),'profiles':(profiles or {}).get(task,[])})
     return {'revision': revision, 'accounts': accounts, 'options': options, 'tasks': tasks,
             'preferredAccountId': configuration['routing'].get('preferredAccountId')}
 

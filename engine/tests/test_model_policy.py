@@ -69,7 +69,7 @@ class ModelPolicyTests(unittest.TestCase):
         self.assertEqual(p.performance_order(prior, prior, timeouts)[0], keys[0])
         self.assertNotEqual(p.performance_order(prior, prior, timeouts)[0], keys[2])
 
-    def test_quality_first_uses_measurements_and_otherwise_the_prior(self):
+    def test_quality_first_cannot_bypass_promotion_with_raw_measurements(self):
         from rockingest_engine import model_learning
         def choice(provider, model):
             return {'provider': provider, 'accessType': 'subscription', 'model': model, 'reasoningSettings': {}, 'accountPreferences': []}
@@ -93,7 +93,7 @@ class ModelPolicyTests(unittest.TestCase):
                 self.statistics = statistics
             def execute(self, sql, args=None):
                 if 'FROM model_routing_plans' in sql:
-                    return Rows({'revision': 2, 'statistics': self.statistics, 'ordering': list(reversed(prior))})
+                    return Rows({'revision': 2, 'statistics': self.statistics, 'ordering': prior})
                 return Rows()
 
         def run(statistics):
@@ -107,7 +107,7 @@ class ModelPolicyTests(unittest.TestCase):
         ranked = {keys[0]: {'cases': 8, 'lower': 0.3, 'completedCalls': 4, 'otherCalls': 0, 'meanSeconds': 40},
                   keys[1]: {'cases': 8, 'lower': 0.45, 'completedCalls': 4, 'otherCalls': 0, 'meanSeconds': 50},
                   keys[2]: {'cases': 8, 'lower': 0.92, 'completedCalls': 4, 'otherCalls': 0, 'meanSeconds': 20}}
-        self.assertEqual(run(ranked), ['xai', 'anthropic', 'openai'])
+        self.assertEqual(run(ranked), ['openai', 'anthropic', 'xai'], 'Measurements alone cannot bypass the held-out/live trial gate')
 
     def test_invalid_policy_is_rejected(self):
         for setting in ({'enabled': 'yes'}, {'maxDailyExplorations': -1}, {'explorationEvery': 1}, {'extra': 1}):

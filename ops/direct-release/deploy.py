@@ -540,10 +540,45 @@ def register_parser_release(commit, bundle):
         print(f"parser baseline was not updated: {error}", file=sys.stderr)
 
 
-def activate(source, commit, tree, source_dir, bundle, images, migrate):
+def engine_schema_receipt(source_dir, commit, image, receipt_file):
+    """A native engine upgrade needs its own tested backup, separate from the legacy API database."""
+    target = int(re.search(r'^SCHEMA_VERSION = (\d+)$',
+        (source_dir / 'engine/rockingest_engine/db.py').read_text(), re.M)[1])
+    installed = int(run('docker', 'exec', 'rockingest-database-1', 'psql', '-XAt', '-U', 'climbing',
+        '-d', 'rockingest_engine_v1', '-c', 'SELECT max(version) FROM engine_schema', capture=True))
+    if installed > target:
+        raise RuntimeError('Engine schema downgrade requires the retained native backup and a reviewed restore')
+    if installed == target and receipt_file is None:
+        return None
+    if receipt_file is None:
+        raise RuntimeError('Engine schema upgrade requires --engine-schema-receipt with a qualified native backup/restore')
+    info = receipt_file.stat()
+    if receipt_file.is_symlink() or info.st_uid != 0 or info.st_mode & 0o022:
+        raise RuntimeError('Native schema receipt must be root-owned and not writable by others')
+    receipt = json.loads(receipt_file.read_text())
+    identity = json.loads(run('docker', 'image', 'inspect', image, '--format',
+        '{{json .}}', capture=True))
+    backup = Path(receipt['backup']['path'])
+    if (receipt.get('schemaVersion') != 'rockingest.engine-schema-qualification.v1'
+            or receipt.get('commit') != commit or receipt.get('to') != target
+            or (receipt.get('from') != installed and not (installed == target and receipt.get('from') == target - 1))
+            or receipt.get('restoredSchema') != target or receipt.get('ledgerCountsPreserved') is not True
+            or receipt.get('imageId') != identity['Id']
+            or identity['Config']['Labels'].get('org.opencontainers.image.revision') != commit
+            or backup.resolve().parent != DATABASE_BACKUPS.resolve()
+            or backup.is_symlink() or backup.stat().st_uid != 0 or backup.stat().st_mode & 0o077
+            or backup.stat().st_size != receipt['backup']['bytes']
+            or file_sha256(backup) != receipt['backup']['sha256']):
+        raise RuntimeError('Native schema backup/restore receipt does not match this exact release')
+    return receipt
+
+
+def activate(source, commit, tree, source_dir, bundle, images, migrate, engine_receipt=None):
     attempt = STATE / commit
     attempt.mkdir(parents=True, exist_ok=True)
     runtime_barrier = attempt / 'runtime-migration.started'
+    engine_barrier = attempt / 'engine-schema.started'
+    native_schema = engine_schema_receipt(source_dir, commit, images['engine'], engine_receipt) if 'engine' in images else None
     if runtime_barrier.exists() and not migrate and not (attempt / 'migration.done').exists():
         raise RuntimeError('Resume this release with --migrate before activating its workers')
     previous_source = active_direct_source()
@@ -593,6 +628,8 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
                     atomic_text(attempt / 'native-migration.done', 'Resume this exact release after activation failure.\n')
                 compose("--profile", "runtime-access", "run", "--rm", "runtime-access")
                 atomic_text(attempt / "migration.done", "done\n")
+        if native_schema:
+            atomic_text(engine_barrier, json.dumps(native_schema) + '\n')
         engine_first()
         with drain_watch():
             workers_each()
@@ -602,6 +639,9 @@ def activate(source, commit, tree, source_dir, bundle, images, migrate):
                     "images": images}) + "\n")
         print(f"active: {commit}", flush=True)
     except Exception:
+        if engine_barrier.exists():
+            print('Native engine schema may have committed; retaining the candidate configuration. Resume this exact release. A downgrade requires the native backup and preservation of post-upgrade history.', file=sys.stderr)
+            raise
         if runtime_barrier.exists() or native_migration or (attempt / 'native-migration.done').exists():
             print('Runtime-coupled migrations may have committed; retaining the new release configuration. Resume this exact release with --migrate to finish activation. Restoring older code requires the retained database backup.', file=sys.stderr)
             raise
@@ -657,6 +697,8 @@ def main():
     parser.add_argument("--role", action="append", choices=ROLES, default=[])
     parser.add_argument("--reuse", action="append", default=[], metavar="ROLE=IMAGE")
     parser.add_argument("--migrate", action="store_true")
+    parser.add_argument("--engine-schema-receipt", type=Path,
+                        help="Root-owned qualification receipt for a native engine schema upgrade")
     parser.add_argument("--builder", default="default", help="Task-specific buildx builder; completed images are always loaded")
     parser.add_argument("--runtime-base", action="append", default=[], metavar="ROLE=IMAGE",
                         help="Reuse unchanged qualified dependencies for automation/database code updates")
@@ -677,6 +719,8 @@ def main():
         reused[role] = reference
     if set(reused) & set(args.role):
         parser.error("a role cannot be built and reused in one attempt")
+    if args.engine_schema_receipt and (args.action != 'deploy' or 'engine' not in reused):
+        parser.error('--engine-schema-receipt requires deploy --reuse engine=IMAGE')
     runtime_bases = {}
     for item in args.runtime_base:
         role, separator, reference = item.partition("=")
@@ -719,7 +763,7 @@ def main():
                                      runtime_base=runtime_bases.get(role), source_checkout=source,
                                      scratch_root=args.scratch_root)
         if args.action == "deploy":
-            activate(source_dir, commit, tree, source_dir, bundle, images, args.migrate)
+            activate(source_dir, commit, tree, source_dir, bundle, images, args.migrate, args.engine_schema_receipt)
             if "engine" in images:
                 register_parser_release(commit, bundle)
 

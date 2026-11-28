@@ -225,13 +225,20 @@ test('RockDev provider recovery and backup changes require fresh configuration r
   const headers={host:'rockdev.topomare.de',cookie:'__Host-topomare-session=test; __Host-topomare-csrf=example',origin:'https://rockdev.topomare.de','x-topomare-csrf':'example'};
   const backups={expectedRevision:3,task:'parser_repair',backups:['a'.repeat(64)]};
   const put=()=>app.inject({method:'PUT',url:prefix+'/settings/providers/backups',headers,payload:backups});
+  const budget={expectedRevision:4,connectionId:actor,monthlyLimit:75};
+  const putBudget=(payload:Record<string,unknown>=budget)=>app.inject({method:'PUT',url:prefix+'/settings/providers/budget',headers,payload});
   const login=()=>app.inject({method:'POST',url:prefix+'/agent-connections/'+other+'/login',headers,payload:{}});
   try {
     assert.equal((await app.inject({url:prefix+'/settings/providers',headers})).statusCode,403);
     assert.equal((await login()).statusCode,403);assert.equal((await put()).statusCode,403);assert.equal(calls.length,0);
+    assert.equal((await putBudget()).statusCode,403);assert.equal(calls.length,0);
     configure=true;
     assert.equal((await put()).statusCode,200);
     assert.deepEqual(calls[0],['/settings/providers/backups','PUT',actor,JSON.stringify(backups)]);
+    assert.equal((await putBudget()).statusCode,200);
+    assert.deepEqual(calls.at(-1),['/settings/providers/budget','PUT',actor,JSON.stringify(budget)]);
+    assert.equal((await putBudget({...budget,monthlyLimit:-1})).statusCode,400);
+    assert.equal((await putBudget({...budget,accountKey:'injected'})).statusCode,400);
     assert.equal((await login()).statusCode,200);
     assert.equal((await app.inject({method:'POST',url:prefix+'/agent-connections/'+other+'/login/code',headers:{...headers,'x-topomare-csrf':'wrong'},payload:{code:'dummy'}})).statusCode,403);
     assert.equal((await app.inject({method:'POST',url:prefix+'/agent-connections/'+other+'/test',headers,payload:{}})).statusCode,400);

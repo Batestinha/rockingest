@@ -402,6 +402,8 @@ def changed(db, version_id, *, unit_id=None, subjects=None, asset_id=None, climb
     root = data.get('rootId') or data.get('interpretationId')
     climb = climb_id or (data.get('climb') or {}).get('id') or (data.get('climbContext') or {}).get('climbId')
     asset = str(asset_id) if asset_id else data.get('assetId')
+    from .recovery_intents import event as continuation_event
+    continuation_event(db,version_id,unit_id=unit_id,root=root,subjects=related,asset=asset)
     if not (related or root or climb or asset or unit_id):
         return
     # A superseded or withdrawn climb is never judged again by a dependency event: the 02:34 outline follow-up on
@@ -624,6 +626,9 @@ def maintain(db):
     settings = db.execute('SELECT paused FROM settings WHERE id=1').fetchone()
     if not settings or settings['paused']:
         return
+    from .recovery_intents import maintain as continue_recovery, requirements as reconcile_requirements
+    guarded(db, 'recovery_continuations', continue_recovery)
+    guarded(db, 'requirement_continuations', reconcile_requirements)
     from .climb_discovery import maintain as discover_entries
     discover_entries(db)
     resume_details(db)

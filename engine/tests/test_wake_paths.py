@@ -26,6 +26,8 @@ class Db:
         elif 'UPDATE climb_work w SET generation=generation+1' in sql:
             db.updates += 1
             rows = []
+        elif 'UPDATE requirement_continuations' in sql:
+            rows = []
         else:
             raise AssertionError('unexpected query: ' + sql[:80])
         return type('Result', (), {'rowcount': db.bumped, 'fetchone': lambda _s: rows[0] if rows else None,

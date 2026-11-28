@@ -64,8 +64,10 @@ def reject_route(db, account, choice, code):
 
 
 def limits(db):
+    from .provider_circuits import states
+    from .provider_spend import states as spending_states
     return db.execute("""SELECT key,greatest(0,ceil(extract(epoch FROM until_at-now())))::int AS seconds,
-        reason FROM cooldowns WHERE reason<>'agent_credential_busy'""").fetchall() + connection_health.states(db)
+        reason FROM cooldowns WHERE reason<>'agent_credential_busy'""").fetchall() + connection_health.states(db) + states(db) + spending_states(db)
 
 
 def lasting(limited):
@@ -97,7 +99,7 @@ def exclusive_key(account):
     return None
 
 
-def options(configuration, request, limited):
+def options(configuration, request, limited, *, subscription_guard=True):
     from .provider import configured_accounts
     routing = configuration['routing']
     policy = routing['tasks'].get(request['task'])
@@ -135,10 +137,22 @@ def options(configuration, request, limited):
             if pinned and (account['id'] != pinned['connection']['id'] or choice != pinned['choice']):
                 continue
             result.append((account, choice))
+    # Partition before capacity/credential locks. Busy subscriptions still
+    # prohibit paid fallback. A pinned API experiment must also respect the
+    # real task's ordinary subscription routes, not just its chosen provider.
+    if subscription_guard:
+        subscriptions=[pair for pair in result if pair[0]['access_type']=='subscription']
+        if subscriptions:
+            return subscriptions
+        if any(pair[0]['access_type']=='api' for pair in result):
+            ordinary={**request,'pinned':None,'health_probe':None}
+            ordinary.pop('_adaptive_choices',None)
+            if any(a['access_type']=='subscription' for a,_ in options(configuration,ordinary,limited,subscription_guard=False)):
+                return []
     return result
 
 
-def plan(requests, configuration, limited, occupied=(), slots=CAPACITY):
+def plan(requests, configuration, limited, occupied=(), slots=CAPACITY, active_versions=()):
     """Oldest waiter gets a seat.
 
     options() lists only usable routes, in performance order (the configured
@@ -152,9 +166,14 @@ def plan(requests, configuration, limited, occupied=(), slots=CAPACITY):
     """
     occupied = set(occupied)
     result = {}
+    served=set(str(v) for v in active_versions if v)
+    ready_versions={str(r['version_id']) for r in requests if r.get('version_id') and options(configuration,r,limited)}
     for request in requests:
         if len(result) >= slots:
             break
+        version=str(request.get('version_id') or '')
+        if version and version in served and ready_versions-served:
+            continue
         seats = {}
         providers = []
         for account, choice in options(configuration, request, limited):
@@ -171,6 +190,7 @@ def plan(requests, configuration, limited, occupied=(), slots=CAPACITY):
                 if key and key in occupied:
                     continue
                 result[str(request['work_id'])] = account, choice
+                if version: served.add(version)
                 if key:
                     occupied.add(key)
                 taken = True
@@ -227,6 +247,8 @@ def waiting_reason(configuration, request, limited):
         from .recovery import NO_ROUTE
         return NO_ROUTE
     states = [r for r in limited if r['key'].removeprefix('provider:') in ids]
+    if any(r.get('reason')=='provider_monthly_budget_exhausted' for r in states):
+        return 'provider_monthly_budget_exhausted'
     if any(r.get('reason') not in connection_health.AUTH_ERRORS and r.get('seconds', 0) > 0 for r in states):
         return 'provider_rate_limited'
     return 'provider_authentication_required' if any(r.get('reason') in connection_health.AUTH_ERRORS for r in states) else 'provider_account_unavailable'
@@ -246,7 +268,7 @@ def reserve(db, task, work_id, attempt, settings, *, needs_vision=False,
             unit = db.execute('''SELECT u.attempt,v.current,s.retired_at FROM units u
                 JOIN versions v ON v.id=u.version_id JOIN sources s ON s.id=v.source_id
                 WHERE u.id=%s''', (work_id,)).fetchone()
-            latest = db.execute('SELECT revision,paused FROM settings WHERE id=1 FOR SHARE').fetchone()
+            latest = db.execute('SELECT revision,paused,configuration FROM settings WHERE id=1 FOR SHARE').fetchone()
             if execution_scope is not None:
                 from . import provider_scope
                 constrained = provider_scope.current(db, execution_scope, task, attempt, settings,
@@ -273,7 +295,7 @@ def reserve(db, task, work_id, attempt, settings, *, needs_vision=False,
                 state='waiting',finished_at=NULL WHERE provider_admissions.state<>'running'""",
                 (work_id, attempt, unit['attempt'] if unit else None, task, needs_vision, quality_first,
                  route_offset, Jsonb(health_probe) if health_probe else None, Jsonb(pinned) if pinned else None))
-            rows = db.execute("""SELECT r.*,u.id AS unit_id,u.version_id,
+            rows = db.execute("""SELECT r.*,u.id AS unit_id,u.version_id,u.kind AS unit_kind,
                 (u.id IS NULL OR (w.status='PENDING' AND EXISTS(
                     SELECT 1 FROM execution_spans s WHERE s.unit_id=u.id AND s.attempt=u.attempt
                     AND s.outcome='running' AND s.heartbeat_at>clock_timestamp()-interval '15 seconds'))) AS live
@@ -295,10 +317,19 @@ def reserve(db, task, work_id, attempt, settings, *, needs_vision=False,
             model_learning.decorate(db, configuration, waiting)
             current = next(r for r in rows if str(r['work_id']) == str(work_id))
             chosen = plan(waiting, configuration, limited, [r['exclusive_key'] for r in active if r['exclusive_key']],
-                          max(0, CAPACITY-len(active))).get(str(work_id))
+                          max(0, CAPACITY-len(active)),[r.get('version_id') for r in active]).get(str(work_id))
             if chosen:
                 account, choice = chosen
-                if connection_health.admits(db, account, health_probe):
+                if account['access_type']=='api' and latest:
+                    ordinary={**current,'pinned':None,'health_probe':None}
+                    ordinary.pop('_adaptive_choices',None)
+                    if any(a['access_type']=='subscription' for a,_ in options(latest['configuration'],ordinary,limited,subscription_guard=False)):
+                        chosen=None
+                        reason='inference_subscription_preferred'
+            if chosen:
+                account, choice = chosen
+                from .provider_circuits import claim as claim_probe
+                if connection_health.admits(db, account, health_probe) and claim_probe(db,account,work_id):
                     try:
                         leases.enter_context(subscription_slot(account, timeout=0))
                     except AgentError as error:

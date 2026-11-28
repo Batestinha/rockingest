@@ -24,9 +24,12 @@ def pending_key(reason):
 
 def recheck(db,identifier,targets,reason,request_id,*,climb_id=None,escalation=False,shared_omission=None,omission=None):
     from .interpretation import request_claim_recheck
+    from . import recovery_intents
+    intent = recovery_intents.remember(db,identifier,targets,reason,request_id,climb_id=climb_id,escalation=escalation)
     try:
         work = request_claim_recheck(db,identifier,targets,reason,request_id,
             technical=True,identity=True,include_evidence=True,climb_id=climb_id,escalation=escalation)
+        recovery_intents.dispatched(db,intent,work)
         if work and omission:
             from .yielded_recovery import handed_to_native
             handed_to_native(db, identifier, omission)
@@ -35,6 +38,7 @@ def recheck(db,identifier,targets,reason,request_id,*,climb_id=None,escalation=F
         code=str(error)
         if code not in ('recheck_work_in_progress','recheck_requires_interpretation','recheck_requires_existing_claims'):
             raise
+        recovery_intents.waiting(db,intent,code)
         # A changed native graph owes fresh recovery, not an absence verdict.
         # Retain this branch's finding without rolling back other ready climbs. Said once per pending state (code and
         # its findings' shape, pending_key), never once per poll: every assembly pass asks again under a new request id, and a climb waiting on

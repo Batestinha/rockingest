@@ -1,5 +1,5 @@
 import {registerNativeArchive} from './nativeArchive.js';
-import {RockdevIngestionAuthority, nativeDefaults, nativeProviders, backupEdit, routingEdit, nativeModuleRoute, moduleSourceList, rockdevContext, rockdevModulePrefix} from './rockdevIngestion.js';
+import {RockdevIngestionAuthority, nativeDefaults, nativeProviders, backupEdit, routingEdit, budgetEdit, nativeModuleRoute, moduleSourceList, rockdevContext, rockdevModulePrefix} from './rockdevIngestion.js';
 import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
 import {Readable} from 'node:stream';
 import {z} from 'zod';
@@ -92,7 +92,7 @@ export async function registerEngineFacade(app:FastifyInstance,platform:Topomare
         if (path === '/access') return reply.send(access);
         if (path === '/settings' || path.startsWith('/settings/providers')) {
           if (!access.permissions.configure) return reply.code(403).send({error:'ingestion_access_denied'});
-          const editSchema=path.endsWith('/routing')?routingEdit:backupEdit;
+          const editSchema=path.endsWith('/routing')?routingEdit:path.endsWith('/budget')?budgetEdit:backupEdit;
           const body = mutation ? JSON.stringify(editSchema.parse(request.body)) : undefined;
           const result=await json(await engine.request(path,request.method,access.actorId,body));
           const schema=mutation?z.object({revision:z.number().int().positive()}):path==='/settings'?nativeDefaults:nativeProviders;

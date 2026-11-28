@@ -21,6 +21,29 @@ class NativeControls(unittest.IsolatedAsyncioTestCase):
         conn.__enter__.return_value = self.db
         self.enterContext(patch.object(api, 'connect', return_value=conn))
 
+    async def test_budget_changes_require_current_revision_and_api_account(self):
+        account={'id':str(SOURCE),'access_type':'api'}
+        self.db.execute.return_value.fetchone.return_value={'revision':4,'configuration':{'connections':[account]}}
+        with patch('rockingest_engine.provider_spend.bootstrap') as bootstrap, patch.object(api,'audit') as audit:
+            with self.assertRaises(HTTPException) as stale:
+                await api.save_provider_budget(request({'expectedRevision':3,'connectionId':str(SOURCE),'monthlyLimit':75}))
+            self.assertEqual(stale.exception.status_code,409)
+            bootstrap.assert_not_called()
+            account['access_type']='subscription'
+            with self.assertRaises(HTTPException):
+                await api.save_provider_budget(request({'expectedRevision':4,'connectionId':str(SOURCE),'monthlyLimit':75}))
+            bootstrap.assert_not_called();audit.assert_not_called()
+
+    async def test_budget_rejects_invalid_money_and_preserves_revision_on_noop(self):
+        for amount in (True,-1,'NaN',0.0000001,1000001):
+            with self.assertRaises(HTTPException):
+                await api.save_provider_budget(request({'expectedRevision':4,'connectionId':str(SOURCE),'monthlyLimit':amount}))
+        account={'id':str(SOURCE),'access_type':'api'}
+        self.db.execute.side_effect=[Mock(fetchone=lambda:{'revision':4,'configuration':{'connections':[account]}}),Mock(fetchone=lambda:None)]
+        with patch('rockingest_engine.provider_spend.bootstrap',return_value={'account_key':'fixture'}), patch.object(api,'audit') as audit:
+            self.assertEqual(await api.save_provider_budget(request({'expectedRevision':4,'connectionId':str(SOURCE),'monthlyLimit':75})),{'revision':4})
+            audit.assert_not_called()
+
     def test_capture_search_binds_version_language_and_literal_query(self):
         self.db.execute.side_effect = [
             Mock(fetchone=lambda: {'id':VERSION,'web_recipe':'web'}),

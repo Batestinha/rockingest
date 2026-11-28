@@ -29,7 +29,7 @@ class InferenceCaptureTests(unittest.TestCase):
     def configuration(self, access_type='api'):
         connection = {'id': uid(), 'enabled': True, 'provider': 'openai', 'access_type': access_type,
                       'credential_file': '/private/fixture', 'endpoint': None, 'capabilities': {}}
-        choice = {'provider': 'openai', 'accessType': access_type, 'model': 'fixture-primary', 'reasoningSettings': {}}
+        choice = {'provider': 'openai', 'accessType': access_type, 'model': 'gpt-6.1-terra', 'reasoningSettings': {}}
         settings = {'revision': 1, 'configuration': {'connections': [connection], 'routing': {
             'preferredAccountId': None, 'tasks': {'topo_extraction': {'primary': choice, 'fallbacks': []}}}}}
         # Admission validates the current saved account, including accounts
@@ -162,18 +162,18 @@ class InferenceCaptureTests(unittest.TestCase):
             self.assertEqual(first['output'], second['output'])
             self.assertEqual(second['provider']['reusedFromAttemptId'], first['provider']['attemptId'])
             self.assertEqual(native.call_count, 1)
-            settings['configuration']['routing']['tasks']['topo_extraction']['primary']['model'] = 'other-fixture-model'
+            settings['configuration']['routing']['tasks']['topo_extraction']['primary']['model'] = 'gpt-6-luna'
             self.invoke(settings)
             self.assertEqual(native.call_count, 2)
 
     def test_quality_route_does_not_cycle_models_because_a_semantic_round_changed(self):
         settings = self.configuration()
         primary = settings['configuration']['routing']['tasks']['topo_extraction']['primary']
-        settings['configuration']['routing']['tasks']['topo_extraction']['fallbacks'] = [{**primary, 'model': 'fixture-fallback'}]
+        settings['configuration']['routing']['tasks']['topo_extraction']['fallbacks'] = [{**primary, 'model': 'gpt-6-luna'}]
         with patch.object(provider, 'native_api', return_value=('{"entities":[]}', {})) as native:
             result = self.invoke(settings, route_offset=3, quality_first=True)
-        self.assertEqual(native.call_args.args[1], 'fixture-primary')
-        self.assertEqual(result['provider']['model'], 'fixture-primary')
+        self.assertEqual(native.call_args.args[1], 'gpt-6.1-terra')
+        self.assertEqual(result['provider']['model'], 'gpt-6.1-terra')
 
     def test_api_partial_output_is_retained_and_salvageable_not_repeated(self):
         settings=self.configuration();job=uid()

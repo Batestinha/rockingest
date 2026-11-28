@@ -68,6 +68,11 @@ def guide_ledger(db, source, version=None, sector=None, offset=0, limit=25):
          FROM climb_dependencies d JOIN climb_requirements r ON r.id=d.requirement_id
          WHERE d.work_id=w.id AND d.generation={current_generation_sql()} AND d.blocking
          AND r.state NOT IN ('verified','absent')) r) requirements,
+        (SELECT jsonb_agg(to_jsonb(t)) FROM (SELECT DISTINCT c.state,c.next_action action,c.detail reason,
+            CASE WHEN c.state='waiting' THEN c.next_at ELSE NULL END "nextAt"
+         FROM climb_dependencies d JOIN requirement_continuations c ON c.requirement_id=d.requirement_id
+         WHERE d.work_id=w.id AND d.generation={current_generation_sql()} AND d.blocking
+         AND c.state<>'completed' ORDER BY c.state,c.next_action LIMIT 12) t) continuations,
         (SELECT jsonb_build_object('id',o.receipt->>'id','revision',o.revision,'digest',o.payload_sha256,
           'contract',o.payload->>'contract','revisionId',o.receipt->>'revisionId')
          FROM climb_outbox o WHERE o.version_id=w.version_id AND o.climb_id=w.climb_id AND o.state='delivered'
@@ -101,6 +106,7 @@ def guide_ledger(db, source, version=None, sector=None, offset=0, limit=25):
                          'sha256':pages[c['pageNumber']]['sha256'] if c['pageNumber'] in pages else None} for c in entry['evidence']],
             'verificationId':str(row['verify_unit_id']), 'verifiedNativeBinding':supplemental.get(entry['id']), 'readings':readings,'canonicalId':cid,'ownerRevision':revisions.get(cid),
             'recovery':recovery.get(entry['id']), 'workState':w.get('state'), 'blockers':w.get('blocker') or [], 'requirements':w.get('requirements') or [],
+            'continuations':w.get('continuations') or [],
             'receipt':w.get('receipt'),'complete':imports.get(cid), 'applications':apps.get(cid,{}),'visuals':reviews.get(cid,[])})
     return result
 

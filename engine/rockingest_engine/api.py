@@ -505,7 +505,46 @@ def import_providers():
         if not row:
             intake.fail('provider_configuration_unavailable', 503)
         health = {str(a['connection_id']): a['state'] for a in db.execute('SELECT connection_id,state FROM connection_health')}
-        return provider_settings(row['configuration'], health, row['revision'])
+        from .provider_spend import snapshots
+        from .provider_admission import limits
+        from .model_policy import key as model_key
+        from .import_settings import choices
+        bank=choices(row['configuration']);profiles={}
+        for plan in db.execute("SELECT task,task_profile,revision,statistics FROM model_routing_plans WHERE task_profile<>'legacy'"):
+            profiles.setdefault(plan['task'],[]).append({'profile':plan['task_profile'],'revision':plan['revision'],
+                'models':[{'choiceId':identifier,'cases':stats.get('cases',0),'sources':stats.get('sources',0),
+                    'qualified':stats.get('qualified',False),'passed':stats.get('passed',0),'failed':stats.get('failed',0)}
+                    for identifier,choice in bank.items() if (stats:=plan['statistics'].get(model_key(choice)))]})
+        cooldowns={item['key'].removeprefix('provider:'):{'reason':item['reason'],'seconds':item['seconds']}
+            for item in limits(db) if item['key'].startswith('provider:') and item.get('seconds',0)>0}
+        return provider_settings(row['configuration'],health,row['revision'],
+            budgets=snapshots(db,row['configuration']['connections']),cooldowns=cooldowns,profiles=profiles)
+
+
+@app.put('/settings/providers/budget')
+async def save_provider_budget(request: Request):
+    from decimal import Decimal, InvalidOperation
+    from .accounts import lookup
+    from .provider_spend import bootstrap
+    body=await request.json()
+    try:
+        if set(body)!={'expectedRevision','connectionId','monthlyLimit'} or isinstance(body['monthlyLimit'],bool): raise ValueError()
+        amount=Decimal(str(body['monthlyLimit']))*1_000_000
+        if not amount.is_finite() or amount!=amount.to_integral_value() or not 0<=amount<=1_000_000_000_000: raise ValueError()
+    except (ValueError,TypeError,InvalidOperation): intake.fail('invalid_monthly_limit',400)
+    with connect() as db:
+        row=db.execute('SELECT revision,configuration FROM settings WHERE id=1 FOR UPDATE').fetchone()
+        if not row or row['revision']!=body['expectedRevision']: intake.fail('settings_revision_changed')
+        account=lookup(row['configuration'],body['connectionId'])
+        if account['access_type']!='api': intake.fail('api_account_required',400)
+        ledger=bootstrap(db,account)
+        changed=db.execute('''UPDATE provider_spend_accounts SET monthly_limit_microusd=%s,updated_at=now()
+            WHERE account_key=%s AND monthly_limit_microusd<>%s RETURNING account_key''',(int(amount),ledger['account_key'],int(amount))).fetchone()
+        if not changed: return {'revision':row['revision']}
+        revision=row['revision']+1
+        db.execute('UPDATE settings SET revision=%s,updated_at=now() WHERE id=1',(revision,))
+        audit(db,request.headers['x-engine-actor'],'connection.monthly_budget',account['id'],{'monthlyLimitMicrousd':int(amount),'revision':revision})
+        return {'revision':revision}
 
 
 @app.put('/settings/providers/backups')

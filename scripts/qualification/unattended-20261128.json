@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "frozenAt": "2026-11-28T14:20:00Z",
+  "status": "not_started",
+  "deadlineHours": 48,
+  "selection": "Cabo and Baia plus the lowest md5(sourceId || currentVersionId) among non-retired sources with outstanding climb work and no active source rebuild hold",
+  "sources": [
+    {"name":"Cabo da Roca","sourceId":"4f643465-c4a3-40e7-9366-c5afbcea65b8","versionId":"a0a99ded-fd95-4997-97d9-8be0aeed98d5","originalSha256":"9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b"},
+    {"name":"Baia do Mexilhoeiro","sourceId":"fe13bb30-d4b7-4f3f-b0af-f509c8c2888e","versionId":"baf30c71-889f-43f1-a72f-315940e8bf79","originalSha256":"e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c"},
+    {"name":"99-200.pdf","sourceId":"39ebb173-ad0c-4164-a89e-ff5e1b06895a","versionId":"abd8f663-544f-4148-ab13-715ce9b2245c","originalSha256":"7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88","heldOut":true}
+  ],
+  "acceptance": {"ownerReceiptsRequired":true,"independentGoldRequired":true,"manualInterventionsAllowed":0,"dailyImportQuota":null},
+  "accountPolicy": {"excluded":[{"provider":"anthropic","accessType":"subscription"}],"subscriptionFirst":true,"apiMonthlyLimitUsd":75,"resetTimezone":"UTC"},
+  "modelPolicy": {"experimentOrder":["current_stable","current_preview","unclassified","previous_generation"],"dailyExperiments":12,"dailyCommissioning":2},
+  "goldStatus": "existing Cabo/Baia references retained; owner-inventory extension and held-out annotation pending"
+}

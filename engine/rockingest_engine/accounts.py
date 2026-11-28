@@ -93,6 +93,13 @@ def store_credentials(connection_id, value):
 
 
 def save(db, row, configuration):
+    from .provider_spend import bootstrap, ensure
+    for account in configuration.get('connections',[]):
+        if account['access_type']=='api':
+            # Record new credential/account aliases before any commissioning
+            # task can run. Rotation or re-adding a key keeps its allowance.
+            bootstrap(db,account)
+            ensure(db,account)
     db.execute('UPDATE settings SET revision=revision+1,configuration=%s,updated_at=now() WHERE id=1', (Jsonb(configuration),))
     return row['revision'] + 1
 
@@ -259,6 +266,23 @@ def reconcile_connections(db):
     if changed:
         save(db, row, configuration)
     return list(dict.fromkeys(changed))
+
+
+def maintain_catalogs(db):
+    row=db.execute('SELECT configuration,paused FROM settings WHERE id=1').fetchone()
+    if not row or row['paused']: return []
+    queued=[]
+    for account in row['configuration']['connections']:
+        if not account.get('enabled') or not account.get('credential_file'): continue
+        catalog=(account.get('capabilities') or {}).get('modelCatalog') or {}
+        try:
+            fetched=datetime.fromisoformat(catalog.get('fetchedAt','').replace('Z','+00:00'))
+            if (datetime.now(timezone.utc)-fetched).total_seconds()<86400: continue
+        except (ValueError,TypeError): pass
+        if db.execute("""SELECT 1 FROM account_tasks WHERE connection_id=%s AND kind='catalog'
+            AND (state IN ('queued','running') OR created_at>now()-interval '1 day') LIMIT 1""",(account['id'],)).fetchone(): continue
+        queued.append(task(db,account['id'],'catalog',{}))
+    return queued
 
 
 def identity_metadata(account):
@@ -603,6 +627,8 @@ def catalog(account):
         raise RuntimeError('catalog_unavailable')
     result = {'models': [item['model'] for item in entries], 'modelCatalog': {'models': [item['model'] for item in entries],
         'entries': entries, 'fetchedAt': datetime.now(timezone.utc).isoformat(), 'stale': False, 'errorCode': None, 'source': source}}
+    from .model_roster import enrich_catalog
+    enrich_catalog(account['provider'],result['modelCatalog'],(account.get('capabilities') or {}).get('modelCatalog'))
     if identity: result['accountIdentity'] = identity
     return result
 

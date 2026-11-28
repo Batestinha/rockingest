@@ -238,6 +238,16 @@ class RuntimeMigrationRecoveryTest(unittest.TestCase):
             self.assertFalse(any(call.args[-1]=='migration' for call in compose.call_args_list))
             self.assertTrue((root/'state'/('a'*40)/'active.json').exists())
 
+    def test_native_engine_schema_failure_keeps_candidate_and_never_restores_old_workers(self):
+        with self.release(workflow=False) as (root,source,previous,compose,command,activate):
+            with patch.object(deploy,'engine_schema_receipt',return_value={'to':74}),\
+                 patch.object(deploy,'engine_first',side_effect=RuntimeError('injected native schema acknowledgement loss')):
+                with self.assertRaisesRegex(RuntimeError,'acknowledgement loss'):
+                    deploy.activate(source,'a'*40,'c'*40,source,root/'new.bundle',{'engine':'new-engine'},False,root/'receipt.json')
+            self.assertEqual((root/'current').resolve(),source)
+            self.assertTrue((root/'state'/('a'*40)/'engine-schema.started').exists())
+            command.assert_not_called()
+
     def test_configuration_failure_before_migration_can_restore_the_prior_runtime(self):
         with self.release() as (root,source,previous,compose,command,activate):
             compose.side_effect=RuntimeError('injected invalid configuration')

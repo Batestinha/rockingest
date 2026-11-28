@@ -291,6 +291,15 @@ def invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, ima
             trim()
 
 
+def call_fingerprint(task, request_data, choice, connection, execution_scope=None):
+    reusable={k:v for k,v in request_data.items() if k!='executionScope'} if execution_scope is not None else request_data
+    return digest({'task':task,'request':reusable,
+        **({'scopedRoute':{'settingsRevision':execution_scope['settingsRevision'],
+            'credentialGenerationSha256':execution_scope['credentialGenerationSha256']}} if execution_scope is not None else {}),
+        'route':{key:choice.get(key) for key in ('provider','model','accessType','endpoint','reasoningSettings')},
+        'account':str(connection['id'])})
+
+
 def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, image_region=None, *, route_offset=0, image_blobs=None, image_detail=None, quality_first=False, structured_input=None, health_probe=None, admission_session=None, admission=None, execution_scope=None):
     attempt_id = stable_id(job_id, attempt, 'provider')
     if execution_scope is not None and 'interpretation_limits' in settings:
@@ -319,6 +328,7 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                          **({'imageRegion': image_region, 'detailRecipe': 'visual-detail-v1'} if image_region else {})}
     prompt_sha = digest(request_data)
     restored = None
+    cached_route = None
     with connect() as db:
         prior = db.execute('SELECT * FROM agent_attempts WHERE id=%s', (attempt_id,)).fetchone()
         constrained = None
@@ -360,7 +370,26 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
             # An interrupted one-shot call may have spent its allowance. Only a
             # retained response can complete it; never issue a second native call.
             raise RuntimeError('provider_scope_interrupted')
-        if restored is None:
+        if restored is None and prior is None and execution_scope is None and health_probe is None:
+            # Paid retained responses are local evidence, not new inference.
+            # An account circuit/budget must not prevent salvaging the exact
+            # current route's response for another identical native job.
+            from .provider_admission import options
+            current=db.execute('SELECT configuration FROM settings WHERE id=1').fetchone()
+            request={'task':task,'work_id':job_id,'attempt':attempt,'route_offset':route_offset,
+                'quality_first':quality_first,'needs_vision':bool(image_blob or image_blobs)}
+            enabled_accounts={a['id']:a for a in (current or settings)['configuration']['connections'] if a['enabled']}
+            for account, route in options(settings['configuration'],request,[]):
+                if account['id'] not in enabled_accounts or enabled_accounts[account['id']].get('credential_file')!=account.get('credential_file'):
+                    continue
+                candidate_fingerprint=call_fingerprint(task,request_data,route,account)
+                saved=db.execute('''SELECT id,raw_output_blob FROM agent_attempts
+                    WHERE request_fingerprint=%s AND raw_output_blob IS NOT NULL ORDER BY created_at LIMIT 1''',
+                    (candidate_fingerprint,)).fetchone()
+                if saved:
+                    cached_route=(account,route,settings['revision'])
+                    break
+        if restored is None and cached_route is None:
             from .provider_admission import reserve
             if not route_offset and execution_scope is None and health_probe is None and not quality_first:
                 route_offset = retry_route_offset(db, task, job_id, settings)
@@ -371,6 +400,8 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                 execution_scope=execution_scope))
             if prior and prior['selection']:
                 revision = prior['settings_revision']
+        elif cached_route is not None:
+            connection, choice, revision = cached_route
         else:
             connection, choice, revision = prior['selection']['connection'], prior['selection']['choice'], prior['settings_revision']
         if restored is None and not any(item['id'] == connection['id'] and item['enabled'] and item.get('credential_file') == connection.get('credential_file') for item in settings['configuration']['connections']):
@@ -394,14 +425,7 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
         # An immutable attempt binds its complete authorization scope above.
         # Renewed operator expiry/batch IDs do not change the source question:
         # reuse paid evidence only for the same semantic input and exact route.
-        reusable_request = ({k:v for k,v in request_data.items() if k != 'executionScope'}
-                            if execution_scope is not None else request_data)
-        fingerprint = digest({'task': task, 'request': reusable_request,
-            **({'scopedRoute': {'settingsRevision': execution_scope['settingsRevision'],
-                               'credentialGenerationSha256': execution_scope['credentialGenerationSha256']}}
-               if execution_scope is not None else {}), 'route': {
-            key: choice.get(key) for key in ('provider','model','accessType','endpoint','reasoningSettings')},
-            'account': str(connection['id'])})
+        fingerprint = call_fingerprint(task,request_data,choice,connection,execution_scope)
         db.execute('''UPDATE agent_attempts SET request_blob=coalesce(request_blob,%s),
             request_fingerprint=coalesce(request_fingerprint,%s) WHERE id=%s''',
                    (blobs.put(canonical(request_data)), fingerprint, attempt_id))
@@ -452,7 +476,13 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                                        'type':'subscription.metadata','metadata':value})+b'\n')) if execution_scope is not None else None)
             with inference_capture.capture(str(attempt_id)):
                 if connection['access_type'] == 'api':
+                    from . import provider_spend
+                    with connect() as db:
+                        provider_spend.reserve(db,connection,attempt_id,choice['model'],
+                            provider_spend.maximum_input(request),request.max_output_tokens)
                     text, usage = native_api(connection, choice['model'], request)
+                    with connect() as db:
+                        provider_spend.settle(db,attempt_id,usage)
                 else:
                     executor=bind_executor(openai_subscription,artifact_output=True) if artifact_transport(task,schema,quality_first) else openai_subscription
                     text, usage = subscription(connection, choice['model'], request, executor)
@@ -461,6 +491,8 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
                 if completed and not usage: usage=completed[1]
                 inference_capture.store_response(db, attempt_id, text, usage)
                 record_success(db, connection['id'])
+                from .provider_circuits import succeeded
+                succeeded(db,connection['id'])
     except Exception as error:
         if getattr(error, 'error_code', None) == 'agent_images_uninspected' and isinstance(getattr(error, 'raw_output', None), str):
             # Retain the paid response and usage, but never replay an uninspected
@@ -473,9 +505,14 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
         with connect() as db:
             completed=inference_capture.completed_message(db,attempt_id)
             inference_capture.recover_response(db,attempt_id)
+        code = str(getattr(error, 'error_code', 'provider_execution_failed'))
+        if connection['access_type'] == 'api':
+            from .provider_spend import settle
+            with connect() as db:
+                captured=db.execute('SELECT usage FROM agent_attempts WHERE id=%s',(attempt_id,)).fetchone()
+                settle(db,attempt_id,(captured or {}).get('usage'),code)
         if completed:
             return parsed_response(attempt_id,*completed,connection,choice,revision)
-        code = str(getattr(error, 'error_code', 'provider_execution_failed'))
         if len(code) > 100 or not all(c.isalnum() or c == '_' for c in code):
             code = 'provider_execution_failed'
         delay = provider_retry_delay(connection, code, getattr(error, 'retry_after_seconds', 0))
@@ -488,6 +525,8 @@ def _invoke(task, prompt, schema, job_id, attempt, settings, image_blob=None, im
             from .model_learning import record_execution
             record_execution(db, attempt_id)
             auth_failure=connection_health.failed(db,connection,code)
+            from .provider_circuits import failed as transport_failed
+            transport_failed(db,connection,code)
             hintless_claude = (code == 'subscription_rate_limited' and connection['provider'] == 'anthropic'
                                and connection['access_type'] == 'subscription'
                                and not getattr(error, 'retry_after_seconds', 0))

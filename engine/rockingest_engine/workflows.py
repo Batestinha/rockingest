@@ -1370,10 +1370,13 @@ def maintain_once():
     with connect(MAINTENANCE_STATEMENT_TIMEOUT_MS) as db:
         from .model_learning import maintain as learn_models
         _maintenance_step(db, 'learn_task_models', learn_models)
-        from .accounts import backfill_identities, reconcile_connections, route_pending_tasks
+        from .provider_spend import maintain as reconcile_spending
+        _maintenance_step(db, 'reconcile_provider_spending', reconcile_spending)
+        from .accounts import backfill_identities, reconcile_connections, route_pending_tasks, maintain_catalogs
         route_pending_tasks(db)
         reconcile_connections(db)
         backfill_identities(db)
+        _maintenance_step(db, 'refresh_model_catalogs', maintain_catalogs)
         from .account_health import schedule_quota_refresh
         schedule_quota_refresh(db)
         from .connection_health import keepalive

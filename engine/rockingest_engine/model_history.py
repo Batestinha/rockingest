@@ -65,13 +65,45 @@ def record_checks(db, work_id, root_id, reviewer_id, observed_at=None):
     from .model_learning import assess
     if not reviewer_id:
         return
-    rows = db.execute("""SELECT c.target,c.dependency_sha256,c.status,a.receipt#>>'{provider,attemptId}' author
+    rows = db.execute("""SELECT c.target,c.dependency_sha256,c.status,c.revision_id,a.receipt#>>'{provider,attemptId}' author
         FROM interpretation_checks c JOIN interpretation_revisions r ON r.id=c.revision_id
         JOIN units a ON a.id=r.work_id
-        WHERE c.interpretation_id=%s AND c.work_id=%s AND a.kind='understand'
+        WHERE c.interpretation_id=%s AND c.work_id=%s AND a.kind IN ('understand','repair_interpretation')
         AND c.status IN ('accepted','rejected') AND c.status=c.evidence->>'status'
         AND a.receipt#>>'{provider,attemptId}' IS NOT NULL""", (root_id,work_id)).fetchall()
+    cache={}
     for item in rows:
+        author=target_author(db,item['revision_id'],item['target'],cache)
+        if author != item['author']:
+            continue
         facet = item['target'] + ':' + item['dependency_sha256']
         assess(db,item['author'],item['status']=='accepted','native-check:'+str(work_id)+':'+facet,
                reviewer_id=reviewer_id,facet=facet,observed_at=observed_at)
+
+
+def target_author(db, revision_id, target, cache=None):
+    """A repair earns quality evidence only for targets it actually changed.
+
+    Formatting and inherited targets earn no semantic credit. Compare the two
+    graphs against the same immutable evidence, so an evidence-only change
+    cannot manufacture authorship for a repair model.
+    """
+    import json
+    from . import blobs, knowledge
+    cache={} if cache is None else cache
+    if revision_id not in cache:
+        row=db.execute("""SELECT r.parent_id,r.graph_blob,p.graph_blob parent_blob,u.kind,
+            u.input->>'evidenceBlob' evidence_blob,u.receipt#>>'{provider,attemptId}' author
+            FROM interpretation_revisions r JOIN units u ON u.id=r.work_id
+            LEFT JOIN interpretation_revisions p ON p.id=r.parent_id WHERE r.id=%s""", (revision_id,)).fetchone()
+        changed=None
+        if row and row['kind']=='repair_interpretation' and row['parent_blob'] and row['evidence_blob']:
+            packet=json.loads(blobs.read(row['evidence_blob']))
+            current=knowledge.dependencies(json.loads(blobs.read(row['graph_blob'])),packet)
+            previous=knowledge.dependencies(json.loads(blobs.read(row['parent_blob'])),packet)
+            changed={key for key,value in current.items() if previous.get(key)!=value}
+        cache[revision_id]=(row,changed)
+    row,changed=cache[revision_id]
+    if row and (row['kind']=='understand' or changed is not None and target in changed):
+        return row['author']
+    return None
