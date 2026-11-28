@@ -1,5 +1,11 @@
 import copy
+import contextlib
+import io
+import json
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 from rockingest_engine import unattended_report as report
 from rockingest_engine.db import digest
 
@@ -9,7 +15,7 @@ class ReportTests(unittest.TestCase):
         self.manifest={'sources':[{'sourceId':str(i),'versionId':str(i),'originalSha256':'original'} for i in range(3)],
             'status':'not_started','deadlineHours':48}
         self.baseline={'observedAt':'2026-11-28T00:00:00+00:00','engineRevision':'candidate','policySha256':'policy',
-            'accounts':[],'budgets':{},'paused':False,'operationMode':'automatic','auditCursor':10,'auditThrough':10,
+            'accounts':[],'budgets':{},'paused':False,'operationMode':'automatic','auditCursor':10,'auditThrough':10,'actorEvents':[],
             'sources':[dict(source,receipts=[],current=True,retired=False,captureClosed=True,work={},
                 openUnits=0,openRoots=0,blockedRoots=0,unresolvedRequirements=0,invalidReceipts=0,ownerIds=[])
                 for source in self.manifest['sources']]}
@@ -71,6 +77,58 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(later['status'],'fail')
         self.assertIn('processing_not_automatic',later['failures'])
 
+    def comparison(self, observation):
+        self.manifest.update(status='qualified_run',completeSourceGoldSha256='accepted-independent-reference')
+        return {'referenceSha256':self.manifest['completeSourceGoldSha256'],
+            'observationSha256':digest(observation),'sourceVersions':{str(i):str(i) for i in range(3)},
+            'scope':'complete_sources','independent':True,'passed':True}
+
+    def test_first_completion_seen_after_deadline_cannot_pass(self):
+        self.current['observedAt']='2026-11-30T00:00:01+00:00'
+        result=self.check(comparison=self.comparison(self.current))
+        self.assertEqual(result['status'],'unproven')
+        self.assertIn('completion_by_deadline_not_proven',result['unproven'])
+        self.assertIsNone(result['completionObservedAt'])
+        # Supplying the late observation as an alleged checkpoint changes nothing.
+        self.assertEqual(self.check(comparison=self.comparison(self.current),completed=self.current)['status'],'unproven')
+
+    def test_retained_timely_output_can_be_compared_after_deadline(self):
+        completed=copy.deepcopy(self.current)
+        completed['observedAt']='2026-11-29T23:50:00+00:00'
+        self.current['observedAt']='2026-11-30T00:05:00+00:00'
+        result=self.check(comparison=self.comparison(completed),completed=completed)
+        self.assertEqual(result['status'],'pass')
+        self.assertEqual(result['completionObservedAt'],completed['observedAt'])
+        self.assertEqual(result['completionObservationSha256'],digest(completed))
+
+    def test_late_payload_correction_cannot_retroactively_qualify_timely_output(self):
+        completed=copy.deepcopy(self.current)
+        completed['observedAt']='2026-11-29T23:50:00+00:00'
+        completed['sources'][0].update(receipts=[{'climbId':'same','payloadSha256':'before'}],ownerIds=['same'])
+        self.current=copy.deepcopy(completed)
+        self.current['observedAt']='2026-11-30T00:05:00+00:00'
+        self.current['sources'][0]['receipts'][0]['payloadSha256']='corrected-after-deadline'
+        result=self.check(comparison=self.comparison(self.current),completed=completed)
+        self.assertEqual(result['status'],'fail')
+        self.assertIn('completed_output_changed_after_deadline',result['failures'])
+
+    def test_rounded_display_hours_do_not_finish_the_observation_early(self):
+        with tempfile.TemporaryDirectory(prefix='unattended-deadline-test-') as directory:
+            root=Path(directory)
+            manifest=root/'manifest.json';manifest.write_text(json.dumps(self.manifest))
+            report.write(root/'baseline.json',self.baseline)
+            self.current['observedAt']='2026-11-29T23:59:59.900000+00:00'
+            with patch('sys.argv',['unattended_report','--manifest',str(manifest),'--output',str(root)]), \
+                    patch.object(report,'connect'),patch.object(report,'snapshot',return_value=self.current), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                report.main()
+                self.assertEqual(json.loads((root/'report.json').read_text())['elapsedHours'],48)
+                self.assertFalse((root/'report-48h.json').exists())
+                self.assertTrue((root/'completion-observation.json').exists())
+                self.current['observedAt']='2026-11-30T00:00:00.100000+00:00'
+                report.main()
+                self.assertTrue((root/'report-48h.json').exists())
+
 
 class ReportDatabaseTests(unittest.TestCase):
     @classmethod
@@ -100,3 +158,4 @@ class ReportDatabaseTests(unittest.TestCase):
             self.assertEqual([s['openUnits'] for s in current['sources']],[0,0,1])
             self.assertFalse(any(s['receipts'] for s in current['sources']))
             self.assertEqual(db.execute('SHOW transaction_read_only').fetchone()['transaction_read_only'],'on')
+            self.assertEqual(db.execute('SHOW transaction_isolation').fetchone()['transaction_isolation'],'repeatable read')

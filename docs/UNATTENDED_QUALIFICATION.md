@@ -1,0 +1,53 @@
+# Unattended complete-source qualification
+
+The acceptance target is complete, correct owner-confirmed imports for three
+frozen sources within 48 elapsed hours, without engineering intervention.
+Job completion, empty queues, extracted facts and a daily import count are not
+substitutes for this target.
+
+`scripts/qualification/unattended-20261128.json` freezes the Cabo, Baia and
+held-out originals. Its `not_started` status is intentional: the existing
+Cabo/Baia references do not cover complete source inventories, and the held-out
+source still needs independent annotation. The observation started on
+2026-11-28 is engineering evidence, not a formal qualification run.
+
+Before a formal run, freeze an independent reference covering every source's
+climbs, context, omissions, safety facts, locations and topo evidence. Bind its
+digest as `completeSourceGoldSha256` in a new `qualified_run` manifest and use a
+new output directory. Do not relabel an existing observation or replace its
+baseline. The existing field-level gold evaluator alone does not establish
+complete owner inventory coverage.
+
+Run `python -m rockingest_engine.unattended_report --manifest MANIFEST --output
+DIRECTORY` inside the engine runtime. The observer uses bounded, read-only,
+repeatable-read snapshots. Host scheduling must respect the pressure and
+starvation guards. Preserve the original baseline, manifest, cursor, reports
+and any `completion-observation.json`.
+
+The observer retains the latest complete observation obtained by the deadline.
+The timestamp is taken after the consistent read finishes. It cannot infer an
+on-time completion from the first poll after hour 48. A missed sample leaves
+the deadline unproven. Rounded display hours never trigger milestone reports.
+
+An independent full-source comparison must bind the reference hash, all three
+source versions and the digest of that exact observation. Supply its result
+with `--comparison FILE`; the required fields are `referenceSha256`,
+`observationSha256`, `sourceVersions`, `scope: complete_sources`,
+`independent: true` and `passed`. These declarations must come from the
+independent comparison, never from queue state or from the candidate's own
+assessment. The report does not construct missing gold or perform that
+comparison on its own.
+
+A delayed comparison may use the retained completion observation only while
+all payload receipts and owner identities still match it. Corrections made
+after the deadline cannot retroactively qualify earlier output. A pass also
+requires the full elapsed window, current operational completeness, no retained
+failure, a caught-up audit cursor, the permitted account policy and complete
+billing within every account's allowance. Pauses and deployment changes remain
+visible; elapsed time is never subtracted.
+
+Read-only observer fixes can be installed separately from ingestion. Record
+their source commit and hash, execute the committed source inside the existing
+engine image, and keep the application revision and original observation clock.
+This avoids restarting ingestion to change a measurement tool. Retain that
+source and its receipt with the observation until the outcome is reviewed.

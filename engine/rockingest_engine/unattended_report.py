@@ -23,7 +23,7 @@ def policy(configuration):
 
 
 def snapshot(db, manifest, cursor=None):
-    db.execute('SET TRANSACTION READ ONLY')
+    db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
     settings=db.execute('SELECT configuration,paused,operation_mode FROM settings WHERE id=1').fetchone()
     observed=db.execute('SELECT clock_timestamp() at').fetchone()['at']
     accounts=settings['configuration']['connections']
@@ -73,15 +73,51 @@ def snapshot(db, manifest, cursor=None):
         ([r['id'] for r in rows],)).fetchall() if rows else []
     result.update(auditCursor=rows[-1]['id'] if rows else upper,auditThrough=upper,
         actorEvents=[{'id':r['id'],'action':r['action'],'resourceId':str(r['resource_id']) if r['resource_id'] else None} for r in events])
+    # Timestamp the completed, consistent read. A read that crosses the
+    # deadline cannot prove that its result was observed before the deadline.
+    result['observedAt']=db.execute('SELECT clock_timestamp() at').fetchone()['at'].isoformat()
     return result
 
 
-def evaluate(manifest, baseline, current, *, actor_events=(), comparison=None, prior_failures=()):
+def pending_work(row):
+    open_work=sum(n for state,n in row['work'].items() if state not in ('imported','withdrawn','superseded'))
+    return open_work+row['openUnits']+row['openRoots']+row['blockedRoots']+row['unresolvedRequirements']
+
+
+def operationally_complete(row):
+    return bool(row['captureClosed'] and not pending_work(row) and not row['invalidReceipts']
+        and {r['climbId'] for r in row['receipts']}<=set(row['ownerIds']))
+
+
+def completion_evidence(manifest, baseline, observation):
+    if not observation:return False
+    elapsed=(datetime.fromisoformat(observation['observedAt'])-datetime.fromisoformat(baseline['observedAt'])).total_seconds()
+    frozen={s['sourceId']:s for s in manifest['sources']}
+    return bool(0<=elapsed<=manifest['deadlineHours']*3600
+        and observation['engineRevision']==baseline['engineRevision']
+        and observation['policySha256']==baseline['policySha256']
+        and not observation['paused'] and observation['operationMode']=='automatic'
+        and {s['sourceId'] for s in observation['sources']}==set(frozen)
+        and all(s['current'] and not s['retired'] and operationally_complete(s)
+            and s['versionId']==frozen[s['sourceId']]['versionId']
+            and s['originalSha256']==frozen[s['sourceId']]['originalSha256'] for s in observation['sources']))
+
+
+def output_digest(observation):
+    # Ignore polling and reconciliation timestamps. Every climb payload and
+    # owner-confirmed identity must still be the output seen before deadline.
+    return digest(sorted(({'sourceId':s['sourceId'],'versionId':s['versionId'],
+        'receipts':sorted(s['receipts'],key=lambda r:r['climbId']),
+        'ownerIds':sorted(s['ownerIds'])} for s in observation['sources']),key=lambda s:s['sourceId']))
+
+
+def evaluate(manifest, baseline, current, *, actor_events=(), comparison=None, prior_failures=(), completed=None):
     start=datetime.fromisoformat(baseline['observedAt']);now=datetime.fromisoformat(current['observedAt'])
-    hours=(now-start).total_seconds()/3600
+    seconds=(now-start).total_seconds();hours=seconds/3600
     # A later healthy sample cannot erase an observed pause, policy change or
     # other failure during the elapsed acceptance window.
     failures=list(prior_failures);unproven=[]
+    if seconds<0:failures.append('observation_clock_regressed')
     if current['engineRevision']!=baseline['engineRevision']:failures.append('candidate_changed')
     if current['policySha256']!=baseline['policySha256']:failures.append('processing_policy_changed')
     if current['paused'] or current['operationMode']!='automatic':failures.append('processing_not_automatic')
@@ -102,18 +138,25 @@ def evaluate(manifest, baseline, current, *, actor_events=(), comparison=None, p
         before={r['climbId'] for r in previous[identifier]['receipts']}
         delivered={r['climbId'] for r in row['receipts']}
         owner=set(row['ownerIds'])
-        open_work=sum(n for state,n in row['work'].items() if state not in ('imported','withdrawn','superseded'))
-        pending=open_work+row['openUnits']+row['openRoots']+row['blockedRoots']+row['unresolvedRequirements']
-        complete=bool(row['captureClosed'] and not pending and not row['invalidReceipts'] and delivered<=owner)
+        pending=pending_work(row)
+        complete=operationally_complete(row)
         sources.append({'sourceId':identifier,'newImports':len(delivered-before),'deliveredTotal':len(delivered),
             'ownerConfirmedTotal':len(delivered&owner),'pending':pending,'operationallyComplete':complete,
             'remaining':{k:row[k] for k in ('work','openUnits','openRoots','blockedRoots','unresolvedRequirements')}})
     if set(frozen)!={s['sourceId'] for s in sources}:failures.append('source_inventory_changed')
-    # A comparison is useful only for this exact owner/receipt observation and
-    # all three frozen originals, using an independently frozen full inventory.
+    if completion_evidence(manifest,baseline,current):completed=current
+    timely=completion_evidence(manifest,baseline,completed)
+    same_output=bool(timely and output_digest(completed)==output_digest(current))
+    if hours>=manifest['deadlineHours']:
+        if not timely:unproven.append('completion_by_deadline_not_proven')
+        elif not same_output:failures.append('completed_output_changed_after_deadline')
+    # Compare the exact current observation or retained timely evidence with
+    # identical outputs. Later quality repairs cannot qualify an earlier run.
     reference=manifest.get('completeSourceGoldSha256')
+    observation_hashes={digest(current)}
+    if same_output:observation_hashes.add(digest(completed))
     compared=bool(reference and comparison and comparison.get('referenceSha256')==reference
-        and comparison.get('observationSha256')==digest(current)
+        and comparison.get('observationSha256') in observation_hashes
         and comparison.get('sourceVersions')=={s['sourceId']:s['versionId'] for s in manifest['sources']}
         and comparison.get('scope')=='complete_sources' and comparison.get('independent') is True)
     if not compared:unproven.append('independent_complete_source_comparison_missing')
@@ -125,6 +168,8 @@ def evaluate(manifest, baseline, current, *, actor_events=(), comparison=None, p
     elif hours<manifest['deadlineHours']:unproven.append('qualification_window_in_progress')
     return {'schemaVersion':'rockingest.unattended-observation.v1','status':'fail' if failures else 'unproven' if unproven else 'pass',
         'observedAt':current['observedAt'],'startedAt':baseline['observedAt'],'elapsedHours':round(hours,3),
+        'elapsedSeconds':seconds,'completionObservedAt':completed['observedAt'] if timely else None,
+        'completionObservationSha256':digest(completed) if timely else None,
         'deadlineHours':manifest['deadlineHours'],'elapsedTimeExcludesNothing':True,'qualificationClockStarted':qualified,
         'failures':sorted(set(failures)),'unproven':unproven,'sources':sources,'actorEvents':list(actor_events),
         'budgets':current['budgets'],'observationSha256':digest(current)}
@@ -153,16 +198,21 @@ def main():
     with connect(5000) as db:current=snapshot(db,manifest,state.get('auditCursor'))
     if not base.exists():write(base,current)
     baseline=json.loads(base.read_text())
+    completed_file=args.output/'completion-observation.json'
+    completed=json.loads(completed_file.read_text()) if completed_file.exists() else None
+    if completion_evidence(manifest,baseline,current):
+        completed=current
+        write(completed_file,completed)
     events={r['id']:r for r in state.get('actorEvents',[])}
     events.update({r['id']:r for r in current['actorEvents']})
     comparison=json.loads(args.comparison.read_text()) if args.comparison else None
     report=evaluate(manifest,baseline,current,actor_events=events.values(),comparison=comparison,
-        prior_failures=state.get('failures',[]))
+        prior_failures=state.get('failures',[]),completed=completed)
     write(args.output/'observation.json',current)
     write(args.output/'report.json',report)
     for hour in (24,48):
         path=args.output/f'report-{hour}h.json'
-        if report['elapsedHours']>=hour and not path.exists():write(path,report)
+        if report['elapsedSeconds']>=hour*3600 and not path.exists():write(path,report)
     write(state_file,{'manifestSha256':digest(manifest),'auditCursor':current['auditCursor'],
         'actorEvents':list(events.values()),'failures':report['failures']})
     print(json.dumps({'status':report['status'],'elapsedHours':report['elapsedHours'],'sources':report['sources']}))
