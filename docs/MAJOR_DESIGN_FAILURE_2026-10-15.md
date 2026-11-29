@@ -279,3 +279,12 @@ published zero native drawing revisions. Engineering restored the account
 through Drawpile's service API. The existing retry queue subsequently
 provisioned drawings. Both trials failed unattended acceptance.
 [Starting counts, missing climbs, intervention and receipt hashes](evidence/baia-empty-start-failures-2026-11-29.json).
+
+On replay, Rockingest executed the new evidence checks after the related
+climbs arrived and rebuilt the refused envelopes against the current region.
+Rockexplorer acknowledged all four missing climbs and 111 revisions to
+previously received climbs. The isolated drawing service finished the
+pending publications. After 31 minutes 58 seconds the independent comparison
+matched all 140 numbered climbs, the named variant, 142 native line
+appearances and 34 boulder locations. This recovery began with 137 entries
+and included the earlier service repair. [Recovered climbs and publication evidence](evidence/baia-assisted-receiver-recovery-2026-11-29.json).

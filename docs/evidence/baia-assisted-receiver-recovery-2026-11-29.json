@@ -1,0 +1,209 @@
+{
+  "observedAt": "2026-11-29T04:22:31.607107+00:00",
+  "sourceId": "fe13bb30-d4b7-4f3f-b0af-f509c8c2888e",
+  "sourceVersion": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+  "photoReferenceSha256": "c560def8cd07c02499c14a7587e552136d468bc586e9d3f94f9f10322ddbfa08",
+  "ownerSnapshotSha256": "72c8c396a423452565323214071e47e262eda7e72106d4a41f013fcc2557ae4a",
+  "engineeringSourceChecksPassed": true,
+  "importsAtStart": 137,
+  "owner": {
+    "expected": 140,
+    "ownerImports": 141,
+    "correct": 140,
+    "missing": 0,
+    "duplicated": 0,
+    "incorrect": 0,
+    "unexpected": 0,
+    "ownerComplete": 118,
+    "verifiedSourceNameOmissions": 22
+  },
+  "context": {
+    "originalMaps": true,
+    "printedParking": true,
+    "walkMinutes": true,
+    "approachDescription": true,
+    "safety": true,
+    "restrictionsAndConditions": true,
+    "styleRockLandingAndDryingTime": true,
+    "printedBoulderCount": true,
+    "inlineVariants": true
+  },
+  "photoChecks": {
+    "numberedPassed": 140,
+    "appearances": 142,
+    "issues": [],
+    "auditSha256": "f2d372a9ab69c84a7aee532ab355b0f12c3696528b7d91ea06bc777d53e33066"
+  },
+  "attributedInk": {
+    "appearances": 142,
+    "issues": [],
+    "exportSha256": "0c7a8d28b63d6a1eda4768bbf4687354b106dd7fbbdd16b4960ed520efbeda5b"
+  },
+  "runner": {
+    "startedAt": "2026-11-29T03:49:47.929595+00:00",
+    "finishedAt": "2026-11-29T04:21:46.156622+00:00",
+    "elapsedSeconds": 1918.23,
+    "status": "delivered",
+    "owner": {
+      "after": 141,
+      "awaitingVerification": 0,
+      "before": 137,
+      "complete": 118,
+      "pendingClimbIds": [],
+      "verifiedSourceNameOmissions": 22,
+      "verifiedVariantLineOmissions": 1
+    },
+    "provider": {
+      "attempts": 0,
+      "entries": 0,
+      "settledMicroUsd": 0,
+      "unsettled": 0
+    },
+    "posts": 115,
+    "receipts": 115,
+    "refusals": []
+  },
+  "scope": "Isolated Baía recovery after the Drawpile service account was restored during the previous empty-start trial.",
+  "formalQualificationStarted": false,
+  "qualificationOfUnattendedImport": false,
+  "independentComparisonSha256": "81db325c51e66c232772d9eb62910b737b5a6e69b2d1a21c35c8de4f3e3847fc",
+  "originalFailure": "baia-empty-start-failures-2026-11-29.json",
+  "publishedBoulderPositions": 34,
+  "recovered": [
+    {
+      "climbId": "2fb287e3-1a4f-5b2d-a470-9e4498a35040",
+      "name": "Americanóide",
+      "printedLabel": null,
+      "boulder": "O",
+      "variantOf": "39ff8594-dde2-5e49-a7db-9ac1b18035a3",
+      "grade": {
+        "system": "Font",
+        "value": "7B+"
+      },
+      "sourceOmissions": [
+        {
+          "assessmentId": "8bf4b4b5-d890-55c2-a474-894c77c34d3e",
+          "element": "line",
+          "evidenceSha256": "cc2b9419d7648f625b403d567580282791527635ec150f232bb9e46580d7c41c",
+          "reason": "The guide named Americanóide as a stand start from pinch of Portuguesóide. The photograph carried the numbered routes 5, 6, 7, 8. It gave no separate line or marked start for this variant.",
+          "sourceDocumentId": "baf30c71-889f-43f1-a72f-315940e8bf79",
+          "sourceSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c"
+        }
+      ],
+      "appearances": [],
+      "acceptedDeliveryIds": [
+        "bf3b9fd3-740f-5d5e-9199-a5f1607126b9"
+      ]
+    },
+    {
+      "climbId": "5c62d9f0-f609-5be5-a380-e18bf2aa29fc",
+      "name": "Tintin",
+      "printedLabel": "6",
+      "boulder": "T",
+      "variantOf": null,
+      "grade": {
+        "system": "Font",
+        "value": "6B"
+      },
+      "sourceOmissions": [],
+      "appearances": [
+        {
+          "original": "4b97c9e308a14bf1bde361884052cf3d1efdf976ccd63c89828b993fbd97e4af",
+          "cleaned": "d47340565b0eec1425c14fba7daf2effb8f7c1f61c03624e429b2fa2bd151f76",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "aae8a832bfcbfd8f85448df4ce64abd9057d125a59d0a3571dc1ea085ed24318",
+          "nativeRevision": "082bf307-2941-4435-83ad-a84ef6a66e41",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.25,
+          "publishedInkError": 4.84999,
+          "ownRecordingSha256": "39e114a1d8b8edc73a3a8f2bfd3ce0bad4b6d28c5d98fae5fce9728d8289756a",
+          "nativeLineId": "5c62d9f0-f609-5be5-a380-e18bf2aa29fc",
+          "layerPixels": 1869,
+          "orderedPathError": 1.4982,
+          "maxGuideToOwnBrush": 4.62929,
+          "passed": true
+        }
+      ],
+      "acceptedDeliveryIds": [
+        "f5e6e399-bbe3-55cd-ba12-27472e791638"
+      ]
+    },
+    {
+      "climbId": "e5d84a0f-a71f-5a78-a5c2-bcf5c289d143",
+      "name": "Logical Progression",
+      "printedLabel": "5",
+      "boulder": "S",
+      "variantOf": null,
+      "grade": {
+        "system": "Font",
+        "value": "6A+"
+      },
+      "sourceOmissions": [],
+      "appearances": [
+        {
+          "original": "8b72e6a656a0ecd48ce9678f066cbc586c7b56380a1e01b9c14bb10dc1dd30e2",
+          "cleaned": "c39e37d9a1f11166cd9e410ade593a5476ab480a3083c4732f771e194068407e",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "b6d2c60f0426b26ebf18dfa83aaf48385034029393d3e11929a7a76d34c902b7",
+          "nativeRevision": "967d3050-e51f-41a3-9315-681c6a9b180d",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.61,
+          "publishedInkError": 4.8737,
+          "ownRecordingSha256": "2574288932dc0fe54e44dcd12814beb1d5855e344d342800503c71b3e85fcbae",
+          "nativeLineId": "e5d84a0f-a71f-5a78-a5c2-bcf5c289d143",
+          "layerPixels": 1830,
+          "orderedPathError": 1.54018,
+          "maxGuideToOwnBrush": 4.66174,
+          "passed": true
+        }
+      ],
+      "acceptedDeliveryIds": [
+        "8ebde4a2-8eab-5d89-aee1-935015030ce9"
+      ]
+    },
+    {
+      "climbId": "e9c83324-1562-52b5-aaec-af6cba1f72ba",
+      "name": "",
+      "printedLabel": "14",
+      "boulder": "P",
+      "variantOf": null,
+      "grade": {
+        "system": "UNSPECIFIED",
+        "value": "Proj"
+      },
+      "sourceOmissions": [
+        {
+          "assessmentId": "111a7c7a-f087-5256-93c8-8977a3665264",
+          "element": "name",
+          "evidenceSha256": "e8b73b713503044fe510fef8c33570d023fa3043dbe7e2a68aad7487f831a420",
+          "reason": "The source identifies Boulder P, entry 14, with the header “14. Proj.”. It gives no climb name.",
+          "sourceDocumentId": "baf30c71-889f-43f1-a72f-315940e8bf79",
+          "sourceSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c"
+        }
+      ],
+      "appearances": [
+        {
+          "original": "896b00938740db6f085e7aa061a28df8892ae721ea2c80be4683388c0046a6f9",
+          "cleaned": "337349b508e4e3a862e316cf69db60260a13bbad9e7198d7991db0d0b61b0d86",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "4eeb87db727c492278b138b942f5dda416cfe5b24bd7745ad0f9aac8fee26bd6",
+          "nativeRevision": "3197f19f-9257-48b9-85d3-3934e21e84e0",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.5,
+          "publishedInkError": 4.8695,
+          "ownRecordingSha256": "9e709b7e0926cc13bad3c40eb8fff9981b2acdf552f9c79e7ce4181ae21b3abc",
+          "nativeLineId": "e9c83324-1562-52b5-aaec-af6cba1f72ba",
+          "layerPixels": 2418,
+          "orderedPathError": 2.26213,
+          "maxGuideToOwnBrush": 4.78686,
+          "passed": true
+        }
+      ],
+      "acceptedDeliveryIds": [
+        "ce8bfebc-95ef-59aa-b96c-7b31518c443e"
+      ]
+    }
+  ],
+  "priorClimbRevisionsAccepted": 111
+}
