@@ -47,6 +47,14 @@ the native Drawpile recording. The left drawing was missing. The five prior
 climbs passed again, and the eight-climb milestone failed. The foreground
 import made zero model calls. [Moedinhas trial evidence](docs/evidence/cabo-moedinhas-parser-2026-11-29.json).
 
+The next trial verified *Logicamente ilógica* (#22, 7a+) on both Espinhaço
+panoramas. An empty Rockexplorer received 18 of 102 climbs, including 12 of
+the 30 previously held solely for a drawing. Six climbs passed independent
+checks on every expected view. The import used fixed OCR and image processing
+and made zero model-provider calls. The full sector and the three-source
+unattended release gate still required qualification.
+[Panorama trial and published drawings](docs/evidence/cabo-espinhaco-panorama-2026-11-29.json).
+
 The isolated Baía foreground trial on 28 November delivered zero of 140
 numbered climbs to Rockexplorer. Platform issued the automatic approvals, but
 Rockingest could not verify all the printed topo lines or deliver the photographs.

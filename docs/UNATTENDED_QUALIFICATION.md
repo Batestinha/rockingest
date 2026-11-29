@@ -145,6 +145,66 @@ attempts and zero provider spend. Supervised engineering and evidence collection
 took about 66 minutes. The Baía photo regression matched all 142 appearances, and
 77 targeted tests passed. [Receiver checks, cohort counts and evidence digests](evidence/cabo-moedinhas-parser-2026-11-29.json).
 
+### Espinhaço panorama trial
+
+The independent reference for *Logicamente ilógica* (#22) covered the complete
+line, printed grade, nearby route ink and five natural rock patches on each of
+two archived photographs. The development environment received gallery photo 6.
+Photo 7 and its reference stayed outside that environment. Both trials began
+with empty Rockexplorer receivers and read all 43 gallery placements.
+
+| Espinhaço result | Earlier Moedinhas trial | First panorama trial | Panorama recheck |
+| --- | ---: | ---: | ---: |
+| Distinct climbs with receiver receipts | 6 | 12 | 18 |
+| Climbs verified on every expected photograph | 5 | 5 | 6 |
+
+The first panorama trial published #22 on photo 7. The drawing matched the
+source, but the importer could not bind the printed grade to the route. On
+photo 6 it read the grade and held the photograph when a thin neighbouring
+line lost its opaque pigment on the owner's JPEG. The isolated Drawpile agent
+also exhausted its 300 MiB memory allowance. The agent was restarted with
+the production 1 GiB allowance. The revision producer received its production
+1.5 GiB allowance. The first run and its failed score were retained.
+
+The revised reader located ink on the original and checked for the same
+pigment on the owner rendition. It read individual words and numerals from
+source crops, with type specimens transcribed during the same import. The
+recheck provisioned the drawing services at the corrected limits before intake.
+Rockexplorer received one single-pitch sport route named *Logicamente
+ilógica*, graded 7a+, with a drawing on each expected photograph.
+
+| Gallery photo | Owner drawing error | Rendered PNG ink error | Native brush center to source, maximum |
+| --- | ---: | ---: | ---: |
+| 6 | 7.977 px | 3.633 px | 5.294 px |
+| 7 | 1.498 px | 5.050 px | 1.248 px |
+
+The existing tolerance was nine pixels in a 1,000-pixel-wide reference frame.
+Both native recordings matched. On both cleaned photos, the marked grade
+and neighbouring ink disappeared and all sampled natural rock patches
+passed. Rockexplorer displayed #22 as number 8 on photo 6 and number 5 on
+photo 7 under its per-photo numbering rule.
+
+Twelve of the 30 previously line-only climbs received delivery receipts.
+Of the 18 delivered climbs, six passed every independent view check,
+*Moedinhas* #1 still lacked its left drawing, and 11 lacked an independent
+all-view score. Of the 84 climbs without a receipt, 83 lacked a completed
+line, 49 lacked a location, 26 lacked a name and 11 lacked a photograph.
+Those reasons overlapped. The per-climb report included source identities,
+missing fields and located source crops.
+
+The five Força na Verga climbs and the Moedinhas center drawing passed again.
+The Baía replay matched all 142 appearances and 82 targeted tests passed.
+Both panorama imports recorded zero provider attempts and zero spend.
+The full-sector gate and the earlier eight-climb gate still failed.
+
+On the Moedinhas left photo, the two printed #1 numerals were connected by ink
+through a crossing with ambiguous directions. Measuring both arms at two scales
+still did not establish a path. Comparing the natural rock in the left and
+center photos produced two reliable correspondences, too few to register the
+views. The evidence bundle includes the source crop at the crossing. The
+disputed sections of #3 and #4 still lacked independent endpoint evidence.
+[Comparison, published PNGs, recordings and source-by-source results](evidence/cabo-espinhaco-panorama-2026-11-29.json).
+
 The Baía foreground command accepted a numbered PDF up to 64 MiB. The
 frozen Cabo input was a 2,381,875,301-byte website archive. The held-out
 Albarracín PDF contained 102 pages and was 234,990,961 bytes. Neither input
