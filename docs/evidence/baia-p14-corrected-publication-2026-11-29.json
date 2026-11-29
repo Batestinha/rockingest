@@ -1,0 +1,66 @@
+{
+  "sourceVersion": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "referenceSha256": "2c698ed47c509dd1b8488dcdccf0b33986a28bde145a77834d00c3f1d55c3a5f",
+  "climbId": "e9c83324-1562-52b5-aaec-af6cba1f72ba",
+  "name": "",
+  "grade": {
+    "system": "UNSPECIFIED",
+    "value": "Proj"
+  },
+  "printedRock": "P",
+  "printedNumber": "14",
+  "firstHandPhotoChecks": [
+    {
+      "assetSha256": {
+        "ORIGINAL": "896b00938740db6f085e7aa061a28df8892ae721ea2c80be4683388c0046a6f9",
+        "CLEANED": "337349b508e4e3a862e316cf69db60260a13bbad9e7198d7991db0d0b61b0d86"
+      },
+      "originalInkPixels": 4525,
+      "remainingAtOriginalInk": 0,
+      "retainedYellowPixelsOutsideSourceMarkings": 0,
+      "publication": {
+        "sha256": "4eeb87db727c492278b138b942f5dda416cfe5b24bd7745ad0f9aac8fee26bd6",
+        "revisionId": "3bd5ace9-7284-4bbb-83d4-f32ce5d28e0c",
+        "byteSize": 476055,
+        "routeNumber": 2,
+        "sourceLabel": "14",
+        "ownerClimbId": "e9c83324-1562-52b5-aaec-af6cba1f72ba",
+        "sourceRockLabel": "P",
+        "startErrorPagePixels": 1.5,
+        "bottomAnchorErrorPagePixels": 1.5,
+        "maxDistanceToRenderedInkPagePixels": 4.47,
+        "labelDrawn": true,
+        "documentedSections": [
+          {
+            "part": "start",
+            "sourceText": "Same start as 13",
+            "relatedClimbId": "12796f73-bd88-58d9-a8fe-f15228802719",
+            "relatedPrintedNumber": "13",
+            "handJunctionPagePixels": [
+              204,
+              335
+            ],
+            "maxDistanceToRenderedInkPagePixels": 4.07
+          },
+          {
+            "part": "finish",
+            "sourceText": "finish the same as 10",
+            "relatedClimbId": "6df3920b-c380-5deb-a52b-67546dc62091",
+            "relatedPrintedNumber": "10",
+            "handJunctionPagePixels": [
+              129,
+              266
+            ],
+            "maxDistanceToRenderedInkPagePixels": 4.47
+          }
+        ],
+        "optionalFinishes": []
+      },
+      "traceErrorPagePixels": 2.26,
+      "traceTolerancePagePixels": 10
+    }
+  ],
+  "issues": [],
+  "ownerComplete": false,
+  "verifiedSourceNameOmission": true
+}

@@ -1,0 +1,51 @@
+{
+  "sourceVersion": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "referenceSha256": "2c698ed47c509dd1b8488dcdccf0b33986a28bde145a77834d00c3f1d55c3a5f",
+  "climbId": "6a5ff998-a34c-5b1f-a4f0-70a63609bb38",
+  "name": "Eclipse Solar",
+  "grade": {
+    "system": "Font",
+    "value": "6A"
+  },
+  "printedRock": "O",
+  "printedNumber": "4",
+  "firstHandPhotoChecks": [
+    {
+      "assetSha256": {
+        "ORIGINAL": "5538890b6a47232cf725e6ff8dad2e174a710f16d41bc65640c4fcdca3018a5b",
+        "CLEANED": "d17a1bbfd62e6b4a9a92e227ddddd8229d563c53777352b5b01e416f61b4b589"
+      },
+      "originalInkPixels": 4788,
+      "remainingAtOriginalInk": 0,
+      "retainedYellowPixelsOutsideSourceMarkings": 0,
+      "publication": {
+        "sha256": "77892215f33df9f0ac01000d7285cdd41d03b15282964e68751637992528ed98",
+        "revisionId": "674e8e94-9467-4b66-bc27-8e97c7977270",
+        "byteSize": 429931,
+        "routeNumber": 1,
+        "sourceLabel": "4",
+        "ownerClimbId": "6a5ff998-a34c-5b1f-a4f0-70a63609bb38",
+        "sourceRockLabel": "O",
+        "startErrorPagePixels": 3.48,
+        "maxDistanceToRenderedInkPagePixels": 4.47,
+        "labelDrawn": true,
+        "documentedSections": [],
+        "optionalFinishes": [
+          {
+            "descriptionQuote": "Drop-off or exit to the top right.",
+            "numberedRecords": 1,
+            "topPagePixels": [
+              279,
+              585
+            ],
+            "topDistanceToRenderedInkPagePixels": 0.5
+          }
+        ]
+      },
+      "traceErrorPagePixels": 5.0,
+      "traceTolerancePagePixels": 10
+    }
+  ],
+  "issues": [],
+  "ownerComplete": true
+}

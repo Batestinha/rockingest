@@ -11,7 +11,10 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from compare_foreground_guide import compare_drawings, distance, norm, published_route, read_reference, reference_photos, samples
+from compare_foreground_guide import (
+    compare_drawings, distance, norm, published_route, published_anchor_errors, read_reference,
+    reference_photos, samples, verified_unnamed,
+)
 
 
 def read(origin, path, token, ca, limit):
@@ -35,14 +38,14 @@ def source_mark_regions(ref, original, expected, frame, size):
     for panel in ref["panels"]:
         for number,trace in panel["traces"].items():
             matches=expected.get((norm(panel["rock"]),number),[])
-            if not any(sha==original and candidate==trace for sha,_,candidate in matches):
+            if not any(sha==original and candidate==trace for sha,_,candidate,_ in matches):
                 continue
             cv2.polylines(mask,[native(trace)],False,255,2*radius+1)
             cv2.circle(mask,tuple(native([panel["markers"][number]])[0]),radius*2,255,-1)
     return mask>0
 
 
-def published_image(args, by_id, rec, cleaned, frame, hand, ref):
+def published_image(args, by_id, rec, cleaned, frame, hand, ref, expected_size):
     item,route=published_route((m for record in by_id.values() for m in record["media"]),cleaned,rec["id"])
     path="/v1/providers/rockdb-explorer/media/climbing/"+"/".join(item[k] for k in ("assetId","versionId","sha256"))
     data=read(args.rockdev,path,args.rockdev_token,args.rockdev_ca,32*1024**2)
@@ -57,13 +60,14 @@ def published_image(args, by_id, rec, cleaned, frame, hand, ref):
     if not mask.any():
         raise ValueError("the reported route colour does not appear in the PNG")
     h,w=mask.shape
+    if (w,h)!=expected_size:
+        raise ValueError("the published drawing has a different frame from the original photograph")
     l,t,r,b=frame
     ax,ay=ref["annotation"]["width"],ref["annotation"]["height"]
     pts=samples(hand)
     # Other routes on a photograph can use the same colour. Bind the start and
     # climb id separately, then check the entire path from the independent guide.
-    start=route["start"]
-    start_error=float(np.linalg.norm(np.array([ax*(l+(r-l)*start[0]/w),ay*(t+(b-t)*start[1]/h)])-pts[0]))
+    start_error,bottom_error=published_anchor_errors(route,frame,(w,h),hand,ref["annotation"])
     nearest=cv2.distanceTransform(1-mask,cv2.DIST_L2,5)
     def ink_error(points):
         xs=np.rint((points[:,0]/ax-l)/(r-l)*w).astype(int).clip(0,w-1)
@@ -103,6 +107,7 @@ def published_image(args, by_id, rec, cleaned, frame, hand, ref):
     return dict(sha256=item["sha256"],revisionId=item["versionId"],byteSize=len(data),
                 routeNumber=route["number"],sourceLabel=rec["printedLabel"],ownerClimbId=route["climbId"],
                 sourceRockLabel=by_id[rec["parentId"]]["printedLabel"],startErrorPagePixels=round(start_error,2),
+                bottomAnchorErrorPagePixels=round(bottom_error,2),
                 maxDistanceToRenderedInkPagePixels=ink_error(pts),labelDrawn=route["labelDrawn"],
                 documentedSections=sections,optionalFinishes=finishes)
 
@@ -117,7 +122,7 @@ def inspect(args):
     media={m["id"]:m for owner in by_id.values() for m in owner["media"]}
     problems=compare_drawings(ref,key,rec,media,expected)
     proof=[]
-    for sha,frame,hand in expected[key]:
+    for sha,frame,hand,size in expected[key]:
         pixels={}
         roles={}
         for m in rec["media"]:
@@ -135,7 +140,7 @@ def inspect(args):
             problems.append("missing matching original or cleaned bytes")
             continue
         original,cleaned=pixels["ORIGINAL"],pixels["CLEANED"]
-        if original.shape!=cleaned.shape:
+        if original.shape!=cleaned.shape or original.shape[:2]!=size[::-1]:
             problems.append("source and delivery image dimensions differ")
             continue
         def ink(rgb):
@@ -157,17 +162,27 @@ def inspect(args):
         publication=None
         if args.rockdev:
             try:
-                publication=published_image(args,by_id,rec,roles["CLEANED"],frame,hand,ref)
-                if max(publication["startErrorPagePixels"],publication["maxDistanceToRenderedInkPagePixels"])>ref["annotation"]["traceTolerancePixels"]:
-                    problems.append("published PNG misses the reference line or its start")
+                publication=published_image(args,by_id,rec,roles["CLEANED"],frame,hand,ref,size)
+                if max(publication["bottomAnchorErrorPagePixels"],publication["maxDistanceToRenderedInkPagePixels"])>ref["annotation"]["traceTolerancePixels"]:
+                    problems.append("published PNG misses the reference line or its numbered lower section")
             except (ValueError,OSError) as exc:
                 problems.append(str(exc))
         proof.append(dict(assetSha256=roles,originalInkPixels=int((marks&region).sum()),remainingAtOriginalInk=remaining,
                           retainedYellowPixelsOutsideSourceMarkings=int((retained&~region).sum()),publication=publication,
                           traceErrorPagePixels=error,traceTolerancePagePixels=ref["annotation"]["traceTolerancePixels"]))
+    complete=next(i["complete"] for i in source["imports"] if i["id"]==args.climb)
+    verified_omission=False
+    if not complete and not rec.get("name"):
+        field_ref=ref["fieldReference"]
+        raw=args.gold.with_name(field_ref["file"]).read_bytes()
+        if hashlib.sha256(raw).hexdigest()!=field_ref["sha256"]:
+            raise ValueError("field reference checksum mismatch")
+        path=("BOULDER:"+key[0],"PROBLEM:"+key[1])
+        facts=[f for f in map(json.loads,raw.splitlines()) if tuple(map(norm,f["path"][-2:]))==path]
+        verified_omission=verified_unnamed(ref,rec,facts,media)
     return dict(sourceVersion=ref["sourceVersionId"],referenceSha256=hashlib.sha256(args.gold.read_bytes()).hexdigest(),
                 climbId=rec["id"],name=rec["name"],grade=rec.get("grade"),printedRock=key[0],printedNumber=key[1],
-                firstHandPhotoChecks=proof,issues=problems,ownerComplete=next(i["complete"] for i in source["imports"] if i["id"]==args.climb))
+                firstHandPhotoChecks=proof,issues=problems,ownerComplete=complete,verifiedSourceNameOmission=verified_omission)
 
 
 if __name__=="__main__":
@@ -185,4 +200,4 @@ if __name__=="__main__":
     result=inspect(args)
     args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
     print(json.dumps(result,ensure_ascii=False))
-    raise SystemExit(1 if result["issues"] or not result["ownerComplete"] else 0)
+    raise SystemExit(1 if result["issues"] or not (result["ownerComplete"] or result["verifiedSourceNameOmission"]) else 0)

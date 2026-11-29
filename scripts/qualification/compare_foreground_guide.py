@@ -134,14 +134,14 @@ def reference_photos(ref, original):
                     frame=(l/width,1-t/height,r/width,1-b/height)
                     original_sha=sha256(bytes(photo.get_data())).hexdigest()
                     for n in panel["markers"]:
-                        result[(norm(panel["rock"]),n)].append((original_sha,frame,panel["traces"][n]))
+                        result[(norm(panel["rock"]),n)].append((original_sha,frame,panel["traces"][n],photo.get_px_size()))
     return result
 
 
 def compare_drawings(ref, key, rec, media, expected):
     sketches = list((rec.get("climb") or {}).get("drawings",[]))
     failures = []
-    for original, (l,t,r,b), hand_trace in expected[key]:
+    for original, (l,t,r,b), hand_trace, size in expected[key]:
         candidates = []
         for drawing in sketches:
             image = media.get(drawing["photoId"],{})
@@ -162,12 +162,29 @@ def compare_drawings(ref, key, rec, media, expected):
         if drawing.get("label") and norm(drawing["label"])!=key[1]:
             failures.append("wrong printed number on drawing")
         try:
-            published_route(media.values(),drawing["photoSha256"],rec["id"])
+            _, route=published_route(media.values(),drawing["photoSha256"],rec["id"])
+            if ref.get("routePolicy"):
+                _,error=published_anchor_errors(route,(l,t,r,b),size,hand_trace,a)
+                if error>a["traceTolerancePixels"]:
+                    failures.append(f"published number misses the bottom of its printed route by {error:.2f} page pixels")
         except ValueError as error:
             failures.append(str(error))
     if sketches:
         failures.append("unmatched owner drawing")
     return failures
+
+
+def published_anchor_errors(route,frame,size,hand,annotation):
+    x,y=route["start"]
+    w,h=size
+    l,t,r,b=frame
+    actual=((l+(r-l)*x/w)*annotation["width"],(t+(b-t)*y/h)*annotation["height"])
+    # Rockexplorer numbers at the lowest ink. A traverse can descend after its
+    # printed start, and a horizontal low section can have several valid anchors.
+    printed=samples(hand)
+    on_line=np.linalg.norm(printed-actual,axis=1).min()
+    above_bottom=printed[:,1].max()-actual[1]
+    return math.dist(actual,hand[0]),float(max(on_line,above_bottom))
 
 
 def published_route(media, photo_sha, climb):
@@ -339,12 +356,25 @@ def compare_owner(ref, fields, snapshot, photos):
         return (rec.get("kind")=="PARKING" and pt.get("type")=="Point" and len(coordinates)>=2
                 and abs(coordinates[0]-lon)<1e-5 and abs(coordinates[1]-lat)<1e-5)
     def variant_matches(v):
-        for child in visible:
-            parent=by_id.get(child.get("variantOfId"),{})
-            if (words(child.get("name"))==words(v["name"]) and words((child.get("grade") or {}).get("value"))==words(v["grade"])
-                    and words(parent.get("name"))==words(v["parent"]) and child.get("parentId")==parent.get("parentId")):
-                return True
-        return False
+        candidates=[r for r in visible if words(r.get("name"))==words(v["name"])]
+        if len(candidates)!=1:
+            return False
+        child,=candidates
+        parent=by_id.get(child.get("variantOfId"),{})
+        identity=(words((child.get("grade") or {}).get("value"))==words(v["grade"]) and
+                  words(parent.get("name"))==words(v["parent"]) and child.get("parentId")==parent.get("parentId"))
+        if not identity or not ref.get("routePolicy"):
+            return identity
+        original={item[0] for item in photos[(v["rock"],v["number"])]}
+        photographs={p.get("originalSha256") for m in child["media"] if (p:=m.get("preparation"))
+                     and p.get("sourceDocumentId")==ref["sourceVersionId"] and m.get("status")=="READY"}
+        details=child.get("climb") or {}
+        omissions=details.get("omissions",[])
+        return bool(photographs&original and not details.get("drawings") and not details.get("processing") and
+                    len(omissions)==1 and omissions[0]["element"]=="line" and omissions[0].get("reason")
+                    and omissions[0].get("sourceDocumentId")==ref["sourceVersionId"]
+                    and omissions[0].get("sourceSha256")==ref["originalSha256"]
+                    and re.fullmatch(r"[0-9a-f]{64}",omissions[0].get("evidenceSha256","")))
     area_text=" ".join(words(json.dumps([r.get("description"),r.get("characteristics"),r.get("information")],
                                         ensure_ascii=False)) for r in visible if r["kind"]=="AREA")
     approaches=[r for r in visible if r["kind"]=="APPROACH"]

@@ -1,0 +1,157 @@
+{
+  "observedAt": "2026-11-29T02:07:02.198209+00:00",
+  "scope": "Isolated foreground Baía engineering run",
+  "sourceId": "fe13bb30-d4b7-4f3f-b0af-f509c8c2888e",
+  "sourceVersion": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+  "referenceSha256": "2c698ed47c509dd1b8488dcdccf0b33986a28bde145a77834d00c3f1d55c3a5f",
+  "ownerSnapshotSha256": "608f10969b77e76658b160e3c9fe39f41d71d65d79b4556fa2a17430a27c99f6",
+  "numbered": {
+    "correct": 130,
+    "missing": 7,
+    "incorrect": 3,
+    "duplicated": 0,
+    "unexpected": 0,
+    "ownerComplete": 113,
+    "verifiedSourceNameOmissions": 20,
+    "missingEntries": [
+      "B/2",
+      "B/3",
+      "G'/8",
+      "H/2",
+      "O/1",
+      "O/2",
+      "P/1"
+    ],
+    "findings": [
+      {
+        "entry": [
+          "A'",
+          "2"
+        ],
+        "id": "f69a573f-e6dd-5a96-af3f-918ebb90c6fb",
+        "issues": [
+          "owner drawing departs from the printed line"
+        ]
+      },
+      {
+        "entry": [
+          "J",
+          "1"
+        ],
+        "id": "65a8a2b1-399a-53a2-a7bd-de5c8c5d8fe9",
+        "issues": [
+          "owner drawing departs from the printed line",
+          "published number misses the bottom of its printed route by 39.73 page pixels"
+        ]
+      },
+      {
+        "entry": [
+          "J",
+          "4"
+        ],
+        "id": "161a5346-d642-5d95-a3a3-65dfc72e9cd1",
+        "issues": [
+          "owner drawing departs from the printed line",
+          "published number misses the bottom of its printed route by 33.03 page pixels"
+        ]
+      }
+    ],
+    "sourceContext": {
+      "originalMaps": true,
+      "printedParking": true,
+      "walkMinutes": true,
+      "approachDescription": true,
+      "safety": true,
+      "restrictionsAndConditions": true,
+      "styleRockLandingAndDryingTime": true,
+      "printedBoulderCount": true,
+      "inlineVariants": true
+    }
+  },
+  "sourcePhotographs": {
+    "expected": 142,
+    "counts": {
+      "matched": 137,
+      "extra": 0,
+      "wrongTrace": 4,
+      "wrongLabel": 1
+    },
+    "discrepancies": [
+      {
+        "page": 3,
+        "panel": 3,
+        "rock": "B",
+        "number": "3",
+        "labelErrorPixels": 7.0,
+        "traceErrorPixels": 60.1,
+        "result": "wrongTrace"
+      },
+      {
+        "page": 6,
+        "panel": 2,
+        "rock": "J",
+        "number": "1",
+        "labelErrorPixels": 9.8,
+        "traceErrorPixels": 38.1,
+        "result": "wrongTrace"
+      },
+      {
+        "page": 6,
+        "panel": 2,
+        "rock": "J",
+        "number": "4",
+        "labelErrorPixels": 5.8,
+        "traceErrorPixels": 31.8,
+        "result": "wrongTrace"
+      },
+      {
+        "page": 7,
+        "panel": 3,
+        "rock": "M",
+        "number": "2",
+        "labelErrorPixels": 24.5,
+        "traceErrorPixels": 1.9,
+        "result": "wrongLabel"
+      },
+      {
+        "page": 17,
+        "panel": 1,
+        "rock": "A'",
+        "number": "2",
+        "labelErrorPixels": 10.8,
+        "traceErrorPixels": 11.2,
+        "result": "wrongTrace"
+      }
+    ]
+  },
+  "numberedDelivered": 133,
+  "namedInlineVariant": {
+    "id": "2fb287e3-1a4f-5b2d-a470-9e4498a35040",
+    "name": "Americanóide",
+    "grade": {
+      "system": "Font",
+      "value": "7B+"
+    },
+    "variantOf": "39ff8594-dde2-5e49-a7db-9ac1b18035a3",
+    "parentName": "Portuguesóide",
+    "complete": false,
+    "omissions": [
+      {
+        "element": "line",
+        "reason": "The guide named Americanóide as a stand start from pinch of Portuguesóide. The photograph carried the numbered routes 5, 6, 7, 8. It gave no separate line or marked start for this variant.",
+        "sourceDocumentId": "baf30c71-889f-43f1-a72f-315940e8bf79",
+        "sourceSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+        "assessmentId": "8bf4b4b5-d890-55c2-a474-894c77c34d3e",
+        "evidenceSha256": "cc2b9419d7648f625b403d567580282791527635ec150f232bb9e46580d7c41c"
+      }
+    ],
+    "receipt": {
+      "climbId": "2fb287e3-1a4f-5b2d-a470-9e4498a35040",
+      "id": "6971f4fc-cbf5-5a12-bfcf-394dbe5c2b34",
+      "payloadSha256": "3db124f9431ebac888f3a081b835e14cf02af890dffa942fd3918131987f9842"
+    },
+    "drawings": 0
+  },
+  "formalQualification": "not_started"
+}

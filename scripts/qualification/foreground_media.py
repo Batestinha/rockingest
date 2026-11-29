@@ -16,7 +16,7 @@ from psycopg.types.json import Jsonb
 from dashed_line_graph import entire_branches, route_graph
 from foreground_verified_text import approve, persist
 from numbered_boulder_pdf import PRIMES
-from numbered_photo_lines import ink_parts
+from numbered_photo_lines import ink_parts, nearest_chains
 from rockingest_engine import blobs, climb_assets, climb_topos, semantics, topo_repair
 from rockingest_engine.db import connect, digest, foreground_unit, stable_id
 from rockingest_engine.source_topos import _image_bytes
@@ -76,6 +76,21 @@ def label_text(component):
     return ""
 
 
+def read_glyph(rgb,ink,x,y,right,bottom):
+    text=label_text(ink[y:bottom,x:right])
+    if text:
+        return text.translate(PRIMES)
+    # Yellow JPEG fringes can close a digit's counters. Require agreement
+    # between a saturated core and a second mask based on channel contrast.
+    cropped=rgb[y:bottom,x:right]
+    hsv=cv2.cvtColor(cropped,cv2.COLOR_RGB2HSV)
+    core=cv2.inRange(hsv,(18,110,180),(36,255,255))
+    red,green,blue=cropped.astype(np.int16).transpose(2,0,1)
+    yellow_core=(np.minimum(red,green)>blue+60)&(np.minimum(red,green)>150)&(abs(red-green)<75)
+    first=label_text(core)
+    return first.translate(PRIMES) if first and first==label_text(yellow_core.astype(np.uint8)*255) else ""
+
+
 def check_panel(rgb, panel, entries):
     """Verify each printed numeral, both ends, all visible strokes and each crossing."""
     lines = panel["lines"]
@@ -102,8 +117,7 @@ def check_panel(rgb, panel, entries):
             return [], "unregistered label"
         if g["number"].endswith("'"):
             right += round(em*.42)
-        glyph = ink[y:bottom,x:right]
-        if label_text(glyph).translate(PRIMES)!=line["number"]:
+        if read_glyph(rgb,ink,x,y,right,bottom)!=line["number"]:
             return [], "second numeral reading differs"
         route[max(y-1,0):bottom+1,max(0,x-1):right+1]=0
         path = pixel(line["points"])
@@ -118,7 +132,8 @@ def check_panel(rgb, panel, entries):
             other_ends=[np.linalg.norm(s-marker) for k,s in starts.items() if k!=line["number"]]
             other_markers=[np.linalg.norm(s-path[0]) for k,s in markers.items() if k!=line["number"]]
             clear=gap<=em*3.8 and all(d>gap+em*1.5 for d in [*other_ends,*other_markers])
-            shared=distance<=em*1.8 and re.search(r"\bsame\s+(?:start|as)\b",description or "",re.I)
+            shared=distance<=em*1.8 and (line.get("visibleCommonStart") is not None or
+                                         re.search(r"\bsame\s+(?:start|as)\b",description or "",re.I))
             if not (clear or shared):
                 return [], "line does not start by its printed numeral"
         polygons.append(path)
@@ -188,12 +203,13 @@ def check_panel(rgb, panel, entries):
 
 def corroborated_siblings(rgb,panel,entries):
     """A disputed line can share a photo with an independently traceable climb."""
-    labels,_=ink_parts(rgb)
+    labels,original_strokes=ink_parts(rgb)
     if not labels:
         return []
     em=float(np.median([g["bottom"]-g["y"] for g in labels]))
     dashes=route_graph(rgb,labels)
     stems,_=entire_branches(rgb,labels,em)
+    paired=nearest_chains(rgb,labels,original_strokes)
     height,width=rgb.shape[:2]
     l,t,r,b=panel["frame"]
     def pixel(points):
@@ -224,12 +240,17 @@ def corroborated_siblings(rgb,panel,entries):
         if len(path)<2:
             continue
         marker=pixel([line["label"]])[0]
-        shared_start=any(p["part"]=="start" for p in line.get("sharedSectionProofs",[]))
+        prose=entries.get(number) if isinstance(entries,dict) else ""
+        from source_route_graph import start_phrase
+        phrase=start_phrase(prose)
+        same_hold=bool(phrase and line.get("printedStart")==phrase and line.get("visibleCommonStart") is not None and
+                       any(v["number"]!=number and start_phrase(entries.get(v["number"]))==phrase and
+                           np.linalg.norm(pixel(v["points"])[0]-path[0])<em*.55 for v in panel["lines"]))
+        shared_start=same_hold or any(p["part"]=="start" for p in line.get("sharedSectionProofs",[]))
         if not shared_start and np.linalg.norm(path[0]-marker)>em*1.8:
             continue
-        if label_text(ink[y:bottom,x:right]).translate(PRIMES)!=number:
+        if read_glyph(rgb,ink,x,y,right,bottom)!=number:
             continue
-        prose=entries.get(number) if isinstance(entries,dict) else ""
         side=re.search(r"\btraverse\b[^.!?]{0,42}?\b(left|right)\b",prose or "",re.I)
         if side and not line.get("optionalFinishProof") and not line.get("sharedSectionProofs") and (path[-1,0]-path[0,0])*(1 if side[1]=="right" else -1)<em*.65:
             continue
@@ -244,23 +265,26 @@ def corroborated_siblings(rgb,panel,entries):
         # One read pairs the two ends of each printed dash by local tangent;
         # the other follows a thinned image between exposed ends. Both must
         # explain this numeral's complete curve independently of its siblings.
-        if all(any(v["number"]==number and follows(v) for v in readings) for readings in (dashes,stems)):
+        agreement=sum(any(v["number"]==number and follows(v) for v in reading) for reading in (dashes,stems,paired))
+        if agreement>=2:
             agreed.append(line)
         elif (line.get("graphAgreementPixels",float("inf"))<em*.55 and
-              (line.get("optionalFinishProof") or line.get("documentedExtentVerified")) and
+              (line.get("optionalFinishProof") or line.get("documentedExtentVerified") or same_hold
+               or re.search(r"\btop\s+(?:right|left)\b",prose or "",re.I)) and
               photographed[mask>0].max()<em*.55 and distance[marker[1],marker[0]]<em*1.8):
             # A neighbouring unfinished stroke must not suppress a complete
             # documented route. Check a continuous independently paired run of
             # dashes beside this numeral in addition to its confirmed endpoint.
             from shared_route_sections import sample
-            for candidate in dashes:
+            for candidate in [*dashes,*paired,*stems]:
                 if candidate["number"]!=number:
                     continue
                 coords=np.rint(sample(candidate["points"])).astype(int)
                 overlap=distance[coords[:,1],coords[:,0]]<em*.42
                 hits=np.flatnonzero(overlap)
                 runs=np.split(hits,np.flatnonzero(np.diff(hits)>1)+1)
-                if any(len(run)*1.5>em*2.4 and np.linalg.norm(coords[run]-marker,axis=1).min()<em*1.8 for run in runs):
+                if any(len(run)*1.5>em*2.4 and np.linalg.norm(coords[run]-marker,axis=1).min()<em*1.8 and
+                       (not same_hold or np.linalg.norm(coords[run[-1]]-path[-1])<em*.65) for run in runs):
                     agreed.append(line)
                     break
     return agreed
@@ -332,6 +356,12 @@ def read_ink(path, version, source, readings):
     indices={(r["rock"].translate(PRIMES),r["number"].translate(PRIMES)):r["subjectId"]
              for r in readings if r["number"] and r["field"]=="source_label"}
     seeds={f["subject_key"]:f for g in source["observations"] for f in g["facts"] if f["field"]=="source_label"}
+    variant_names={v["subjectId"]:v for v in readings if v.get("mainNumber") and v["field"]=="name"}
+    for graph in source["observations"]:
+        for fact in graph["facts"]:
+            if fact["field"]=="name" and any(v["value"]==fact["value"] for v in variant_names.values()):
+                seeds.setdefault(fact["subject_key"],fact)
+    source_entries={(e["page"],e["panel"],e["number"]):e for e in source["problems"]}
     reasons=Counter()
     descriptions={(e["rock"],e["number"]):e["description"] for e in source["problems"]}
     shared={(e["rock"],e["number"]) for e in source["problems"] if e["sharedSections"]}
@@ -387,6 +417,18 @@ def read_ink(path, version, source, readings):
                     info=dict(imageSha256=page["image_blob"],meaning="Numbered line on the source rock photograph",
                               label=number,geometry=dict(type=typ,points=points))
                     source_fact(db,version,unit,by_subject[subject],subject,field,info,locator,field+":"+panel["originalPhotoSha256"])
+                entry=source_entries.get((page["number"],panel["panel"],number),{})
+                for variant in entry.get("variants",[]):
+                    for child,row in variant_names.items():
+                        if (row["page"],row["rock"].translate(PRIMES),row["mainNumber"],row["value"])!=(
+                                page["number"],panel["rock"],number,variant["name"]):
+                            continue
+                        ref=semantics.citation(page,variant["quote"],region)
+                        ref["locator"].update(embeddedPhotoSha256=panel["originalPhotoSha256"],parentPrintedNumber=number,
+                                              verifiedBy=RECIPE)
+                        value=dict(imageSha256=page["image_blob"],meaning="Boulder photograph accompanying the named start variant",
+                                   geometry=dict(type="box",points=box))
+                        source_fact(db,version,unit,by_subject[child],child,"rock_photo",value,ref,"rock_photo:"+panel["originalPhotoSha256"])
                 checked.append(dict(page=page["number"],panel=panel["panel"],number=number,rock=panel["rock"],
                                     subjectId=subject,sharedSectionProofs=proofs,optionalFinishProof=finish))
     audit=approve(version,{"photographicAppearances":len(checked)})
@@ -421,6 +463,57 @@ def clean_and_check(original, group):
     verdict=dict(outcome="CLEANED",reason="The numbered dashes were registered to the original. The decoded photograph passed ink and unchanged-rock checks.",
                  rockPhotograph=True,linesRegistered=True,remainingInk=[])
     return result,verdict
+
+
+def assess_variant_line(path,unit,source,appearances,cells,sha):
+    """Assess a separately named start with no separately identified line."""
+    data=unit["input"];climb=data["climb"];name=climb.get("name")
+    if data["elements"]!=["line"] or not data.get("sourceCaptureClosed") or not name or climb.get("printedLabel"):
+        return None
+    found=[(e,v) for e in source["problems"] for v in e["variants"] if v["name"]==name]
+    if len(found)!=1 or any(e["name"]==name for e in source["problems"]):
+        return None
+    entry,variant=found[0]
+    parents=[c.get("printedLabel") for c in climb["context"] if c["kind"]=="BOULDER"]
+    if len(parents)!=1 or not parents[0] or parents[0].translate(PRIMES)!=entry["rock"]:
+        return None
+    page,index=entry["page"],entry["panel"]
+    panel=next(v for v in source["photos"] if (v["page"],v["panel"])==(page,index))
+    numbered={e["number"]:e["description"] for e in source["problems"] if (e["page"],e["panel"])==(page,index)}
+    if (set(numbered)!={a["number"] for a in appearances if (a["page"],a["panel"])==(page,index)} or
+            re.search(r"\b(?:marked|dashed|drawn|colou?red)\b",entry["description"],re.I)):
+        return None
+    evidence=data["evidence"]
+    if not evidence or any(not e.get("imageSha256") or e.get("imageOmitted") or e.get("originalLinks") for e in evidence):
+        return None
+    with pdfium.PdfDocument(str(path)) as document:
+        if unit["kind"]=="climb_assess":
+            occurrences=0
+            for n in range(len(document)):
+                with closing(document[n]) as sheet,closing(sheet.get_textpage()) as text:
+                    occurrences+=text.get_text_bounded().count(name)
+            if occurrences!=1 or set(numbered)!={v["number"] for v in panel["lines"]}:
+                return None
+            method="complete PDF text and numbered photo inventory"
+        else:
+            matches=[cell for cell in cells.values() if name in cell["description"] or name in cell["name"]]
+            if len(matches)!=1 or variant["quote"] not in matches[0]["description"]:
+                return None
+            with closing(document[page-1]) as sheet:
+                objects=sorted((o for o in sheet.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE])
+                                if o.get_px_size()[0]>=300),key=lambda o:-o.get_bounds()[3])
+                original=_image_bytes(objects[index-1])
+            if hashlib.sha256(original).hexdigest()!=panel["originalPhotoSha256"]:
+                return None
+            with Image.open(io.BytesIO(original)) as image:
+                accepted,reason=check_panel(np.asarray(image.convert("RGB")),panel,numbered)
+            if reason or {v["number"] for v in accepted}!=set(numbered):
+                return None
+            method="independent printed cells, photo numerals and coverage of all marked strokes"
+    reason=(f"The guide named {name} as a {variant['start'].lower()} of {entry['name']}. "
+            f"The photograph carried the numbered routes {', '.join(numbered)}. It gave no separate line or marked start for this variant.")
+    return {"method":method,"originalSha256":sha,"assessments":[dict(element="line",status="ABSENT",reason=reason,
+            pageIds=[e["id"] for e in evidence])]}
 
 
 def prepare_assets(version):

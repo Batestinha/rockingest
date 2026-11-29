@@ -173,3 +173,38 @@ matched the owner checks, 39 were missing and 3 had discrepancies. The
 independent source check matched 133 of 142 photographed line appearances.
 The full-source and three-source objectives remained open.
 [Published pair and checkpoint scores](evidence/baia-full-route-checkpoint-2026-11-29.json).
+
+### Corrections to published drawings
+
+Rockexplorer published exactly one *Eclipse Solar*, O4. Its description
+retained “Drop-off or exit to the top right.” The published PNG reached
+within 0.50 page pixels of the top-right endpoint. The greatest distance from
+the hand trace to the rendered ink was 4.47 pixels against a limit of ten.
+[Eclipse Solar photo evidence](evidence/baia-eclipse-solar-2026-11-29.json).
+
+The guide showed P14 sharing its start with P13 and its finish with P10.
+Rockexplorer stored the corrected P14 path within 2.26 page pixels of the
+reference. RockDev had acknowledged the correction as already drawn and
+kept the older native recording. Its published lower anchor missed the
+source by 28.13 pixels. Ink from the neighbouring route covered the shared
+section on the composite and hid the error from a colour-only check.
+[Original publication and discrepancy](evidence/baia-p14-stale-publication-2026-11-29.json).
+
+The isolated RockDev importer subsequently carried the corrected geometry
+through its native photo-replacement workflow. The previous revision stayed
+in the drawing history. The same P14 climb ID retained the guide's genuine
+name omission. In the new published PNG the lower anchor was within 1.50
+page pixels of the expected position and the whole route was within 4.47
+pixels of the hand trace. Rockexplorer's per-photo numbering placed labels
+at the lowest ink. On descending traverses such as E2 and K6, the low point
+was partway along the route. [Corrected P14 publication](evidence/baia-p14-corrected-publication-2026-11-29.json).
+
+At 02:07 UTC on 29 November the isolated receiver held 133 of 140 numbered
+climbs and the named stand-start variant *Americanóide*, 7B+, linked to
+*Portuguesóide*. The guide provided no separate line for the variant.
+Rockexplorer retained the source omission and its assessment. The
+independent comparison matched 130 numbered records. Seven were missing
+and three differed from the frozen reference. The source reader matched
+137 of 142 line appearances. Production automation remained retired and the
+three-source qualification had not started.
+[Owner comparison, source discrepancies and variant receipt](evidence/baia-published-routes-checkpoint-2026-11-29.json).

@@ -47,6 +47,14 @@ The full-route comparison later matched 98 of 140 numbered Baía entries in
 Rockexplorer. On the published photograph, *Monofobia* and *Hipertensão* both
 followed the guide's shared finish. [Shared-route measurements](docs/MAJOR_DESIGN_FAILURE_2026-10-15.md#shared-starts-and-finishes).
 
+Rockexplorer later received 133 of the 140 numbered climbs and the named
+variant *Americanóide*. At 02:07 UTC, 130 numbered entries matched the owner
+checks. Seven were missing and three disagreed with the reference. *Eclipse
+Solar* retained its optional drop-off in the description and had one published
+line to the top right. A correction to P14 initially left stale ink on the
+published photograph. A native redrawing brought its lower anchor within
+1.50 page pixels of the guide. [Publication and recovery measurements](docs/MAJOR_DESIGN_FAILURE_2026-10-15.md#corrections-to-published-drawings).
+
 ## Product promise
 
 The agreed qualification required all three frozen sources to reach complete,

@@ -28,7 +28,7 @@ from numbered_photo_lines import trace
 from shared_route_sections import POLICY, extend
 from foreground_verified_text import assess_name, table_cells, verify
 from foreground_delivery import deliver
-from foreground_media import read_ink, prepare_assets
+from foreground_media import assess_variant_line, read_ink, prepare_assets
 from foreground_context import prepare as prepare_context
 
 
@@ -313,6 +313,7 @@ def owner_outcomes(snapshot,version,original):
         verified={str(r["id"]) for r in db.execute("""SELECT id FROM units WHERE version_id=%s AND kind='climb_verify_absence'
             AND receipt->>'absenceVerified'='true'""",(version,))}
     omitted=[]
+    variant_lines=[]
     for item in snapshot["imports"]:
         record=records[item["id"]]
         details=record.get("climb") or {}
@@ -323,9 +324,18 @@ def owner_outcomes(snapshot,version,original):
                 and proof[0]["sourceDocumentId"]==version and proof[0]["sourceSha256"]==original and drawings
                 and all((item["id"],d["photoSha256"]) in published for d in drawings)):
             omitted.append(item["id"])
+        main=records.get(record.get("variantOfId"),{})
+        if (not item["complete"] and main and main.get("parentId")==record.get("parentId") and not drawings
+                and not details.get("processing") and len(proof)==1 and proof[0]["element"]=="line"
+                and proof[0]["assessmentId"] in verified and proof[0]["sourceDocumentId"]==version
+                and proof[0]["sourceSha256"]==original):
+            photos={m["sha256"] for m in record["media"] if (m.get("preparation") or {}).get("sourceDocumentId")==version}
+            if photos & {m["sha256"] for m in main["media"]}:
+                variant_lines.append(item["id"])
     counted=sum(item["complete"] for item in snapshot["imports"])
     return dict(after=len(snapshot["imports"]),complete=counted,verifiedSourceNameOmissions=len(omitted),
-                awaitingVerification=len(snapshot["imports"])-counted-len(omitted))
+                verifiedVariantLineOmissions=len(variant_lines),
+                awaitingVerification=len(snapshot["imports"])-counted-len(omitted)-len(variant_lines))
 
 
 def main():
@@ -377,13 +387,14 @@ def main():
         from rockingest_engine import climb_approach_routing as routing, climb_assessment
         report["routing"]=[]
         report["nameAssessments"]=[]
+        report["lineAssessments"]=[]
         cells,_,_=table_cells(args.pdf)
         attempted=set()
         while True:
             report["assembly"], holds = assemble(args.source_id,args.version_id,before,checked,observations,media_checks,report["context"])
             with connect() as db:
                 asks=db.execute("""SELECT * FROM units WHERE version_id=%s AND (kind='climb_approach_route'
-                    OR (kind IN ('climb_assess','climb_verify_absence') AND input->'elements'='["name"]'::jsonb))
+                    OR (kind IN ('climb_assess','climb_verify_absence') AND input->'elements' IN ('["name"]'::jsonb,'["line"]'::jsonb)))
                     AND receipt IS NULL ORDER BY ordinal""",(args.version_id,)).fetchall()
             asks=[u for u in asks if u["id"] not in attempted]
             if not asks:
@@ -391,11 +402,15 @@ def main():
             for unit in asks:
                 attempted.add(unit["id"])
                 if unit["kind"]!="climb_approach_route":
-                    answer=assess_name(unit,observations,cells,args.sha256)
+                    if unit["input"]["elements"]==["name"]:
+                        answer=assess_name(unit,observations,cells,args.sha256)
+                    else:
+                        answer=assess_variant_line(args.pdf,unit,observations,media_checks,cells,args.sha256)
                     if answer:
                         with connect() as db:
                             climb_assessment.commit(db,unit,answer,dispatch=False)
-                    report["nameAssessments"].append({"unit":str(unit["id"]),"kind":unit["kind"],"answered":bool(answer)})
+                    section="nameAssessments" if unit["input"]["elements"]==["name"] else "lineAssessments"
+                    report[section].append({"unit":str(unit["id"]),"kind":unit["kind"],"answered":bool(answer)})
                     continue
                 try:
                     result=routing.perform(unit)

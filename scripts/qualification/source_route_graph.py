@@ -78,6 +78,12 @@ def continuous_paths(rgb,labels,em,radius):
     return result
 
 
+def start_phrase(text):
+    match=re.match(r"((?:sit|stand|crouch|low) start (?:from|with|on) .+?)(?=,|[.;!?]| and "
+                   r"(?:(?:straight|then) )?(?:exit|traverse|throw|climb|go|follow|grab|reach|make)\b|$)",text or "",re.I)
+    return match[1].casefold() if match else None
+
+
 def joint_paths(rgb,labels,entries,em,radius):
     from numbered_photo_lines import turning_cost
     paths=continuous_paths(rgb,labels,em,radius)
@@ -101,6 +107,16 @@ def joint_paths(rgb,labels,entries,em,radius):
         path["near"]={g["number"]:float(distance[(g["y"]+g["bottom"])//2,(g["x"]+g["right"])//2])/em for g in labels}
     choices={}
     same={}
+    anchors=defaultdict(list)
+    tips={p["start"]:p["points"][0] for p in paths if p["startTip"]}
+    for g in labels:
+        n=g["number"]
+        phrase=start_phrase(entries.get(n,{}).get("description"))
+        marker=np.array([(g["x"]+g["right"])/2,(g["y"]+g["bottom"])/2])
+        nearby=sorted((float(np.linalg.norm(tip-marker)),k) for k,tip in tips.items() if tip[1]>=marker[1]-em*.7)
+        if phrase and nearby and nearby[0][0]<em*7 and (len(nearby)==1 or nearby[1][0]-nearby[0][0]>em*1.8):
+            anchors[phrase,nearby[0][1]].append(n)
+    physical_start={n:tip for (_,tip),nums in anchors.items() if len(nums)>1 for n in nums}
     for glyph in labels:
         n=glyph["number"]
         if n not in entries:
@@ -109,10 +125,16 @@ def joint_paths(rgb,labels,entries,em,radius):
         prose=entry["description"] or ""
         marker=np.array([(glyph["x"]+glyph["right"])/2,(glyph["y"]+glyph["bottom"])/2])
         same[n]={p["part"]:p["target"] for p in entry["sharedSections"] if p["target"]}
-        horizontal=re.search(r"\btraverse\s+(?:to\s+the\s+)?(left|right)\b",prose,re.I)
+        if n in physical_start and "start" not in same[n]:
+            same[n]["start"]=("photo",physical_start[n])
+        horizontal=re.search(r"\b(?:traverse|exit)\s+(?:a bit\s+)?(?:to\s+the\s+)?(left|right)\b",prose,re.I)
+        if not horizontal and n in physical_start and not entry.get("optionalFinish"):
+            horizontal=re.search(r"\btraverse\s+diagonally\s+to\s+the\s+(left|right)\b",prose,re.I)
         exit_stated=bool(re.search(r"\b(?:exit|finish|top)\b",prose,re.I))
         options=[]
         for path in paths:
+            if n in physical_start and path["start"]!=physical_start[n]:
+                continue
             xy=path["points"]
             near=path["near"][n]
             if near>3.5:
@@ -128,6 +150,7 @@ def joint_paths(rgb,labels,entries,em,radius):
                 score+=max(0,2.75-float(travel.max()))*1.4
                 if not exit_stated:
                     score+=max(0,abs(xy[-1,1]-xy[0,1])/em-travel[-1])*.52
+                    score+=max(0,float(travel.max())-travel[-1]-.6)*1.3
             if re.search(r"\bstraight\s+exit\b",prose,re.I):
                 score+=(xy[:,0].max()-xy[:,0].min())/em*.35
             options.append((float(score),path))
@@ -167,6 +190,9 @@ def joint_paths(rgb,labels,entries,em,radius):
     out=[]
     for glyph in labels:
         n=glyph["number"]
-        out.append(dict(number=n,glyphScore=glyph["score"],label=[(glyph["x"]+glyph["right"])/2,(glyph["y"]+glyph["bottom"])/2],
-                        points=winner[n]["points"].tolist()))
+        line=dict(number=n,glyphScore=glyph["score"],label=[(glyph["x"]+glyph["right"])/2,(glyph["y"]+glyph["bottom"])/2],
+                  points=winner[n]["points"].tolist())
+        if n in physical_start:
+            line["printedStart"]=start_phrase(entries[n]["description"])
+        out.append(line)
     return {v["number"]:v for v in refine_ends(rgb,labels,out,em)}

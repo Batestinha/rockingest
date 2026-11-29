@@ -4,7 +4,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from compare_foreground_guide import in_order, published_route
+from compare_foreground_guide import in_order, published_anchor_errors, published_route
 from foreground_verified_text import explicit_unnamed_header
 from numbered_boulder_pdf import entries, placeholder_description, shared_sections
 from numbered_photo_lines import ink_parts, trace
@@ -89,6 +89,16 @@ class PrintedGuideTests(unittest.TestCase):
         item["publication"]["routes"].append({**route,"climbId":"climb-C4"})
         with self.assertRaisesRegex(ValueError,"displayed number"):
             published_route([item],"clean","climb-C3")
+
+
+    def test_number_uses_the_lower_section_of_a_traverse(self):
+        annotation={"width":100,"height":100}
+        hand=[(70,72),(30,86),(10,40)]
+        start,bottom=published_anchor_errors({"start":[30,86]},(0,0,1,1),(100,100),hand,annotation)
+        self.assertGreater(start,35)
+        self.assertLess(bottom,1)
+        _,truncated=published_anchor_errors({"start":[41,65]},(0,0,1,1),(100,100),hand,annotation)
+        self.assertGreater(truncated,20)
 
 
 if __name__=="__main__":

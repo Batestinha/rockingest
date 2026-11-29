@@ -14,7 +14,7 @@ import pypdfium2 as pdfium
 
 from dashed_line_graph import ink_graph, route_graph, unlabelled_ink
 from numbered_photo_lines import ink_parts
-from source_route_graph import joint_paths
+from source_route_graph import joint_paths, start_phrase
 from rockingest_engine.source_topos import _image_bytes
 
 POLICY="documented-full-route-v2"
@@ -160,7 +160,7 @@ def same_view_extent(own,other,part,em,hull):
                     viewEndpointPixels=a[-1].round(1).tolist(),commonArcPixels=round(arc,1),appendedArcPixels=0.)
 
 
-def resolve_panel(panel,rgb,size,em,entries,only=None):
+def resolve_panel(panel,rgb,size,em,entries,only=None,*,printed_starts=False):
     glyphs,_=ink_parts(rgb)
     if not em or not glyphs:
         return
@@ -173,6 +173,9 @@ def resolve_panel(panel,rgb,size,em,entries,only=None):
         if only is not None and number not in only:
             continue
         if not all(number in reading for reading in reads):
+            continue
+        common=reads[0][number].get("printedStart")
+        if printed_starts and not (common and reads[1][number].get("printedStart")==common):
             continue
         points=reads[0][number]["points"]
         disagreement=max(separation(points,reads[1][number]["points"]))
@@ -187,6 +190,9 @@ def resolve_panel(panel,rgb,size,em,entries,only=None):
                 points=old
         line["points"]=on_page(panel,size,points)
         line["graphAgreementPixels"]=round(disagreement,2)
+        if common and reads[1][number].get("printedStart")==common:
+            line["visibleCommonStart"]=np.round(points[0],1).tolist()
+            line["printedStart"]=common
         optional=entries[number].get("optionalFinish")
         if optional:
             points=sample(points)
@@ -204,6 +210,67 @@ def resolve_panel(panel,rgb,size,em,entries,only=None):
                 line["optionalFinishProof"]={"quote":optional["quote"],"upperEndpointPixels":points[-1].round(1).tolist(),
                     "distanceToTerminalInkPixels":round(float(tip_distance),2),"side":side,
                     "photograph":panel["originalPhotoSha256"],"method":"two source-ink reconstructions to an upper terminal dash"}
+
+
+def finish_at_hold(panel,entries,size,em,gaps):
+    # A trace may break at a junction before the hold described as its
+    # destination. Find that hold where the guide describes a different climb
+    # reaching it and continuing, and a third printed trace ends there.
+    lines={v["number"]:v for v in panel["lines"]}
+    for n,line in lines.items():
+        text=(entries.get(n,{}).get("description") or "").lower()
+        goal=re.search(r"\b(?:throw|reach) to (?:the |a |an )?(?:left |right )?(jug|pocket|shelf|ledge)(?:[.!]|$)",text)
+        if not goal or line.get("sharedSectionProofs") or entries[n].get("optionalFinish"):
+            continue
+        through=[v for k,v in lines.items() if k!=n and re.search(r"\b(?:throw|reach) to (?:the |a |an )?(?:left |right )?"+
+                 goal[1]+r"\s+and\s+\w+",entries.get(k,{}).get("description") or "",re.I)]
+        if len(through)!=1:
+            continue
+        reference=through[0]
+        target=sample(local(panel,size,reference["points"]))
+        own=local(panel,size,line["points"])
+        choices=[]
+        for k,other in lines.items():
+            if k==n or other is reference:
+                continue
+            partner=local(panel,size,other["points"])
+            if np.linalg.norm(target-partner[-1],axis=1).min()>em*.44:
+                continue
+            outcome=join(own,partner,"finish",gaps,em)
+            if outcome and outcome[1]["appendedArcPixels"]>em*1.5:
+                choices.append((k,outcome))
+        if len(choices)==1:
+            partner,(poly,proof)=choices[0]
+            line["points"]=on_page(panel,size,poly)
+            line["terminalHoldProof"]={"hold":goal[1],"sourceText":goal[0],"passingRoute":reference["number"],
+                                       "endingRoute":partner,**proof}
+
+
+def two_routes_one_start(panel,entries,rgb,size,em):
+    if len(panel["lines"])!=2 or not all(re.match(r"sit start\b",entries.get(v["number"],{}).get("description") or "",re.I)
+                                         for v in panel["lines"]):
+        return
+    labels,_=ink_parts(rgb)
+    opened=ink_graph(rgb,labels,em,.35)
+    if opened is None:
+        return
+    _,pixels,_,tips=opened
+    if len(tips)!=3:
+        return
+    ends=sorted(pixels[tips],key=lambda tip:tip[1])
+    if ends[2][1]-ends[1][1]<em*3:
+        return
+    trial={**panel,"lines":[dict(v) for v in panel["lines"]]}
+    resolve_panel(trial,rgb,size,em,entries)
+    paths=[local(panel,size,v["points"]) for v in trial["lines"]]
+    if not all("graphAgreementPixels" in v for v in trial["lines"]):
+        return
+    if not all(np.linalg.norm(ends[2]-p[0])<em*.62 for p in paths):
+        return
+    if np.linalg.norm(paths[0][-1]-paths[1][-1])<em*1.7:
+        return
+    for original,candidate in zip(panel["lines"],trial["lines"],strict=True):
+        original.update(candidate,visibleCommonStart=ends[2].tolist())
 
 
 def extend(path,source):
@@ -244,11 +311,22 @@ def extend(path,source):
             pictured=[rock[line["number"]] for line in p["lines"] if line["number"] in rock]
             common=any(e["sharedSections"] for e in pictured)
             optional=any(e.get("optionalFinish") for e in pictured)
+            hold=any(re.search(r"\b(?:throw|reach) to\b",e["description"] or "",re.I) for e in pictured)
+            sits=len(pictured)==2 and all(re.match(r"sit start\b",e["description"] or "",re.I) for e in pictured)
+            starts=[s for e in pictured if (s:=start_phrase(e["description"]))]
+            repeated=len(starts)>len(set(starts))
+            if common or optional or hold or sits or repeated:
+                rgb,size,em,gaps=pixels(p["originalPhotoSha256"])
             if common or optional:
-                rgb,size,em,_=pixels(p["originalPhotoSha256"])
                 selected=None if common else {e["number"] for e in pictured if e.get("optionalFinish")
                     or re.search(r"\btop\s+(?:right|left)\b",e["description"] or "",re.I)}
                 resolve_panel(p,rgb,size,em,rock,selected)
+            elif repeated:
+                resolve_panel(p,rgb,size,em,rock,printed_starts=True)
+            if hold:
+                finish_at_hold(p,rock,size,em,gaps)
+            if sits and not (common or optional):
+                two_routes_one_start(p,rock,rgb,size,em)
 
         completed={}
         def endpoint(p,line,part,visiting):

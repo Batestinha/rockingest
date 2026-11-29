@@ -1,0 +1,66 @@
+{
+  "sourceVersion": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "referenceSha256": "2c698ed47c509dd1b8488dcdccf0b33986a28bde145a77834d00c3f1d55c3a5f",
+  "climbId": "e9c83324-1562-52b5-aaec-af6cba1f72ba",
+  "name": "",
+  "grade": {
+    "system": "UNSPECIFIED",
+    "value": "Proj"
+  },
+  "printedRock": "P",
+  "printedNumber": "14",
+  "firstHandPhotoChecks": [
+    {
+      "assetSha256": {
+        "ORIGINAL": "896b00938740db6f085e7aa061a28df8892ae721ea2c80be4683388c0046a6f9",
+        "CLEANED": "337349b508e4e3a862e316cf69db60260a13bbad9e7198d7991db0d0b61b0d86"
+      },
+      "originalInkPixels": 4525,
+      "remainingAtOriginalInk": 0,
+      "retainedYellowPixelsOutsideSourceMarkings": 0,
+      "publication": {
+        "sha256": "d5e349d0c475ac53fcfa978c61a793b27e93579b0a7f89e362e1e7a438e6ddff",
+        "revisionId": "9d47c997-180d-4d77-b9a3-7aa181cd9504",
+        "byteSize": 476272,
+        "routeNumber": 1,
+        "sourceLabel": "14",
+        "ownerClimbId": "e9c83324-1562-52b5-aaec-af6cba1f72ba",
+        "sourceRockLabel": "P",
+        "startErrorPagePixels": 28.13,
+        "maxDistanceToRenderedInkPagePixels": 4.66,
+        "labelDrawn": true,
+        "documentedSections": [
+          {
+            "part": "start",
+            "sourceText": "Same start as 13",
+            "relatedClimbId": "12796f73-bd88-58d9-a8fe-f15228802719",
+            "relatedPrintedNumber": "13",
+            "handJunctionPagePixels": [
+              204,
+              335
+            ],
+            "maxDistanceToRenderedInkPagePixels": 2.48
+          },
+          {
+            "part": "finish",
+            "sourceText": "finish the same as 10",
+            "relatedClimbId": "6df3920b-c380-5deb-a52b-67546dc62091",
+            "relatedPrintedNumber": "10",
+            "handJunctionPagePixels": [
+              129,
+              266
+            ],
+            "maxDistanceToRenderedInkPagePixels": 4.47
+          }
+        ],
+        "optionalFinishes": []
+      },
+      "traceErrorPagePixels": 2.26,
+      "traceTolerancePagePixels": 10
+    }
+  ],
+  "issues": [
+    "published PNG misses the reference line or its start"
+  ],
+  "ownerComplete": false
+}
