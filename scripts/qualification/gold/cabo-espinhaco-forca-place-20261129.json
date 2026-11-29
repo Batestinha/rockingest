@@ -1,0 +1,37 @@
+{
+  "scope": "Independent comparison for the Força na Verga wall in the supplemented sector trial",
+  "originalPhotoSha256": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+  "accessMapSha256": "746d18f44dea592f9abc5f4a7b7b714d7e9d7fa61215b8f5340263361a262cd8",
+  "sourcePlace": "Força na Verga",
+  "mapMarker": "Força na Verga",
+  "longitude": -9.493186,
+  "latitude": 38.770458,
+  "observation": "The original shows five numbered single-pitch lines on the same continuous granite face. The website describes five short routes at this place. The named marker on the linked sector map enumerates these same five routes.",
+  "climbs": [
+    {
+      "number": "1",
+      "name": null
+    },
+    {
+      "number": "2",
+      "name": "Hard-grito"
+    },
+    {
+      "number": "3",
+      "name": null
+    },
+    {
+      "number": "4",
+      "name": "Festival porno de Barcelona"
+    },
+    {
+      "number": "5",
+      "name": null
+    }
+  ],
+  "gradeConflict": {
+    "number": "4",
+    "photo": "6b",
+    "table": "6b+"
+  }
+}
