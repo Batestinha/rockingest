@@ -1,0 +1,32 @@
+{
+  "scope": "Engineering trials on two sectors of the frozen Cabo website",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "sourceManifestSha256": "6b2d2b66f38af233ea399c284f144b4fed851c2aaa26bf94e93492301d0e3247",
+  "tableReference": {
+    "file": "cabo-frozen-html-20261129.json",
+    "sha256": "7af88814ea9e35e312596de723b04deefda7512b6caa47205a1079a124e261e5"
+  },
+  "development": {
+    "url": "https://www.cabodaroca.pt/sectores/espinhaco",
+    "tableRowsPerLanguage": 101,
+    "subsectors": 9,
+    "tableNamesPrintedAsQuestionMark": 28,
+    "distinctNumberOneRows": 9,
+    "overviewCheck": "Resolve the Moedinhas listing on the bouldering overview and its sector listing, in both languages, to the same climb. Preserve any separately evidenced variants."
+  },
+  "second": {
+    "url": "https://www.cabodaroca.pt/sectores/ponta-atl%C3%A2ntica",
+    "selection": "Largest remaining sector by Portuguese route-table row count, selected before changes to the Cabo importer",
+    "tableRowsPerLanguage": 62,
+    "readerPolicy": "Use the exact importer revision that passed Espinhaço. Retain the first outcome before changing the importer."
+  },
+  "receiverChecks": [
+    "Bind each source row to its correct climb and parent. Preserve different printed numbers, repeated numbers in different places and genuine omissions.",
+    "Compare the published markings with each applicable original photo, following references through actual owner IDs and native drawing revisions.",
+    "Account for image-only entries, shared routes, the sector context and the text of access and restrictions.",
+    "Require real Rockexplorer acknowledgements and compare the receiver independently. Record missing, incorrect, duplicate and unexpected records."
+  ],
+  "formalThreeSourceRun": false
+}
