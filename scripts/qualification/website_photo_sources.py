@@ -156,7 +156,7 @@ def ink_coverage(rgb, points, colour):
 def visual_fields(photo, plate, ref, marks, rgb):
     reading = plate["reading"]
     width, height = reading["pixels"]
-    mark = max(marks, key=lambda r: r["ocrConfidence"])
+    mark = max(marks, key=lambda r: max(r.get("ocrConfidence",0), r.get("singleOcrConfidence",0)))
     rx, ry = mark["radiusPixels"]/width, mark["radiusPixels"]/height
     left, top = max(0, mark["x"]-rx), max(0, mark["y"]-ry)
     region = {"x": left, "y": top, "width": min(1,mark["x"]+rx)-left, "height": min(1,mark["y"]+ry)-top}
