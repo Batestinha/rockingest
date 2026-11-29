@@ -102,6 +102,11 @@
       "acceptedDeliveryKeys": 137,
       "posts": 137,
       "failure": "Incomplete delivery and publication",
+      "engineAuditDuringTrial": {
+        "events": 289,
+        "eventsWithActorId": 0,
+        "externalServiceRepairOccurred": true
+      },
       "initialMode": "automatic",
       "refused": [
         {

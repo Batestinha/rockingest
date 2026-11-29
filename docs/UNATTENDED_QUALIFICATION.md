@@ -101,6 +101,12 @@ failure, a caught-up audit cursor, the permitted account policy and complete
 billing within every account's allowance. Pauses and deployment changes remain
 visible; elapsed time is never subtracted.
 
+The failed empty-start Baía trial illustrated the scope of the engine audit.
+It recorded 289 events and zero events with an actor ID while an engineer
+restored Drawpile's service account. An unattended comparison must account for
+operator actions on the participating services throughout the window.
+[Run times and the Drawpile intervention](evidence/baia-empty-start-failures-2026-11-29.json).
+
 Read-only observer fixes can be installed separately from ingestion. Record
 their source commit and hash, execute the committed source inside the existing
 engine image, and keep the application revision and original observation clock.
