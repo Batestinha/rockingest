@@ -133,6 +133,28 @@ class PrintedGuideTests(unittest.TestCase):
         _,truncated=published_anchor_errors({"start":[41,65]},(0,0,1,1),(100,100),hand,annotation)
         self.assertGreater(truncated,20)
 
+    def test_new_owner_acceptance_runs_follow_up_checks_and_rebuilds_stale_siblings(self):
+        import foreground_boulder_guide as guide
+        from unittest.mock import Mock
+        def hold(climb, *errors):
+            return dict(climbId=climb,errors=list(errors))
+        def received(*climbs,refusals=()):
+            return dict(pending=len(climbs)+len(refusals),posts=len(climbs),rebuilt=[],refusals=list(refusals),
+                        receipts=[dict(climbId=climb,id="receipt-"+climb) for climb in climbs])
+
+        owner={"imports":[dict(id="parent")]}
+        holds=[hold("parent"),hold("stale"),hold("child","variant_identity_pending")]
+        prepare=Mock(return_value=({},[hold("child"),hold("stale")]))
+        first=received("parent",refusals=[dict(climbId="stale",code="climb_owner_changed")])
+        with patch.object(guide.climb_assembly,"snapshot",return_value=owner), \
+                patch.object(guide,"deliver_ready",side_effect=[first,received("child","stale")]) as sent:
+            result=guide.deliver_source("source","version",[],{},[],{},holds,None,prepare)
+        prepare.assert_called_once_with(owner,only_climbs={"child","stale"})
+        self.assertEqual(sent.call_args_list[-1].kwargs["selection"],{"child","stale"})
+        self.assertEqual([r["climbId"] for r in result["receipts"]],["parent","child","stale"])
+        self.assertFalse(result["refusals"])
+        self.assertTrue(all(not h["errors"] for h in holds))
+
 
 if __name__=="__main__":
     unittest.main()

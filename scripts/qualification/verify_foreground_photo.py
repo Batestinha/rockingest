@@ -154,7 +154,20 @@ def inspect(args):
         if len(row["path"])==3 and row["path"][-1].startswith("problem:"):
             facts[tuple(norm(v.split(":",1)[1]) for v in row["path"][-2:])].append(row)
     ref_hash=hashlib.sha256(args.gold.read_bytes()).hexdigest()
-    fetch=lru_cache(maxsize=12)(read)
+    if args.received_assets:
+        args.received_assets.mkdir(exist_ok=False)
+    @lru_cache(maxsize=12)
+    def fetch(origin, path, token, ca, limit):
+        data=read(origin,path,token,ca,limit)
+        if args.received_assets:
+            sha=hashlib.sha256(data).hexdigest()
+            if path.rsplit("/",1)[-1]!=sha:
+                raise ValueError("received media checksum differs from its requested immutable address")
+            asset=args.received_assets/sha
+            if not asset.exists():
+                with asset.open("xb") as output:
+                    output.write(data)
+        return data
     imports={i["id"]:i["complete"] for i in source["imports"]}
     def one(identifier):
         rec=by_id[identifier]
@@ -258,6 +271,7 @@ if __name__=="__main__":
     p.add_argument("--rockdev-ca",type=Path)
     p.add_argument("--map-controls",type=Path)
     p.add_argument("--snapshot-output",type=Path,help="Keep the exact owner response for independent field and map comparisons")
+    p.add_argument("--received-assets",type=Path,help="New directory for the checksum-verified media used in the comparison")
     args=p.parse_args()
     if args.rockdev and not (args.rockdev_token and args.rockdev_ca):
         p.error("a RockDev read requires its token and CA")

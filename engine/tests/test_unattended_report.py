@@ -25,11 +25,19 @@ class ReportTests(unittest.TestCase):
     def check(self,**kwargs):
         return report.evaluate(self.manifest,self.baseline,self.current,**kwargs)
 
+    def receive_climbs(self):
+        for row in self.current['sources']:
+            climb='climb-'+row['sourceId']
+            row.update(receipts=[{'climbId':climb,'payloadSha256':digest(climb)}],
+                       ownerIds=[climb],ownerReceivedIds=[climb],ownerContentSha256=digest(['published',climb]))
+
     def test_zero_pending_and_zero_imports_do_not_prove_complete_source_coverage(self):
         result=self.check()
-        self.assertEqual(result['status'],'unproven')
+        self.assertFalse(any(row['operationallyComplete'] for row in result['sources']))
+        self.assertEqual(result['status'],'fail')
         self.assertIn('independent_complete_source_comparison_missing',result['unproven'])
         self.assertFalse(result['qualificationClockStarted'])
+        self.assertEqual(self.check(comparison=self.comparison(self.current))['status'],'fail')
 
     def test_processing_completion_and_paid_calls_cannot_count_as_imports(self):
         self.current['sources'][0]['work']={'waiting':20}
@@ -51,6 +59,7 @@ class ReportTests(unittest.TestCase):
         self.assertIn('operator_interventions_observed',result['failures'])
 
     def test_a_pass_requires_frozen_gold_exact_owner_observation_and_the_full_window(self):
+        self.receive_climbs()
         self.manifest.update(status='qualified_run',completeSourceGoldSha256='accepted-independent-reference')
         comparison={'referenceSha256':self.manifest['completeSourceGoldSha256'],
             'observationSha256':digest(self.current),'sourceVersions':{str(i):str(i) for i in range(3)},
@@ -84,6 +93,7 @@ class ReportTests(unittest.TestCase):
             'scope':'complete_sources','independent':True,'passed':True}
 
     def test_first_completion_seen_after_deadline_cannot_pass(self):
+        self.receive_climbs()
         self.current['observedAt']='2026-11-30T00:00:01+00:00'
         result=self.check(comparison=self.comparison(self.current))
         self.assertEqual(result['status'],'unproven')
@@ -93,6 +103,7 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(self.check(comparison=self.comparison(self.current),completed=self.current)['status'],'unproven')
 
     def test_retained_timely_output_can_be_compared_after_deadline(self):
+        self.receive_climbs()
         completed=copy.deepcopy(self.current)
         completed['observedAt']='2026-11-29T23:50:00+00:00'
         self.current['observedAt']='2026-11-30T00:05:00+00:00'
@@ -102,9 +113,9 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(result['completionObservationSha256'],digest(completed))
 
     def test_late_payload_correction_cannot_retroactively_qualify_timely_output(self):
+        self.receive_climbs()
         completed=copy.deepcopy(self.current)
         completed['observedAt']='2026-11-29T23:50:00+00:00'
-        completed['sources'][0].update(receipts=[{'climbId':'same','payloadSha256':'before'}],ownerIds=['same'])
         self.current=copy.deepcopy(completed)
         self.current['observedAt']='2026-11-30T00:05:00+00:00'
         self.current['sources'][0]['receipts'][0]['payloadSha256']='corrected-after-deadline'
@@ -112,7 +123,27 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(result['status'],'fail')
         self.assertIn('completed_output_changed_after_deadline',result['failures'])
 
+    def test_republished_image_changes_output_with_the_same_sealed_delivery(self):
+        self.receive_climbs()
+        completed=copy.deepcopy(self.current)
+        self.current['observedAt']='2026-11-30T00:01:00+00:00'
+        self.current['sources'][0]['ownerContentSha256']=digest('republished drawing')
+        result=self.check(comparison=self.comparison(completed),completed=completed)
+        self.assertIn('completed_output_changed_after_deadline',result['failures'])
+
+    def test_owner_acceptance_precedes_publication(self):
+        self.receive_climbs()
+        row=self.current['sources'][0]
+        row['ownerIds']=[]
+        row['ownerCompleteIds']=[]
+        first=self.check()['sources'][0]
+        self.assertEqual((first['ownerReceivedTotal'],first['ownerConfirmedTotal'],first['operationallyComplete']),(1,0,False))
+        row['verifiedSourceOmissionIds']=row['ownerIds']=row['ownerReceivedIds']
+        settled=self.check()['sources'][0]
+        self.assertEqual((settled['ownerCompleteTotal'],settled['verifiedSourceOmissionTotal'],settled['operationallyComplete']),(0,1,True))
+
     def test_rounded_display_hours_do_not_finish_the_observation_early(self):
+        self.receive_climbs()
         with tempfile.TemporaryDirectory(prefix='unattended-deadline-test-') as directory:
             root=Path(directory)
             manifest=root/'manifest.json';manifest.write_text(json.dumps(self.manifest))
@@ -142,7 +173,7 @@ class ReportDatabaseTests(unittest.TestCase):
         PersistenceTests.tearDownClass.__func__(cls)
 
     def test_native_snapshot_reads_only_frozen_versions_and_stays_read_only(self):
-        from rockingest_engine.db import connect,uid,add_unit
+        from rockingest_engine.db import connect,uid,foreground_unit
         from test_engine import save_settings
         save_settings(self,{'revision':1,'configuration':{'connections':[],'routing':{'tasks':{}}}})
         manifest={'sources':[],'status':'not_started','deadlineHours':48}
@@ -152,7 +183,7 @@ class ReportDatabaseTests(unittest.TestCase):
                 db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file','Frozen fixture')",(source,source))
                 db.execute('INSERT INTO versions(id,source_id,number,sha256,capture_closed) VALUES(%s,%s,1,%s,true)',(version,source,'a'*64))
                 manifest['sources'].append({'sourceId':source,'versionId':version,'originalSha256':'a'*64})
-            add_unit(db,version,'understand','pending-fixture',{})
+            foreground_unit(db,version,'understand','pending-fixture',{})
         with connect() as db:
             current=report.snapshot(db,manifest)
             self.assertEqual([s['openUnits'] for s in current['sources']],[0,0,1])

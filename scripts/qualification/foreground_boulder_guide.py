@@ -19,9 +19,10 @@ import numpy as np
 import pypdfium2 as pdfium
 from psycopg.types.json import Jsonb
 
-from rockingest_engine import blobs, capture, climb_assembly, semantics
+from rockingest_engine import blobs, capture, climb_assembly, operation_modes, semantics
+from rockingest_engine.climb_publication import verified_omissions
 from rockingest_engine.db import canonical, connect, digest, stable_id
-from rockingest_engine.delivery import source_copy
+from rockingest_engine.delivery import owner_deliveries_paused, source_copy
 from rockingest_engine.source_topos import _image_bytes
 from numbered_boulder_pdf import PRIMES, entries, entity, lines, shared_sections, structure
 from numbered_photo_lines import trace
@@ -46,6 +47,12 @@ def register(source, version, original):
     with connect() as db:
         if db.execute("SELECT current_setting('rockingest.qualification', true) AS setting").fetchone()["setting"] != "foreground":
             raise ValueError("foreground qualification requires an isolated engine database")
+        if operation_modes.current(db) != "automatic":
+            raise ValueError("isolated processing mode differs from the frozen automatic policy")
+        if db.execute("SELECT paused FROM settings WHERE id=1").fetchone()["paused"]:
+            raise ValueError("source processing is paused")
+        if owner_deliveries_paused(db):
+            raise ValueError("owner deliveries are paused")
         db.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (source,))
         db.execute("""INSERT INTO sources(id,identity,kind,display_name) VALUES(%s,%s,'file',%s)
             ON CONFLICT(id) DO NOTHING""", (source, "sha256:"+original, "Foreground PDF qualification"))
@@ -243,14 +250,14 @@ def assemble(source, version, owner, readings, observations, verified_appearance
             "missingElements":dict(Counter(reason for item in holds for reason in item["missing"]))}, holds
 
 
-def deliver_ready(source, version, checked, observations, appearances, context, *, climb_id=None, assemblies=None):
+def deliver_ready(source, version, checked, observations, appearances, context, *, climb_id=None, assemblies=None, selection=None):
     if observations.get("sharedRouteChecks",{}).get("policy")!=POLICY:
         raise ValueError("Read and assemble the source under the current shared-route policy before delivery")
     if assemblies is None:
         _,assemblies=assemble(source,version,climb_assembly.snapshot(source),checked,observations,appearances,
                               context,only_climbs={climb_id} if climb_id else None)
     current={r["climbId"]:r["assemblyId"] for r in assemblies if not r["errors"]}
-    result=deliver(version,climb_id=climb_id,current=current)
+    result=deliver(version,climb_id=climb_id,climb_ids=selection,current=current)
     changed=set(result.pop("reassemble"))
     replaced={e["climbId"]:e["id"] for e in result["refusals"] if e["climbId"] in changed}
     result["rebuilt"]=[]
@@ -294,64 +301,87 @@ def deliver_ready(source, version, checked, observations, appearances, context, 
     return result
 
 
-def deliver_source(source,version,fields,observations,appearances,context,holds,climb_id):
+def verified_assemblies(args, owner, checked, observations, media_checks, report, cells, attempted, only_climbs=None):
+    from rockingest_engine import climb_approach_routing as routing, climb_assessment
+    while True:
+        stats,holds=assemble(args.source_id,args.version_id,owner,checked,observations,media_checks,
+                             report["context"],only_climbs=only_climbs)
+        with connect() as db:
+            asks=db.execute("""SELECT * FROM units WHERE version_id=%s AND (kind='climb_approach_route'
+                OR (kind IN ('climb_assess','climb_verify_absence') AND input->'elements' IN ('["name"]'::jsonb,'["line"]'::jsonb)))
+                AND receipt IS NULL ORDER BY ordinal""",(args.version_id,)).fetchall()
+        asks=[u for u in asks if u["id"] not in attempted]
+        if not asks:
+            return stats,holds
+        for unit in asks:
+            attempted.add(unit["id"])
+            if unit["kind"]!="climb_approach_route":
+                if unit["input"]["elements"]==["name"]:
+                    answer=assess_name(unit,observations,cells,args.sha256)
+                else:
+                    answer=assess_variant_line(args.pdf,unit,observations,media_checks,cells,args.sha256)
+                if answer:
+                    with connect() as db:
+                        climb_assessment.commit(db,unit,answer,dispatch=False)
+                section="nameAssessments" if unit["input"]["elements"]==["name"] else "lineAssessments"
+                report[section].append({"unit":str(unit["id"]),"kind":unit["kind"],"answered":bool(answer)})
+                continue
+            try:
+                result=routing.perform(unit)
+                with connect() as db:
+                    routing.commit(db,unit,result,dispatch=False)
+                report["routing"].append({"operation":unit["input"]["operation"],"resultSha256":result["resultSha256"]})
+            except (ValueError,RuntimeError,httpx.HTTPError) as error:
+                report["routing"].append({"operation":unit["input"]["operation"],"error":str(error)[:200]})
+
+
+def deliver_source(source,version,fields,observations,appearances,context,holds,climb_id,prepare):
     result=deliver_ready(source,version,fields,observations,appearances,context,climb_id=climb_id,assemblies=holds)
     if climb_id:
         return result
-    # The owner resolves a variant or a shared position only after its partner
-    # exists. Each pass must satisfy another real dependency to earn a next pass.
-    visited=set()
     current={h["climbId"]:h for h in holds}
-    pending=holds
+    failures={f["climbId"]:f for f in result["refusals"]}
+    confirmed={r["climbId"] for r in result["receipts"]}
+    dependencies={"variant_identity_pending","related_climb_acceptance_outstanding"}
+    retryable={"climb_owner_changed","climb_evidence_changed"}
     while True:
-        waiting={h["climbId"] for h in pending if any(e in h["errors"] for e in (
-            "variant_identity_pending","related_climb_acceptance_outstanding"))}
-        if not waiting or frozenset(waiting) in visited:
+        waiting={key for key,h in current.items() if dependencies.intersection(h["errors"])}
+        waiting.update(key for key,f in failures.items() if f["code"] in retryable)
+        if not waiting:
             break
-        visited.add(frozenset(waiting))
-        _,pending=assemble(source,version,climb_assembly.snapshot(source),fields,observations,appearances,context,only_climbs=waiting)
-        for h in pending:
-            current[h["climbId"]]=h
-            if h["errors"]:
-                continue
-            sent=deliver_ready(source,version,fields,observations,appearances,context,climb_id=h["climbId"],assemblies=[h])
-            for field in ("pending","posts"):
-                result[field]+=sent[field]
-            for field in ("receipts","refusals","rebuilt"):
-                result[field].extend(sent[field])
+        # An accepted sibling changes the inputs to both assembly and source
+        # verification. A fresh assembly can ask a new absence question.
+        _,prepared=prepare(climb_assembly.snapshot(source),only_climbs=waiting)
+        current.update((h["climbId"],h) for h in prepared)
+        if not any(not h["errors"] for h in prepared):
+            break
+        sent=deliver_ready(source,version,fields,observations,appearances,context,
+                           assemblies=prepared,selection=waiting)
+        for name in ("pending","posts"):
+            result[name]+=sent[name]
+        for name in ("receipts","rebuilt"):
+            result[name].extend(sent[name])
+        recovered={row["climbId"] for row in sent["receipts"]}
+        for key in recovered:
+            failures.pop(key,None)
+        failures.update((row["climbId"],row) for row in sent["refusals"])
+        # Only a further owner acknowledgement can unblock another pass. A
+        # refusal with no progress returns to the caller with its exact reason.
+        if not recovered-confirmed:
+            break
+        confirmed.update(recovered)
+    result["refusals"]=list(failures.values())
     holds[:]=current.values()
     return result
 
 
 def owner_outcomes(snapshot,version,original):
-    records={s["record"]["id"]:s["record"] for s in snapshot["records"]}
-    published={(r["climbId"],pub["photoSha256"]) for record in records.values() for m in record["media"]
-               if (pub:=m.get("publication")) for r in pub["routes"] if r["labelDrawn"] and r["climbId"] in pub["expectedClimbIds"]}
     with connect() as db:
-        verified={str(r["id"]) for r in db.execute("""SELECT id FROM units WHERE version_id=%s AND kind='climb_verify_absence'
-            AND receipt->>'absenceVerified'='true'""",(version,))}
-    omitted=[]
-    variant_lines=[]
-    for item in snapshot["imports"]:
-        record=records[item["id"]]
-        details=record.get("climb") or {}
-        proof=details.get("omissions",[])
-        drawings=details.get("drawings",[])
-        if (not item["complete"] and not record["name"] and not details.get("processing") and len(proof)==1
-                and proof[0]["element"]=="name" and proof[0]["assessmentId"] in verified
-                and proof[0]["sourceDocumentId"]==version and proof[0]["sourceSha256"]==original and drawings
-                and all((item["id"],d["photoSha256"]) in published for d in drawings)):
-            omitted.append(item["id"])
-        main=records.get(record.get("variantOfId"),{})
-        if (not item["complete"] and main and main.get("parentId")==record.get("parentId") and not drawings
-                and not details.get("processing") and len(proof)==1 and proof[0]["element"]=="line"
-                and proof[0]["assessmentId"] in verified and proof[0]["sourceDocumentId"]==version
-                and proof[0]["sourceSha256"]==original):
-            photos={m["sha256"] for m in record["media"] if (m.get("preparation") or {}).get("sourceDocumentId")==version}
-            if photos & {m["sha256"] for m in main["media"]}:
-                variant_lines.append(item["id"])
+        omissions=verified_omissions(db,snapshot,version,original)
+    omitted={climb for climb,proof in omissions.items() if proof["element"]=="name"}
+    variant_lines={climb for climb,proof in omissions.items() if proof["element"]=="line"}
     counted=sum(item["complete"] for item in snapshot["imports"])
-    pending_ids={r["id"] for r in snapshot["imports"] if not r["complete"]}-set(omitted)-set(variant_lines)
+    pending_ids={r["id"] for r in snapshot["imports"] if not r["complete"]}-omitted-variant_lines
     return dict(after=len(snapshot["imports"]),complete=counted,verifiedSourceNameOmissions=len(omitted),
                 verifiedVariantLineOmissions=len(variant_lines),
                 awaitingVerification=len(pending_ids), pendingClimbIds=sorted(pending_ids))
@@ -433,45 +463,16 @@ def main():
         phase = "prepare original and cleaned assets at RockDB"
         report["media"]=prepare_assets(args.version_id)
         phase = "assemble approved source observations"
-        from rockingest_engine import climb_approach_routing as routing, climb_assessment
-        report["routing"]=[]
-        report["nameAssessments"]=[]
-        report["lineAssessments"]=[]
+        report.update(routing=[],nameAssessments=[],lineAssessments=[])
         cells,_,_=table_cells(args.pdf)
         attempted=set()
-        while True:
-            report["assembly"], holds = assemble(args.source_id,args.version_id,before,checked,observations,media_checks,report["context"])
-            with connect() as db:
-                asks=db.execute("""SELECT * FROM units WHERE version_id=%s AND (kind='climb_approach_route'
-                    OR (kind IN ('climb_assess','climb_verify_absence') AND input->'elements' IN ('["name"]'::jsonb,'["line"]'::jsonb)))
-                    AND receipt IS NULL ORDER BY ordinal""",(args.version_id,)).fetchall()
-            asks=[u for u in asks if u["id"] not in attempted]
-            if not asks:
-                break
-            for unit in asks:
-                attempted.add(unit["id"])
-                if unit["kind"]!="climb_approach_route":
-                    if unit["input"]["elements"]==["name"]:
-                        answer=assess_name(unit,observations,cells,args.sha256)
-                    else:
-                        answer=assess_variant_line(args.pdf,unit,observations,media_checks,cells,args.sha256)
-                    if answer:
-                        with connect() as db:
-                            climb_assessment.commit(db,unit,answer,dispatch=False)
-                    section="nameAssessments" if unit["input"]["elements"]==["name"] else "lineAssessments"
-                    report[section].append({"unit":str(unit["id"]),"kind":unit["kind"],"answered":bool(answer)})
-                    continue
-                try:
-                    result=routing.perform(unit)
-                    with connect() as db:
-                        routing.commit(db,unit,result,dispatch=False)
-                    report["routing"].append({"operation":unit["input"]["operation"],"resultSha256":result["resultSha256"]})
-                except (ValueError,RuntimeError,httpx.HTTPError) as error:
-                    report["routing"].append({"operation":unit["input"]["operation"],"error":str(error)[:200]})
+        def prepare(owner, only_climbs=None):
+            return verified_assemblies(args,owner,checked,observations,media_checks,report,cells,attempted,only_climbs)
+        report["assembly"],holds=prepare(before)
         phase = "deliver sealed climbs and reconcile receipts"
         save(args.output/"assembly-holds.json",holds)
         report["delivery"] = deliver_source(args.source_id,args.version_id,checked,observations,media_checks,
-                                            report["context"],holds,args.deliver_climb)
+                                            report["context"],holds,args.deliver_climb,prepare)
         save(args.output/"assembly-holds.json",holds)
         report["assembly"]["assemblyErrors"]=dict(Counter(err.split(":")[0] for h in holds for err in h["errors"]))
         report["assembly"]["missingElements"]=dict(Counter(field for h in holds for field in h["missing"]))
@@ -489,6 +490,8 @@ def main():
             save(args.output/"owner-after.json",after)
             report["owner"]={"before":len(before["imports"]) if "before" in locals() else None,**outcome}
             with connect() as db:
+                if "version" in locals():
+                    climb_assembly.reconcile_inventory(db,version,after)
                 report["provider"] = db.execute("""SELECT (SELECT count(*) FROM agent_attempts a JOIN units u ON u.id=a.unit_id
                     WHERE u.version_id=%s) AS attempts, count(*) AS entries, coalesce(sum(e.settled_microusd),0)::bigint AS "settledMicroUsd",
                     count(*) FILTER(WHERE e.settled_microusd IS NULL) AS unsettled

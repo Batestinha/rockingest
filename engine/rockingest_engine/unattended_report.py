@@ -22,6 +22,49 @@ def policy(configuration):
         'routing':configuration['routing']}
 
 
+def source_observation(db,source):
+    version=source['versionId']
+    original=db.execute('''SELECT v.current,v.sha256,v.source_id,v.capture_closed,s.retired_at
+        FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=%s''',(version,)).fetchone()
+    if not original or str(original['source_id'])!=source['sourceId']:
+        raise ValueError('frozen_source_version_missing')
+    work=db.execute('SELECT state,count(*) n FROM climb_work WHERE source_id=%s AND version_id=%s GROUP BY state',
+        (source['sourceId'],version)).fetchall()
+    units=db.execute('''SELECT count(*) n FROM units WHERE version_id=%s AND receipt IS NULL''',(version,)).fetchone()['n']
+    roots=db.execute("""SELECT count(*) FILTER(WHERE state<>'complete') open,
+        count(*) FILTER(WHERE technical_blocker IS NOT NULL) blocked
+        FROM interpretation_units WHERE version_id=%s""",(version,)).fetchone()
+    dependencies=db.execute('''SELECT count(DISTINCT r.id) n FROM climb_work w
+        JOIN climb_dependencies d ON d.work_id=w.id AND d.blocking AND d.generation='''+current_generation_sql()+'''
+        JOIN climb_requirements r ON r.id=d.requirement_id WHERE w.source_id=%s AND w.version_id=%s
+        AND w.state NOT IN ('withdrawn','superseded') AND (r.state NOT IN ('verified','absent') OR r.receipt IS NULL)''',
+        (source['sourceId'],version)).fetchone()['n']
+    delivered=db.execute('''SELECT DISTINCT ON(climb_id) climb_id,payload_sha256,receipt,delivered_at
+        FROM climb_outbox WHERE version_id=%s AND state='delivered' ORDER BY climb_id,revision DESC''',(version,)).fetchall()
+    owner=db.execute('SELECT inventory,checked_at,publication_observation FROM climb_reconciliation WHERE source_id=%s',
+        (source['sourceId'],)).fetchone()
+    valid=[r for r in delivered if r['receipt'] and r['receipt'].get('payloadSha256')==r['payload_sha256']]
+    imported=[{'climbId':r['climb_id'],'payloadSha256':r['payload_sha256'],
+            'receiptId':r['receipt'].get('id'),'at':r['delivered_at'].isoformat() if r['delivered_at'] else None}
+        for r in valid if r['receipt'].get('operation')=='UPSERT']
+    inventory=(owner or {}).get('inventory') or []
+    observed=(owner or {}).get('publication_observation') or {}
+    if (observed.get('sourceVersion'),observed.get('sourceSha256'))!=(version,source['originalSha256']):
+        observed={}
+    omissions=observed.get('verifiedOmissions',{})
+    return {'sourceId':source['sourceId'],'versionId':version,
+        'originalSha256':original['sha256'],'current':original['current'],'retired':bool(original['retired_at']),
+        'captureClosed':original['capture_closed'],'work':{r['state']:r['n'] for r in work},
+        'openUnits':units,'openRoots':roots['open'],'blockedRoots':roots['blocked'],
+        'unresolvedRequirements':dependencies,'receipts':imported,'invalidReceipts':len(delivered)-len(valid),
+        'ownerReceivedIds':sorted(r['id'] for r in inventory),
+        'ownerIds':sorted(r['id'] for r in inventory if r.get('complete') or r['id'] in omissions),
+        'ownerCompleteIds':sorted(r['id'] for r in inventory if r.get('complete')),
+        'verifiedSourceOmissionIds':sorted(omissions),
+        'ownerContentSha256':observed.get('ownerContentSha256'),
+        'ownerCheckedAt':owner['checked_at'].isoformat() if owner else None}
+
+
 def snapshot(db, manifest, cursor=None):
     db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY')
     settings=db.execute('SELECT configuration,paused,operation_mode FROM settings WHERE id=1').fetchone()
@@ -32,38 +75,7 @@ def snapshot(db, manifest, cursor=None):
         'policySha256':digest([policy(settings['configuration']),{k:v['monthlyLimit'] for k,v in budgets.items()}]),'paused':settings['paused'],
         'operationMode':settings['operation_mode'],'accounts':policy(settings['configuration'])['accounts'],
         'budgets':budgets,'sources':[]}
-    for source in manifest['sources']:
-        version=source['versionId']
-        original=db.execute('''SELECT v.current,v.sha256,v.source_id,v.capture_closed,s.retired_at
-            FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.id=%s''',(version,)).fetchone()
-        if not original or str(original['source_id'])!=source['sourceId']:
-            raise ValueError('frozen_source_version_missing')
-        work=db.execute('SELECT state,count(*) n FROM climb_work WHERE source_id=%s AND version_id=%s GROUP BY state',
-            (source['sourceId'],version)).fetchall()
-        units=db.execute('''SELECT count(*) n FROM units WHERE version_id=%s AND receipt IS NULL''',(version,)).fetchone()['n']
-        roots=db.execute("""SELECT count(*) FILTER(WHERE state<>'complete') open,
-            count(*) FILTER(WHERE technical_blocker IS NOT NULL) blocked
-            FROM interpretation_units WHERE version_id=%s""",(version,)).fetchone()
-        dependencies=db.execute('''SELECT count(DISTINCT r.id) n FROM climb_work w
-            JOIN climb_dependencies d ON d.work_id=w.id AND d.blocking AND d.generation='''+current_generation_sql()+'''
-            JOIN climb_requirements r ON r.id=d.requirement_id WHERE w.source_id=%s AND w.version_id=%s
-            AND w.state NOT IN ('withdrawn','superseded') AND (r.state NOT IN ('verified','absent') OR r.receipt IS NULL)''',
-            (source['sourceId'],version)).fetchone()['n']
-        delivered=db.execute('''SELECT DISTINCT ON(climb_id) climb_id,payload_sha256,receipt,delivered_at
-            FROM climb_outbox WHERE version_id=%s AND state='delivered' ORDER BY climb_id,revision DESC''',(version,)).fetchall()
-        owner=db.execute('SELECT inventory,checked_at FROM climb_reconciliation WHERE source_id=%s',
-            (source['sourceId'],)).fetchone()
-        valid=[r for r in delivered if r['receipt'] and r['receipt'].get('payloadSha256')==r['payload_sha256']]
-        imported=[{'climbId':r['climb_id'],'payloadSha256':r['payload_sha256'],
-                'receiptId':r['receipt'].get('id'),'at':r['delivered_at'].isoformat() if r['delivered_at'] else None}
-            for r in valid if r['receipt'].get('operation')=='UPSERT' and r['receipt'].get('complete') is True]
-        result['sources'].append({'sourceId':source['sourceId'],'versionId':version,
-            'originalSha256':original['sha256'],'current':original['current'],'retired':bool(original['retired_at']),
-            'captureClosed':original['capture_closed'],'work':{r['state']:r['n'] for r in work},
-            'openUnits':units,'openRoots':roots['open'],'blockedRoots':roots['blocked'],
-            'unresolvedRequirements':dependencies,'receipts':imported,'invalidReceipts':len(delivered)-len(valid),
-            'ownerIds':sorted(r['id'] for r in (owner or {}).get('inventory',[]) if r.get('complete')),
-            'ownerCheckedAt':owner['checked_at'].isoformat() if owner else None})
+    result['sources']=[source_observation(db,source) for source in manifest['sources']]
     upper=db.execute('SELECT coalesce(max(id),0) id FROM audit').fetchone()['id']
     rows=db.execute('''SELECT id,action,resource_id FROM audit WHERE id>%s AND id<=%s
         ORDER BY id LIMIT 10000''',(cursor if cursor is not None else upper,upper)).fetchall()
@@ -85,8 +97,9 @@ def pending_work(row):
 
 
 def operationally_complete(row):
-    return bool(row['captureClosed'] and not pending_work(row) and not row['invalidReceipts']
-        and {r['climbId'] for r in row['receipts']}<=set(row['ownerIds']))
+    receipts={r['climbId'] for r in row['receipts']}
+    return bool(receipts and row.get('ownerContentSha256') and row['captureClosed'] and not pending_work(row)
+        and not row['invalidReceipts'] and receipts==set(row['ownerIds'])==set(row.get('ownerReceivedIds',())))
 
 
 def completion_evidence(manifest, baseline, observation):
@@ -108,7 +121,8 @@ def output_digest(observation):
     # owner-confirmed identity must still be the output seen before deadline.
     return digest(sorted(({'sourceId':s['sourceId'],'versionId':s['versionId'],
         'receipts':sorted(s['receipts'],key=lambda r:r['climbId']),
-        'ownerIds':sorted(s['ownerIds'])} for s in observation['sources']),key=lambda s:s['sourceId']))
+        'ownerIds':sorted(s['ownerIds']),'ownerContentSha256':s.get('ownerContentSha256')}
+        for s in observation['sources']),key=lambda s:s['sourceId']))
 
 
 def evaluate(manifest, baseline, current, *, actor_events=(), comparison=None, prior_failures=(), completed=None):
@@ -141,7 +155,11 @@ def evaluate(manifest, baseline, current, *, actor_events=(), comparison=None, p
         pending=pending_work(row)
         complete=operationally_complete(row)
         sources.append({'sourceId':identifier,'newImports':len(delivered-before),'deliveredTotal':len(delivered),
-            'ownerConfirmedTotal':len(delivered&owner),'pending':pending,'operationallyComplete':complete,
+            'ownerReceivedTotal':len(delivered & set(row.get('ownerReceivedIds',row['ownerIds']))),
+            'ownerConfirmedTotal':len(delivered&owner),
+            'ownerCompleteTotal':len(delivered & set(row.get('ownerCompleteIds',row['ownerIds']))),
+            'verifiedSourceOmissionTotal':len(delivered & set(row.get('verifiedSourceOmissionIds',()))),
+            'pending':pending,'operationallyComplete':complete,
             'remaining':{k:row[k] for k in ('work','openUnits','openRoots','blockedRoots','unresolvedRequirements')}})
     if set(frozen)!={s['sourceId'] for s in sources}:failures.append('source_inventory_changed')
     if completion_evidence(manifest,baseline,current):completed=current

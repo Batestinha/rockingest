@@ -1,0 +1,152 @@
+{
+  "scope": "Isolated Baía empty-start engineering trials",
+  "admittedCandidate": "baee7b90",
+  "sourceVersion": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+  "formalQualificationStarted": false,
+  "trials": [
+    {
+      "startedAt": "2026-11-29T03:22:03.156259+00:00",
+      "finishedAt": "2026-11-29T03:22:22.173052+00:00",
+      "elapsedSeconds": 19.02,
+      "status": "incomplete",
+      "provider": {
+        "attempts": 0,
+        "entries": 0,
+        "settledMicroUsd": 0,
+        "unsettled": 0
+      },
+      "baselineObservationSha256": "22291c5984afe48af822f2d7d1092b4d6ec4eef4969ddf7275d2b9b274a1ca93",
+      "runSha256": "f3ce8f6f36648dda0215165db31d5d828e09692726b8e591a04d6a03efda69d7",
+      "initialOwnerSha256": "036cef31a23c7f6a2e693ca3251961cd10c056d40afdf16f8b6082ad15d3ad83",
+      "finalOwnerSha256": "036cef31a23c7f6a2e693ca3251961cd10c056d40afdf16f8b6082ad15d3ad83",
+      "initialCounts": {
+        "engine_verified": {
+          "sources": 0,
+          "versions": 0,
+          "facts": 0,
+          "climb_outbox": 0,
+          "provider_spend_entries": 0
+        },
+        "climbing": {
+          "climbing.records": 0,
+          "climbing.climb_deliveries": 0
+        },
+        "catalog": {
+          "catalog.climb_assets": 0
+        },
+        "platform": {
+          "iam.rockingest_automatic_authorizations": 0
+        },
+        "rockdev": {
+          "rockdev.climbing_cache": 0,
+          "rockdev.topo_lines": 0,
+          "rockdev.drawing_revisions": 0,
+          "rockdev.source_topo_inbox": 0
+        }
+      },
+      "receivedAtStart": 0,
+      "receivedAtFinish": 0,
+      "ownerCompleteAtFinish": 0,
+      "acceptedDeliveryKeys": 0,
+      "posts": 0,
+      "failure": {
+        "phase": "verify printed cells and request automatic approval",
+        "reason": "isolated processing mode differs from the frozen automatic policy",
+        "type": "ValueError"
+      }
+    },
+    {
+      "startedAt": "2026-11-29T03:24:31.856620+00:00",
+      "finishedAt": "2026-11-29T03:40:04.642099+00:00",
+      "elapsedSeconds": 932.79,
+      "status": "incomplete",
+      "provider": {
+        "attempts": 0,
+        "entries": 0,
+        "settledMicroUsd": 0,
+        "unsettled": 0
+      },
+      "baselineObservationSha256": "a9f7b3d7c83dd33dcdfc190bd43bbb662d690ff6dfe5dea8e700226640f36c4e",
+      "runSha256": "b2c3bcc6115fb7f9ed1a36e2f6ab4b2f04273925e8c109defc61981909bea9bd",
+      "initialOwnerSha256": "036cef31a23c7f6a2e693ca3251961cd10c056d40afdf16f8b6082ad15d3ad83",
+      "finalOwnerSha256": "a4360cf6fc903f11c9ab0f00a646bdf216a991880c2d6fef03da38e7c836d0cc",
+      "initialCounts": {
+        "engine_verified": {
+          "sources": 0,
+          "versions": 0,
+          "facts": 0,
+          "climb_outbox": 0,
+          "provider_spend_entries": 0
+        },
+        "climbing": {
+          "climbing.records": 0,
+          "climbing.climb_deliveries": 0
+        },
+        "catalog": {
+          "catalog.climb_assets": 0
+        },
+        "platform": {
+          "iam.rockingest_automatic_authorizations": 0
+        },
+        "rockdev": {
+          "rockdev.climbing_cache": 0,
+          "rockdev.topo_lines": 0,
+          "rockdev.drawing_revisions": 0,
+          "rockdev.source_topo_inbox": 0
+        }
+      },
+      "receivedAtStart": 0,
+      "receivedAtFinish": 137,
+      "ownerCompleteAtFinish": 0,
+      "acceptedDeliveryKeys": 137,
+      "posts": 137,
+      "failure": "Incomplete delivery and publication",
+      "initialMode": "automatic",
+      "refused": [
+        {
+          "climbId": "5c62d9f0-f609-5be5-a380-e18bf2aa29fc",
+          "code": "climb_owner_changed",
+          "id": "632ce236-d281-585b-b7cd-673451be824f"
+        },
+        {
+          "climbId": "e5d84a0f-a71f-5a78-a5c2-bcf5c289d143",
+          "code": "climb_owner_changed",
+          "id": "b4818187-d199-57a3-8ddb-0e3848a9bd03"
+        }
+      ],
+      "missing": [
+        {
+          "climbId": "e9c83324-1562-52b5-aaec-af6cba1f72ba",
+          "entry": "P14",
+          "cause": "A new source name check remained pending after the related climb was accepted."
+        },
+        {
+          "climbId": "2fb287e3-1a4f-5b2d-a470-9e4498a35040",
+          "entry": "Americanóide",
+          "cause": "A new source line check remained pending after its parent was accepted."
+        },
+        {
+          "climbId": "5c62d9f0-f609-5be5-a380-e18bf2aa29fc",
+          "entry": "T6 Tintin",
+          "cause": "The region revision on the last sealed attempt was 11. Rockexplorer held revision 14."
+        },
+        {
+          "climbId": "e5d84a0f-a71f-5a78-a5c2-bcf5c289d143",
+          "entry": "S5 Logical Progression",
+          "cause": "The region revision on the last sealed attempt was 13. Rockexplorer held revision 14."
+        }
+      ],
+      "assemblySha256": "648c97ff1ff726d3a51b31729fe4a60041a194692035458a3988ba5b5f09e758",
+      "nativeServiceIntervention": {
+        "observedAt": "2026-11-29T03:38:44.343975+00:00",
+        "dependency": "The isolated Drawpile service started without its deployed service account and server policy.",
+        "acceptedClimbs": 116,
+        "nativeRevisions": 0,
+        "retryingDocuments": 5,
+        "intervention": "Restore the isolated Drawpile service startup configuration using its native server and accounts API.",
+        "receiptSha256": "9c152aa2fdbe933d1bac1a6c704847f20c49d816c5cb5f979467528049002d65"
+      }
+    }
+  ]
+}

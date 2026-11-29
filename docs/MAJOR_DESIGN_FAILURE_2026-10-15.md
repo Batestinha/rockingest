@@ -258,3 +258,24 @@ line. All 142 native line appearances matched both the rendered ink and the
 recording attributable to that climb. The access, parking, approach, safety
 and restriction checks passed. No model-provider calls were made. Production
 automation remained retired at this checkpoint. [Comparison by climb, drawing and boulder](evidence/baia-full-receiver-comparison-2026-11-29.json).
+
+### Empty-start Baía trials
+
+The first trial started with empty source and receiver stores. Its test setup
+omitted the automatic-mode settings row. The importer stopped after 19 seconds
+and delivered zero climbs.
+
+The second trial started with automatic mode enabled and all 13 checked
+counts at zero across the five services. Rockexplorer acknowledged 137 of
+141 climbs in 15 minutes 33 seconds. Two acknowledgements from related climbs
+had opened new evidence checks. Rockingest left the name check for P14 and
+the line check for Americanóide unfinished. The envelopes for Tintin and
+Logical Progression referred to earlier revisions of their shared region.
+The receiver rejected both.
+
+The isolated Drawpile server had also started without its service account.
+At the repair, Rockexplorer had acknowledged 116 climbs and RockDev had
+published zero native drawing revisions. Engineering restored the account
+through Drawpile's service API. The existing retry queue subsequently
+provisioned drawings. Both trials failed unattended acceptance.
+[Starting counts, missing climbs, intervention and receipt hashes](evidence/baia-empty-start-failures-2026-11-29.json).

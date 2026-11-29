@@ -73,6 +73,12 @@ matched all 140 numbered climbs, the named variant, 142 published line
 appearances and all 34 approximate boulder locations. This isolated run
 started with 141 imports already present. [Full receiver comparison](docs/evidence/baia-full-receiver-comparison-2026-11-29.json).
 
+The next two trials used empty stores. The first stopped in 19 seconds
+because automatic mode was missing from the test setup. The second delivered
+137 of 141 entries in 15 minutes 33 seconds. Two source checks remained
+pending and two submissions used stale region revisions. Drawpile needed its
+service account restored during the trial. [Empty-start results](docs/MAJOR_DESIGN_FAILURE_2026-10-15.md#empty-start-baía-trials).
+
 ## Product promise
 
 The agreed qualification required all three frozen sources to reach complete,
