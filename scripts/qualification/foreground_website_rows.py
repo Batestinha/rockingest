@@ -1,0 +1,499 @@
+"""Stage and assemble independently corroborated website readings on isolated RockSuite peers."""
+import argparse
+import hashlib
+import io
+import json
+import re
+from collections import Counter
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import UUID
+from zipfile import ZipFile
+
+import numpy as np
+import httpx
+from bs4 import BeautifulSoup
+from PIL import Image
+from psycopg.types.json import Jsonb
+from rockingest_engine import blobs, climb_approach_routing, climb_assembly, climb_assets, operation_modes, semantics, source_maps
+from rockingest_engine.climb_readiness import settled_subjects
+from rockingest_engine.db import connect, digest, stable_id
+from rockingest_engine.delivery import owner_deliveries_paused
+from rockingest_engine.web_sector_reading import described_rocks, normalized, place_name, published_restrictions, read_sector
+from foreground_delivery import deliver, reconcile_deliveries
+from foreground_verified_text import approve, persist, register_entities
+from read_sector_website import captured
+from read_website_photos import body
+from website_photo_sources import checked_plates, matched_views, register_photo, visual_fields
+from website_illustrations import printed_access_map
+from website_printed_grades import registered_grades
+from website_clean_photo import prepare as prepare_photos
+from website_rock_faces import marked_faces
+
+
+RECIPE = "website-publisher-row-v1"
+
+
+def version_record(source, edition, sha, base, receipt, settings):
+    with connect() as db:
+        if db.execute("SELECT current_setting('rockingest.qualification', true) AS env").fetchone()["env"] != "foreground":
+            raise ValueError("An isolated foreground database is required")
+        if operation_modes.current(db) != "automatic" or owner_deliveries_paused(db):
+            raise ValueError("The foreground environment is not in automatic delivery mode")
+        if (receipt["sourceDocumentId"] != edition or receipt["sha256"] != sha or
+                receipt["sizeBytes"] != blobs.path(sha).stat().st_size or
+                receipt["receiptSha256"] != digest({k: v for k, v in receipt.items() if k != "receiptSha256"})):
+            raise ValueError("RockDB source copy does not match the selected archive")
+        db.execute("INSERT INTO sources(id,identity,kind,display_name) VALUES (%s,%s,'web',%s) ON CONFLICT DO NOTHING",
+                   (source, base, base))
+        db.execute("""INSERT INTO versions(id,source_id,number,sha256,original_blob,media_type)
+                    VALUES (%s,%s,1,%s,%s,'application/zip') ON CONFLICT DO NOTHING""", (edition, source, sha, sha))
+        version = db.execute("SELECT * FROM versions WHERE id=%s AND source_id=%s AND current", (edition, source)).fetchone()
+        if not version or version["original_blob"] != sha or version["sha256"] != sha:
+            raise ValueError("Different edition registered for this source")
+        if settings:
+            if (settings["sourceId"],settings["sourceVersionId"],settings["sha256"],settings["kind"]) != (source,edition,sha,"web"):
+                raise ValueError("Source settings do not identify the sealed website edition")
+            if settings["autoPublish"] not in (None,True,False) or type(settings["archiveCaptureClosed"]) is not bool:
+                raise ValueError("Invalid source settings")
+            source_fields = (settings["identity"],settings["displayName"],settings["autoPublish"],settings["sourcePublicationDate"])
+            db.execute("""UPDATE sources SET (identity,display_name,auto_publish,publication_date)=(%s,%s,%s,%s)
+                WHERE id=%s AND (identity,display_name,auto_publish,publication_date) IS DISTINCT FROM (%s,%s,%s,%s)""",
+                       (*source_fields,source,*source_fields))
+            vfields = (settings["archiveCaptureClosed"],settings["versionPublicationDate"])
+            db.execute("""UPDATE versions SET (capture_closed,publication_date)=(%s,%s)
+                WHERE id=%s AND (capture_closed,publication_date) IS DISTINCT FROM (%s,%s)""",(*vfields,edition,*vfields))
+            version = db.execute("SELECT * FROM versions WHERE id=%s", (edition,)).fetchone()
+        db.execute("INSERT INTO source_copy_receipts(version_id,receipt) VALUES (%s,%s) ON CONFLICT DO NOTHING",
+                   (edition, Jsonb(receipt)))
+        return version
+
+
+def register_page(db, version, doc, number):
+    edition = str(version["id"])
+    unit = stable_id(edition, RECIPE, doc["url"])
+    page_id = stable_id(edition, "published-page", doc["url"])
+    original = doc["originalSha256"]
+    text = "\n".join(b["text"] for b in doc["blocks"])
+    db.execute("""INSERT INTO units(id,version_id,kind,input_key,input,receipt,completed_at)
+                VALUES (%s,%s,'foreground_capture',%s,%s,%s,now()) ON CONFLICT DO NOTHING""",
+               (unit, edition, doc["url"], Jsonb({"sourceUrl": doc["url"]}),
+                Jsonb({"rawHtml": original, "assembledHtml": doc.get("assembledHtmlSha256"), "text": blobs.put(text.encode())})))
+    db.execute("""INSERT INTO pages(id,version_id,unit_id,number,title,text,url,blob,sha256)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+               (page_id, edition, unit, number, doc["title"], text, doc["url"], original, original))
+    page = db.execute("SELECT * FROM pages WHERE id=%s", (page_id,)).fetchone()
+    if not page or page["sha256"] != original or page["text"] != text:
+        raise ValueError("A previously staged page differs from the source")
+    return page, unit
+
+
+def fields_for(db, version, unit, entity, subject, cite, values, counts, *, placement=None):
+    for field, value in values.items():
+        fact_id = stable_id(entity["key"], RECIPE, field, value, digest(cite))
+        fact = {"id": fact_id, "page_id": cite["pageId"], "subject_key": entity["key"], "subject_kind": entity["kind"],
+                "subject_name": entity["name"], "field": field, "value": value, "citation": cite,
+                "fact_sha256": digest([entity["key"], field, value, cite])}
+        persist(db, version, unit, fact, subject, recipe=RECIPE, slot=field+":"+placement if placement else None)
+        counts[field] += 1
+
+
+def parent_relation(parent):
+    return {"schemaVersion": 1, "contract": "source.subject-relation.v1", "relation": "parent",
+            "targetSourceSubjectId": parent["sourceSubjectId"]}
+
+
+def restriction_readings(archive, docs, sector_id):
+    readings = {}
+    for _, doc in docs:
+        bindings = {tuple(g["binding"][:2]) for b in doc["blocks"] if (g := b.get("galleryItem"))}
+        if len(bindings) != 1:
+            return {}
+        collection, key = bindings.pop()
+        if key != sector_id:
+            return {}
+        soup = BeautifulSoup(body(archive, doc["assembledHtmlSha256"]), "html.parser")
+        script = soup.find("script", id="wix-warmup-data", type="application/json")
+        if not script or not script.string:
+            return {}
+        store = json.loads(script.string).get("appsWarmupData", {}).get("dataBinding", {}).get("dataStore", {})
+        record = store.get("recordsByCollectionId", {}).get(collection, {}).get(key, {})
+        reading = published_restrictions(doc, record)
+        if not reading:
+            return {}
+        readings[doc["url"]] = {**reading, "collection": collection, "rowId": key,
+                                "assembledHtmlSha256": doc["assembledHtmlSha256"]}
+    return readings
+
+
+def physical_context(db, version, page, unit, doc, counts, source_names, photographed):
+    headings = [b for b in doc["blocks"] if b["kind"] == "heading" and len(b["headings"]) == 1]
+    if len(headings) != 1:
+        return {}, None
+    heading = headings[0]
+    name = heading["text"]
+    binding_ids = {g["binding"][1] for b in doc["blocks"] if (g := b.get("galleryItem"))}
+    if len(binding_ids) != 1:
+        return {}, None
+    this_sector = next(iter(binding_ids))
+    def place(kind, original, parent=None, *, name=name, key=None, locator=None):
+        cite = semantics.citation(page, original["text"])
+        cite["locator"].update(domPath=original["domPath"], publishedSectorRecord=this_sector)
+        if locator:
+            cite["locator"].update(locator)
+        entity_key = stable_id(str(version["id"]), RECIPE, kind, this_sector, key) if key else stable_id(str(version["id"]), RECIPE, kind, this_sector)
+        entity = {"key": entity_key, "kind": kind, "name": name,
+                  "label": "", "parent_key": parent["key"] if parent else None, "path": [kind, this_sector], "citation": cite}
+        subject = register_entities(db, {"entities": [entity]}, version)[entity["key"]]
+        values = {"name": name}
+        if key:
+            values["source_description"] = original["text"]
+        if parent:
+            values["subject_relation"] = parent_relation(parent)
+        fields_for(db, version, unit, entity, subject, cite, values, counts)
+        return {**entity, "sourceSubjectId": subject}
+    sector = place("sector", heading)
+    cliff_words = re.compile(r"\b(?:falésia d[oa]|cliff (?:of )?)\s*" + re.escape(name) + r"\b", re.I)
+    source = next((b for b in doc["blocks"] if b["kind"] == "text" and cliff_words.search(b["text"])), None)
+    cliff = place("cliff", source, sector) if source else None
+    places = {}
+    blocks = {b["key"]: b for b in doc["blocks"]}
+    for key, definition in described_rocks(doc["blocks"]).items():
+        matches = [n for n in source_names if place_name(n) == key]
+        if len(matches) != 1 or (cliff and place_name(cliff["name"]) == key):
+            continue
+        b = {**blocks[definition["block"]], "text": definition["text"]}
+        places[matches[0]] = place(definition["kind"], b, sector, name=matches[0], key=key)
+    for place_name_key, proof in photographed.items():
+        if place_name_key in places:
+            continue
+        defining = {**blocks[proof["block"]],"text":proof["text"]}
+        places[place_name_key] = place("cliff",defining,sector,name=place_name_key,key=normalized(place_name_key),
+                                       locator={"photographedFace":proof})
+    return {"sector": sector, "mainCliff": cliff, "rocks": places}, this_sector
+
+
+def row_parent(context, place, views, plates):
+    cliff = context["mainCliff"]
+    if cliff and normalized(place) == normalized(cliff["name"]):
+        return cliff
+    rock = context["rocks"].get(place)
+    if rock and rock["kind"] == "cliff":
+        return rock
+    if rock and any(normalized(plates[slot]["gallery"]["title"]) in {
+            normalized(place + " " + qualifier) for qualifier in ("lado esquerdo", "centro", "lado direito",
+                                                                   "left side", "centre", "center", "right side")}
+            for slot, _, _ in views):
+        return rock
+    return context["sector"]
+
+
+def row_facts(db, version, page, unit, reading, block, counts, parent, sector_id):
+    fields, record = reading["fields"], reading["publisherRecord"]
+    kind = "problem" if fields["Type"].casefold() == "boulder" else "route"
+    name = fields["Route Name"].strip()
+    label = fields["#"]
+    key = stable_id(str(version["id"]), "website-catalogue-row", record["collection"], record["sourceRowId"])
+    cite = semantics.citation(page, block["text"])
+    cite["locator"].update(sourceBlock=reading["citation"], publisherRecord=record)
+    entity = {"key": key, "kind": kind, "label": label, "name": "" if semantics.placeholder(name) else name,
+              "parent_key": None, "path": [record["collection"], record["sourceRowId"]], "citation": cite}
+    # A catalogue subsector may contain several physical rocks. Its string
+    # scopes the evidence, while the native physical assessment supplies the parent.
+    cite["locator"]["sourceSubsector"] = fields["Sub Sector"]
+    subject = register_entities(db, {"entities": [entity]}, version)[key]
+    values = {"source_label": label, "location_description": fields["Sub Sector"]}
+    if sector_id and record["sourceSectorId"] == sector_id:
+        values["subject_relation"] = parent_relation(parent)
+    if entity["name"]:
+        values["name"] = entity["name"]
+    if fields["Grade"] and not semantics.placeholder_grade(fields["Grade"]):
+        # The table and the publisher's data feed can agree while the grade
+        # printed by the route on the photo differs. Keep the table reading.
+        values["source_table_grade"] = fields["Grade"]
+    for column, field in (("Quality", "quality"), ("Opened by", "opened_by"), ("Date", "opened_at"),
+                          ("Rock Type", "rock_type")):
+        if fields[column] and not semantics.placeholder(fields[column]):
+            values[field] = fields[column]
+    style = fields["Style"].strip().casefold()
+    if style in {"traditional", "trad", "sport", "mixed"}:
+        values["discipline"] = "trad" if style == "traditional" else style
+    if kind == "route" and fields["Type"].strip().casefold() == "single":
+        values["pitch_count"] = 1
+    for column in ("Bolt Conditions", "Rebolted"):
+        if fields[column] and not semantics.placeholder(fields[column]):
+            fields_for(db, version, unit, entity, subject, cite,
+                       {"equipment_condition": column + ": " + fields[column]}, counts, placement=column)
+    fields_for(db, version, unit, entity, subject, cite, values, counts)
+    return entity, subject
+
+
+def gallery_subject(db, version, page, unit, entry, views, parent, counts):
+    slot, ref, _ = views[0]
+    cite = semantics.citation(page, ref["quote"])
+    cite["locator"].update(publishedLegends=[r["citation"] for r in entry["legends"]],
+                           witnessedImages=[v[0] for v in views], sourceSubsector=entry["place"])
+    key = stable_id(version["id"], RECIPE, "gallery-only", entry["place"], entry["label"])
+    kind = "problem" if parent["kind"] == "boulder" else "route" if parent["kind"] == "cliff" else None
+    if not kind:
+        return None
+    entity = {"key": key, "kind": kind, "label": entry["label"], "name": entry["name"] or "",
+              "parent_key":parent["key"], "path":[entry["place"], entry["label"]], "citation":cite}
+    subject = register_entities(db, {"entities":[entity]}, version)[key]
+    values = {"source_label":entry["label"], "location_description": entry["place"],
+              "subject_relation": parent_relation(parent)}
+    if entry["name"]:
+        values["name"] = entry["name"]
+    if entry["grade"]:
+        values["source_legend_grade"] = entry["grade"]
+    fields_for(db, version, unit, entity, subject, cite, values, counts)
+    return entity, subject
+
+
+def assemble(version, owner, rows, evidence, settled, photos, pending, subjects=None):
+    edition, source = str(version["id"]), str(version["source_id"])
+    data = {"sourceId": source, "rows": evidence, "snapshot": owner, "settledSubjectIds": settled,
+            "pendingMediaSubjects": pending, "photos": photos}
+    candidates = (climb_assembly.compiler("assemble", data) if subjects is None else
+                  [climb_assembly.compiler("assembleClimb", {**data, "climbSubjectId": subject})
+                   for subject in sorted(subjects)])
+    current = {}
+    with connect() as db:
+        for item in candidates:
+            item["_foreground"] = True
+            item["evidenceRevisionIds"] = sorted(str(r["revision_id"]) for r in rows
+                                                 if r["payload"]["sourceSubjectId"] in item["dependencies"])
+            item["mediaSha256"] = climb_assembly.wire_digest([m for m in photos if m["subjectId"] in item["dependencies"]])
+            climb_assembly.persist_candidate(db, version, item, rows, owner, schedule_delivery=False)
+            if not item["errors"]:
+                current[item["id"]] = stable_id(edition, item["id"], item["dependencySha256"], climb_assembly.RECIPE)
+    return candidates, current
+
+
+def check_approaches(edition, attempted):
+    with connect() as db:
+        units = db.execute("""SELECT * FROM units WHERE version_id=%s AND kind='climb_approach_route'
+                              AND receipt IS NULL ORDER BY ordinal""", (edition,)).fetchall()
+    completed = []
+    for unit in units:
+        key = str(unit["id"])
+        if key in attempted:
+            continue
+        trial = {"operation":unit["input"]["operation"]}
+        attempted[key] = trial
+        try:
+            result = climb_approach_routing.perform(unit)
+            with connect() as db:
+                climb_approach_routing.commit(db, unit, result, dispatch=False)
+            trial.update(resultSha256=result["resultSha256"], proofBlob=result["proofBlob"])
+            completed.append(key)
+        except (ValueError,RuntimeError,httpx.HTTPError) as exc:
+            trial["error"] = str(exc)[:240]
+            if "approach_evidence_unavailable" in trial["error"]:
+                break
+    return completed
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--source-id", type=lambda s: str(UUID(s)), required=True)
+    p.add_argument("--version-id", type=lambda s: str(UUID(s)), required=True)
+    p.add_argument("--source-settings", type=Path, help="Registration metadata for this exact archived source version")
+    p.add_argument("--sha256", required=True)
+    p.add_argument("--sector-url", required=True)
+    p.add_argument("--copy-receipt", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--gallery-readings", type=Path)
+    p.add_argument("--linked-map", type=Path)
+    p.add_argument("--overview-path", action="append", default=[])
+    args = p.parse_args()
+    target = urlsplit(args.sector_url)
+    base = f"{target.scheme}://{target.netloc.removeprefix('www.')}/"
+    receipt = json.loads(args.copy_receipt.read_bytes())
+    settings = json.loads(args.source_settings.read_bytes()) if args.source_settings else None
+    version = version_record(args.source_id, args.version_id, args.sha256, base, receipt, settings)
+    with ZipFile(blobs.path(args.sha256)) as archive:
+        manifest_bytes = archive.read("manifest.json")
+        manifest = json.loads(manifest_bytes)
+        records = [(i, r) for i, r in enumerate(manifest["documents"], 1) if not r.get("alias") and
+                   urlsplit(r["url"]).netloc == target.netloc and urlsplit(r["url"]).path in (target.path, "/en"+target.path)]
+        docs = [(i, captured(archive, r)) for i, r in records]
+        overview_paths = {v for path in args.overview_path for v in (path,"/en"+path)}
+        overviews = [(i,captured(archive,r)) for i,r in enumerate(manifest["documents"],1)
+                     if not r.get("alias") and urlsplit(r["url"]).netloc == target.netloc
+                     and urlsplit(r["url"]).path in overview_paths]
+    if not docs:
+        raise ValueError("No sector pages found")
+    readings = read_sector([d for _, d in docs], [d for _, d in overviews])
+    # Both renderings and the source table's own structured record must agree.
+    checked = [e for e in readings["tableClimbs"] if len(e["table"]) == len(docs) and
+               all(r.get("publisherRecord") for r in e["table"]) and
+               len({(r["publisherRecord"]["sourceRowId"], digest(r["fields"])) for r in e["table"]}) == 1]
+    counts, subjects, gallery_subjects = Counter(), [], []
+    cross_listings, table_grades = [], {}
+    map_audit, printed_maps, source_grades, complete_plates = None, [], [], {}
+    with connect() as db, ZipFile(blobs.path(args.sha256)) as archive:
+        primary = next((pair for pair in docs if pair[1]["url"] == args.sector_url), None)
+        if not primary:
+            raise ValueError("Missing primary-language page")
+        archive_pages = {d["url"]:(*register_page(db, version, d, index), {b["key"]:b for b in d["blocks"]})
+                         for index,d in [*docs,*overviews]}
+        page, unit, blocks = archive_pages[args.sector_url]
+        plates = checked_plates(args.gallery_readings, (hashlib.sha256(manifest_bytes).hexdigest(), manifest),
+                                primary[1]) if args.gallery_readings else {}
+        photographed = marked_faces(args.linked_map, archive, args.sha256, primary[1], checked, plates)
+        context, sector_id = physical_context(db, version, page, unit, primary[1], counts,
+                                              {entry["place"] for entry in readings["tableClimbs"]},photographed)
+        restrictions = restriction_readings(archive, docs, sector_id)
+        if restrictions:
+            original = restrictions[args.sector_url]
+            cite = semantics.citation(page, original["text"])
+            cite["locator"].update(sourceBlock=original["citation"], publisherRestrictions=restrictions)
+            sector = context["sector"]
+            fields_for(db, version, unit, sector, sector["sourceSubjectId"], cite,
+                       {"restrictions": original["text"]}, counts)
+        for entry in readings["tableClimbs"]:
+            for r in entry["legends"]:
+                if r["slot"] in plates and r["label"] != entry["label"]:
+                    plates[r["slot"]]["renumbered"] = True
+        languages = {doc["language"] for _, doc in docs}
+        evidence_by_slot = {}
+        for entry in checked:
+            reading = next(r for r in entry["table"] if r["citation"]["sourceUrl"] == args.sector_url)
+            views = matched_views(entry, plates, args.sector_url, languages)
+            parent = row_parent(context, entry["place"], views, plates)
+            e, subject = row_facts(db, version, page, unit, reading, blocks[reading["citation"]["block"]],
+                                   counts, parent, sector_id)
+            subjects.append(subject)
+            table_grades[subject] = reading["fields"]["Grade"]
+            listings = []
+            for source_row in [*entry["table"],*entry["overview"]]:
+                locator = source_row["citation"]
+                origin = locator["sourceUrl"]
+                source_page, source_unit, source_blocks = archive_pages[origin]
+                cite = semantics.citation(source_page, source_blocks[locator["block"]]["text"])
+                cite["locator"].update(sourceBlock=locator,publisherRecord=reading["publisherRecord"])
+                fields_for(db,version,source_unit,e,subject,cite,{"source_listing":source_row["fields"]},counts,placement=origin)
+                listings.append({"url":origin, "block":locator["block"],"pageId":str(source_page["id"])})
+            if entry["overview"]:
+                cross_listings.append({"place":entry["place"],"name":entry["name"],"label":entry["label"],
+                                       "subjectId":subject,"citations":listings})
+            for slot, ref, marks in views:
+                evidence_by_slot.setdefault(slot, []).append((e, subject, ref, marks))
+        for entry in readings["legendOnlyReadings"]:
+            views = matched_views(entry, plates, args.sector_url, languages)
+            if len({plates[s]["original"]["original"] for s, _, _ in views}) < 2:
+                continue
+            parent = row_parent(context, entry["place"], views, plates)
+            staged = gallery_subject(db, version, page, unit, entry, views, parent, counts)
+            if staged:
+                e, subject = staged
+                gallery_subjects.append(subject)
+                for slot, ref, marks in views:
+                    evidence_by_slot.setdefault(slot, []).append((e, subject, ref, marks))
+        for slot, by_subject in evidence_by_slot.items():
+            plate = plates[slot]
+            photo, image_unit = register_photo(db, version, archive, plate)
+            grades = {}
+            if plate["reading"].get("lines") and not plate["reading"]["held"]:
+                grades = registered_grades(blobs.read(photo["sha256"]), plate)
+                complete_plates[photo["number"]] = (plate, grades)
+            with Image.open(io.BytesIO(blobs.read(photo["image_blob"]))) as im:
+                rgb = np.asarray(im.convert("RGB"))
+            for e, subject, ref, marks in by_subject:
+                cite, values = visual_fields(photo, plate, ref, marks, rgb)
+                fields_for(db, version, image_unit, e, subject, cite, values, counts, placement=photo["sha256"])
+                grade = grades.get(ref["label"])
+                if grade:
+                    left, top, right, bottom = grade["box"]
+                    reading = semantics.citation(photo, grade["grade"], {"x":left,"y":top,"width":right-left,"height":bottom-top})
+                    reading["locator"].update(gallerySlot=slot, sourceOriginalSha256=photo["sha256"], printedLabel=ref["label"])
+                    fields_for(db,version,image_unit,e,subject,reading,{"source_photo_grade":grade["grade"]},counts,placement=photo["sha256"])
+                    if grade["grade"] == ref["grade"] == table_grades.get(subject):
+                        fields_for(db,version,image_unit,e,subject,reading,{"grade":grade["grade"]},counts)
+                    elif table_grades.get(subject) and grade["grade"] != table_grades[subject]:
+                        finding = {"kind": "unclear", "printed": grade["grade"], "entryGrade": table_grades[subject],
+                                   "page": photo["number"]}
+                        fields_for(db, version, image_unit, e, subject, reading,
+                                   {"source_grade_finding": finding}, counts, placement=photo["sha256"])
+                    source_grades.append({"slot":slot,"subject":subject,"label":ref["label"],"photoGrade":grade["grade"],
+                                          "legendGrade":ref["grade"],"originalSha256":photo["sha256"],"box":grade["box"]})
+        for slot, plate in plates.items():
+            guide_map = printed_access_map(archive, plate, {e["place"] for e in readings["tableClimbs"]})
+            if guide_map:
+                photo, _ = register_photo(db, version, archive, plate)
+                printed_maps.append({**guide_map, "pageNumber":photo["number"]})
+        if args.linked_map:
+            from website_linked_map import read_map
+            facts, map_audit = read_map(args.linked_map, version, archive, docs, page, context,
+                                        readings["tableClimbs"], db)
+            for entity, field, origin, value, cite in facts:
+                fields_for(db, version, unit, entity, entity["sourceSubjectId"], cite, {field:value}, counts,
+                           placement=origin)
+    approval = approve(version, counts)
+    if printed_maps:
+        with connect() as db:
+            sector = context["sector"]
+            source_maps.build(db, version, {sector["key"]:{"kind":"sector", "subject":sector["sourceSubjectId"],
+                              "maps":[{"page":m["pageNumber"],"crop":None,"markers":[]} for m in printed_maps]}},
+                              only={sector["key"]})
+    asset_receipts, preparations = [], {}
+    if args.gallery_readings:
+        with connect() as db:
+            assets = climb_assets.attachments(db, args.version_id, plan=True)
+        preparations = prepare_photos(args.version_id, assets, complete_plates)
+        with connect() as db:
+            unstaged = db.execute("SELECT * FROM climb_media_assets WHERE version_id=%s AND receipt IS NULL",
+                                  (args.version_id,)).fetchall()
+        for asset in unstaged:
+            asset_receipts.append(climb_assets.stage(asset, wake=False)["receiptSha256"])
+    owner = climb_assembly.snapshot(args.source_id)
+    with connect() as db:
+        rows = climb_assembly.approved_rows(db, args.version_id)
+        settled = sorted(settled_subjects(db, args.version_id))
+        photos, pending = climb_assets.photos(db, args.version_id)
+    evidence = [{"sequence": i, "receivedAt": r["created_at"].isoformat(), "fact": {**r["payload"],
+                 "approval": {"kind": "system_derivation" if r["automatic"] else "fact_decision"}}}
+                for i, r in enumerate(rows, 1)]
+    routing = {}
+    while True:
+        candidates, current = assemble(version, owner, rows, evidence, settled, photos, pending)
+        if not check_approaches(args.version_id, routing):
+            break
+    delivery = deliver(args.version_id, climb_ids=[item["id"] for item in candidates], current=current)
+    by_id = {item["id"]: item for item in candidates}
+    def rebuild(fresh, ids):
+        rebuilt, sealed = assemble(version, fresh, rows, evidence, settled, photos, pending,
+                                   {by_id[key]["subjectId"] for key in ids})
+        by_id.update((item["id"], item) for item in rebuilt)
+        return [{"climbId": item["id"], "assemblyId": sealed.get(item["id"]), "errors": item["errors"]}
+                for item in rebuilt]
+    delivery = reconcile_deliveries(args.source_id, args.version_id, delivery, rebuild)
+    candidates = list(by_id.values())
+    after = climb_assembly.snapshot(args.source_id)
+    result = {"sourceId": args.source_id, "versionId": args.version_id, "copyReceipt": receipt["receiptSha256"],
+              "registeredSourceSettings": settings,
+              "corroboratedTableSubjects": len(set(subjects)), "legendOnlyCandidates": len(readings["legendOnlyReadings"]),
+              "stagedGalleryOnlySubjects": gallery_subjects, "stagedPhotoRevisions": counts["rock_photo"],
+              "stagedLineRevisions": counts["topo_line"], "newAssetReceipts": asset_receipts,
+              "linkedMap": map_audit,
+              "printedAccessMaps": printed_maps,
+              "printedGradeReadings":source_grades,
+              "crossPageListings":cross_listings,
+              "mappedPhotographicFaces":photographed,
+              "sectorRestrictions":restrictions,
+              "photoPreparation":preparations,
+              "approachEvidence": routing,
+              "approval": approval, "approvedRevisions": len(rows), "settledSubjects": len(settled),
+              "outbox": delivery, "ownerAfter": {key: len(after[key]) for key in ("records", "heads")},
+              "nativeAssemblies": [{"climbId": c["id"], "subjectId": c["subjectId"],
+                                    "errors": c["errors"], "missing": c["missing"]} for c in candidates]}
+    args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
+    print(json.dumps({"tableSubjects": len(subjects), "approvedRequests": approval["committedRequests"],
+                      "nativeAssemblies": len(candidates), "assemblyErrors": dict(Counter(
+                          err.split(":")[0] for c in candidates for err in c["errors"])),
+                      "missing": dict(Counter(err for c in candidates for err in c["missing"]))}))
+
+
+if __name__ == "__main__":
+    main()

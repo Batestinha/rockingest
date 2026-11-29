@@ -1,0 +1,9 @@
+{
+  "contract": "topomare.rockdb.source-copy.v1",
+  "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "sha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "sizeBytes": 2381875301,
+  "objectKey": "source-copies/objects/9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "verifiedAt": "2026-11-29T10:52:25.752Z",
+  "receiptSha256": "0a17bdc76d8c899001e24e8e59ecdafa27f0b1c5f5fda6172dc67a07810c93c5"
+}

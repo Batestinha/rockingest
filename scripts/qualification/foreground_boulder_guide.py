@@ -28,7 +28,7 @@ from numbered_boulder_pdf import PRIMES, entries, entity, lines, shared_sections
 from numbered_photo_lines import trace
 from shared_route_sections import POLICY, extend
 from foreground_verified_text import assess_name, table_cells, verify
-from foreground_delivery import deliver
+from foreground_delivery import deliver, reconcile_deliveries
 from foreground_media import assess_variant_line, read_ink, prepare_assets
 from foreground_context import prepare as prepare_context
 
@@ -258,47 +258,10 @@ def deliver_ready(source, version, checked, observations, appearances, context, 
                               context,only_climbs={climb_id} if climb_id else None)
     current={r["climbId"]:r["assemblyId"] for r in assemblies if not r["errors"]}
     result=deliver(version,climb_id=climb_id,climb_ids=selection,current=current)
-    changed=set(result.pop("reassemble"))
-    replaced={e["climbId"]:e["id"] for e in result["refusals"] if e["climbId"] in changed}
-    result["rebuilt"]=[]
-    result["refusals"]=[e for e in result["refusals"] if e["climbId"] not in changed]
-    # One owner change can invalidate dozens of sibling payloads. Compile all
-    # newly refused climbs against one fresh source graph. Only a climb that
-    # collides again needs its own final read immediately before its next POST.
-    batches=[changed] if changed else []
-    for attempt in range(2):
-        collided=set()
-        for group in batches:
-            owner=climb_assembly.snapshot(source)
-            _,holds=assemble(source,version,owner,checked,observations,appearances,context,only_climbs=group)
-            eligible={h["climbId"]:h["assemblyId"] for h in holds if not h["errors"]}
-            for h in holds:
-                if h["errors"]:
-                    result["refusals"].append({"climbId":h["climbId"],"code":",".join(h["errors"])})
-            for climb in group-{h["climbId"] for h in holds}:
-                result["refusals"].append({"climbId":climb,"code":"reassembly_did_not_seal"})
-            if not eligible:
-                continue
-            sent=deliver(version,climb_ids=eligible,current=eligible)
-            result["posts"]+=sent["posts"]
-            result["receipts"].extend(sent["receipts"])
-            retry=set(sent["reassemble"])
-            existing={v["id"] for v in owner["imports"]}
-            refused={v["climbId"] for v in sent["refusals"]}
-            for climb in eligible:
-                receipts=[v["id"] for v in sent["receipts"] if v["climbId"]==climb]
-                result["rebuilt"].append({"climbId":climb,"supersededDeliveryId":replaced[climb],
-                                          "acceptedDeliveryIds":receipts})
-                if not receipts and climb not in existing|refused|retry:
-                    result["refusals"].append({"climbId":climb,"code":"reassembly_did_not_seal"})
-            for refusal in sent["refusals"]:
-                if refusal["climbId"] in retry:
-                    replaced[refusal["climbId"]]=refusal["id"]
-                if attempt==1 or refusal["climbId"] not in retry:
-                    result["refusals"].append(refusal)
-            collided.update(retry)
-        batches=[{climb} for climb in sorted(collided)]
-    return result
+    def rebuild(owner, group):
+        _, holds = assemble(source,version,owner,checked,observations,appearances,context,only_climbs=group)
+        return holds
+    return reconcile_deliveries(source,version,result,rebuild)
 
 
 def verified_assemblies(args, owner, checked, observations, media_checks, report, cells, attempted, only_climbs=None):

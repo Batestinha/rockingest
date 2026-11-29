@@ -1,6 +1,6 @@
 import unittest
 
-from rockingest_engine.web_sector_reading import described_rocks, read_sector
+from rockingest_engine.web_sector_reading import described_rocks, published_restrictions, read_sector
 
 
 def row(place, label, name, grade="V"):
@@ -18,6 +18,15 @@ def reading(*blocks):
 
 
 class WebsiteSectorTests(unittest.TestCase):
+    def test_scoped_restrictions_must_match_the_displayed_section(self):
+        record = {"notes": "Restrictions\nMain wall closed in May.\nOther sectors\nGroups of four.\nOther comments\nBolts."}
+        document = {"language": "en", "blocks": [{"kind": "text", "key": "access",
+                    "text": "Restrictions Main wall closed in May. Other sectors Groups of four. Other comments Bolts."}]}
+        self.assertEqual(published_restrictions(document, record)["text"],
+                         "Main wall closed in May. Other sectors Groups of four.")
+        record["notes"] = record["notes"].replace("four", "six")
+        self.assertIsNone(published_restrictions(document, record))
+
     def test_local_labels_and_gallery_only_variation(self):
         result = reading(row("Cima","1","?"), row("Baixo","1","?"),
                          photo(2,"Cima - centro","1\t?\tV\n1.1\t?\t6B"))

@@ -26,6 +26,31 @@ def place_name(value):
     return normalized(ROLE.sub(" ", value))
 
 
+def published_restrictions(doc, record):
+    """Keep the publisher's complete, scoped restrictions from the printed sector page."""
+    headings = {"pt": ("Restrições", "Outros comentários"), "en": ("Restrictions", "Other comments")}
+    labels = headings.get(doc["language"])
+    if not labels:
+        return None
+    start, end = labels
+    matches = []
+    for key, value in record.items():
+        if not isinstance(value, str):
+            continue
+        lines = [line.strip() for line in value.splitlines() if line.strip()]
+        if lines.count(start) != 1 or lines.count(end) != 1:
+            continue
+        section = lines[lines.index(start)+1:lines.index(end)]
+        text = " ".join(" ".join(section).split())
+        if not text:
+            continue
+        blocks = [b for b in doc["blocks"] if b["kind"] == "text" and
+                  f"{start} {text} {end}" in " ".join(b["text"].split())]
+        if len(blocks) == 1:
+            matches.append({"text": text, "field": key, "citation": cited(blocks[0], doc)})
+    return matches[0] if len(matches) == 1 else None
+
+
 def described_rocks(blocks):
     """Find lettered place descriptions that explicitly introduce one physical rock."""
     upper = r"[A-ZÀ-ÖØ-Þ0-9]+"
