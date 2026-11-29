@@ -1,0 +1,217 @@
+"""Read a published sector list and its gallery legends with their separate numbering."""
+import re
+import unicodedata
+from collections import defaultdict
+
+from bs4 import BeautifulSoup
+
+from . import semantics
+
+
+NUMBERED = re.compile(r"^(\d{1,3}(?:[.][0-9a-z]+)*)[ \t]+(.+)$", re.I)
+GRADE = re.compile(r"(?:[IVX]+[+-]?|[1-9][abcABC]?[+-]?(?:[/,;(+ ].*)?|Proj[.]?|\?)$")
+ROLE = re.compile(r"\b(?:boulders?|blocos?|setor(?:es)?|sector(?:es|s)?|cliffs?|fal[eé]sias?)\b", re.I)
+CATALOGUE_FIELDS = {"#": "viaNr", "Sub Sector": "sector2", "Route Name": "route", "Grade": "grade",
+                    "Quality": "qualidade", "Style": "typeSportTradAdventureMultipitch", "Type": "singleMultipitch",
+                    "Rock Type": "tipoDeRocha", "Opened by": "openedBy", "Date": "opened",
+                    "Bolt Conditions": "boltConditions", "Rebolted": "rebolted"}
+
+
+def normalized(value):
+    plain = unicodedata.normalize("NFKD", value.casefold())
+    return " ".join(re.findall(r"[a-z0-9]+", "".join(c for c in plain if not unicodedata.combining(c))))
+
+
+def place_name(value):
+    return normalized(ROLE.sub(" ", value))
+
+
+def described_rocks(blocks):
+    """Find lettered place descriptions that explicitly introduce one physical rock."""
+    upper = r"[A-ZÀ-ÖØ-Þ0-9]+"
+    sections = re.compile(r"(?:^|\s)[A-Z]\s*/\s*(" + upper + r"(?:\s+" + upper + r")*)(?=\s+[A-ZÀ-ÖØ-Þ][a-zà-ÿ])")
+    result = {}
+    for block in blocks:
+        if block["kind"] != "text":
+            continue
+        text = block["text"]
+        markers = list(sections.finditer(text))
+        for i, marker in enumerate(markers):
+            end = markers[i+1].start() if i+1 < len(markers) else len(text)
+            body = text[marker.end():end].strip()
+            rock = re.match(r"(?i)^(?:(?:um|uma)\s+(?:grande\s+)?)(bloco|parede|falésia)\b", body)
+            if rock:
+                result[place_name(marker[1])] = {"kind": "boulder" if rock[1].casefold() == "bloco" else "cliff",
+                    "text": text[marker.start():end].strip(), "block": block["key"]}
+    return result
+
+
+def cited(block, document):
+    return {key: block[key] for key in ("sourceUrl", "sourceSha256", "domPath", "stateSha256", "stateRow") if key in block} | {
+        "block": block["key"], "language": document["language"]}
+
+
+def table_fields(block):
+    if "cellValues" in block:
+        headings = block["headers"]
+        if len(headings) != len(set(headings)) or any(not isinstance(s, str) for s in block["cellValues"]):
+            raise ValueError("Inconsistent table cells")
+        return dict(zip(headings, block["cellValues"], strict=True))
+    pairs = BeautifulSoup(block["html"], "html.parser").find("dl")
+    if pairs is None:
+        raise ValueError("Captured table row lacks labelled cells")
+    headings = [h.get_text(" ", strip=True) for h in pairs.find_all("dt", recursive=False)]
+    values = [v.get_text(" ", strip=True) for v in pairs.find_all("dd", recursive=False)]
+    if headings != block["headers"] or len(headings) != len(set(headings)):
+        raise ValueError("Inconsistent table headers")
+    return dict(zip(headings, values, strict=True))
+
+
+def published_rows(items):
+    result = defaultdict(list)
+    for sha, body in items:
+        for record in body.get("dataItems", []):
+            data = record.get("data", {})
+            if "viaNr" in data and data.get("sector2") and record.get("id") == data.get("_id"):
+                values = {}
+                for heading, field in CATALOGUE_FIELDS.items():
+                    value = data.get(field)
+                    if isinstance(value, float) and value.is_integer():
+                        value = int(value)
+                    values[heading] = "" if value is None else str(value)
+                key = (values["Sub Sector"], values["#"])
+                result[key].append((values, {"sourceRowId": record["id"], "collection": record["dataCollectionId"],
+                                             "sourceSectorId": data.get("sector1"), "datasetSha256": sha}))
+    return result
+
+
+def caption_rows(caption):
+    for line in caption.splitlines():
+        found = NUMBERED.match(line.strip())
+        if not found:
+            continue
+        label, body = found.groups()
+        cells = [cell.strip() for cell in body.split("\t") if cell.strip()]
+        if len(cells) > 1:
+            name, grade = cells[0], "\t".join(cells[1:])
+        else:
+            first, sep, last = body.rpartition(" ")
+            has_grade = sep and GRADE.fullmatch(last)
+            name, grade = (first.rstrip(" -"), last) if has_grade else (body.strip(), "")
+        # Featured lists print the length alongside the name and the grade below.
+        name = re.sub(r"\s*\(\d+\s*m\)\s*$", "", name).strip()
+        if name:
+            yield {"label": label, "name": None if semantics.placeholder(name) else name,
+                   "grade": grade, "quote": line.strip()}
+
+
+def name_variant(entry, item):
+    if not entry["name"] or not item["name"] or entry["label"] != item["label"]:
+        return False
+    if not item["grade"] or not all(r["fields"]["Grade"].casefold() == item["grade"].casefold() for r in entry["table"]):
+        return False
+    def wording(raw):
+        raw = re.sub(r"\s*\(pro(?:j(?:ect)?)?\.?\)\s*$", "", raw, flags=re.I)
+        raw = re.sub(r"^" + re.escape(item["label"]) + r"\s+", "", raw)
+        return re.sub(r"\bd[aeo]\b", "de", normalized(raw))
+    table, legend = wording(entry["name"]), wording(item["name"])
+    if table == legend:
+        return True
+    if item["grade"] == "?" and re.sub(r"\s+[ivx]+$", "", legend) == table:
+        return True
+    if len(table) != len(legend) or len(table) < 6:
+        return False
+    difference = [i for i, (a, b) in enumerate(zip(table, legend)) if a != b]
+    return (len(difference) == 2 and difference[0] + 1 == difference[1]
+            and table[difference[0]:difference[1]+1] == legend[difference[0]:difference[1]+1][::-1])
+
+
+def read_sector(documents, overviews=()):
+    entries, groups = {}, defaultdict(dict)
+    for doc in documents:
+        for block in doc["blocks"]:
+            if block["kind"] != "row" or not {"#", "Sub Sector", "Route Name", "Grade"} <= set(block["headers"]):
+                continue
+            fields = table_fields(block)
+            place, label = fields["Sub Sector"], fields["#"]
+            if not place or not label:
+                raise ValueError("Source table has an unscoped climb")
+            key = (normalized(place), label)
+            name = fields["Route Name"]
+            entry = entries.setdefault(key, {"place": place, "label": label,
+                    "name": None if not name or semantics.placeholder(name) else name,
+                    "table": [], "legends": [], "overview": []})
+            if any(r["citation"]["language"] == doc["language"] for r in entry["table"]):
+                raise ValueError("Repeated printed number within one subsector")
+            source_rows = doc.get("datasetRows", {}).get((place, label), [])
+            matched = [origin for values, origin in source_rows if all(
+                fields[h] == values[h].strip() for h in CATALOGUE_FIELDS)]
+            reading = {"fields": fields, "citation": cited(block, doc)}
+            if len(matched) == 1:
+                reading["publisherRecord"] = matched[0]
+            entry["table"].append(reading)
+            groups[key[0]][label] = entry
+
+    missing, unresolved = {}, []
+    for doc in documents:
+        for block in doc["blocks"]:
+            g = block.get("galleryItem")
+            if not g:
+                continue
+            title = " " + normalized(g["title"]) + " "
+            places = [key for key in groups if " " + key + " " in title]
+            if not places:
+                # The publisher also abbreviates place names by dropping a Portuguese
+                # preposition. Use this hint only when it identifies a single place.
+                def words(s):
+                    return " " + " ".join(w for w in s.split() if w not in {"de", "da", "do", "das", "dos"}) + " "
+                possible = [k for k in groups if words(k).strip() and words(k) in words(title)]
+                if len(possible) == 1:
+                    places = possible
+            # A legend may span multiple subsectors. Only a unique source name can
+            # bind its numbered line in that case. Never assign by number alone.
+            for item in caption_rows(g["caption"]):
+                evidence = {"slot": g["index"] + 1, "slug": g["slug"], **item, "citation": cited(block, doc)}
+                allowed = [entry for entry in entries.values() if not places or normalized(entry["place"]) in places]
+                by_name = [e for e in allowed if item["name"] and e["name"] and
+                           normalized(e["name"]) == normalized(item["name"])]
+                if len(by_name) == 1:
+                    by_name[0]["legends"].append(evidence)
+                    continue
+                variants = [e for e in allowed if name_variant(e, item)] if places else []
+                if len(variants) == 1:
+                    variants[0]["legends"].append({**evidence, "binding": "number, place, grade and spelling variant"})
+                    continue
+                exact = groups[places[0]].get(item["label"]) if len(places) == 1 else None
+                if exact and exact["name"] is None and item["name"] is None:
+                    exact["legends"].append(evidence)
+                elif len(places) == 1 and not exact and not by_name:
+                    k = (places[0], item["label"], item["name"], item["grade"])
+                    entry = missing.setdefault(k, {"place": next(iter(groups[places[0]].values()))["place"],
+                            "label": item["label"], "name": item["name"], "grade": item["grade"], "legends": []})
+                    entry["legends"].append(evidence)
+                else:
+                    unresolved.append(evidence)
+
+    for doc in overviews:
+        for block in doc["blocks"]:
+            if block["kind"] != "row" or not {"#", "Name", "Grade", "Opened by"} <= set(block["headers"]):
+                continue
+            fields = table_fields(block)
+            heading = place_name(block["headings"][-1]) if block["headings"] else ""
+            matches = []
+            for key, group in groups.items():
+                if heading != place_name(next(iter(group.values()))["place"]):
+                    continue
+                entry = group.get(fields["#"])
+                if entry is None:
+                    continue
+                own = next((r["fields"] for r in entry["table"] if r["citation"]["language"] == doc["language"]), None)
+                if own and all(semantics.identity(own[a]) == semantics.identity(fields[b]) for a, b in (
+                        ("Route Name", "Name"), ("Grade", "Grade"), ("Opened by", "Opened by"))):
+                    matches.append(entry)
+            if len(matches) == 1:
+                matches[0]["overview"].append({"fields": fields, "heading": block["headings"][-1],
+                                                "citation": cited(block, doc)})
+    return {"tableClimbs": list(entries.values()), "legendOnlyReadings": list(missing.values()),
+            "unresolvedLegends": unresolved}

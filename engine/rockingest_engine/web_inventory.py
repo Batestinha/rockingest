@@ -88,7 +88,8 @@ def inventory(data, url, *, original_sha, browser=None):
                     markup = '<dl>' + ''.join('<dt>'+html.escape(label)+'</dt><dd>'+''.join(_serialize_node(c,base) for c in cell.children)+'</dd>'
                                                for label,cell in pairs) + '</dl>'
                     append(row, markup, ' | '.join(label+': '+c.get_text(' ',strip=True) for label,c in pairs),
-                           'row', tablePath=dom_path(node), rowIndex=index, headers=headers)
+                           'row', tablePath=dom_path(node), rowIndex=index, headers=headers,
+                           cellValues=[c.get_text(' ', strip=True) for _, c in pairs])
                 return
             markup = _serialize_node(node, base)
             contained_images = [node] if node.name == 'img' else list(node.select('img'))

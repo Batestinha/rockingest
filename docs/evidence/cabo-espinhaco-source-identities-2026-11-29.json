@@ -1,0 +1,90 @@
+{
+  "scope": "Source reading in the foreground importer before delivery",
+  "matchedFullTableRows": {
+    "en": 101,
+    "pt": 101
+  },
+  "distinctSubsectors": 9,
+  "distinctNumberOnes": 9,
+  "tableIdentityCount": 101,
+  "questionMarkNames": 28,
+  "additionalLegendReadings": 1,
+  "checkedGalleryPlacements": [
+    [
+      "en",
+      9
+    ],
+    [
+      "en",
+      10
+    ],
+    [
+      "en",
+      11
+    ],
+    [
+      "pt",
+      9
+    ],
+    [
+      "pt",
+      10
+    ],
+    [
+      "pt",
+      11
+    ]
+  ],
+  "featuredPhotoLabelsWithTableIdentity": [
+    [
+      "1",
+      "16",
+      "Miradouro"
+    ],
+    [
+      "2",
+      "14",
+      "Via da direita"
+    ],
+    [
+      "3",
+      "13",
+      "Imaginária"
+    ],
+    [
+      "4",
+      "11",
+      "Lunática"
+    ],
+    [
+      "5",
+      "10",
+      "Normal"
+    ],
+    [
+      "6",
+      "8",
+      "Mancha branca"
+    ],
+    [
+      "7",
+      "4",
+      "Transatlântica"
+    ]
+  ],
+  "namedClimbCitationPaths": [
+    [
+      "/boulder",
+      "/en/boulder",
+      "/en/sectores/espinhaco",
+      "/sectores/espinhaco"
+    ]
+  ],
+  "unresolvedLegendPlacements": 0,
+  "issues": [],
+  "hashes": {
+    "reading": "40fbfdc37dd885f7d80a37adf47a6102c4c45d71fc6152e052608affa3b05dc0",
+    "tables": "7af88814ea9e35e312596de723b04deefda7512b6caa47205a1079a124e261e5",
+    "photos": "3ca11a80a9c47fbdf55deb02b05dbea800dd49b17108bac13e36d584899ecb03"
+  }
+}

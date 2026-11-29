@@ -1,0 +1,46 @@
+import unittest
+
+from rockingest_engine.web_sector_reading import described_rocks, read_sector
+
+
+def row(place, label, name, grade="V"):
+    return {"kind":"row", "headers":["Sub Sector", "#", "Route Name", "Grade"],
+            "cellValues":[place,label,name,grade], "key":place+label, "sourceUrl":"archive", "sourceSha256":"html"}
+
+
+def photo(slot, title, caption):
+    return {"kind":"image", "key":str(slot), "sourceUrl":"archive", "sourceSha256":"html",
+            "galleryItem":{"title":title,"caption":caption,"index":slot-1,"slug":str(slot)}}
+
+
+def reading(*blocks):
+    return read_sector([{"language":"pt","blocks":blocks}])
+
+
+class WebsiteSectorTests(unittest.TestCase):
+    def test_local_labels_and_gallery_only_variation(self):
+        result = reading(row("Cima","1","?"), row("Baixo","1","?"),
+                         photo(2,"Cima - centro","1\t?\tV\n1.1\t?\t6B"))
+        self.assertEqual([(e["place"],len(e["legends"])) for e in result["tableClimbs"]],[("Cima",1),("Baixo",0)])
+        self.assertEqual([(e["place"],e["label"],e["name"]) for e in result["legendOnlyReadings"]],[("Cima","1.1",None)])
+
+    def test_featured_local_number_does_not_replace_table_identity(self):
+        result = reading(row("Cima","1","Abelha"),row("Cima","7","Pedra"),
+                         photo(2,"Cima best off","1\tPedra (10 m)\tV"))
+        self.assertEqual([(e["label"],[r["label"] for r in e["legends"]]) for e in result["tableClimbs"]],
+                         [("1",[]),("7",["1"])])
+
+    def test_spelling_variant_needs_scope_number_and_grade(self):
+        result = reading(row("Vale de Ordes","1","Aresta","?"),row("Outro","1","Aresta"),
+                         photo(3,"Vale Ordes","1\tAresta V\t?"),photo(4,"Vale Ordes","1\tAretsa\t6a"))
+        self.assertEqual([r["slot"] for r in result["tableClimbs"][0]["legends"]],[3])
+        self.assertEqual([r["slot"] for r in result["unresolvedLegends"]],[4])
+
+    def test_only_explicit_physical_descriptions(self):
+        found = described_rocks([{"kind":"text", "key":"1", "text":
+            "A / VALE Um pequeno setor acima das casas. B / BICOS Um bloco no topo. C / SETOR PERDIDO Uma parede escondida."}])
+        self.assertEqual({k:r["kind"] for k,r in found.items()},{"bicos":"boulder","perdido":"cliff"})
+
+
+if __name__ == "__main__":
+    unittest.main()
