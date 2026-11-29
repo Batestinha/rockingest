@@ -7,11 +7,11 @@ frozen sources within 48 elapsed hours, without engineering intervention.
 Job completion, empty queues, extracted facts and a daily import count are not
 substitutes for this target.
 
-`scripts/qualification/unattended-20261128.json` freezes the Cabo, Baia and
-held-out originals. Its `not_started` status is intentional: the existing
-Cabo/Baia references do not cover complete source inventories, and the held-out
-source still needs independent annotation. The observation started on
-2026-11-28 is engineering evidence, not a formal qualification run.
+`scripts/qualification/unattended-20261128.json` froze the Cabo, Baía and
+held-out originals. On that date the Cabo and Baía references covered partial
+inventories and the held-out source still needed independent annotation. The
+November 28 observation recorded engineering results. Its manifest retained
+its original `not_started` status.
 
 The [29 November field inventory](../scripts/qualification/gold/baia-inventory-20261129.json) retained the original photo traces.
 The user approved one correction to the 797 field references. The description
@@ -42,12 +42,36 @@ identified the embedded original by SHA-256. The line and numeral tolerances
 stayed at ten and eighteen page pixels.
 [Frozen photographs and waypoints](../scripts/qualification/gold/baia-photo-measurements-20261129.json).
 
+The Baía scorer also used the scale bars, north arrows and named coordinates
+on the two original maps. It compared 34 approximate locations and the maps
+attached to the area and its sectors. In the photo audit,
+`verify_foreground_photo.py --all-numbered` saved the exact Rockexplorer
+response with `--snapshot-output` and checked the map with `--map-controls`.
+RockDev exported the attributed native recordings for those published
+revisions. `verify_source_recordings.py` measured those strokes.
+`verify_foreground_result.py` joined both audits by their checksums to the
+same source, owner response and field reference. It checked the importer
+baseline and counted missing, duplicate and incorrect records at the receiver.
+[Map controls](../scripts/qualification/gold/baia-map-controls-20261129.json)
+and [full comparison on the existing receiver](evidence/baia-full-receiver-comparison-2026-11-29.json).
+
 Before a formal run, freeze an independent reference covering every source's
 climbs, context, omissions, safety facts, locations and topo evidence. Bind its
 digest as `completeSourceGoldSha256` in a new `qualified_run` manifest and use a
 new output directory. Do not relabel an existing observation or replace its
 baseline. The existing field-level gold evaluator alone does not establish
 complete owner inventory coverage.
+
+An independent reader opened the frozen Cabo website archive and verified
+the HTML for every captured table page. It found 80 distinct documents in
+82 manifest entries. Two entries repeated the same Portuguese home page.
+The 31 Portuguese tables contained 713 rows, including 101 on the Espinhaço
+page. The 31 English tables contained the same 713 rows with identical cell
+values. Reading only the first HTML response gave 270 rows per language.
+Moedinhas appeared on both the bouldering page and the Espinhaço sector page.
+Climb identity across sections, image-only entries, access and topo drawings
+still needed independent comparison before the full-source reference could
+be frozen. [Archived table rows and pagination hashes](../scripts/qualification/gold/cabo-frozen-html-20261129.json).
 
 Run `python -m rockingest_engine.unattended_report --manifest MANIFEST --output
 DIRECTORY` inside the engine runtime. The observer uses bounded, read-only,
