@@ -1,0 +1,45 @@
+{
+  "schema": "rockingest.numbered-photo-reference.v1",
+  "sector": "Espinhaço",
+  "subsector": "Moedinhas",
+  "rockKind": "BOULDER",
+  "sourceManifestSha256": "6b2d2b66f38af233ea399c284f144b4fed851c2aaa26bf94e93492301d0e3247",
+  "galleryReferenceSha256": "8eeefcb59db1e380d2dbf59cefd3834869dc8bb20619f20aeff45919aaf523a9",
+  "method": "Measured from the original photos before changing the reader. Coordinates are pixels at a width of 1000. Full means the whole line identifiable in this particular view. An interval has a visible numbered connection but cannot qualify an entire drawing. Visible and absent numbers are determined on each photo independently of the repeated gallery caption.",
+  "distanceTolerancePixels": 9,
+  "milestone": ["1", "3", "4"],
+  "climbs": {
+    "1": {"name": "Moedinhas", "grade": "7A+/7A(drop-off)"},
+    "3": {"name": "Relâmpago", "grade": "8A+"},
+    "4": {"name": "Shanideom", "legendName": "Sahnideom", "grade": "7B"},
+    "4.1": {"name": null, "grade": "6C/6B+(drop-off)", "tableRow": false}
+  },
+  "plates": [
+    {
+      "slot": 10, "role": "development", "originalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed", "frame": [1000,750],
+      "routes": {
+        "1": {"extent":"full", "points":[[481,611],[435,592],[396,572],[375,558],[340,538],[317,519],[306,504],[308,493],[318,478],[344,459],[365,448],[381,435],[391,418],[400,387],[405,325],[409,278],[412,210],[412,173],[406,138]]},
+        "3": {"extent":"interval", "points":[[375,558],[340,538],[317,519],[306,504],[307,494],[318,478],[344,459],[365,448],[358,438],[338,424],[302,404],[287,376],[275,341],[257,278],[224,236],[196,201],[175,177]], "issue":"The lower 3 lies inside the stroke leading down to the start marked 1. No route-specific statement in the sector text or legend establishes the lower endpoint for 3."},
+        "4": {"extent":"interval", "points":[[387,618],[407,604],[436,593],[486,573],[529,552],[550,538],[579,506],[604,474],[626,444],[646,416],[660,386],[675,370],[694,361],[725,352],[747,347]], "junction":[747,347], "issue":"The stroke continues past the upper 4. Two ascending continuations diverge here, only one is numbered 6. A single-view reading cannot establish the finish."},
+        "4.1": {"extent":"interval", "points":[[549,628],[546,601],[547,566],[550,538],[579,506],[604,474],[626,444],[646,416],[660,386],[675,370],[694,361],[725,352],[747,347]], "junction":[747,347], "issue":"Distinct lower start, shared ink with 4 and two continuations. The optional drop-off has no separately traced exit."}
+      }
+    },
+    {
+      "slot": 9, "role": "reserved", "originalSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a", "frame":[1000,742],
+      "routes": {
+        "1": {"extent":"full", "points":[[483,604],[477,586],[465,564],[443,543],[427,526],[419,513],[423,505],[452,480],[478,457],[500,449],[529,432],[540,417],[548,400],[557,353],[561,319],[564,278],[565,226],[567,190]]},
+        "3": {"extent":"interval", "points":[[443,543],[427,526],[419,513],[423,505],[452,480],[478,457],[482,426],[479,399],[471,369],[457,332],[436,289],[413,247],[397,228],[371,199],[344,172],[306,137]], "issue":"The lower 3 lies inside the same continuous stroke as the lower 1."},
+        "4": {"extent":"full", "points":[[416,580],[446,575],[478,570],[502,562],[526,552],[549,536],[572,516],[591,494],[605,480],[632,464],[660,448],[687,427],[709,411],[738,395],[760,385],[778,373],[789,357],[794,342]]},
+        "4.1": {"extent":"interval", "points":[[534,596],[541,574],[550,553],[564,523],[591,494],[605,480],[632,464],[660,448],[687,427],[709,411],[738,395]], "junction":[738,395], "issue":"The 4.1 start joins the 4 stroke before its fork toward numbered 4 and 6."}
+      }
+    },
+    {
+      "slot": 11, "role": "reserved", "originalSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070", "frame":[1000,751],
+      "routes": {
+        "1":{"extent":"absent"}, "3":{"extent":"absent"},
+        "4":{"extent":"interval", "points":[[219,590],[224,574],[235,565],[253,560],[280,561],[316,564],[363,566],[368,562],[373,552],[357,522],[346,503],[345,492],[353,482],[374,471],[398,459]], "junction":[398,459], "issue":"At the fork there are upper strokes through 5 and 6, with no second 4 visible on this face."},
+        "4.1":{"extent":"interval", "points":[[393,623],[380,599],[379,588],[391,581],[389,573],[373,552],[357,522],[346,503],[345,492],[353,482],[374,471],[398,459]], "junction":[398,459], "issue":"The two numbered starts share a visible section. No printed number assigns the far side of the fork to 4.1."}
+      }
+    }
+  ]
+}
