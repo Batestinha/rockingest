@@ -413,6 +413,9 @@ def verify(args):
                     all(any(v["matchesReference"] and v["number"]==n for v in extra) for n in panorama["climbs"]) and
                     any(v["number"]=="1" and any(p["slot"]==10 and p["passed"] for p in v["appearances"])
                         for v in numbered_checks))
+    scored_ids = {v["climbId"] for v in checked}
+    scored_ids.update(v["climbId"] for v in pitch_audit if v.get("climbId") and
+                      v["auditOutcome"] in ("failed","missing_source_view"))
     return {**result, "status":status, "checked":checked, "restrictions":sector["description"],
             "multipitchAudit":pitch_audit, "nativePitchReceipts":len(all_imports)-len(imports),
             "verifiedReceiverClimbs":verified,"eightClimbMilestonePassed":milestone,
@@ -420,7 +423,7 @@ def verify(args):
             "priorLineOnlyReceiverIdentities":cohort_delivered,
             "sourceInventory":inventory(rows, identities, bindings),
             "ownerIdsWithoutSourceMatch":sorted(set(imports) - {v["climbId"] for v in bindings}),
-            "ownerIdsWithoutIndependentViewScore":sorted(set(imports) - {v["climbId"] for v in checked}),
+            "ownerIdsWithoutIndependentViewScore":sorted(set(imports) - scored_ids),
             "missingOnControlledFace":outstanding, "verifiedOnControlledFace":matched, "controlledFacePassed":face_passed}
 
 
@@ -430,6 +433,7 @@ if __name__ == "__main__":
         parser.add_argument("--"+n,type=Path,required=True)
     parser.add_argument("--catalog",required=True)
     parser.add_argument("--multipitch",action="store_true")
+    parser.add_argument("--readings",type=Path,help="Original-photo optical readings for the multipitch comparison")
     parser.add_argument("--rockdev",required=True)
     parser.add_argument("--tapes",type=Path)
     parser.add_argument("--foreground",type=Path,help="Verify source grade readings and reconcile all delivered subject IDs")
@@ -439,6 +443,8 @@ if __name__ == "__main__":
     args=parser.parse_args()
     if bool(args.foreground)!=bool(args.cohort):
         parser.error("Supply foreground readings and source cohort together")
+    if args.multipitch and not (args.readings and args.foreground):
+        parser.error("Multipitch verification requires the optical readings, foreground report and cohort")
     if args.png_dir:
         args.png_dir.mkdir(parents=True,exist_ok=True)
     result=verify(args)

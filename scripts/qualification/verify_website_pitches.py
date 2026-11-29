@@ -15,6 +15,28 @@ from website_photo_reference import ordered_line_error
 REFERENCE_SHA="81cbdb1ac9533aa2232bda39923b171cc4e093eec40f4159ffed17502ade9e71"
 
 
+def pitch_drawing_errors(pitches, photo, route, frame, tolerance):
+    """Compare each acknowledged child's drawing to its own interval between source belays."""
+    points = np.asarray(route["points"], dtype=float)
+    boundaries = [points[0], *route["belays"], points[-1]]
+    indices = [int(np.linalg.norm(points - point, axis=1).argmin()) for point in boundaries]
+    if sorted(set(indices)) != indices:
+        raise ValueError("Source belays must be ordered along the frozen route")
+    if len(pitches) != len(indices) - 1:
+        return []
+    errors = []
+    for pitch, start, end in zip(pitches, indices, indices[1:]):
+        drawings = [line for line in (pitch or {}).get("climb", {}).get("drawings", [])
+                    if line["photoId"] == photo["assetId"] and line["photoSha256"] == photo["sha256"]
+                    and line.get("label") == route["localLabel"]]
+        if len(drawings) != 1:
+            errors.append(None)
+            continue
+        measured = np.array([[p["x"], p["y"]] for p in drawings[0]["points"]]) * frame
+        errors.append(ordered_line_error(points[start:end+1], measured, tolerance))
+    return errors
+
+
 def clean_check(original,clean,plate,route):
     size=tuple(plate["frame"])
     def pixels(data):
@@ -32,6 +54,34 @@ def clean_check(original,clean,plate,route):
         errors.append(round(float(np.abs(a[roi]-b[roi]).mean()),3))
     return {"remainingRouteInk":fraction,"naturalRockMeanErrors":errors,
             "passed":fraction is not None and fraction<=.15 and all(v<=5 for v in errors)}
+
+
+def measured_source_views(directory, plates, number, tolerance):
+    results = []
+    for plate in plates:
+        expected = plate["routes"].get(number)
+        if not expected or "points" not in expected:
+            continue
+        reading = json.loads((directory / f"slot-{plate['slot']:02d}.json").read_bytes())
+        if reading["originalSha256"] != plate["sha256"]:
+            raise ValueError("Optical reading cites a different source photo")
+        label = expected["localLabel"]
+        lines = [line for line in reading["lines"] if line["label"] == label]
+        result = {"slot":plate["slot"], "localLabel":label, "sourceSha256":plate["sha256"],
+                  "expectedFoot":expected["points"][0], "expectedBelays":expected["belays"],
+                  "expectedTop":expected["points"][-1], "candidateLines":len(lines)}
+        if len(lines) == 1:
+            frame = np.array(plate["frame"])
+            points = np.array(lines[0]["points"]) * frame
+            result["orderedTraceErrorPixels"] = ordered_line_error(expected["points"], points, tolerance)
+            result["measuredFoot"] = points[0].round(3).tolist()
+            result["measuredTop"] = points[-1].round(3).tolist()
+            parts = lines[0].get("pitchSegments", [])
+            result["belayErrorsPixels"] = [
+                round(float(np.linalg.norm(np.array(part[-1])*frame-station)),3)
+                for part,station in zip(parts[:-1],expected["belays"])]
+        results.append(result)
+    return results
 
 
 def audit(args,records,imports,latest,sector,media_body,media,tapes,publication_check):
@@ -65,11 +115,17 @@ def audit(args,records,imports,latest,sector,media_body,media,tapes,publication_
         owners=[r for k,r in records.items() if k in imports and r["kind"]=="ROUTE" and
                 r["parentId"] in cliffs and r["name"]==expected["name"]]
         out={"subsector":ref["subsector"],"number":number,"name":expected["name"],"owners":len(owners),
-             "expectedViews":expected["views"],"appearances":[],"missingAppearances":list(expected["views"]),"matchesReference":False}
+             "expectedViews":expected["views"],"appearances":[],"missingAppearances":list(expected["views"]),"matchesReference":False,
+             "auditOutcome":"missing_receipt" if not owners else "ambiguous_owner"}
+        if number in (ref["development"],ref["transfer"]):
+            out["sourceTraceComparison"]=measured_source_views(
+                args.readings,ref["plates"],number,ref["tolerancePixels"])
         checks.append(out)
         if len(owners)!=1:
             continue
         record=owners[0];cid=record["id"];out.update(climbId=cid,deliveryId=latest[cid]["idempotencyKey"])
+        structure=record["route"];pitch_ids=structure["pitchIds"]
+        pitches=[records.get(k) for k in pitch_ids]
         clean={m["assetId"]:m for m in record["media"] if (m.get("imageView") or {}).get("role")=="CLEANED"}
         source={m["sha256"]:m for m in record["media"] if (m.get("imageView") or {}).get("role")=="ORIGINAL"}
         seen=[]
@@ -91,6 +147,8 @@ def audit(args,records,imports,latest,sector,media_body,media,tapes,publication_
             frame=np.array(plate["frame"]);tol=ref["tolerancePixels"]
             points=np.array([[v["x"],v["y"]] for v in line["points"]])*frame
             obs["ownerDrawingErrorPixels"]=ordered_line_error(route["points"],points,tol)
+            pitch_errors=pitch_drawing_errors(pitches,m,route,frame,tol)
+            obs["pitchDrawingErrorsPixels"]=pitch_errors
             data=body(m)
             obs["cleanup"]=clean_check(body(orig),data,plate,route)
             with Image.open(io.BytesIO(data)) as im:size=im.size
@@ -100,15 +158,15 @@ def audit(args,records,imports,latest,sector,media_body,media,tapes,publication_
             publication_check(obs,args,media_body,media,m,cid,size,route["points"],frame,tol,tapes,png=png)
             pub=obs.get("publication",{})
             obs["passed"]=(obs["ownerDrawingErrorPixels"] is not None and obs["ownerDrawingErrorPixels"]<=tol
+                and len(pitch_errors)==len(route["belays"])+1 and all(e is not None and e<=tol for e in pitch_errors)
                 and obs["cleanup"]["passed"] and obs.get("nativeRecording",{}).get("passed",False)
                 and all(pub.get(k) is not None and pub[k]<=tol for k in ("inkError","bottomAnchorError")))
         out["missingAppearances"]=sorted(set(expected["views"])-set(seen))
-        structure=record["route"];pitch_ids=structure["pitchIds"]
-        pitches=[records.get(k) for k in pitch_ids]
         out["statedPitchCount"]=structure["statedPitchCount"]
         out["pitchSequenceComplete"]=structure["pitchSequenceComplete"]
         out["pitches"]=[{"id":p["id"],"ownerRoute":p["climb"]["routeId"],
                          "free":(p.get("grade") or {}).get("value"),"aid":p["roped"]["aidGrade"]} for p in pitches if p]
+        out["auditOutcome"]="missing_source_view" if out["missingAppearances"] else "presence_only"
         if number not in (ref["development"],ref["transfer"]):
             continue
         grades=[("7a","A0") if g=="A0 (7a)" else (g,None) for g in expected["pitchGrades"]]
@@ -118,4 +176,5 @@ def audit(args,records,imports,latest,sector,media_body,media,tapes,publication_
                 for p,grade in zip(pitches,grades)))
         out["matchesReference"]=bool(out["pitchOrderPassed"] and sorted(seen,key=str)==sorted(expected["views"],key=str)
                 and all(v["passed"] for v in out["appearances"]))
+        out["auditOutcome"]="passed" if out["matchesReference"] else "failed"
     return checks

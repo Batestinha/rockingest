@@ -41,6 +41,23 @@ class ForegroundWebsiteTests(unittest.TestCase):
         self.assertFalse(children)
         self.assertEqual(write.call_args.args[6]["pitch_sequence"],{"schemaVersion":1,"pitchSourceSubjectIds":[],
                           "sequenceComplete":False,"statedPitchCount":None})
+
+    def test_pitch_score_requires_the_acknowledged_drawing_between_its_own_belays(self):
+        from verify_website_pitches import pitch_drawing_errors
+        photo = {"assetId":"plate", "sha256":"clean-image"}
+        route = {"localLabel":"4", "points":[[10,90],[20,55],[35,10]], "belays":[[20,55]]}
+        def pitch(start,end):
+            return {"climb":{"drawings":[{
+                "photoId":"plate", "photoSha256":"clean-image", "label":"4",
+                "points":[{"x":x/100,"y":y/100} for x,y in (start,end)]}]}}
+        start,belay,top = route["points"]
+        lower,upper = pitch(start,belay),pitch(belay,top)
+        frame = np.array([100,100])
+        self.assertEqual(pitch_drawing_errors([lower,upper],photo,route,frame,3), [0,0])
+        self.assertEqual(pitch_drawing_errors([upper,lower],photo,route,frame,3), [None,None])
+        upper["climb"]["drawings"][0]["label"] = "11"
+        self.assertEqual(pitch_drawing_errors([lower,upper],photo,route,frame,3), [0,None])
+
     def test_rock_highlights_do_not_authorize_a_panorama_grade(self):
         photo = np.full((180,290,3),(171,145,125),np.uint8)
         cv2.line(photo,(55,141),(55,28),(224,30,43),3)
