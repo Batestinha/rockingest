@@ -1,0 +1,430 @@
+{
+  "scope": "Supervised deterministic parser development and empty-receiver trial on one archived Cabo sector",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "versionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "archive": {
+    "contract": "topomare.rockdb.source-copy.v1",
+    "objectKey": "source-copies/objects/9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "receiptSha256": "50c613de2f0e476f1c4dc77020079e0fb26793feac842ad201a30cd9a7edcb69",
+    "sha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "sizeBytes": 2381875301,
+    "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+    "verifiedAt": "2026-11-13T10:24:27.188Z"
+  },
+  "code": {
+    "reference": "ff7414e940f4c7449956844a8becb6c34d181157",
+    "firstGalleryReplay": "a30061e205053999cb8670b42228e91734a8af4d",
+    "secondGalleryReplay": "a08ada455fd792d77f6fddedaeb927ae1f849e98",
+    "foregroundAndReceiverScorer": "d3a4d9ae36ec9344d0c2406297cbdff3eb284a67",
+    "regressionTests": "a77c4ea37dbaa70f4cd4fe3c4e70a2f5d588861b",
+    "frozenPhotoControlSha256": "22ee52e6503691c8361046137a4f15b40217207f544056769e091df9cf1333c4"
+  },
+  "controls": {
+    "developmentSlot": 10,
+    "reservedSlots": [
+      9,
+      11
+    ],
+    "reservedSource": "original photos in frozen archive",
+    "orderedPathToleranceAt1000Pixels": 9,
+    "printedNumberIdentities": [
+      "1",
+      "3",
+      "4",
+      "4.1"
+    ],
+    "candidateParserReferenceAccess": "The development container had no oracle mount or frozen scoring file.",
+    "completePaths": [
+      {
+        "slot": 10,
+        "sourceNumber": "1",
+        "errorPixels": 3.067,
+        "passed": true
+      },
+      {
+        "slot": 9,
+        "sourceNumber": "1",
+        "errorPixels": null,
+        "passed": false
+      },
+      {
+        "slot": 9,
+        "sourceNumber": "4",
+        "errorPixels": 3.503,
+        "passed": true
+      }
+    ],
+    "unresolvedIntervals": 7,
+    "intervalsWithAbstention": 7,
+    "confirmedAbsences": 2,
+    "independentForkLocationErrorsPixels": [
+      {
+        "slot": 10,
+        "number": "4",
+        "junctionErrorPixels": 4.611
+      },
+      {
+        "slot": 10,
+        "number": "4.1",
+        "junctionErrorPixels": 274.277
+      },
+      {
+        "slot": 9,
+        "number": "4.1",
+        "junctionErrorPixels": 224.626
+      },
+      {
+        "slot": 11,
+        "number": "4",
+        "junctionErrorPixels": 99.805
+      },
+      {
+        "slot": 11,
+        "number": "4.1",
+        "junctionErrorPixels": 99.805
+      }
+    ]
+  },
+  "previousDetector": {
+    "schemaVersion": "rockingest.numbered-plate-baseline.v1",
+    "originalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+    "size": [
+      2263,
+      1697
+    ],
+    "numberedMarks": 17,
+    "captionClimbs": 13,
+    "legacyReaderLines": 0,
+    "detectorVersion": "topo-strokes-v11",
+    "features": 4,
+    "labelProposals": [],
+    "matchedLabels": [],
+    "issues": {
+      "monochrome_photo_texture_requires_explicit_trace": 1,
+      "complex_stroke_requires_manual_trace": 4,
+      "branched_stroke_requires_explicit_review": 3
+    }
+  },
+  "galleryReplays": [
+    {
+      "pass": 1,
+      "placements": 43,
+      "originals": {
+        "frozen": 26,
+        "supplement": 17
+      },
+      "traceCandidates": 47,
+      "sourceIdentities": 102,
+      "priorLineOnly": 30,
+      "priorLineOnlyWithTraceCandidates": 13,
+      "allWithTraceCandidates": 39
+    },
+    {
+      "pass": 2,
+      "placements": 43,
+      "originals": {
+        "frozen": 26,
+        "supplement": 17
+      },
+      "traceCandidates": 48,
+      "sourceIdentities": 102,
+      "priorLineOnly": 30,
+      "priorLineOnlyWithTraceCandidates": 13,
+      "allWithTraceCandidates": 40
+    }
+  ],
+  "emptyReceiver": {
+    "sql": {
+      "observedAt": "2026-11-29T15:36:29.19879+00:00",
+      "records": 0,
+      "climbDeliveries": 0
+    },
+    "httpSha256": "c9f2bbfe6daacb3cbb88426476b3d685e3aea4af4eaec95b60c1d341f3304d11"
+  },
+  "supervisedTrialEvents": [
+    "The first foreground invocation could not read the private QA map file. Its receiver stayed empty.",
+    "The second foreground invocation exposed a citation failure for a numeral verified from one crop. Its staging transaction rolled back and its receiver stayed empty.",
+    "The corrected foreground invocation posted six deliveries. The qualification used no runtime model or operator approvals.",
+    "The isolated drawing service was provisioned before intake. Its revision producer required a startup retry while the command agent became ready."
+  ],
+  "nativeForeground": {
+    "stagedPhotoFacts": 130,
+    "stagedLineFacts": 43,
+    "approvedRevisions": 1556,
+    "distinctSourceClimbsAssembled": 102,
+    "photoPreparation": {
+      "prepared": [
+        {
+          "slot": 1,
+          "cleanedAsset": "5a9a4129-977e-5c0c-9c13-ad2129bec456",
+          "originalAsset": "23ec7c63-7884-5384-8836-fb13db6000fb",
+          "lines": 5,
+          "remainingColourFractions": {
+            "1": 0.0,
+            "2": 0.0,
+            "3": 0.0,
+            "4": 0.0,
+            "5": 0.0
+          },
+          "reused": false
+        },
+        {
+          "slot": 10,
+          "cleanedAsset": "846b196a-666d-5d24-a8ab-f43b76e87dbe",
+          "originalAsset": "fd662939-290b-5cf3-9a18-f227f56cf832",
+          "lines": 2,
+          "remainingColourFractions": {
+            "1": 0.0,
+            "9": 0.0
+          },
+          "reused": false
+        }
+      ],
+      "held": [
+        {
+          "slot": 19,
+          "reason": "Unresolved printed caption on numbered photograph"
+        },
+        {
+          "slot": 9,
+          "reason": "Unresolved printed caption on numbered photograph"
+        },
+        {
+          "slot": 2,
+          "reason": "Unresolved printed caption on numbered photograph"
+        },
+        {
+          "slot": 6,
+          "reason": "Unresolved printed caption on numbered photograph"
+        },
+        {
+          "slot": 3,
+          "reason": "Unresolved printed caption on numbered photograph"
+        },
+        {
+          "slot": 7,
+          "reason": "Unresolved printed caption on numbered photograph"
+        },
+        {
+          "slot": 15,
+          "reason": "Unresolved printed caption on numbered photograph"
+        },
+        {
+          "slot": 11,
+          "reason": "Unresolved printed caption on numbered photograph"
+        },
+        {
+          "slot": 12,
+          "reason": "Unresolved printed caption on numbered photograph"
+        },
+        {
+          "slot": 20,
+          "reason": "Incomplete printed grade inventory for full photograph"
+        },
+        {
+          "slot": 14,
+          "reason": "Incomplete printed grade inventory for full photograph"
+        },
+        {
+          "slot": 13,
+          "reason": "Unresolved printed caption on numbered photograph"
+        }
+      ]
+    },
+    "posts": 6,
+    "distinctReceiptedClimbs": 6,
+    "provider": {
+      "attempts": 0,
+      "entries": 0,
+      "settledMicroUsd": 0,
+      "unsettled": 0
+    },
+    "lineOnlyCohort": {
+      "previouslyHeld": 30,
+      "traceCandidates": 13,
+      "climbsDelivered": 1,
+      "remainingMissingLine": 29
+    },
+    "missingFieldCounts": {
+      "name": 29,
+      "line": 95,
+      "location": 49,
+      "photograph": 11
+    },
+    "targetClimbs": [
+      {
+        "name": "Moedinhas",
+        "printedNumber": "1",
+        "ownerId": "5e7d5a6e-32e4-5545-ae54-3002c194323e",
+        "viewsWithTraceCandidates": [
+          10
+        ],
+        "assemblyErrors": []
+      },
+      {
+        "name": "Relâmpago",
+        "printedNumber": "3",
+        "ownerId": null,
+        "viewsWithTraceCandidates": [],
+        "assemblyErrors": [
+          "pending_work:line"
+        ]
+      },
+      {
+        "name": "Shanideom",
+        "printedNumber": "4",
+        "ownerId": null,
+        "viewsWithTraceCandidates": [
+          9
+        ],
+        "assemblyErrors": [
+          "pending_work:line"
+        ]
+      },
+      {
+        "name": null,
+        "printedNumber": "4.1",
+        "ownerId": null,
+        "viewsWithTraceCandidates": [],
+        "assemblyErrors": [
+          "pending_work:line",
+          "pending_work:name"
+        ]
+      }
+    ]
+  },
+  "receiver": {
+    "status": "failed",
+    "expected": 102,
+    "received": 6,
+    "missing": 96,
+    "fullyVerified": 5,
+    "fivePreviousClimbsPassed": true,
+    "eightClimbMilestonePassed": false,
+    "moedinhas": {
+      "subsector": "Moedinhas",
+      "number": "1",
+      "climbId": "5e7d5a6e-32e4-5545-ae54-3002c194323e",
+      "deliveryId": "4a31b69c-1dd9-541f-a5c5-4d84b396985d",
+      "appearances": [
+        {
+          "slot": 10,
+          "originalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+          "expectedExtent": "full",
+          "sourcePreviewMeanAbsoluteError": 0.2987,
+          "passed": true,
+          "ownerDrawingErrorPixels": 3.067,
+          "publication": {
+            "sha256": "d52f454f6d02c84e500c84e6d55472bc4a12db133a6f0fd769cb664f01965a85",
+            "revisionId": "27746edf-b309-493a-bc6d-5ca56c65cadb",
+            "ownerDisplayNumber": 1,
+            "startError": 3.496,
+            "bottomAnchorError": 2.309,
+            "inkError": 4.585
+          },
+          "nativeRecording": {
+            "recordingSha256": "1ebf61439b128a75d6746b035e966e39cefb0577863dc8db8081c4d3e163cfa9",
+            "nativeLineId": "5e7d5a6e-32e4-5545-ae54-3002c194323e",
+            "semanticLayer": "7222e347-9689-4615-a15a-dd37198d3084",
+            "appliedOperation": "8b43b66f-e2aa-4ed4-97d2-e351d41e7286",
+            "verifiedLayerPixels": 9152,
+            "nativeDabs": 257,
+            "orderedTraceError": 3.06727,
+            "maxDabCenterToGuide": 2.98845,
+            "maxGuideToAttributedBrush": 4.44041,
+            "passed": true
+          }
+        }
+      ],
+      "missingAppearances": [
+        9
+      ],
+      "matchesReference": false
+    },
+    "distinctAcknowledgements": 6,
+    "exportedNativeRecordings": 6
+  },
+  "crossGuide": {
+    "baiaSourcePhotos": {
+      "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+      "comparison": {
+        "expected": 142,
+        "counts": {
+          "matched": 142,
+          "extra": 0
+        },
+        "discrepancies": []
+      },
+      "otherFormatControl": {
+        "rock": "C",
+        "page": 3,
+        "originalPhotoSha256": "3782c5ab67b7f7d1ef73c6f8326fe95baac85b083ac4521471cb8c59222f5962",
+        "numberedDiscProposals": 0
+      },
+      "sharedRouteCounts": {
+        "documented": 12,
+        "verifiedAppearances": 10,
+        "holds": []
+      },
+      "scope": "PDF source photo replay"
+    },
+    "targetedTestsPassed": 77
+  },
+  "engineering": {
+    "engineer": "Codex supervised development",
+    "activeEngineerSessions": 1,
+    "separatePatchProviderCalls": 0,
+    "elapsedFromWorkspaceCreationToEvidenceSealMinutes": 65.5,
+    "workspaceCreatedAt": "2026-11-29T14:50:27.369292+00:00",
+    "evidenceSealedAt": "2026-11-29T15:55:59.395372+00:00",
+    "engineerBilling": "The session did not expose a bill or equivalent USD amount."
+  },
+  "packagedEvidence": {
+    "path": "/home/sidecar/work/import-controls/cabo-qualification-20261129/moedinhas-parser-trial-v1.zip",
+    "sha256": "42c94b3486ef472b0084cfd9f9345717b7a4c9d5e748e13534563fceecec7b64",
+    "bytes": 17179309,
+    "owner": "Rockingest qualification",
+    "retention": "Until the source owner releases this qualification record."
+  },
+  "renderedExample": {
+    "path": "/home/sidecar/work/import-controls/cabo-qualification-20261129/moedinhas-center-rockexplorer.png",
+    "sha256": "d52f454f6d02c84e500c84e6d55472bc4a12db133a6f0fd769cb664f01965a85",
+    "owner": "Rockingest qualification",
+    "retention": "Until the source owner releases this qualification record."
+  },
+  "scopeLimit": "Espinhaço failed its eight-climb and full-sector gates. Ponta Atlântica and the blind guide remain reserved. Production scheduling remains retired pending unattended qualification.",
+  "cleanup": {
+    "observedAt": "2026-11-29T15:58:08.729788+00:00",
+    "taskContainers": {
+      "navigation": "7dca5ca2ea89a8c5c90d827d76d262aece6a367c1b6e8522fbecfb17c46a7e39",
+      "drawing-revision-producer": "643e62aab3404ee4548664f5c9dd281fc4673b2239528a80309626a82ffe4942",
+      "producer": "87bb61206eaf7f48a5cdf476b9158aae4497ab13ca8ba784fb179392c35eebff",
+      "drawpile-outbox-worker": "08caf048674e581835712678c8817c6a315cf4ed776d464de26a1949a283f0a9",
+      "geography": "78074e26042668c1aee2744a875fd163389c77da7ff3d0a5820411ba2cebf5db",
+      "archive-source": "e4347231692b155654432205f672870a755a1e44582b6e27bf6cde786402e4bd",
+      "catalog": "50af780b508c73827b259d04179b10c1b14cbbe76c91a2a0ed4ead9152c5336b",
+      "drawpile-server": "49cafed0e5681457fcbc111429a25f7f185df6e0cdf1b3607865e464f69b1502",
+      "owner": "4524d6d8af3f044def34a81729dc947fe46b77e51b9186b73f6c952bc2300140",
+      "platform": "2d12203b2b2385f7a7827cd3a70b9603631a215f8e23dee2ae292cf4b61b7141",
+      "recording-provider": "47716f883f40bd0b3646cb9d685f9767b598aee0105945298976cb15f845a5d6",
+      "archive": "6681f9243f58ec34ce33cc30c95575c80f32736f28cbe2475ca39122a5a28a78",
+      "rockdev-drawing": "e6f14283895aa6d9051efa3acd91dbba2a35716e0ab2da7fa6d9946a17882fb3",
+      "pg": "26bd0e7b34a3571a628facfa0799b9b0f6f668eb187861dc8206af1771ac754a",
+      "drawpile-command-agent": "8000d400c0b115fa10bc56c5628d19d8d8bf9e52905a75bb70608429a2a32f81",
+      "media-gateway": "6642f0b5fffcf87885db67532d2101efa684bc0153c3ef4730d16a15dfc5c222",
+      "moedinhas-parser-ewyzv5q4": "69fe694fc104ac4f4bc3d3df6fc58862df73bca574b4f0559323d5f765cccf26",
+      "moedinhas-gallery-ewyzv5q4": "4a4bc82d199fa2706b5f19c62388c9966d021283107d1072917814d3ed9340d5",
+      "moedinhas-oracle-ewyzv5q4": "0d1131f4f3f38dfc54045b118be83faa32f5d745b1e9405883821563112d5ef5"
+    },
+    "remainingTaskContainers": 0,
+    "removedNetwork": "4bcf75e285d27050f9b1939934d694d048a04579139c93dcf455b89aa0cb4603",
+    "removedBuildRecord": "z0rlj4qj6wkvre19srfh5n6q8",
+    "removedPrivateCache": "0s898q0ntdyojxuhpdn5dbdfq",
+    "taskImagesCreated": 0,
+    "taskVolumesCreated": 0,
+    "removedStaging": "/srv/topomare-hot/staging/moedinhas-qualification.EWyZv5Q4",
+    "removedTemporaryKeys": "/run/moedinhas-native-ewyzv5q4",
+    "evidenceArchiveSha256": "42c94b3486ef472b0084cfd9f9345717b7a4c9d5e748e13534563fceecec7b64",
+    "localScratch": "/home/sidecar/.moedinhas-qualification.pcEiXlr1"
+  }
+}

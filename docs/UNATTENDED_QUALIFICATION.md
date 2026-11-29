@@ -120,6 +120,31 @@ photograph and 38 had an unresolved physical rock. The independent scorer
 returned exit status 1. The 62-row Ponta Atlântica trial and the formal
 three-source run did not start. [Measured receiver result and subsection counts](evidence/cabo-espinhaco-foreground-2026-11-29.json).
 
+### Moedinhas deterministic photo trial
+
+The original photos supplied three complete path controls, seven visible
+sections whose complete route was uncertain, and two confirmed absences. The
+center view was used for development. The left and right views were reserved
+for scoring. The reader matched two complete paths within the frozen nine-pixel
+tolerance. It held the left view of #1 and all seven uncertain sections. It
+located the center-view fork for #4 within 4.7 pixels. On four other fork
+controls it stopped at an earlier junction. [Frozen photo measurements](../scripts/qualification/gold/cabo-moedinhas-originals-v1.json).
+
+The reader replayed the 43 archived gallery placements. It found source-bound
+line candidates for 40 of 102 climbs, including 13 of the 30 previously held
+solely for a line. The foreground importer staged 43 line facts. Two photos
+passed cleanup. Six distinct climbs reached the empty receiver, one more than
+in the earlier trial. The five Força na Verga climbs passed every drawing check.
+For *Moedinhas* #1, the center route passed on the owner geometry, the
+rendered PNG, and the attributed Drawpile recording. Its left view was missing.
+*Relâmpago* #3 and *Shanideom* #4 had no delivery. The separately printed #4.1
+retained its own source identity.
+
+The eight-climb and full-sector gates failed. The run recorded zero runtime model
+attempts and zero provider spend. Supervised engineering and evidence collection
+took about 66 minutes. The Baía photo regression matched all 142 appearances, and
+77 targeted tests passed. [Receiver checks, cohort counts and evidence digests](evidence/cabo-moedinhas-parser-2026-11-29.json).
+
 The Baía foreground command accepted a numbered PDF up to 64 MiB. The
 frozen Cabo input was a 2,381,875,301-byte website archive. The held-out
 Albarracín PDF contained 102 pages and was 234,990,961 bytes. Neither input

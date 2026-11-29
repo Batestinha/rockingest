@@ -41,6 +41,12 @@ explicitly missing names. The other 97 climbs had no receiver record.
 The trial used engineering interventions, and production imports remained off.
 [Espinhaço receiver results](docs/evidence/cabo-espinhaco-foreground-2026-11-29.json).
 
+A deterministic photo reader delivered a sixth Espinhaço climb on a fresh
+receiver. For *Moedinhas* #1, the center drawing passed on the rendered PNG and
+the native Drawpile recording. The left drawing was missing. The five prior
+climbs passed again, and the eight-climb milestone failed. The foreground
+import made zero model calls. [Moedinhas trial evidence](docs/evidence/cabo-moedinhas-parser-2026-11-29.json).
+
 The isolated Baía foreground trial on 28 November delivered zero of 140
 numbered climbs to Rockexplorer. Platform issued the automatic approvals, but
 Rockingest could not verify all the printed topo lines or deliver the photographs.
