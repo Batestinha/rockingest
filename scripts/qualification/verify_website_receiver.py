@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from zipfile import ZipFile
 
+import cv2
 import numpy as np
 from PIL import Image
 from scipy.spatial import cKDTree
@@ -73,7 +74,54 @@ def publication_check(f,args,media_body,all_media,clean,cid,size,original,scale,
             f["nativeRecording"] = inspect_tape(tapes[key],binding,np.asarray(original),(0,0,1,1),np.asarray(size),annotation)
 
 
-def verify_numbered_face(args,ref,records,imports,latest,sector,media_body,all_media,tapes,trial):
+def panorama_control(plate,source,clean,observations):
+    with Image.open(io.BytesIO(source)) as original, Image.open(io.BytesIO(clean)) as repaired:
+        if original.size!=repaired.size:
+            raise ValueError("Panorama media use different coordinate frames")
+        size = np.array(original.size)
+        frame = np.array(plate["frame"])
+        scale = size/frame
+        def patches(point,r):
+            x,y = np.round(point*scale).astype(int)
+            box = (x-r,y-r,x+r+1,y+r+1)
+            return [np.asarray(im.crop(box).convert("RGB"),dtype=np.int16) for im in (original,repaired)]
+        natural = []
+        for point in plate["naturalRock"]:
+            a,b = patches(point,max(2,round(size[0]/650)))
+            natural.append(round(float(np.abs(a-b).mean()),3))
+        neighbour = []
+        for point in plate["neighbouringRouteInk"]:
+            a,b = patches(point,max(2,round(size[0]/620)))
+            green = lambda im: (im[:,:,1]>im[:,:,0]+30)&(im[:,:,1]>im[:,:,2]+22)
+            marked = green(a)
+            neighbour.append(round(float(green(b)[marked].mean()),3) if marked.any() else None)
+        grade = plate["printedGrade"]
+        reference_box = np.array(grade["box"])/np.tile(frame,2)
+        eligible = [v for v in observations if v["slot"]==plate["slot"] and
+                    v["originalSha256"]==plate["originalSha256"] and v["photoGrade"]==grade["text"]==v["legendGrade"]]
+        overlap = 0.
+        for word in eligible:
+            box = np.array(word["box"])
+            common = np.maximum(0,np.minimum(box[2:],reference_box[2:])-np.maximum(box[:2],reference_box[:2]))
+            union = np.prod(box[2:]-box[:2])+np.prod(reference_box[2:]-reference_box[:2])-np.prod(common)
+            overlap = max(overlap,float(np.prod(common)/max(union,1e-10)))
+        x0,y0,x1,y1 = np.round(reference_box*np.tile(size,2)).astype(int)
+        pad = max(3,round((y1-y0)*.5))
+        region = (x0-pad,y0-pad,x1+pad,y1+pad)
+        patches = [np.asarray(im.crop(region).convert("RGB")) for im in (original,repaired)]
+        field = [im.min(axis=2) for im in patches]
+        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*pad+1,2*pad+1))
+        details = [cv2.morphologyEx(g,cv2.MORPH_TOPHAT,kernel).astype(float)[pad:-pad,pad:-pad] for g in field]
+        high = ((field[0][pad:-pad,pad:-pad]>=188)&(np.ptp(patches[0],axis=2)[pad:-pad,pad:-pad]<39)&(details[0]>=24))
+        remaining = float(np.mean(details[1][high]>np.maximum(16,details[0][high]*.60))) if high.any() else None
+    return {"printedSourceGrade":grade["text"],"foregroundGradeBoxIoU":round(overlap,3),
+            "gradeInkRemaining":round(remaining,3) if remaining is not None else None,
+            "neighbourInkRemaining":neighbour,"rockPatchMeanErrors":natural,
+            "passed":len(eligible)==1 and overlap>=.5 and remaining is not None and remaining<=.25 and
+                     all(v is not None and v<=.15 for v in neighbour) and all(v<=5 for v in natural)}
+
+
+def verify_numbered_face(args,ref,records,imports,latest,sector,media_body,all_media,tapes,trial,observations=()):
     """One owner identity per climb, one native publication check per source photo."""
     rocks = [v for v in records.values() if v["kind"]==ref["rockKind"] and v["name"]==ref["subsector"]
              and v["parentId"]==sector["id"]]
@@ -122,8 +170,8 @@ def verify_numbered_face(args,ref,records,imports,latest,sector,media_body,all_m
                 if len(raw)!=m["byteSize"]:
                     raise ValueError("Receiver photo size differs from its receipt")
                 with Image.open(io.BytesIO(raw)) as im:
-                    images.append((im.size,np.asarray(im.convert("RGB").resize((270,180),Image.Resampling.LANCZOS),float)))
-            size,preview = images[0]
+                    images.append((im.size,np.asarray(im.convert("RGB").resize((270,180),Image.Resampling.LANCZOS),float),raw))
+            size,preview,_ = images[0]
             if images[1][0]!=size:
                 raise ValueError("Cleaned photo and source use different frames")
             matches = [(p,float(np.abs(previews[p["slot"]]-preview).mean())) for p in ref["plates"]]
@@ -151,12 +199,22 @@ def verify_numbered_face(args,ref,records,imports,latest,sector,media_body,all_m
             out["passed"] = (out["ownerDrawingErrorPixels"] is not None and out["ownerDrawingErrorPixels"]<=tolerance
                              and out.get("nativeRecording",{}).get("passed",False) and
                              all(pub.get(k) is not None and pub[k]<=tolerance for k in ("inkError","bottomAnchorError")))
+            if "printedGrade" in plate:
+                out["sourceControls"] = panorama_control(plate,images[0][2],images[1][2],
+                                                         [v for v in observations if v["label"]==number])
+                out["passed"] = out["passed"] and out["sourceControls"]["passed"]
         expected = {p["slot"] for p in ref["plates"] if p["routes"][number]["extent"]!="absent"}
         unnamed = climb["name"] is None and verified_unnamed(trial,record,[{"field":"name","value":None}],all_media)
+        if ref.get("kind")=="ROUTE":
+            identity = (record["kind"]=="ROUTE" and record["roped"]["protectionStyle"]==climb["discipline"] and
+                        record["route"]["statedPitchCount"]==climb["pitches"] and
+                        all(d.get("label")==number for d in record["climb"]["drawings"]))
+        else:
+            identity = record["kind"]=="PROBLEM" and record.get("printedLabel")==number
         checked.append({"subsector":ref["subsector"],"number":number,"climbId":cid,"deliveryId":latest[cid]["idempotencyKey"],
+                        "kind":record["kind"],"parentId":record["parentId"],"grade":grade.get("value"),
                         "appearances":list(tested.values()),"missingAppearances":sorted(expected-tested.keys()),
-                        "matchesReference":bool((imports[cid] or unnamed) and record["kind"]=="PROBLEM" and
-                            record.get("printedLabel")==number and
+                        "matchesReference":bool((imports[cid] or unnamed) and identity and
                             (record["name"] or None)==climb["name"] and grade.get("value")==climb["grade"] and
                             expected==tested.keys() and all(v["passed"] for v in tested.values()))})
     return checked
@@ -173,6 +231,18 @@ def verify(args):
     drawing = document("cabo-espinhaco-forca-original-20261129-v2.json")
     identities = document("cabo-espinhaco-photo-identity-20261129.json")
     numbered = reference(gold)
+    panorama = None
+    foreground = None
+    serial = None
+    if args.foreground:
+        raw = (gold/"cabo-espinhaco-22-originals-v1.json").read_bytes()
+        if address(raw)!="f4c6250776f5711f9e719001726ce1fa1a97c879733f37b477c0b5ae0f4a5133":
+            raise ValueError("Panorama control differs from its pre-development freeze")
+        panorama = json.loads(raw)
+        foreground = json.loads(args.foreground.read_bytes())
+        serial = json.loads(args.cohort.read_bytes())["cohort"]
+        if (foreground["sourceId"],foreground["versionId"])!=(trial["sourceId"],trial["sourceVersionId"]):
+            raise ValueError("Foreground evidence belongs to another edition")
     if numbered["sourceManifestSha256"]!=trial["sourceManifestSha256"] or numbered["galleryReferenceSha256"]!=drawing["galleryReferenceSha256"]:
         raise ValueError("Numbered photo reference belongs to another trial")
     assert address((gold / "cabo-espinhaco-gallery-20261129.json").read_bytes()) == drawing["galleryReferenceSha256"]
@@ -203,6 +273,7 @@ def verify(args):
     if not imports:
         return {**result, "status":"failed", "checked":[], "verifiedOnControlledFace":0,
                 "verifiedReceiverClimbs":0,"eightClimbMilestonePassed":False,
+                "panoramaMilestonePassed":False,"priorLineOnlyDelivered":0,
                 "sourceInventory":inventory(rows, identities, []),
                 "missingOnControlledFace":[r["number"] for r in face["climbs"]], "controlledFacePassed":False}
     sector, = [r for r in records.values() if r["kind"] == "SECTOR" and r["name"] == identities["sector"]]
@@ -302,16 +373,44 @@ def verify(args):
     numbered_checks = verify_numbered_face(args,numbered,records,imports,latest,sector,media_body,all_media,tapes,
             {"sourceVersionId":trial["sourceVersionId"],"originalSha256":trial["sourceArchiveSha256"]})
     checked.extend(numbered_checks)
+    bindings = list(checked)
+    cohort_delivered = []
+    if panorama:
+        extra = verify_numbered_face(args,panorama,records,imports,latest,sector,media_body,all_media,tapes,
+                {"sourceVersionId":trial["sourceVersionId"],"originalSha256":trial["sourceArchiveSha256"]},
+                foreground["printedGradeReadings"])
+        checked.extend(extra)
+        candidates = {r["climbId"]:r["subjectId"] for r in foreground["nativeAssemblies"]}
+        source = {r["subjectId"]:r for r in serial["subjects"]}
+        if serial["sourceIdentities"]!=source_total or len(source)!=source_total or not set(latest)<=candidates.keys():
+            raise ValueError("Received climbs cannot be reconciled to the source cohort")
+        bindings = []
+        controlled = {r["climbId"]:r for r in checked}
+        for cid in latest:
+            s = source[candidates[cid]]
+            identity = {"subsector":s["place"],"number":s["number"],"climbId":cid}
+            if cid in controlled and any(controlled[cid][k]!=v for k,v in identity.items()):
+                raise ValueError("Source subject and independently verified owner identity disagree")
+            bindings.append(identity)
+            if s["previouslyLineOnly"]:
+                cohort_delivered.append(identity)
     verified = sum(bool(v["matchesReference"]) for v in checked)
     target = set(numbered["milestone"])
     milestone = face_passed and target <= {v["number"] for v in numbered_checks if v["matchesReference"]}
     status = "failed" if len(imports)!=source_total or any(not v["matchesReference"] for v in checked) else "incomplete_reference"
     if verified == source_total == len(imports):
         status = "passed"
+    new_gate = bool(panorama and len(imports)>=7 and verified>=6 and face_passed and
+                    all(any(v["matchesReference"] and v["number"]==n for v in extra) for n in panorama["climbs"]) and
+                    any(v["number"]=="1" and any(p["slot"]==10 and p["passed"] for p in v["appearances"])
+                        for v in numbered_checks))
     return {**result, "status":status, "checked":checked, "restrictions":sector["description"],
             "verifiedReceiverClimbs":verified,"eightClimbMilestonePassed":milestone,
-            "sourceInventory":inventory(rows, identities, checked),
-            "ownerIdsWithoutSourceMatch":sorted(set(imports) - {v["climbId"] for v in checked}),
+            "panoramaReceiverMilestonePassed":new_gate,"priorLineOnlyDelivered":len(cohort_delivered),
+            "priorLineOnlyReceiverIdentities":cohort_delivered,
+            "sourceInventory":inventory(rows, identities, bindings),
+            "ownerIdsWithoutSourceMatch":sorted(set(imports) - {v["climbId"] for v in bindings}),
+            "ownerIdsWithoutIndependentViewScore":sorted(set(imports) - {v["climbId"] for v in checked}),
             "missingOnControlledFace":outstanding, "verifiedOnControlledFace":matched, "controlledFacePassed":face_passed}
 
 
@@ -322,9 +421,13 @@ if __name__ == "__main__":
     parser.add_argument("--catalog",required=True)
     parser.add_argument("--rockdev",required=True)
     parser.add_argument("--tapes",type=Path)
+    parser.add_argument("--foreground",type=Path,help="Verify source grade readings and reconcile all delivered subject IDs")
+    parser.add_argument("--cohort",type=Path,help="Source identity inventory and previous line-only cohort")
     parser.add_argument("--png",type=Path)
     parser.add_argument("--png-dir",type=Path, help="Save numbered-photo publications by source photo digest")
     args=parser.parse_args()
+    if bool(args.foreground)!=bool(args.cohort):
+        parser.error("Supply foreground readings and source cohort together")
     if args.png_dir:
         args.png_dir.mkdir(parents=True,exist_ok=True)
     result=verify(args)

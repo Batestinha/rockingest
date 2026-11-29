@@ -1,5 +1,6 @@
 """Regressions exercised by the first sector trial larger than one approval read."""
 import hashlib
+import io
 import json
 import tempfile
 import unittest
@@ -7,7 +8,12 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 from zipfile import ZipFile
 
+import cv2
+import numpy as np
+from PIL import Image
 import foreground_verified_text as foreground
+from read_website_photos import photo_holds
+from website_panorama import attributed_grades, complete_specimen, pitch_plate, source_ink, type_boxes, word_owner
 from website_photo_sources import reliable_marks, supplement_images, visual_fields
 from numbered_web_photo import verified_number
 from verify_website_receiver import inventory
@@ -15,6 +21,62 @@ from website_photo_reference import score_readings
 
 
 class ForegroundWebsiteTests(unittest.TestCase):
+    def test_rock_highlights_do_not_authorize_a_panorama_grade(self):
+        photo = np.full((180,290,3),(171,145,125),np.uint8)
+        cv2.line(photo,(55,141),(55,28),(224,30,43),3)
+        cv2.putText(photo,"7a+",(153,92),cv2.FONT_HERSHEY_SIMPLEX,.57,(253,253,253),2)
+        pigment = {"red":[224,30,43]}
+        marks = [{"x":55/290,"y":141/180,"radiusPixels":10}]
+        core = source_ink(photo,pigment,10,290)
+        self.assertTrue(core[58,55])
+        self.assertFalse(core[92,159:].any())
+        self.assertEqual(type_boxes(photo,marks,core),[])
+        self.assertFalse(pitch_plate([{"grade":"7a+"}],marks))
+
+    def test_panorama_grade_needs_one_word_on_one_route(self):
+        box = [0.3,0.4,0.36,0.45]
+        own = {"printedLabel":"2","text":"7a+","box":box,"recognized":True}
+        neighbour = {"text":"6b","box":box,"recognized":True}
+        self.assertEqual(attributed_grades({"printing":[own,neighbour]}),{"2":{"grade":"7a+","box":box}})
+        self.assertEqual(attributed_grades({"printing":[own,{**own,"text":"6b"}]}),{})
+
+    def test_wide_grade_can_touch_its_stroke_at_the_first_letter(self):
+        size = np.array([500,300])
+        box = [.3,.4,.4,.46]
+        red = {"label":"2","points":[[.301,.2],[.301,.8]]}
+        green = {"label":"8","points":[[.49,.1],[.49,.7]]}
+        self.assertEqual(word_owner(box,[red,green],{"2","8"},size,15),"2")
+        green["points"] = [[.393,.1],[.393,.7]]
+        self.assertIsNone(word_owner(box,[red,green],{"2","8"},size,15))
+
+    def test_printed_shape_requires_the_grade_suffix(self):
+        word = np.zeros((32,84),np.uint8)
+        cv2.putText(word,"7a+",(1,25),cv2.FONT_HERSHEY_SIMPLEX,.85,1,2)
+        self.assertTrue(complete_specimen(word,word))
+        shorter = word.copy()
+        shorter[:,36:] = 0
+        self.assertFalse(complete_specimen(shorter,word))
+
+    def test_ambiguous_source_crop_retains_its_frame_and_pixels(self):
+        frame = Image.new("RGB",(160,100),(151,120,99))
+        raw = io.BytesIO()
+        frame.save(raw,"PNG")
+        source = raw.getvalue()
+        stored = {}
+        def save(data):
+            key = hashlib.sha256(data).hexdigest()
+            stored[key] = data
+            return key
+        reading = {"marks":[],"originalSha256":hashlib.sha256(source).hexdigest(),
+                   "held":[{"code":"unresolved_route_fork","label":"3","point":[.5,.4]}]}
+        issue, = photo_holds(reading,source,save)
+        crop = issue["crop"]
+        self.assertEqual(crop["sourceOriginalSha256"],reading["originalSha256"])
+        self.assertEqual(crop["sourcePixelBox"],[66,26,94,54])
+        with Image.open(io.BytesIO(stored[crop["sha256"]])) as result:
+            self.assertEqual(result.size,(28,28))
+            self.assertEqual(result.getpixel((0,0)),frame.getpixel((66,26)))
+
     def test_secondary_glyph_read_needs_independent_shape_and_consistent_ocr(self):
         m = {"label":"3","ocr":"3","glyph":"8","ocrConfidence":96,"glyphScore":.7,
              "contourGlyph":"3","contourScore":.78,"singleOcr":"3","singleOcrConfidence":96}
