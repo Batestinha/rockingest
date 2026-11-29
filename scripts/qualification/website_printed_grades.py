@@ -167,6 +167,9 @@ def registered_grades(raw, plate):
     from PIL import Image
     from rockingest_engine.web_sector_reading import caption_rows
     reading = plate["reading"]
+    if "panorama" in reading:
+        from website_panorama import attributed_grades
+        return attributed_grades(reading)
     if "printing" in reading:
         return paired_annotations(reading)
     lines = {line["label"]:line for line in reading.get("lines", [])}

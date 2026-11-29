@@ -1,0 +1,394 @@
+"""Localize digital paint and printed type on panoramic, multi-pitch route plates."""
+import base64
+import csv
+import hashlib
+import io
+import re
+import subprocess
+
+import cv2
+import numpy as np
+
+from numbered_web_photo import verified_number
+
+RECIPE = "numbered-pitch-panorama-v1"
+GRADE = re.compile(r"(?:[1-9][abc][+-]?|[IVX]+[+-]?|A[0-5][+-]?)", re.I)
+
+
+def pitch_plate(legend, marks):
+    return len(marks) >= 8 and sum("," in row["grade"] for row in legend) >= 2
+
+
+def paint_core(rgb, sample):
+    """Bound the RGB distance and saturation of the opaque ink of one pigment."""
+    sample = np.array(sample, dtype=int)
+    lo = np.clip(sample-36, 0, 255).astype(np.uint8)
+    hi = np.clip(sample+36, 0, 255).astype(np.uint8)
+    close = cv2.inRange(rgb, lo, hi)
+    lead, tail = int(sample.argmax()), int(sample.argmin())
+    contrast = cv2.subtract(rgb[...,lead], rgb[...,tail])
+    return close & (contrast >= max(63, .64*(sample[lead]-sample[tail]))).astype(np.uint8)*255
+
+
+def palette(rgb, marks, original_width):
+    h,w = rgb.shape[:2]
+    hsv = cv2.cvtColor(rgb,cv2.COLOR_RGB2HSV)
+    colours = {}
+    for mark in marks:
+        x,y = round(mark["x"]*w),round(mark["y"]*h)
+        radius = max(2,round(.68*mark["radiusPixels"]*w/original_width))
+        patch = rgb[y-radius:y+radius+1,x-radius:x+radius+1]
+        sat = hsv[y-radius:y+radius+1,x-radius:x+radius+1,1]
+        if patch.shape[:2] != (2*radius+1,2*radius+1):
+            continue
+        solid = patch[sat>=max(130,np.quantile(sat,.55))]
+        if len(solid)>radius:
+            colours.setdefault(mark["colour"],[]).append(np.median(solid,axis=0))
+    pigments = {name:np.median(samples,axis=0).astype(int).tolist() for name,samples in colours.items()}
+    # Other colours can identify belays or an approach. Locate small groups of
+    # near-uniform, highly saturated ink before accounting for those colours.
+    vivid = (hsv[:,:,1]>=200)&(hsv[:,:,2]>=185)
+    histogram = np.bincount(hsv[:,:,0][vivid],minlength=180)
+    neighbours = np.roll(histogram,1)+histogram+np.roll(histogram,-1)
+    radius = np.median([m["radiusPixels"] for m in marks])*w/original_width
+    for hue in np.argsort(-neighbours):
+        if neighbours[hue] < max(14, radius*2):
+            break
+        distance = np.abs(hsv[:,:,0].astype(np.int16)-int(hue))
+        region = vivid & (np.minimum(distance,180-distance)<=2)
+        if not region.any():
+            continue
+        colour = np.median(rgb[region],axis=0).astype(int)
+        if any(np.max(np.abs(colour-v))<50 for v in pigments.values()):
+            continue
+        core = paint_core(rgb,colour)
+        if np.mean(core>0)>.055:
+            continue
+        _,_,stats,_ = cv2.connectedComponentsWithStats(core)
+        geometric = [s for s in stats[1:] if s[4]>=max(3,radius*.5) and
+                     max(s[2],s[3])>=.38*radius and min(s[2],s[3])<=3.4*radius]
+        if len(geometric)>=3 and sum(s[4] for s in geometric)>=radius*2:
+            pigments["pigment-"+str(int(hue))] = colour.tolist()
+    return pigments
+
+
+def paint_mask(rgb, pigments):
+    core = np.zeros(rgb.shape[:2],np.uint8)
+    for value in pigments.values():
+        core |= paint_core(rgb,value)
+    return core
+
+
+def source_ink(rgb, pigments, radius, width):
+    """Recover antialiased edges in the original before resizing thins the ink."""
+    h,w = rgb.shape[:2]
+    margin = max(3,round(.62*radius))
+    kernel = ellipse(margin)
+    output = np.zeros((h,w),np.uint8)
+    colours = [(value,cv2.cvtColor(np.uint8([[value]]),cv2.COLOR_RGB2HSV)[0,0].astype(int))
+               for value in pigments.values()]
+    for y in range(0,h,320):
+        top,bottom = max(0,y-margin),min(h,y+320+margin)
+        band = rgb[top:bottom]
+        hsv = cv2.cvtColor(band,cv2.COLOR_RGB2HSV)
+        for value,(hue,saturation,brightness) in colours:
+            strict = paint_core(band,value)
+            d = cv2.absdiff(hsv[:,:,0],int(hue))
+            weak = ((np.minimum(d,180-d)<=9)&(hsv[:,:,1]>=max(85,saturation*.42))&
+                    (hsv[:,:,2]>=max(60,brightness*.51)))
+            supported = weak & (cv2.dilate(strict,kernel)!=0)
+            output[y:min(h,y+320)] |= supported[y-top:min(h,y+320)-top].astype(np.uint8)*255
+    resized = cv2.resize(output,(width,round(h*width/w)),interpolation=cv2.INTER_AREA)
+    return (resized>16).astype(np.uint8)*255
+
+
+def type_boxes(rgb, marks, small_paint):
+    """Measure letter groups at native resolution in strips around source ink."""
+    h,w = rgb.shape[:2]
+    r = float(np.median([m["radiusPixels"] for m in marks]))
+    step = max(128,round(r*15))
+    overlap = max(16,round(r*3))
+    sh,sw = small_paint.shape
+    reach = max(2,round(3*r*sw/w))
+    near = cv2.dilate(small_paint,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*reach+1,2*reach+1)))
+    result = []
+    for top in range(0,h,step):
+        a,b = max(0,top-overlap), min(h,top+step+overlap)
+        strip = rgb[a:b]
+        # Map original rows to the working frame without resetting the pixel origin.
+        inside = near[np.minimum(sh-1,np.arange(a,b)*sh//h)][:,np.arange(w)*sw//w]
+        white = cv2.inRange(strip,(191,191,191),(255,255,255)) & inside
+        white[np.ptp(strip,axis=2)>=37] = 0
+        for m in marks:
+            x,y,rad = round(m["x"]*w),round(m["y"]*h),round(m["radiusPixels"]*1.09)
+            if a-rad <= y < b+rad:
+                cv2.circle(white,(x,y-a),rad,0,-1)
+        n,ids,stats,_ = cv2.connectedComponentsWithStats(white)
+        keep = ((stats[:,4]>=max(3,.012*r*r)) & (stats[:,3]>=.18*r)&(stats[:,3]<=1.8*r)&
+                (stats[:,2]>=.065*r)&(stats[:,2]<=1.85*r))
+        keep[0] = False
+        strokes = keep[ids].astype(np.uint8)
+        join = cv2.dilate(strokes,np.ones((max(1,round(.14*r)),max(3,round(.47*r))),np.uint8))
+        _,groups,boxes,_ = cv2.connectedComponentsWithStats(join)
+        for i,(x,y,bw,bh,_) in enumerate(boxes[1:],1):
+            if not .43*r <= bh <= 2.2*r or not .37*r <= bw <= 14*r:
+                continue
+            selected = (groups[y:y+bh,x:x+bw]==i)&(strokes[y:y+bh,x:x+bw]!=0)
+            yy,xx = np.nonzero(selected)
+            if not len(yy):
+                continue
+            x0,y0,x1,y1 = int(xx.min()),int(yy.min()),int(xx.max()+1),int(yy.max()+1)
+            center_y = a+y+(y0+y1)/2
+            if not top<=center_y<top+step:
+                continue
+            labels = np.unique(ids[y:y+bh,x:x+bw][selected])
+            heights = stats[labels,3]
+            glyph = selected[y0:y1,x0:x1].astype(np.uint8)
+            if max(heights)<.47*r or not .08 < glyph.mean() < .88:
+                continue
+            box = [(x+x0)/w,(a+y+y0)/h,(x+x1)/w,(a+y+y1)/h]
+            result.append((box,glyph))
+    return result
+
+
+def read_words(locations):
+    """OCR measured glyphs in batches. The recognizer receives no source legend."""
+    annotations = []
+    for i in range(0,len(locations),20):
+        chunk = locations[i:i+20]
+        sheet = np.full((80*len(chunk),620),255,np.uint8)
+        for k,(_,glyph) in enumerate(chunk):
+            target = min(585,max(1,round(48*glyph.shape[1]/glyph.shape[0])))
+            sheet[80*k+15:80*k+63,15:15+target] = cv2.resize((1-glyph)*255,(target,48),interpolation=cv2.INTER_CUBIC)
+        data = cv2.imencode(".png",sheet)[1].tobytes()
+        call = subprocess.run(["tesseract","stdin","stdout","--psm","6","tsv"],input=data,capture_output=True,check=True,timeout=25)
+        rows = [[] for _ in chunk]
+        for word in csv.DictReader(io.StringIO(call.stdout.decode()),delimiter="\t"):
+            if word["level"]=="5" and word["text"].strip():
+                row = min(len(chunk)-1,(int(word["top"])+int(word["height"])//2)//80)
+                rows[row].append(word["text"].strip())
+        for (box,_),words in zip(chunk,rows,strict=True):
+            text = "".join(words)
+            annotations.append({"box":box,"text":text,"recognized":bool(GRADE.fullmatch(text))})
+    return annotations
+
+
+def nearby_lines(box, lines, labels, size, radius):
+    middle = (np.array(box[:2])+box[2:])*.5*size
+    found = []
+    for line in lines:
+        if line["label"] not in labels:
+            continue
+        points = np.asarray(line["points"])*size
+        vec = np.diff(points,axis=0)
+        t = np.clip(((middle-points[:-1])*vec).sum(1)/np.maximum((vec*vec).sum(1),1.e-8),0,1)
+        d = np.linalg.norm(points[:-1]+t[:,None]*vec-middle,axis=1).min()/radius
+        found.append((float(d),line["label"]))
+    return sorted(found)
+
+
+def single_grade(glyph):
+    field = cv2.resize((1-glyph)*255,(max(1,round(54*glyph.shape[1]/glyph.shape[0])),54),interpolation=cv2.INTER_CUBIC)
+    field = cv2.copyMakeBorder(field,12,12,12,12,cv2.BORDER_CONSTANT,value=255)
+    data = cv2.imencode(".png",field)[1].tobytes()
+    run = subprocess.run(["tesseract","stdin","stdout","--psm","7","-c",
+                          "tessedit_char_whitelist=123456789abcABCIVX+-"],input=data,capture_output=True,check=True,timeout=10)
+    return run.stdout.decode().strip()
+
+
+def repeated_grade(rgb, line, radius, atlas):
+    """Locate a previously transcribed type specimen anew on a different stroke."""
+    if not atlas:
+        return None
+    h,w = rgb.shape[:2]
+    points = np.asarray(line["points"])*[w,h]
+    offset = np.maximum(0,np.floor(points.min(0)-2.8*radius).astype(int))
+    end = np.minimum([w,h],np.ceil(points.max(0)+2.8*radius).astype(int))
+    if np.any(end<=offset):
+        return None
+    patch = rgb[offset[1]:end[1],offset[0]:end[0]]
+    scale = min(1.,18/radius)
+    patch = cv2.resize(patch,None,fx=scale,fy=scale,interpolation=cv2.INTER_AREA)
+    white = ((patch.min(axis=2)>=187)&(np.ptp(patch,axis=2)<39)).astype(np.uint8)
+    corridor = np.zeros_like(white)
+    pts = np.round((points-offset)*scale).astype(np.int32)
+    cv2.polylines(corridor,[pts],False,1,max(3,round(2.8*radius*scale)))
+    results = []
+    for value,(glyph,original_radius) in atlas.items():
+        for ratio in (.56,.72,.86,1.,1.16,1.36,1.62):
+            zoom = scale*radius/original_radius*ratio
+            tw,th = round(glyph.shape[1]*zoom),round(glyph.shape[0]*zoom)
+            pad = max(2,round(.16*th))
+            if tw<8 or th<5 or tw+2*pad>=white.shape[1] or th+2*pad>=white.shape[0]:
+                continue
+            template = cv2.resize(glyph,(tw,th),interpolation=cv2.INTER_NEAREST)
+            template = cv2.copyMakeBorder(template,pad,pad,pad,pad,cv2.BORDER_CONSTANT,value=0)
+            scores = cv2.matchTemplate(white,template,cv2.TM_CCOEFF_NORMED)
+            dx,dy = tw//2+pad,th//2+pad
+            scores[corridor[dy:dy+scores.shape[0],dx:dx+scores.shape[1]]==0] = -1
+            _,score,_,(x,y) = cv2.minMaxLoc(scores)
+            if score<.69:
+                continue
+            bounds = (np.array([x+pad,y+pad,x+pad+tw,y+pad+th])/scale+np.tile(offset,2)).round().astype(int)
+            x0,y0,x1,y1 = bounds
+            tile = rgb[y0:y1,x0:x1]
+            # Transcribe the actual candidate pixels in a fresh segmentation.
+            # A match alone must not copy an exemplar's grade onto a new route.
+            bitmap = ((tile.min(axis=2)>=190)&(np.ptp(tile,axis=2)<39)).astype(np.uint8)
+            if bitmap.size and single_grade(bitmap).casefold()==value.casefold():
+                box = (bounds/np.array([w,h,w,h])).tolist()
+                results.append((score,value,box))
+    if not results or len({v[1].casefold() for v in results})!=1:
+        return None
+    score,value,box = max(results)
+    return {"box":box,"text":value,"recognized":True,"printedLabel":line["label"],
+            "specimenCorrelation":round(score,3),"method":"local glyph match and independent crop transcription"}
+
+
+def read_panorama(rgb, reading, legend, atlas=None):
+    h,w = rgb.shape[:2]
+    width = min(2200,w)
+    small = cv2.resize(rgb,(width,round(h*width/w)),interpolation=cv2.INTER_AREA)
+    pigments = palette(small,reading["marks"],w)
+    radius = float(np.median([m["radiusPixels"] for m in reading["marks"]]))
+    core = source_ink(rgb,pigments,radius,width)
+    locations = type_boxes(rgb,reading["marks"],core)
+    words = read_words(locations)
+    atlas = {} if atlas is None else atlas
+    labels = {m["label"] for m in reading["marks"] if verified_number(m)}
+    single = {v["label"] for v in legend if "," not in v["grade"]}
+    lines = reading["lines"]
+    by_label = {line["label"]:line for line in lines}
+    for word,(_,glyph) in zip(words,locations,strict=True):
+        nearby = nearby_lines(word["box"],lines,labels,np.array([w,h]),radius)
+        if not nearby or nearby[0][0]>1.25 or (len(nearby)>1 and nearby[1][0]-nearby[0][0]<.75):
+            continue
+        label = nearby[0][1]
+        if label not in single:
+            continue
+        # Require the matching pigment to reach the printed word itself.
+        x0,y0,x1,y1 = [round(v*n) for v,n in zip(word["box"],(w,h,w,h))]
+        margin = max(2,round(.4*radius))
+        patch = rgb[max(0,y0-margin):y1+margin+1,max(0,x0-margin):x1+margin+1]
+        pigment = pigments.get(by_label[label]["colour"])
+        if not pigment or not np.any(paint_core(patch,pigment)):
+            continue
+        value = single_grade(glyph)
+        if GRADE.fullmatch(value) and (not word["recognized"] or value.casefold()==word["text"].casefold()):
+            if word["recognized"] and value not in atlas:
+                atlas[value] = (glyph.copy(),radius)
+            word.update(text=value,recognized=True,printedLabel=label)
+    for label in sorted(single & labels & by_label.keys()):
+        if not any(word.get("printedLabel")==label for word in words):
+            candidate = repeated_grade(rgb,by_label[label],radius,atlas)
+            if candidate:
+                nearby = nearby_lines(candidate["box"],lines,labels,np.array([w,h]),radius)
+                if (nearby and nearby[0][1]==label and nearby[0][0]<=1.25
+                        and (len(nearby)==1 or nearby[1][0]-nearby[0][0]>=.75)):
+                    words.append(candidate)
+    encoded = cv2.imencode(".png",core)[1].tobytes()
+    return {"printing":words,"panorama":{"recipe":RECIPE,"pigments":pigments,
+            "inkMask":base64.b64encode(encoded).decode(),"maskSha256":hashlib.sha256(encoded).hexdigest()}}
+
+
+def attributed_grades(reading):
+    by_label = {}
+    for word in reading["printing"]:
+        if word.get("printedLabel"):
+            by_label.setdefault(word["printedLabel"],[]).append(word)
+    return {label:{"grade":words[0]["text"],"box":words[0]["box"]} for label,words in by_label.items()
+            if len(words)==1}
+
+
+def ellipse(radius):
+    return cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*radius+1,2*radius+1))
+
+
+def word_pixels(rgb, box, radius):
+    h,w = rgb.shape[:2]
+    x0,y0,x1,y1 = [round(t*n) for t,n in zip(box,(w,h,w,h))]
+    margin = max(2,round(.15*radius))
+    x0,y0,x1,y1 = max(0,x0-margin),max(0,y0-margin),min(w,x1+margin),min(h,y1+margin)
+    tile = rgb[y0:y1,x0:x1]
+    high = np.min(tile,axis=2)
+    bright = ((high>=178)&(np.ptp(tile,axis=2)<43)).astype(np.uint8)
+    return np.s_[y0:y1,x0:x1],bright
+
+
+def panorama_mask(rgb, reading, requested):
+    h,w = rgb.shape[:2]
+    marks = reading["marks"]
+    radius = np.median([m["radiusPixels"] for m in marks])*w/reading["pixels"][0]
+    pigments = reading["panorama"]["pigments"]
+    core = paint_mask(rgb,pigments)
+    if not .001 < np.mean(core!=0) < .12:
+        raise ValueError("Panorama pigment area exceeds the bounds of a printed overlay")
+    pad = max(2,round(.24*radius))
+    encoded = base64.b64decode(reading["panorama"]["inkMask"],validate=True)
+    if hashlib.sha256(encoded).hexdigest()!=reading["panorama"]["maskSha256"]:
+        raise ValueError("Panorama source pigment mask changed before cleanup")
+    source = cv2.imdecode(np.frombuffer(encoded,np.uint8),cv2.IMREAD_GRAYSCALE)
+    source = cv2.resize(source,(w,h),interpolation=cv2.INTER_NEAREST)
+    mask = cv2.dilate(core|source,ellipse(pad))
+    for m in marks:
+        x,y = round(m["x"]*w),round(m["y"]*h)
+        r = max(2,round(m["radiusPixels"]*w/reading["pixels"][0]))
+        sample = rgb[max(0,y-r):y+r+1,max(0,x-r):x+r+1]
+        if np.mean(paint_core(sample,pigments[m["colour"]])>0) < .19:
+            raise ValueError("Numbered disc pigment is absent from the native photo")
+        cv2.circle(mask,(x,y),round(r*1.13),255,-1)
+    # White numeral holes and the interiors of printed belay rings can be
+    # enclosed by the pigment without appearing in OCR.
+    contours,links = cv2.findContours(mask,cv2.RETR_CCOMP,cv2.CHAIN_APPROX_SIMPLE)
+    if links is not None:
+        for contour,link in zip(contours,links[0],strict=True):
+            if link[3]>=0 and cv2.contourArea(contour)<=2.8*radius**2:
+                cv2.drawContours(mask,[contour],0,255,-1)
+    for word in reading["printing"]:
+        region, bright = word_pixels(rgb,word["box"],radius)
+        mask[region] |= cv2.dilate(bright*255,ellipse(max(2,round(.22*radius))))
+    matched = {l["label"]:l for l in reading["lines"]}
+    if not requested or len(set(requested))!=len(requested) or not set(requested)<=matched.keys():
+        raise ValueError("Panorama publication lacks unique source traces")
+    for number in requested:
+        line = matched[number]
+        path = np.zeros_like(mask)
+        points = np.round(np.array(line["points"])*[w,h]).astype(np.int32)
+        cv2.polylines(path,[points],False,255,1)
+        covered = cv2.dilate(paint_core(rgb,pigments[line["colour"]]),ellipse(max(3,round(.7*radius))))
+        if np.mean(covered[path!=0]!=0)<.94:
+            raise ValueError("Measured path leaves the source pigment for " + number)
+    return mask
+
+
+def verify_clean(rgb, decoded, mask, reading):
+    pigments = reading["panorama"]["pigments"]
+    residual = {}
+    for name,value in pigments.items():
+        before = paint_core(rgb,value)!=0
+        after = paint_core(decoded,value)!=0
+        remaining = np.count_nonzero(after & before)/max(1,np.count_nonzero(before))
+        residual[name] = round(remaining,5)
+        if remaining>.035:
+            raise ValueError("Printed panorama pigment remains after cleanup: " + name)
+    radius = np.median([m["radiusPixels"] for m in reading["marks"]])*rgb.shape[1]/reading["pixels"][0]
+    gray = rgb.min(axis=2)
+    new_gray = decoded.min(axis=2)
+    for word in reading["printing"]:
+        if not (word["recognized"] or word.get("printedLabel")):
+            continue
+        region, bright = word_pixels(rgb,word["box"],radius)
+        old = gray[region].astype(float)
+        new = new_gray[region].astype(float)
+        detail = bright.astype(bool) & (old>=196)
+        if np.count_nonzero(detail)<3:
+            continue
+        exterior = (mask[region]==0)
+        if not exterior.any():
+            continue
+        background = np.median(new[exterior])
+        before = np.median(old[detail])-background
+        after = np.median(new[detail])-background
+        if before>=30 and after>max(15,.48*before):
+            raise ValueError("Printed lettering remains in panorama crop " + str(word["box"]))
+    return residual

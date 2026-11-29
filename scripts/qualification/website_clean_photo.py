@@ -95,7 +95,12 @@ def clean(original, group, plate, grades):
     h,w = rgb.shape[:2]
     frame = np.array([w,h])
     hsv = cv2.cvtColor(rgb,cv2.COLOR_RGB2HSV)
-    mask = solid_plate_mask(rgb,reading,grades,group) if solid else np.zeros((h,w),np.uint8)
+    panorama = "panorama" in reading
+    if panorama:
+        from website_panorama import panorama_mask, verify_clean
+        mask = panorama_mask(rgb,reading,[v.get("label") for v in group["lines"]])
+    else:
+        mask = solid_plate_mask(rgb,reading,grades,group) if solid else np.zeros((h,w),np.uint8)
     for number, line in (() if solid else lines.items()):
         points = np.round(np.asarray(line["points"])*frame).astype(np.int32)
         if ink_coverage(rgb,line["points"],line["colour"]) < .98:
@@ -123,17 +128,18 @@ def clean(original, group, plate, grades):
     region = cv2.dilate(mask,np.ones((9,9),np.uint8))==0
     if np.abs(decoded.astype(np.int16)-rgb.astype(np.int16))[region].mean() > 3.5:
         raise ValueError("The decoded photo changed outside the source markings")
-    residual = {n:ink_coverage(decoded,line["points"],line["colour"]) for n,line in lines.items()}
-    if any(v>.16 for v in residual.values()):
+    residual = verify_clean(rgb,decoded,mask,reading) if panorama else {
+        n:ink_coverage(decoded,line["points"],line["colour"]) for n,line in lines.items()}
+    if not panorama and any(v>.16 for v in residual.values()):
         raise ValueError("Coloured ink remains on a measured source route")
-    if solid:
+    if solid and not panorama:
         repaired_hsv = cv2.cvtColor(decoded,cv2.COLOR_RGB2HSV)
         for colour in {m["colour"] for m in reading["marks"]}:
             region = (mask!=0) & (colour_mask(hsv,colour)!=0)
             remaining = np.count_nonzero(region & (colour_mask(repaired_hsv,colour)!=0))
             if not region.any() or remaining > .06*np.count_nonzero(region):
                 raise ValueError("Coloured ink remains elsewhere on the numbered photograph")
-    for word in (reading["printing"] if solid else grades.values()):
+    for word in ([] if panorama else (reading["printing"] if solid else grades.values())):
         x0,y0,x1,y1 = (round(c*n) for c,n in zip(word["box"],(w,h,w,h),strict=True))
         was = np.count_nonzero(rgb[y0:y1,x0:x1].min(axis=2)>218)
         after = np.count_nonzero(decoded[y0:y1,x0:x1].min(axis=2)>218)
@@ -141,7 +147,8 @@ def clean(original, group, plate, grades):
             raise ValueError("A printed grade is still visible")
     sha = blobs.put(data)
     result = {"imageBlob":sha,"imageSha256":sha,"width":w,"height":h,"lines":group["lines"],"attempted":True,
-              "pixelCleanupRecipe":"website-whole-numbered-plate-v1" if solid else "website-coloured-plate-v1",
+              "pixelCleanupRecipe":reading["panorama"]["recipe"] if panorama else (
+                  "website-whole-numbered-plate-v1" if solid else "website-coloured-plate-v1"),
               "lineTracingRecipe":reading.get("detectorRecipe","numbered-solid-web-line-v1"),
               "maskOutcome":"INK_REMOVED"}
     verdict = {"outcome":"CLEANED", "reason":"The source markings were located on the original and the decoded repair passed ink, caption and exterior pixel checks.",

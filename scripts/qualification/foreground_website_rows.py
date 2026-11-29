@@ -307,6 +307,7 @@ def main():
     p.add_argument("--copy-receipt", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--gallery-readings", type=Path)
+    p.add_argument("--photo-audit-dir",type=Path,help="Write the fresh per-placement readings and located source crops")
     p.add_argument("--gallery-supplement", type=Path)
     p.add_argument("--gallery-supplement-sha256")
     p.add_argument("--linked-map", type=Path)
@@ -349,7 +350,7 @@ def main():
             ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as supplement:
         plates = checked_plates(args.gallery_readings, (hashlib.sha256(manifest_bytes).hexdigest(), manifest),
                                 primary[1], supplement, archive=archive, supplement_sha=args.gallery_supplement_sha256,
-                                source_sha=args.sha256)
+                                source_sha=args.sha256,audit_directory=args.photo_audit_dir)
     with connect() as db, ZipFile(blobs.path(args.sha256)) as archive, (
             ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as supplement:
         archive_pages = {d["url"]:(*register_page(db, version, d, index), {b["key"]:b for b in d["blocks"]})
@@ -510,7 +511,8 @@ def main():
     result = {"sourceId": args.source_id, "versionId": args.version_id, "copyReceipt": receipt["receiptSha256"],
               "provider":provider,
               "unresolvedPhotoReadings":[{"slot":slot,"originalSha256":p["reading"]["originalSha256"],
-                                          "issues":p["reading"]["held"]} for slot,p in plates.items() if p["reading"].get("held")],
+                                          "issues":p["reading"]["sourceHolds"]} for slot,p in plates.items()
+                                         if p["reading"].get("sourceHolds")],
               "registeredSourceSettings": settings,
               "supplementalGalleryPages": supplemental_pages,
               "nameChecks": name_checks,

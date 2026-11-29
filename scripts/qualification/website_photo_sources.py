@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from rockingest_engine import blobs, semantics
 from rockingest_engine.db import stable_id
 from rockingest_engine.web_gallery import media_slug
-from read_website_photos import body, inspect_original
+from read_website_photos import body, inspect_original, photo_holds
 from numbered_web_photo import verified_number
 
 
@@ -31,7 +31,8 @@ def supplement_images(archive, source_sha, evidence_sha):
     return items
 
 
-def checked_plates(directory, manifest, document, supplement=None, *, archive, supplement_sha=None, source_sha=None):
+def checked_plates(directory, manifest, document, supplement=None, *, archive, supplement_sha=None, source_sha=None,
+                   audit_directory=None):
     manifest_sha, records = manifest
     originals = {}
     for i,o in enumerate(records["originals"],1):
@@ -39,6 +40,16 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
             originals.setdefault(media_slug(o["url"]),[]).append((i,o))
     extra = supplement_images(supplement, source_sha, supplement_sha)
     result = {}
+    type_specimens = {}
+    if audit_directory:
+        (audit_directory/"crops").mkdir(parents=True,exist_ok=True)
+
+    def save_crop(data):
+        sha = blobs.put(data)
+        if audit_directory:
+            (audit_directory/"crops"/(sha+".png")).write_bytes(data)
+        return sha
+
     for b in document["blocks"]:
         g = b.get("galleryItem")
         if not g:
@@ -71,7 +82,10 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
                 raise ValueError("Photo reading does not cite its source gallery placement")
         # Read the source with the running parser. A retained reading can identify
         # a placement, but its past route coordinates never authorize a new fact.
-        reading.update(inspect_original(raw,original["original"],g))
+        reading.update(inspect_original(raw,original["original"],g,type_specimens=type_specimens))
+        reading["sourceHolds"] = photo_holds(reading,raw,save_crop)
+        if audit_directory:
+            (audit_directory/f"slot-{slot:02d}.json").write_text(json.dumps(reading,ensure_ascii=False)+"\n")
         if source == "supplement" and reading["pixels"] != item["pixels"]:
             raise ValueError("Supplemental photo frame differs from its sealed receipt")
         result[slot] = {"reading": reading, "original": original, "gallery": g, "block": b,

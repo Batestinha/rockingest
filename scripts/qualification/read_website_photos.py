@@ -24,7 +24,7 @@ def body(archive, sha):
     return raw
 
 
-def inspect_original(raw, original_sha, gallery):
+def inspect_original(raw, original_sha, gallery, *, type_specimens=None):
     with Image.open(io.BytesIO(raw)) as photo:
         out = {"pixels":list(photo.size)}
         if not (legend := list(caption_rows(gallery["caption"]))):
@@ -32,6 +32,9 @@ def inspect_original(raw, original_sha, gallery):
         rgb = np.asarray(photo.convert("RGB"))
     reading = numbered_routes(rgb,printed_discs(rgb),original_sha=original_sha,legend=legend,placement=gallery["slug"])
     if reading.get("detectorRecipe") and reading["lines"]:
+        from website_panorama import pitch_plate, read_panorama
+        if pitch_plate(legend,reading["marks"]):
+            return {**out,"reading":"coloured_route_marks",**reading,**read_panorama(rgb,reading,legend,type_specimens)}
         from website_printed_grades import printed_annotations
         try:
             reading["printing"] = printed_annotations(rgb,reading["marks"])
@@ -40,6 +43,47 @@ def inspect_original(raw, original_sha, gallery):
                 raise
             reading.update(printing=[],printingIssue={"code":str(exc),"originalSha256":original_sha})
     return {**out,"reading":"coloured_route_marks",**reading}
+
+
+def photo_holds(reading, raw, save_crop):
+    """Attach reproducible source crops to localization and transcription holds."""
+    issues = list(reading.get("held",[]))
+    panorama = reading.get("panorama")
+    if panorama:
+        for word in reading["printing"]:
+            if not word["recognized"]:
+                issues.append({"code":"unreadable_panorama_lettering","box":word["box"]})
+        for line in reading["lines"]:
+            if not any(w.get("printedLabel")==line["label"] for w in reading["printing"]):
+                issues.append({"code":"no_unique_route_grade_on_stroke","label":line["label"],"point":line["points"][0]})
+    if not issues:
+        return []
+    marks = reading.get("marks",[])
+    with Image.open(io.BytesIO(raw)) as image:
+        w,h = image.size
+        radius = max(6.,float(np.median([m["radiusPixels"] for m in marks]))) if marks else 8.
+        for issue in issues:
+            box = issue.get("box")
+            if box:
+                x0,y0,x1,y1 = (round(t*n) for t,n in zip(box,(w,h,w,h)))
+            else:
+                center = issue.get("point")
+                if not center:
+                    mark = next((m for m in marks if m.get("label")==issue.get("label")),None)
+                    if not mark:
+                        continue
+                    center = (mark["x"],mark["y"])
+                x0=x1=round(center[0]*w)
+                y0=y1=round(center[1]*h)
+            pad = round(radius*1.8)
+            bounds = [max(0,x0-pad),max(0,y0-pad),min(w,x1+pad),min(h,y1+pad)]
+            crop = image.crop(bounds)
+            crop.thumbnail((384,384),Image.Resampling.LANCZOS)
+            output = io.BytesIO()
+            crop.convert("RGB").save(output,"PNG")
+            issue["crop"] = {"sourceOriginalSha256":reading["originalSha256"],"sourcePixelBox":bounds,
+                             "sha256":save_crop(output.getvalue()),"pixels":list(crop.size)}
+    return issues
 
 
 def main():
@@ -53,6 +97,7 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True)
     with ZipFile(args.archive) as archive:
+        type_specimens = {}
         raw_manifest = archive.read("manifest.json")
         manifest = json.loads(raw_manifest)
         record = next(r for r in manifest["documents"] if r["url"] == args.sector_url and not r.get("alias"))
@@ -93,7 +138,7 @@ def main():
                 raw = None
                 output.update(evidenceSource="missing")
             if raw:
-                output.update(inspect_original(raw, output["originalSha256"], gallery))
+                output.update(inspect_original(raw, output["originalSha256"], gallery,type_specimens=type_specimens))
             dest = args.output / f"slot-{slot:02d}.json"
             dest.with_suffix(".tmp").write_text(json.dumps(output, ensure_ascii=False) + "\n")
             dest.with_suffix(".tmp").replace(dest)
