@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "policy": "documented-full-route-v2",
+  "base": {"file": "baia-full-routes-20261129.json", "sha256": "9b0fdd83c2ea1d19ddf9d488364994c49b3e97a0f45caee2e70f3d90990b954d"},
+  "reading": "Page 8, panel 4 showed the O4 line joining the diagonal upper dashes leading to the top right. The previous waypoints stopped at the junction. The user chose a single drawing to the top and the printed optional drop-off in the description. Page 9 gave O6 the same choice and its frozen line already reached the top.",
+  "routes": [
+    {"rock":"O","number":"4","page":8,"panel":4,"trace":[[210,741],[222,702],[224,679],[219,666],[230,656],[245,641],[260,627],[269,617],[276,606],[278,597],[279,585]]}
+  ],
+  "optionalFinishes": [
+    {"rock":"O","number":"4","page":8,"panel":4,"quote":"Drop-off or exit to the top right.","topPagePixels":[279,585]},
+    {"rock":"O","number":"6","page":9,"panel":1,"quote":"Drop-off or exit to the top right.","topPagePixels":[143,21]}
+  ]
+}

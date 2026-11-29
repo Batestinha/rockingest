@@ -13,7 +13,31 @@ import urllib.request
 import numpy as np
 import pypdfium2 as pdfium
 
-CURRENT_BAIA_REFERENCE=Path(__file__).resolve().parent/"gold"/"baia-inventory-20261129.json"
+CURRENT_BAIA_REFERENCE=Path(__file__).resolve().parent/"gold"/"baia-optional-finishes-20261129.json"
+
+
+def read_reference(path):
+    source=json.loads(path.read_bytes())
+    if "base" not in source:
+        return source
+    base=source["base"]
+    original=path.with_name(base["file"]).read_bytes()
+    if sha256(original).hexdigest()!=base["sha256"]:
+        raise ValueError("full-route reference parent checksum differs")
+    ref=read_reference(path.with_name(base["file"]))
+    panels={(p["page"],p["panel"],p["rock"]):p for p in ref["panels"]}
+    used=set()
+    for entry in source["routes"]:
+        panel=panels[entry["page"],entry["panel"],entry["rock"]]
+        number=entry["number"]
+        if number not in panel["traces"] or (entry["rock"],number) in used:
+            raise ValueError("full-route reference has an unbound or repeated numbered entry")
+        used.add((entry["rock"],number))
+        panel["traces"][number]=entry["trace"]
+    ref["sharedRoutes"]=[*ref.get("sharedRoutes",[]),*[r for r in source["routes"] if r.get("sections")]]
+    ref["optionalFinishes"]=[*ref.get("optionalFinishes",[]),*source.get("optionalFinishes",[])]
+    ref["routePolicy"]=source["policy"]
+    return ref
 
 
 def norm(value):
@@ -31,6 +55,24 @@ def distance(first, second):
     a,b = samples(first),samples(second)
     distances = np.linalg.norm(a[:,None,:]-b[None,:,:],axis=2)
     return float(max(distances.min(axis=1).max(),distances.min(axis=0).max()))
+
+
+def in_order(actual,expected,tolerance):
+    # Walk both drawings from start to finish. Reversing the line or jumping
+    # between branches must fail even when they occupy the same set of pixels.
+    a,b=samples(actual),samples(expected)
+    near=np.linalg.norm(a[:,None,:]-b[None,:,:],axis=2)<=tolerance
+    previous=np.zeros(len(b),bool)
+    previous[0]=True
+    indices=np.arange(1,len(b)+1)
+    for row in near:
+        reach=row & (previous | np.r_[False,previous[:-1]])
+        seed=np.maximum.accumulate(np.where(reach,indices,0))
+        gap=np.maximum.accumulate(np.where(row,0,indices))
+        previous=seed>gap
+        if not previous.any():
+            return False
+    return bool(near[0,0] and previous[-1])
 
 
 def compare_photos(ref, reading):
@@ -56,7 +98,8 @@ def compare_photos(ref, reading):
                 detail.update(labelErrorPixels=round(label_distance,1),traceErrorPixels=round(trace_distance,1))
                 if label_distance>ref["annotation"]["comparisonTolerancePixels"]:
                     result = "wrongLabel"
-                elif trace_distance>ref["annotation"]["traceTolerancePixels"]:
+                elif trace_distance>ref["annotation"]["traceTolerancePixels"] or (ref.get("routePolicy")
+                        and not in_order([to_pixels(pt) for pt in line["points"]],p["traces"][number],ref["annotation"]["traceTolerancePixels"])):
                     result = "wrongTrace"
                 else:
                     result = "matched"
@@ -113,7 +156,8 @@ def compare_drawings(ref, key, rec, media, expected):
         sketches.remove(drawing)
         a=ref["annotation"]
         pts=[[(l+(r-l)*v["x"])*a["width"], (t+(b-t)*v["y"])*a["height"]] for v in drawing["points"]]
-        if distance(pts,hand_trace)>a["traceTolerancePixels"]:
+        if distance(pts,hand_trace)>a["traceTolerancePixels"] or (ref.get("routePolicy") and
+                not in_order(pts,hand_trace,a["traceTolerancePixels"])):
             failures.append("owner drawing departs from the printed line")
         if drawing.get("label") and norm(drawing["label"])!=key[1]:
             failures.append("wrong printed number on drawing")
@@ -196,6 +240,8 @@ def verified_unnamed(ref,record,facts,media):
 
 def compare_owner(ref, fields, snapshot, photos):
     expected = set(photos)
+    shared={(r["rock"],r["number"]):r for r in ref.get("sharedRoutes",[])}
+    optional={(r["rock"],r["number"]):r for r in ref.get("optionalFinishes",[])}
     by_id = {state["record"]["id"]:state["record"] for state in snapshot["records"]}
     media = {m["id"]:m for rec in by_id.values() for m in rec.get("media",[])}
     actual=defaultdict(list)
@@ -261,6 +307,24 @@ def compare_owner(ref, fields, snapshot, photos):
                 if (value is None and prose) or (value is not None and words(value) not in (prose+" "+extra)):
                     issues.append("wrong "+field)
         issues.extend(compare_drawings(ref,key,rec,media,photos))
+        if key in optional:
+            if words(optional[key]["quote"]) not in words(rec.get("description")):
+                issues.append("the source's optional drop-off is missing from the climb description")
+            extra=[r for r in by_id.values() if r.get("variantOfId")==rec["id"] and r.get("stage")!="ARCHIVED"
+                   and ("DROP-OFF" in words(r.get("name")) or "DROP-OFF" in words(r.get("description")))]
+            if extra:
+                issues.append("the optional finish was published as an extra climb")
+        if key in shared:
+            for section in shared[key]["sections"]:
+                field="START_POSITION" if section["part"]=="start" else "FINISH_RULE"
+                related=[v.get("relatedClimbId") for c in rec.get("characteristics",[]) if c["key"]==field
+                         for v in c["value"].get("observations",[]) if words(section["quote"])==words(v.get("text"))]
+                targets=[r for r in by_id.values() if r.get("parentId")==rec["parentId"] and
+                         r.get("kind")=="PROBLEM" and norm(r.get("printedLabel"))==section["target"] and r.get("stage")!="ARCHIVED"]
+                if len(targets)!=1 or related!=[targets[0]["id"]]:
+                    issues.append("missing or incorrect same-rock link for the documented "+section["part"])
+                elif compare_drawings(ref,(key[0],section["target"]),targets[0],media,photos):
+                    issues.append("related climb lacks its independently verified published drawing")
         counts["incorrect" if issues else "correct"]+=1
         if issues:
             findings.append({"entry":key,"id":rec.get("id"),"issues":issues})
@@ -281,7 +345,8 @@ def compare_owner(ref, fields, snapshot, photos):
                     and words(parent.get("name"))==words(v["parent"]) and child.get("parentId")==parent.get("parentId")):
                 return True
         return False
-    area_text=" ".join(words(json.dumps(r,ensure_ascii=False)) for r in visible if r["kind"]=="AREA")
+    area_text=" ".join(words(json.dumps([r.get("description"),r.get("characteristics"),r.get("information")],
+                                        ensure_ascii=False)) for r in visible if r["kind"]=="AREA")
     approaches=[r for r in visible if r["kind"]=="APPROACH"]
     context={"originalMaps":all(m["page"] in source_maps for m in ref["maps"]),
              "printedParking":any(near_parking(r) for r in visible),
@@ -290,6 +355,10 @@ def compare_owner(ref, fields, snapshot, photos):
              "safety":all(words(v) in area_text for v in access["safetyEvidence"]),
              "restrictionsAndConditions":all(words(f["value"]) in area_text for f in fields if len(f["path"])==1
                                              and f["field"] in ("restriction","conditions")),
+             "styleRockLandingAndDryingTime":all(words(f["value"]) in area_text for f in fields if len(f["path"])==1
+                                                  and f["field"] in ("style","rock_type","landing","drying_time")),
+             "printedBoulderCount":all(re.search(r"N[º°O]\s+OF BOULDERS\s*[—:\-]?\s*"+re.escape(str(f["value"]))+r"\b",area_text)
+                                       is not None for f in fields if len(f["path"])==1 and f["field"]=="boulder_count"),
              "inlineVariants":all(variant_matches(v) for v in ref["inlineVariants"])}
     return {"expected":len(expected),"ownerImports":len(snapshot["imports"]),**dict(counts),
             "missingEntries":missing,"findings":findings,"sourceContext":context}
@@ -315,7 +384,7 @@ def main():
     p.add_argument("--origin",required=True)
     p.add_argument("--line-repair", type=Path)
     args=p.parse_args()
-    ref=json.loads(args.gold.read_bytes())
+    ref=read_reference(args.gold)
     fields_blob=(args.fields or args.gold.with_name(ref["fieldReference"]["file"])).read_bytes()
     if sha256(fields_blob).hexdigest()!=ref["fieldReference"]["sha256"]:
         raise ValueError("field reference checksum mismatch")

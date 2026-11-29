@@ -4,13 +4,52 @@ import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from compare_foreground_guide import published_route
+from compare_foreground_guide import in_order, published_route
 from foreground_verified_text import explicit_unnamed_header
-from numbered_boulder_pdf import entries, placeholder_description
+from numbered_boulder_pdf import entries, placeholder_description, shared_sections
 from numbered_photo_lines import ink_parts, trace
+from shared_route_sections import POLICY, bound_proof, join, line_digest
 
 
 class PrintedGuideTests(unittest.TestCase):
+    def test_named_and_numbered_shared_sections_are_scoped_to_the_printed_rock(self):
+        data=[dict(rock="A",number=n,name=name,description=text) for n,name,text in [
+            ("9","Traverse","Same start as 7 and exit the same as “Corner”"),
+            ("7","Low",""),("8'","Corner",""),("6","Unknown","Same start as 12")]]
+        data.append(dict(rock="B",number="12",name="Corner",description=""))
+        shared_sections(data)
+        self.assertEqual([(r["part"],r["target"]) for r in data[0]["sharedSections"]],[("start","7"),("finish","8'")])
+        self.assertIsNone(data[3]["sharedSections"][0]["target"])
+
+    def test_optional_top_out_preserves_the_single_numbered_entry(self):
+        text="Boulder Q\n4. Test - 6a\nTraverse the rail. Drop-off or exit to the top right."
+        panel,=entries(text)
+        problems=[dict(**entry,rock=panel["rock"]) for entry in panel["entries"]]
+        shared_sections(problems)
+        entry,=problems
+        self.assertEqual(entry["optionalFinish"],{"quote":"Drop-off or exit to the top right","side":"right"})
+        self.assertIn("Drop-off or exit to the top right.",entry["description"])
+        self.assertFalse(entry["variants"])
+        line=dict(number="4",label=[.2,.7],points=[[.19,.72],[.21,.56],[.42,.33]])
+        original="source-photo"
+        proof=dict(policy=POLICY,photograph=original,lineSha256=line_digest(original,line))
+        self.assertTrue(bound_proof(original,line,proof))
+        self.assertFalse(bound_proof(original,{**line,"points":line["points"][:-1]},proof))
+
+    def test_full_route_follows_shared_stem_and_retains_distinct_branch(self):
+        ink=np.full((120,120),255,np.uint8)
+        first=np.array([[25,100],[50,60],[60,50]],float)
+        partner=np.array([[90,100],[60,50],[60,10]],float)
+        for points in [first,partner]:
+            cv2.polylines(ink,[points.astype(np.int32)],False,0,3)
+        gaps=cv2.distanceTransform(ink,cv2.DIST_L2,5)
+        full,evidence=join(first,partner,"finish",gaps,12)
+        self.assertGreater(evidence["commonArcPixels"],38)
+        self.assertTrue(in_order(full.tolist(),[[25,100],[50,60],[60,50],[60,10]],3))
+        self.assertFalse(in_order(full[::-1].tolist(),full.tolist(),3))
+        self.assertIsNone(join(partner,partner,"finish",gaps,12))
+        self.assertIsNone(join(first,partner+np.array([33.,0.]),"finish",gaps,12))
+
     def test_diagonal_dashes_can_set_the_print_size(self):
         image=np.full((260,300,3),58,np.uint8)
         start=np.array([238.,214.])

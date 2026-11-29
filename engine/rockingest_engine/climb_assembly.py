@@ -1231,6 +1231,17 @@ def reconcile_inventory(db,version,owner):
 SEAL_CHECK_SECONDS = 120
 
 
+def verify_before_post(db,row):
+    key=str(row['id'])
+    proof(db,{'schemaVersion':1,'contract':'rocksuite.climb-seal.request.v1','idempotencyKey':key,
+              'payloadSha256':row['payload_sha256']},recent=False)
+    if row['payload']['operation'] in ('UPSERT','WITHDRAW'):
+        db.execute('''INSERT INTO climb_seal_checks(outbox_id,payload_sha256,dependency_sha256)
+            SELECT %s,%s,dependency_sha256 FROM climb_assemblies WHERE id=%s
+            ON CONFLICT(outbox_id) DO UPDATE SET payload_sha256=excluded.payload_sha256,
+              dependency_sha256=excluded.dependency_sha256,checked_at=now()''',(key,row['payload_sha256'],row['assembly_id']))
+
+
 def proof(db, body, *, recent=True):
     """The producer seal for one queued climb delivery, after verifying it again.
 
@@ -1501,15 +1512,7 @@ def deliver_once(delivery_id, attempt):
         if response.status_code!=404:raise RuntimeError('climb_receipt_lookup_pending')
         compiler('validate', row['payload'])
         with connect() as db:
-            proof(db, {'schemaVersion': 1, 'contract': 'rocksuite.climb-seal.request.v1', 'idempotencyKey': delivery_id, 'payloadSha256': row['payload_sha256']},
-                  recent=False)
-            if row['payload']['operation'] in ('UPSERT', 'WITHDRAW'):
-                # The owner asks for this seal while handling the post below.
-                dependency = db.execute('SELECT dependency_sha256 FROM climb_assemblies WHERE id=%s', (row['assembly_id'],)).fetchone()
-                db.execute('''INSERT INTO climb_seal_checks(outbox_id,payload_sha256,dependency_sha256) VALUES(%s,%s,%s)
-                    ON CONFLICT(outbox_id) DO UPDATE SET payload_sha256=excluded.payload_sha256,
-                    dependency_sha256=excluded.dependency_sha256,checked_at=now()''',
-                    (delivery_id, row['payload_sha256'], dependency['dependency_sha256']))
+            verify_before_post(db,row)
             ids = [s['sourceDocumentId'] for s in row['payload']['sources']]
             missing = db.execute('''SELECT v.* FROM versions v WHERE id=ANY(%s::uuid[])
                 AND NOT EXISTS(SELECT 1 FROM source_copy_receipts r WHERE r.version_id=v.id) ORDER BY id LIMIT 1''', (ids,)).fetchone()

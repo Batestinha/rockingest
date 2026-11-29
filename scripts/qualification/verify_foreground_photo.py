@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from compare_foreground_guide import compare_drawings, distance, norm, published_route, reference_photos, samples
+from compare_foreground_guide import compare_drawings, distance, norm, published_route, read_reference, reference_photos, samples
 
 
 def read(origin, path, token, ca, limit):
@@ -60,22 +60,55 @@ def published_image(args, by_id, rec, cleaned, frame, hand, ref):
     l,t,r,b=frame
     ax,ay=ref["annotation"]["width"],ref["annotation"]["height"]
     pts=samples(hand)
-    xs=np.rint((pts[:,0]/ax-l)/(r-l)*w).astype(int).clip(0,w-1)
-    ys=np.rint((pts[:,1]/ay-t)/(b-t)*h).astype(int).clip(0,h-1)
     # Other routes on a photograph can use the same colour. Bind the start and
     # climb id separately, then check the entire path from the independent guide.
     start=route["start"]
     start_error=float(np.linalg.norm(np.array([ax*(l+(r-l)*start[0]/w),ay*(t+(b-t)*start[1]/h)])-pts[0]))
     nearest=cv2.distanceTransform(1-mask,cv2.DIST_L2,5)
-    error=float(nearest[ys,xs].max())*max(ax*(r-l)/w,ay*(b-t)/h)
+    def ink_error(points):
+        xs=np.rint((points[:,0]/ax-l)/(r-l)*w).astype(int).clip(0,w-1)
+        ys=np.rint((points[:,1]/ay-t)/(b-t)*h).astype(int).clip(0,h-1)
+        return round(float(nearest[ys,xs].max())*max(ax*(r-l)/w,ay*(b-t)/h),2)
+    sections=[]
+    key=norm(by_id[rec["parentId"]]["printedLabel"]),norm(rec["printedLabel"])
+    for entry in ref.get("sharedRoutes",[]):
+        if (entry["rock"],entry["number"])!=key:
+            continue
+        for clause in entry["sections"]:
+            i=clause["junctionIndex"]
+            part=clause["part"]
+            shared=samples(hand[:i+1] if part=="start" else hand[i:])
+            field="START_POSITION" if part=="start" else "FINISH_RULE"
+            links=[o.get("relatedClimbId") for c in rec["characteristics"] if c["key"]==field
+                   for o in c["value"].get("observations",[]) if o.get("text")==clause["quote"]]
+            target=by_id.get(links[0],{}) if len(links)==1 else {}
+            if target.get("parentId")!=rec["parentId"] or norm(target.get("printedLabel"))!=clause["target"]:
+                raise ValueError("published climb lacks the source's same-rock "+part+" relationship")
+            sections.append(dict(part=part,sourceText=clause["quote"],relatedClimbId=target["id"],
+                                 relatedPrintedNumber=clause["target"],handJunctionPagePixels=hand[i],
+                                 maxDistanceToRenderedInkPagePixels=ink_error(shared)))
+    finishes=[]
+    for finish in ref.get("optionalFinishes",[]):
+        if (finish["rock"],finish["number"])!=key:
+            continue
+        records=[v for v in by_id.values() if v.get("kind")==rec["kind"] and v.get("parentId")==rec["parentId"]
+                 and norm(v.get("printedLabel"))==key[1] and v.get("stage")!="ARCHIVED"]
+        if len(records)!=1 or finish["quote"] not in (rec.get("description") or ""):
+            raise ValueError("optional finish lacks one numbered climb with the guide's drop-off wording")
+        tip=ink_error(np.asarray([finish["topPagePixels"]]))
+        if tip>ref["annotation"]["traceTolerancePixels"]:
+            raise ValueError("the published ink does not reach the optional top-out")
+        finishes.append(dict(descriptionQuote=finish["quote"],numberedRecords=len(records),topPagePixels=finish["topPagePixels"],
+                             topDistanceToRenderedInkPagePixels=tip))
     return dict(sha256=item["sha256"],revisionId=item["versionId"],byteSize=len(data),
                 routeNumber=route["number"],sourceLabel=rec["printedLabel"],ownerClimbId=route["climbId"],
                 sourceRockLabel=by_id[rec["parentId"]]["printedLabel"],startErrorPagePixels=round(start_error,2),
-                maxDistanceToRenderedInkPagePixels=round(error,2),labelDrawn=route["labelDrawn"])
+                maxDistanceToRenderedInkPagePixels=ink_error(pts),labelDrawn=route["labelDrawn"],
+                documentedSections=sections,optionalFinishes=finishes)
 
 
 def inspect(args):
-    ref=json.loads(args.gold.read_bytes())
+    ref=read_reference(args.gold)
     source=json.loads(read(args.owner,"/v1/climbing/sources/"+args.source+"/assembly-snapshot",args.owner_token,args.owner_ca,32*1024**2))
     by_id={r["record"]["id"]:r["record"] for r in source["records"]}
     rec=by_id[args.climb]

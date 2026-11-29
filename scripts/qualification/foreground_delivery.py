@@ -51,7 +51,7 @@ def producer_seals():
             thread.join()
 
 
-def deliver(version, *, climb_id=None):
+def deliver(version, *, climb_id=None, current=None):
     with connect() as db:
         if owner_deliveries_paused(db):
             raise RuntimeError("owner deliveries are paused")
@@ -71,17 +71,21 @@ def deliver(version, *, climb_id=None):
             try:
                 lookup=client.get(path,params=query,headers=headers)
                 if lookup.status_code==404:
+                    if current is not None and current.get(row["climb_id"])!=str(row["assembly_id"]):
+                        raise climb_assembly.EvidenceChanged("current_source_reading")
                     climb_assembly.compiler("validate",row["payload"])
                     with connect() as db:
-                        climb_assembly.proof(db,{"schemaVersion":1,"contract":"rocksuite.climb-seal.request.v1",
-                            "idempotencyKey":key,"payloadSha256":row["payload_sha256"]},recent=False)
+                        climb_assembly.verify_before_post(db,row)
                     result["posts"]+=1
                     response=climb_assembly.send_contribution(client,origin,headers,row["payload"],row["payload_sha256"])
                     if response.is_error:
                         try:
-                            detail=response.json().get("error")
+                            detail=climb_assembly.refusal_code(response.json())
                         except (ValueError, AttributeError):
                             detail=None
+                        if response.status_code==409 and detail in (
+                                "climb_revision_conflict","SOURCE_REVISION_CONFLICT","DELIVERY_CONFLICT","climb_context_withdrawal_required"):
+                            raise climb_assembly.CompilerFailure("climb_owner_changed",detail)
                         raise RuntimeError(f"owner HTTP {response.status_code} {str(detail or '')[:140]}")
                     sent=checked_json(response)
                     lookup=client.get(path,params=query,headers=headers)
@@ -93,17 +97,27 @@ def deliver(version, *, climb_id=None):
                 result["receipts"].append({"id":key,"payloadSha256":row["payload_sha256"],"climbId":row["climb_id"]})
             except (ValueError,RuntimeError,httpx.HTTPError) as exc:
                 code=str(exc)[:180]
-                if code=="climb_owner_changed":
-                    # A seal just checked this immutable envelope against a new
-                    # owner graph. The preceding receipt read established that
-                    # the owner had not accepted it. Reassembly must use a new
-                    # envelope while a lost acknowledgement always keeps its key.
+                if code in ("climb_owner_changed","climb_evidence_changed"):
+                    # An acknowledgement could have arrived since the preflight
+                    # lookup. Only an explicitly absent receipt permits a new key.
+                    try:
+                        latest=client.get(path,params=query,headers=headers)
+                        if latest.is_success:
+                            with connect() as db:
+                                climb_assembly.accepted(db,row,checked_json(latest))
+                            result["receipts"].append({"id":key,"payloadSha256":row["payload_sha256"],"climbId":row["climb_id"]})
+                            continue
+                        if latest.status_code!=404:
+                            raise RuntimeError("climb_receipt_lookup_pending")
+                    except (ValueError,RuntimeError,httpx.HTTPError) as error:
+                        result["refusals"].append({"id":key,"climbId":row["climb_id"],"code":str(error)[:180]})
+                        continue
                     with connect() as db:
                         moved=db.execute("""UPDATE climb_outbox SET state='superseded',error_code=%s
                             WHERE id=%s AND state IN ('pending','waiting') RETURNING climb_id""",(code,key)).fetchone()
                         if moved:
                             audit(db,None,'rocksuite.climb_delivery.superseded',key,
-                                  {"code":code,"detail":str(getattr(exc,"detail",""))[:350]})
+                                  {"code":code,"detail":str(getattr(exc,"check",getattr(exc,"detail","")))[:350]})
                             result["reassemble"].append(moved["climb_id"])
                 result["refusals"].append({"id":key,"climbId":row["climb_id"],"code":code})
     return result

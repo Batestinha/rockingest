@@ -7,6 +7,7 @@ import re
 import subprocess
 
 import cv2
+import httpx
 import numpy as np
 from PIL import Image
 import pypdfium2 as pdfium
@@ -17,7 +18,7 @@ from foreground_verified_text import approve, persist
 from numbered_boulder_pdf import PRIMES
 from numbered_photo_lines import ink_parts
 from rockingest_engine import blobs, climb_assets, climb_topos, semantics, topo_repair
-from rockingest_engine.db import connect, digest, stable_id
+from rockingest_engine.db import connect, digest, foreground_unit, stable_id
 from rockingest_engine.source_topos import _image_bytes
 
 RECIPE = "numbered-photograph-ink-v1"
@@ -45,6 +46,7 @@ def label_text(component):
     prime=any(x>=end and y<h*.24 and .12*h<=height<=.48*h and size>=3
               for x,y,width,height,size in boxes[1:])
     numeral=component[:,:end]
+    votes=Counter()
     for mode,repeat,pad in (("10",1,5),("13",1,4),("13",3,3)):
         cell=cv2.copyMakeBorder(255-numeral,pad,pad,pad,pad,cv2.BORDER_CONSTANT,value=255)
         canvas=cv2.resize(np.tile(cell,(1,repeat)),None,fx=4,fy=4,interpolation=cv2.INTER_CUBIC)
@@ -54,7 +56,23 @@ def label_text(component):
         result="".join(read.stdout.decode().split())
         count=len(digits)
         if len(result)==count*repeat and result[:count]*repeat==result:
-            return result[:count]+("'" if prime else "")
+            votes[result[:count]]+=1
+            if votes[result[:count]]==2:
+                return result[:count]+("'" if prime else "")
+    if len(votes)==1:
+        return next(iter(votes))+("'" if prime else "")
+    if not votes and len(digits)==1:
+        # In a printed numeral alphabet only 8 has two enclosed counters.
+        # The holes must lie one above the other inside the same glyph.
+        x,y,w,height,_=digits[0]
+        glyph=component[y:y+height,x:x+w]
+        contours,hierarchy=cv2.findContours(glyph,cv2.RETR_CCOMP,cv2.CHAIN_APPROX_SIMPLE)
+        holes=[cv2.boundingRect(c) for i,c in enumerate(contours) if hierarchy[0,i,3]>=0
+               and cv2.contourArea(c)>height*w*.022] if hierarchy is not None else []
+        if len(holes)==2:
+            upper,lower=sorted(holes,key=lambda rect:rect[1])
+            if upper[1]+upper[3]<=lower[1]+1 and abs(upper[0]+upper[2]/2-lower[0]-lower[2]/2)<w*.32:
+                return "8"+("'" if prime else "")
     return ""
 
 
@@ -74,6 +92,8 @@ def check_panel(rgb, panel, entries):
     route = ink.copy()
     polygons = []
     em = float(np.median([g["bottom"]-g["y"] for g in labels]))
+    starts={v["number"]:pixel([v["points"][0]])[0] for v in lines if v["points"]}
+    markers={v["number"]:pixel([v["label"]])[0] for v in lines}
     for line in lines:
         marker = pixel([line["label"]])[0]
         g = min(labels,key=lambda g:np.linalg.norm(marker-[(g["right"]+g["x"])/2,(g["bottom"]+g["y"])/2]))
@@ -94,7 +114,12 @@ def check_panel(rgb, panel, entries):
             along=((marker-path[:-1])*segment).sum(axis=1)/np.maximum(.01,(segment*segment).sum(axis=1))
             distance=np.linalg.norm(path[:-1]+segment*along.clip(0,1)[:,None]-marker,axis=1).min()
             description=entries.get(line["number"],"") if isinstance(entries,dict) else ""
-            if distance>em*1.8 or not re.search(r"\bsame\s+(?:start|as)\b",description or "",re.I):
+            gap=np.linalg.norm(path[0]-marker)
+            other_ends=[np.linalg.norm(s-marker) for k,s in starts.items() if k!=line["number"]]
+            other_markers=[np.linalg.norm(s-path[0]) for k,s in markers.items() if k!=line["number"]]
+            clear=gap<=em*3.8 and all(d>gap+em*1.5 for d in [*other_ends,*other_markers])
+            shared=distance<=em*1.8 and re.search(r"\bsame\s+(?:start|as)\b",description or "",re.I)
+            if not (clear or shared):
                 return [], "line does not start by its printed numeral"
         polygons.append(path)
     _,components,stats,_ = cv2.connectedComponentsWithStats(route)
@@ -110,13 +135,21 @@ def check_panel(rgb, panel, entries):
             return [], "trace crosses a gap without printed support"
         strokes.append(pen)
     union=np.maximum.reduce(strokes)
-    if not route.any() or cv2.distanceTransform(255-union,cv2.DIST_L2,5)[route>0].max()>max(5,em*.35):
+    delta=cv2.distanceTransform(255-union,cv2.DIST_L2,5)
+    red,green,blue=rgb.transpose(2,0,1)
+    core=(route>0)&(red>205)&(green>200)&(blue<98)
+    # A joined, anti-aliased dash is wider than its centreline at a fork.
+    # Bound its bright core and its outer edge separately, including end caps.
+    if (not core.any() or delta[core].max()>max(5,em*.44)
+            or delta[route>0].max()>max(6,em*.53)):
         return [], "unexplained ink or missing line tip"
     # A turn onto a crossing can explain every pixel while assigning them to the
     # wrong climb. Check the direction on both sides of each shared point.
+    accepted=[]
     for i,path in enumerate(polygons):
         others=[v for j,v in enumerate(strokes) if j!=i]
         if not others:
+            accepted.append(lines[i])
             continue
         nearby=cv2.distanceTransform(255-np.maximum.reduce(others),cv2.DIST_L2,5)
         arc=np.r_[0,np.linalg.norm(np.diff(path,axis=0),axis=1).cumsum()]
@@ -126,11 +159,13 @@ def check_panel(rgb, panel, entries):
             return np.array([np.interp(s,arc,axis) for axis in path.T]).T
         s=np.arange(em,arc[-1]-em,2.)
         if not len(s):
+            accepted.append(lines[i])
             continue
         samples=along(s)
         x,y=np.rint(samples).astype(int).T
         cross=nearby[y.clip(0,height-1),x.clip(0,width-1)]<max(3,em*.23)
         if not cross.any():
+            accepted.append(lines[i])
             continue
         before=samples[cross]-along(s[cross]-em)
         after=along(s[cross]+em)-samples[cross]
@@ -143,9 +178,12 @@ def check_panel(rgb, panel, entries):
         for run in runs:
             if s[run[-1]]-s[run[0]]>=em*1.8:
                 shared_stem[run]=True
-        if ((cosine<.69)&~shared_stem[crossing_indices]).any():
-            return [], "route turns at shared ink"
-    return lines, None
+        turns=samples[cross][(cosine<.69)&~shared_stem[crossing_indices]]
+        tips=np.concatenate([v[[0,-1]] for j,v in enumerate(polygons) if j!=i])
+        if len(turns) and (np.linalg.norm(turns[:,None]-tips[None,:],axis=2).min(axis=1)>em*.75).any():
+            continue
+        accepted.append(lines[i])
+    return accepted, "route turns at shared ink" if len(accepted)!=len(lines) else None
 
 
 def corroborated_siblings(rgb,panel,entries):
@@ -165,6 +203,13 @@ def corroborated_siblings(rgb,panel,entries):
         cv2.polylines(result,[np.rint(points).astype(np.int32)],False,255,1)
         return result
     ink=yellow(rgb)
+    route_ink=ink.copy()
+    for glyph in labels:
+        x,y,right,bottom=(glyph[k] for k in ("x","y","right","bottom"))
+        if "'" in glyph["number"]:
+            right+=round(em*.42)
+        route_ink[max(0,y-1):bottom+1,max(0,x-1):right+1]=0
+    photographed=cv2.distanceTransform(255-route_ink,cv2.DIST_L2,5)
     agreed=[]
     for line in panel["lines"]:
         number=line["number"]
@@ -176,13 +221,17 @@ def corroborated_siblings(rgb,panel,entries):
         if "'" in number:
             right+=round(em*.42)
         path=pixel(line["points"])
-        if len(path)<2 or np.linalg.norm(path[0]-pixel([line["label"]])[0])>em*1.8:
+        if len(path)<2:
+            continue
+        marker=pixel([line["label"]])[0]
+        shared_start=any(p["part"]=="start" for p in line.get("sharedSectionProofs",[]))
+        if not shared_start and np.linalg.norm(path[0]-marker)>em*1.8:
             continue
         if label_text(ink[y:bottom,x:right]).translate(PRIMES)!=number:
             continue
         prose=entries.get(number) if isinstance(entries,dict) else ""
         side=re.search(r"\btraverse\b[^.!?]{0,42}?\b(left|right)\b",prose or "",re.I)
-        if side and (path[-1,0]-path[0,0])*(1 if side[1]=="right" else -1)<em*.65:
+        if side and not line.get("optionalFinishProof") and not line.get("sharedSectionProofs") and (path[-1,0]-path[0,0])*(1 if side[1]=="right" else -1)<em*.65:
             continue
         mask=stroke(path)
         if np.max(cv2.distanceTransform(255-ink,cv2.DIST_L2,5)[mask>0])>em*.55:
@@ -197,6 +246,23 @@ def corroborated_siblings(rgb,panel,entries):
         # explain this numeral's complete curve independently of its siblings.
         if all(any(v["number"]==number and follows(v) for v in readings) for readings in (dashes,stems)):
             agreed.append(line)
+        elif (line.get("graphAgreementPixels",float("inf"))<em*.55 and
+              (line.get("optionalFinishProof") or line.get("documentedExtentVerified")) and
+              photographed[mask>0].max()<em*.55 and distance[marker[1],marker[0]]<em*1.8):
+            # A neighbouring unfinished stroke must not suppress a complete
+            # documented route. Check a continuous independently paired run of
+            # dashes beside this numeral in addition to its confirmed endpoint.
+            from shared_route_sections import sample
+            for candidate in dashes:
+                if candidate["number"]!=number:
+                    continue
+                coords=np.rint(sample(candidate["points"])).astype(int)
+                overlap=distance[coords[:,1],coords[:,0]]<em*.42
+                hits=np.flatnonzero(overlap)
+                runs=np.split(hits,np.flatnonzero(np.diff(hits)>1)+1)
+                if any(len(run)*1.5>em*2.4 and np.linalg.norm(coords[run]-marker,axis=1).min()<em*1.8 for run in runs):
+                    agreed.append(line)
+                    break
     return agreed
 
 
@@ -209,7 +275,9 @@ def check_lines(rgb, panel, entries):
     if len(panel["lines"]) != 1 or len(panel["lines"][0]["number"])>1:
         complete,reason=check_panel(rgb,panel,entries)
         if reason and len(panel["lines"])>1:
-            return corroborated_siblings(rgb,panel,entries),reason
+            accepted={line["number"]:line for line in complete}
+            accepted.update({line["number"]:line for line in corroborated_siblings(rgb,panel,entries)})
+            return list(accepted.values()),reason
         return complete,reason
     line, = panel["lines"]
     if line["number"] not in entries:
@@ -245,10 +313,10 @@ def check_lines(rgb, panel, entries):
 
 
 def proof_unit(db, version, kind, key, data, receipt=None):
-    identifier=stable_id(version,kind,key)
-    db.execute("""INSERT INTO units(id,version_id,kind,input_key,input,receipt,completed_at)
-        VALUES(%s,%s,%s,%s,%s,%s,CASE WHEN %s THEN now() END) ON CONFLICT DO NOTHING""",
-        (identifier,version,kind,key,Jsonb(data),Jsonb(receipt) if receipt is not None else None,receipt is not None))
+    identifier=foreground_unit(db,version,kind,key,data)
+    if receipt is not None:
+        db.execute("UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s AND receipt IS NULL",
+                   (Jsonb(receipt),identifier))
     return identifier
 
 
@@ -260,11 +328,14 @@ def source_fact(db, version, unit, seed, subject, field, value, citation, slot, 
 
 
 def read_ink(path, version, source, readings):
+    from shared_route_sections import bound_proof
     indices={(r["rock"].translate(PRIMES),r["number"].translate(PRIMES)):r["subjectId"]
              for r in readings if r["number"] and r["field"]=="source_label"}
     seeds={f["subject_key"]:f for g in source["observations"] for f in g["facts"] if f["field"]=="source_label"}
     reasons=Counter()
     descriptions={(e["rock"],e["number"]):e["description"] for e in source["problems"]}
+    shared={(e["rock"],e["number"]) for e in source["problems"] if e["sharedSections"]}
+    optional={(e["rock"],e["number"]) for e in source["problems"] if e.get("optionalFinish")}
     checked=[]
     with connect() as db, pdfium.PdfDocument(str(path)) as document:
         pages={p["number"]:p for p in db.execute("SELECT * FROM pages WHERE version_id=%s",(version["id"],))}
@@ -282,7 +353,10 @@ def read_ink(path, version, source, readings):
                     raise ValueError("source photo changed")
                 with Image.open(io.BytesIO(data)) as image:
                     rgb=np.asarray(image.convert("RGB"))
-            accepted,reason=check_lines(rgb,panel,{n:descriptions.get((rock,n)) for rock,n in indices if rock==panel["rock"]})
+            try:
+                accepted,reason=check_lines(rgb,panel,{n:descriptions.get((rock,n)) for rock,n in indices if rock==panel["rock"]})
+            except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as error:
+                accepted,reason=[],"numeral reading failed: "+type(error).__name__
             if reason:
                 reasons[reason]+=1
             left,top,right,bottom=panel["frame"]
@@ -290,17 +364,31 @@ def read_ink(path, version, source, readings):
             box=[{"x":left,"y":top},{"x":right,"y":bottom}]
             for line in accepted:
                 number=line["number"]
+                proofs=line.get("sharedSectionProofs",[])
+                finish=line.get("optionalFinishProof")
+                if (panel["rock"],number) in optional and not (finish and bound_proof(panel["originalPhotoSha256"],line,finish)):
+                    reasons["optional top-out unverified"]+=1
+                    continue
+                if (panel["rock"],number) in shared and not (line.get("documentedExtentVerified") and proofs and
+                        all(bound_proof(panel["originalPhotoSha256"],line,v) for v in proofs)):
+                    reasons["documented shared route extent unverified"]+=1
+                    continue
                 subject=indices[panel["rock"],number]
                 locator=semantics.citation(page,"Boulder "+panel["rock"]+", "+number,region)
                 locator["locator"].update(embeddedPhotoSha256=panel["originalPhotoSha256"],
                     printedLabel=number,verifiedBy=RECIPE)
+                if proofs:
+                    locator["locator"]["documentedSharedSections"]=proofs
+                if finish:
+                    locator["locator"]["optionalFinish"]=finish
                 unit=proof_unit(db,version["id"],"foreground_photo_check",digest([panel["originalPhotoSha256"],number,RECIPE]),
                     {"photo":panel["originalPhotoSha256"],"number":number},{"method":RECIPE,"matched":True})
                 for field,typ,points in [("rock_photo","box",box),("topo_line","polyline",[dict(x=x,y=y) for x,y in line["points"]])]:
                     info=dict(imageSha256=page["image_blob"],meaning="Numbered line on the source rock photograph",
                               label=number,geometry=dict(type=typ,points=points))
                     source_fact(db,version,unit,by_subject[subject],subject,field,info,locator,field+":"+panel["originalPhotoSha256"])
-                checked.append(dict(page=page["number"],panel=panel["panel"],number=number,rock=panel["rock"],subjectId=subject))
+                checked.append(dict(page=page["number"],panel=panel["panel"],number=number,rock=panel["rock"],
+                                    subjectId=subject,sharedSectionProofs=proofs,optionalFinishProof=finish))
     audit=approve(version,{"photographicAppearances":len(checked)})
     return checked, {"checked":len(checked),"heldPanels":dict(reasons),"approval":audit}
 
@@ -361,6 +449,11 @@ def prepare_assets(version):
             complete.append(receipt["assetId"])
     with connect() as db:
         assets=db.execute("SELECT * FROM climb_media_assets WHERE version_id=%s AND receipt IS NULL ORDER BY asset_id",(version,)).fetchall()
-    receipts=[climb_assets.stage(row,wake=False)["receiptSha256"] for row in assets]
+    receipts=[]
+    for row in assets:
+        try:
+            receipts.append(climb_assets.stage(row,wake=False)["receiptSha256"])
+        except (ValueError,RuntimeError,httpx.HTTPError) as error:
+            holds.append(dict(assetId=str(row["asset_id"]),reason=str(error)[:160]))
     return {"newlyCleaned":len(complete),"assetReceipts":receipts,"holds":holds,
             "associationErrors":[v.get("errorCode") for v in values if v.get("unavailable")]}

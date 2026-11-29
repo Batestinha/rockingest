@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 import re
 from PIL import Image, ImageDraw, ImageFont
-from dashed_line_graph import entire_branches, route_graph, unlabelled_ink
+from dashed_line_graph import entire_branches, refine_ends, route_graph, unlabelled_ink
 
 cv2.setNumThreads(1)
 
@@ -256,28 +256,7 @@ def finish_shared_paths(photo, labels, em, traced, descriptions):
             return weight+turning_cost(coords,em)*.2
         if options:
             completed[number]=min(options,key=cost)
-    for number,line in completed.items():
-        description=descriptions.get(number) or ""
-        shared=re.search(r"\b(?:same\s+start\s+as|start\s+(?:the\s+)?same\s+as)\s+(\d+[’'′]?)",description,re.I)
-        if not shared or shared[1] not in completed:
-            continue
-        path=np.asarray(line["points"])
-        other=np.asarray(completed[shared[1]]["points"])
-        marker=np.array(line["label"])
-        if np.linalg.norm(marker-path[0])<em*2 or np.linalg.norm(path[0]-other[0])>em*.65:
-            continue
-        layer=np.zeros(photo.shape[:2],np.uint8)
-        cv2.polylines(layer,[np.rint(other).astype(np.int32)],False,255,1)
-        arc=np.r_[0,np.linalg.norm(np.diff(path,axis=0),axis=1).cumsum()]
-        step=np.arange(0,arc[-1],1.)
-        points=np.column_stack([np.interp(step,arc,v) for v in path.T])
-        x,y=np.rint(points).astype(int).T
-        apart=np.flatnonzero(cv2.distanceTransform(255-layer,cv2.DIST_L2,5)[y,x]>em*.34)
-        if len(apart) and apart[0]>em:
-            cut=max(0,apart[0]-round(em*.35))
-            visible=np.vstack([points[cut],path[arc>step[cut]]])
-            completed[number]={**line,"points":visible.tolist()}
-    return list(completed.values())
+    return refine_ends(photo,labels,list(completed.values()),em)
 
 
 def trace(photo, descriptions=None):

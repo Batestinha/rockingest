@@ -1,0 +1,301 @@
+{
+  "schemaVersion": 1,
+  "policy": "documented-full-route-v1",
+  "base": {
+    "file": "baia-inventory-20261129.json",
+    "sha256": "92b75dcd21b4f150cc0f589616e5749df778468b9bbb22b8d5bdb79b7501e961"
+  },
+  "reading": "Full-route hand waypoints in upright 578 by 820 page pixels. The original embedded photographs and printed descriptions were inspected separately from the automatic traces. Distinct viewpoints retain their own photo coordinates. A junction index bounds the visible common stretch in this view.",
+  "crossViewEvidence": "Page 9 panels 3 and 4 show the same face with different printed overlays. Page 10 panels 1 and 2 show another face with different overlays. Page 10 entries 9 and 10 identify the start of 7 on the preceding page. Their common lower stem and fork are visible together on page 10 panel 1.",
+  "routes": [
+    {
+      "rock": "O",
+      "number": "5",
+      "page": 9,
+      "panel": 1,
+      "trace": [
+        [123, 199],
+        [114, 182],
+        [103, 167],
+        [103, 159],
+        [110, 152],
+        [123, 148],
+        [142, 143],
+        [152, 140],
+        [160, 135],
+        [169, 121],
+        [168, 109],
+        [163, 94],
+        [158, 80],
+        [151, 69],
+        [138, 59],
+        [132, 50],
+        [131, 45],
+        [139, 35],
+        [143, 21]
+      ],
+      "sections": [
+        {
+          "part": "finish",
+          "target": "7",
+          "quote": "exit the same as “Portuguesóide”",
+          "junctionIndex": 9
+        }
+      ]
+    },
+    {
+      "rock": "O",
+      "number": "7",
+      "page": 9,
+      "panel": 1,
+      "trace": [
+        [183, 185],
+        [180, 174],
+        [174, 164],
+        [173, 148],
+        [172, 131],
+        [169, 119],
+        [168, 109],
+        [163, 94],
+        [158, 80],
+        [151, 69],
+        [138, 59],
+        [132, 50],
+        [131, 45],
+        [139, 35],
+        [143, 21]
+      ],
+      "sections": [
+        {
+          "part": "start",
+          "target": "6",
+          "quote": "Same start as “Endomorfismo”",
+          "junctionIndex": 2
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "3",
+      "page": 9,
+      "panel": 3,
+      "trace": [
+        [170, 546],
+        [167, 533],
+        [161, 522],
+        [149, 514],
+        [131, 511],
+        [109, 508],
+        [95, 506],
+        [83, 504],
+        [81, 499],
+        [81, 485],
+        [85, 467],
+        [90, 443],
+        [95, 424]
+      ],
+      "sections": [
+        {
+          "part": "start",
+          "target": "2",
+          "quote": "start the same as 2",
+          "junctionIndex": 3
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "8",
+      "page": 9,
+      "panel": 4,
+      "trace": [
+        [259, 750],
+        [257, 729],
+        [252, 711],
+        [248, 699],
+        [238, 693],
+        [223, 691],
+        [208, 692],
+        [191, 691],
+        [182, 688],
+        [174, 682],
+        [170, 674],
+        [170, 665],
+        [171, 649],
+        [175, 618]
+      ],
+      "sections": [
+        {
+          "part": "start",
+          "target": "7",
+          "quote": "Same start as 7",
+          "junctionIndex": 3
+        },
+        {
+          "part": "finish",
+          "target": "4",
+          "quote": "finish the same as 4",
+          "junctionIndex": 11
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "9",
+      "page": 10,
+      "panel": 1,
+      "trace": [
+        [127, 158],
+        [113, 146],
+        [97, 136],
+        [86, 127],
+        [81, 120],
+        [79, 112],
+        [80, 98],
+        [83, 80],
+        [86, 60],
+        [91, 42]
+      ],
+      "sections": [
+        {
+          "part": "start",
+          "target": "7",
+          "quote": "Same start as 7",
+          "junctionIndex": 2
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "10",
+      "page": 10,
+      "panel": 1,
+      "trace": [
+        [127, 158],
+        [114, 146],
+        [98, 135],
+        [96, 133],
+        [97, 126],
+        [101, 119],
+        [113, 108],
+        [126, 95],
+        [133, 86],
+        [136, 76],
+        [138, 62],
+        [140, 49]
+      ],
+      "sections": [
+        {
+          "part": "start",
+          "target": "7",
+          "quote": "Same start as 7",
+          "junctionIndex": 3
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "14",
+      "page": 10,
+      "panel": 2,
+      "trace": [
+        [205, 365],
+        [205, 349],
+        [204, 335],
+        [193, 327],
+        [181, 313],
+        [167, 307],
+        [150, 301],
+        [136, 294],
+        [129, 286],
+        [128, 280],
+        [129, 266],
+        [133, 249],
+        [135, 233]
+      ],
+      "sections": [
+        {
+          "part": "start",
+          "target": "13",
+          "quote": "Same start as 13",
+          "junctionIndex": 2
+        },
+        {
+          "part": "finish",
+          "target": "10",
+          "quote": "finish the same as 10",
+          "junctionIndex": 10
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "20",
+      "page": 10,
+      "panel": 3,
+      "trace": [
+        [170, 501],
+        [185, 497],
+        [199, 493],
+        [211, 490],
+        [216, 485],
+        [219, 477],
+        [218, 461],
+        [215, 434]
+      ],
+      "sections": [
+        {
+          "part": "finish",
+          "target": "18",
+          "quote": "finish the same as “Crise Digestiva”",
+          "junctionIndex": 3
+        }
+      ]
+    },
+    {
+      "rock": "S",
+      "number": "3'",
+      "page": 11,
+      "panel": 4,
+      "trace": [
+        [212, 750],
+        [213, 679],
+        [207, 661],
+        [194, 645],
+        [192, 627],
+        [193, 603]
+      ],
+      "sections": [
+        {
+          "part": "finish",
+          "target": "3",
+          "quote": "exit the same as 3",
+          "junctionIndex": 3
+        }
+      ]
+    },
+    {
+      "rock": "H'",
+      "number": "9",
+      "page": 20,
+      "panel": 3,
+      "trace": [
+        [219, 533],
+        [221, 512],
+        [227, 497],
+        [243, 475],
+        [255, 460],
+        [260, 447],
+        [262, 415]
+      ],
+      "sections": [
+        {
+          "part": "finish",
+          "target": "8",
+          "quote": "exit the same as “Hipertensão”",
+          "junctionIndex": 3
+        }
+      ]
+    }
+  ]
+}

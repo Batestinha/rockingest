@@ -13,13 +13,26 @@ Cabo/Baia references do not cover complete source inventories, and the held-out
 source still needs independent annotation. The observation started on
 2026-11-28 is engineering evidence, not a formal qualification run.
 
-Future Baía comparisons use the [29 November inventory](../scripts/qualification/gold/baia-inventory-20261129.json).
+The [29 November field inventory](../scripts/qualification/gold/baia-inventory-20261129.json) retained the original photo traces.
 The user approved one correction to the 797 field references. The description
 of *Traseiro*, S6, ended on page 12. The earlier reference appended the sector
 heading from page 13. Both editions retained the same 142 hand-traced lines.
 Rockexplorer assigns display numbers per photograph. The scorer follows each
 published number through its climb ID to the printed rock and problem number.
 [Decision and reference hashes](../scripts/qualification/gold/acceptance-baia-20261129.json).
+
+The full-route reference records 12 shared starts or finishes in ten numbered
+Baía climbs. Each drawing must follow the distinctive branch and the visible
+common section in order. Its published record must resolve the printed
+reference to the correct climb on the same boulder. Different photographs
+retain their own coordinates. Earlier field and photo scores remain
+reproducible under their recorded hashes. [Full-route reference](../scripts/qualification/gold/baia-full-routes-20261129.json).
+
+For a single numbered climb offering a drop-off or a top-out, the drawing
+continues to the top and the description retains the optional drop-off. The
+new Baía reference applied that decision to Eclipse Solar (O4) on page 8.
+Endomorfismo (O6) on page 9 already had a full reference line.
+[Optional-finish source evidence and waypoints](../scripts/qualification/gold/baia-optional-finishes-20261129.json).
 
 Before a formal run, freeze an independent reference covering every source's
 climbs, context, omissions, safety facts, locations and topo evidence. Bind its

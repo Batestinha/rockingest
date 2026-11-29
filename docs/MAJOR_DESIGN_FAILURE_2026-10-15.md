@@ -156,3 +156,20 @@ version for future runs. It matched all 47 entries on the identical snapshot.
 At that point 93 numbered climbs were still missing, the named inline variant
 had not arrived, and the formal three-source run had not started.
 [Scores under both reference versions](evidence/baia-reference-correction-2026-11-29.json).
+
+### Shared starts and finishes
+
+The first trace of O5 ended at a junction 85.9 page pixels from the end of O7.
+The guide said they shared their exit. A second reading made O6 and O7
+identical even though their routes split above their common start. The
+foreground importer held that photograph. The revised reader followed both
+branches through the junctions and retained the documented shared sections.
+
+Rockexplorer subsequently published *Hipertensão* and *Monofobia* as routes
+1 and 2 on their photograph. They linked to H′8 and H′9 in the guide.
+Both coloured paths followed the shared finish on the published PNG within
+6.06 page pixels. At the measured checkpoint, 98 of 140 numbered entries
+matched the owner checks, 39 were missing and 3 had discrepancies. The
+independent source check matched 133 of 142 photographed line appearances.
+The full-source and three-source objectives remained open.
+[Published pair and checkpoint scores](evidence/baia-full-route-checkpoint-2026-11-29.json).

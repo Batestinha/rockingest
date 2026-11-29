@@ -43,6 +43,10 @@ comparison matched 47 of the 140 numbered entries at one checkpoint. Of those
 retired and the three-source qualification had not started.
 [Crossed lines and delivery recovery](docs/MAJOR_DESIGN_FAILURE_2026-10-15.md#crossed-lines-partial-delivery-and-lost-acknowledgements).
 
+The full-route comparison later matched 98 of 140 numbered Baía entries in
+Rockexplorer. On the published photograph, *Monofobia* and *Hipertensão* both
+followed the guide's shared finish. [Shared-route measurements](docs/MAJOR_DESIGN_FAILURE_2026-10-15.md#shared-starts-and-finishes).
+
 ## Product promise
 
 The agreed qualification required all three frozen sources to reach complete,

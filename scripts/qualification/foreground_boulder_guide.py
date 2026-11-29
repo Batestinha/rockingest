@@ -23,8 +23,9 @@ from rockingest_engine import blobs, capture, climb_assembly, semantics
 from rockingest_engine.db import canonical, connect, digest, stable_id
 from rockingest_engine.delivery import source_copy
 from rockingest_engine.source_topos import _image_bytes
-from numbered_boulder_pdf import PRIMES, entries, entity, lines, structure
+from numbered_boulder_pdf import PRIMES, entries, entity, lines, shared_sections, structure
 from numbered_photo_lines import trace
+from shared_route_sections import POLICY, extend
 from foreground_verified_text import assess_name, table_cells, verify
 from foreground_delivery import deliver
 from foreground_media import read_ink, prepare_assets
@@ -152,12 +153,19 @@ def read_source(args):
             photos.extend(topo_photos(document, n, panels))
             for i,panel in enumerate(panels,1):
                 problems.extend(dict(page=n,panel=i,rock=panel["rock"],sector=sector["name"],**e) for e in panel["entries"])
-    return dict(pages=len(pages),maps=maps,observations=compiled,problems=problems,photos=photos,issues=issues)
+    shared_sections(problems)
+    source=dict(pages=len(pages),maps=maps,observations=compiled,problems=problems,photos=photos,issues=issues)
+    source["sharedRouteChecks"]={"policy":POLICY,**extend(args.pdf,source)}
+    return source
 
 
 def assemble(source, version, owner, readings, observations, verified_appearances, verified_context, *, only_climbs=None):
     positioned={label for sheet in verified_context["maps"] for label in sheet["rocks"]}
     needed, checked=defaultdict(set),defaultdict(set)
+    relations={(entry["rock"],entry["number"]):entry["sharedSections"] for entry in observations["problems"]}
+    optional={(e["rock"],e["number"]):e["optionalFinish"]["quote"] for e in observations["problems"] if e.get("optionalFinish")}
+    topouts=defaultdict(set)
+    full=defaultdict(set)
     for entry in observations["problems"]:
         needed[entry["rock"],entry["number"]].add((entry["page"],entry["panel"]))
     for panel in observations["photos"]:
@@ -165,6 +173,14 @@ def assemble(source, version, owner, readings, observations, verified_appearance
             needed[panel["rock"],line["number"]].add((panel["page"],panel["panel"]))
     for line in verified_appearances:
         checked[line["rock"],line["number"]].add((line["page"],line["panel"]))
+        key=(line["rock"],line["number"])
+        finish=line.get("optionalFinishProof") or {}
+        if key in optional and finish.get("quote")==optional[key]:
+            topouts[key].add((line["page"],line["panel"]))
+        wanted={(r["part"],r["target"],r["quote"]) for r in relations.get(key,[])}
+        matched={(r["part"],r["target"],r["quote"]) for r in line.get("sharedSectionProofs",[]) if r["policy"]==POLICY}
+        if wanted and matched==wanted and all(target for _,target,_ in wanted):
+            full[key].add((line["page"],line["panel"]))
 
     from rockingest_engine.climb_assets import photos
     from rockingest_engine.climb_readiness import settled_subjects
@@ -177,6 +193,9 @@ def assemble(source, version, owner, readings, observations, verified_appearance
             for i,r in enumerate(reviewed,1)]
     candidates = climb_assembly.compiler("assemble", dict(sourceId=source, rows=rows, snapshot=owner,
                                          settledSubjectIds=settled, pendingMediaSubjects=pending, photos=media))
+    native_ids={item["subjectId"]:item["id"] for item in candidates}
+    target_subjects={(v["rock"].translate(PRIMES),v["number"].translate(PRIMES)):v["subjectId"]
+                     for v in readings if v["field"]=="source_label" and v["number"]}
     if only_climbs is not None:
         candidates=[candidate for candidate in candidates if candidate["id"] in only_climbs]
     subject_entries = {e["subjectId"]:(e["rock"],e["number"]) for e in readings if e["number"] is not None}
@@ -194,6 +213,18 @@ def assemble(source, version, owner, readings, observations, verified_appearance
             rock,number=rock.translate(PRIMES),number.translate(PRIMES)
             if needed[rock,number]-checked[rock,number]:
                 item["errors"].append("printed_appearance_verification_outstanding")
+            if relations.get((rock,number)) and needed[rock,number]-full[rock,number]:
+                item["errors"].append("documented_shared_route_extent_outstanding")
+            if (rock,number) in optional and needed[rock,number]-topouts[rock,number]:
+                item["errors"].append("optional_top_out_verification_outstanding")
+            for section in relations.get((rock,number),[]):
+                target=native_ids.get(target_subjects.get((rock,section["target"])))
+                field="START_POSITION" if section["part"]=="start" else "FINISH_RULE"
+                record=next((r.get("fields",{}) for r in item["records"] if r["id"]==item["id"]),{})
+                links=[o.get("relatedClimbId") for c in record.get("characteristics",[]) if c["key"]==field
+                       for o in c["value"].get("observations",[]) if o.get("text")==section["quote"]]
+                if not target or links!=[target]:
+                    item["errors"].append("related_climb_acceptance_outstanding")
             if rock not in positioned or "location" in item["missing"]:
                 item["errors"].append("printed_rock_location_verification_outstanding")
             if "name" in item["missing"] and item["subjectId"] not in unnamed:
@@ -205,14 +236,21 @@ def assemble(source, version, owner, readings, observations, verified_appearance
         with connect() as db:
             climb_assembly.persist_candidate(db,version_row,item,reviewed,owner,schedule_delivery=False)
     holds = [{"subjectId":item["subjectId"], "climbId":item["id"],
+              "assemblyId":stable_id(version,item["id"],item["dependencySha256"],climb_assembly.RECIPE),
               "errors":item["errors"], "missing":item["missing"]} for item in candidates]
     return {"approvedRevisions":len(rows), "settledSubjects":len(settled), "compiledClimbs":len(candidates),
             "assemblyErrors":dict(Counter(reason.split(":")[0] for item in holds for reason in item["errors"])),
             "missingElements":dict(Counter(reason for item in holds for reason in item["missing"]))}, holds
 
 
-def deliver_ready(source, version, checked, observations, appearances, context, *, climb_id=None):
-    result=deliver(version,climb_id=climb_id)
+def deliver_ready(source, version, checked, observations, appearances, context, *, climb_id=None, assemblies=None):
+    if observations.get("sharedRouteChecks",{}).get("policy")!=POLICY:
+        raise ValueError("Read and assemble the source under the current shared-route policy before delivery")
+    if assemblies is None:
+        _,assemblies=assemble(source,version,climb_assembly.snapshot(source),checked,observations,appearances,
+                              context,only_climbs={climb_id} if climb_id else None)
+    current={r["climbId"]:r["assemblyId"] for r in assemblies if not r["errors"]}
+    result=deliver(version,climb_id=climb_id,current=current)
     changed=set(result.pop("reassemble"))
     replaced={e["climbId"]:e["id"] for e in result["refusals"] if e["climbId"] in changed}
     result["rebuilt"]=[]
@@ -224,13 +262,13 @@ def deliver_ready(source, version, checked, observations, appearances, context, 
             if holds and holds[0]["errors"]:
                 result["refusals"].append({"climbId":climb,"code":",".join(holds[0]["errors"])})
                 break
-            sent=deliver(version,climb_id=climb)
+            sent=deliver(version,climb_id=climb,current={r["climbId"]:r["assemblyId"] for r in holds if not r["errors"]})
             result["posts"]+=sent["posts"]
             result["receipts"].extend(sent["receipts"])
             result["rebuilt"].append({"climbId":climb,"supersededDeliveryId":replaced[climb],
                                       "acceptedDeliveryIds":[r["id"] for r in sent["receipts"]]})
             for refusal in sent["refusals"]:
-                if refusal["code"]=="climb_owner_changed":
+                if refusal["code"] in ("climb_owner_changed","climb_evidence_changed"):
                     replaced[climb]=refusal["id"]
             if not sent["reassemble"]:
                 result["refusals"].extend(sent["refusals"])
@@ -239,6 +277,31 @@ def deliver_ready(source, version, checked, observations, appearances, context, 
                 break
         else:
             result["refusals"].extend(sent["refusals"])
+    return result
+
+
+def deliver_source(source,version,fields,observations,appearances,context,holds,climb_id):
+    result=deliver_ready(source,version,fields,observations,appearances,context,climb_id=climb_id,assemblies=holds)
+    if climb_id:
+        return result
+    # The owner resolves a variant or a shared position only after its partner
+    # exists. Each pass must satisfy another real dependency to earn a next pass.
+    visited=set()
+    while True:
+        waiting={h["climbId"] for h in holds if any(e in h["errors"] for e in (
+            "variant_identity_pending","related_climb_acceptance_outstanding"))}
+        if not waiting or frozenset(waiting) in visited:
+            break
+        visited.add(frozenset(waiting))
+        _,holds=assemble(source,version,climb_assembly.snapshot(source),fields,observations,appearances,context,only_climbs=waiting)
+        for h in holds:
+            if h["errors"]:
+                continue
+            sent=deliver_ready(source,version,fields,observations,appearances,context,climb_id=h["climbId"],assemblies=[h])
+            for field in ("pending","posts"):
+                result[field]+=sent[field]
+            for field in ("receipts","refusals","rebuilt"):
+                result[field].extend(sent[field])
     return result
 
 
@@ -295,6 +358,7 @@ def main():
         phase = "read original"
         observations = read_source(args)
         save(args.output/"source-reading.json",observations)
+        report["sharedRouteChecks"]=observations["sharedRouteChecks"]
         report["sourceReading"] = {"pages":observations["pages"], "maps":len(observations["maps"]),
             "numberedEntries":len(observations["problems"]), "rocks":len({p["rock"] for p in observations["problems"]}),
             "namedInlineVariants":sum(len(e["variants"]) for e in observations["problems"]),
@@ -342,8 +406,8 @@ def main():
                     report["routing"].append({"operation":unit["input"]["operation"],"error":str(error)[:200]})
         save(args.output/"assembly-holds.json",holds)
         phase = "deliver sealed climbs and reconcile receipts"
-        report["delivery"] = deliver_ready(args.source_id,args.version_id,checked,observations,media_checks,
-                                           report["context"],climb_id=args.deliver_climb)
+        report["delivery"] = deliver_source(args.source_id,args.version_id,checked,observations,media_checks,
+                                            report["context"],holds,args.deliver_climb)
     except Exception as error:
         report["error"] = {"phase":phase,"type":type(error).__name__,"reason":str(error)[:350]}
     finally:

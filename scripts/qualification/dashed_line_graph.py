@@ -92,6 +92,43 @@ def terminal(point, outward, crossings, em):
     return max(choices,key=lambda x:x[0])[1] if choices else None
 
 
+def refine_ends(rgb,labels,routes,em):
+    """Thinning can stop inside an end dash. Restore its photographed tip."""
+    mask=unlabelled_ink(rgb,labels)
+    _,cc,stats,_=cv2.connectedComponentsWithStats(mask)
+    for route in routes:
+        points=np.array(route["points"],dtype=float)
+        for i,other in ((0,1),(-1,-2)):
+            point=points[i]
+            v=point-points[other]
+            length=np.linalg.norm(v)
+            if length<1:
+                continue
+            v/=length
+            x,y=np.rint(point).astype(int)
+            radius=round(em*.35)
+            y0,x0=max(0,y-radius),max(0,x-radius)
+            ys,xs=np.nonzero(mask[y0:y+radius+1,x0:x+radius+1])
+            if not len(xs):
+                continue
+            nearest=np.argmin((xs+x0-x)**2+(ys+y0-y)**2)
+            group=cc[ys[nearest]+y0,xs[nearest]+x0]
+            left,top,w,h,area=stats[group]
+            if area<em*.5 or max(w,h)>em*1.55:
+                continue
+            ys,xs=np.nonzero(cc[top:top+h,left:left+w]==group)
+            pixels=np.column_stack((xs+left,ys+top))
+            offset=pixels-point
+            forward=offset@v
+            across=abs(offset[:,0]*v[1]-offset[:,1]*v[0])
+            if across.max()>em*.44 or not em*.05<forward.max()<em*1.24:
+                continue
+            tip=pixels[forward>=forward.max()-1.4].mean(axis=0)
+            points[i]=tip
+        route["points"]=points.tolist()
+    return routes
+
+
 def route_graph(rgb, labels):
     if not labels:
         return []
@@ -150,8 +187,7 @@ def centreline(mask):
     return middle
 
 
-def entire_branches(rgb, labels, em, gap_radius=.35):
-    """Trace between real free ends. Several numbered lines can share a stem."""
+def ink_graph(rgb,labels,em,gap_radius):
     mask=unlabelled_ink(rgb,labels)
     _,islands,stats,_=cv2.connectedComponentsWithStats(mask)
     red,green,blue=rgb.transpose(2,0,1)
@@ -163,7 +199,7 @@ def entire_branches(rgb, labels, em, gap_radius=.35):
     skel=centreline(cv2.dilate(use[islands].astype(np.uint8),disk))
     ys,xs=np.nonzero(skel)
     if len(xs)<4 or len(xs)>16000:
-        return [],[]
+        return None
     height,width=skel.shape
     index=np.full(skel.shape,-1,np.int32)
     index[ys,xs]=np.arange(len(xs))
@@ -181,12 +217,22 @@ def entire_branches(rgb, labels, em, gap_radius=.35):
     graph=coo_matrix((np.r_[cost,cost],(np.r_[u,v],np.r_[v,u])),shape=(len(xs),len(xs))).tocsr()
     tips=np.flatnonzero(graph.getnnz(axis=1)==1)
     if not 2<=len(tips)<=48:
-        return [],[]
+        return None
     points=np.column_stack((xs,ys))
+    return mask,points,graph,tips
+
+
+def entire_branches(rgb, labels, em, gap_radius=.35):
+    """Trace between real free ends. Several numbered lines can share a stem."""
+    opened=ink_graph(rgb,labels,em,gap_radius)
+    if opened is None:
+        return [],[]
+    _,points,graph,tips=opened
+    nodes=tips
     paths=[]
-    distances,previous=dijkstra(graph,indices=tips,return_predecessors=True)
-    for i,start in enumerate(tips):
-        for end in tips[:i]:
+    distances,previous=dijkstra(graph,indices=nodes,return_predecessors=True)
+    for i,start in enumerate(nodes):
+        for end in nodes[:i]:
             length=distances[i,end]
             if not np.isfinite(length) or length<em*2:
                 continue

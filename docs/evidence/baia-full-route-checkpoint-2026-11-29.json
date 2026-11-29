@@ -1,0 +1,218 @@
+{
+  "scope": "Isolated Baía engineering",
+  "observedAt": "2026-11-29T01:26:59.507021+00:00",
+  "sourceId": "fe13bb30-d4b7-4f3f-b0af-f509c8c2888e",
+  "sourceVersionId": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+  "routeReferenceSha256": "9b0fdd83c2ea1d19ddf9d488364994c49b3e97a0f45caee2e70f3d90990b954d",
+  "ownerSnapshotSha256": "7206f2aef083cfc83b5a7d5200fd7d6416bcf16a12610d5f0d28f4d386c46fdc",
+  "sourceChecks": {
+    "expected": 142,
+    "counts": {
+      "matched": 133,
+      "extra": 0,
+      "wrongTrace": 8,
+      "wrongLabel": 1
+    },
+    "discrepancies": [
+      {
+        "page": 6,
+        "panel": 2,
+        "rock": "J",
+        "number": "1",
+        "labelErrorPixels": 9.8,
+        "traceErrorPixels": 38.2,
+        "result": "wrongTrace"
+      },
+      {
+        "page": 6,
+        "panel": 2,
+        "rock": "J",
+        "number": "2",
+        "labelErrorPixels": 16.7,
+        "traceErrorPixels": 27.8,
+        "result": "wrongTrace"
+      },
+      {
+        "page": 6,
+        "panel": 2,
+        "rock": "J",
+        "number": "4",
+        "labelErrorPixels": 5.8,
+        "traceErrorPixels": 117.4,
+        "result": "wrongTrace"
+      },
+      {
+        "page": 7,
+        "panel": 3,
+        "rock": "M",
+        "number": "2",
+        "labelErrorPixels": 24.5,
+        "traceErrorPixels": 1.9,
+        "result": "wrongLabel"
+      },
+      {
+        "page": 8,
+        "panel": 4,
+        "rock": "O",
+        "number": "1",
+        "labelErrorPixels": 7.1,
+        "traceErrorPixels": 195.1,
+        "result": "wrongTrace"
+      },
+      {
+        "page": 8,
+        "panel": 4,
+        "rock": "O",
+        "number": "4",
+        "labelErrorPixels": 8.8,
+        "traceErrorPixels": 127.5,
+        "result": "wrongTrace"
+      },
+      {
+        "page": 16,
+        "panel": 3,
+        "rock": "Z",
+        "number": "4",
+        "labelErrorPixels": 5.3,
+        "traceErrorPixels": 14.2,
+        "result": "wrongTrace"
+      },
+      {
+        "page": 17,
+        "panel": 1,
+        "rock": "A'",
+        "number": "2",
+        "labelErrorPixels": 10.8,
+        "traceErrorPixels": 11.2,
+        "result": "wrongTrace"
+      },
+      {
+        "page": 20,
+        "panel": 2,
+        "rock": "H'",
+        "number": "6",
+        "labelErrorPixels": 7.9,
+        "traceErrorPixels": 46.9,
+        "result": "wrongTrace"
+      }
+    ]
+  },
+  "numberedOwnerResults": {
+    "expected": 140,
+    "ownerImports": 101,
+    "correct": 98,
+    "missing": 39,
+    "duplicated": 0,
+    "incorrect": 3,
+    "unexpected": 0,
+    "ownerComplete": 81,
+    "verifiedSourceNameOmissions": 18,
+    "normalizedRomanGrades": 24,
+    "sourceContext": {
+      "originalMaps": true,
+      "printedParking": true,
+      "walkMinutes": true,
+      "approachDescription": true,
+      "safety": true,
+      "restrictionsAndConditions": true,
+      "styleRockLandingAndDryingTime": true,
+      "printedBoulderCount": true,
+      "inlineVariants": false
+    }
+  },
+  "declaredSections": 12,
+  "publishedPair": [
+    {
+      "sourceVersion": "baf30c71-889f-43f1-a72f-315940e8bf79",
+      "referenceSha256": "9b0fdd83c2ea1d19ddf9d488364994c49b3e97a0f45caee2e70f3d90990b954d",
+      "climbId": "283824b9-6149-5339-abb0-dddfabc3182e",
+      "name": "Monofobia",
+      "grade": {
+        "system": "Font",
+        "value": "7A"
+      },
+      "printedRock": "H'",
+      "printedNumber": "9",
+      "firstHandPhotoChecks": [
+        {
+          "assetSha256": {
+            "ORIGINAL": "23d2c5a053d0c15272466a74ac905e998b8adcd60102b6698c47498febdfbe34",
+            "CLEANED": "f039b26d9513486a861b748e52361baf7b9b8159188fefedbd8e6900f20e95c5"
+          },
+          "originalInkPixels": 2006,
+          "remainingAtOriginalInk": 0,
+          "retainedYellowPixelsOutsideSourceMarkings": 0,
+          "publication": {
+            "sha256": "21173087edf7a3d54eadb4dcdeab045a60977a0f3d82311cd996972d98160473",
+            "revisionId": "86b5ac11-269d-410a-b0db-8b84fc5ac9a7",
+            "byteSize": 416103,
+            "routeNumber": 2,
+            "sourceLabel": "9",
+            "ownerClimbId": "283824b9-6149-5339-abb0-dddfabc3182e",
+            "sourceRockLabel": "H’",
+            "startErrorPagePixels": 1.72,
+            "maxDistanceToRenderedInkPagePixels": 6.06,
+            "labelDrawn": true,
+            "documentedSections": [
+              {
+                "part": "finish",
+                "sourceText": "exit the same as “Hipertensão”",
+                "relatedClimbId": "44fb5ffd-b7c1-5fd2-a95c-41e709e03778",
+                "relatedPrintedNumber": "8",
+                "handJunctionPagePixels": [
+                  243,
+                  475
+                ],
+                "maxDistanceToRenderedInkPagePixels": 6.06
+              }
+            ]
+          },
+          "traceErrorPagePixels": 3.01,
+          "traceTolerancePagePixels": 10
+        }
+      ],
+      "issues": [],
+      "ownerComplete": true
+    },
+    {
+      "sourceVersion": "baf30c71-889f-43f1-a72f-315940e8bf79",
+      "referenceSha256": "9b0fdd83c2ea1d19ddf9d488364994c49b3e97a0f45caee2e70f3d90990b954d",
+      "climbId": "44fb5ffd-b7c1-5fd2-a95c-41e709e03778",
+      "name": "Hipertensão",
+      "grade": {
+        "system": "Font",
+        "value": "7B+"
+      },
+      "printedRock": "H'",
+      "printedNumber": "8",
+      "firstHandPhotoChecks": [
+        {
+          "assetSha256": {
+            "ORIGINAL": "23d2c5a053d0c15272466a74ac905e998b8adcd60102b6698c47498febdfbe34",
+            "CLEANED": "f039b26d9513486a861b748e52361baf7b9b8159188fefedbd8e6900f20e95c5"
+          },
+          "originalInkPixels": 2006,
+          "remainingAtOriginalInk": 0,
+          "retainedYellowPixelsOutsideSourceMarkings": 0,
+          "publication": {
+            "sha256": "21173087edf7a3d54eadb4dcdeab045a60977a0f3d82311cd996972d98160473",
+            "revisionId": "86b5ac11-269d-410a-b0db-8b84fc5ac9a7",
+            "byteSize": 416103,
+            "routeNumber": 1,
+            "sourceLabel": "8",
+            "ownerClimbId": "44fb5ffd-b7c1-5fd2-a95c-41e709e03778",
+            "sourceRockLabel": "H’",
+            "startErrorPagePixels": 1.45,
+            "maxDistanceToRenderedInkPagePixels": 6.06,
+            "labelDrawn": true
+          },
+          "traceErrorPagePixels": 3.15,
+          "traceTolerancePagePixels": 10
+        }
+      ],
+      "issues": [],
+      "ownerComplete": true
+    }
+  ]
+}

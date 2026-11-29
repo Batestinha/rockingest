@@ -80,18 +80,20 @@ def persist(db, version, unit, fact, subject, cell=None, *, recipe=RECIPE, slot=
     if not prior:
         saved = db.execute("""INSERT INTO facts(id,version_id,page_id,unit_id,subject_key,subject_kind,
             subject_name,field,value,citation,fact_sha256,evidence_sha256,uncertain,ready,recipe)
-            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,false,true,%s) RETURNING *""",
+            VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,false,true,%s) ON CONFLICT(id) DO NOTHING RETURNING *""",
             (identifier,version["id"],fact["page_id"],unit,fact["subject_key"],fact["subject_kind"],
              fact["subject_name"],fact["field"],Jsonb(fact["value"]),Jsonb(citation),fact["fact_sha256"],
              citation["evidenceSha256"],recipe)).fetchone()
-        observation = fact_revisions.observation_id(db,str(version["source_id"]),subject,recipe+":"+(slot or fact["field"]))
-        fact_revisions.materialize(db,saved,subject_id=subject,observation=observation,visibility="MEMBERS")
+        if saved:
+            observation = fact_revisions.observation_id(db,str(version["source_id"]),subject,recipe+":"+(slot or fact["field"]))
+            fact_revisions.materialize(db,saved,subject_id=subject,observation=observation,visibility="MEMBERS")
 
 
 def verify(path, version, observations):
     cells,headings,areas = table_cells(path)
     counts = Counter()
     read = []
+    labels,descriptions={},{}
     entries={(e["page"],e["rock"],e["number"]):e for e in observations["problems"]}
     from numbered_boulder_pdf import PRIMES
     with connect() as db:
@@ -167,6 +169,12 @@ def verify(path, version, observations):
                 counts[fact["field"]]+=1
                 read.append({"rock":rock,"number":number,"page":n,"field":fact["field"],
                              "value":fact["value"],"subjectId":subject})
+                if number:
+                    key=rock.translate(PRIMES),number.translate(PRIMES)
+                    if fact["field"]=="source_label":
+                        labels[key]=subject
+                    if fact["field"]=="description":
+                        descriptions[key]=(subject,unit,fact,cell)
                 if number is not None and fact["field"]=="source_label" and explicit_unnamed_header(cell["quote"]):
                     read[-1]["explicitUnnamedHeader"]=True
                 if number and fact["field"]=="source_label":
@@ -183,6 +191,24 @@ def verify(path, version, observations):
                     where={**fact,"id":stable_id(subject,RECIPE,"guide-area"),"field":"location_description",
                            "value":area["name"],"citation":citation,"page_id":area["page_id"]}
                     persist(db,version,unit,where,subject,{"quote":area["citation"]["sourceText"]})
+        for entry in observations["problems"]:
+            key=entry["rock"],entry["number"]
+            if key not in descriptions:
+                continue
+            subject,unit,description,cell=descriptions[key]
+            for relation in entry["sharedSections"]:
+                target=labels.get((entry["rock"],relation["target"]))
+                quote=relation["quote"]
+                if not target or quote not in cell["description"] or quote not in description["value"]:
+                    continue
+                field="start_position" if relation["part"]=="start" else "finish_rule"
+                value={"text":quote,"relatedSourceSubjectId":target}
+                fact={**description,"id":stable_id(description["id"],field,target),"field":field,
+                      "value":value,"fact_sha256":digest([subject,field,value,description["citation"]])}
+                persist(db,version,unit,fact,subject,cell,slot=field+":"+target)
+                counts["documentedSharedSections"]+=1
+                read.append(dict(rock=key[0],number=key[1],page=entry["page"],subjectId=subject,
+                                 field=field,value=value))
     return read, approve(version, counts)
 
 

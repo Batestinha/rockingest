@@ -4,6 +4,7 @@ This reader consumes the captured source. It knows no source identities, expecte
 counts or answer keys. Native semantics validates the cited graph page by page.
 """
 import re
+import unicodedata
 
 from rockingest_engine import semantics
 
@@ -14,6 +15,9 @@ GRADE = r"(?:[1-9][abc]?[+−-]?|[IVX]+[+-]?)"
 GRADE_CELL = re.compile(rf"^(?:{GRADE}|\?+|Proj\.?)$", re.I)
 FOOTER = re.compile(r"^DRAFT\s*/\s*NOT FOR DISTRIBUTION.*$")
 VARIANT = re.compile(rf"\b((?:Stand|Sit|Low|Crouch) start[^.!?]*?)\s+is\s+({GRADE})\s+and is called\s+([^.!?]+)", re.I)
+SHARED = re.compile(r"""\b(?:same\s+(?P<first>start|exit|finish)\s+as|(?P<last>start|exit|finish)\s+(?:the\s+)?same\s+as)
+                    \s+(?:[“"«](?P<name>[^”"»]+)[”"»]|(?P<number>\d+[’'′]?)(?!\w))""",re.I|re.X)
+OPTIONAL_EXIT=re.compile(r"\bdrop[ -]?off\s+or\s+(?:exit|finish)\s+(?:to\s+)?(?:the\s+)?top(?:\s+(left|right))?\b",re.I)
 
 
 def lines(text):
@@ -23,6 +27,22 @@ def lines(text):
 def placeholder_description(text):
     word=text.strip().casefold()
     return bool(re.fullmatch(r"[asdfghjkl]{8,32}",word) and len(set(word))<=4)
+
+
+def shared_sections(problems):
+    def key(value):
+        return unicodedata.normalize("NFC",value or "").casefold().translate(PRIMES).strip()
+    for entry in problems:
+        sections=[]
+        for m in SHARED.finditer(entry["description"] or ""):
+            label=m["number"]; target=m["name"] if label is None else label
+            matches=[e for e in problems if e["rock"]==entry["rock"] and e is not entry
+                     and key(e["name"] if label is None else e["number"])==key(target)]
+            sections.append(dict(part="start" if (m["first"] or m["last"]).lower()=="start" else "finish",
+                                 quote=m[0],printedTarget=target,target=matches[0]["number"] if len(matches)==1 else None))
+        entry["sharedSections"]=sections
+        optional=OPTIONAL_EXIT.search(entry["description"] or "")
+        entry["optionalFinish"]={"quote":optional[0],"side":(optional[1] or "").lower()} if optional else None
 
 
 def entries(text):
