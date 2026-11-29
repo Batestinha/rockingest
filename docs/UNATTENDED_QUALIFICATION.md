@@ -34,6 +34,14 @@ new Baía reference applied that decision to Eclipse Solar (O4) on page 8.
 Endomorfismo (O6) on page 9 already had a full reference line.
 [Optional-finish source evidence and waypoints](../scripts/qualification/gold/baia-optional-finishes-20261129.json).
 
+The next reference recorded five user-approved measurements from four
+original photographs. B3, J1 and J4 included their visible common starts.
+A′2 began at the end of the last yellow dash. M2 retained its route tip and
+gained a separate point at the centre of its printed numeral. Each correction
+identified the embedded original by SHA-256. The line and numeral tolerances
+stayed at ten and eighteen page pixels.
+[Frozen photographs and waypoints](../scripts/qualification/gold/baia-photo-measurements-20261129.json).
+
 Before a formal run, freeze an independent reference covering every source's
 climbs, context, omissions, safety facts, locations and topo evidence. Bind its
 digest as `completeSourceGoldSha256` in a new `qualified_run` manifest and use a

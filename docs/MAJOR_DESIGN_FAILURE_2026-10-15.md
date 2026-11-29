@@ -208,3 +208,14 @@ and three differed from the frozen reference. The source reader matched
 137 of 142 line appearances. Production automation remained retired and the
 three-source qualification had not started.
 [Owner comparison, source discrepancies and variant receipt](evidence/baia-published-routes-checkpoint-2026-11-29.json).
+
+The user later approved five new measurements from the embedded original
+photos. The old reference stopped B3, J1 and J4 at or near their numbers.
+The guide described a common starting hold for each pair and showed the
+continuous lower stem. The A′2 reference extended beyond the final yellow
+dash. The M2 marker denoted the end of the line while the comparison
+measured its numeral. Under the corrected reference the same source reading
+matched all 142 line appearances. The previous reference matched 137.
+The same Rockexplorer snapshot moved from 130 to 133 matching numbered
+entries. Both scores recorded seven missing entries. No import occurred
+between those two measurements. [Reference hashes, snapshot hash and both scores](evidence/baia-five-photo-corrections-2026-11-29.json).

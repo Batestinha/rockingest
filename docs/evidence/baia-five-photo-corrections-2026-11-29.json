@@ -1,0 +1,182 @@
+{
+  "observedAt": "2026-11-29T02:14:02.001163+00:00",
+  "scope": "Two independent references applied to the same isolated Rockexplorer snapshot and the same foreground source reading",
+  "sourceId": "fe13bb30-d4b7-4f3f-b0af-f509c8c2888e",
+  "sourceVersion": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+  "ownerSnapshotSha256": "90c1ef1520203540eb8ea68532a3092fa40d5be1acba0eb42d7d7af7cca6a52d",
+  "sourceReadingSha256": "b953382c9520e886df39d7c8166e1b35813e4f54e2ec9f475971c4a3b3e5693b",
+  "changedEntries": [
+    "B/3",
+    "J/1",
+    "J/4",
+    "A'/2",
+    "M/2"
+  ],
+  "scores": {
+    "baia-optional-finishes-20261129.json": {
+      "referenceSha256": "2c698ed47c509dd1b8488dcdccf0b33986a28bde145a77834d00c3f1d55c3a5f",
+      "ownerCounts": {
+        "correct": 130,
+        "missing": 7,
+        "incorrect": 3,
+        "duplicated": 0,
+        "unexpected": 0,
+        "ownerComplete": 113,
+        "verifiedSourceNameOmissions": 20
+      },
+      "ownerMissing": [
+        "B/2",
+        "B/3",
+        "G'/8",
+        "H/2",
+        "O/1",
+        "O/2",
+        "P/1"
+      ],
+      "ownerFindings": [
+        {
+          "entry": [
+            "A'",
+            "2"
+          ],
+          "id": "f69a573f-e6dd-5a96-af3f-918ebb90c6fb",
+          "issues": [
+            "owner drawing departs from the printed line"
+          ]
+        },
+        {
+          "entry": [
+            "J",
+            "1"
+          ],
+          "id": "65a8a2b1-399a-53a2-a7bd-de5c8c5d8fe9",
+          "issues": [
+            "owner drawing departs from the printed line",
+            "published number misses the bottom of its printed route by 39.73 page pixels"
+          ]
+        },
+        {
+          "entry": [
+            "J",
+            "4"
+          ],
+          "id": "161a5346-d642-5d95-a3a3-65dfc72e9cd1",
+          "issues": [
+            "owner drawing departs from the printed line",
+            "published number misses the bottom of its printed route by 33.03 page pixels"
+          ]
+        }
+      ],
+      "sourcePhotos": {
+        "expected": 142,
+        "counts": {
+          "matched": 137,
+          "extra": 0,
+          "wrongTrace": 4,
+          "wrongLabel": 1
+        },
+        "discrepancies": [
+          {
+            "page": 3,
+            "panel": 3,
+            "rock": "B",
+            "number": "3",
+            "labelErrorPixels": 7.0,
+            "traceErrorPixels": 60.1,
+            "result": "wrongTrace"
+          },
+          {
+            "page": 6,
+            "panel": 2,
+            "rock": "J",
+            "number": "1",
+            "labelErrorPixels": 9.8,
+            "traceErrorPixels": 38.1,
+            "result": "wrongTrace"
+          },
+          {
+            "page": 6,
+            "panel": 2,
+            "rock": "J",
+            "number": "4",
+            "labelErrorPixels": 5.8,
+            "traceErrorPixels": 31.8,
+            "result": "wrongTrace"
+          },
+          {
+            "page": 7,
+            "panel": 3,
+            "rock": "M",
+            "number": "2",
+            "labelErrorPixels": 24.5,
+            "traceErrorPixels": 1.9,
+            "result": "wrongLabel"
+          },
+          {
+            "page": 17,
+            "panel": 1,
+            "rock": "A'",
+            "number": "2",
+            "labelErrorPixels": 10.8,
+            "traceErrorPixels": 11.2,
+            "result": "wrongTrace"
+          }
+        ]
+      },
+      "contexts": {
+        "originalMaps": true,
+        "printedParking": true,
+        "walkMinutes": true,
+        "approachDescription": true,
+        "safety": true,
+        "restrictionsAndConditions": true,
+        "styleRockLandingAndDryingTime": true,
+        "printedBoulderCount": true,
+        "inlineVariants": true
+      }
+    },
+    "baia-photo-measurements-20261129.json": {
+      "referenceSha256": "c560def8cd07c02499c14a7587e552136d468bc586e9d3f94f9f10322ddbfa08",
+      "ownerCounts": {
+        "correct": 133,
+        "missing": 7,
+        "incorrect": 0,
+        "duplicated": 0,
+        "unexpected": 0,
+        "ownerComplete": 113,
+        "verifiedSourceNameOmissions": 20
+      },
+      "ownerMissing": [
+        "B/2",
+        "B/3",
+        "G'/8",
+        "H/2",
+        "O/1",
+        "O/2",
+        "P/1"
+      ],
+      "ownerFindings": [],
+      "sourcePhotos": {
+        "expected": 142,
+        "counts": {
+          "matched": 142,
+          "extra": 0
+        },
+        "discrepancies": []
+      },
+      "contexts": {
+        "originalMaps": true,
+        "printedParking": true,
+        "walkMinutes": true,
+        "approachDescription": true,
+        "safety": true,
+        "restrictionsAndConditions": true,
+        "styleRockLandingAndDryingTime": true,
+        "printedBoulderCount": true,
+        "inlineVariants": true
+      }
+    }
+  },
+  "formalQualification": "not_started"
+}

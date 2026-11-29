@@ -13,7 +13,7 @@ import urllib.request
 import numpy as np
 import pypdfium2 as pdfium
 
-CURRENT_BAIA_REFERENCE=Path(__file__).resolve().parent/"gold"/"baia-optional-finishes-20261129.json"
+CURRENT_BAIA_REFERENCE=Path(__file__).resolve().parent/"gold"/"baia-photo-measurements-20261129.json"
 
 
 def read_reference(path):
@@ -34,6 +34,17 @@ def read_reference(path):
             raise ValueError("full-route reference has an unbound or repeated numbered entry")
         used.add((entry["rock"],number))
         panel["traces"][number]=entry["trace"]
+    for entry in source.get("glyphCenters",[]):
+        panel=panels[entry["page"],entry["panel"],entry["rock"]]
+        number=entry["number"]
+        if panel["markers"].get(number)!=entry["previousRouteEndMarker"] or number in panel.get("glyphCenters",{}):
+            raise ValueError("numeral centre is not bound to its original marker")
+        panel.setdefault("glyphCenters",{})[number]=entry["point"]
+    for entry in [*source["routes"],*source.get("glyphCenters",[])]:
+        if entry.get("originalPhotoSha256"):
+            panel=panels[entry["page"],entry["panel"],entry["rock"]]
+            if panel.setdefault("originalPhotoSha256",entry["originalPhotoSha256"])!=entry["originalPhotoSha256"]:
+                raise ValueError("two reference readings identify different originals for one panel")
     ref["sharedRoutes"]=[*ref.get("sharedRoutes",[]),*[r for r in source["routes"] if r.get("sections")]]
     ref["optionalFinishes"]=[*ref.get("optionalFinishes",[]),*source.get("optionalFinishes",[])]
     ref["routePolicy"]=source["policy"]
@@ -93,7 +104,7 @@ def compare_photos(ref, reading):
                 result = "duplicate" if candidates else "missing"
             else:
                 line = candidates[0]
-                label_distance = math.dist(to_pixels(line["label"]),marker)
+                label_distance = math.dist(to_pixels(line["label"]),p.get("glyphCenters",{}).get(number,marker))
                 trace_distance = distance([to_pixels(pt) for pt in line["points"]],p["traces"][number])
                 detail.update(labelErrorPixels=round(label_distance,1),traceErrorPixels=round(trace_distance,1))
                 if label_distance>ref["annotation"]["comparisonTolerancePixels"]:
@@ -133,6 +144,8 @@ def reference_photos(ref, original):
                     l,b,r,t=photo.get_bounds()
                     frame=(l/width,1-t/height,r/width,1-b/height)
                     original_sha=sha256(bytes(photo.get_data())).hexdigest()
+                    if panel.get("originalPhotoSha256",original_sha)!=original_sha:
+                        raise ValueError("a corrected reference photograph differs from the frozen original")
                     for n in panel["markers"]:
                         result[(norm(panel["rock"]),n)].append((original_sha,frame,panel["traces"][n],photo.get_px_size()))
     return result

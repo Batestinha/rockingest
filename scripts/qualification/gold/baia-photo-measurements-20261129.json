@@ -1,0 +1,302 @@
+{
+  "schemaVersion": 1,
+  "policy": "documented-full-route-v3",
+  "base": {
+    "file": "baia-optional-finishes-20261129.json",
+    "sha256": "2c698ed47c509dd1b8488dcdccf0b33986a28bde145a77834d00c3f1d55c3a5f"
+  },
+  "decision": "The user approved freezing five corrections measured from the original Baía photographs. Earlier references and their scores are retained.",
+  "scope": "Four route traces and one numeral position. The field reference and tolerances are inherited.",
+  "routes": [
+    {
+      "rock": "B",
+      "number": "3",
+      "page": 3,
+      "panel": 3,
+      "originalPhotoSha256": "c8ea4f85a9d873b08d6bf15a332afeb2d021da4bac3d4b7c5ff51dc256f2c177",
+      "reading": "The descriptions of B2 and B3 both specified “Sit start from big hole”. The lower stem from that hole reached the fork beneath number 3. The straight branch continued upwards past its number.",
+      "sourcePhotoSize": [
+        501,
+        376
+      ],
+      "measuredSourcePixels": [
+        [
+          391,
+          318
+        ],
+        [
+          391,
+          294
+        ],
+        [
+          388,
+          267
+        ],
+        [
+          383,
+          238
+        ],
+        [
+          383,
+          217
+        ]
+      ],
+      "trace": [
+        [
+          245,
+          554
+        ],
+        [
+          245,
+          542
+        ],
+        [
+          244,
+          529
+        ],
+        [
+          241,
+          515
+        ],
+        [
+          241,
+          504
+        ],
+        [
+          241,
+          495
+        ],
+        [
+          242,
+          428
+        ]
+      ]
+    },
+    {
+      "rock": "J",
+      "number": "1",
+      "page": 6,
+      "panel": 2,
+      "originalPhotoSha256": "66041abd3ab4da0b8ed0d27383fe1f369949f9cd4550b65ab89031bd7b645f45",
+      "reading": "J1 and J2 both specified “Sit start with crack and undercling”. The single visible lower-left stem joined the branch that curved left above the number 1.",
+      "sourcePhotoSize": [
+        501,
+        376
+      ],
+      "measuredSourcePixels": [
+        [
+          113,
+          315
+        ],
+        [
+          126,
+          300
+        ],
+        [
+          133,
+          290
+        ],
+        [
+          135,
+          271
+        ],
+        [
+          132,
+          255
+        ],
+        [
+          123,
+          245
+        ]
+      ],
+      "trace": [
+        [
+          107,
+          365
+        ],
+        [
+          114,
+          357
+        ],
+        [
+          117,
+          352
+        ],
+        [
+          118,
+          343
+        ],
+        [
+          117,
+          335
+        ],
+        [
+          112,
+          330
+        ],
+        [
+          106,
+          327
+        ],
+        [
+          89,
+          320
+        ],
+        [
+          77,
+          304
+        ],
+        [
+          66,
+          280
+        ],
+        [
+          65,
+          254
+        ],
+        [
+          69,
+          219
+        ]
+      ]
+    },
+    {
+      "rock": "J",
+      "number": "4",
+      "page": 6,
+      "panel": 2,
+      "originalPhotoSha256": "66041abd3ab4da0b8ed0d27383fe1f369949f9cd4550b65ab89031bd7b645f45",
+      "reading": "J3 and J4 both specified “Sit start on roof crack”. The single lower-right stem branched above the number 3. J4 then followed the undercling to the right above its own number.",
+      "sourcePhotoSize": [
+        501,
+        376
+      ],
+      "measuredSourcePixels": [
+        [
+          354,
+          303
+        ],
+        [
+          349,
+          283
+        ],
+        [
+          343,
+          262
+        ]
+      ],
+      "trace": [
+        [
+          227,
+          359
+        ],
+        [
+          225,
+          349
+        ],
+        [
+          222,
+          338
+        ],
+        [
+          219,
+          328
+        ],
+        [
+          222,
+          323
+        ],
+        [
+          243,
+          329
+        ],
+        [
+          253,
+          324
+        ],
+        [
+          273,
+          297
+        ],
+        [
+          278,
+          283
+        ],
+        [
+          274,
+          271
+        ]
+      ]
+    },
+    {
+      "rock": "A'",
+      "number": "2",
+      "page": 17,
+      "panel": 1,
+      "originalPhotoSha256": "62bf2fca6cd49b3584861e6ee3460ccf4bf879df0fd783e89f1d018ee989b173",
+      "reading": "The final yellow dash beside number 2 ended at the edge of the white stone. The previous first point extended beyond that dash.",
+      "sourcePhotoSize": [
+        501,
+        376
+      ],
+      "measuredSourcePixels": [
+        [
+          84,
+          311
+        ]
+      ],
+      "trace": [
+        [
+          93,
+          175
+        ],
+        [
+          91,
+          170
+        ],
+        [
+          81,
+          160
+        ],
+        [
+          76,
+          146
+        ],
+        [
+          76,
+          116
+        ],
+        [
+          82,
+          68
+        ]
+      ]
+    }
+  ],
+  "glyphCenters": [
+    {
+      "rock": "M",
+      "number": "2",
+      "page": 7,
+      "panel": 3,
+      "originalPhotoSha256": "b3ee0fe4a6a78da89db0310668fcee811890d4bff2eb69cbeafcc9e822fc0e4f",
+      "sourcePhotoSize": [
+        501,
+        376
+      ],
+      "measuredSourcePixels": [
+        361,
+        295
+      ],
+      "point": [
+        231,
+        543
+      ],
+      "previousRouteEndMarker": [
+        211,
+        558
+      ],
+      "reading": "The old marker denoted the numbered end of the line. The printed numeral 2 sat above and right of that end. Its centre was measured separately for comparison with digit detection. The traced line kept its original end."
+    }
+  ]
+}

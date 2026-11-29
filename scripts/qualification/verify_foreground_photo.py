@@ -41,7 +41,8 @@ def source_mark_regions(ref, original, expected, frame, size):
             if not any(sha==original and candidate==trace for sha,_,candidate,_ in matches):
                 continue
             cv2.polylines(mask,[native(trace)],False,255,2*radius+1)
-            cv2.circle(mask,tuple(native([panel["markers"][number]])[0]),radius*2,255,-1)
+            glyph=panel.get("glyphCenters",{}).get(number,panel["markers"][number])
+            cv2.circle(mask,tuple(native([glyph])[0]),radius*2,255,-1)
     return mask>0
 
 

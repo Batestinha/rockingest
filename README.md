@@ -55,6 +55,11 @@ line to the top right. A correction to P14 initially left stale ink on the
 published photograph. A native redrawing brought its lower anchor within
 1.50 page pixels of the guide. [Publication and recovery measurements](docs/MAJOR_DESIGN_FAILURE_2026-10-15.md#corrections-to-published-drawings).
 
+Five user-approved photo-reference corrections raised the independent source
+score from 137 to 142 of 142 line appearances. The same Rockexplorer snapshot
+matched 133 of 140 numbered climbs under the corrected reference. Seven
+were still missing. [Both scores on the same inputs](docs/evidence/baia-five-photo-corrections-2026-11-29.json).
+
 ## Product promise
 
 The agreed qualification required all three frozen sources to reach complete,
