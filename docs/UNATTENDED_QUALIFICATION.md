@@ -73,6 +73,12 @@ Climb identity across sections, image-only entries, access and topo drawings
 still needed independent comparison before the full-source reference could
 be frozen. [Archived table rows and pagination hashes](../scripts/qualification/gold/cabo-frozen-html-20261129.json).
 
+The Baía foreground command accepted a numbered PDF up to 64 MiB. The
+frozen Cabo input was a 2,381,875,301-byte website archive. The held-out
+Albarracín PDF contained 102 pages and was 234,990,961 bytes. Neither input
+had qualified through the Baía command. The independent Cabo and held-out
+references and their corresponding import paths still had to be completed.
+
 Run `python -m rockingest_engine.unattended_report --manifest MANIFEST --output
 DIRECTORY` inside the engine runtime. The observer uses bounded, read-only,
 repeatable-read snapshots. Host scheduling must respect the pressure and
