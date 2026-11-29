@@ -1,0 +1,22 @@
+{
+  "en": {
+    "pageHashMatches": true,
+    "allOrderedCaptionsMatch": true,
+    "allAssetsRequested": true,
+    "allSourceCitationsMatch": true,
+    "allRowsAndStateCitationsPreserved": true,
+    "newInventorySha256": "6a8cabed4d0c92e7d788253f46cf8298690e86d475a1269ab7583a6262bdd974",
+    "count": 43,
+    "rows": 101
+  },
+  "pt": {
+    "pageHashMatches": true,
+    "allOrderedCaptionsMatch": true,
+    "allAssetsRequested": true,
+    "allSourceCitationsMatch": true,
+    "allRowsAndStateCitationsPreserved": true,
+    "newInventorySha256": "20d64bfd5134a629cf1913a846f71723f068f8e3016481a895f0069d00bb5bfc",
+    "count": 43,
+    "rows": 101
+  }
+}

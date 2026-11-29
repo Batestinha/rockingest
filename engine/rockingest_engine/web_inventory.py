@@ -9,6 +9,7 @@ from bs4 import BeautifulSoup, NavigableString, Tag, Comment
 from climbing_web_capture.html_extract import extract_html, dom_path, _serialize_node, _content_root
 
 from .db import digest
+from .web_gallery import bound_galleries
 
 RECIPE = 'website-guidebook-v4'
 NOISE = 'script,style,noscript,template,svg,nav,[role=navigation],[role=search],form,button'
@@ -24,6 +25,7 @@ def inventory(data, url, *, original_sha, browser=None):
     base = urljoin(url, soup.base.get('href', '')) if soup.base else url
     metadata = extract_html(data, url)
     root = _content_root(soup)
+    galleries = bound_galleries(soup, root)
     exclusions = []
     for node in list(root.select(NOISE)):
         if node.parent is not None:
@@ -34,8 +36,20 @@ def inventory(data, url, *, original_sha, browser=None):
     image_selections = select_images(root, base)
     blocks, headings = [], []
     images = [urljoin(base, n.get('data-src') or n.get('src')) for n in root.select('img[src],img[data-src]')]
+    displayed_items = {id(item['renderedImage']): item for group in galleries.values() for item in group
+                       if item['renderedImage'] is not None}
 
-    def append(node, markup, value, kind, **extra):
+    def gallery_caption(item):
+        displayed = item['renderedImage']
+        asset_url = (urljoin(base, displayed.get('data-src') or displayed['src'])
+                     if displayed is not None else item['declaredUrl'])
+        evidence = {key: value for key, value in item.items() if key != 'renderedImage'}
+        evidence.update(assetUrl=asset_url, initiallyRendered=displayed is not None)
+        markup = '<figcaption><strong>' + html.escape(item['title']) + '</strong><pre>' + html.escape(item['caption']) + '</pre></figcaption>'
+        label = '\n'.join(part for part in (item['title'], item['caption']) if part)
+        return evidence, markup, label
+
+    def append(node, markup, value, kind, *, include_links=True, **extra):
         from .source_links import links_for_node
         ordinal = len(blocks) + 1
         blocks.append({'key': str(ordinal), 'kind': kind, 'text': text(value), 'html': markup,
@@ -44,7 +58,7 @@ def inventory(data, url, *, original_sha, browser=None):
                        **({'stateSha256':node['data-capture-state-sha'],'stateRow':int(node['data-capture-row'])}
                           if isinstance(node,Tag) and node.has_attr('data-capture-state-sha') else {}),
                        'headings': list(headings), 'ordinal': ordinal,
-                       'sourceLinks': links_for_node(node, base), **extra})
+                       'sourceLinks': links_for_node(node, base) if include_links else [], **extra})
 
     def walk(node):
         if isinstance(node, Comment):
@@ -80,12 +94,31 @@ def inventory(data, url, *, original_sha, browser=None):
             contained_images = [node] if node.name == 'img' else list(node.select('img'))
             assets = [urljoin(base, n.get('data-src') or n.get('src')) for n in contained_images if n.get('data-src') or n.get('src')]
             value = node.get_text(' ', strip=True)
+            published = [displayed_items[id(n)] for n in contained_images if id(n) in displayed_items]
+            if len(contained_images) == len(published) == 1:
+                evidence, caption, label = gallery_caption(published[0])
+                append(node, '<figure>' + markup + caption + '</figure>',
+                       '\n'.join(filter(None, [value or node.get('alt', ''), label])), 'image',
+                       galleryItem=evidence, assets=assets)
+                return
             if text(value) or assets:
                 append(node, markup, value or node.get('alt',''), 'image' if node.name=='img' else
                        'heading' if node.name.startswith('h') and len(node.name)==2 else 'text', assets=assets)
+            for item in published:
+                evidence, caption, label = gallery_caption(item)
+                append(item['renderedImage'], caption, label, 'text', include_links=False, assets=[], galleryItem=evidence)
             return
         for child in node.children:
             walk(child)
+        for item in galleries.get(id(node), ()):
+            if item['renderedImage'] is None:
+                evidence, caption, label = gallery_caption(item)
+                asset_url = evidence['assetUrl']
+                images.append(asset_url)
+                image_selections.append({'kind': 'gallery_item', 'url': asset_url, 'original': asset_url,
+                                         'domPath': dom_path(node), 'binding': item['binding'], 'index': item['index']})
+                figure = '<figure><img src="' + html.escape(asset_url, quote=True) + '">' + caption + '</figure>'
+                append(node, figure, label, 'image', include_links=False, assets=[asset_url], galleryItem=evidence)
 
     walk(root)
     represented = [a for b in blocks for a in b.get('assets', [])]
@@ -100,6 +133,12 @@ def inventory(data, url, *, original_sha, browser=None):
     language = (metadata.locale or ('en' if '/en/' in url or url.rstrip('/').endswith('/en') else 'und')).split('-')[0].lower()
     coverage = {'blocks':len(blocks), 'imagePlacements':len(images), 'tableRows':sum(b['kind']=='row' for b in blocks),
                 'exclusions':exclusions, 'browser':browser or {'required':False,'complete':True}, 'complete':True}
+    if galleries:
+        items = [b['galleryItem'] for b in blocks if 'galleryItem' in b]
+        if len(items) != sum(len(group) for group in galleries.values()):
+            raise ValueError('website_gallery_item_coverage')
+        coverage['galleries'] = {'components': len(galleries), 'items': len(items),
+                                 'initiallyRendered': sum(item['initiallyRendered'] for item in items)}
     return {'recipe':RECIPE,'url':url,'language':language,'title':metadata.title or url,
             'canonicalUrl':metadata.canonical_url,'alternates':metadata.hreflang,
             'nextLinks':metadata.next_links,'blocks':blocks,'coverage':coverage,
