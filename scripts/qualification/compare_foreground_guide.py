@@ -332,10 +332,10 @@ def compare_owner(ref, fields, snapshot, photos):
                 characteristic=next((c.get("value",{}) for c in rec.get("characteristics",[]) if c.get("key")=="QUALITY"),{})
                 if quality.get("stars",characteristic.get("stars") if isinstance(characteristic,dict) else None)!=len(value):
                     issues.append("wrong source quality")
-            elif field in ("description","hazard"):
-                extra=words(json.dumps(rec.get("information") or {},ensure_ascii=False)) if field=="hazard" else ""
-                if (value is None and prose) or (value is not None and words(value) not in (prose+" "+extra)):
-                    issues.append("wrong "+field)
+            elif field=="description" and prose!=words(value):
+                issues.append("wrong description")
+            elif field=="hazard" and words(value) not in prose+" "+words(json.dumps(rec.get("information") or {},ensure_ascii=False)):
+                issues.append("wrong hazard")
         issues.extend(compare_drawings(ref,key,rec,media,photos))
         if key in optional:
             if words(optional[key]["quote"]) not in words(rec.get("description")):

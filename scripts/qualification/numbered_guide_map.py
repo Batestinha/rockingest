@@ -192,9 +192,10 @@ def degrees(text):
     return (d+m/60+s/3600)*(-1 if h in "SW" else 1),h
 
 
-def controls(rgb):
+def controls(rgb,names=None):
     candidates=[]
-    for x,y,w,h in mask_lines(rgb):
+    rows=mask_lines(rgb)
+    for x,y,w,h in rows:
         if 3.3<w/h<12:
             # Expand to catch a degree at the row's edge, clipped by the component filter.
             pad=max(2,h//3)
@@ -215,28 +216,103 @@ def controls(rgb):
         adjacent=[c for c in candidates if c[3][1] in "EW" and abs(c[0]-x)<h*1.5 and h*.6<c[1]-y<h*2.5]
         if len(adjacent)==1:
             lon=adjacent[0]
-            result.append(dict(pixel=[x,y],lat=lat,lon=lon[3][0],printed=[reading,lon[4]]))
+            point=dict(pixel=[x,y],lat=lat,lon=lon[3][0],printed=[reading,lon[4]])
+            if names:
+                bx,by,bw,bh=min(rows,key=lambda row:abs(row[0]+row[2]/2-x)+abs(row[1]+row[3]/2-y))
+                captions=[box for box in rows if abs(box[0]+box[2]/2-x)<bw*.65 and
+                          .5*bh<y-(box[1]+box[3]/2)<3.8*bh]
+                for width in (.7,1.9,1.35):
+                    rw,rh=round(bw*width),round(bh*1.65)
+                    captions.append((round(x-rw/2),by-rh,rw,rh))
+                joined=lambda text:"".join(c for c in text.casefold() if c.isalnum())
+                for box in captions:
+                    if box[0]<0 or box[1]<0 or box[0]+box[2]>rgb.shape[1]:
+                        continue
+                    text=read_row(rgb,box)
+                    matches=[k for k,v in names.items() if len(joined(v))>=3 and joined(v) in joined(text)]
+                    if len(matches)==1:
+                        point.update(rock=matches[0],caption=text)
+                        break
+            result.append(point)
     return result
 
 
-def positions(anchors,symbols,expected):
-    """Similarity fit in a local tangent plane. An offset caption is an approximate control."""
+def scale_and_north(rgb):
+    """Read a ticked metric scale and the adjacent compass needle in the original raster."""
+    grey=cv2.cvtColor(rgb,cv2.COLOR_RGB2GRAY)
+    _,width=grey.shape
+    ink=(grey<155).astype(np.uint8)
+    spans=cv2.morphologyEx(ink,cv2.MORPH_OPEN,np.ones((1,max(15,round(min(grey.shape)*.035))),np.uint8))
+    candidates=[]
+    for x,y,n,h,_ in cv2.connectedComponentsWithStats(spans)[2][1:]:
+        if not (.035*min(grey.shape)<n<.19*width and h<=3 and n*.3<x<width-n*1.3 and y>n*1.4):
+            continue
+        ticks=[ink[y-8:y,edge-2:edge+3].max(axis=1).sum() for edge in (x,x+n-2)]
+        if min(ticks)<3:
+            continue
+        size=round(n*.27)
+        config=("-c","tessedit_char_whitelist=0123456789mkM")
+        zero=read_row(rgb,(x-size//2,y-size,size,size-3),config)
+        scale=re.fullmatch(r"(\d{1,4})\s*(km|m)",read_row(rgb,(x+n-size,y-size,2*size,size-3),config),re.I)
+        if zero!="0" or not scale:
+            continue
+        left,top=x-round(n*.22),y-round(n*1.4)
+        panel=grey[top:y-round(n*.32),left:x+round(n*1.22)]
+        circles=cv2.HoughCircles(cv2.GaussianBlur(panel,(3,3),0),cv2.HOUGH_GRADIENT,1,n//2,
+                                 param1=75,param2=16,minRadius=round(.22*n),maxRadius=round(.46*n))
+        if circles is None or len(circles[0])!=1:
+            continue
+        cx,cy,radius=map(float,circles[0][0])
+        cx+=left;cy+=top
+        angles=np.deg2rad(np.arange(360))
+        distances=np.linspace(.19*radius,.85*radius,28)
+        xs=np.rint(cx+distances*np.cos(angles)[:,None]).astype(int)
+        ys=np.rint(cy+distances*np.sin(angles)[:,None]).astype(int)
+        darkness=grey[ys,xs].mean(axis=1)
+        angle=int(darkness.argmin())
+        other=np.abs((np.arange(360)-angle+180)%360-180)>22
+        if darkness[other].min()-darkness[angle]<25:
+            continue
+        metres=int(scale[1])*(1000 if scale[2].lower()=="km" else 1)
+        if metres>0:
+            candidates.append(dict(barFromTo=[[int(x),int(y)],[int(x+n-1),int(y)]],metres=metres,
+                                   compassCentre=[round(float(cx),1),round(float(cy),1)],northAngleDegrees=angle))
+    return candidates[0] if len(candidates)==1 else None
+
+
+def positions(anchors,symbols,expected,legend=None):
+    """Use the printed north and scale when a coordinate caption names a mapped rock."""
     if len(anchors)<2:
         return {}
-    xs=np.array([complex(*[a["pixel"][0],-a["pixel"][1]]) for a in anchors])
+    glyphs={n:[(score,point) for name,score,point in symbols if name==n] for n in expected}
+    fixed=[(a,glyphs[a["rock"]][0][1]) for a in anchors if len(glyphs.get(a.get("rock"),[]))==1] if legend else []
+    controls=fixed or [(a,a["pixel"]) for a in anchors]
+    xs=np.array([complex(point[0],-point[1]) for _,point in controls])
     lat=np.mean([a["lat"] for a in anchors]);lon=np.mean([a["lon"] for a in anchors])
     east=111320*math.cos(math.radians(lat));north=111132
-    ys=np.array([complex((a["lon"]-lon)*east,(a["lat"]-lat)*north) for a in anchors])
+    ys=np.array([complex((a["lon"]-lon)*east,(a["lat"]-lat)*north) for a,_ in controls])
     centre=xs.mean();z=xs-centre
-    if abs(z).max()<20:
-        return {}
-    scale=np.vdot(z,ys-ys.mean())/np.vdot(z,z)
+    if fixed:
+        angle=math.radians(legend["northAngleDegrees"])
+        scale=1j*complex(math.cos(angle),math.sin(angle))*legend["metres"]/math.dist(*legend["barFromTo"])
+        # The other printed coordinates provide an independent direction and
+        # distance check. Captions can sit a short distance from the named rock.
+        for anchor in anchors:
+            x,y=anchor["pixel"]
+            prediction=(complex(x,-y)-centre)*scale+ys.mean()
+            observed=complex((anchor["lon"]-lon)*east,(anchor["lat"]-lat)*north)
+            if abs(prediction-observed)>25:
+                return {}
+    else:
+        if abs(z).max()<20:
+            return {}
+        scale=np.vdot(z,ys-ys.mean())/np.vdot(z,z)
     residual=max(abs((xs-centre)*scale+ys.mean()-ys))
     if abs(scale)<=0 or residual>25:
         return {}
     result={}
     for name in expected:
-        matches=[(score,pt) for n,score,pt in symbols if n==name]
+        matches=glyphs[name]
         if len(matches)!=1:
             continue
         confidence,(x,y)=matches[0]

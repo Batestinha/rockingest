@@ -1,0 +1,174 @@
+{
+  "scope": "Isolated Baía engineering run before and after RockDev republished the Q4 drawing",
+  "sourceVersion": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "referenceSha256": "c560def8cd07c02499c14a7587e552136d468bc586e9d3f94f9f10322ddbfa08",
+  "oldOwnerSnapshotSha256": "e81fa842b1c51f978010418cac7a558c3d15160e0ae2efa6c11f6eb700d6251b",
+  "oldSourceWidePhotoScore": {
+    "numberedPassed": 139,
+    "expected": 140,
+    "appearances": 142,
+    "findings": [
+      {
+        "printedRock": "Q",
+        "printedNumber": "4",
+        "issues": [
+          "published PNG misses the reference line or its numbered lower section"
+        ],
+        "climbId": "77a2a9c5-f333-5bf2-a9a2-622300b5a948"
+      }
+    ]
+  },
+  "oldAttributedRecordings": {
+    "expected": 142,
+    "verified": 142,
+    "failures": 1,
+    "recordingExportSha256": "ceceff95351e08da82f52de9538e48ffab7dc57813527fed24018e2b5d72f82b",
+    "Q4": {
+      "rock": "Q",
+      "number": "4",
+      "climbId": "77a2a9c5-f333-5bf2-a9a2-622300b5a948",
+      "revision": "656aa5f4-b960-4810-8524-a9f34281b9b5",
+      "recordingSha256": "888024142dc0153c765ffd05bfd731ac11ee3df9cedca254abc44191a8ca5058",
+      "nativeLineId": "77a2a9c5-f333-5bf2-a9a2-622300b5a948",
+      "semanticLayer": "11d32440-19dc-4330-9377-70faa5c2b9a7",
+      "appliedOperation": "a7772127-d2fe-4364-ae11-254f5dfedf58",
+      "verifiedLayerPixels": 2133,
+      "nativeDabs": 56,
+      "orderedTraceError": 3.01377,
+      "maxDabCenterToGuide": 1.01577,
+      "maxGuideToAttributedBrush": 10.04505,
+      "passed": false
+    }
+  },
+  "previousPublication": {
+    "sourceVersion": "baf30c71-889f-43f1-a72f-315940e8bf79",
+    "referenceSha256": "c560def8cd07c02499c14a7587e552136d468bc586e9d3f94f9f10322ddbfa08",
+    "climbId": "77a2a9c5-f333-5bf2-a9a2-622300b5a948",
+    "name": "",
+    "grade": {
+      "system": "Font",
+      "value": "5"
+    },
+    "printedRock": "Q",
+    "printedNumber": "4",
+    "firstHandPhotoChecks": [
+      {
+        "assetSha256": {
+          "ORIGINAL": "200d6de66c4d3c878a6d04f9148b7f187fd245e4a00067d2c123e10ec02f2f70",
+          "CLEANED": "d9714a7bbec67b52fe31b5f1a3b032c85377f04783fc45c55c4e8e452b06cb16"
+        },
+        "originalInkPixels": 2093,
+        "remainingAtOriginalInk": 0,
+        "retainedYellowPixelsOutsideSourceMarkings": 0,
+        "publication": {
+          "sha256": "b2b1bd4be061d6dbf2383e64e079f2691efea608a81d635520e8e05d9c285f92",
+          "revisionId": "656aa5f4-b960-4810-8524-a9f34281b9b5",
+          "byteSize": 402169,
+          "routeNumber": 1,
+          "sourceLabel": "4",
+          "ownerClimbId": "77a2a9c5-f333-5bf2-a9a2-622300b5a948",
+          "sourceRockLabel": "Q",
+          "startErrorPagePixels": 1.53,
+          "bottomAnchorErrorPagePixels": 1.53,
+          "maxDistanceToRenderedInkPagePixels": 10.02131,
+          "labelDrawn": true,
+          "documentedSections": [],
+          "optionalFinishes": []
+        },
+        "traceErrorPagePixels": 3.01,
+        "traceTolerancePagePixels": 10
+      }
+    ],
+    "issues": [
+      "published PNG misses the reference line or its numbered lower section"
+    ],
+    "ownerComplete": false,
+    "verifiedSourceNameOmission": true
+  },
+  "newPublication": {
+    "sourceVersion": "baf30c71-889f-43f1-a72f-315940e8bf79",
+    "referenceSha256": "c560def8cd07c02499c14a7587e552136d468bc586e9d3f94f9f10322ddbfa08",
+    "climbId": "77a2a9c5-f333-5bf2-a9a2-622300b5a948",
+    "name": "",
+    "grade": {
+      "system": "Font",
+      "value": "5"
+    },
+    "printedRock": "Q",
+    "printedNumber": "4",
+    "firstHandPhotoChecks": [
+      {
+        "assetSha256": {
+          "ORIGINAL": "200d6de66c4d3c878a6d04f9148b7f187fd245e4a00067d2c123e10ec02f2f70",
+          "CLEANED": "d9714a7bbec67b52fe31b5f1a3b032c85377f04783fc45c55c4e8e452b06cb16"
+        },
+        "originalInkPixels": 2093,
+        "remainingAtOriginalInk": 0,
+        "retainedYellowPixelsOutsideSourceMarkings": 0,
+        "publication": {
+          "sha256": "bb91f37ecc4b283f5696bfde694c2cd1f567e2393a80c24b237a818dfe3859ce",
+          "revisionId": "3a7ca97d-9488-4c83-9f04-8e42d7d4dc14",
+          "byteSize": 401872,
+          "routeNumber": 1,
+          "sourceLabel": "4",
+          "ownerClimbId": "77a2a9c5-f333-5bf2-a9a2-622300b5a948",
+          "sourceRockLabel": "Q",
+          "startErrorPagePixels": 1.53,
+          "bottomAnchorErrorPagePixels": 1.53,
+          "maxDistanceToRenderedInkPagePixels": 4.93005,
+          "labelDrawn": true,
+          "documentedSections": [],
+          "optionalFinishes": []
+        },
+        "traceErrorPagePixels": 3.01,
+        "traceTolerancePagePixels": 10
+      }
+    ],
+    "issues": [],
+    "ownerComplete": false,
+    "verifiedSourceNameOmission": true
+  },
+  "previousMapChecks": {
+    "controlsSha256": "c71eee37961ecf9699d2bad1ba04fd2b73a14de09106ed7a4b04a438b26d0957",
+    "snapshotSha256": "f5b4a115a73c65271a5e4bb7bdacf7a1877f081cf3098b3fb9d588d9338bae6e",
+    "failures": [
+      {
+        "rock": "A",
+        "id": "fa57014c-baf5-57cf-a89e-2e1cb674e587",
+        "coordinates": [
+          -9.4349846,
+          38.6933677
+        ],
+        "reportedUncertaintyMetres": 22,
+        "absoluteMapDifferenceMetres": 26.633,
+        "relativePageError": 0.6,
+        "passed": false
+      },
+      {
+        "rock": "B",
+        "id": "09b99956-3346-5e7f-aaa6-35b520396917",
+        "coordinates": [
+          -9.4350202,
+          38.6933343
+        ],
+        "reportedUncertaintyMetres": 22,
+        "absoluteMapDifferenceMetres": 23.802,
+        "relativePageError": 1.332,
+        "passed": false
+      },
+      {
+        "rock": "F",
+        "id": "3ff6bf3c-82df-5074-a3f4-a7224caeafc8",
+        "coordinates": [
+          -9.4351083,
+          38.6932973
+        ],
+        "reportedUncertaintyMetres": 21,
+        "absoluteMapDifferenceMetres": 21.933,
+        "relativePageError": 0.924,
+        "passed": false
+      }
+    ]
+  },
+  "formalQualification": "not_started"
+}

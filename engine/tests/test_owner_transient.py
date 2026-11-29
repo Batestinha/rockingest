@@ -60,6 +60,18 @@ class TheSnapshotFetch(unittest.TestCase):
         self.assertEqual(self.fetch(owner(httpx.ConnectError('refused'), 200)), '{"sourceId": "s"}')
         self.assertEqual(self.slept, [2])
 
+    def test_publication_poll_only_reads_a_changed_owner_snapshot(self):
+        with patch.object(assembly.httpx, 'Client') as factory:
+            get = factory.return_value.__enter__.return_value.get
+            get.side_effect = [httpx.Response(200, headers={'etag':'"one"'}, json={'sourceId':'s'}),
+                               httpx.Response(304, headers={'etag':'"one"'}),
+                               httpx.Response(200, headers={'etag':'"two"'}, json={'sourceId':'s','imports':[]})]
+            first, snapshot = assembly.changed_snapshot('s')
+            self.assertEqual((first, snapshot), ('"one"', {'sourceId':'s'}))
+            self.assertEqual(assembly.changed_snapshot('s', first), (first, None))
+            self.assertEqual(get.call_args.kwargs['headers']['if-none-match'], first)
+            self.assertEqual(assembly.changed_snapshot('s', first), ('"two"', {'sourceId':'s','imports':[]}))
+
     def test_an_owner_still_down_is_owner_unavailable_after_bounded_waits(self):
         with self.assertRaises(assembly.OwnerUnavailable) as raised:
             self.fetch(owner(503, httpx.ReadTimeout('slow'), 502, 503))

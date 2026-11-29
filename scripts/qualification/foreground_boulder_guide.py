@@ -287,14 +287,17 @@ def deliver_source(source,version,fields,observations,appearances,context,holds,
     # The owner resolves a variant or a shared position only after its partner
     # exists. Each pass must satisfy another real dependency to earn a next pass.
     visited=set()
+    current={h["climbId"]:h for h in holds}
+    pending=holds
     while True:
-        waiting={h["climbId"] for h in holds if any(e in h["errors"] for e in (
+        waiting={h["climbId"] for h in pending if any(e in h["errors"] for e in (
             "variant_identity_pending","related_climb_acceptance_outstanding"))}
         if not waiting or frozenset(waiting) in visited:
             break
         visited.add(frozenset(waiting))
-        _,holds=assemble(source,version,climb_assembly.snapshot(source),fields,observations,appearances,context,only_climbs=waiting)
-        for h in holds:
+        _,pending=assemble(source,version,climb_assembly.snapshot(source),fields,observations,appearances,context,only_climbs=waiting)
+        for h in pending:
+            current[h["climbId"]]=h
             if h["errors"]:
                 continue
             sent=deliver_ready(source,version,fields,observations,appearances,context,climb_id=h["climbId"],assemblies=[h])
@@ -302,6 +305,7 @@ def deliver_source(source,version,fields,observations,appearances,context,holds,
                 result[field]+=sent[field]
             for field in ("receipts","refusals","rebuilt"):
                 result[field].extend(sent[field])
+    holds[:]=current.values()
     return result
 
 
@@ -333,9 +337,36 @@ def owner_outcomes(snapshot,version,original):
             if photos & {m["sha256"] for m in main["media"]}:
                 variant_lines.append(item["id"])
     counted=sum(item["complete"] for item in snapshot["imports"])
+    pending_ids={r["id"] for r in snapshot["imports"] if not r["complete"]}-set(omitted)-set(variant_lines)
     return dict(after=len(snapshot["imports"]),complete=counted,verifiedSourceNameOmissions=len(omitted),
                 verifiedVariantLineOmissions=len(variant_lines),
-                awaitingVerification=len(snapshot["imports"])-counted-len(omitted)-len(variant_lines))
+                awaitingVerification=len(pending_ids), pendingClimbIds=sorted(pending_ids))
+
+
+def publication_outcome(args,expected_ids,deadline):
+    etag,snapshot=climb_assembly.changed_snapshot(args.source_id)
+    outcome=owner_outcomes(snapshot,args.version_id,args.sha256)
+    progress=[]
+    previous=None
+    delay=30
+    while True:
+        if outcome!=previous:
+            progress.append(dict(observedAt=utc(),**outcome))
+            save(args.output/"publication-progress.json",progress)
+            previous=outcome
+            delay=30
+        if not expected_ids or expected_ids!={row["id"] for row in snapshot["imports"]} or not outcome["awaitingVerification"]:
+            break
+        remaining=deadline-time.monotonic()
+        if remaining<=0:
+            break
+        time.sleep(min(delay,remaining))
+        etag,updated=climb_assembly.changed_snapshot(args.source_id,etag)
+        if updated is not None:
+            snapshot=updated
+            outcome=owner_outcomes(snapshot,args.version_id,args.sha256)
+        delay=min(60,delay*2)
+    return snapshot,outcome
 
 
 def main():
@@ -346,7 +377,11 @@ def main():
     parser.add_argument("--version-id",type=lambda v:str(UUID(v)),required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--deliver-climb",type=lambda v:str(UUID(v)),help="Limit an isolated acceptance check to this climb")
+    parser.add_argument("--publication-timeout",type=int,default=3600,
+                        help="Maximum seconds to await published drawings after every expected climb was delivered")
     args = parser.parse_args()
+    if not 0<=args.publication_timeout<=48*3600:
+        parser.error("publication timeout must be between zero and 48 hours")
     started = time.monotonic()
     args.output.mkdir(parents=True,exist_ok=False)
     report = {"startedAt":utc(), "sourceId":args.source_id, "versionId":args.version_id,
@@ -419,30 +454,34 @@ def main():
                     report["routing"].append({"operation":unit["input"]["operation"],"resultSha256":result["resultSha256"]})
                 except (ValueError,RuntimeError,httpx.HTTPError) as error:
                     report["routing"].append({"operation":unit["input"]["operation"],"error":str(error)[:200]})
-        save(args.output/"assembly-holds.json",holds)
         phase = "deliver sealed climbs and reconcile receipts"
+        save(args.output/"assembly-holds.json",holds)
         report["delivery"] = deliver_source(args.source_id,args.version_id,checked,observations,media_checks,
                                             report["context"],holds,args.deliver_climb)
+        save(args.output/"assembly-holds.json",holds)
+        report["assembly"]["assemblyErrors"]=dict(Counter(err.split(":")[0] for h in holds for err in h["errors"]))
+        report["assembly"]["missingElements"]=dict(Counter(field for h in holds for field in h["missing"]))
     except Exception as error:
         report["error"] = {"phase":phase,"type":type(error).__name__,"reason":str(error)[:350]}
     finally:
         try:
-            after = climb_assembly.snapshot(args.source_id)
+            census = report.get("sourceReading", {})
+            expected=census.get("numberedEntries",0)+census.get("namedInlineVariants",0)
+            accepted=("error" not in report and not args.deliver_climb and expected and
+                      len(holds)==expected and not report["assembly"]["assemblyErrors"] and
+                      not report["delivery"]["refusals"])
+            expected_ids={h["climbId"] for h in holds} if accepted else set()
+            after,outcome=publication_outcome(args,expected_ids,time.monotonic()+args.publication_timeout)
             save(args.output/"owner-after.json",after)
-            report["owner"]={"before":len(before["imports"]) if "before" in locals() else None,
-                             **owner_outcomes(after,args.version_id,args.sha256)}
+            report["owner"]={"before":len(before["imports"]) if "before" in locals() else None,**outcome}
             with connect() as db:
                 report["provider"] = db.execute("""SELECT (SELECT count(*) FROM agent_attempts a JOIN units u ON u.id=a.unit_id
                     WHERE u.version_id=%s) AS attempts, count(*) AS entries, coalesce(sum(e.settled_microusd),0)::bigint AS "settledMicroUsd",
                     count(*) FILTER(WHERE e.settled_microusd IS NULL) AS unsettled
                     FROM provider_spend_entries e JOIN agent_attempts a ON a.id=e.attempt_id JOIN units u ON u.id=a.unit_id
                     WHERE u.version_id=%s""",(args.version_id,args.version_id)).fetchone()
-            delivery = report.get("delivery", {})
-            census = report.get("sourceReading", {})
-            expected=census.get("numberedEntries",0)+census.get("namedInlineVariants",0)
-            if ("error" not in report and expected and not report["assembly"]["assemblyErrors"] and not delivery.get("refusals")
-                    and report["owner"]["after"]==expected and not report["owner"]["awaitingVerification"]
-                    and {v["id"] for v in after["imports"]}=={h["climbId"] for h in holds}):
+            if (expected_ids and report["owner"]["after"]==expected and not report["owner"]["awaitingVerification"]
+                    and {v["id"] for v in after["imports"]}==expected_ids):
                 report["status"] = "delivered"
         except Exception as error:
             report["readbackError"] = {"type":type(error).__name__,"reason":str(error)[:350]}

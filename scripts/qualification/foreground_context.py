@@ -12,7 +12,7 @@ from PIL import Image
 from foreground_media import proof_unit, source_fact
 from foreground_verified_text import approve
 from numbered_boulder_pdf import PRIMES
-from numbered_guide_map import controls, degrees, positions, symbols
+from numbered_guide_map import controls, degrees, positions, scale_and_north, symbols
 from rockingest_engine import climbing_core, place_positions, semantics, source_maps
 from rockingest_engine.db import connect, digest
 from rockingest_engine.source_topos import _image_bytes
@@ -124,10 +124,12 @@ def prepare(path,version,source):
                     rgb=np.asarray(im.convert("RGB"))
                 w,h=sheet.get_size();left,bottom,right,top=image.get_bounds()
                 frame=[left/w,1-top/h,(right-left)/w,(top-bottom)/h]
-            anchors=controls(rgb)
+            names={r["label"].translate(PRIMES):r["name"] for r in on_map}
+            anchors=controls(rgb,names)
             labels=symbols(rgb)
-            points=positions(anchors,labels,{r["label"].translate(PRIMES) for r in on_map})
-            report.append(dict(page=n,controls=anchors,rocks=points))
+            legend=scale_and_north(rgb)
+            points=positions(anchors,labels,set(names),legend)
+            report.append(dict(page=n,controls=anchors,legend=legend,rocks=points))
             selection=dict(page=n,crop=frame,markers=[])
             maps[key].append(selection)
             maps[area["key"]].append(selection)
@@ -141,7 +143,7 @@ def prepare(path,version,source):
                     spatial=place_positions.observation(subject[rock["key"]],"boulder",subject[key],point["longitude"],point["latitude"],
                         point["uncertainty"],"the rock letter and coordinate captions on the original aerial map")
                     cite={**sector["citation"],"locator":{**sector["citation"]["locator"],
-                          "controls":anchors,"rockPixel":point["pixel"],"embeddedMapShape":list(rgb.shape[:2]),"label":label}}
+                          "controls":anchors,"legend":legend,"rockPixel":point["pixel"],"embeddedMapShape":list(rgb.shape[:2]),"label":label}}
                     add(rock,"spatial_observation",spatial,cite)
     audit=approve(version,Counter(mapSheets=len(report),positionedRocks=sum(len(r["rocks"]) for r in report)))
     with connect() as db:

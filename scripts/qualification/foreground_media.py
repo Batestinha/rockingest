@@ -1,5 +1,5 @@
 """Ground printed route labels and traces in the immutable embedded photograph."""
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing
 import hashlib
 import io
@@ -17,6 +17,8 @@ from dashed_line_graph import entire_branches, route_graph
 from foreground_verified_text import approve, persist
 from numbered_boulder_pdf import PRIMES
 from numbered_photo_lines import ink_parts, nearest_chains
+from shared_route_sections import sample, separation
+from source_route_graph import continuous_paths, start_phrase
 from rockingest_engine import blobs, climb_assets, climb_topos, semantics, topo_repair
 from rockingest_engine.db import connect, digest, foreground_unit, stable_id
 from rockingest_engine.source_topos import _image_bytes
@@ -201,7 +203,21 @@ def check_panel(rgb, panel, entries):
     return accepted, "route turns at shared ink" if len(accepted)!=len(lines) else None
 
 
-def corroborated_siblings(rgb,panel,entries):
+def same_terminals(first,second,em):
+    return np.max(np.linalg.norm(np.asarray(first)[[0,-1]]-np.asarray(second)[[0,-1]],axis=1))<em*.55
+
+
+def unique_ink_connection(traces,line,em):
+    # At both gap sizes the exposed ends must have a single continuous route.
+    # Reject forks with competing paths between the same two ends.
+    for reading in traces:
+        candidates=[p["points"] for p in reading if p["startTip"] and p["endTip"] and same_terminals(p["points"],line,em)]
+        if len(candidates)!=1 or max(separation(candidates[0],line))>em*.55:
+            return False
+    return True
+
+
+def corroborated_siblings(rgb,panel,entries,names=None):
     """A disputed line can share a photo with an independently traceable climb."""
     labels,original_strokes=ink_parts(rgb)
     if not labels:
@@ -210,6 +226,7 @@ def corroborated_siblings(rgb,panel,entries):
     dashes=route_graph(rgb,labels)
     stems,_=entire_branches(rgb,labels,em)
     paired=nearest_chains(rgb,labels,original_strokes)
+    connections=None
     height,width=rgb.shape[:2]
     l,t,r,b=panel["frame"]
     def pixel(points):
@@ -241,7 +258,6 @@ def corroborated_siblings(rgb,panel,entries):
             continue
         marker=pixel([line["label"]])[0]
         prose=entries.get(number) if isinstance(entries,dict) else ""
-        from source_route_graph import start_phrase
         phrase=start_phrase(prose)
         same_hold=bool(phrase and line.get("printedStart")==phrase and line.get("visibleCommonStart") is not None and
                        any(v["number"]!=number and start_phrase(entries.get(v["number"]))==phrase and
@@ -268,14 +284,47 @@ def corroborated_siblings(rgb,panel,entries):
         agreement=sum(any(v["number"]==number and follows(v) for v in reading) for reading in (dashes,stems,paired))
         if agreement>=2:
             agreed.append(line)
-        elif (line.get("graphAgreementPixels",float("inf"))<em*.55 and
+            continue
+        # Test the two tips and the entire branch. A second method can
+        # interpolate the small gaps between dashes a few pixels differently.
+        independently_paired=False
+        for alternative in [*dashes,*paired]:
+            other=alternative["points"]
+            if alternative["number"]!=number or not same_terminals(path,other,em):
+                continue
+            d=np.linalg.norm(sample(path)[:,None,:]-sample(other)[None,:,:],axis=2)
+            errors=np.r_[d.min(axis=0),d.min(axis=1)]
+            if errors.max()<em*.58 and np.percentile(errors,95)<em*.40:
+                independently_paired=True
+                break
+        # A named neighbouring exit can resolve which of two routes turns
+        # left or right where they cross. Verify the other route's number and
+        # terminal stroke before using its location.
+        relative=re.search(r'\b(?:exit|finish) (?:a bit )?to the (left|right) of [“"]([^”"]+)[”"]',prose or "",re.I)
+        named_exit=False
+        if relative and names and any(v["number"]==number and follows(v) for v in stems):
+            target=[n for n,name in names.items() if name and name.casefold()==relative[2].casefold()]
+            if len(target)==1:
+                neighbour=next((v for v in panel["lines"] if v["number"]==target[0]),None)
+                if neighbour:
+                    trace=pixel(neighbour["points"])
+                    sign=1 if relative[1].casefold()=="right" else -1
+                    named_exit=(path[-1,0]-trace[-1,0])*sign>em and any(
+                        v["number"]==target[0] and same_terminals(trace,v["points"],em) and
+                        max(separation(trace,v["points"]))<em*.43 for v in [*paired,*dashes])
+        if independently_paired or named_exit:
+            if connections is None:
+                connections=[continuous_paths(rgb,labels,em,gap) for gap in (.35,.47)]
+            if unique_ink_connection(connections,path,em) and photographed[mask>0].max()<em*.55:
+                agreed.append(line)
+                continue
+        if (line.get("graphAgreementPixels",float("inf"))<em*.55 and
               (line.get("optionalFinishProof") or line.get("documentedExtentVerified") or same_hold
                or re.search(r"\btop\s+(?:right|left)\b",prose or "",re.I)) and
               photographed[mask>0].max()<em*.55 and distance[marker[1],marker[0]]<em*1.8):
             # A neighbouring unfinished stroke must not suppress a complete
             # documented route. Check a continuous independently paired run of
             # dashes beside this numeral in addition to its confirmed endpoint.
-            from shared_route_sections import sample
             for candidate in [*dashes,*paired,*stems]:
                 if candidate["number"]!=number:
                     continue
@@ -290,7 +339,7 @@ def corroborated_siblings(rgb,panel,entries):
     return agreed
 
 
-def check_lines(rgb, panel, entries):
+def check_lines(rgb, panel, entries, names=None):
     """Check all ink in an isolated route image, including both tips and the numeral.
 
     Recognizing only one part of a longer printed trace cannot pass the reverse
@@ -300,7 +349,7 @@ def check_lines(rgb, panel, entries):
         complete,reason=check_panel(rgb,panel,entries)
         if reason and len(panel["lines"])>1:
             accepted={line["number"]:line for line in complete}
-            accepted.update({line["number"]:line for line in corroborated_siblings(rgb,panel,entries)})
+            accepted.update({line["number"]:line for line in corroborated_siblings(rgb,panel,entries,names)})
             return list(accepted.values()),reason
         return complete,reason
     line, = panel["lines"]
@@ -364,6 +413,9 @@ def read_ink(path, version, source, readings):
     source_entries={(e["page"],e["panel"],e["number"]):e for e in source["problems"]}
     reasons=Counter()
     descriptions={(e["rock"],e["number"]):e["description"] for e in source["problems"]}
+    names=defaultdict(dict)
+    for entry in source["problems"]:
+        names[entry["rock"]][entry["number"]]=entry["name"]
     shared={(e["rock"],e["number"]) for e in source["problems"] if e["sharedSections"]}
     optional={(e["rock"],e["number"]) for e in source["problems"] if e.get("optionalFinish")}
     checked=[]
@@ -384,7 +436,7 @@ def read_ink(path, version, source, readings):
                 with Image.open(io.BytesIO(data)) as image:
                     rgb=np.asarray(image.convert("RGB"))
             try:
-                accepted,reason=check_lines(rgb,panel,{n:descriptions.get((rock,n)) for rock,n in indices if rock==panel["rock"]})
+                accepted,reason=check_lines(rgb,panel,{n:descriptions.get((rock,n)) for rock,n in indices if rock==panel["rock"]},names[panel["rock"]])
             except (subprocess.CalledProcessError,subprocess.TimeoutExpired) as error:
                 accepted,reason=[],"numeral reading failed: "+type(error).__name__
             if reason:

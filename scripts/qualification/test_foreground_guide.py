@@ -1,4 +1,5 @@
 import unittest
+import math
 
 import cv2
 import numpy as np
@@ -8,6 +9,7 @@ from compare_foreground_guide import in_order, published_anchor_errors, publishe
 from foreground_verified_text import explicit_unnamed_header
 from numbered_boulder_pdf import entries, placeholder_description, shared_sections
 from numbered_photo_lines import ink_parts, trace
+from numbered_guide_map import positions
 from shared_route_sections import POLICY, bound_proof, join, line_digest
 
 
@@ -90,6 +92,16 @@ class PrintedGuideTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"displayed number"):
             published_route([item],"clean","climb-C3")
 
+
+    def test_named_map_captions_use_the_boulder_glyphs_and_printed_scale(self):
+        metres_per_degree=111320*math.cos(math.radians(40))
+        anchors=[dict(pixel=[110,130],lat=40,lon=-9,rock="A"),
+                 dict(pixel=[140,130],lat=40,lon=-9+10/metres_per_degree,rock="B")]
+        marks=[("A",.9,[100,100]),("B",.9,[150,100]),("C",.9,[200,100])]
+        legend=dict(barFromTo=[[0,0],[50,0]],metres=10,northAngleDegrees=270)
+        result=positions(anchors,marks,{"A","B","C"},legend)
+        self.assertAlmostEqual((result["C"]["longitude"]+9)*metres_per_degree,20,places=2)
+        self.assertAlmostEqual(result["C"]["latitude"],40,places=6)
 
     def test_number_uses_the_lower_section_of_a_traverse(self):
         annotation={"width":100,"height":100}

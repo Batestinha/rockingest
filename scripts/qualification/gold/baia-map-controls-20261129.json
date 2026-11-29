@@ -1,0 +1,25 @@
+{
+  "sourceVersionId": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "sourceSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+  "guideReferenceSha256": "c560def8cd07c02499c14a7587e552136d468bc586e9d3f94f9f10322ddbfa08",
+  "method": "Read the scale bar, north arrow and named-place coordinates on each embedded original. Use the previously frozen full-page rock-letter centres and the PDF image transform. The sector captions located groups of boulders approximately.",
+  "maps": [
+    {
+      "page": 2,
+      "originalSha256": "c360c9bd4cc07bbd3c4648a6d166a1390621f80bc7e628a3cf8bcaae3f64771f",
+      "nativeSize": [1376, 973],
+      "northArrowFromTo": [[111, 824], [86, 802]],
+      "tenMetreBarFromTo": [[72, 886], [149, 886]],
+      "anchor": {"rock": "J", "caption": "Bikini", "northDms": [38, 41, 35.6], "westDms": [9, 26, 6.5]},
+      "otherNamedCoordinate": {"rock": "O", "caption": "Endomorfismo", "northDms": [38, 41, 35.0], "westDms": [9, 26, 6.0]}
+    },
+    {
+      "page": 13,
+      "originalSha256": "4485604b45a3c5160e71764e1fb80ae4c4d350d3d62ce238c8aa24a96fcbaaa8",
+      "nativeSize": [931, 1316],
+      "northArrowFromTo": [[806, 1128], [780, 1104]],
+      "tenMetreBarFromTo": [[753, 1216], [861, 1216]],
+      "anchor": {"rock": "Y", "caption": "Porco Voador", "northDms": [38, 41, 33.1], "westDms": [9, 26, 3.6]}
+    }
+  ]
+}

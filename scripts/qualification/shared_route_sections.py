@@ -13,7 +13,7 @@ from PIL import Image
 import pypdfium2 as pdfium
 
 from dashed_line_graph import ink_graph, route_graph, unlabelled_ink
-from numbered_photo_lines import ink_parts
+from numbered_photo_lines import ink_parts,open_dash_chains
 from source_route_graph import joint_paths, start_phrase
 from rockingest_engine.source_topos import _image_bytes
 
@@ -246,6 +246,55 @@ def finish_at_hold(panel,entries,size,em,gaps):
                                        "endingRoute":partner,**proof}
 
 
+def common_start_chains(path,strokes,em):
+    """Match separate printed runs at a fork, following each outward to its actual tip."""
+    candidates=open_dash_chains(strokes)
+    ordered=[chain for part in candidates for chain in (part,part[::-1])]
+    source=sample(path)
+    joins=[]
+    for start in ordered:
+        if np.linalg.norm(start[0]-path[0])>em*.55 or len(start)<6:
+            continue
+        for end in ordered:
+            if (len(end)<6 or np.linalg.norm(end[-1]-path[-1])>em*1.1
+                    or np.linalg.norm(start[-1]-end[0])>em*1.15):
+                continue
+            near_start=np.linalg.norm(source-start[-1],axis=1)
+            near_end=np.linalg.norm(source-end[0],axis=1)
+            left,right=int(np.argmin(near_start)),int(np.argmin(near_end))
+            if left>=right or max(near_start[left],near_end[right])>em*.68:
+                continue
+            joined=np.concatenate((start,source[left:right+1],end))
+            a,b=sample(joined),source
+            distances=np.linalg.norm(a[:,None,:]-b[None,:,:],axis=2)
+            errors=np.r_[distances.min(axis=0),distances.min(axis=1)]
+            if errors.max()<em*1.1 and np.percentile(errors,95)<em*.48:
+                joins.append(joined)
+    return joins[0] if len(joins)==1 else None
+
+
+def refine_common_start(panel,entries,rgb,size,em):
+    _,strokes=ink_parts(rgb)
+    for line in panel["lines"]:
+        phrase=start_phrase(entries[line["number"]]["description"])
+        if not phrase:
+            continue
+        path=local(panel,size,line["points"])
+        other=any(v["number"]!=line["number"] and start_phrase(entries[v["number"]]["description"])==phrase
+                  and np.linalg.norm(local(panel,size,v["points"])[0]-path[0])<em*.55 for v in panel["lines"])
+        if not other:
+            continue
+        joined=common_start_chains(path,strokes,em)
+        if joined is None:
+            continue
+        poly=cv2.approxPolyDP(np.float32(joined),.85,False).reshape(-1,2)
+        line["points"]=on_page(panel,size,poly)
+        line["printedStart"]=phrase
+        line["visibleCommonStart"]=poly[0].round(1).tolist()
+        line["printedDashChains"]={"sharedStart":phrase,"photograph":panel["originalPhotoSha256"],
+                                  "lineSha256":line_digest(panel["originalPhotoSha256"],line),"policy":POLICY}
+
+
 def two_routes_one_start(panel,entries,rgb,size,em):
     if len(panel["lines"])!=2 or not all(re.match(r"sit start\b",entries.get(v["number"],{}).get("description") or "",re.I)
                                          for v in panel["lines"]):
@@ -323,6 +372,7 @@ def extend(path,source):
                 resolve_panel(p,rgb,size,em,rock,selected)
             elif repeated:
                 resolve_panel(p,rgb,size,em,rock,printed_starts=True)
+                refine_common_start(p,rock,rgb,size,em)
             if hold:
                 finish_at_hold(p,rock,size,em,gaps)
             if sits and not (common or optional):

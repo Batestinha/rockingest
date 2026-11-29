@@ -357,7 +357,7 @@ def passing_upstream(response):
     return any(marker in text for marker in UPSTREAM_PASSING)
 
 
-def _snapshot_text(source_id, *, sleep=time.sleep):
+def _snapshot_response(source_id, *, etag=None, sleep=time.sleep):
     url = os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN'] + '/v1/climbing/sources/' + source_id + '/assembly-snapshot'
     passing = None
     for wait in (0, *SNAPSHOT_RETRY_WAITS):
@@ -365,21 +365,30 @@ def _snapshot_text(source_id, *, sleep=time.sleep):
             sleep(wait)
         try:
             with httpx.Client(timeout=30, follow_redirects=False) as client:
-                response = client.get(url, headers={'authorization': 'Bearer ' + token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')})
+                headers = {'authorization': 'Bearer ' + token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')}
+                if etag:
+                    headers['if-none-match'] = etag
+                response = client.get(url, headers=headers)
         except httpx.TransportError as error:
             passing = type(error).__name__
             continue
         if response.status_code in OWNER_TRANSIENT_STATUS or passing_upstream(response):
             passing = 'http_' + str(response.status_code)
             continue
+        if response.status_code == 304 and etag and response.headers.get('etag', etag) == etag:
+            return response
         if not response.is_success or len(response.content) > 32 * 1024 * 1024:
             error = RuntimeError('climb_identity_unavailable')
             error.detail = 'http_' + str(response.status_code)
             raise error
-        return response.text
+        return response
     error = OwnerUnavailable('owner_snapshot_unavailable')
     error.detail = passing
     raise error
+
+
+def _snapshot_text(source_id, *, sleep=time.sleep):
+    return _snapshot_response(source_id, sleep=sleep).text
 
 
 def _checked_snapshot(source_id, body):
@@ -394,6 +403,13 @@ def _snapshot_body(source_id, text):
 
 def snapshot(source_id):
     return _snapshot_body(source_id, _snapshot_text(source_id))
+
+
+def changed_snapshot(source_id, etag=None):
+    response = _snapshot_response(source_id, etag=etag)
+    if response.status_code == 304:
+        return etag, None
+    return response.headers.get('etag'), _snapshot_body(source_id, response.text)
 
 
 # The owner's assembly snapshot is fetched for every climb completion (~4.2 s at the owner for

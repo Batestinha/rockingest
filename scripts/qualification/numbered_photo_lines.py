@@ -142,21 +142,36 @@ def chains(strokes):
     return joins
 
 
+def walk_dashes(values,joins,start):
+    seen,points=set(),[]
+    while start//2 not in seen:
+        seen.add(start//2)
+        points.extend((values[start],values[start^1]))
+        if start^1 not in joins:
+            break
+        start=joins[start^1]
+    return points,seen
+
+
+def open_dash_chains(strokes):
+    values=np.asarray(strokes).reshape(-1,2)
+    joins=chains(strokes)
+    visited=set()
+    paths=[]
+    for end in range(len(values)):
+        if end not in joins and end//2 not in visited:
+            points,seen=walk_dashes(values,joins,end)
+            visited.update(seen)
+            if len(seen)>1:
+                paths.append(np.asarray(points))
+    return paths
+
+
 def nearest_chains(photo, labels, strokes):
     if not strokes:
         return []
     values = np.asarray(strokes).reshape(-1, 2)
     joins = chains(strokes)
-
-    def walk(start):
-        seen, points = set(), []
-        while start // 2 not in seen:
-            seen.add(start // 2)
-            points.extend((values[start], values[start ^ 1]))
-            if start ^ 1 not in joins:
-                break
-            start = joins[start ^ 1]
-        return points
 
     found = []
     for label in labels:
@@ -164,9 +179,10 @@ def nearest_chains(photo, labels, strokes):
         near = int(np.argmin(np.linalg.norm(values-middle, axis=1)))
         if np.linalg.norm(values[near]-middle) > photo.shape[0] * .14:
             continue
-        part = walk(near)
+        part,_ = walk_dashes(values,joins,near)
         if near in joins:
-            part = list(reversed(walk(joins[near]))) + part
+            before,_=walk_dashes(values,joins,joins[near])
+            part = list(reversed(before)) + part
         if len(part) < 4:
             continue
         if np.linalg.norm(part[0]-middle) > np.linalg.norm(part[-1]-middle):

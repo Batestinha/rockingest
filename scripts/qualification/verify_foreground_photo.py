@@ -1,5 +1,7 @@
 """Read a delivered climb and both photo binaries at their owners, independently of Rockingest."""
 import argparse
+from collections import defaultdict
+from functools import lru_cache
 import hashlib
 import io
 import json
@@ -10,10 +12,12 @@ import urllib.request
 import cv2
 import numpy as np
 from PIL import Image
+from scipy.spatial import cKDTree
+from verify_foreground_maps import inspect_maps
 
 from compare_foreground_guide import (
     compare_drawings, distance, norm, published_route, published_anchor_errors, read_reference,
-    reference_photos, samples, verified_unnamed,
+    reference_photos, verified_unnamed,
 )
 
 
@@ -46,10 +50,28 @@ def source_mark_regions(ref, original, expected, frame, size):
     return mask>0
 
 
-def published_image(args, by_id, rec, cleaned, frame, hand, ref, expected_size):
+def printed_yellow_pixels(original,region):
+    r,g,b=original.transpose(2,0,1)
+    yellow=(r>178)&(g>175)&(b+75<np.minimum(r,g))&(abs(g-r)<65)
+    # Include soft JPEG edges connected to the bright printed colour. The
+    # photographic background can also contain isolated, faint yellow pixels.
+    core=(r>215)&(g>205)&(b<95)&(abs(g-r)<35)
+    _,components=cv2.connectedComponents(yellow.astype(np.uint8))
+    recognized=np.bincount(components[core&yellow&region],minlength=int(components.max())+1)>0
+    recognized[0]=False
+    return yellow&region&recognized[components],yellow
+
+
+def dense_path(points):
+    parts=[np.linspace(a,b,max(2,int(np.ceil(np.linalg.norm(np.asarray(a)-b)/.25))),endpoint=False)
+           for a,b in zip(points,points[1:])]
+    return np.vstack([*parts,np.asarray(points[-1:])])
+
+
+def published_image(args, by_id, rec, cleaned, frame, hand, ref, expected_size, fetch):
     item,route=published_route((m for record in by_id.values() for m in record["media"]),cleaned,rec["id"])
     path="/v1/providers/rockdb-explorer/media/climbing/"+"/".join(item[k] for k in ("assetId","versionId","sha256"))
-    data=read(args.rockdev,path,args.rockdev_token,args.rockdev_ca,32*1024**2)
+    data=fetch(args.rockdev,path,args.rockdev_token,args.rockdev_ca,32*1024**2)
     if len(data)!=item["byteSize"] or hashlib.sha256(data).hexdigest()!=item["sha256"]:
         raise ValueError("RockDev publication bytes differ from the owner reference")
     with Image.open(io.BytesIO(data)) as image:
@@ -65,15 +87,15 @@ def published_image(args, by_id, rec, cleaned, frame, hand, ref, expected_size):
         raise ValueError("the published drawing has a different frame from the original photograph")
     l,t,r,b=frame
     ax,ay=ref["annotation"]["width"],ref["annotation"]["height"]
-    pts=samples(hand)
+    pts=dense_path(hand)
     # Other routes on a photograph can use the same colour. Bind the start and
     # climb id separately, then check the entire path from the independent guide.
     start_error,bottom_error=published_anchor_errors(route,frame,(w,h),hand,ref["annotation"])
-    nearest=cv2.distanceTransform(1-mask,cv2.DIST_L2,5)
+    ys,xs=np.where(mask)
+    pixels=cKDTree(np.column_stack((ax*(l+(r-l)*xs/w),ay*(t+(b-t)*ys/h))))
     def ink_error(points):
-        xs=np.rint((points[:,0]/ax-l)/(r-l)*w).astype(int).clip(0,w-1)
-        ys=np.rint((points[:,1]/ay-t)/(b-t)*h).astype(int).clip(0,h-1)
-        return round(float(nearest[ys,xs].max())*max(ax*(r-l)/w,ay*(b-t)/h),2)
+        distances,_=pixels.query(points)
+        return float(distances.max())
     sections=[]
     key=norm(by_id[rec["parentId"]]["printedLabel"]),norm(rec["printedLabel"])
     for entry in ref.get("sharedRoutes",[]):
@@ -82,7 +104,7 @@ def published_image(args, by_id, rec, cleaned, frame, hand, ref, expected_size):
         for clause in entry["sections"]:
             i=clause["junctionIndex"]
             part=clause["part"]
-            shared=samples(hand[:i+1] if part=="start" else hand[i:])
+            shared=dense_path(hand[:i+1] if part=="start" else hand[i:])
             field="START_POSITION" if part=="start" else "FINISH_RULE"
             links=[o.get("relatedClimbId") for c in rec["characteristics"] if c["key"]==field
                    for o in c["value"].get("observations",[]) if o.get("text")==clause["quote"]]
@@ -91,7 +113,7 @@ def published_image(args, by_id, rec, cleaned, frame, hand, ref, expected_size):
                 raise ValueError("published climb lacks the source's same-rock "+part+" relationship")
             sections.append(dict(part=part,sourceText=clause["quote"],relatedClimbId=target["id"],
                                  relatedPrintedNumber=clause["target"],handJunctionPagePixels=hand[i],
-                                 maxDistanceToRenderedInkPagePixels=ink_error(shared)))
+                                 maxDistanceToRenderedInkPagePixels=round(ink_error(shared),3)))
     finishes=[]
     for finish in ref.get("optionalFinishes",[]):
         if (finish["rock"],finish["number"])!=key:
@@ -104,23 +126,65 @@ def published_image(args, by_id, rec, cleaned, frame, hand, ref, expected_size):
         if tip>ref["annotation"]["traceTolerancePixels"]:
             raise ValueError("the published ink does not reach the optional top-out")
         finishes.append(dict(descriptionQuote=finish["quote"],numberedRecords=len(records),topPagePixels=finish["topPagePixels"],
-                             topDistanceToRenderedInkPagePixels=tip))
+                             topDistanceToRenderedInkPagePixels=round(tip,3)))
     return dict(sha256=item["sha256"],revisionId=item["versionId"],byteSize=len(data),
                 routeNumber=route["number"],sourceLabel=rec["printedLabel"],ownerClimbId=route["climbId"],
                 sourceRockLabel=by_id[rec["parentId"]]["printedLabel"],startErrorPagePixels=round(start_error,2),
                 bottomAnchorErrorPagePixels=round(bottom_error,2),
-                maxDistanceToRenderedInkPagePixels=ink_error(pts),labelDrawn=route["labelDrawn"],
+                maxDistanceToRenderedInkPagePixels=round(ink_error(pts),5),labelDrawn=route["labelDrawn"],
                 documentedSections=sections,optionalFinishes=finishes)
 
 
 def inspect(args):
     ref=read_reference(args.gold)
-    source=json.loads(read(args.owner,"/v1/climbing/sources/"+args.source+"/assembly-snapshot",args.owner_token,args.owner_ca,32*1024**2))
+    raw=read(args.owner,"/v1/climbing/sources/"+args.source+"/assembly-snapshot",args.owner_token,args.owner_ca,32*1024**2)
+    source=json.loads(raw)
     by_id={r["record"]["id"]:r["record"] for r in source["records"]}
-    rec=by_id[args.climb]
-    key=norm(by_id[rec["parentId"]]["printedLabel"]),norm(rec["printedLabel"])
     expected=reference_photos(ref,args.pdf)
     media={m["id"]:m for owner in by_id.values() for m in owner["media"]}
+    field_ref=ref["fieldReference"]
+    field_bytes=args.gold.with_name(field_ref["file"]).read_bytes()
+    if hashlib.sha256(field_bytes).hexdigest()!=field_ref["sha256"]:
+        raise ValueError("field reference checksum mismatch")
+    facts=defaultdict(list)
+    for row in map(json.loads,field_bytes.splitlines()):
+        if len(row["path"])==3 and row["path"][-1].startswith("problem:"):
+            facts[tuple(norm(v.split(":",1)[1]) for v in row["path"][-2:])].append(row)
+    ref_hash=hashlib.sha256(args.gold.read_bytes()).hexdigest()
+    fetch=lru_cache(maxsize=12)(read)
+    imports={i["id"]:i["complete"] for i in source["imports"]}
+    def one(identifier):
+        rec=by_id[identifier]
+        key=norm(by_id[rec["parentId"]]["printedLabel"]),norm(rec["printedLabel"])
+        return inspect_climb(args,ref,ref_hash,by_id,rec,key,expected,media,facts[key],imports[identifier],fetch)
+    if args.climb:
+        return one(args.climb)
+    matching=defaultdict(list)
+    for identifier in imports:
+        rec=by_id[identifier]
+        parent=by_id.get(rec.get("parentId"),{})
+        matching[(norm(parent.get("printedLabel")),norm(rec.get("printedLabel")))].append(identifier)
+    reports=[]
+    issues=[]
+    for key in sorted(expected,key=lambda v:(expected[v][0][0],v)):
+        ids=matching.get(key,[])
+        if len(ids)!=1:
+            issues.append(dict(printedRock=key[0],printedNumber=key[1],issue="missing" if not ids else "duplicate"))
+            continue
+        result=one(ids[0])
+        reports.append(result)
+        if result["issues"] or not (result["ownerComplete"] or result["verifiedSourceNameOmission"]):
+            issues.append(dict(printedRock=key[0],printedNumber=key[1],issues=result["issues"],climbId=ids[0]))
+    report=dict(sourceVersion=ref["sourceVersionId"],referenceSha256=ref_hash,ownerSnapshotSha256=hashlib.sha256(raw).hexdigest(),
+                expectedNumbered=len(expected),numberedPassed=len(expected)-len(issues),
+                expectedAppearances=sum(map(len,expected.values())),inspectedAppearances=sum(len(v["firstHandPhotoChecks"]) for v in reports),
+                checked=reports,issues=issues)
+    if args.map_controls:
+        report["mapChecks"]=inspect_maps(args,ref,ref_hash,by_id,list(map(json.loads,field_bytes.splitlines())),fetch)
+    return report
+
+
+def inspect_climb(args,ref,ref_hash,by_id,rec,key,expected,media,facts,complete,fetch):
     problems=compare_drawings(ref,key,rec,media,expected)
     proof=[]
     for sha,frame,hand,size in expected[key]:
@@ -130,7 +194,7 @@ def inspect(args):
             view=m.get("imageView") or {}
             if view.get("originalSha256")!=sha or view["role"] not in ("ORIGINAL","CLEANED"):
                 continue
-            data=read(args.catalog,"/v1/rockdev-projections/source-maps/"+m["assetId"]+"/"+m["sha256"],
+            data=fetch(args.catalog,"/v1/rockdev-projections/source-maps/"+m["assetId"]+"/"+m["sha256"],
                       args.catalog_token,args.catalog_ca,32*1024**2)
             if hashlib.sha256(data).hexdigest()!=m["sha256"] or len(data)!=m["byteSize"]:
                 raise ValueError("RockDB bytes differ from the owner reference")
@@ -147,11 +211,11 @@ def inspect(args):
         def ink(rgb):
             r,g,b=rgb.transpose(2,0,1)
             return (r>178)&(g>175)&(b+75<np.minimum(r,g))&(abs(g-r)<65)
-        marks=ink(original)
-        region=source_mark_regions(ref,sha,expected,frame,marks.shape)
-        retained=marks&ink(cleaned)
-        remaining=int((retained&region).sum())
-        if not (marks&region).any() or remaining or np.abs(original-cleaned).mean()>10:
+        region=source_mark_regions(ref,sha,expected,frame,original.shape[:2])
+        marks,broad_yellow=printed_yellow_pixels(original,region)
+        retained=broad_yellow&ink(cleaned)
+        remaining=int((retained&marks).sum())
+        if not marks.any() or remaining or np.abs(original-cleaned).mean()>10:
             problems.append("ink-removal or frame-preservation check failed")
         drawings=[d for d in rec["climb"]["drawings"] if d["photoSha256"]==roles["CLEANED"]]
         error=None
@@ -163,42 +227,40 @@ def inspect(args):
         publication=None
         if args.rockdev:
             try:
-                publication=published_image(args,by_id,rec,roles["CLEANED"],frame,hand,ref,size)
+                publication=published_image(args,by_id,rec,roles["CLEANED"],frame,hand,ref,size,fetch)
                 if max(publication["bottomAnchorErrorPagePixels"],publication["maxDistanceToRenderedInkPagePixels"])>ref["annotation"]["traceTolerancePixels"]:
                     problems.append("published PNG misses the reference line or its numbered lower section")
             except (ValueError,OSError) as exc:
                 problems.append(str(exc))
-        proof.append(dict(assetSha256=roles,originalInkPixels=int((marks&region).sum()),remainingAtOriginalInk=remaining,
-                          retainedYellowPixelsOutsideSourceMarkings=int((retained&~region).sum()),publication=publication,
+        proof.append(dict(assetSha256=roles,originalInkPixels=int(marks.sum()),remainingAtOriginalInk=remaining,
+                          retainedYellowPixelsOutsideSourceMarkings=int((retained&~marks).sum()),publication=publication,
                           traceErrorPagePixels=error,traceTolerancePagePixels=ref["annotation"]["traceTolerancePixels"]))
-    complete=next(i["complete"] for i in source["imports"] if i["id"]==args.climb)
-    verified_omission=False
-    if not complete and not rec.get("name"):
-        field_ref=ref["fieldReference"]
-        raw=args.gold.with_name(field_ref["file"]).read_bytes()
-        if hashlib.sha256(raw).hexdigest()!=field_ref["sha256"]:
-            raise ValueError("field reference checksum mismatch")
-        path=("BOULDER:"+key[0],"PROBLEM:"+key[1])
-        facts=[f for f in map(json.loads,raw.splitlines()) if tuple(map(norm,f["path"][-2:]))==path]
-        verified_omission=verified_unnamed(ref,rec,facts,media)
-    return dict(sourceVersion=ref["sourceVersionId"],referenceSha256=hashlib.sha256(args.gold.read_bytes()).hexdigest(),
+    verified_omission=not complete and verified_unnamed(ref,rec,facts,media)
+    return dict(sourceVersion=ref["sourceVersionId"],referenceSha256=ref_hash,
                 climbId=rec["id"],name=rec["name"],grade=rec.get("grade"),printedRock=key[0],printedNumber=key[1],
                 firstHandPhotoChecks=proof,issues=problems,ownerComplete=complete,verifiedSourceNameOmission=verified_omission)
 
 
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
-    for arg in ("owner","catalog","source","climb"):
+    for arg in ("owner","catalog","source"):
         p.add_argument("--"+arg,required=True)
+    selection=p.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--climb")
+    selection.add_argument("--all-numbered",action="store_true")
     for arg in ("gold","pdf","owner-token","owner-ca","catalog-token","catalog-ca","output"):
         p.add_argument("--"+arg,type=Path,required=True)
     p.add_argument("--rockdev")
     p.add_argument("--rockdev-token",type=Path)
     p.add_argument("--rockdev-ca",type=Path)
+    p.add_argument("--map-controls",type=Path)
     args=p.parse_args()
     if args.rockdev and not (args.rockdev_token and args.rockdev_ca):
         p.error("a RockDev read requires its token and CA")
+    if args.all_numbered and not args.rockdev:
+        p.error("a source-wide photo inspection requires the published PNG provider")
     result=inspect(args)
     args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
-    print(json.dumps(result,ensure_ascii=False))
-    raise SystemExit(1 if result["issues"] or not (result["ownerComplete"] or result["verifiedSourceNameOmission"]) else 0)
+    print(json.dumps({k:v for k,v in result.items() if k!="checked"},ensure_ascii=False))
+    raise SystemExit(1 if result["issues"] or not result.get("mapChecks",{}).get("passed",True) or
+                     (args.climb and not (result["ownerComplete"] or result["verifiedSourceNameOmission"])) else 0)
