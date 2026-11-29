@@ -1,0 +1,131 @@
+{
+  "sourcePhotoNumberComparison": [
+    {
+      "slot": 9,
+      "originalSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+      "visibleLabels": [
+        "1",
+        "2",
+        "2.1",
+        "3",
+        "3.1",
+        "3.2",
+        "4",
+        "4.1",
+        "5",
+        "6"
+      ],
+      "additionalLabelNormalizedError": 0.00168,
+      "passed": true
+    },
+    {
+      "slot": 10,
+      "originalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+      "visibleLabels": [
+        "1",
+        "2",
+        "2.1",
+        "3",
+        "3.1",
+        "3.2",
+        "4",
+        "4.1",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9"
+      ],
+      "additionalLabelNormalizedError": 0.00085,
+      "passed": true
+    },
+    {
+      "slot": 11,
+      "originalSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+      "visibleLabels": [
+        "4",
+        "4.1",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9"
+      ],
+      "additionalLabelNormalizedError": 0.00122,
+      "passed": true
+    }
+  ],
+  "forcaNaVergaFullTraceComparison": [
+    {
+      "label": "1",
+      "sourcePhotoGrade": "6b+",
+      "errorsPixels": {
+        "start": 0.21,
+        "end": 0.77,
+        "controlToTrace": 4.18,
+        "traceToControl": 4.18
+      },
+      "passed": true
+    },
+    {
+      "label": "2",
+      "sourcePhotoGrade": "6c",
+      "errorsPixels": {
+        "start": 0.69,
+        "end": 0.43,
+        "controlToTrace": 4.96,
+        "traceToControl": 5.08
+      },
+      "passed": true
+    },
+    {
+      "label": "3",
+      "sourcePhotoGrade": "6c+",
+      "errorsPixels": {
+        "start": 0.96,
+        "end": 0.64,
+        "controlToTrace": 6.15,
+        "traceToControl": 6.41
+      },
+      "passed": true
+    },
+    {
+      "label": "4",
+      "sourcePhotoGrade": "6b",
+      "errorsPixels": {
+        "start": 0.59,
+        "end": 0.45,
+        "controlToTrace": 4.64,
+        "traceToControl": 4.7
+      },
+      "passed": true
+    },
+    {
+      "label": "5",
+      "sourcePhotoGrade": "6b",
+      "errorsPixels": {
+        "start": 2.09,
+        "end": 1.08,
+        "controlToTrace": 3.78,
+        "traceToControl": 3.72
+      },
+      "passed": true
+    }
+  ],
+  "forcaNaVergaOriginalSha256": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+  "sourceCoordinateFrame": {
+    "width": 1000,
+    "height": 663,
+    "origin": "top left",
+    "distanceTolerancePixels": 9
+  },
+  "nativeReceiverRecordingsCompared": 0,
+  "issues": [],
+  "inputSha256": {
+    "cabo-espinhaco-gallery-20261129.json": "8eeefcb59db1e380d2dbf59cefd3834869dc8bb20619f20aeff45919aaf523a9",
+    "web-disc-pilot-ocr.json": "4e95cdaa58f94867f73a23851580fc06e2df29cc9a5fb5b229e7ab2edcea7b79",
+    "web-solid-1.json": "f4c418e3de41659ba6bb22de933c1997b5d011eba33cc5159f23848d54e31d80",
+    "cabo-espinhaco-forca-original-20261129-v2.json": "23838636aec9bf6361ffdea067b46878db348eeb30bb1bcfb2b885f35b50adb4",
+    "cabo-espinhaco-photo-identity-20261129.json": "3ca11a80a9c47fbdf55deb02b05dbea800dd49b17108bac13e36d584899ecb03"
+  }
+}
