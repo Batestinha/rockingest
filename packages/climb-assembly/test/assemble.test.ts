@@ -157,6 +157,25 @@ describe('producer-owned climb assembly',()=>{
     expect(()=>sourceRecordContribution({...input,rows:[...rows,retired]})).toThrow();
     for(const candidate of assemble(f.input))expect(candidate.records.every(r=>r.fields.stage==='DEVELOPMENT_ADVANCED')).toBe(true);
   });
+  it.each([true,false])('binds parking and approaches to the completed branch with a source area of %s',sourceArea=>{
+    const f=fixture();
+    if(!sourceArea)f.input.rows=f.input.rows.filter(({fact})=>
+      fact.sourceSubjectId!==f.ids.area && fact.sourceSubjectId!==f.ids.region &&
+      !(fact.sourceSubjectId===f.ids.sector && fact.field==='subject_relation'));
+    f.input.rows.push(f.row('sector','approach_route',{schemaVersion:1,name:'Cliff approach',
+      parking:{name:'Car park',point:null,where:'Beside the old quarry'},directions:'Follow the quarry path.',
+      minutes:null,metres:null,steepnessStars:null,safetyStars:null,line:null,lineOrigin:null}));
+    const result=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    expect(result.errors).toEqual([]);
+    const branch=result.records[0]!.fields.climb!,area=result.records.find(r=>r.fields.kind==='AREA')!;
+    expect(branch.areaId).toBe(area.id);
+    const parking=result.records.find(r=>r.fields.kind==='PARKING')!;
+    const approach=result.records.find(r=>r.fields.kind==='APPROACH')!;
+    expect(parking.fields.parentId).toBe(area.id);
+    expect(approach.fields.parentId).toBe(area.id);
+    expect(parking.fields.sectorIds).toContain(branch.sectorId);
+    expect(approach.fields.sectorId).toBe(branch.sectorId);
+  });
   it('measures an approach only to its first source-supported sector border and preserves the Raw Fact',()=>{
     const f=fixture(),polygon={type:'Polygon',coordinates:[[[-9.001,37.999],[-8.999,37.999],[-8.999,38.001],[-9.001,38.001],[-9.001,37.999]]]};
     const boundary=f.row('sector','spatial_observation',{schemaVersion:1,contract:'source.spatial-observation.v1',

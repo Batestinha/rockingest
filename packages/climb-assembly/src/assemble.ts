@@ -495,34 +495,6 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       if(!available(main,'PROBLEM'))errors.push('variant_identity_pending');
       else climb.fields.variantOfId=canonical(main);
     }
-    const heldApproaches:{name:string;evidenceIds:string[];reason:string}[]=[];
-    if(sector){
-      const access=sourceAccessContributions({key:'climbing_ingest:'+input.sourceId+':'+sector,sourceId:input.sourceId,subjectId:sector,
-        sectorId:canonical(sector),parentId:area?canonical(area):null,visibility:'PUBLIC',rows:groups.get(sector)!,
-        sectorFootprint:records.find(r=>r.id===canonical(sector))?.fields.spatial.footprint??null,
-        sectorPoint:(()=>{const spatial=records.find(r=>r.id===canonical(sector))?.fields.spatial;
-          return spatial&&!spatial.footprint&&spatial.point&&(spatial.precision==='PRECISE'||spatial.precision==='APPROXIMATE')
-            ?spatial.point.coordinates as ApproachCoordinate:null;})(),
-        sectorRocks:(input.sectorRocks?.[sector]??[]) as ApproachCoordinate[],
-        priorParking:id=>{const state=accepted.get(id);const point=state?.corrections.spatial?.point;
-          const retained=state?.record;return point?{point:point.coordinates,estimated:false,corrected:true}:retained?.spatial.point?{point:retained.spatial.point.coordinates,estimated:Boolean(retained.parkingEstimate)}:undefined;},
-        identity:key=>aliases.get(key)??identity(key),parkings:new Map(),known:key=>aliases.get(key),held:heldApproaches,
-        ownerParkings:[...accepted.values()].filter(s=>s.record.kind==='PARKING'&&s.record.stage!=='ARCHIVED'&&
-          (s.record.sources.some(x=>x.sourceId===input.sourceId)||s.contributions.some(c=>!c.withdrawn&&isClimbSourceContribution(c.key,input.sourceId,c.fields))))
-          .map(s=>({id:s.record.id,name:s.record.name,point:(s.record.spatial.point?.coordinates??null) as ApproachCoordinate|null})),
-        sectorName:records.find(r=>r.id===canonical(sector))?.fields.name??null});
-      for(const a of access){
-        const fields=a.contribution.fields,prior=accepted.get(a.id)?.record;
-        if(fields.kind==='PARKING'&&prior?.kind==='PARKING'&&prior.stage!=='ARCHIVED'){
-          // One identified source parking can serve several already imported
-          // sectors. Do not create another copy with each neighbouring climb.
-          fields.sectorIds=[...new Set([...fields.sectorIds,...prior.sectorIds.filter(id=>{
-            const sector=accepted.get(id)?.record;return sector?.kind==='SECTOR'&&sector.stage!=='ARCHIVED';})])].sort();
-          if(prior.parentId!==fields.parentId)fields.parentId=region?canonical(region):fields.parentId;
-        }
-        records.push({id:a.id,fields,aliases:a.aliases,evidenceIds:a.contribution.claimIds,replaces:replacements(a.id)});
-      }
-    }
     const hierarchy=new Map<string,RecordState>(input.snapshot.boundaryRecords.map(record=>[record.id,{record,createdByHuman:false,contributions:[],corrections:{}}]));
     // A described pitch may reference an accepted route. Bring in that route
     // and its physical ancestry for validation without asserting them again.
@@ -560,6 +532,36 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
     // Only this climb's closure may be delivered, even if other old context
     // also needs completion during a historical snapshot's validation.
     for(let i=records.length-1;i>0;i--)if(['SECTOR','AREA','REGION'].includes(records[i]!.fields.kind)&&!ancestors.has(records[i]!.id))records.splice(i,1);
+    const heldApproaches:{name:string;evidenceIds:string[];reason:string}[]=[];
+    if(sector){
+      // The shared hierarchy may have supplied the area and region when the source named only a sector.
+      const branch=climb.fields.climb!;
+      const access=sourceAccessContributions({key:'climbing_ingest:'+input.sourceId+':'+sector,sourceId:input.sourceId,subjectId:sector,
+        sectorId:canonical(sector),parentId:branch.areaId??branch.regionId,visibility:'PUBLIC',rows:groups.get(sector)!,
+        sectorFootprint:records.find(r=>r.id===canonical(sector))?.fields.spatial.footprint??null,
+        sectorPoint:(()=>{const spatial=records.find(r=>r.id===canonical(sector))?.fields.spatial;
+          return spatial&&!spatial.footprint&&spatial.point&&(spatial.precision==='PRECISE'||spatial.precision==='APPROXIMATE')
+            ?spatial.point.coordinates as ApproachCoordinate:null;})(),
+        sectorRocks:(input.sectorRocks?.[sector]??[]) as ApproachCoordinate[],
+        priorParking:id=>{const state=accepted.get(id);const point=state?.corrections.spatial?.point;
+          const retained=state?.record;return point?{point:point.coordinates,estimated:false,corrected:true}:retained?.spatial.point?{point:retained.spatial.point.coordinates,estimated:Boolean(retained.parkingEstimate)}:undefined;},
+        identity:key=>aliases.get(key)??identity(key),parkings:new Map(),known:key=>aliases.get(key),held:heldApproaches,
+        ownerParkings:[...accepted.values()].filter(s=>s.record.kind==='PARKING'&&s.record.stage!=='ARCHIVED'&&
+          (s.record.sources.some(x=>x.sourceId===input.sourceId)||s.contributions.some(c=>!c.withdrawn&&isClimbSourceContribution(c.key,input.sourceId,c.fields))))
+          .map(s=>({id:s.record.id,name:s.record.name,point:(s.record.spatial.point?.coordinates??null) as ApproachCoordinate|null})),
+        sectorName:records.find(r=>r.id===canonical(sector))?.fields.name??null});
+      for(const a of access){
+        const fields=a.contribution.fields,prior=accepted.get(a.id)?.record;
+        if(fields.kind==='PARKING'&&prior?.kind==='PARKING'&&prior.stage!=='ARCHIVED'){
+          // One identified source parking can serve several already imported
+          // sectors. Do not create another copy with each neighbouring climb.
+          fields.sectorIds=[...new Set([...fields.sectorIds,...prior.sectorIds.filter(id=>{
+            const sector=accepted.get(id)?.record;return sector?.kind==='SECTOR'&&sector.stage!=='ARCHIVED';})])].sort();
+          if(prior.parentId!==fields.parentId)fields.parentId=branch.regionId??fields.parentId;
+        }
+        records.push({id:a.id,fields,aliases:a.aliases,evidenceIds:a.contribution.claimIds,replaces:replacements(a.id)});
+      }
+    }
     // Human edits are authoritative. Hold an incompatible source arrangement here,
     // before the queue, so the receiver is never used to discover or repair it.
     for(const r of records){const correction=accepted.get(r.id)?.corrections;
