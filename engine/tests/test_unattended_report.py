@@ -164,13 +164,8 @@ class ReportTests(unittest.TestCase):
 class ReportDatabaseTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        from test_engine import PersistenceTests
-        PersistenceTests.setUpClass.__func__(cls)
-
-    @classmethod
-    def tearDownClass(cls):
-        from test_engine import PersistenceTests
-        PersistenceTests.tearDownClass.__func__(cls)
+        from rockingest_engine.db import migrate
+        migrate()
 
     def test_native_snapshot_reads_only_frozen_versions_and_stays_read_only(self):
         from rockingest_engine.db import connect,uid,foreground_unit
