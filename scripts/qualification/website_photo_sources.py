@@ -1,5 +1,7 @@
 """Bind a foreground reader's numbered photo observations back to the sealed web originals."""
+import hashlib
 import io
+import json
 import math
 from pathlib import Path
 
@@ -13,11 +15,26 @@ from rockingest_engine.web_gallery import media_slug
 from read_website_photos import body
 
 
-def checked_plates(directory, manifest, document):
-    import json
+def supplement_images(archive, source_sha, evidence_sha):
+    if archive is None:
+        return {}
+    with Path(archive.filename).open("rb") as stream:
+        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    meta = json.loads(archive.read("manifest.json"))
+    if (actual != evidence_sha or meta["schema"] != "rockingest.cabo-gallery-supplement.v1"
+            or meta["sourceArchiveSha256"] != source_sha):
+        raise ValueError("Photo supplement does not match the selected archive and digest")
+    items = {item["slot"]: item for item in meta["images"]}
+    if len(items) != len(meta["images"]):
+        raise ValueError("Photo supplement repeats a gallery placement")
+    return items
+
+
+def checked_plates(directory, manifest, document, supplement=None, *, supplement_sha=None, source_sha=None):
     manifest_sha, records = manifest
     originals = {(o.get("url"), o.get("original")): (i, o)
                  for i, o in enumerate(records["originals"], 1) if o.get("image")}
+    extra = supplement_images(supplement, source_sha, supplement_sha)
     result = {}
     for b in document["blocks"]:
         g = b.get("galleryItem")
@@ -28,14 +45,30 @@ def checked_plates(directory, manifest, document):
         if (reading["slot"], reading["slug"], reading["title"], reading["caption"], reading["sourceUrl"],
                 reading["frozenManifestSha256"]) != (slot, g["slug"], g["title"], g["caption"], document["url"], manifest_sha):
             raise ValueError("Photo reading does not cite its source gallery placement")
-        if reading["evidenceSource"] != "frozen":
+        provenance = None
+        if reading["evidenceSource"] == "frozen":
+            member = originals.get((reading["imageUrl"], reading["originalSha256"]))
+            if not member or media_slug(member[1]["url"]) != g["slug"]:
+                raise ValueError("Photo reading is absent from the primary edition")
+            index, original = member
+        elif reading["evidenceSource"] == "supplement" and supplement is not None:
+            item = extra.pop(slot, None)
+            if not item or (item["slug"], item["url"], item["title"], item["sha256"], item["pixels"]) != (
+                    g["slug"], reading["imageUrl"], g["title"], reading["originalSha256"], reading["pixels"]):
+                raise ValueError("Supplemental photo does not match its published gallery placement")
+            raw = body(supplement, item["sha256"])
+            if len(raw) != item["bytes"] or media_slug(item["url"]) != g["slug"]:
+                raise ValueError("Supplemental photo differs from the capture receipt")
+            index = len(records["originals"]) + slot
+            original = {"url": item["url"], "original": item["sha256"], "image": item["sha256"]}
+            provenance = {"supplementSha256": supplement_sha, "fetchedAtUtc": item["fetchedAtUtc"],
+                          "gallerySlot": slot, "sectorUrl": document["url"]}
+        else:
             continue
-        member = originals.get((reading["imageUrl"], reading["originalSha256"]))
-        if not member or media_slug(member[1]["url"]) != g["slug"]:
-            raise ValueError("Photo reading is absent from the primary edition")
-        index, original = member
         result[slot] = {"reading": reading, "original": original, "gallery": g, "block": b,
-                        "pageNumber":len(records["documents"])+index}
+                        "pageNumber":len(records["documents"])+index, "supplementReceipt": provenance}
+    if extra:
+        raise ValueError("Photo supplement contains images outside the checked sector placements")
     return result
 
 
@@ -77,7 +110,8 @@ def register_photo(db, version, archive, plate):
         raise ValueError("Photo bytes changed during staging")
     unit = stable_id(version["id"], "archived-website-image", item["url"], item["original"])
     pid = stable_id(unit, "page")
-    receipt = {"originalSha256": item["original"], "imageSha256": item["image"], "sourceUrl": item["url"]}
+    receipt = {"originalSha256": item["original"], "imageSha256": item["image"], "sourceUrl": item["url"],
+               **(plate.get("supplementReceipt") or {})}
     db.execute("""INSERT INTO units(id,version_id,kind,input_key,input,receipt,completed_at)
                   VALUES (%s,%s,'foreground_photo_check',%s,%s,%s,now()) ON CONFLICT DO NOTHING""",
                (unit, version["id"], str(pid), Jsonb({"url": item["url"]}), Jsonb(receipt)))
@@ -120,6 +154,7 @@ def visual_fields(photo, plate, ref, marks, rgb):
     left, top = max(0, mark["x"]-rx), max(0, mark["y"]-ry)
     region = {"x": left, "y": top, "width": min(1,mark["x"]+rx)-left, "height": min(1,mark["y"]+ry)-top}
     cite = semantics.citation(photo, ref["quote"], region)
+    cite["locator"].update(plate.get("supplementReceipt") or {})
     cite["locator"].update(gallerySlot=ref["slot"], sourceBlock=ref["citation"], printedLabel=ref["label"],
                            sourceOriginalSha256=reading["originalSha256"], numeralEvidence=marks)
     value = {"imageSha256": photo["image_blob"], "meaning": reading["title"], "label": ref["label"]}

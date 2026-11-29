@@ -44,7 +44,7 @@ def tupled(caption):
     return [(r["label"],normalized(r["name"] or ""),r["grade"].strip()) for r in caption_rows(caption)]
 
 
-def marked_faces(bundle, archive, source_sha, doc, entries, plates):
+def marked_faces(bundle, photo_archive, source_sha, doc, entries, plates):
     if not bundle:
         return {}
     with ZipFile(bundle) as z:
@@ -91,7 +91,7 @@ def marked_faces(bundle, archive, source_sha, doc, entries, plates):
         quotes=[(b,m[0]) for b in doc["blocks"] if b["kind"]=="text" and (m:=re.search(pattern,b["text"],re.I))]
         if len(quotes)!=1:
             continue
-        with Image.open(io.BytesIO(body(archive,plate["original"]["image"]))) as photo:
+        with Image.open(io.BytesIO(body(photo_archive(plate),plate["original"]["image"]))) as photo:
             rgb=np.asarray(photo.convert("RGB"))
         if not ink_on_one_surface(rgb,r["lines"]):
             continue

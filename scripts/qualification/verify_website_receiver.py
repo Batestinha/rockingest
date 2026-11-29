@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 from pathlib import Path
-from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 import numpy as np
@@ -12,13 +11,31 @@ from PIL import Image
 from scipy.spatial import cKDTree
 
 from check_sector_markings import sample, distance
-from compare_foreground_guide import published_anchor_errors, published_route
+from compare_foreground_guide import published_anchor_errors, published_route, verified_unnamed
 from verify_foreground_photo import read
 from verify_source_recordings import inspect_tape
 
 
 def address(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def inventory(rows, identities, face_name, checked):
+    expected = {(r["Sub Sector"], r["#"]): {"name":r["Route Name"], "grade":r["Grade"], "origin":"sector table"}
+                for r in rows}
+    if len(expected) != len(rows):
+        raise ValueError("Repeated reference number within one source subsector")
+    extra = identities["extraPrintedClimb"]
+    if not extra["inSectorTable"]:
+        key = (identities["subsector"], extra["label"])
+        if key in expected:
+            raise ValueError("Gallery-only reference duplicates a table climb")
+        expected[key] = {"name":extra["name"], "grade":extra["printedGrade"], "origin":"numbered photo legend"}
+    received = {(face_name, item["number"]):item["climbId"] for item in checked}
+    if len(received) != len(checked) or not received.keys() <= expected.keys():
+        raise ValueError("Receiver route has no unique source identity")
+    return [{"subsector":place, "printedNumber":label, **values, "matchedOwnerId":received.get((place,label))}
+            for (place,label),values in expected.items()]
 
 
 def verify(args):
@@ -50,6 +67,16 @@ def verify(args):
     frame = drawing["coordinateFrame"]
     scale = np.array([frame["width"],frame["height"]])
     tolerance = frame["distanceTolerancePixels"]
+    result = {"sourceId":snapshot["sourceId"],"sourceArchiveSha256":trial["sourceArchiveSha256"],
+              "sector":identities["sector"],"sourceExpected":source_total,"ownerClimbs":len(imports),
+              "ownerComplete":sum(imports.values()),"expectedCountLessOwnerClimbs":source_total-len(imports),
+              "ownerRecords":len(records),"distinctOwnerDeliveryKeys":len({x["idempotencyKey"] for x in owner["deliveries"]}),
+              "rawPhotoSha256":face["originalPhotoSha256"],"tolerance":tolerance,
+              "ownerSnapshotSha256":address(args.snapshot.read_bytes()),"ownerSqlEvidenceSha256":address(args.deliveries.read_bytes())}
+    if not imports:
+        return {**result, "status":"failed", "checked":[], "verifiedOnControlledFace":0,
+                "sourceInventory":inventory(rows, identities, face["sourcePlace"], []),
+                "missingOnControlledFace":[r["number"] for r in face["climbs"]], "controlledFacePassed":False}
     sector, = [r for r in records.values() if r["kind"] == "SECTOR" and r["name"] == identities["sector"]]
     cliffs = [r for r in records.values() if r["kind"] == "CLIFF" and r["name"] == face["sourcePlace"]]
     if len(cliffs) != 1 or cliffs[0]["parentId"] != sector["id"]:
@@ -109,7 +136,7 @@ def verify(args):
         assert clean["imageView"]["originalSha256"] == source["sha256"]
         f = dict(climbId=cid,deliveryId=latest[cid]["idempotencyKey"],number=label,name=record["name"],ownerComplete=imports[cid],
                  sourceGrade=grade,gradeFindings=record.get("sourceGradeFindings",[]),gradePreserved=grade_ok,
-                 nameMatches=record["name"] == ref["name"],ownerDrawingErrorPixels=round(float(error),3),
+                 nameMatches=(record["name"] or None) == ref["name"],ownerDrawingErrorPixels=round(float(error),3),
                  parentCliffId=rock["id"],photoSha256=source["sha256"],cleanedSha256=clean["sha256"])
         info = record.get("information") or {}
         history = {h["text"] for h in info.get("history",[])}
@@ -119,6 +146,10 @@ def verify(args):
             "traditional": record["roped"]["protectionStyle"] == "TRAD",
             "opening": all(table[k] in history for k in ("Date","Opened by") if table[k] != "?"),
             "equipment": all(k + ": " + table[k] in equipment for k in ("Bolt Conditions","Rebolted"))}
+        if ref["name"] is None:
+            f["verifiedSourceNameOmission"] = verified_unnamed(
+                {"sourceVersionId":trial["sourceVersionId"], "originalSha256":trial["sourceArchiveSha256"]},
+                record, [{"field":"name","value":ref["name"]}], all_media)
         images = {}
         for role, m in (("original",source),("cleaned",clean)):
             path = "/v1/rockdev-projections/source-maps/" + m["assetId"] + "/" + m["sha256"]
@@ -159,14 +190,22 @@ def verify(args):
             if key in tapes:
                 binding = {"publication":f["publication"],"assetSha256":{"CLEANED":clean["sha256"]}}
                 f["nativeRecording"] = inspect_tape(tapes[key],binding,np.asarray(original),(0,0,1,1),np.asarray(size),annotation)
+        pub = f.get("publication") or {}
+        f["matchesReference"] = bool((f["ownerComplete"] or f.get("verifiedSourceNameOmission"))
+            and f["nameMatches"] and f["gradePreserved"] and all(f["sourceDetailChecks"].values())
+            and f["sourcePreviewMeanAbsoluteError"] < 3 and f["ownerDrawingErrorPixels"] <= tolerance
+            and all(pub.get(k) is not None and pub[k] <= tolerance for k in ("inkError","bottomAnchorError"))
+            and f.get("nativeRecording", {}).get("passed"))
         checked.append(f)
-    return {"sourceId":snapshot["sourceId"],"sourceArchiveSha256":trial["sourceArchiveSha256"],
-            "sector":sector["name"],"sourceExpected":source_total,"ownerClimbs":len(imports),
-            "ownerComplete":sum(imports.values()),"expectedCountLessOwnerClimbs":source_total-len(imports),
-            "ownerRecords":len(records),"distinctOwnerDeliveryKeys":len({x["idempotencyKey"] for x in owner["deliveries"]}),
-            "rawPhotoSha256":face["originalPhotoSha256"],"tolerance":tolerance,"checked":checked,
-            "missingOnControlledFace":outstanding,"restrictions":sector["description"],
-            "ownerSnapshotSha256":address(args.snapshot.read_bytes()),"ownerSqlEvidenceSha256":address(args.deliveries.read_bytes())}
+    matched = sum(v["matchesReference"] for v in checked)
+    face_passed = matched == len(face["climbs"]) and not outstanding
+    # This reference covers one physical face. Only a complete, independent
+    # comparison for every subject can admit the sector to the next trial.
+    status = "failed" if len(imports) != source_total or not face_passed else "incomplete_reference"
+    return {**result, "status":status, "checked":checked, "restrictions":sector["description"],
+            "sourceInventory":inventory(rows, identities, face["sourcePlace"], checked),
+            "ownerIdsWithoutSourceMatch":sorted(set(imports) - {v["climbId"] for v in checked}),
+            "missingOnControlledFace":outstanding, "verifiedOnControlledFace":matched, "controlledFacePassed":face_passed}
 
 
 if __name__ == "__main__":
@@ -180,3 +219,5 @@ if __name__ == "__main__":
     args=parser.parse_args()
     result=verify(args)
     args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
+    print(json.dumps({k:result[k] for k in ("status","sourceExpected","ownerClimbs","verifiedOnControlledFace","controlledFacePassed")}))
+    raise SystemExit(0 if result["status"] == "passed" else 1)

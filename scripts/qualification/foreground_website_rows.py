@@ -5,6 +5,7 @@ import io
 import json
 import re
 from collections import Counter
+from contextlib import nullcontext
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -29,6 +30,7 @@ from website_illustrations import printed_access_map
 from website_printed_grades import registered_grades
 from website_clean_photo import prepare as prepare_photos
 from website_rock_faces import marked_faces
+from website_unnamed import check_names, name_evidence
 
 
 RECIPE = "website-publisher-row-v1"
@@ -54,7 +56,8 @@ def version_record(source, edition, sha, base, receipt, settings):
         if settings:
             if (settings["sourceId"],settings["sourceVersionId"],settings["sha256"],settings["kind"]) != (source,edition,sha,"web"):
                 raise ValueError("Source settings do not identify the sealed website edition")
-            if settings["autoPublish"] not in (None,True,False) or type(settings["archiveCaptureClosed"]) is not bool:
+            if ((settings["autoPublish"] is not None and type(settings["autoPublish"]) is not bool)
+                    or type(settings["archiveCaptureClosed"]) is not bool):
                 raise ValueError("Invalid source settings")
             source_fields = (settings["identity"],settings["displayName"],settings["autoPublish"],settings["sourcePublicationDate"])
             db.execute("""UPDATE sources SET (identity,display_name,auto_publish,publication_date)=(%s,%s,%s,%s)
@@ -304,9 +307,13 @@ def main():
     p.add_argument("--copy-receipt", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--gallery-readings", type=Path)
+    p.add_argument("--gallery-supplement", type=Path)
+    p.add_argument("--gallery-supplement-sha256")
     p.add_argument("--linked-map", type=Path)
     p.add_argument("--overview-path", action="append", default=[])
     args = p.parse_args()
+    if bool(args.gallery_supplement) != bool(args.gallery_supplement_sha256) or (args.gallery_supplement and not args.gallery_readings):
+        p.error("A gallery supplement requires its exact digest and the source photo readings")
     target = urlsplit(args.sector_url)
     base = f"{target.scheme}://{target.netloc.removeprefix('www.')}/"
     receipt = json.loads(args.copy_receipt.read_bytes())
@@ -332,7 +339,9 @@ def main():
     counts, subjects, gallery_subjects = Counter(), [], []
     cross_listings, table_grades = [], {}
     map_audit, printed_maps, source_grades, complete_plates = None, [], [], {}
-    with connect() as db, ZipFile(blobs.path(args.sha256)) as archive:
+    supplemental_pages, unnamed_by_subject = [], {}
+    with connect() as db, ZipFile(blobs.path(args.sha256)) as archive, (
+            ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as supplement:
         primary = next((pair for pair in docs if pair[1]["url"] == args.sector_url), None)
         if not primary:
             raise ValueError("Missing primary-language page")
@@ -340,8 +349,21 @@ def main():
                          for index,d in [*docs,*overviews]}
         page, unit, blocks = archive_pages[args.sector_url]
         plates = checked_plates(args.gallery_readings, (hashlib.sha256(manifest_bytes).hexdigest(), manifest),
-                                primary[1]) if args.gallery_readings else {}
-        photographed = marked_faces(args.linked_map, archive, args.sha256, primary[1], checked, plates)
+                                primary[1], supplement, supplement_sha=args.gallery_supplement_sha256,
+                                source_sha=args.sha256) if args.gallery_readings else {}
+        def photo_archive(plate):
+            return supplement if plate["supplementReceipt"] else archive
+        for slot, plate in plates.items():
+            if not plate["supplementReceipt"]:
+                continue
+            if not all(any(b.get("galleryItem", {}).get("index") == slot - 1 and
+                           b["galleryItem"]["slug"] == plate["gallery"]["slug"] for b in d["blocks"]) for _, d in docs):
+                raise ValueError("Supplemental original is missing from a published language placement")
+            staged, _ = register_photo(db, version, supplement, plate)
+            supplemental_pages.append({"slot":slot, "pageId":str(staged["id"]), "sha256":staged["sha256"],
+                                       "sourceUrl":staged["url"], **plate["supplementReceipt"]})
+        photographed = marked_faces(args.linked_map, photo_archive, args.sha256, primary[1], checked, plates)
+        unnamed = name_evidence(archive, docs, checked, photographed, plates, args.linked_map)
         context, sector_id = physical_context(db, version, page, unit, primary[1], counts,
                                               {entry["place"] for entry in readings["tableClimbs"]},photographed)
         restrictions = restriction_readings(archive, docs, sector_id)
@@ -365,6 +387,8 @@ def main():
             e, subject = row_facts(db, version, page, unit, reading, blocks[reading["citation"]["block"]],
                                    counts, parent, sector_id)
             subjects.append(subject)
+            if proof := unnamed.get((entry["place"], entry["label"])):
+                unnamed_by_subject[subject] = proof
             table_grades[subject] = reading["fields"]["Grade"]
             listings = []
             for source_row in [*entry["table"],*entry["overview"]]:
@@ -393,7 +417,7 @@ def main():
                     evidence_by_slot.setdefault(slot, []).append((e, subject, ref, marks))
         for slot, by_subject in evidence_by_slot.items():
             plate = plates[slot]
-            photo, image_unit = register_photo(db, version, archive, plate)
+            photo, image_unit = register_photo(db, version, photo_archive(plate), plate)
             grades = {}
             if plate["reading"].get("lines") and not plate["reading"]["held"]:
                 grades = registered_grades(blobs.read(photo["sha256"]), plate)
@@ -419,9 +443,9 @@ def main():
                     source_grades.append({"slot":slot,"subject":subject,"label":ref["label"],"photoGrade":grade["grade"],
                                           "legendGrade":ref["grade"],"originalSha256":photo["sha256"],"box":grade["box"]})
         for slot, plate in plates.items():
-            guide_map = printed_access_map(archive, plate, {e["place"] for e in readings["tableClimbs"]})
+            guide_map = printed_access_map(photo_archive(plate), plate, {e["place"] for e in readings["tableClimbs"]})
             if guide_map:
-                photo, _ = register_photo(db, version, archive, plate)
+                photo, _ = register_photo(db, version, photo_archive(plate), plate)
                 printed_maps.append({**guide_map, "pageNumber":photo["number"]})
         if args.linked_map:
             from website_linked_map import read_map
@@ -455,10 +479,12 @@ def main():
     evidence = [{"sequence": i, "receivedAt": r["created_at"].isoformat(), "fact": {**r["payload"],
                  "approval": {"kind": "system_derivation" if r["automatic"] else "fact_decision"}}}
                 for i, r in enumerate(rows, 1)]
-    routing = {}
+    routing, name_checks = {}, {}
     while True:
         candidates, current = assemble(version, owner, rows, evidence, settled, photos, pending)
-        if not check_approaches(args.version_id, routing):
+        new_routes = check_approaches(args.version_id, routing)
+        new_names = check_names(args.version_id, candidates, unnamed_by_subject, name_checks)
+        if not new_routes and not new_names:
             break
     delivery = deliver(args.version_id, climb_ids=[item["id"] for item in candidates], current=current)
     by_id = {item["id"]: item for item in candidates}
@@ -473,6 +499,8 @@ def main():
     after = climb_assembly.snapshot(args.source_id)
     result = {"sourceId": args.source_id, "versionId": args.version_id, "copyReceipt": receipt["receiptSha256"],
               "registeredSourceSettings": settings,
+              "supplementalGalleryPages": supplemental_pages,
+              "nameChecks": name_checks,
               "corroboratedTableSubjects": len(set(subjects)), "legendOnlyCandidates": len(readings["legendOnlyReadings"]),
               "stagedGalleryOnlySubjects": gallery_subjects, "stagedPhotoRevisions": counts["rock_photo"],
               "stagedLineRevisions": counts["topo_line"], "newAssetReceipts": asset_receipts,

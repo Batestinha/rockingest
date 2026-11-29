@@ -273,20 +273,30 @@ def approve(version, counts):
                               (version["source_id"],)).fetchone()
         if mode != "automatic":
             raise ValueError("isolated processing mode differs from the frozen automatic policy")
-        candidates = auto_publish.clean_facts(db,str(version["id"]),limit=1000)
-        granted = []
-        for offset in range(0,len(candidates),place_positions.BATCH):
-            chunk = candidates[offset:offset+place_positions.BATCH]
-            request = place_positions.deliver(db,version,chunk,auto_publish.reason(db),request_assembly=False)
-            if request:
+        eligible, granted = set(), []
+        hold = None
+        while candidates := auto_publish.clean_facts(db, str(version["id"]), limit=1000):
+            revisions = {str(fact["fact_sha256"]) for fact in candidates}
+            if eligible.intersection(revisions):
+                hold = "Automatic approval left previously selected revisions eligible"
+                break
+            eligible.update(revisions)
+            for offset in range(0, len(candidates), place_positions.BATCH):
+                chunk = candidates[offset:offset + place_positions.BATCH]
+                request = place_positions.deliver(db, version, chunk, auto_publish.reason(db), request_assembly=False)
+                if not request:
+                    hold = "Native automatic approval produced no committed request for the batch"
+                    break
                 granted.append(str(request))
+            if hold:
+                break
         requests = db.execute("SELECT count(*) AS n FROM decision_requests WHERE source_id=%s AND state='committed'",
                               (version["source_id"],)).fetchone()["n"]
         human = db.execute("""SELECT count(*) AS n FROM decisions d JOIN facts f ON f.id=d.fact_id
             WHERE f.version_id=%s AND d.note NOT LIKE 'Automatic:%%'""",(version["id"],)).fetchone()["n"]
-    audit = {"fieldChecks":dict(counts), "autoEligible":len(candidates),"operationMode":mode,
+    audit = {"fieldChecks":dict(counts), "autoEligible":len(eligible),"operationMode":mode,
              "recordedUploader":settings["attributed"], "previousHumanDecisions":human,
              "nativeSystemRequests":granted,"committedRequests":requests}
-    if candidates and not granted:
-        audit["hold"] = "native automatic approval produced no committed requests"
+    if hold:
+        audit["hold"] = hold
     return audit
