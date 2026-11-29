@@ -6,7 +6,7 @@ from collections import Counter
 import cv2
 import numpy as np
 
-from numbered_web_photo import colour_mask, disc_centres, glyph_bitmap, printed_discs
+from numbered_web_photo import colour_mask, disc_centres, glyph_bitmap, printed_discs, verified_number
 
 
 def numbered_routes(rgb, marks, *, original_sha, legend, placement):
@@ -27,8 +27,7 @@ def numbered_routes(rgb, marks, *, original_sha, legend, placement):
         r = m["radiusPixels"]
         number = m.get("label") or ""
         labels.append({"text":number,"colour":m["colour"],
-                       "verified":bool(number and m.get("ocr") == m.get("glyph") == number and
-                                       m.get("ocrConfidence",0) >= 65 and m.get("glyphScore",0) >= .62),
+                       "verified":verified_number(m),
                        "boundingBox":{"x":m["x"]-r/w,"y":m["y"]-r/h,"width":2*r/w,"height":2*r/h}})
     topo = detect_topo(Image.fromarray(rgb), asset_sha256=original_sha, labels=labels,
                        source_role="numbered_photo", citation_ids=[original_sha])

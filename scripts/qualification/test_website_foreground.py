@@ -9,9 +9,16 @@ from zipfile import ZipFile
 
 import foreground_verified_text as foreground
 from website_photo_sources import supplement_images
+from numbered_web_photo import verified_number
 
 
 class ForegroundWebsiteTests(unittest.TestCase):
+    def test_secondary_glyph_read_needs_independent_shape_and_consistent_ocr(self):
+        m = {"label":"3","ocr":"3","glyph":"8","ocrConfidence":96,"glyphScore":.7,
+             "contourGlyph":"3","contourScore":.78,"singleOcr":"3","singleOcrConfidence":96}
+        self.assertTrue(verified_number(m))
+        for changed in ({"ocr":"8"},{"singleOcr":"8"},{"contourGlyph":"8"},{"singleOcrConfidence":12},{"contourScore":.5}):
+            self.assertFalse(verified_number({**m,**changed}))
     def test_approvals_read_the_next_page_until_empty(self):
         batches = [[{"fact_sha256": str(i)} for i in range(1000)], [{"fact_sha256": "last"}], []]
         connection = MagicMock()

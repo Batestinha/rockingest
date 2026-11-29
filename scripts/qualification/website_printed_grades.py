@@ -72,6 +72,7 @@ def printed_annotations(rgb, marks):
 
 
 def paired_annotations(reading):
+    from numbered_web_photo import verified_number
     width,height = reading["pixels"]
     found = {}
     for word in reading["printing"]:
@@ -81,7 +82,7 @@ def paired_annotations(reading):
         options = {}
         for m in reading["marks"]:
             label = m.get("label")
-            if not label or m.get("ocr") != label or m.get("glyph") != label:
+            if not label or not verified_number(m):
                 continue
             x,y,r = m["x"]*width,m["y"]*height,m["radiusPixels"]
             d = math.hypot(max(x0-x,x-x1,0),max(y0-y,y-y1,0))/r

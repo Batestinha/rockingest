@@ -13,6 +13,7 @@ from rockingest_engine import blobs, semantics
 from rockingest_engine.db import stable_id
 from rockingest_engine.web_gallery import media_slug
 from read_website_photos import body, inspect_original
+from numbered_web_photo import verified_number
 
 
 def supplement_images(archive, source_sha, evidence_sha):
@@ -81,9 +82,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
 
 
 def reliable_marks(plate, label):
-    return [m for m in plate["reading"].get("marks", ()) if m.get("label") == label and
-            m.get("ocr") == m.get("glyph") == label and m.get("ocrConfidence", 0) >= 65 and
-            m.get("glyphScore", 0) >= .62]
+    return [m for m in plate["reading"].get("marks", ()) if m.get("label")==label and verified_number(m)]
 
 
 def matched_views(entry, plates, primary, languages):

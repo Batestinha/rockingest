@@ -8,7 +8,7 @@ import subprocess
 import cv2
 import numpy as np
 
-from numbered_photo_lines import read_digit
+from numbered_photo_lines import glyphs, normalized, read_digit
 
 
 HUES = {"blue": [(100, 139)], "green": [(44, 88)], "red": [(0, 9), (170, 179)]}
@@ -60,7 +60,36 @@ def glyph_bitmap(rgb, x, y, radius):
     return ((hsv[:, :, 1] < 104) & (hsv[:, :, 2] >= 152) & (xx**2 + yy**2 < (.9*r)**2)).astype(np.uint8)
 
 
-def read_disc(ink):
+def counters(glyph):
+    background = 1-np.pad((glyph>.5).astype(np.uint8),1)
+    _,_,stats,_ = cv2.connectedComponentsWithStats(background,connectivity=4)
+    return int(np.count_nonzero(stats[2:,4]>=2))
+
+
+@lru_cache(maxsize=1)
+def shape_templates():
+    return [(char,glyph,aspect,counters(glyph)) for char,glyph,aspect in glyphs()]
+
+
+def topology_digit(bitmap):
+    """Compare silhouettes only among glyphs with the same enclosed counters."""
+    sample = normalized(bitmap)
+    holes = counters(sample)
+    aspect = bitmap.shape[1]/bitmap.shape[0]
+    scores = {}
+    for char,glyph,ratio,count in shape_templates():
+        if count!=holes:
+            continue
+        overlap = 2*np.minimum(sample,glyph).sum()/(sample.sum()+glyph.sum())
+        score = float(overlap)-.12*abs(aspect-ratio)
+        scores[char] = max(scores.get(char,0),score)
+    order = sorted(scores,key=scores.get,reverse=True)
+    if order and scores[order[0]]>=.75 and (len(order)==1 or scores[order[0]]-scores[order[1]]>=.055):
+        return order[0], round(scores[order[0]],3)
+    return None
+
+
+def read_disc(ink, digit_reader=read_digit):
     if ink is None:
         return None
     r = ink.shape[0] // 2
@@ -80,7 +109,7 @@ def read_disc(ink):
             digits.append(".")
         else:
             glyph = labels[top:top+h, left:left+w] == i
-            match = read_digit(glyph)
+            match = digit_reader(glyph)
             if h >= .72*r and .20 <= w/h <= .61:
                 # A sans-serif 1 with a flag but no base is narrower than the
                 # PDF font templates. Its lower stroke stays straight.
@@ -100,7 +129,7 @@ def read_disc(ink):
     return value, min(scores)
 
 
-def ocr_discs(images):
+def ocr_discs(images, single=False):
     results = {}
     for start in range(0, len(images), 24):
         batch = images[start:start+24]
@@ -113,19 +142,36 @@ def ocr_discs(images):
             width = min(185, max(1, round(39 * crop.shape[1] / crop.shape[0])))
             text = cv2.resize((1-crop)*255, (width, 39), interpolation=cv2.INTER_CUBIC)
             sheet[72*i+15:72*i+54, 20:20+width] = text
+        if single:
+            yy,xx = np.nonzero(sheet<128)
+            if not len(xx):
+                continue
+            cropped = sheet[yy.min():yy.max()+1,xx.min():xx.max()+1]
+            sheet = cv2.copyMakeBorder(cropped,12,12,12,12,cv2.BORDER_CONSTANT,value=255)
         ok, png = cv2.imencode(".png", sheet)
         if not ok:
             raise ValueError("Cannot encode the printed-number crops")
-        call = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "6", "-c",
+        call = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "10" if single else "6", "-c",
                                "tessedit_char_whitelist=0123456789.", "tsv"], input=png.tobytes(),
                               capture_output=True, timeout=30, check=True)
         for word in csv.DictReader(io.StringIO(call.stdout.decode()), delimiter="\t"):
             if word["level"] != "5" or not re.fullmatch(r"\d{1,3}(?:\.\d+)?", word["text"]):
                 continue
-            row = (int(word["top"]) + int(word["height"]) // 2) // 72
+            row = 0 if single else (int(word["top"]) + int(word["height"]) // 2) // 72
             if 0 <= row < len(batch):
                 results[start + row] = word["text"], round(float(word["conf"]), 2)
     return results
+
+
+def verified_number(mark):
+    label = mark.get("label")
+    if not label:
+        return False
+    primary = mark.get("ocr")==mark.get("glyph")==label and mark.get("ocrConfidence",0)>=65 and mark.get("glyphScore",0)>=.62
+    second = (mark.get("singleOcr")==mark.get("contourGlyph")==label and
+              mark.get("singleOcrConfidence",0)>=65 and mark.get("contourScore",0)>=.75 and
+              mark.get("ocr") in (None,label))
+    return primary or second
 
 
 def printed_discs(rgb):
@@ -152,4 +198,12 @@ def printed_discs(rgb):
             mark.update(glyph=template[0], glyphScore=template[1])
         mark["label"] = (reading[0] if reading and (reading[1] >= 72 or template and template[0] == reading[0])
                          else template[0] if template and not reading and template[1] >= .83 else None)
+        if not verified_number(mark):
+            contour = read_disc(bitmap,topology_digit)
+            if contour:
+                single = ocr_discs([bitmap],single=True).get(0)
+                if single:
+                    mark.update(singleOcr=single[0],singleOcrConfidence=single[1],contourGlyph=contour[0],contourScore=contour[1])
+                    if not mark["label"] and single[0]==contour[0] and single[1]>=65:
+                        mark["label"] = single[0]
     return marks
