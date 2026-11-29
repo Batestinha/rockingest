@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 from pathlib import Path
+from urllib.error import HTTPError
 from zipfile import ZipFile
 
 import cv2
@@ -101,14 +102,13 @@ def audit(args,records,imports,latest,sector,media_body,media,tapes,publication_
         path="/v1/rockdev-projections/source-maps/"+m["assetId"]+"/"+m["sha256"]
         return media_body(args.catalog,path,args.projection_token)
     by_original={}
-    for r in records.values():
-        for m in r["media"]:
-            if (m.get("imageView") or {}).get("role")!="ORIGINAL" or m["sha256"] in by_original:
-                continue
+    def slot_for(m):
+        if m["sha256"] not in by_original:
             with Image.open(io.BytesIO(body(m))) as im:
                 sample=np.asarray(im.convert("RGB").resize((270,180),Image.Resampling.LANCZOS),np.int16)
             matches=[slot for slot,img in originals.items() if np.abs(sample-img).mean()<3]
             by_original[m["sha256"]]=matches[0] if len(matches)==1 else None
+        return by_original[m["sha256"]]
     cliffs={v["id"] for v in records.values() if v["kind"]=="CLIFF" and v["name"]==ref["subsector"] and v["parentId"]==sector["id"]}
     checks=[]
     for number,expected in ref["routes"].items():
@@ -132,8 +132,19 @@ def audit(args,records,imports,latest,sector,media_body,media,tapes,publication_
         for line in record["climb"]["drawings"]:
             m=clean.get(line["photoId"])
             if not m or m["sha256"]!=line["photoSha256"]:
-                out["appearances"].append({"issue":"unmatched_cleaned_photo"});continue
-            orig=source[m["imageView"]["originalSha256"]];slot=by_original[orig["sha256"]]
+                out["appearances"].append({"issue":"unmatched_cleaned_photo","passed":False});continue
+            orig=source.get(m["imageView"]["originalSha256"])
+            if not orig:
+                out["appearances"].append({"issue":"cleaned_photo_has_no_original", "passed":False})
+                continue
+            try:
+                slot=slot_for(orig)
+            except HTTPError as exc:
+                if exc.code not in (404,410):
+                    raise
+                out["appearances"].append({"issue":"original_unavailable", "sha256":orig["sha256"],
+                                           "httpStatus":exc.code, "passed":False})
+                continue
             seen.append(slot)
             plate=next((p for p in ref["plates"] if p["slot"]==slot and number in p["routes"]),None)
             obs={"slot":slot,"printedLabel":line.get("label"),"passed":False};out["appearances"].append(obs)
