@@ -1,0 +1,158 @@
+{
+  "scope": "Independently inspected identity and placement checks for Espinhaço. The points locate printed number centres in the original image, measured from top left as fractions of width and height. These checks do not score full traced paths.",
+  "galleryReferenceSha256": "8eeefcb59db1e380d2dbf59cefd3834869dc8bb20619f20aeff45919aaf523a9",
+  "sourceTableReferenceSha256": "7af88814ea9e35e312596de723b04deefda7512b6caa47205a1079a124e261e5",
+  "supplementSha256": "90a553271c972125bd9bcfc71772c3ac91128302ad65c2f9a3e12f9fac74f0ab",
+  "sector": "Espinhaço",
+  "subsector": "Moedinhas",
+  "extraPrintedClimb": {
+    "label": "4.1",
+    "name": null,
+    "printedGrade": "6C/6B+(drop-off)",
+    "inSectorTable": false,
+    "captionSlots": [
+      9,
+      10,
+      11
+    ],
+    "appearances": [
+      {
+        "slot": 9,
+        "anchor": [
+          0.534,
+          0.804
+        ],
+        "visibleLabels": [
+          "1",
+          "2",
+          "2.1",
+          "3",
+          "3.1",
+          "3.2",
+          "4",
+          "4.1",
+          "5",
+          "6"
+        ]
+      },
+      {
+        "slot": 10,
+        "anchor": [
+          0.549,
+          0.838
+        ],
+        "visibleLabels": [
+          "1",
+          "2",
+          "2.1",
+          "3",
+          "3.1",
+          "3.2",
+          "4",
+          "4.1",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9"
+        ]
+      },
+      {
+        "slot": 11,
+        "anchor": [
+          0.393,
+          0.829
+        ],
+        "visibleLabels": [
+          "4",
+          "4.1",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9"
+        ]
+      }
+    ]
+  },
+  "overview": {
+    "name": "Moedinhas",
+    "subsector": "Moedinhas",
+    "tableLabel": "1",
+    "grade": "7A+/7A(drop-off)",
+    "sourceTablePages": [
+      "/sectores/espinhaco",
+      "/boulder",
+      "/en/sectores/espinhaco",
+      "/en/boulder"
+    ],
+    "ownerClimbCount": 1
+  },
+  "photoLocalLabels": [
+    {
+      "slot": 8,
+      "caption": "Espinhaço best off",
+      "pairs": [
+        [
+          "1",
+          "16",
+          "Miradouro"
+        ],
+        [
+          "2",
+          "14",
+          "Via da direita"
+        ],
+        [
+          "3",
+          "13",
+          "Imaginária"
+        ],
+        [
+          "4",
+          "11",
+          "Lunática"
+        ],
+        [
+          "5",
+          "10",
+          "Normal"
+        ],
+        [
+          "6",
+          "8",
+          "Mancha branca"
+        ],
+        [
+          "7",
+          "4",
+          "Transatlântica"
+        ]
+      ],
+      "note": "The current photo also retains intermediate labels from the main topo. The caption keys the seven featured lines."
+    },
+    {
+      "slot": 42,
+      "source": "frozen archive",
+      "name": "Miradouro",
+      "photoLabel": "16",
+      "sectorTableLabel": "16"
+    },
+    {
+      "slot": 43,
+      "source": "2026-11-29 supplement",
+      "name": "Miradouro",
+      "photoLabel": "7",
+      "sectorTableLabel": "16"
+    }
+  ],
+  "fieldConflicts": [
+    {
+      "field": "first ascent date",
+      "climb": "Miradouro",
+      "sourceTableValue": "3/1/86",
+      "gallerySlot": 8,
+      "galleryText": "23/03/1986"
+    }
+  ]
+}

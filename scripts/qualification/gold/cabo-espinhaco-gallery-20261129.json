@@ -1,0 +1,1353 @@
+{
+  "schema": "rockingest.sector-gallery-reference.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "sourceManifestSha256": "6b2d2b66f38af233ea399c284f144b4fed851c2aaa26bf94e93492301d0e3247",
+  "pages": {
+    "en": {
+      "url": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+      "rawHtmlSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+      "oldInventorySha256": "098167c0adf8131a442511d68672faaf9165434c9bd9d67c9f266e3bc678b8f2",
+      "sourceRecord": "264b9f6a-2857-4780-a786-fa8855a1a206",
+      "publisherItems": [
+        {
+          "slot": 1,
+          "slug": "d3d205_98435fa0f4d14d70a63511266f161ff4~mv2.jpg",
+          "title": "Força na Verga",
+          "captionSha256": "077ee2a356530b3d7133b965146f364fabedc274c19b216a77f6e5af28299898",
+          "declaredPixels": [
+            4734,
+            3141
+          ]
+        },
+        {
+          "slot": 2,
+          "slug": "6a0235_1fef461180b7427b8e38bf8f0435929e~mv2.jpg",
+          "title": "Bloco superior ",
+          "captionSha256": "0644dd1947f2b100ef2bfaa0a7848aecf4c2b74fe5ff60fbab5f519ae3dc45c7",
+          "declaredPixels": [
+            4590,
+            3052
+          ]
+        },
+        {
+          "slot": 3,
+          "slug": "6a0235_f0673ddb850e4669b40283c51b777c3b~mv2.jpg",
+          "title": "Sector perdido",
+          "captionSha256": "335bfb5ad296b430b1c8e96557fdfa62a48f2a3326d309f75e1804f9f07163dd",
+          "declaredPixels": [
+            4840,
+            3718
+          ]
+        },
+        {
+          "slot": 4,
+          "slug": "d3d205_d1b85b2ff1f94f0e8eeac3879e9cf915~mv2.png",
+          "title": "Sector Perdido - descrição das vias",
+          "captionSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "declaredPixels": [
+            1880,
+            1184
+          ]
+        },
+        {
+          "slot": 5,
+          "slug": "d3d205_6339924772b9401ca2c7967fea16fabe~mv2.jpg",
+          "title": "Croqui do Sector Perdido",
+          "captionSha256": "f46885558e420f476b101e90e5e01b55868285a600dc0189490751069b82cfdc",
+          "declaredPixels": [
+            2303,
+            1417
+          ]
+        },
+        {
+          "slot": 6,
+          "slug": "d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg",
+          "title": "Sector Perdido & Espinhaço ",
+          "captionSha256": "f78cb9f52dec8d981690e1eb3780ae062434961700225498e36a855f3c345454",
+          "declaredPixels": [
+            6589,
+            4393
+          ]
+        },
+        {
+          "slot": 7,
+          "slug": "d3d205_bd82928fe6cf46689178291d7fe71138~mv2.jpg",
+          "title": "Espinhaço",
+          "captionSha256": "f78cb9f52dec8d981690e1eb3780ae062434961700225498e36a855f3c345454",
+          "declaredPixels": [
+            5987,
+            4797
+          ]
+        },
+        {
+          "slot": 8,
+          "slug": "6a0235_ade32b65d8044815a8b258bfa6771874~mv2.jpg",
+          "title": "Espinhaço best off",
+          "captionSha256": "73e3b7f1bcac91c3ac4b0d46857cbb497b2384b4673807461e4dc36cbb3679fa",
+          "declaredPixels": [
+            4907,
+            4759
+          ]
+        },
+        {
+          "slot": 9,
+          "slug": "d3d205_b5328cec220c4331a169373342aff757~mv2.jpg",
+          "title": "Moedinhas - lado esquerdo",
+          "captionSha256": "c3f31e6e436458dc760c8432921f4f2ac7bce8e1944ef2845a097acc1ef43da7",
+          "declaredPixels": [
+            2305,
+            1710
+          ]
+        },
+        {
+          "slot": 10,
+          "slug": "d3d205_889201a008554d43bfd4928610678df7~mv2.jpg",
+          "title": "Moedinhas - centro",
+          "captionSha256": "c3f31e6e436458dc760c8432921f4f2ac7bce8e1944ef2845a097acc1ef43da7",
+          "declaredPixels": [
+            2265,
+            1699
+          ]
+        },
+        {
+          "slot": 11,
+          "slug": "d3d205_dfc33e6279304facb1556037b701a4f1~mv2.jpg",
+          "title": "Moedinhas - lado direito",
+          "captionSha256": "c3f31e6e436458dc760c8432921f4f2ac7bce8e1944ef2845a097acc1ef43da7",
+          "declaredPixels": [
+            2276,
+            1710
+          ]
+        },
+        {
+          "slot": 12,
+          "slug": "d3d205_87ba93e3299c4b5fa62ff54c87e23582~mv2.jpg",
+          "title": "Moedinhas - travessia",
+          "captionSha256": "08ffa9bed4afa0b8e2aab716e3f6db5703de7fdaa4570e311ee47ae0235bd3ef",
+          "declaredPixels": [
+            2077,
+            1684
+          ]
+        },
+        {
+          "slot": 13,
+          "slug": "d3d205_ec6fde45bc1f4815a60ee6cfef1e3dbb~mv2.jpg",
+          "title": "Moedinhas- highball",
+          "captionSha256": "ff585c5290c9333525daf6586959e56bf899efa5d8593d5f7892a8b528ba8b5d",
+          "declaredPixels": [
+            2278,
+            1699
+          ]
+        },
+        {
+          "slot": 14,
+          "slug": "d3d205_5dfd452be904484abbd998884ef7041f~mv2.jpg",
+          "title": "Moedinhas - aresta de cão",
+          "captionSha256": "97893ecd70cf82549c7291e602863b0263a3f6c7c43da365394a9f78d4a62ff4",
+          "declaredPixels": [
+            2270,
+            1700
+          ]
+        },
+        {
+          "slot": 15,
+          "slug": "d3d205_e1490bbb94534a9dbf5c264cf82f8e05~mv2.jpg",
+          "title": "Moedinhas - bloco de aquecimento",
+          "captionSha256": "f8a661d13085697197486aa40e364e5ba0b4a3436daa2138ccec24e9bd2422a5",
+          "declaredPixels": [
+            2341,
+            1757
+          ]
+        },
+        {
+          "slot": 16,
+          "slug": "d3d205_ced6cc386c82457dbc8b76e58ba7d75c~mv2.jpg",
+          "title": "Vale Ordes",
+          "captionSha256": "4378316879e0ceaf75591d1471327e704ded12d9f6f16baa9e4a2d76569dc88e",
+          "declaredPixels": [
+            6290,
+            4189
+          ]
+        },
+        {
+          "slot": 17,
+          "slug": "6a0235_eaa09857819a49f19016c86a54742ba8~mv2.jpg",
+          "title": "Vale de Ordes - Caveira",
+          "captionSha256": "007e48e46f22f25d4edb756d69446bb9808b5a674059bff954d1061b6a5b7f16",
+          "declaredPixels": [
+            2168,
+            2350
+          ]
+        },
+        {
+          "slot": 18,
+          "slug": "d3d205_d01c0a897a954b53a2dd1e346ccbe90d~mv2.png",
+          "title": "Vale de Ordes - descrição das vias",
+          "captionSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "declaredPixels": [
+            1812,
+            778
+          ]
+        },
+        {
+          "slot": 19,
+          "slug": "6a0235_7fea1fadd5bc4009be5f9d5e1cd6e89a~mv2.jpg",
+          "title": "Sérgio Bruno 1",
+          "captionSha256": "c2631a81ee5db3af848bb21a4118e21039d870b96dbf5f2df4b4a76591d1ed04",
+          "declaredPixels": [
+            4825,
+            3607
+          ]
+        },
+        {
+          "slot": 20,
+          "slug": "6a0235_c92e985d02de48e385dbaa6a2dbead8f~mv2.jpg",
+          "title": "Sérgio Bruno 2",
+          "captionSha256": "0eacc492fc2c0f241e49b8998afed065cdd9e907ae1e6479ddbe434397ca35af",
+          "declaredPixels": [
+            6388,
+            3557
+          ]
+        },
+        {
+          "slot": 21,
+          "slug": "d3d205_c5953374768c4a4db98099f41fadd756~mv2.png",
+          "title": "Sectores Sergio Bruno 1 e 2 - descrição das vias",
+          "captionSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "declaredPixels": [
+            1842,
+            1084
+          ]
+        },
+        {
+          "slot": 22,
+          "slug": "d3d205_c9c3ae67598a427ebbf6a70f0a106df2~mv2.jpg",
+          "title": "Sector Baieta",
+          "captionSha256": "a81d13afd0094d378274a2e1b570c819b4658f8c05ee964b86d340dc4cb7aa51",
+          "declaredPixels": [
+            2297,
+            1523
+          ]
+        },
+        {
+          "slot": 23,
+          "slug": "d3d205_879c05f50fca42589b05b683d2f925be~mv2.jpg",
+          "title": "Boulder da Baieta ",
+          "captionSha256": "a265185ddf4951c8367ff9d091282f2661da5ceeaede00fbd6a5717fbf642c77",
+          "declaredPixels": [
+            1680,
+            571
+          ]
+        },
+        {
+          "slot": 24,
+          "slug": "d3d205_31a817856a32448dbf788dfc0d84a278~mv2.jpg",
+          "title": "Bloco para ancoragem",
+          "captionSha256": "4253b874435673e7fbef958a56e31c750d16c8d4fd2fceb0ad4e4647846e9055",
+          "declaredPixels": [
+            1645,
+            1125
+          ]
+        },
+        {
+          "slot": 25,
+          "slug": "d3d205_d76d6f299bd0408fb60e4322c767624b~mv2.jpeg",
+          "title": "Cartaz Encontro Vertical 89",
+          "captionSha256": "3f22bf417a46efe507af32259f67cdeebc8285b0b9accd1f84ec145aff300252",
+          "declaredPixels": [
+            1536,
+            2048
+          ]
+        },
+        {
+          "slot": 26,
+          "slug": "d3d205_a017ebb34fc649a38d259e223edeb5a7~mv2.png",
+          "title": "Jorge Matos",
+          "captionSha256": "429bef01e83d38f5d19867c31309786459a4adb2cc2e23a1c6b9ffaa7a3463dc",
+          "declaredPixels": [
+            476,
+            654
+          ]
+        },
+        {
+          "slot": 27,
+          "slug": "d3d205_d4f3f1b1192840298b583c861225b626~mv2.png",
+          "title": "Paulo Alves - Normal",
+          "captionSha256": "9882002e1996ba90fa8ce67c282d54afdb1fbd33fb25afd233a105fabdc60bb4",
+          "declaredPixels": [
+            478,
+            712
+          ]
+        },
+        {
+          "slot": 28,
+          "slug": "d3d205_39b47122119549c2bc0e593906dc3bb5~mv2.png",
+          "title": "Paulo Alves - Transatlântica",
+          "captionSha256": "3041807294cb5d57dff994a1574bc483aebbd79f3ecf2443dc70eb4dc353dbcb",
+          "declaredPixels": [
+            468,
+            658
+          ]
+        },
+        {
+          "slot": 29,
+          "slug": "d3d205_daa2f569c47f4cd2ae38c9de645ab194~mv2.png",
+          "title": "Vasco Pedroso",
+          "captionSha256": "ed587e20f741233e3bd894217b0ba895ef4bfdcc6fcd7b3762ae4928289df94a",
+          "declaredPixels": [
+            472,
+            624
+          ]
+        },
+        {
+          "slot": 30,
+          "slug": "d3d205_595ac93630fe43139a7bd4245ef05908~mv2.png",
+          "title": "Francisco Silva",
+          "captionSha256": "8ec21a92120e3a405c0e05b1755e480ea3c68cb9139769f8f567dbd222107032",
+          "declaredPixels": [
+            470,
+            418
+          ]
+        },
+        {
+          "slot": 31,
+          "slug": "d3d205_301a31ea369e4e509a6f13b2bea110d1~mv2.jpg",
+          "title": "Schiappa Espinhaço",
+          "captionSha256": "e9a3f2fdd23ef8a100be167b80cad1c36c0434082a9be47d02cf65a45cd72737",
+          "declaredPixels": [
+            960,
+            640
+          ]
+        },
+        {
+          "slot": 32,
+          "slug": "d3d205_a45b4e0bf9464d2b8b0c48d7e15fb73f~mv2.jpg",
+          "title": "Paulo Roxo - Olhos Tristes",
+          "captionSha256": "a17988c651eff48a8b15522ef273eb19a403d00d528eb4806ade374e66b980c5",
+          "declaredPixels": [
+            400,
+            300
+          ]
+        },
+        {
+          "slot": 33,
+          "slug": "d3d205_1f498fe7efcd4f2a8a9cec78002628ac~mv2.png",
+          "title": "Nuno Pinheiro no Espinhaço",
+          "captionSha256": "5a048692eb5ce46bc3d3bbf55a7112ce65aaffd4305c45749a541bb5f3ad93b7",
+          "declaredPixels": [
+            2392,
+            1712
+          ]
+        },
+        {
+          "slot": 34,
+          "slug": "d3d205_c46dd47d5fcc4b069b61e2238bc3182e~mv2.jpg",
+          "title": "Filipe Costa e Silva na Normal",
+          "captionSha256": "0c1de6dbe278218fcbee0b391761e405c10b0c8228c7bb66692763a013c0861e",
+          "declaredPixels": [
+            240,
+            320
+          ]
+        },
+        {
+          "slot": 35,
+          "slug": "d3d205_c748bfe920d1421f9ca6c0fca99780ce~mv2.jpg",
+          "title": "Palácio da Lua",
+          "captionSha256": "0f78380b862127ba10d773dae37e3e57a0dbbf3cf73487da83bb0f90392f463d",
+          "declaredPixels": [
+            240,
+            320
+          ]
+        },
+        {
+          "slot": 36,
+          "slug": "d3d205_83fddcf3e77a44e7aaecd82dfcbc4ca9~mv2.jpg",
+          "title": "Paulo Roxo - Lunática",
+          "captionSha256": "32f7f0ebebaad9afe8ae09ca67195bd0b9d56e94cef763f8c555634ebb9d04da",
+          "declaredPixels": [
+            240,
+            320
+          ]
+        },
+        {
+          "slot": 37,
+          "slug": "d3d205_32a3001c88df4301923d140619ab831f~mv2.jpg",
+          "title": "Isabel Boavida - Palácio da Lua ",
+          "captionSha256": "1d504def5f457b8bd0684c1627e214f7fd21b9e7a4b4a51776c879bb9d660f75",
+          "declaredPixels": [
+            240,
+            320
+          ]
+        },
+        {
+          "slot": 38,
+          "slug": "d3d205_6e0fe6d63a864725b568e56dac196e6a~mv2.jpg",
+          "title": "Paulo Roxo - Palácio da Lua ",
+          "captionSha256": "92bb5301f851c28b8df5e2d4f13f648d103eadd2f31e1f4dd4a9e032affe0a49",
+          "declaredPixels": [
+            240,
+            320
+          ]
+        },
+        {
+          "slot": 39,
+          "slug": "d3d205_4478ab99d37d4f4a971ff154a12cc65e~mv2.jpg",
+          "title": "Miguel Grillo - Palácio da Lua ",
+          "captionSha256": "e20208172ccf9e335cc2741734187b36fcaa7bf6200a7eed7dea4f39cf94182a",
+          "declaredPixels": [
+            240,
+            320
+          ]
+        },
+        {
+          "slot": 40,
+          "slug": "d3d205_ebcd268b5b864c47a6ff32bcb75c6c05~mv2.jpeg",
+          "title": "Croqui nomadas do vento ",
+          "captionSha256": "ac4c6292288ef5d42fd53b0b3b57f37c1fc26ecc8083ed664a4dada107c91a0a",
+          "declaredPixels": [
+            816,
+            1170
+          ]
+        },
+        {
+          "slot": 41,
+          "slug": "d3d205_09e68d9c83ef4bccb523ab33c33865e8~mv2.jpg",
+          "title": "Vias escalada espinhaço FS",
+          "captionSha256": "223430b56c8bb593e46efa3595eed6eedf65e1ce3c4d46d89468a5606b586c2a",
+          "declaredPixels": [
+            1411,
+            1244
+          ]
+        },
+        {
+          "slot": 42,
+          "slug": "d3d205_55f05d8ceed249dfbe6c0d1dee4ccb99~mv2.gif",
+          "title": "Espinhaço vertigem mag",
+          "captionSha256": "027965213d2eeda975c984afb7bf186ce5694b537a7b584787ffa4a2397d63e6",
+          "declaredPixels": [
+            873,
+            617
+          ]
+        },
+        {
+          "slot": 43,
+          "slug": "d3d205_cc8668a0fc084beb8022ffad6a4db338~mv2.png",
+          "title": "Croqui antigo Espinhaço",
+          "captionSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "declaredPixels": [
+            1344,
+            1840
+          ]
+        }
+      ],
+      "capturedSectorItems": 25,
+      "oldInventoryMarkedComplete": true,
+      "oldGalleryCaptionRecords": 0
+    },
+    "pt": {
+      "url": "https://www.cabodaroca.pt/sectores/espinhaco",
+      "rawHtmlSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+      "oldInventorySha256": "f2a410d0ffc9fa08124f5224cadb1b2da13f380c7c1b6c89ddef1bbd524d965d",
+      "sourceRecord": "264b9f6a-2857-4780-a786-fa8855a1a206",
+      "publisherItems": [
+        {
+          "slot": 1,
+          "slug": "d3d205_98435fa0f4d14d70a63511266f161ff4~mv2.jpg",
+          "title": "Força na Verga",
+          "captionSha256": "077ee2a356530b3d7133b965146f364fabedc274c19b216a77f6e5af28299898",
+          "declaredPixels": [
+            4734,
+            3141
+          ]
+        },
+        {
+          "slot": 2,
+          "slug": "6a0235_1fef461180b7427b8e38bf8f0435929e~mv2.jpg",
+          "title": "Bloco superior ",
+          "captionSha256": "0644dd1947f2b100ef2bfaa0a7848aecf4c2b74fe5ff60fbab5f519ae3dc45c7",
+          "declaredPixels": [
+            4590,
+            3052
+          ]
+        },
+        {
+          "slot": 3,
+          "slug": "6a0235_f0673ddb850e4669b40283c51b777c3b~mv2.jpg",
+          "title": "Sector perdido",
+          "captionSha256": "335bfb5ad296b430b1c8e96557fdfa62a48f2a3326d309f75e1804f9f07163dd",
+          "declaredPixels": [
+            4840,
+            3718
+          ]
+        },
+        {
+          "slot": 4,
+          "slug": "d3d205_d1b85b2ff1f94f0e8eeac3879e9cf915~mv2.png",
+          "title": "Sector Perdido - descrição das vias",
+          "captionSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "declaredPixels": [
+            1880,
+            1184
+          ]
+        },
+        {
+          "slot": 5,
+          "slug": "d3d205_6339924772b9401ca2c7967fea16fabe~mv2.jpg",
+          "title": "Croqui do Sector Perdido",
+          "captionSha256": "f46885558e420f476b101e90e5e01b55868285a600dc0189490751069b82cfdc",
+          "declaredPixels": [
+            2303,
+            1417
+          ]
+        },
+        {
+          "slot": 6,
+          "slug": "d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg",
+          "title": "Sector Perdido & Espinhaço ",
+          "captionSha256": "f78cb9f52dec8d981690e1eb3780ae062434961700225498e36a855f3c345454",
+          "declaredPixels": [
+            6589,
+            4393
+          ]
+        },
+        {
+          "slot": 7,
+          "slug": "d3d205_bd82928fe6cf46689178291d7fe71138~mv2.jpg",
+          "title": "Espinhaço",
+          "captionSha256": "f78cb9f52dec8d981690e1eb3780ae062434961700225498e36a855f3c345454",
+          "declaredPixels": [
+            5987,
+            4797
+          ]
+        },
+        {
+          "slot": 8,
+          "slug": "6a0235_ade32b65d8044815a8b258bfa6771874~mv2.jpg",
+          "title": "Espinhaço best off",
+          "captionSha256": "73e3b7f1bcac91c3ac4b0d46857cbb497b2384b4673807461e4dc36cbb3679fa",
+          "declaredPixels": [
+            4907,
+            4759
+          ]
+        },
+        {
+          "slot": 9,
+          "slug": "d3d205_b5328cec220c4331a169373342aff757~mv2.jpg",
+          "title": "Moedinhas - lado esquerdo",
+          "captionSha256": "c3f31e6e436458dc760c8432921f4f2ac7bce8e1944ef2845a097acc1ef43da7",
+          "declaredPixels": [
+            2305,
+            1710
+          ]
+        },
+        {
+          "slot": 10,
+          "slug": "d3d205_889201a008554d43bfd4928610678df7~mv2.jpg",
+          "title": "Moedinhas - centro",
+          "captionSha256": "c3f31e6e436458dc760c8432921f4f2ac7bce8e1944ef2845a097acc1ef43da7",
+          "declaredPixels": [
+            2265,
+            1699
+          ]
+        },
+        {
+          "slot": 11,
+          "slug": "d3d205_dfc33e6279304facb1556037b701a4f1~mv2.jpg",
+          "title": "Moedinhas - lado direito",
+          "captionSha256": "c3f31e6e436458dc760c8432921f4f2ac7bce8e1944ef2845a097acc1ef43da7",
+          "declaredPixels": [
+            2276,
+            1710
+          ]
+        },
+        {
+          "slot": 12,
+          "slug": "d3d205_87ba93e3299c4b5fa62ff54c87e23582~mv2.jpg",
+          "title": "Moedinhas - travessia",
+          "captionSha256": "08ffa9bed4afa0b8e2aab716e3f6db5703de7fdaa4570e311ee47ae0235bd3ef",
+          "declaredPixels": [
+            2077,
+            1684
+          ]
+        },
+        {
+          "slot": 13,
+          "slug": "d3d205_ec6fde45bc1f4815a60ee6cfef1e3dbb~mv2.jpg",
+          "title": "Moedinhas- highball",
+          "captionSha256": "ff585c5290c9333525daf6586959e56bf899efa5d8593d5f7892a8b528ba8b5d",
+          "declaredPixels": [
+            2278,
+            1699
+          ]
+        },
+        {
+          "slot": 14,
+          "slug": "d3d205_5dfd452be904484abbd998884ef7041f~mv2.jpg",
+          "title": "Moedinhas - aresta de cão",
+          "captionSha256": "97893ecd70cf82549c7291e602863b0263a3f6c7c43da365394a9f78d4a62ff4",
+          "declaredPixels": [
+            2270,
+            1700
+          ]
+        },
+        {
+          "slot": 15,
+          "slug": "d3d205_e1490bbb94534a9dbf5c264cf82f8e05~mv2.jpg",
+          "title": "Moedinhas - bloco de aquecimento",
+          "captionSha256": "f8a661d13085697197486aa40e364e5ba0b4a3436daa2138ccec24e9bd2422a5",
+          "declaredPixels": [
+            2341,
+            1757
+          ]
+        },
+        {
+          "slot": 16,
+          "slug": "d3d205_ced6cc386c82457dbc8b76e58ba7d75c~mv2.jpg",
+          "title": "Vale Ordes",
+          "captionSha256": "4378316879e0ceaf75591d1471327e704ded12d9f6f16baa9e4a2d76569dc88e",
+          "declaredPixels": [
+            6290,
+            4189
+          ]
+        },
+        {
+          "slot": 17,
+          "slug": "6a0235_eaa09857819a49f19016c86a54742ba8~mv2.jpg",
+          "title": "Vale de Ordes - Caveira",
+          "captionSha256": "007e48e46f22f25d4edb756d69446bb9808b5a674059bff954d1061b6a5b7f16",
+          "declaredPixels": [
+            2168,
+            2350
+          ]
+        },
+        {
+          "slot": 18,
+          "slug": "d3d205_d01c0a897a954b53a2dd1e346ccbe90d~mv2.png",
+          "title": "Vale de Ordes - descrição das vias",
+          "captionSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "declaredPixels": [
+            1812,
+            778
+          ]
+        },
+        {
+          "slot": 19,
+          "slug": "6a0235_7fea1fadd5bc4009be5f9d5e1cd6e89a~mv2.jpg",
+          "title": "Sérgio Bruno 1",
+          "captionSha256": "c2631a81ee5db3af848bb21a4118e21039d870b96dbf5f2df4b4a76591d1ed04",
+          "declaredPixels": [
+            4825,
+            3607
+          ]
+        },
+        {
+          "slot": 20,
+          "slug": "6a0235_c92e985d02de48e385dbaa6a2dbead8f~mv2.jpg",
+          "title": "Sérgio Bruno 2",
+          "captionSha256": "0eacc492fc2c0f241e49b8998afed065cdd9e907ae1e6479ddbe434397ca35af",
+          "declaredPixels": [
+            6388,
+            3557
+          ]
+        },
+        {
+          "slot": 21,
+          "slug": "d3d205_c5953374768c4a4db98099f41fadd756~mv2.png",
+          "title": "Sectores Sergio Bruno 1 e 2 - descrição das vias",
+          "captionSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "declaredPixels": [
+            1842,
+            1084
+          ]
+        },
+        {
+          "slot": 22,
+          "slug": "d3d205_c9c3ae67598a427ebbf6a70f0a106df2~mv2.jpg",
+          "title": "Sector Baieta",
+          "captionSha256": "a81d13afd0094d378274a2e1b570c819b4658f8c05ee964b86d340dc4cb7aa51",
+          "declaredPixels": [
+            2297,
+            1523
+          ]
+        },
+        {
+          "slot": 23,
+          "slug": "d3d205_879c05f50fca42589b05b683d2f925be~mv2.jpg",
+          "title": "Boulder da Baieta ",
+          "captionSha256": "a265185ddf4951c8367ff9d091282f2661da5ceeaede00fbd6a5717fbf642c77",
+          "declaredPixels": [
+            1680,
+            571
+          ]
+        },
+        {
+          "slot": 24,
+          "slug": "d3d205_31a817856a32448dbf788dfc0d84a278~mv2.jpg",
+          "title": "Bloco para ancoragem",
+          "captionSha256": "4253b874435673e7fbef958a56e31c750d16c8d4fd2fceb0ad4e4647846e9055",
+          "declaredPixels": [
+            1645,
+            1125
+          ]
+        },
+        {
+          "slot": 25,
+          "slug": "d3d205_d76d6f299bd0408fb60e4322c767624b~mv2.jpeg",
+          "title": "Cartaz Encontro Vertical 89",
+          "captionSha256": "3f22bf417a46efe507af32259f67cdeebc8285b0b9accd1f84ec145aff300252",
+          "declaredPixels": [
+            1536,
+            2048
+          ]
+        },
+        {
+          "slot": 26,
+          "slug": "d3d205_a017ebb34fc649a38d259e223edeb5a7~mv2.png",
+          "title": "Jorge Matos",
+          "captionSha256": "429bef01e83d38f5d19867c31309786459a4adb2cc2e23a1c6b9ffaa7a3463dc",
+          "declaredPixels": [
+            476,
+            654
+          ]
+        },
+        {
+          "slot": 27,
+          "slug": "d3d205_d4f3f1b1192840298b583c861225b626~mv2.png",
+          "title": "Paulo Alves - Normal",
+          "captionSha256": "9882002e1996ba90fa8ce67c282d54afdb1fbd33fb25afd233a105fabdc60bb4",
+          "declaredPixels": [
+            478,
+            712
+          ]
+        },
+        {
+          "slot": 28,
+          "slug": "d3d205_39b47122119549c2bc0e593906dc3bb5~mv2.png",
+          "title": "Paulo Alves - Transatlântica",
+          "captionSha256": "3041807294cb5d57dff994a1574bc483aebbd79f3ecf2443dc70eb4dc353dbcb",
+          "declaredPixels": [
+            468,
+            658
+          ]
+        },
+        {
+          "slot": 29,
+          "slug": "d3d205_daa2f569c47f4cd2ae38c9de645ab194~mv2.png",
+          "title": "Vasco Pedroso",
+          "captionSha256": "ed587e20f741233e3bd894217b0ba895ef4bfdcc6fcd7b3762ae4928289df94a",
+          "declaredPixels": [
+            472,
+            624
+          ]
+        },
+        {
+          "slot": 30,
+          "slug": "d3d205_595ac93630fe43139a7bd4245ef05908~mv2.png",
+          "title": "Francisco Silva",
+          "captionSha256": "8ec21a92120e3a405c0e05b1755e480ea3c68cb9139769f8f567dbd222107032",
+          "declaredPixels": [
+            470,
+            418
+          ]
+        },
+        {
+          "slot": 31,
+          "slug": "d3d205_301a31ea369e4e509a6f13b2bea110d1~mv2.jpg",
+          "title": "Schiappa Espinhaço",
+          "captionSha256": "e9a3f2fdd23ef8a100be167b80cad1c36c0434082a9be47d02cf65a45cd72737",
+          "declaredPixels": [
+            960,
+            640
+          ]
+        },
+        {
+          "slot": 32,
+          "slug": "d3d205_a45b4e0bf9464d2b8b0c48d7e15fb73f~mv2.jpg",
+          "title": "Paulo Roxo - Olhos Tristes",
+          "captionSha256": "a17988c651eff48a8b15522ef273eb19a403d00d528eb4806ade374e66b980c5",
+          "declaredPixels": [
+            400,
+            300
+          ]
+        },
+        {
+          "slot": 33,
+          "slug": "d3d205_1f498fe7efcd4f2a8a9cec78002628ac~mv2.png",
+          "title": "Nuno Pinheiro no Espinhaço",
+          "captionSha256": "5a048692eb5ce46bc3d3bbf55a7112ce65aaffd4305c45749a541bb5f3ad93b7",
+          "declaredPixels": [
+            2392,
+            1712
+          ]
+        },
+        {
+          "slot": 34,
+          "slug": "d3d205_c46dd47d5fcc4b069b61e2238bc3182e~mv2.jpg",
+          "title": "Filipe Costa e Silva na Normal",
+          "captionSha256": "0c1de6dbe278218fcbee0b391761e405c10b0c8228c7bb66692763a013c0861e",
+          "declaredPixels": [
+            240,
+            320
+          ]
+        },
+        {
+          "slot": 35,
+          "slug": "d3d205_c748bfe920d1421f9ca6c0fca99780ce~mv2.jpg",
+          "title": "Palácio da Lua",
+          "captionSha256": "0f78380b862127ba10d773dae37e3e57a0dbbf3cf73487da83bb0f90392f463d",
+          "declaredPixels": [
+            240,
+            320
+          ]
+        },
+        {
+          "slot": 36,
+          "slug": "d3d205_83fddcf3e77a44e7aaecd82dfcbc4ca9~mv2.jpg",
+          "title": "Paulo Roxo - Lunática",
+          "captionSha256": "32f7f0ebebaad9afe8ae09ca67195bd0b9d56e94cef763f8c555634ebb9d04da",
+          "declaredPixels": [
+            240,
+            320
+          ]
+        },
+        {
+          "slot": 37,
+          "slug": "d3d205_32a3001c88df4301923d140619ab831f~mv2.jpg",
+          "title": "Isabel Boavida - Palácio da Lua ",
+          "captionSha256": "1d504def5f457b8bd0684c1627e214f7fd21b9e7a4b4a51776c879bb9d660f75",
+          "declaredPixels": [
+            240,
+            320
+          ]
+        },
+        {
+          "slot": 38,
+          "slug": "d3d205_6e0fe6d63a864725b568e56dac196e6a~mv2.jpg",
+          "title": "Paulo Roxo - Palácio da Lua ",
+          "captionSha256": "92bb5301f851c28b8df5e2d4f13f648d103eadd2f31e1f4dd4a9e032affe0a49",
+          "declaredPixels": [
+            240,
+            320
+          ]
+        },
+        {
+          "slot": 39,
+          "slug": "d3d205_4478ab99d37d4f4a971ff154a12cc65e~mv2.jpg",
+          "title": "Miguel Grillo - Palácio da Lua ",
+          "captionSha256": "e20208172ccf9e335cc2741734187b36fcaa7bf6200a7eed7dea4f39cf94182a",
+          "declaredPixels": [
+            240,
+            320
+          ]
+        },
+        {
+          "slot": 40,
+          "slug": "d3d205_ebcd268b5b864c47a6ff32bcb75c6c05~mv2.jpeg",
+          "title": "Croqui nomadas do vento ",
+          "captionSha256": "ac4c6292288ef5d42fd53b0b3b57f37c1fc26ecc8083ed664a4dada107c91a0a",
+          "declaredPixels": [
+            816,
+            1170
+          ]
+        },
+        {
+          "slot": 41,
+          "slug": "d3d205_09e68d9c83ef4bccb523ab33c33865e8~mv2.jpg",
+          "title": "Vias escalada espinhaço FS",
+          "captionSha256": "223430b56c8bb593e46efa3595eed6eedf65e1ce3c4d46d89468a5606b586c2a",
+          "declaredPixels": [
+            1411,
+            1244
+          ]
+        },
+        {
+          "slot": 42,
+          "slug": "d3d205_55f05d8ceed249dfbe6c0d1dee4ccb99~mv2.gif",
+          "title": "Espinhaço vertigem mag",
+          "captionSha256": "027965213d2eeda975c984afb7bf186ce5694b537a7b584787ffa4a2397d63e6",
+          "declaredPixels": [
+            873,
+            617
+          ]
+        },
+        {
+          "slot": 43,
+          "slug": "d3d205_cc8668a0fc084beb8022ffad6a4db338~mv2.png",
+          "title": "Croqui antigo Espinhaço",
+          "captionSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "declaredPixels": [
+            1344,
+            1840
+          ]
+        }
+      ],
+      "capturedSectorItems": 25,
+      "oldInventoryMarkedComplete": true,
+      "oldGalleryCaptionRecords": 0
+    }
+  },
+  "originals": {
+    "d3d205_98435fa0f4d14d70a63511266f161ff4~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_98435fa0f4d14d70a63511266f161ff4~mv2.jpg/v1/fit/w_4732,h_3141,q_90,enc_avif,quality_auto/d3d205_98435fa0f4d14d70a63511266f161ff4~mv2.jpg",
+        "bodySha256": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+        "bytes": 2178169,
+        "format": "JPEG",
+        "pixels": [
+          4732,
+          3139
+        ],
+        "normalizedSha256": "c2f000faa08ed18b37694407e49e8bb1d9231c35024b492be29a5bf90fb7c125"
+      }
+    ],
+    "6a0235_1fef461180b7427b8e38bf8f0435929e~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/6a0235_1fef461180b7427b8e38bf8f0435929e~mv2.jpg/v1/fit/w_4588,h_3052,q_90,enc_avif,quality_auto/6a0235_1fef461180b7427b8e38bf8f0435929e~mv2.jpg",
+        "bodySha256": "4caa49ed8847e523ddb9299e40c39193b9706eede50ba27dbb9c46705317a2f3",
+        "bytes": 2647447,
+        "format": "JPEG",
+        "pixels": [
+          4588,
+          3050
+        ],
+        "normalizedSha256": "e53392c0c4ddeb38f3ef7455c4bdc7cadc166bbf2b81ac92208bd1d80114220c"
+      },
+      {
+        "url": "https://static.wixstatic.com/media/6a0235_1fef461180b7427b8e38bf8f0435929e~mv2.jpg/v1/fit/w_4987,h_2808,q_90,enc_avif,quality_auto/6a0235_1fef461180b7427b8e38bf8f0435929e~mv2.jpg",
+        "bodySha256": "725f07964ce0867e277bea4c1033c531e146af7815550db469ffc77b46eca71c",
+        "bytes": 2354749,
+        "format": "JPEG",
+        "pixels": [
+          4223,
+          2808
+        ],
+        "normalizedSha256": "ac232c973d76e6043a05f803d7c5cb97f0f85489a20e34b2cb200fd421afcd05"
+      }
+    ],
+    "6a0235_f0673ddb850e4669b40283c51b777c3b~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/6a0235_f0673ddb850e4669b40283c51b777c3b~mv2.jpg/v1/fit/w_4800,h_3690,q_90,enc_avif,quality_auto/6a0235_f0673ddb850e4669b40283c51b777c3b~mv2.jpg",
+        "bodySha256": "908ff51da1dda140af6e78e4535cfd8e5a9e2b23733408925c7f83bcf3b35fa1",
+        "bytes": 2727515,
+        "format": "JPEG",
+        "pixels": [
+          4800,
+          3687
+        ],
+        "normalizedSha256": "df9b416def40159719fac78963d5bcaec189c1d22c6516438be8bd4127682e0d"
+      }
+    ],
+    "d3d205_d1b85b2ff1f94f0e8eeac3879e9cf915~mv2.png": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_d1b85b2ff1f94f0e8eeac3879e9cf915~mv2.png/v1/fit/w_1878,h_1184,q_90,enc_avif,quality_auto/d3d205_d1b85b2ff1f94f0e8eeac3879e9cf915~mv2.png",
+        "bodySha256": "28a19acbe6c09c5d8b2e3a6df258816b6d0e7acd43314cc23520ff0feb78a947",
+        "bytes": 375454,
+        "format": "PNG",
+        "pixels": [
+          1878,
+          1182
+        ],
+        "normalizedSha256": "83eb96dcc290de242ad8a18203b3331d83fe86d09466d7e6948609c13d1940a4"
+      }
+    ],
+    "d3d205_6339924772b9401ca2c7967fea16fabe~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_6339924772b9401ca2c7967fea16fabe~mv2.jpg/v1/fit/w_2303,h_1416,q_90,enc_avif,quality_auto/d3d205_6339924772b9401ca2c7967fea16fabe~mv2.jpg",
+        "bodySha256": "191976938e703c32aba652ccdde11f0cadaf54d1023b116a898b3a5a7584b0c3",
+        "bytes": 504195,
+        "format": "JPEG",
+        "pixels": [
+          2301,
+          1416
+        ],
+        "normalizedSha256": "a6f0df1516b7497b33ff964c352f172c4fb2a28b082a3a413f223424957dbd0e"
+      }
+    ],
+    "d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg/v1/fit/w_6589,h_4392,q_90,enc_avif,quality_auto/d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg",
+        "bodySha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+        "bytes": 3742775,
+        "format": "JPEG",
+        "pixels": [
+          6587,
+          4392
+        ],
+        "normalizedSha256": "f8dd7176845b80d21a15aa9b870803c44c0b23859f6393ff0081e20b9a67aadb"
+      }
+    ],
+    "d3d205_bd82928fe6cf46689178291d7fe71138~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_bd82928fe6cf46689178291d7fe71138~mv2.jpg/v1/fit/w_4800,h_3845,q_90,enc_avif,quality_auto/d3d205_bd82928fe6cf46689178291d7fe71138~mv2.jpg",
+        "bodySha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+        "bytes": 3809523,
+        "format": "JPEG",
+        "pixels": [
+          4798,
+          3845
+        ],
+        "normalizedSha256": "946d71dd7ea089e83a4a4245958291120691fd2e1638d059294cdc454cf8bd87"
+      }
+    ],
+    "6a0235_ade32b65d8044815a8b258bfa6771874~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/6a0235_ade32b65d8044815a8b258bfa6771874~mv2.jpg/v1/fit/w_4800,h_4655,q_90,enc_avif,quality_auto/6a0235_ade32b65d8044815a8b258bfa6771874~mv2.jpg",
+        "bodySha256": "2c6722be29461da9c5cd279d6292b6dbf478146a9ec4c8b7709d5945ed7b07bf",
+        "bytes": 4310344,
+        "format": "JPEG",
+        "pixels": [
+          4799,
+          4655
+        ],
+        "normalizedSha256": "a763886cf658031aba0a883bd20c7624b55be11f56cb3e92cec94bd33d24c4b3"
+      }
+    ],
+    "d3d205_b5328cec220c4331a169373342aff757~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_b5328cec220c4331a169373342aff757~mv2.jpg/v1/fit/w_2305,h_1709,q_90,enc_avif,quality_auto/d3d205_b5328cec220c4331a169373342aff757~mv2.jpg",
+        "bodySha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+        "bytes": 982036,
+        "format": "JPEG",
+        "pixels": [
+          2303,
+          1709
+        ],
+        "normalizedSha256": "0e6f90ed0e050c2d3179fb25e4b57bafa18a5712e39a2b92a346b15faeee9e75"
+      },
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_b5328cec220c4331a169373342aff757~mv2.jpg/v1/fit/w_2645,h_1489,q_90,enc_avif,quality_auto/d3d205_b5328cec220c4331a169373342aff757~mv2.jpg",
+        "bodySha256": "1c4bbb5b98c9b6d64825285922fa569bbf91437062f3297c866640228b5cafa0",
+        "bytes": 805128,
+        "format": "JPEG",
+        "pixels": [
+          2007,
+          1489
+        ],
+        "normalizedSha256": "e0b5c829472aadd92161844cf85d39d8b7f480398d55276ccf26a5c6ee7df38b"
+      }
+    ],
+    "d3d205_889201a008554d43bfd4928610678df7~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_889201a008554d43bfd4928610678df7~mv2.jpg/v1/fit/w_2263,h_1699,q_90,enc_avif,quality_auto/d3d205_889201a008554d43bfd4928610678df7~mv2.jpg",
+        "bodySha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+        "bytes": 1015634,
+        "format": "JPEG",
+        "pixels": [
+          2263,
+          1697
+        ],
+        "normalizedSha256": "422859aa8a90314ad9fc9c6942048e1879c8adddf4830691c0057cced9ef7121"
+      },
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_889201a008554d43bfd4928610678df7~mv2.jpg/v1/fit/w_2613,h_1471,q_90,enc_avif,quality_auto/d3d205_889201a008554d43bfd4928610678df7~mv2.jpg",
+        "bodySha256": "d2afa6e3a181c06ca013ae4837233ea7f8c518e2554e4fc8e2bd19307c302a44",
+        "bytes": 846914,
+        "format": "JPEG",
+        "pixels": [
+          1961,
+          1471
+        ],
+        "normalizedSha256": "2447feb4fd3ff9ddc1c7d8151f3637e8e0553cc30d9cde28285486e9f528751b"
+      }
+    ],
+    "d3d205_dfc33e6279304facb1556037b701a4f1~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_dfc33e6279304facb1556037b701a4f1~mv2.jpg/v1/fit/w_2274,h_1710,q_90,enc_avif,quality_auto/d3d205_dfc33e6279304facb1556037b701a4f1~mv2.jpg",
+        "bodySha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+        "bytes": 818787,
+        "format": "JPEG",
+        "pixels": [
+          2274,
+          1708
+        ],
+        "normalizedSha256": "fc8747f20d51513c5d0df7206ed88b060024c14b2e908955d3c2af523548d2ce"
+      },
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_dfc33e6279304facb1556037b701a4f1~mv2.jpg/v1/fit/w_2628,h_1480,q_90,enc_avif,quality_auto/d3d205_dfc33e6279304facb1556037b701a4f1~mv2.jpg",
+        "bodySha256": "a511c9dac8713f07dcdad0f130add1463cb8391008b702aa818d413649f35762",
+        "bytes": 670781,
+        "format": "JPEG",
+        "pixels": [
+          1969,
+          1480
+        ],
+        "normalizedSha256": "84a25b310555b32e6c4e69805a7e6572d60a748783c8a706a2ec598cabb67f33"
+      }
+    ],
+    "d3d205_87ba93e3299c4b5fa62ff54c87e23582~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_87ba93e3299c4b5fa62ff54c87e23582~mv2.jpg/v1/fit/w_2076,h_1684,q_90,enc_avif,quality_auto/d3d205_87ba93e3299c4b5fa62ff54c87e23582~mv2.jpg",
+        "bodySha256": "2f808ba5b3d8799464bd3b0109989f9c52c179167fbdaa35eeb655a3bec35423",
+        "bytes": 1020594,
+        "format": "JPEG",
+        "pixels": [
+          2076,
+          1683
+        ],
+        "normalizedSha256": "8ff7eb8d4b7a3fa2a4301e5e636ba0d23bdbd83279b61cb85c4cbb086e96da53"
+      },
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_87ba93e3299c4b5fa62ff54c87e23582~mv2.jpg/v1/fit/w_2492,h_1403,q_90,enc_avif,quality_auto/d3d205_87ba93e3299c4b5fa62ff54c87e23582~mv2.jpg",
+        "bodySha256": "a6fc7193dab1866afbb7fcc3a192773b9ca5be36dfcbb182c50f89e0033eeede",
+        "bytes": 777437,
+        "format": "JPEG",
+        "pixels": [
+          1730,
+          1403
+        ],
+        "normalizedSha256": "7b098dbc42a8eeb315a02dc54ca1f50b68d1f844f2883ab86f1d4bf4877cd44a"
+      }
+    ],
+    "d3d205_ec6fde45bc1f4815a60ee6cfef1e3dbb~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_ec6fde45bc1f4815a60ee6cfef1e3dbb~mv2.jpg/v1/fit/w_2277,h_1698,q_90,enc_avif,quality_auto/d3d205_ec6fde45bc1f4815a60ee6cfef1e3dbb~mv2.jpg",
+        "bodySha256": "c6a2e08c41d64b40dedf6cf4f0b448534a1420659091d77dc0c775bc27a6ac24",
+        "bytes": 891499,
+        "format": "JPEG",
+        "pixels": [
+          2276,
+          1698
+        ],
+        "normalizedSha256": "9560ee05d8cac885ec5309b00549edf6a2066d4a0c47678e83b864001860550d"
+      },
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_ec6fde45bc1f4815a60ee6cfef1e3dbb~mv2.jpg/v1/fit/w_2621,h_1476,q_90,enc_avif,quality_auto/d3d205_ec6fde45bc1f4815a60ee6cfef1e3dbb~mv2.jpg",
+        "bodySha256": "73e456769aa22db01ecb8951183d5ecd8da492c7715629d44d9028207f34b238",
+        "bytes": 735841,
+        "format": "JPEG",
+        "pixels": [
+          1979,
+          1476
+        ],
+        "normalizedSha256": "e4ca53c2d35bd2bb8c345ba0260676487c410813b35f88cc069cd34c9217f0b3"
+      }
+    ],
+    "d3d205_5dfd452be904484abbd998884ef7041f~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_5dfd452be904484abbd998884ef7041f~mv2.jpg/v1/fit/w_2269,h_1699,q_90,enc_avif,quality_auto/d3d205_5dfd452be904484abbd998884ef7041f~mv2.jpg",
+        "bodySha256": "7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9",
+        "bytes": 908285,
+        "format": "JPEG",
+        "pixels": [
+          2268,
+          1699
+        ],
+        "normalizedSha256": "e7f77887c098d9f946b670e8e908d260284853d8362a472b76b6ceaf9eacbd52"
+      },
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_5dfd452be904484abbd998884ef7041f~mv2.jpg/v1/fit/w_2617,h_1473,q_90,enc_avif,quality_auto/d3d205_5dfd452be904484abbd998884ef7041f~mv2.jpg",
+        "bodySha256": "4464cafa799d95db86a71f3dd5cba9c3ddd62d4d0a27636f7c22be88f94d1aca",
+        "bytes": 745974,
+        "format": "JPEG",
+        "pixels": [
+          1966,
+          1473
+        ],
+        "normalizedSha256": "c3b44c280ed1649919a51915e39162ef8ac4e2b9cbd81e03b00c06e70428ee28"
+      }
+    ],
+    "d3d205_e1490bbb94534a9dbf5c264cf82f8e05~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_e1490bbb94534a9dbf5c264cf82f8e05~mv2.jpg/v1/fit/w_2340,h_1757,q_90,enc_avif,quality_auto/d3d205_e1490bbb94534a9dbf5c264cf82f8e05~mv2.jpg",
+        "bodySha256": "60eb2fec25fcae56ded762c94c40262ecee4f86c13d0e6fb9da0ae326b767e47",
+        "bytes": 1220027,
+        "format": "JPEG",
+        "pixels": [
+          2340,
+          1756
+        ],
+        "normalizedSha256": "cf00f455ddbca2d0d375b22c4f249670c49601b48e25a3cd3a4a7ed05ef60e0c"
+      },
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_e1490bbb94534a9dbf5c264cf82f8e05~mv2.jpg/v1/fit/w_2702,h_1521,q_90,enc_avif,quality_auto/d3d205_e1490bbb94534a9dbf5c264cf82f8e05~mv2.jpg",
+        "bodySha256": "a8a3b67fce1d4f16adb7b1890e3acefa4d94ec4f81b232bd6b6dc27f1d344ebd",
+        "bytes": 977957,
+        "format": "JPEG",
+        "pixels": [
+          2026,
+          1521
+        ],
+        "normalizedSha256": "6fa9090aec3792467b469404a7a9d2076583d08d399d151d9ada54080199d3d0"
+      }
+    ],
+    "d3d205_ced6cc386c82457dbc8b76e58ba7d75c~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_ced6cc386c82457dbc8b76e58ba7d75c~mv2.jpg/v1/fit/w_6286,h_4190,q_90,enc_avif,quality_auto/d3d205_ced6cc386c82457dbc8b76e58ba7d75c~mv2.jpg",
+        "bodySha256": "bd36db2c18e6ece91c08d5d5a7dc9c2498d67874b0eecae24e1c8c328279f9da",
+        "bytes": 5731105,
+        "format": "JPEG",
+        "pixels": [
+          6286,
+          4186
+        ],
+        "normalizedSha256": "d81c24c46433a57d6aed972a9ae658507e66165086395d2aa97cc108fbdd611f"
+      }
+    ],
+    "6a0235_eaa09857819a49f19016c86a54742ba8~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/6a0235_eaa09857819a49f19016c86a54742ba8~mv2.jpg/v1/fit/w_2167,h_2349,q_90,enc_avif,quality_auto/6a0235_eaa09857819a49f19016c86a54742ba8~mv2.jpg",
+        "bodySha256": "f5616f30bf99d48838713beaf9a3afb30fbce59f628a4ffe81258112067b7827",
+        "bytes": 1344506,
+        "format": "JPEG",
+        "pixels": [
+          2167,
+          2348
+        ],
+        "normalizedSha256": "705a97a8d6d07b7d53a85d58c1537a429ba9b440e9907e1b1f570d15c6f0a055"
+      }
+    ],
+    "d3d205_d01c0a897a954b53a2dd1e346ccbe90d~mv2.png": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_d01c0a897a954b53a2dd1e346ccbe90d~mv2.png/v1/fit/w_1810,h_778,q_90,enc_avif,quality_auto/d3d205_d01c0a897a954b53a2dd1e346ccbe90d~mv2.png",
+        "bodySha256": "e1851538bc16dd0742bd67d72c67bdc8ed17e1396af7b52ead8cb2eb1b655032",
+        "bytes": 248921,
+        "format": "PNG",
+        "pixels": [
+          1810,
+          777
+        ],
+        "normalizedSha256": "f9f296cee6645ca28315c776d200624954e4ccb467d1312d57f3e43c124bdd8d"
+      }
+    ],
+    "6a0235_7fea1fadd5bc4009be5f9d5e1cd6e89a~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/6a0235_7fea1fadd5bc4009be5f9d5e1cd6e89a~mv2.jpg/v1/fit/w_4800,h_3590,q_90,enc_avif,quality_auto/6a0235_7fea1fadd5bc4009be5f9d5e1cd6e89a~mv2.jpg",
+        "bodySha256": "a39bd62f0ac2e60fabbdbe7007bc2a691dacf538cbf0d9a79e4c8f49b7885195",
+        "bytes": 2837883,
+        "format": "JPEG",
+        "pixels": [
+          4800,
+          3588
+        ],
+        "normalizedSha256": "4525e1e056566a1b9ecd2aa4ea6e26a6ee0d361f2a74274b548da1e69c182da9"
+      }
+    ],
+    "6a0235_c92e985d02de48e385dbaa6a2dbead8f~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/6a0235_c92e985d02de48e385dbaa6a2dbead8f~mv2.jpg/v1/fit/w_6387,h_3557,q_90,enc_avif,quality_auto/6a0235_c92e985d02de48e385dbaa6a2dbead8f~mv2.jpg",
+        "bodySha256": "7fc3f04e9500bc0a9bcd9569125f8695d1a4f554093a42ddf802ac061e286945",
+        "bytes": 3630883,
+        "format": "JPEG",
+        "pixels": [
+          6387,
+          3556
+        ],
+        "normalizedSha256": "d7c8a5df47f63b32d98a5f3f02c926829a163208151a062c176d4071befe9fb0"
+      }
+    ],
+    "d3d205_c5953374768c4a4db98099f41fadd756~mv2.png": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_c5953374768c4a4db98099f41fadd756~mv2.png/v1/fit/w_1841,h_1084,q_90,enc_avif,quality_auto/d3d205_c5953374768c4a4db98099f41fadd756~mv2.png",
+        "bodySha256": "806b5c7a743a3fb3ff394232185ab0945000bbf048638df8f4c0f8cdf1ad0d82",
+        "bytes": 519275,
+        "format": "PNG",
+        "pixels": [
+          1841,
+          1083
+        ],
+        "normalizedSha256": "9e3d3b36a9028a8b764cac1c879888dc62625037c3f0f4d4c12d1dcad9ab8d1c"
+      }
+    ],
+    "d3d205_c9c3ae67598a427ebbf6a70f0a106df2~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_c9c3ae67598a427ebbf6a70f0a106df2~mv2.jpg/v1/fit/w_2296,h_1522,q_90,enc_avif,quality_auto/d3d205_c9c3ae67598a427ebbf6a70f0a106df2~mv2.jpg",
+        "bodySha256": "af733182e55607d748024d8997ae41c1c8c63089f2ed367593acc1e56285acc8",
+        "bytes": 1033196,
+        "format": "JPEG",
+        "pixels": [
+          2295,
+          1522
+        ],
+        "normalizedSha256": "2e3ba4fd8ad1e9ed8c99e50de40c91fdf1b1c7285d59c6ff341a0a6c5affb263"
+      }
+    ],
+    "d3d205_879c05f50fca42589b05b683d2f925be~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_879c05f50fca42589b05b683d2f925be~mv2.jpg/v1/fit/w_1680,h_571,q_90,enc_avif,quality_auto/d3d205_879c05f50fca42589b05b683d2f925be~mv2.jpg",
+        "bodySha256": "7a4551ae74957da7980141969eb02687079b8191ddbb00bec39674b0736a713b",
+        "bytes": 178842,
+        "format": "JPEG",
+        "pixels": [
+          1680,
+          571
+        ],
+        "normalizedSha256": "1be6be010102cc66b27580617ce2610e1e8468428171c0a7285c85a71544107a"
+      }
+    ],
+    "d3d205_31a817856a32448dbf788dfc0d84a278~mv2.jpg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_31a817856a32448dbf788dfc0d84a278~mv2.jpg/v1/fit/w_1644,h_1124,q_90,enc_avif,quality_auto/d3d205_31a817856a32448dbf788dfc0d84a278~mv2.jpg",
+        "bodySha256": "8e1461d39b4e58125b5368cb9eef3b3de18d7177fee2a4e4cf706d04f5735cc4",
+        "bytes": 473944,
+        "format": "JPEG",
+        "pixels": [
+          1643,
+          1124
+        ],
+        "normalizedSha256": "dc9608f128eebd0c0af61fe6a72f226faee39d068e52e60cd223a6c0264485bf"
+      }
+    ],
+    "d3d205_d76d6f299bd0408fb60e4322c767624b~mv2.jpeg": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_d76d6f299bd0408fb60e4322c767624b~mv2.jpeg/v1/fit/w_1536,h_2048,q_90,enc_avif,quality_auto/d3d205_d76d6f299bd0408fb60e4322c767624b~mv2.jpeg",
+        "bodySha256": "ba4df8a5f793e08b1d4242423f031cec6fb8cf1cba9871284685ff9ec65c435f",
+        "bytes": 434257,
+        "format": "JPEG",
+        "pixels": [
+          1536,
+          2048
+        ],
+        "normalizedSha256": "8194157122f9aa7df250e2e177043055a0f3d9b60e28374c20877308c2e9828f"
+      }
+    ],
+    "d3d205_a017ebb34fc649a38d259e223edeb5a7~mv2.png": [],
+    "d3d205_d4f3f1b1192840298b583c861225b626~mv2.png": [],
+    "d3d205_39b47122119549c2bc0e593906dc3bb5~mv2.png": [],
+    "d3d205_daa2f569c47f4cd2ae38c9de645ab194~mv2.png": [],
+    "d3d205_595ac93630fe43139a7bd4245ef05908~mv2.png": [],
+    "d3d205_301a31ea369e4e509a6f13b2bea110d1~mv2.jpg": [],
+    "d3d205_a45b4e0bf9464d2b8b0c48d7e15fb73f~mv2.jpg": [],
+    "d3d205_1f498fe7efcd4f2a8a9cec78002628ac~mv2.png": [],
+    "d3d205_c46dd47d5fcc4b069b61e2238bc3182e~mv2.jpg": [],
+    "d3d205_c748bfe920d1421f9ca6c0fca99780ce~mv2.jpg": [],
+    "d3d205_83fddcf3e77a44e7aaecd82dfcbc4ca9~mv2.jpg": [],
+    "d3d205_32a3001c88df4301923d140619ab831f~mv2.jpg": [],
+    "d3d205_6e0fe6d63a864725b568e56dac196e6a~mv2.jpg": [],
+    "d3d205_4478ab99d37d4f4a971ff154a12cc65e~mv2.jpg": [],
+    "d3d205_ebcd268b5b864c47a6ff32bcb75c6c05~mv2.jpeg": [],
+    "d3d205_09e68d9c83ef4bccb523ab33c33865e8~mv2.jpg": [],
+    "d3d205_55f05d8ceed249dfbe6c0d1dee4ccb99~mv2.gif": [
+      {
+        "url": "https://static.wixstatic.com/media/d3d205_55f05d8ceed249dfbe6c0d1dee4ccb99~mv2.gif/v1/fit/w_873,h_617,q_90,enc_avif,quality_auto/d3d205_55f05d8ceed249dfbe6c0d1dee4ccb99~mv2.gif",
+        "bodySha256": "1300f04665b6f035a3cafe0cde19da3793a88711a5924e8c9ae1fc12a090dfea",
+        "bytes": 408916,
+        "format": "GIF",
+        "pixels": [
+          873,
+          617
+        ],
+        "normalizedSha256": "7b78b647f234606b2586b62d30187ce71c8a5ba355148259a23c7ec4edc66d9d"
+      }
+    ],
+    "d3d205_cc8668a0fc084beb8022ffad6a4db338~mv2.png": []
+  },
+  "missing": [
+    "d3d205_a017ebb34fc649a38d259e223edeb5a7~mv2.png",
+    "d3d205_d4f3f1b1192840298b583c861225b626~mv2.png",
+    "d3d205_39b47122119549c2bc0e593906dc3bb5~mv2.png",
+    "d3d205_daa2f569c47f4cd2ae38c9de645ab194~mv2.png",
+    "d3d205_595ac93630fe43139a7bd4245ef05908~mv2.png",
+    "d3d205_301a31ea369e4e509a6f13b2bea110d1~mv2.jpg",
+    "d3d205_a45b4e0bf9464d2b8b0c48d7e15fb73f~mv2.jpg",
+    "d3d205_1f498fe7efcd4f2a8a9cec78002628ac~mv2.png",
+    "d3d205_c46dd47d5fcc4b069b61e2238bc3182e~mv2.jpg",
+    "d3d205_c748bfe920d1421f9ca6c0fca99780ce~mv2.jpg",
+    "d3d205_83fddcf3e77a44e7aaecd82dfcbc4ca9~mv2.jpg",
+    "d3d205_32a3001c88df4301923d140619ab831f~mv2.jpg",
+    "d3d205_6e0fe6d63a864725b568e56dac196e6a~mv2.jpg",
+    "d3d205_4478ab99d37d4f4a971ff154a12cc65e~mv2.jpg",
+    "d3d205_ebcd268b5b864c47a6ff32bcb75c6c05~mv2.jpeg",
+    "d3d205_09e68d9c83ef4bccb523ab33c33865e8~mv2.jpg",
+    "d3d205_cc8668a0fc084beb8022ffad6a4db338~mv2.png"
+  ]
+}
