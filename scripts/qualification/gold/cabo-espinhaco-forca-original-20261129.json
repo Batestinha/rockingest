@@ -1,0 +1,179 @@
+{
+  "schema": "rockingest.coloured-topo-control.v1",
+  "scope": "Original Força na Verga photograph in the sealed Espinhaço gallery, slot 1. Points are centre positions on the printed route, ordered from its numbered disc to its top anchor disc.",
+  "galleryReferenceSha256": "8eeefcb59db1e380d2dbf59cefd3834869dc8bb20619f20aeff45919aaf523a9",
+  "coordinateFrame": {
+    "width": 1000,
+    "height": 663,
+    "origin": "top left",
+    "distanceTolerancePixels": 9
+  },
+  "routes": [
+    {
+      "label": "1",
+      "photoGrade": "6b+",
+      "points": [
+        [
+          170,
+          418
+        ],
+        [
+          182,
+          336
+        ],
+        [
+          204,
+          267
+        ],
+        [
+          213,
+          212
+        ],
+        [
+          210,
+          168
+        ]
+      ]
+    },
+    {
+      "label": "2",
+      "photoGrade": "6c",
+      "points": [
+        [
+          224,
+          458
+        ],
+        [
+          236,
+          389
+        ],
+        [
+          244,
+          301
+        ],
+        [
+          251,
+          214
+        ],
+        [
+          255,
+          168
+        ]
+      ]
+    },
+    {
+      "label": "3",
+      "photoGrade": "6c+",
+      "points": [
+        [
+          312,
+          490
+        ],
+        [
+          326,
+          407
+        ],
+        [
+          339,
+          339
+        ],
+        [
+          322,
+          302
+        ],
+        [
+          351,
+          250
+        ],
+        [
+          359,
+          224
+        ],
+        [
+          339,
+          165
+        ]
+      ]
+    },
+    {
+      "label": "4",
+      "photoGrade": "6b",
+      "points": [
+        [
+          420,
+          523
+        ],
+        [
+          401,
+          445
+        ],
+        [
+          433,
+          387
+        ],
+        [
+          456,
+          347
+        ],
+        [
+          455,
+          277
+        ],
+        [
+          477,
+          225
+        ],
+        [
+          479,
+          159
+        ]
+      ]
+    },
+    {
+      "label": "5",
+      "photoGrade": "6b+",
+      "points": [
+        [
+          669,
+          547
+        ],
+        [
+          653,
+          457
+        ],
+        [
+          631,
+          366
+        ],
+        [
+          638,
+          298
+        ],
+        [
+          632,
+          249
+        ],
+        [
+          609,
+          204
+        ],
+        [
+          594,
+          171
+        ]
+      ]
+    }
+  ],
+  "conflictingTableGrades": [
+    {
+      "label": "4",
+      "table": "6b+",
+      "photo": "6b"
+    },
+    {
+      "label": "5",
+      "table": "6b",
+      "photo": "6b+"
+    }
+  ]
+}
