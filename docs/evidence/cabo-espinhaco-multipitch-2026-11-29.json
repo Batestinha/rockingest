@@ -1,0 +1,1064 @@
+{
+  "scope": "One isolated empty-receiver foreground import of the 43 Espinhaço placements. Lunática was reserved for the first independent score.",
+  "candidateCommit": "6ac828da805b3bf248ec6b3dc4b8019a0951dc7b",
+  "observerCommit": "373bca46d99a08bea3ccf33a34d1cd9c1c532867",
+  "goldFreezeCommit": "9a45f5dc15e86de5a6c58ffef1a8355305290dce",
+  "goldSha256": "81cbdb1ac9533aa2232bda39923b171cc4e093eec40f4159ffed17502ade9e71",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "tolerancePixels": 9,
+  "frameWidth": 1000,
+  "emptyOwner": {
+    "observedAt": "2026-11-29T21:59:54.543688+00:00",
+    "records": 0,
+    "climbDeliveries": 0
+  },
+  "foregroundStarted": "2026-11-29T22:14:27Z",
+  "foregroundEnded": "2026-11-29T22:24:02Z",
+  "previous": {
+    "sourceClimbs": 102,
+    "received": 18,
+    "verified": 6,
+    "unscoredDeliveries": 11,
+    "retrospective": [
+      {
+        "number": "10",
+        "name": "Normal",
+        "received": true,
+        "seen": [
+          6
+        ],
+        "missing": [
+          7,
+          8
+        ],
+        "pitchIds": [],
+        "sequenceComplete": true
+      },
+      {
+        "number": "11",
+        "name": "Lunática",
+        "received": false,
+        "seen": [],
+        "missing": [
+          6,
+          7,
+          8
+        ],
+        "pitchIds": null,
+        "sequenceComplete": null
+      },
+      {
+        "number": "13",
+        "name": "Imaginária",
+        "received": true,
+        "seen": [
+          6,
+          7
+        ],
+        "missing": [
+          8
+        ],
+        "pitchIds": [],
+        "sequenceComplete": true
+      },
+      {
+        "number": "16",
+        "name": "Miradouro",
+        "received": true,
+        "seen": [
+          6
+        ],
+        "missing": [
+          7,
+          8
+        ],
+        "pitchIds": [],
+        "sequenceComplete": true
+      },
+      {
+        "number": "17",
+        "name": "Le vagabound",
+        "received": true,
+        "seen": [
+          7
+        ],
+        "missing": [
+          6
+        ],
+        "pitchIds": [],
+        "sequenceComplete": true
+      },
+      {
+        "number": "18",
+        "name": "Herói cornudo",
+        "received": true,
+        "seen": [
+          7
+        ],
+        "missing": [
+          6
+        ],
+        "pitchIds": [],
+        "sequenceComplete": true
+      },
+      {
+        "number": "19",
+        "name": "Cornudo",
+        "received": true,
+        "seen": [
+          6
+        ],
+        "missing": [
+          7
+        ],
+        "pitchIds": [],
+        "sequenceComplete": true
+      },
+      {
+        "number": "21",
+        "name": "Long life",
+        "received": true,
+        "seen": [
+          6
+        ],
+        "missing": [
+          7
+        ],
+        "pitchIds": [],
+        "sequenceComplete": true
+      },
+      {
+        "number": "30",
+        "name": "E tu tens força na verga? (proj.)",
+        "received": true,
+        "seen": [
+          6
+        ],
+        "missing": [
+          7
+        ],
+        "pitchIds": [],
+        "sequenceComplete": true
+      },
+      {
+        "number": "31",
+        "name": "Alberto Caeiro",
+        "received": true,
+        "seen": [
+          7
+        ],
+        "missing": [
+          6
+        ],
+        "pitchIds": [],
+        "sequenceComplete": true
+      },
+      {
+        "number": "32",
+        "name": "Projeto sem nome (pro.)",
+        "received": true,
+        "seen": [
+          6
+        ],
+        "missing": [
+          7
+        ],
+        "pitchIds": [],
+        "sequenceComplete": true
+      },
+      {
+        "number": "33",
+        "name": "Diagonal",
+        "received": true,
+        "seen": [
+          7
+        ],
+        "missing": [
+          6
+        ],
+        "pitchIds": [],
+        "sequenceComplete": true
+      }
+    ],
+    "unscoredWithAtLeastOneMissingPhoto": 11
+  },
+  "current": {
+    "sourceClimbs": 102,
+    "galleryPlacements": 43,
+    "received": 20,
+    "nativePitchReceipts": 11,
+    "verifiedAllViews": 6,
+    "distinctDeliveryKeysIncludingRevisionsAndPitches": 34,
+    "withoutSourceClimbReceipt": 82,
+    "withoutReceiptMissingFields": {
+      "line": 80,
+      "location": 49,
+      "photograph": 11,
+      "name": 26
+    },
+    "unscoredReceipts": 3,
+    "sourceSubjectsWithoutMatch": [],
+    "priorSix": {
+      "evidence": [
+        {
+          "subsector": "Força na Verga",
+          "number": "1",
+          "name": "",
+          "passed": true
+        },
+        {
+          "subsector": "Força na Verga",
+          "number": "2",
+          "name": "Hard-grito",
+          "passed": true
+        },
+        {
+          "subsector": "Força na Verga",
+          "number": "3",
+          "name": "",
+          "passed": true
+        },
+        {
+          "subsector": "Força na Verga",
+          "number": "4",
+          "name": "Festival porno de Barcelona",
+          "passed": true
+        },
+        {
+          "subsector": "Força na Verga",
+          "number": "5",
+          "name": "",
+          "passed": true
+        },
+        {
+          "subsector": "Espinhaço",
+          "number": "22",
+          "name": null,
+          "passed": true
+        }
+      ],
+      "passedCount": 6
+    },
+    "deliveryRefusals": [
+      {
+        "id": "13cc0005-dd34-540b-8e83-8c0ab41370bb",
+        "climbId": "f2b245c0-ca0c-59a7-acdc-4ced78b24e28",
+        "code": "climb_owner_changed",
+        "source": [
+          {
+            "number": "30",
+            "name": "E tu tens força na verga? (proj.)",
+            "subsector": "Espinhaço"
+          }
+        ]
+      }
+    ],
+    "ownerDrawingTerminalState": {
+      "observedAt": "2026-11-29T22:40:48.589206+00:00",
+      "applied": 4,
+      "pending": 0,
+      "failed": [],
+      "unsettled": 0,
+      "queue": [],
+      "terminal": true
+    },
+    "fullSectorPassed": false,
+    "panoramaGatePassed": true,
+    "olderEightClimbGatePassed": false,
+    "provider": {
+      "attempts": 0,
+      "entries": 0,
+      "settledMicroUsd": 0,
+      "unsettled": 0
+    }
+  },
+  "checks": {
+    "baia": {
+      "expected": 142,
+      "counts": {
+        "matched": 142,
+        "extra": 0
+      },
+      "discrepancies": []
+    },
+    "assemblyTests": 108,
+    "targetedTests": 85
+  },
+  "sourceAudit": [
+    {
+      "number": "10",
+      "name": "Normal",
+      "status": "missing_source_view",
+      "received": true,
+      "missingPhotos": [
+        6,
+        8
+      ],
+      "statedPitchCount": null,
+      "pitchSequenceComplete": false
+    },
+    {
+      "number": "11",
+      "name": "Lunática",
+      "status": "missing_receipt",
+      "received": false,
+      "missingPhotos": [
+        6,
+        7,
+        8
+      ],
+      "statedPitchCount": null,
+      "pitchSequenceComplete": null
+    },
+    {
+      "number": "13",
+      "name": "Imaginária",
+      "status": "failed",
+      "received": true,
+      "missingPhotos": [
+        8
+      ],
+      "statedPitchCount": 3,
+      "pitchSequenceComplete": true
+    },
+    {
+      "number": "16",
+      "name": "Miradouro",
+      "status": "missing_source_view",
+      "received": true,
+      "missingPhotos": [
+        6,
+        8
+      ],
+      "statedPitchCount": null,
+      "pitchSequenceComplete": false
+    },
+    {
+      "number": "17",
+      "name": "Le vagabound",
+      "status": "missing_source_view",
+      "received": true,
+      "missingPhotos": [
+        6
+      ],
+      "statedPitchCount": null,
+      "pitchSequenceComplete": false
+    },
+    {
+      "number": "18",
+      "name": "Herói cornudo",
+      "status": "missing_source_view",
+      "received": true,
+      "missingPhotos": [
+        6
+      ],
+      "statedPitchCount": null,
+      "pitchSequenceComplete": false
+    },
+    {
+      "number": "19",
+      "name": "Cornudo",
+      "status": "missing_source_view",
+      "received": true,
+      "missingPhotos": [
+        7
+      ],
+      "statedPitchCount": null,
+      "pitchSequenceComplete": false
+    },
+    {
+      "number": "21",
+      "name": "Long life",
+      "status": "missing_source_view",
+      "received": true,
+      "missingPhotos": [
+        7
+      ],
+      "statedPitchCount": 1,
+      "pitchSequenceComplete": true
+    },
+    {
+      "number": "30",
+      "name": "E tu tens força na verga? (proj.)",
+      "status": "missing_receipt",
+      "received": false,
+      "missingPhotos": [
+        6,
+        7
+      ],
+      "statedPitchCount": null,
+      "pitchSequenceComplete": null
+    },
+    {
+      "number": "31",
+      "name": "Alberto Caeiro",
+      "status": "missing_source_view",
+      "received": true,
+      "missingPhotos": [
+        6
+      ],
+      "statedPitchCount": null,
+      "pitchSequenceComplete": false
+    },
+    {
+      "number": "32",
+      "name": "Projeto sem nome (pro.)",
+      "status": "missing_source_view",
+      "received": true,
+      "missingPhotos": [
+        7
+      ],
+      "statedPitchCount": null,
+      "pitchSequenceComplete": false
+    },
+    {
+      "number": "33",
+      "name": "Diagonal",
+      "status": "missing_source_view",
+      "received": true,
+      "missingPhotos": [
+        6
+      ],
+      "statedPitchCount": 1,
+      "pitchSequenceComplete": true
+    }
+  ],
+  "targets": [
+    {
+      "subsector": "Espinhaço",
+      "number": "13",
+      "name": "Imaginária",
+      "owners": 1,
+      "expectedViews": [
+        6,
+        7,
+        8
+      ],
+      "appearances": [
+        {
+          "slot": 7,
+          "printedLabel": "13",
+          "originalMediaSha256": "4a1f30697155c2c817775d7bcff8522b8de9eacb797861f66849b81c6139d4d5",
+          "cleanedMediaSha256": "71f56d8c4e314b06db922ca9a0f13e72eac9ed1e788a114e0d69ade6b57bcbf3",
+          "passed": true,
+          "ownerDrawingErrorPixels": 3.739,
+          "pitchDrawingErrorsPixels": [
+            4.536,
+            4.349,
+            3.302
+          ],
+          "publication": {
+            "sha256": "038de4274f46c92c4b504c955e9c8917c9b4870dd1ed9aa0ebf9814f5d9c819b",
+            "revisionId": "f93e3216-55ab-4534-8649-49556c483938",
+            "ownerDisplayNumber": 14,
+            "startError": 1.564,
+            "bottomAnchorError": 1.564,
+            "inkError": 4.942
+          },
+          "nativeRecording": {
+            "recordingSha256": "c7b447fd0210ef35248ce2fbcb9af26d1be9120322b216c157f1ecac39909ae4",
+            "nativeLineId": "28752fa3-3def-5638-a9ad-24728735b44f",
+            "semanticLayer": "fc0e8625-7f7d-4705-8b9d-e5b86d9bfc28",
+            "appliedOperation": "10d1906b-66fd-4774-9da6-c403c39306c8",
+            "verifiedLayerPixels": 12739,
+            "nativeDabs": 210,
+            "orderedTraceError": 3.73869,
+            "maxDabCenterToGuide": 3.63954,
+            "maxGuideToAttributedBrush": 4.89194,
+            "passed": true
+          },
+          "cleanedPhotoPassed": true
+        },
+        {
+          "slot": 6,
+          "printedLabel": "13",
+          "originalMediaSha256": "0b3f56310b1d1015aebc1277e4d0aa79c5a4da70438aac0c6ea99409ec34a432",
+          "cleanedMediaSha256": "090deafd7490a8628412549b8c55001256137c178f44557453034c46b575bcab",
+          "passed": false,
+          "ownerDrawingErrorPixels": 4.989,
+          "pitchDrawingErrorsPixels": [
+            7.668,
+            7.668,
+            4.989
+          ],
+          "publication": {
+            "sha256": "274443cc3637b99e106fa7c0a436ddbfa0cb7e447aaab04f98ef49db7d44ff88",
+            "revisionId": "0b6a71f1-1ee0-4023-b93d-2641869d57b0",
+            "ownerDisplayNumber": 11,
+            "startError": 1.393,
+            "bottomAnchorError": 1.393,
+            "inkError": 3.861
+          },
+          "nativeRecording": {
+            "recordingSha256": "e16cc579e7e86ad67bf687c18b0f310bb122bf846e3f409b5d81f3cb3ac7418d",
+            "nativeLineId": "c32a97c5-b573-4065-a57e-085b5e49d940",
+            "semanticLayer": "96fedc42-42c8-4f24-8edf-856efd49210d",
+            "appliedOperation": "a2a63de3-e852-4527-af62-5d97bc839933",
+            "verifiedLayerPixels": 4314,
+            "nativeDabs": 121,
+            "orderedTraceError": 4.98884,
+            "maxDabCenterToGuide": 5.02858,
+            "maxGuideToAttributedBrush": 3.98348,
+            "passed": true
+          },
+          "cleanedPhotoPassed": false
+        }
+      ],
+      "missingAppearances": [
+        8
+      ],
+      "matchesReference": false,
+      "auditOutcome": "failed",
+      "sourceTraceComparison": [
+        {
+          "slot": 6,
+          "localLabel": "13",
+          "sourceSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "expectedFoot": [
+            781.53,
+            424.84
+          ],
+          "expectedBelays": [
+            [
+              731.68,
+              303.04
+            ],
+            [
+              699.36,
+              241.47
+            ]
+          ],
+          "expectedTop": [
+            673.89,
+            188.54
+          ],
+          "candidateLines": 1,
+          "orderedTraceErrorPixels": 4.989,
+          "measuredFoot": [
+            781.41,
+            424.571
+          ],
+          "measuredTop": [
+            674.359,
+            188.556
+          ],
+          "belayErrorsPixels": [
+            0.422,
+            0.324
+          ]
+        },
+        {
+          "slot": 7,
+          "localLabel": "13",
+          "sourceSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "expectedFoot": [
+            678.34,
+            609.55
+          ],
+          "expectedBelays": [
+            [
+              616.56,
+              341.4
+            ],
+            [
+              524.2,
+              217.2
+            ]
+          ],
+          "expectedTop": [
+            461.78,
+            108.28
+          ],
+          "candidateLines": 1,
+          "orderedTraceErrorPixels": 3.739,
+          "measuredFoot": [
+            678.846,
+            608.76
+          ],
+          "measuredTop": [
+            460.897,
+            108.295
+          ],
+          "belayErrorsPixels": [
+            4.372,
+            1.124
+          ]
+        },
+        {
+          "slot": 8,
+          "localLabel": "3",
+          "sourceSha256": "2c6722be29461da9c5cd279d6292b6dbf478146a9ec4c8b7709d5945ed7b07bf",
+          "expectedFoot": [
+            828.66,
+            737.58
+          ],
+          "expectedBelays": [
+            [
+              754.14,
+              401.27
+            ],
+            [
+              641.4,
+              251.59
+            ]
+          ],
+          "expectedTop": [
+            566.24,
+            119.11
+          ],
+          "candidateLines": 1,
+          "orderedTraceErrorPixels": 4.798,
+          "measuredFoot": [
+            827.564,
+            737.277
+          ],
+          "measuredTop": [
+            563.462,
+            116.041
+          ],
+          "belayErrorsPixels": [
+            3.341,
+            1.367
+          ]
+        }
+      ],
+      "climbId": "28752fa3-3def-5638-a9ad-24728735b44f",
+      "deliveryId": "f05665cd-5ac8-53ae-b40a-005959dbf16f",
+      "statedPitchCount": 3,
+      "pitchSequenceComplete": true,
+      "pitches": [
+        {
+          "id": "73ce66e1-55c3-5d3d-a4f2-34262fff46dc",
+          "ownerRoute": "28752fa3-3def-5638-a9ad-24728735b44f",
+          "free": "6b+",
+          "aid": null
+        },
+        {
+          "id": "a71dc635-a7a7-52d3-ab43-853b54ab5e63",
+          "ownerRoute": "28752fa3-3def-5638-a9ad-24728735b44f",
+          "free": "7a",
+          "aid": "A0"
+        },
+        {
+          "id": "fb6be010-4c0b-5e46-ab92-4d9585c3e811",
+          "ownerRoute": "28752fa3-3def-5638-a9ad-24728735b44f",
+          "free": "6a+",
+          "aid": null
+        }
+      ],
+      "pitchOrderPassed": true,
+      "sourceBoundViews": [
+        6,
+        7,
+        8
+      ],
+      "sourceViewsWithTraceCandidates": [
+        6,
+        7,
+        8
+      ],
+      "assembly": {
+        "climbId": "28752fa3-3def-5638-a9ad-24728735b44f",
+        "missing": [],
+        "errors": []
+      }
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "11",
+      "name": "Lunática",
+      "owners": 0,
+      "expectedViews": [
+        6,
+        7,
+        8
+      ],
+      "appearances": [],
+      "missingAppearances": [
+        6,
+        7,
+        8
+      ],
+      "matchesReference": false,
+      "auditOutcome": "missing_receipt",
+      "sourceTraceComparison": [
+        {
+          "slot": 6,
+          "localLabel": "11",
+          "sourceSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "expectedFoot": [
+            751.59,
+            462.42
+          ],
+          "expectedBelays": [
+            [
+              712.34,
+              315.55
+            ],
+            [
+              681.43,
+              231.8
+            ]
+          ],
+          "expectedTop": [
+            659.24,
+            184.08
+          ],
+          "candidateLines": 0
+        },
+        {
+          "slot": 7,
+          "localLabel": "11",
+          "sourceSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "expectedFoot": [
+            560.51,
+            680.89
+          ],
+          "expectedBelays": [
+            [
+              543.95,
+              365.61
+            ],
+            [
+              461.78,
+              198.09
+            ]
+          ],
+          "expectedTop": [
+            408.92,
+            115.92
+          ],
+          "candidateLines": 0
+        },
+        {
+          "slot": 8,
+          "localLabel": "4",
+          "sourceSha256": "2c6722be29461da9c5cd279d6292b6dbf478146a9ec4c8b7709d5945ed7b07bf",
+          "expectedFoot": [
+            685.35,
+            826.11
+          ],
+          "expectedBelays": [
+            [
+              665.61,
+              433.12
+            ],
+            [
+              564.33,
+              226.75
+            ]
+          ],
+          "expectedTop": [
+            501.91,
+            127.39
+          ],
+          "candidateLines": 1,
+          "orderedTraceErrorPixels": 5.813,
+          "measuredFoot": [
+            685.897,
+            825.109
+          ],
+          "measuredTop": [
+            501.282,
+            126.94
+          ],
+          "belayErrorsPixels": [
+            4.049,
+            2.289
+          ]
+        }
+      ],
+      "sourceBoundViews": [
+        7,
+        8
+      ],
+      "sourceViewsWithTraceCandidates": [
+        8
+      ],
+      "assembly": {
+        "climbId": "a389760a-9087-5b17-afdc-5088951d4b1d",
+        "missing": [
+          "line"
+        ],
+        "errors": [
+          "pending_work:line"
+        ]
+      }
+    }
+  ],
+  "sourcePhoto8Cleanup": {
+    "slot": 8,
+    "hold": "Printed lettering remains in panorama crop [np.float64(0.07293186080433424), np.float64(0.2912996777658432), np.float64(0.07543238174619712), np.float64(0.2949516648764769)]",
+    "recognizedText": "v",
+    "normalizedLetterBox": [
+      0.07293186080433424,
+      0.2912996777658432,
+      0.07543238174619712,
+      0.2949516648764769
+    ],
+    "originalSha256": "2c6722be29461da9c5cd279d6292b6dbf478146a9ec4c8b7709d5945ed7b07bf",
+    "originalSize": [
+      4799,
+      4655
+    ],
+    "sourceCropPixels": [
+      236,
+      1244,
+      476,
+      1484
+    ],
+    "ownerImageSha256": "a763886cf658031aba0a883bd20c7624b55be11f56cb3e92cec94bd33d24c4b3",
+    "ownerSize": [
+      2400,
+      2328
+    ],
+    "ownerCropPixels": [
+      118,
+      622,
+      238,
+      742
+    ],
+    "cleanupHoldReproduced": true
+  },
+  "postScoreRegistrationDiagnostic": {
+    "scope": "Post-score diagnostic repeated camera registration on the retained optical observations using the sealed reader. It did not write import facts or change the candidate.",
+    "failures": [
+      {
+        "slot": 7,
+        "sourceSlot": 8,
+        "failedAt": "return None",
+        "returnLine": 152,
+        "completedPitches": 0,
+        "strongRegistration": true,
+        "verifiedTargetFoot": true,
+        "verifiedFootIsGraphNode": true,
+        "frame": [
+          1560,
+          1250
+        ],
+        "first": [
+          874.518,
+          1073.432
+        ],
+        "reason": "Nearest accepted graph start was too far from the registered printed foot",
+        "nearestGraphStart": [
+          830,
+          637
+        ],
+        "allowedGraphFramePixels": 18,
+        "distanceGraphFramePixels": 438.696,
+        "sourceCrop": "lunatica-8-to-7-pitch-1.png",
+        "cropPixels": [
+          2498,
+          3110,
+          2882,
+          3494
+        ]
+      }
+    ],
+    "targetLineCounts": {
+      "6": 0,
+      "7": 0
+    }
+  },
+  "failedComparisons": [
+    {
+      "route": "Lunática",
+      "number": "11",
+      "slot": 6,
+      "reason": "missing photo or route drawing",
+      "sourceSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "referencePoint": [
+        751.59,
+        462.42
+      ],
+      "box": [
+        4503,
+        2597,
+        5399,
+        3493
+      ],
+      "worstGapPixels": null,
+      "ownerErrorPixels": null,
+      "publicationSha256": null,
+      "photoPublicationSha256": "274443cc3637b99e106fa7c0a436ddbfa0cb7e447aaab04f98ef49db7d44ff88",
+      "requestedClimbInPublication": false,
+      "pitchOrderPassed": null,
+      "sourceCrop": "route-11-slot-6-original.png",
+      "publishedCrop": "route-11-slot-6-publication.png"
+    },
+    {
+      "route": "Lunática",
+      "number": "11",
+      "slot": 7,
+      "reason": "missing photo or route drawing",
+      "sourceSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "referencePoint": [
+        560.51,
+        680.89
+      ],
+      "box": [
+        2363,
+        2942,
+        3015,
+        3594
+      ],
+      "worstGapPixels": null,
+      "ownerErrorPixels": null,
+      "publicationSha256": null,
+      "photoPublicationSha256": "038de4274f46c92c4b504c955e9c8917c9b4870dd1ed9aa0ebf9814f5d9c819b",
+      "requestedClimbInPublication": false,
+      "pitchOrderPassed": null,
+      "sourceCrop": "route-11-slot-7-original.png",
+      "publishedCrop": "route-11-slot-7-publication.png"
+    },
+    {
+      "route": "Lunática",
+      "number": "11",
+      "slot": 8,
+      "reason": "missing photo or route drawing",
+      "sourceSha256": "2c6722be29461da9c5cd279d6292b6dbf478146a9ec4c8b7709d5945ed7b07bf",
+      "referencePoint": [
+        685.35,
+        826.11
+      ],
+      "box": [
+        2963,
+        3638,
+        3615,
+        4290
+      ],
+      "worstGapPixels": null,
+      "ownerErrorPixels": null,
+      "publicationSha256": null,
+      "photoPublicationSha256": null,
+      "requestedClimbInPublication": false,
+      "pitchOrderPassed": null,
+      "sourceCrop": "route-11-slot-8-original.png",
+      "publishedCrop": null
+    },
+    {
+      "route": "Imaginária",
+      "slot": 6,
+      "number": "13",
+      "referencePoint": [
+        610.19,
+        322.29
+      ],
+      "check": "natural_rock_control",
+      "meanAbsolutePixelChange": 34.12,
+      "limit": 5,
+      "before": "cleanup-route-13-slot-6-before.png",
+      "after": "cleanup-route-13-slot-6-after.png"
+    },
+    {
+      "route": "Imaginária",
+      "number": "13",
+      "slot": 6,
+      "reason": "published route colour farthest from original trace",
+      "sourceSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "referencePoint": [
+        749.451,
+        351.856
+      ],
+      "box": [
+        4489,
+        1869,
+        5385,
+        2765
+      ],
+      "worstGapPixels": 3.875,
+      "ownerErrorPixels": 4.989,
+      "publicationSha256": "274443cc3637b99e106fa7c0a436ddbfa0cb7e447aaab04f98ef49db7d44ff88",
+      "photoPublicationSha256": "274443cc3637b99e106fa7c0a436ddbfa0cb7e447aaab04f98ef49db7d44ff88",
+      "requestedClimbInPublication": true,
+      "pitchOrderPassed": true,
+      "sourceCrop": "route-13-slot-6-original.png",
+      "publishedCrop": "route-13-slot-6-publication.png"
+    },
+    {
+      "route": "Imaginária",
+      "number": "13",
+      "slot": 8,
+      "reason": "missing photo or route drawing",
+      "sourceSha256": "2c6722be29461da9c5cd279d6292b6dbf478146a9ec4c8b7709d5945ed7b07bf",
+      "referencePoint": [
+        828.66,
+        737.58
+      ],
+      "box": [
+        3651,
+        3214,
+        4303,
+        3866
+      ],
+      "worstGapPixels": null,
+      "ownerErrorPixels": null,
+      "publicationSha256": null,
+      "photoPublicationSha256": null,
+      "requestedClimbInPublication": false,
+      "pitchOrderPassed": true,
+      "sourceCrop": "route-13-slot-8-original.png",
+      "publishedCrop": null
+    }
+  ],
+  "passed": false,
+  "productionScheduling": "retired",
+  "evidence": {
+    "owner": "Rockingest qualification",
+    "retention": "Retain until the project explicitly supersedes or releases the evidence for this qualification run.",
+    "archive": {
+      "files": 654,
+      "bytes": 72270480,
+      "sha256": "73d8227a9739215ada0bc5947331e7cd063970622a802b2ef58a203793e00ce4",
+      "path": "/home/sidecar/work/import-controls/cabo-qualification-20261129/espinhaco-multipitch-first-v1.zip"
+    },
+    "sourceCrops": [
+      {
+        "path": "/home/sidecar/work/import-controls/cabo-qualification-20261129/espinhaco-multipitch-photo-8-cleanup-crop.png",
+        "sha256": "0fcdbd5c56eef1458c242ba9787fed9866ed193d935678a3f55f3d67868b4dc9"
+      },
+      {
+        "path": "/home/sidecar/work/import-controls/cabo-qualification-20261129/espinhaco-lunatica-photo-7-foot.png",
+        "sha256": "41f55ca81cbb8aedb25e0b754fb08ef8f170ef7e61008b4be4c670cdeb3cf4b2"
+      }
+    ]
+  },
+  "cleanup": {
+    "peers": {
+      "owner": "cabopitch-0apykspc",
+      "resources": {
+        "navigation": "d9c31a18c944621bc9378d4ad136ed22c3a971e6e988872746dd710954f20a32",
+        "reader": "d00a8c7bd193ec7e04723b1851a32856295bde097156e33a255b7376c6401d70",
+        "drawing-revision-producer": "4c0c642abda22f2f0017440875cfee2dc29f95ef0ccae022131c6efa3f345f29",
+        "producer": "0515466542e3cfa4807a6e9b86bba68665d2232063a2d2e08b1521931fd43a8b",
+        "drawpile-outbox-worker": "fb3edd57d519a93f2ca8b2ede516b38f6347e5818ac7ed2347be3304e49f1fdb",
+        "geography": "1177d15352512a3790b58afbd67decf757eb99ab2202247565eaec7fcefb1247",
+        "archive-source": "7dcd1794214ff386a6d9191d3ccb2309bcd140c1345f6975c2a3d44bae916521",
+        "catalog": "070b00f3f39e04dce2b600d00beac0b801e35c3dc70dcda4e6fed3a68cd0d86c",
+        "drawpile-server": "02344ada67a5287539fb4153db6c43c698da5661f0305001636782df4327573d",
+        "owner": "0716508cf2819099c8832b7e824c1ff7da0d48b7333c7122f09fab9997beba31",
+        "platform": "428def26068d472dd61e5a3df771b6ac2b3acecd01467a2c308bd6e11f1ea64c",
+        "recording-provider": "d71ec3f9c336977c047beebd9e3bc10041e87c9a5d90ed1188b16eda6c8b7362",
+        "archive": "566d92addf7ba02ae72f12988c72a7f249243a57bf91069b2a1fd0233ce91d00",
+        "rockdev-drawing": "362953ab7e415a3d791ab84619970dc9307e6104eaf95385192a813ed595e3fb",
+        "pg": "ed62a613d467efb06d7a3efa2ef4d65c0e56adc6c82e27cce48e34e5e66aaef8",
+        "drawpile-command-agent": "5800df418e56ae0263fc8f95422b1b614253867eeedc451c944dda1289e9c46b",
+        "media-gateway": "c3584d984826504388dad8c789237f4cdd014a27032ad83b211f9b1ebb57c335"
+      },
+      "network": "2219af5ed494946f5b086a39a29456f96cda1079bf80598dfcafc2e3b798f27c"
+    },
+    "stagingAndBuild": {
+      "owner": "cabopitch-0apykspc",
+      "removed": [
+        "/run/cabopitch-0apykspc",
+        "/srv/topomare-hot/staging/cabopitch.0apYKsPC"
+      ],
+      "buildRecords": [
+        "qo5xyjgowm2050rhgnsmdd5qh",
+        "juo6km5fhf1rvt3dhnz0ivgct"
+      ],
+      "buildCache": "j8b00ez7hrl0z8yvewkbt6plk"
+    }
+  }
+}

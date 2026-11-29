@@ -55,6 +55,15 @@ and made zero model-provider calls. The full sector and the three-source
 unattended release gate still required qualification.
 [Panorama trial and published drawings](docs/evidence/cabo-espinhaco-panorama-2026-11-29.json).
 
+The multipitch trial delivered 20 of 102 Espinhaço climbs and 11 separate
+pitch records to an empty Rockexplorer. Imaginária retained all three grades
+in order, including the aid and free alternatives. Two of its three photos
+reached the receiver, and one passed every check. Lunática received no
+receipt. The six earlier verified climbs and all 142 Baía photo appearances
+passed again. The deterministic import made zero model calls. The two-route
+milestone failed and production scheduling stayed retired.
+[Multipitch trial and original-photo comparisons](docs/evidence/cabo-espinhaco-multipitch-2026-11-29.json).
+
 The isolated Baía foreground trial on 28 November delivered zero of 140
 numbered climbs to Rockexplorer. Platform issued the automatic approvals, but
 Rockingest could not verify all the printed topo lines or deliver the photographs.

@@ -205,6 +205,48 @@ views. The evidence bundle includes the source crop at the crossing. The
 disputed sections of #3 and #4 still lacked independent endpoint evidence.
 [Comparison, published PNGs, recordings and source-by-source results](evidence/cabo-espinhaco-panorama-2026-11-29.json).
 
+### Espinhaço multipitch trial
+
+An audit of the 11 previously unscored deliveries found a missing source
+view on every climb. Nine were listed as multipitch in the guide and had
+arrived with empty pitch lists marked complete. Before changing the importer,
+the trial froze the source evidence for those climbs and for Lunática. It
+included full traces and two intermediate belays on each of three photos
+for Imaginária and Lunática. The importer was developed on Imaginária.
+[Frozen original-photo and pitch reference](../scripts/qualification/gold/cabo-espinhaco-multipitch-v1.json).
+
+The deterministic reader followed Imaginária's separate first pitch and the
+two upper pitches it shared with Via da Direita. The three source traces
+measured 4.989, 3.739 and 4.798 pixels from the reference on photos 6, 7
+and 8, respectively, in the 1,000-pixel-wide frame. Rockexplorer recorded
+three ordered pitches, graded `6b+`, `A0 (7a)` and `6a+`. It preserved
+both the aid grade and the free alternative on the second pitch. All six
+individual pitch drawings on photos 6 and 7 passed the nine-pixel geometry
+check. The parent route's published PNG and native recording also passed on
+both photos. Photo 7 passed every check. On photo 6 one natural-rock
+sample changed by a mean of 34.12 intensity levels against a limit of 5.
+Photo 8, which labelled Imaginária as 3, never reached the receiver.
+
+Lunática's first reserved test found the locally numbered line 4 on photo
+8 within 5.813 pixels of the reference. The importer found no complete line
+on photos 6 and 7. On photo 7 it registered the foot against the feature
+photo, then selected a repeated 11 farther up the wall as the closest start
+connected to its line graph. Photo 8 also failed cleaning. A highlight at the
+boundary between sky and rock was read as a printed “v”. The trial retained
+the original crop, the rejected cleaned crop and the measured position of
+the missed foot. Lunática received no route receipt.
+
+The empty receiver accepted 20 of 102 source climbs and 11 separate pitch
+records after the importer processed all 43 gallery placements. Three
+source climbs gained a receipt. An owner revision conflict blocked a fresh
+receipt for previously delivered Espinhaço #30. Seven of the nine previously
+delivered multipitch routes now had explicitly incomplete sequences.
+Imaginária had three verified ordered pitch records. All six previously verified
+climbs passed again. All 142 Baía appearances matched in the independent
+photo replay. The Cabo import recorded zero model attempts and zero spend.
+The two-route milestone failed. Production scheduling remained retired.
+[Receiver scores, missing views and original failure crops](evidence/cabo-espinhaco-multipitch-2026-11-29.json).
+
 The Baía foreground command accepted a numbered PDF up to 64 MiB. The
 frozen Cabo input was a 2,381,875,301-byte website archive. The held-out
 Albarracín PDF contained 102 pages and was 234,990,961 bytes. Neither input
