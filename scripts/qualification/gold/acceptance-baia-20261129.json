@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "accepted": true,
+  "acceptedOn": "2026-11-29",
+  "authority": "User authorized using the page 12 wording in a new reference version.",
+  "scope": "Baía field qualification reference, S6 description and supporting quote only. The previous reference and its scores remain historical observations.",
+  "references": [
+    {
+      "file": "baia-fields-20261129.jsonl",
+      "rows": 797,
+      "sha256": "c0fc05c9651d15d652f6a5811c969ccf35be469dcfcc29118f848a5fd22a753d"
+    },
+    {
+      "file": "baia-inventory-20261129.json",
+      "sha256": "92b75dcd21b4f150cc0f589616e5749df778468b9bbb22b8d5bdb79b7501e961"
+    }
+  ],
+  "supersedesForFutureBaiaRuns": {
+    "fields": "baia.jsonl",
+    "fieldsSha256": "2b269f58e1cfd867643a142f70495a848e922a8df0794c1009e2130632e467a1",
+    "inventory": "baia-inventory-20261128.json",
+    "inventorySha256": "cf752f236d10a7acf876ef04feeacbec50bbc51aa390313dbba3479d90cda120"
+  },
+  "sourceVersionId": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+  "amendment": {
+    "fieldId": "baia-0475",
+    "page": 12,
+    "printedRock": "S",
+    "printedNumber": "6",
+    "name": "Traseiro",
+    "previous": "Sit start with crimp, throw to shelf and straight exit PORCO VOADOR & PRETO E BRANCO",
+    "approved": "Sit start with crimp, throw to shelf and straight exit",
+    "reason": "The description ended at “straight exit” on page 12. The added words were the sector heading on page 13."
+  }
+}

@@ -1,0 +1,147 @@
+{
+  "recordedAt": "2026-11-29T00:51:27.796405+00:00",
+  "scope": "isolated native engineering run",
+  "sourceVersionId": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "referenceSha256": "cf752f236d10a7acf876ef04feeacbec50bbc51aa390313dbba3479d90cda120",
+  "firstPublishedClimb": {
+    "sourceVersion": "baf30c71-889f-43f1-a72f-315940e8bf79",
+    "referenceSha256": "cf752f236d10a7acf876ef04feeacbec50bbc51aa390313dbba3479d90cda120",
+    "climbId": "47528f53-d8c1-59fe-a791-be763d3fb82e",
+    "name": "Espártaco",
+    "grade": {
+      "system": "Font",
+      "value": "6B+"
+    },
+    "printedRock": "C'",
+    "printedNumber": "1",
+    "firstHandPhotoChecks": [
+      {
+        "assetSha256": {
+          "ORIGINAL": "c298f87bf4ac50a0df94e7969ab3359a2eaf505d55cc19f7d89570922bf7627b",
+          "CLEANED": "18ac8330beccf44430d9d9d33de026b8904fd4398268fb66a6f788ee494e205d"
+        },
+        "originalInkPixels": 1293,
+        "remainingAtOriginalInk": 0,
+        "retainedYellowPixelsOutsideSourceMarkings": 0,
+        "publication": {
+          "sha256": "ca5629ac67a1ff0ca92c13c061c23d320dcbcabe974978442eecadaeaef08eae",
+          "revisionId": "9c2e8460-e0bd-4192-a0c9-9aee5a136278",
+          "byteSize": 426013,
+          "routeNumber": 1,
+          "sourceLabel": "1",
+          "startErrorPagePixels": 0.72,
+          "maxDistanceToRenderedInkPagePixels": 3.97,
+          "labelDrawn": true
+        },
+        "traceErrorPagePixels": 2.98,
+        "traceTolerancePagePixels": 10
+      }
+    ],
+    "issues": [],
+    "ownerComplete": true
+  },
+  "crossingTrace": {
+    "printedRock": "C",
+    "printedNumber": "3",
+    "name": "Alicate de Crimpar",
+    "ownerClimbId": "89446ed9-6764-5b07-af67-0f0b16cdcf12",
+    "priorPublication": {
+      "assetSha256": {
+        "ORIGINAL": "3782c5ab67b7f7d1ef73c6f8326fe95baac85b083ac4521471cb8c59222f5962",
+        "CLEANED": "aac9819279b145b9587e53efcd2d0aad73f77dfccb4cc019fdcc49d77097b763"
+      },
+      "originalInkPixels": 4596,
+      "remainingAtOriginalInk": 0,
+      "retainedYellowPixelsOutsideSourceMarkings": 1,
+      "publication": {
+        "sha256": "09f739316e2ea71da516576543c55444314db5e7c7664010b0bd62e4007e7e7c",
+        "revisionId": "7b8d264a-d520-44b5-9c7f-935a53a812de",
+        "byteSize": 487753,
+        "routeNumber": 1,
+        "sourceLabel": "3",
+        "startErrorPagePixels": 1.17,
+        "maxDistanceToRenderedInkPagePixels": 4.57,
+        "labelDrawn": true
+      },
+      "traceErrorPagePixels": 1.97,
+      "traceTolerancePagePixels": 10
+    },
+    "laterPublication": {
+      "assetSha256": {
+        "ORIGINAL": "3782c5ab67b7f7d1ef73c6f8326fe95baac85b083ac4521471cb8c59222f5962",
+        "CLEANED": "aac9819279b145b9587e53efcd2d0aad73f77dfccb4cc019fdcc49d77097b763"
+      },
+      "originalInkPixels": 4596,
+      "remainingAtOriginalInk": 0,
+      "retainedYellowPixelsOutsideSourceMarkings": 1,
+      "publication": {
+        "sha256": "9311ecae20465ae19fa08e3df15eae5fdbe06dde45779f2fe833affc1381647d",
+        "revisionId": "2d1e0723-2ada-4e88-addc-ceab630f9250",
+        "byteSize": 479875,
+        "routeNumber": 3,
+        "sourceLabel": "3",
+        "ownerClimbId": "89446ed9-6764-5b07-af67-0f0b16cdcf12",
+        "sourceRockLabel": "C",
+        "startErrorPagePixels": 1.17,
+        "maxDistanceToRenderedInkPagePixels": 4.57,
+        "labelDrawn": true
+      },
+      "traceErrorPagePixels": 1.97,
+      "traceTolerancePagePixels": 10
+    },
+    "ownerCompleteAtBothReads": true
+  },
+  "independentMapLabels": [
+    {
+      "page": 2,
+      "matched": 19,
+      "missing": [],
+      "maximumLabelErrorPixels": 3.16,
+      "outsideSectorCandidates": []
+    },
+    {
+      "page": 13,
+      "matched": 15,
+      "missing": [],
+      "maximumLabelErrorPixels": 4.19,
+      "outsideSectorCandidates": [
+        "O"
+      ]
+    }
+  ],
+  "samePhotoBlockedLine": {
+    "page": 3,
+    "panel": 4,
+    "rock": "C",
+    "oldLineHeld": "3",
+    "acceptedSiblings": [
+      "1",
+      "2",
+      "4"
+    ],
+    "panelFinding": "unexplained ink or missing line tip",
+    "correctedAccepted": [
+      "1",
+      "2",
+      "3",
+      "4"
+    ]
+  },
+  "interruptedAfterOwnerAcceptance": {
+    "climbId": "87761e78-0526-5040-a3db-2e63470db755",
+    "deliveryId": "97e386df-37ba-55fb-a0af-c948029b9497",
+    "interruptedExitCode": 78,
+    "localReceiptAfterInterruption": null,
+    "localStateAfterInterruption": "pending",
+    "localStateAfterReplay": "delivered",
+    "matchingOwnerImports": 1,
+    "observedAt": "2026-11-29T00:22:53.772399+00:00",
+    "ownerRevision": 1,
+    "payloadSha256": "4ca406a53ce19523af452c6f4a6f59449662ec8bf6bde72f32d383246a9e0eb3",
+    "receiverConfirmedBeforeReplay": true,
+    "recoveryPosts": 0,
+    "sourceId": "fe13bb30-d4b7-4f3f-b0af-f509c8c2888e",
+    "sourceVersionId": "baf30c71-889f-43f1-a72f-315940e8bf79"
+  },
+  "unattendedQualificationStarted": false
+}

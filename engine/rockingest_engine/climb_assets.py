@@ -53,6 +53,35 @@ def associated_photo(fact, photos, parents=None, kinds=None):
     return None
 
 
+def embedded_photo(page, box, expected):
+    """Use the unmodified JPEG only when the cited PDF object occupies this upright crop."""
+    from contextlib import closing
+    import pypdfium2 as pdfium
+    from .source_topos import _image_bytes
+
+    if not expected:
+        return None
+    if not (page and page.get('pdf') and box):
+        raise ValueError('climb_embedded_photo_evidence_mismatch')
+    with pdfium.PdfDocument(str(blobs.path(page['pdf']))) as document, closing(document[page['number'] - 1]) as sheet:
+        width, height = sheet.get_size()
+        for image in sheet.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE]):
+            matrix = image.get_matrix()
+            if matrix.a <= 0 or matrix.d <= 0 or abs(matrix.b) + abs(matrix.c) > .001:
+                continue
+            left, bottom, right, top = image.get_bounds()
+            frame = [left / width, 1 - top / height, (right - left) / width, (top - bottom) / height]
+            if max(abs(a - b) for a, b in zip(frame, box)) > .00001:
+                continue
+            data = _image_bytes(image)
+            if hashlib.sha256(data).hexdigest() != expected:
+                continue
+            with Image.open(io.BytesIO(data)) as decoded:
+                if decoded.format == 'JPEG' and decoded.size == image.get_px_size():
+                    return data, decoded.width, decoded.height, frame
+    raise ValueError('climb_embedded_photo_evidence_mismatch')
+
+
 def attachments(db, version_id, plan=False, *, subjects=None):
     from .climb_assembly import approved_rows
     reviewed = approved_rows(db, version_id, subjects)
@@ -60,6 +89,14 @@ def attachments(db, version_id, plan=False, *, subjects=None):
     detected = {}
     active=[r['payload'] for r in reviewed if r['payload']['operation']=='upsert']
     photos=[f for f in active if f['field']=='rock_photo' and isinstance(f['value'],dict)]
+    # The public fact envelope redacts its private PDF locator. Resolve it
+    # against the exact approved revision inside the producer.
+    embedded_by_revision = {str(row['id']):row['sha'] for row in db.execute('''
+        SELECT r.id, f.citation#>>'{locator,embeddedPhotoSha256}' AS sha
+        FROM source_fact_revisions r JOIN facts f ON f.id=r.fact_id
+        WHERE r.id=ANY(%s::uuid[]) AND f.field='rock_photo'
+          AND f.citation->'locator' ? 'embeddedPhotoSha256' ''',
+        ([f['revisionId'] for f in photos],)).fetchall()}
     parent_claims={};kinds={f['sourceSubjectId']:f['subjectKind'] for f in active}
     for fact in active:
         value=fact['value']
@@ -97,6 +134,9 @@ def attachments(db, version_id, plan=False, *, subjects=None):
                     (value['featureId'],value.get('imageSha256'),version_id)).fetchone()
                 page=feature
             key=stable_id('rocksuite-photo-association',fact['revisionId'],photo['revisionId'] if photo else '',wire_digest(box))
+            embedded = embedded_by_revision.get((photo or fact)['revisionId'])
+            if embedded:
+                key = stable_id(key, 'original-pdf-jpeg', embedded)
             trace = value.get('geometry') or {}
             points = trace.get('points') or []
             citation = fact['citation']
@@ -133,27 +173,32 @@ def attachments(db, version_id, plan=False, *, subjects=None):
                 else:
                     saved=fallback
             if not saved and plan and page:
-                render_key=(page['image_blob'],box)
+                render_key=(page['image_blob'],box,embedded)
                 rendered_value=rendered.get(render_key)
                 if rendered_value is None:
-                    applied_crop=None
-                    data=blobs.read(page['image_blob'])
-                    with Image.open(io.BytesIO(data)) as original:
-                        if original.width*original.height>80_000_000:raise ValueError('climb_photo_pixel_bound')
-                        with original.convert('RGB') as image:
-                            output=io.BytesIO()
-                            if box:
-                                x,y,w,h=box
-                                left,top,right,bottom=round(x*image.width),round(y*image.height),round((x+w)*image.width),round((y+h)*image.height)
-                                if right<=left or bottom<=top:raise ValueError('climb_photo_crop_empty')
-                                applied_crop=[left/image.width,top/image.height,(right-left)/image.width,(bottom-top)/image.height]
-                                with image.crop((left,top,right,bottom)) as cropped:
-                                    cropped.save(output,'JPEG',quality=92)
-                                    width,height=cropped.size
-                            else:
-                                image.save(output,'JPEG',quality=92)
-                                width,height=image.size
-                    data=output.getvalue();sha=hashlib.sha256(data).hexdigest()
+                    source = embedded_photo(page, box, embedded)
+                    if source:
+                        data, width, height, applied_crop = source
+                        sha = embedded
+                    else:
+                        applied_crop=None
+                        data=blobs.read(page['image_blob'])
+                        with Image.open(io.BytesIO(data)) as original:
+                            if original.width*original.height>80_000_000:raise ValueError('climb_photo_pixel_bound')
+                            with original.convert('RGB') as image:
+                                output=io.BytesIO()
+                                if box:
+                                    x,y,w,h=box
+                                    left,top,right,bottom=round(x*image.width),round(y*image.height),round((x+w)*image.width),round((y+h)*image.height)
+                                    if right<=left or bottom<=top:raise ValueError('climb_photo_crop_empty')
+                                    applied_crop=[left/image.width,top/image.height,(right-left)/image.width,(bottom-top)/image.height]
+                                    with image.crop((left,top,right,bottom)) as cropped:
+                                        cropped.save(output,'JPEG',quality=92)
+                                        width,height=cropped.size
+                                else:
+                                    image.save(output,'JPEG',quality=92)
+                                    width,height=image.size
+                        data=output.getvalue();sha=hashlib.sha256(data).hexdigest()
                     identifier=remember(db,version_id,{'imageSha256':sha,'width':width,'height':height},blobs.put(data))
                     rendered_value=(identifier,applied_crop);rendered[render_key]=rendered_value
                 identifier,applied_crop=rendered_value
@@ -310,28 +355,33 @@ def bind_requirements(db, version_id, job, values):
                 {'assetId':asset,'sha256':row['sha256']},[],row['receipt'])
 
 
+def stage(row, *, wake=True):
+    data=blobs.read(row['image_blob'])
+    body={'schemaVersion':1,'contract':'rocksuite.photo-asset.v1','assetId':str(row['asset_id']),'sha256':row['sha256'],
+        'mimeType':row['mime_type'],'width':row['width'],'height':row['height'],'imageBase64':base64.b64encode(data).decode()}
+    with httpx.Client(timeout=120,follow_redirects=False) as client:
+        receipt=checked_json(client.post(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN']+'/v1/climbing/assets',
+            headers={'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')},json=body))
+    if any(receipt[k]!=body[k] for k in ('assetId','sha256','mimeType','width','height')) or receipt['byteSize']!=len(data) or \
+            wire_digest({k:v for k,v in receipt.items() if k!='receiptSha256'})!=receipt['receiptSha256']:
+        raise ValueError('climb_asset_receipt_mismatch')
+    with connect() as db:
+        saved=db.execute('UPDATE climb_media_assets SET receipt=%s,error_code=NULL,retry_at=NULL WHERE asset_id=%s AND receipt IS NULL RETURNING asset_id',(Jsonb(receipt),row['asset_id'])).fetchone()
+        from .climb_assembly import request
+        if saved and wake:request(db,row['version_id'],asset_id=row['asset_id'])
+    return receipt
+
+
 def stage_pending():
     with connect() as db:
         rows=db.execute('''SELECT * FROM climb_media_assets WHERE receipt IS NULL AND (retry_at IS NULL OR retry_at<=now())
             ORDER BY asset_id LIMIT 3''').fetchall()
     for row in rows:
         try:
-            data=blobs.read(row['image_blob'])
-            body={'schemaVersion':1,'contract':'rocksuite.photo-asset.v1','assetId':str(row['asset_id']),'sha256':row['sha256'],
-                'mimeType':row['mime_type'],'width':row['width'],'height':row['height'],'imageBase64':base64.b64encode(data).decode()}
-            with httpx.Client(timeout=120,follow_redirects=False) as client:
-                receipt=checked_json(client.post(os.environ['ROCKDB_APPROVED_DELIVERY_ORIGIN']+'/v1/climbing/assets',
-                    headers={'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')},json=body))
-            if any(receipt[k]!=body[k] for k in ('assetId','sha256','mimeType','width','height')) or receipt['byteSize']!=len(data) or \
-                    wire_digest({k:v for k,v in receipt.items() if k!='receiptSha256'})!=receipt['receiptSha256']:
-                raise ValueError('climb_asset_receipt_mismatch')
-            with connect() as db:
-                saved=db.execute('UPDATE climb_media_assets SET receipt=%s,error_code=NULL,retry_at=NULL WHERE asset_id=%s AND receipt IS NULL RETURNING asset_id',(Jsonb(receipt),row['asset_id'])).fetchone()
-                from .climb_assembly import request
-                if saved:request(db,row['version_id'],asset_id=row['asset_id'])
+            stage(row)
         except Exception:
             with connect() as db:
-                db.execute("UPDATE climb_media_assets SET retry_at=now()+interval '5 minutes',error_code='climb_asset_staging_pending' WHERE asset_id=%s",(row['asset_id'],))
+                db.execute("UPDATE climb_media_assets SET retry_at=now()+interval '5 minutes',error_code='climb_asset_staging_pending' WHERE asset_id=%s AND receipt IS NULL",(row['asset_id'],))
 
 
 # The guide's original illustration (a drawn topo): an ORIGINAL view that is final, not pending a cleaned version. The

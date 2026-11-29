@@ -16,7 +16,7 @@ import httpx
 from psycopg.types.json import Jsonb
 
 from . import blobs
-from .db import add_unit, enqueue, stable_id
+from .db import add_unit, enqueue, foreground_unit, stable_id
 from .delivery import token
 from .fact_revisions import wire_digest
 
@@ -118,7 +118,8 @@ def _proof_unit(db, version, candidate, resource, operation, data):
                 kept = earlier['retained'] if earlier['retained'] and earlier['retained'].get('proofBlob') == earlier['blob'] else None
                 stored = {**data, 'retainedProof': kept or {'unitId': str(earlier['id']), 'proofBlob': earlier['blob']}}
                 break
-    unit_id = add_unit(db, version['id'], 'climb_approach_route', key, stored)
+    create = foreground_unit if candidate.get('_foreground') else add_unit
+    unit_id = create(db,version['id'],'climb_approach_route',key,stored)
     row = db.execute('SELECT receipt FROM units WHERE id=%s', (unit_id,)).fetchone()
     receipt = row['receipt'] if row else None
     requirement(db, version['id'], candidate, resource, 'approach-routing', data, [unit_id], receipt)
@@ -564,7 +565,7 @@ def perform(unit):
         trim()
 
 
-def commit(db, unit, result):
+def commit(db, unit, result, *, dispatch=True):
     from .climb_assembly import request
     data = unit['input']
     operation = data.get('operation')
@@ -576,8 +577,9 @@ def commit(db, unit, result):
                (Jsonb(result), unit['id']))
     from .progress import mark
     mark(db, 'approach_' + str(operation or 'unknown'), unit['id'])
-    request(db, unit['version_id'], unit_id=unit['id'])
-    enqueue(db, 'advance_source', 'approach-routing:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])
+    if dispatch:
+        request(db, unit['version_id'], unit_id=unit['id'])
+        enqueue(db, 'advance_source', 'approach-routing:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])
 
 
 def verify_receipts(db, version_id, candidate):

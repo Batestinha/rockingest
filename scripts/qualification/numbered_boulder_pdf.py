@@ -20,6 +20,11 @@ def lines(text):
     return [s.strip() for s in text.splitlines() if s.strip() and not FOOTER.match(s.strip())]
 
 
+def placeholder_description(text):
+    word=text.strip().casefold()
+    return bool(re.fullmatch(r"[asdfghjkl]{8,32}",word) and len(set(word))<=4)
+
+
 def entries(text):
     panels = []
     for line in lines(text):
@@ -55,7 +60,11 @@ def entries(text):
         for entry in panel["entries"]:
             body = " ".join(entry.pop("body"))
             entry["description"] = body or None
-            entry["variants"] = [{"start": m[1], "grade": m[2], "name": m[3]} for m in VARIANT.finditer(body)]
+            if placeholder_description(body):
+                entry["placeholderDescription"]=body
+                entry["description"]=None
+            entry["variants"] = [{"start": m[1], "grade": m[2], "name": m[3].strip(), "quote":m[0]}
+                                 for m in VARIANT.finditer(body)]
     return panels
 
 
@@ -85,4 +94,10 @@ def structure(page, panels, area, sector):
                 if value:
                     problem["facts"].append(attribute(field, value, page, value if field == "description" else entry["header"]))
             members[key] = problem
+            for v in entry["variants"]:
+                ref=key+"/variant/"+v["name"]
+                child=entity(ref,"problem","",v["name"],rock,page,v["quote"])
+                child["facts"].append(attribute("grade",v["grade"],page,v["quote"]))
+                child["facts"].append(attribute("description",v["start"],page,v["quote"]))
+                members[ref]=child
     return {"entities": list(members.values())}

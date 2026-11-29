@@ -13,6 +13,14 @@ Cabo/Baia references do not cover complete source inventories, and the held-out
 source still needs independent annotation. The observation started on
 2026-11-28 is engineering evidence, not a formal qualification run.
 
+Future Baía comparisons use the [29 November inventory](../scripts/qualification/gold/baia-inventory-20261129.json).
+The user approved one correction to the 797 field references. The description
+of *Traseiro*, S6, ended on page 12. The earlier reference appended the sector
+heading from page 13. Both editions retained the same 142 hand-traced lines.
+Rockexplorer assigns display numbers per photograph. The scorer follows each
+published number through its climb ID to the printed rock and problem number.
+[Decision and reference hashes](../scripts/qualification/gold/acceptance-baia-20261129.json).
+
 Before a formal run, freeze an independent reference covering every source's
 climbs, context, omissions, safety facts, locations and topo evidence. Bind its
 digest as `completeSourceGoldSha256` in a new `qualified_run` manifest and use a

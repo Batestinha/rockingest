@@ -117,3 +117,42 @@ python -B /judge/compare_foreground_guide.py \
   --origin https://owner:8443 --ca /run/qa/owner-ca --token /run/qa/producer \
   --run /readings/fresh-01 --output /scored/cold.json
 ```
+
+### First published climb
+
+In a second isolated run Rockexplorer accepted *Espártaco*, C′1, 6b+, while
+the importer held C3's crossed line. Its first photograph was a crop of the
+rendered sheet. A comparison with the embedded source JPEG caught the error.
+Rockingest corrected the attachment and submitted a new revision. The receiver
+kept the climb incomplete until RockDev replayed the line in Drawpile and
+published the drawing. An independent client then read the complete climb and
+both photograph files. It matched the parent, grade and original JPEG, found
+zero remaining yellow pixels at 1,293 marked pixels and measured a maximum
+line error of 2.98 page pixels against a tolerance of 10. The first complete
+snapshot contained one of 140 numbered climbs. The 48-hour qualification had
+not started. [Owner and photograph measurements](evidence/baia-first-published-2026-11-28.json).
+
+### Crossed lines, partial delivery and lost acknowledgements
+
+On 29 November, Rockexplorer published *Alicate de Crimpar*, C3, 6c+.
+The corrected centreline deviated by 1.97 page pixels from the frozen hand
+trace. On the published PNG the greatest distance to the rendered ink was
+4.57 pixels. As the other lines arrived, Rockexplorer changed its per-photo
+display number from 1 to 3. Both numbered drawings linked to the same owner
+climb and printed C3. Replaying the old wrong line held C3 while C1, C2 and
+C4 passed on the same photograph.
+
+A separate test interrupted the foreground process after the receiver accepted
+a new climb and before the sender committed its receipt. The sender's outbox
+still showed pending. A restart fetched the exact receipt, issued zero POSTs
+and left one owner record. The independent map check found all 34 printed
+rock letters across the two sheets. [Recovery and publication measurements](evidence/baia-foreground-recovery-2026-11-29.json).
+
+At a 47-entry checkpoint, Rockexplorer reported 37 complete climbs. Ten other
+entries had independently verified missing names and published photographs.
+The October field reference matched 46. It had appended the page 13 heading
+to the description of *Traseiro* on page 12. The user approved a new reference
+version for future runs. It matched all 47 entries on the identical snapshot.
+At that point 93 numbered climbs were still missing, the named inline variant
+had not arrived, and the formal three-source run had not started.
+[Scores under both reference versions](evidence/baia-reference-correction-2026-11-29.json).

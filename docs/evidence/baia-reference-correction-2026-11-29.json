@@ -1,0 +1,88 @@
+{
+  "observedAt": "2026-11-29T00:48:19.188057+00:00",
+  "scope": "isolated Baia engineering",
+  "sourceId": "fe13bb30-d4b7-4f3f-b0af-f509c8c2888e",
+  "ownerSnapshotSha256": "765d4d313128883d8dea6795934c5ff0e8b3f44347b8352d20e0ec80b895e638",
+  "numberedOwnerImports": 47,
+  "references": [
+    {
+      "inventory": "baia-inventory-20261128.json",
+      "inventorySha256": "cf752f236d10a7acf876ef04feeacbec50bbc51aa390313dbba3479d90cda120",
+      "fieldsSha256": "2b269f58e1cfd867643a142f70495a848e922a8df0794c1009e2130632e467a1",
+      "owner": {
+        "expected": 140,
+        "ownerImports": 47,
+        "correct": 46,
+        "missing": 93,
+        "duplicated": 0,
+        "incorrect": 1,
+        "unexpected": 0,
+        "ownerComplete": 37,
+        "verifiedSourceNameOmissions": 10,
+        "normalizedRomanGrades": 11,
+        "findings": [
+          {
+            "entry": [
+              "S",
+              "6"
+            ],
+            "id": "2c12da4d-fc2d-53e1-aded-f6e48e2be183",
+            "issues": [
+              "wrong description"
+            ]
+          }
+        ],
+        "sourceContext": {
+          "originalMaps": true,
+          "printedParking": true,
+          "walkMinutes": true,
+          "approachDescription": true,
+          "safety": true,
+          "restrictionsAndConditions": true,
+          "inlineVariants": false
+        }
+      },
+      "fieldReferenceFindings": [
+        {
+          "fieldId": "baia-0475",
+          "page": 12,
+          "entry": [
+            "boulder:s",
+            "problem:6"
+          ],
+          "issue": "complete expected description missing from both original text readings"
+        }
+      ]
+    },
+    {
+      "inventory": "baia-inventory-20261129.json",
+      "inventorySha256": "92b75dcd21b4f150cc0f589616e5749df778468b9bbb22b8d5bdb79b7501e961",
+      "fieldsSha256": "c0fc05c9651d15d652f6a5811c969ccf35be469dcfcc29118f848a5fd22a753d",
+      "owner": {
+        "expected": 140,
+        "ownerImports": 47,
+        "correct": 47,
+        "missing": 93,
+        "duplicated": 0,
+        "incorrect": 0,
+        "unexpected": 0,
+        "ownerComplete": 37,
+        "verifiedSourceNameOmissions": 10,
+        "normalizedRomanGrades": 11,
+        "findings": [],
+        "sourceContext": {
+          "originalMaps": true,
+          "printedParking": true,
+          "walkMinutes": true,
+          "approachDescription": true,
+          "safety": true,
+          "restrictionsAndConditions": true,
+          "inlineVariants": false
+        }
+      },
+      "fieldReferenceFindings": []
+    }
+  ],
+  "sourceVersionId": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c"
+}

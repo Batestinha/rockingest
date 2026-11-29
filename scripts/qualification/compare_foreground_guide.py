@@ -6,11 +6,14 @@ from hashlib import sha256
 import json
 import math
 from pathlib import Path
+import re
 import ssl
 import urllib.request
 
 import numpy as np
 import pypdfium2 as pdfium
+
+CURRENT_BAIA_REFERENCE=Path(__file__).resolve().parent/"gold"/"baia-inventory-20261129.json"
 
 
 def norm(value):
@@ -114,13 +117,81 @@ def compare_drawings(ref, key, rec, media, expected):
             failures.append("owner drawing departs from the printed line")
         if drawing.get("label") and norm(drawing["label"])!=key[1]:
             failures.append("wrong printed number on drawing")
+        try:
+            published_route(media.values(),drawing["photoSha256"],rec["id"])
+        except ValueError as error:
+            failures.append(str(error))
     if sketches:
         failures.append("unmatched owner drawing")
     return failures
 
 
+def published_route(media, photo_sha, climb):
+    publications={m["id"]:m for m in media if (m.get("publication") or {}).get("photoSha256")==photo_sha
+                  and climb in m["publication"]["expectedClimbIds"]}
+    if len(publications)!=1:
+        raise ValueError("published drawing unavailable or ambiguous")
+    item,=publications.values()
+    routes=item["publication"]["routes"]
+    matches=[v for v in routes if v["climbId"]==climb]
+    if len(matches)!=1 or not matches[0]["labelDrawn"]:
+        raise ValueError("published drawing lacks a labelled route for this climb")
+    route,=matches
+    number=route["number"]
+    if type(number) is not int or number<1 or sum(v["number"]==number for v in routes)!=1:
+        raise ValueError("the displayed number does not identify this climb on its photograph")
+    return item,route
+
+
 def words(value):
     return " ".join(norm(value).split())
+
+
+def expected_boulder_grade(printed):
+    # RockSuite's published boulder grading convention (2026-11-09). Keep
+    # this comparison independent of the production normalizer and the reader.
+    grades={"III":"3","III+":"3+","IV":"4","IV+":"4+","V":"5","V+":"5+"}
+    value=words(printed)
+    return grades.get(value,value)
+
+
+def reference_text_discrepancies(fields,original):
+    """Expose reference prose absent from its cited page without changing its score."""
+    from subprocess import run
+    second=run(["pdftotext","-layout","-enc","UTF-8",str(original),"-"],capture_output=True,check=True,timeout=30)
+    pages=second.stdout.decode().split("\f")
+    issues=[]
+    with pdfium.PdfDocument(str(original)) as document:
+        for i in range(len(document)):
+            with closing(document[i]) as page,closing(page.get_textpage()) as text:
+                primary=words(text.get_text_bounded())
+            other=words(pages[i])
+            for fact in fields:
+                if fact["page"]!=i+1 or fact["field"]!="description" or not fact["value"]:
+                    continue
+                value=words(fact["value"])
+                if value not in primary and value not in other:
+                    issues.append({"fieldId":fact["id"],"page":i+1,"entry":fact["path"][-2:],
+                                   "issue":"complete expected description missing from both original text readings"})
+    return issues
+
+
+def verified_unnamed(ref,record,facts,media):
+    details=record.get("climb") or {}
+    omissions=details.get("omissions",[])
+    if (record.get("name") or not any(f["field"]=="name" and f["value"] is None for f in facts)
+            or len(omissions)!=1 or omissions[0].get("element")!="name"):
+        return False
+    omission=omissions[0]
+    if (omission.get("sourceDocumentId")!=ref["sourceVersionId"] or omission.get("sourceSha256")!=ref["originalSha256"]
+            or not omission.get("reason") or not re.fullmatch(r"[0-9a-f]{64}",omission.get("evidenceSha256",""))
+            or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",omission.get("assessmentId",""))):
+        return False
+    published={m["publication"]["photoSha256"] for m in media.values() if m.get("publication") and
+               record["id"] in m["publication"]["expectedClimbIds"] and
+               any(r["climbId"]==record["id"] and r["labelDrawn"] for r in m["publication"]["routes"])}
+    drawings=details.get("drawings",[])
+    return bool(drawings) and all(d["photoSha256"] in published for d in drawings) and not details.get("processing")
 
 
 def compare_owner(ref, fields, snapshot, photos):
@@ -140,7 +211,8 @@ def compare_owner(ref, fields, snapshot, photos):
         if len(f["path"])==3 and f["path"][-1].startswith("problem:"):
             key=tuple(norm(part.split(":",1)[1]) for part in f["path"][-2:])
             field_values[key].append(f)
-    counts=Counter(dict(correct=0,missing=0,duplicated=0,incorrect=0,unexpected=0))
+    counts=Counter(dict(correct=0,missing=0,duplicated=0,incorrect=0,unexpected=0,
+                        ownerComplete=0,verifiedSourceNameOmissions=0,normalizedRomanGrades=0))
     missing=[]
     findings=[]
     for key in sorted(expected):
@@ -157,7 +229,12 @@ def compare_owner(ref, fields, snapshot, photos):
         issues=[]
         parent=by_id.get(rec.get("parentId"),{})
         climb=rec.get("climb") or {}
-        if rec.get("kind")!="PROBLEM" or not item["complete"]:
+        if item["complete"]:
+            counts["ownerComplete"]+=1
+        justified=not item["complete"] and verified_unnamed(ref,rec,field_values[key],media)
+        if justified:
+            counts["verifiedSourceNameOmissions"]+=1
+        if rec.get("kind")!="PROBLEM" or not (item["complete"] or justified):
             issues.append("owner reports an incomplete record or the wrong kind")
         if parent.get("kind")!="BOULDER" or climb.get("rockId")!=parent.get("id"):
             issues.append("wrong physical rock")
@@ -168,9 +245,12 @@ def compare_owner(ref, fields, snapshot, photos):
                 issues.append("wrong name or source omission")
             elif field=="grade":
                 grade=words((rec.get("grade") or {}).get("value"))
-                allowed=[words(value)] if value is not None or "PROJ" not in norm(fact["evidence"]) else ["","PROJ.","PROJ","PROJECT"]
-                if grade not in allowed:
+                canonical=expected_boulder_grade(value)
+                allowed=[canonical] if value is not None or "PROJ" not in norm(fact["evidence"]) else ["","PROJ.","PROJ","PROJECT"]
+                if grade not in allowed or (canonical and (rec.get("grade") or {}).get("system")!="Font"):
                     issues.append("wrong grade or project status")
+                elif canonical!=words(value):
+                    counts["normalizedRomanGrades"]+=1
             elif field=="quality":
                 quality=((rec.get("ratings") or {}).get("quality") or {}).get("baseline") or {}
                 characteristic=next((c.get("value",{}) for c in rec.get("characteristics",[]) if c.get("key")=="QUALITY"),{})
@@ -201,9 +281,15 @@ def compare_owner(ref, fields, snapshot, photos):
                     and words(parent.get("name"))==words(v["parent"]) and child.get("parentId")==parent.get("parentId")):
                 return True
         return False
+    area_text=" ".join(words(json.dumps(r,ensure_ascii=False)) for r in visible if r["kind"]=="AREA")
+    approaches=[r for r in visible if r["kind"]=="APPROACH"]
     context={"originalMaps":all(m["page"] in source_maps for m in ref["maps"]),
              "printedParking":any(near_parking(r) for r in visible),
-             "walkMinutes":any(r.get("kind")=="APPROACH" and (r.get("sourceAccess") or {}).get("minutes")==access["walkMinutes"] for r in visible),
+             "walkMinutes":bool(approaches) and all((r.get("sourceAccess") or {}).get("minutes")==access["walkMinutes"] for r in approaches),
+             "approachDescription":bool(approaches) and all(words(access["approachEvidence"]) in words(r.get("description")) for r in approaches),
+             "safety":all(words(v) in area_text for v in access["safetyEvidence"]),
+             "restrictionsAndConditions":all(words(f["value"]) in area_text for f in fields if len(f["path"])==1
+                                             and f["field"] in ("restriction","conditions")),
              "inlineVariants":all(variant_matches(v) for v in ref["inlineVariants"])}
     return {"expected":len(expected),"ownerImports":len(snapshot["imports"]),**dict(counts),
             "missingEntries":missing,"findings":findings,"sourceContext":context}
@@ -222,13 +308,15 @@ def score_probe(ref, probe):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    for flag in ("gold","fields","run","output","token","ca","pdf"):
+    p.add_argument("--gold",type=Path,default=CURRENT_BAIA_REFERENCE)
+    p.add_argument("--fields",type=Path,help="Defaults to the field file named in the inventory")
+    for flag in ("run","output","token","ca","pdf"):
         p.add_argument("--"+flag,type=Path,required=True)
     p.add_argument("--origin",required=True)
     p.add_argument("--line-repair", type=Path)
     args=p.parse_args()
     ref=json.loads(args.gold.read_bytes())
-    fields_blob=args.fields.read_bytes()
+    fields_blob=(args.fields or args.gold.with_name(ref["fieldReference"]["file"])).read_bytes()
     if sha256(fields_blob).hexdigest()!=ref["fieldReference"]["sha256"]:
         raise ValueError("field reference checksum mismatch")
     run=json.loads((args.run/"run.json").read_bytes())
@@ -247,17 +335,19 @@ def main():
     reading=json.loads((args.run/"source-reading.json").read_bytes())
     problems=Counter((norm(e["rock"]),norm(e["number"])) for e in reading["problems"])
     expected={(norm(p["rock"]),n) for p in ref["panels"] for n in p["markers"]}
-    owner=compare_owner(ref,[json.loads(s) for s in fields_blob.splitlines()],snapshot,reference_photos(ref,args.pdf))
+    fields=[json.loads(s) for s in fields_blob.splitlines()]
+    ref_issues=reference_text_discrepancies(fields,args.pdf)
+    owner=compare_owner(ref,fields,snapshot,reference_photos(ref,args.pdf))
     result={"referenceSha256":sha256(args.gold.read_bytes()).hexdigest(),"observationSha256":sha256(raw).hexdigest(),
             "sourceId":source,"versionId":run["versionId"],"originalSha256":run["originalSha256"],"owner":owner,
             "printedEntries":{"expected":len(expected),"matched":sum(problems[k]==1 for k in expected),
              "duplicates":sum(v>1 for v in problems.values()),"unexpected":len(problems.keys()-expected)},
-            "sourceTopos":compare_photos(ref,reading)}
+            "sourceTopos":compare_photos(ref,reading),"referenceTextDiscrepancies":ref_issues}
     if args.line_repair:
         result["lineRepairProbe"]=score_probe(ref,json.loads(args.line_repair.read_bytes()))
     entries=result["printedEntries"]
     topos=result["sourceTopos"]["counts"]
-    passed=(owner["correct"]==owner["expected"] and not owner["unexpected"] and all(owner["sourceContext"].values())
+    passed=(not ref_issues and owner["correct"]==owner["expected"] and not owner["unexpected"] and all(owner["sourceContext"].values())
             and entries["matched"]==entries["expected"] and not entries["duplicates"] and not entries["unexpected"]
             and topos.get("matched",0)==ref["lineAppearances"] and not topos.get("extra"))
     # A positive score covers these measured checks. Source-map rock placement, access text and

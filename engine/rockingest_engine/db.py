@@ -262,6 +262,19 @@ class SchedulerRetired(RuntimeError):
     """Processing callers cannot submit work to the retired scheduler."""
 
 
+def foreground_unit(db, version_id, kind, key, data):
+    """Retain an immutable request for a synchronous caller to execute."""
+    identifier = stable_id(version_id, kind, key)
+    inserted = db.execute("""INSERT INTO units(id,version_id,kind,input_key,input)
+        VALUES(%s,%s,%s,%s,%s) ON CONFLICT(version_id,kind,input_key) DO NOTHING RETURNING id""",
+        (identifier,version_id,kind,key,Jsonb(data))).fetchone()
+    if inserted:
+        return str(inserted['id'])
+    existing = db.execute('SELECT id FROM units WHERE version_id=%s AND kind=%s AND input_key=%s',
+                          (version_id,kind,key)).fetchone()
+    return str(existing['id'])
+
+
 def enqueue(db, name: str, key: str, args: list, *, queue='control', delay=0, priority=None):
     raise SchedulerRetired('ingestion_scheduler_retired')
 

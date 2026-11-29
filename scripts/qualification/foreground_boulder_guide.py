@@ -4,7 +4,7 @@ The clean receiver, archive and engine store belong to this qualification.
 The scorer runs separately and the importer never opens the reference.
 """
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from contextlib import closing
 from datetime import datetime, timezone
 import hashlib
@@ -23,10 +23,12 @@ from rockingest_engine import blobs, capture, climb_assembly, semantics
 from rockingest_engine.db import canonical, connect, digest, stable_id
 from rockingest_engine.delivery import source_copy
 from rockingest_engine.source_topos import _image_bytes
-from numbered_boulder_pdf import entries, entity, lines, structure
+from numbered_boulder_pdf import PRIMES, entries, entity, lines, structure
 from numbered_photo_lines import trace
-from foreground_verified_text import verify
+from foreground_verified_text import assess_name, table_cells, verify
 from foreground_delivery import deliver
+from foreground_media import read_ink, prepare_assets
+from foreground_context import prepare as prepare_context
 
 
 def utc():
@@ -112,7 +114,7 @@ def topo_photos(document, number, panels):
                 x,y = xy
                 return [round(frame[0]+(frame[2]-frame[0])*x/rgb.shape[1], 6),
                         round(frame[1]+(frame[3]-frame[1])*y/rgb.shape[0], 6)]
-            markings = trace(rgb)
+            markings = trace(rgb,{e["number"]:e["description"] for e in panel["entries"]})
             for item in markings:
                 item["label"] = point(item["label"])
                 item["points"] = [point(p) for p in item["points"]]
@@ -153,7 +155,17 @@ def read_source(args):
     return dict(pages=len(pages),maps=maps,observations=compiled,problems=problems,photos=photos,issues=issues)
 
 
-def assemble(source, version, owner, readings):
+def assemble(source, version, owner, readings, observations, verified_appearances, verified_context, *, only_climbs=None):
+    positioned={label for sheet in verified_context["maps"] for label in sheet["rocks"]}
+    needed, checked=defaultdict(set),defaultdict(set)
+    for entry in observations["problems"]:
+        needed[entry["rock"],entry["number"]].add((entry["page"],entry["panel"]))
+    for panel in observations["photos"]:
+        for line in panel["lines"]:
+            needed[panel["rock"],line["number"]].add((panel["page"],panel["panel"]))
+    for line in verified_appearances:
+        checked[line["rock"],line["number"]].add((line["page"],line["panel"]))
+
     from rockingest_engine.climb_assets import photos
     from rockingest_engine.climb_readiness import settled_subjects
     with connect() as db:
@@ -165,15 +177,27 @@ def assemble(source, version, owner, readings):
             for i,r in enumerate(reviewed,1)]
     candidates = climb_assembly.compiler("assemble", dict(sourceId=source, rows=rows, snapshot=owner,
                                          settledSubjectIds=settled, pendingMediaSubjects=pending, photos=media))
+    if only_climbs is not None:
+        candidates=[candidate for candidate in candidates if candidate["id"] in only_climbs]
     subject_entries = {e["subjectId"]:(e["rock"],e["number"]) for e in readings if e["number"] is not None}
+    unnamed={e["subjectId"] for e in readings if e.get("explicitUnnamedHeader")}
     with connect() as db:
         version_row=db.execute("SELECT * FROM versions WHERE id=%s",(version,)).fetchone()
     for item in candidates:
+        item["_foreground"]=True
         item["evidenceRevisionIds"]=sorted(str(r["revision_id"]) for r in reviewed if r["payload"]["sourceSubjectId"] in item["dependencies"])
         item["mediaSha256"]=climb_assembly.wire_digest([m for m in media if m["subjectId"] in item["dependencies"]])
         # Each numbered entry in this layout is in a photographic panel. Missing
         # preparation is owed work. It cannot be inferred as an absence of source imagery.
         if item["subjectId"] in subject_entries:
+            rock,number=subject_entries[item["subjectId"]]
+            rock,number=rock.translate(PRIMES),number.translate(PRIMES)
+            if needed[rock,number]-checked[rock,number]:
+                item["errors"].append("printed_appearance_verification_outstanding")
+            if rock not in positioned or "location" in item["missing"]:
+                item["errors"].append("printed_rock_location_verification_outstanding")
+            if "name" in item["missing"] and item["subjectId"] not in unnamed:
+                item["errors"].append("printed_name_omission_verification_outstanding")
             if "photograph" in item["missing"]:
                 item["errors"].append("source_photograph_preparation_outstanding")
             if "line" in item["missing"]:
@@ -187,6 +211,60 @@ def assemble(source, version, owner, readings):
             "missingElements":dict(Counter(reason for item in holds for reason in item["missing"]))}, holds
 
 
+def deliver_ready(source, version, checked, observations, appearances, context, *, climb_id=None):
+    result=deliver(version,climb_id=climb_id)
+    changed=set(result.pop("reassemble"))
+    replaced={e["climbId"]:e["id"] for e in result["refusals"] if e["climbId"] in changed}
+    result["rebuilt"]=[]
+    result["refusals"]=[e for e in result["refusals"] if e["climbId"] not in changed]
+    for climb in sorted(changed):
+        for _ in range(2):
+            owner=climb_assembly.snapshot(source)
+            _,holds=assemble(source,version,owner,checked,observations,appearances,context,only_climbs={climb})
+            if holds and holds[0]["errors"]:
+                result["refusals"].append({"climbId":climb,"code":",".join(holds[0]["errors"])})
+                break
+            sent=deliver(version,climb_id=climb)
+            result["posts"]+=sent["posts"]
+            result["receipts"].extend(sent["receipts"])
+            result["rebuilt"].append({"climbId":climb,"supersededDeliveryId":replaced[climb],
+                                      "acceptedDeliveryIds":[r["id"] for r in sent["receipts"]]})
+            for refusal in sent["refusals"]:
+                if refusal["code"]=="climb_owner_changed":
+                    replaced[climb]=refusal["id"]
+            if not sent["reassemble"]:
+                result["refusals"].extend(sent["refusals"])
+                if not sent["pending"] and not any(row["id"]==climb for row in owner["imports"]):
+                    result["refusals"].append({"climbId":climb,"code":"reassembly_did_not_seal"})
+                break
+        else:
+            result["refusals"].extend(sent["refusals"])
+    return result
+
+
+def owner_outcomes(snapshot,version,original):
+    records={s["record"]["id"]:s["record"] for s in snapshot["records"]}
+    published={(r["climbId"],pub["photoSha256"]) for record in records.values() for m in record["media"]
+               if (pub:=m.get("publication")) for r in pub["routes"] if r["labelDrawn"] and r["climbId"] in pub["expectedClimbIds"]}
+    with connect() as db:
+        verified={str(r["id"]) for r in db.execute("""SELECT id FROM units WHERE version_id=%s AND kind='climb_verify_absence'
+            AND receipt->>'absenceVerified'='true'""",(version,))}
+    omitted=[]
+    for item in snapshot["imports"]:
+        record=records[item["id"]]
+        details=record.get("climb") or {}
+        proof=details.get("omissions",[])
+        drawings=details.get("drawings",[])
+        if (not item["complete"] and not record["name"] and not details.get("processing") and len(proof)==1
+                and proof[0]["element"]=="name" and proof[0]["assessmentId"] in verified
+                and proof[0]["sourceDocumentId"]==version and proof[0]["sourceSha256"]==original and drawings
+                and all((item["id"],d["photoSha256"]) in published for d in drawings)):
+            omitted.append(item["id"])
+    counted=sum(item["complete"] for item in snapshot["imports"])
+    return dict(after=len(snapshot["imports"]),complete=counted,verifiedSourceNameOmissions=len(omitted),
+                awaitingVerification=len(snapshot["imports"])-counted-len(omitted))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pdf",type=Path,required=True)
@@ -194,6 +272,7 @@ def main():
     parser.add_argument("--source-id",type=lambda v:str(UUID(v)),required=True)
     parser.add_argument("--version-id",type=lambda v:str(UUID(v)),required=True)
     parser.add_argument("--output",type=Path,required=True)
+    parser.add_argument("--deliver-climb",type=lambda v:str(UUID(v)),help="Limit an isolated acceptance check to this climb")
     args = parser.parse_args()
     started = time.monotonic()
     args.output.mkdir(parents=True,exist_ok=False)
@@ -218,23 +297,61 @@ def main():
         save(args.output/"source-reading.json",observations)
         report["sourceReading"] = {"pages":observations["pages"], "maps":len(observations["maps"]),
             "numberedEntries":len(observations["problems"]), "rocks":len({p["rock"] for p in observations["problems"]}),
+            "namedInlineVariants":sum(len(e["variants"]) for e in observations["problems"]),
             "photos":len(observations["photos"]), "lineCandidates":sum(len(p["lines"]) for p in observations["photos"])}
         phase = "verify printed cells and request automatic approval"
         checked, report["automaticApproval"] = verify(args.pdf,version,observations)
         save(args.output/"checked-fields.json",checked)
+        phase = "verify photographic route appearances"
+        media_checks,report["photoChecks"]=read_ink(args.pdf,version,observations,checked)
+        save(args.output/"checked-appearances.json",media_checks)
+        phase = "verify guide context"
+        report["context"]=prepare_context(args.pdf,version,observations)
+        phase = "prepare original and cleaned assets at RockDB"
+        report["media"]=prepare_assets(args.version_id)
         phase = "assemble approved source observations"
-        report["assembly"], holds = assemble(args.source_id,args.version_id,before,checked)
+        from rockingest_engine import climb_approach_routing as routing, climb_assessment
+        report["routing"]=[]
+        report["nameAssessments"]=[]
+        cells,_,_=table_cells(args.pdf)
+        attempted=set()
+        while True:
+            report["assembly"], holds = assemble(args.source_id,args.version_id,before,checked,observations,media_checks,report["context"])
+            with connect() as db:
+                asks=db.execute("""SELECT * FROM units WHERE version_id=%s AND (kind='climb_approach_route'
+                    OR (kind IN ('climb_assess','climb_verify_absence') AND input->'elements'='["name"]'::jsonb))
+                    AND receipt IS NULL ORDER BY ordinal""",(args.version_id,)).fetchall()
+            asks=[u for u in asks if u["id"] not in attempted]
+            if not asks:
+                break
+            for unit in asks:
+                attempted.add(unit["id"])
+                if unit["kind"]!="climb_approach_route":
+                    answer=assess_name(unit,observations,cells,args.sha256)
+                    if answer:
+                        with connect() as db:
+                            climb_assessment.commit(db,unit,answer,dispatch=False)
+                    report["nameAssessments"].append({"unit":str(unit["id"]),"kind":unit["kind"],"answered":bool(answer)})
+                    continue
+                try:
+                    result=routing.perform(unit)
+                    with connect() as db:
+                        routing.commit(db,unit,result,dispatch=False)
+                    report["routing"].append({"operation":unit["input"]["operation"],"resultSha256":result["resultSha256"]})
+                except (ValueError,RuntimeError,httpx.HTTPError) as error:
+                    report["routing"].append({"operation":unit["input"]["operation"],"error":str(error)[:200]})
         save(args.output/"assembly-holds.json",holds)
         phase = "deliver sealed climbs and reconcile receipts"
-        report["delivery"] = deliver(args.version_id)
+        report["delivery"] = deliver_ready(args.source_id,args.version_id,checked,observations,media_checks,
+                                           report["context"],climb_id=args.deliver_climb)
     except Exception as error:
         report["error"] = {"phase":phase,"type":type(error).__name__,"reason":str(error)[:350]}
     finally:
         try:
             after = climb_assembly.snapshot(args.source_id)
             save(args.output/"owner-after.json",after)
-            report["owner"] = {"before": len(before["imports"]) if "before" in locals() else None, "after": len(after["imports"]),
-                               "complete":sum(item["complete"] for item in after["imports"])}
+            report["owner"]={"before":len(before["imports"]) if "before" in locals() else None,
+                             **owner_outcomes(after,args.version_id,args.sha256)}
             with connect() as db:
                 report["provider"] = db.execute("""SELECT (SELECT count(*) FROM agent_attempts a JOIN units u ON u.id=a.unit_id
                     WHERE u.version_id=%s) AS attempts, count(*) AS entries, coalesce(sum(e.settled_microusd),0)::bigint AS "settledMicroUsd",
@@ -243,9 +360,10 @@ def main():
                     WHERE u.version_id=%s""",(args.version_id,args.version_id)).fetchone()
             delivery = report.get("delivery", {})
             census = report.get("sourceReading", {})
-            if ("error" not in report and not report["assembly"]["assemblyErrors"] and not delivery.get("refusals")
-                    and census.get("numberedEntries", 0) > 0 and report["owner"]["complete"] == census["numberedEntries"]
-                    and report["owner"]["after"] == report["owner"]["complete"]):
+            expected=census.get("numberedEntries",0)+census.get("namedInlineVariants",0)
+            if ("error" not in report and expected and not report["assembly"]["assemblyErrors"] and not delivery.get("refusals")
+                    and report["owner"]["after"]==expected and not report["owner"]["awaitingVerification"]
+                    and {v["id"] for v in after["imports"]}=={h["climbId"] for h in holds}):
                 report["status"] = "delivered"
         except Exception as error:
             report["readbackError"] = {"type":type(error).__name__,"reason":str(error)[:350]}

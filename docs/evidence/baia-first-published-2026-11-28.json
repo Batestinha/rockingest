@@ -1,0 +1,37 @@
+{
+  "sourceVersion": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "referenceSha256": "cf752f236d10a7acf876ef04feeacbec50bbc51aa390313dbba3479d90cda120",
+  "climbId": "47528f53-d8c1-59fe-a791-be763d3fb82e",
+  "name": "Espártaco",
+  "grade": {
+    "system": "Font",
+    "value": "6B+"
+  },
+  "printedRock": "C'",
+  "printedNumber": "1",
+  "firstHandPhotoChecks": [
+    {
+      "assetSha256": {
+        "ORIGINAL": "c298f87bf4ac50a0df94e7969ab3359a2eaf505d55cc19f7d89570922bf7627b",
+        "CLEANED": "18ac8330beccf44430d9d9d33de026b8904fd4398268fb66a6f788ee494e205d"
+      },
+      "originalInkPixels": 1293,
+      "remainingAtOriginalInk": 0,
+      "traceErrorPagePixels": 2.98,
+      "traceTolerancePagePixels": 10
+    }
+  ],
+  "issues": [],
+  "ownerComplete": true,
+  "measuredAt": "2026-11-28T23:51:48.104323+00:00",
+  "sourceId": "fe13bb30-d4b7-4f3f-b0af-f509c8c2888e",
+  "ownerSnapshotSha256": "cfafc81ba8d2036edb2a9cebb8a3e06fc9b14456d7ff4ba6a168524b528bb7c0",
+  "ownerNumbered": {
+    "expected": 140,
+    "correct": 1,
+    "missing": 139,
+    "duplicated": 0,
+    "incorrect": 0,
+    "unexpected": 0
+  }
+}

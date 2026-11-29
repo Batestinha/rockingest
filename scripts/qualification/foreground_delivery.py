@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpx
 
 from rockingest_engine import climb_assembly
-from rockingest_engine.db import connect
+from rockingest_engine.db import audit, connect
 from rockingest_engine.delivery import checked_json, token, owner_deliveries_paused
 
 
@@ -51,13 +51,14 @@ def producer_seals():
             thread.join()
 
 
-def deliver(version):
+def deliver(version, *, climb_id=None):
     with connect() as db:
         if owner_deliveries_paused(db):
             raise RuntimeError("owner deliveries are paused")
         rows=db.execute("""SELECT * FROM climb_outbox WHERE version_id=%s
-            AND state IN ('pending','waiting') ORDER BY climb_id,revision""",(version,)).fetchall()
-    result={"pending":len(rows),"posts":0,"receipts":[],"refusals":[]}
+            AND state IN ('pending','waiting') AND (%s::text IS NULL OR climb_id=%s)
+            ORDER BY climb_id,revision""",(version,climb_id,climb_id)).fetchall()
+    result={"pending":len(rows),"posts":0,"receipts":[],"refusals":[],"reassemble":[]}
     if not rows:
         return result
     origin=os.environ["ROCKDB_APPROVED_DELIVERY_ORIGIN"]
@@ -76,6 +77,12 @@ def deliver(version):
                             "idempotencyKey":key,"payloadSha256":row["payload_sha256"]},recent=False)
                     result["posts"]+=1
                     response=climb_assembly.send_contribution(client,origin,headers,row["payload"],row["payload_sha256"])
+                    if response.is_error:
+                        try:
+                            detail=response.json().get("error")
+                        except (ValueError, AttributeError):
+                            detail=None
+                        raise RuntimeError(f"owner HTTP {response.status_code} {str(detail or '')[:140]}")
                     sent=checked_json(response)
                     lookup=client.get(path,params=query,headers=headers)
                     if checked_json(lookup)!=sent:
@@ -85,5 +92,18 @@ def deliver(version):
                     climb_assembly.accepted(db,row,received)
                 result["receipts"].append({"id":key,"payloadSha256":row["payload_sha256"],"climbId":row["climb_id"]})
             except (ValueError,RuntimeError,httpx.HTTPError) as exc:
-                result["refusals"].append({"id":key,"code":str(exc)[:180]})
+                code=str(exc)[:180]
+                if code=="climb_owner_changed":
+                    # A seal just checked this immutable envelope against a new
+                    # owner graph. The preceding receipt read established that
+                    # the owner had not accepted it. Reassembly must use a new
+                    # envelope while a lost acknowledgement always keeps its key.
+                    with connect() as db:
+                        moved=db.execute("""UPDATE climb_outbox SET state='superseded',error_code=%s
+                            WHERE id=%s AND state IN ('pending','waiting') RETURNING climb_id""",(code,key)).fetchone()
+                        if moved:
+                            audit(db,None,'rocksuite.climb_delivery.superseded',key,
+                                  {"code":code,"detail":str(getattr(exc,"detail",""))[:350]})
+                            result["reassemble"].append(moved["climb_id"])
+                result["refusals"].append({"id":key,"climbId":row["climb_id"],"code":code})
     return result

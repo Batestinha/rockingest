@@ -30,6 +30,19 @@ The trial stopped on *Alicate de Crimpar*. Its line still deviated by 110 pixels
 after native repair against a 10-pixel tolerance.
 [Measured Baía trial](docs/MAJOR_DESIGN_FAILURE_2026-10-15.md#baía-foreground-trial).
 
+A later isolated run delivered *Espártaco*, C′1, 6b+. Rockexplorer marked
+the climb complete after RockDev published its drawing. An independent read
+matched the original photograph and measured 2.98 pixels of line error against
+the 10-pixel tolerance. At that checkpoint 139 numbered climbs were still
+missing. [First published climb](docs/evidence/baia-first-published-2026-11-28.json).
+
+On 29 November the foreground importer delivered the corrected C3 line and
+recovered a real owner acknowledgement after a process crash. An independent
+comparison matched 47 of the 140 numbered entries at one checkpoint. Of those
+47, ten had no name in the original guide. Production automation remained
+retired and the three-source qualification had not started.
+[Crossed lines and delivery recovery](docs/MAJOR_DESIGN_FAILURE_2026-10-15.md#crossed-lines-partial-delivery-and-lost-acknowledgements).
+
 ## Product promise
 
 The agreed qualification required all three frozen sources to reach complete,

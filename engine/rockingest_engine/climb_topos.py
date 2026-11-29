@@ -296,7 +296,7 @@ def wake_prepared(db, unit, receipt):
         count_wake(db, 'unit:climb_topo_verify', woken.rowcount)
 
 
-def commit(db, unit, result):
+def commit(db, unit, result, *, dispatch=True):
     from .climb_assets import remember
     from . import climb_topo_review
     from . import topo_ink_regions
@@ -332,6 +332,8 @@ def commit(db, unit, result):
             'recipe': RECIPE, 'sourceId': source_id, 'sourceDocumentId': str(unit['version_id']), 'sourcePages': data['sourcePages'], 'originalSha256': data['originalSha256'], 'outputSha256': sha,
             'cleanupId': data['cleanupId'], 'verificationId': str(unit['id']), 'outcome': result['outcome'],
             'reason': result['reason'], 'lineMatchingSha256': wire_digest(lines)}})
+    elif not dispatch:
+        receipt['repairStatus'] = 'foreground_review_required'
     elif climb_topo_review.active(data) and (localized := climb_topo_review.localize(db, unit, result)):
         receipt.update(localizationId=localized, repairStatus='localization_queued')
     else:
@@ -351,5 +353,7 @@ def commit(db, unit, result):
             recheck_photo(db, {**unit, 'input': {**data, 'assetId': data['assetId']}}, 'Topo cleanup verification: '+result['reason'])
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=%s,retry_at=NULL WHERE id=%s',
                (Jsonb(receipt), None if accepted else 'topo_verification_unresolved', unit['id']))
-    wake_prepared(db, unit, receipt)
-    enqueue(db, 'advance_source', 'topo-verified:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])
+    if dispatch:
+        wake_prepared(db, unit, receipt)
+        enqueue(db, 'advance_source', 'topo-verified:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])
+    return receipt
