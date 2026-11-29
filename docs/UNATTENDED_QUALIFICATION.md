@@ -79,6 +79,47 @@ citations matched the independently read HTML. This check measured capture
 coverage. A complete Cabo import into Rockexplorer still had to be tested.
 [Captured cells and row citations by document](evidence/cabo-frozen-capture-comparison-2026-11-29.json).
 
+### Espinhaço sector trial on 29 November
+
+The independent inventory identified 101 table rows in each language across
+nine subsectors and one additional numbered climb, Moedinhas 4.1, in three
+gallery plates. Both language editions listed the same 43 gallery placements.
+The frozen archive contained 26 originals. A separate, versioned capture
+supplied the other 17, including three historical sketches. The reader checked
+all 43 placements and registered the 17 additional originals as source pages.
+The supplements retained their own checksums and capture dates.
+[Source identities](evidence/cabo-espinhaco-source-identities-2026-11-29.json)
+and [gallery supplement](evidence/cabo-espinhaco-supplement-2026-11-29.json).
+
+| Receiver observation | Distinct climbs received | Independently verified published lines |
+| --- | ---: | ---: |
+| Frozen website alone | 0 | 0 |
+| First isolated source, after supplying the guide’s linked map | 2 | 0 |
+| Cabo’s recorded publication policy, after photo checks and name assessments | 5 | 5 |
+
+The first isolated receiver placed both delivered routes in review. Its test
+source had used the default website publication setting. The next trial began
+with empty engine and receiver databases and Cabo’s recorded automatic
+publication setting. The producer’s first approval read stopped at 1,000
+facts. A correction processed the remaining 488 and let the photo preparation
+finish. After the private drawing service’s hostname and certificate matched
+its native client, RockDev published the five lines together.
+
+On Força na Verga, the receiver preserved *Hard-grito*, *Festival porno de
+Barcelona*, and the three names the publisher marked “?”. The independent
+comparison matched the parent cliff, its mapped coordinates, all five
+original-photo paths, the published PNG and five attributed Drawpile recordings.
+The maximum native brush-centre deviation was 6.66 pixels in the 1,000 by 663
+reference frame. The tolerance was 9 pixels. The source grade for Hard-grito
+remained 6c with an unspecified scale. Festival retained the conflicting
+6b on the photo and 6b+ in the table.
+
+The sector failed with 97 source climbs missing from Rockexplorer. All 97
+lacked completed photo lines in the producer. Fifteen also lacked a verified
+photograph and 38 had an unresolved physical rock. The independent scorer
+returned exit status 1. The 62-row Ponta Atlântica trial and the formal
+three-source run did not start. [Measured receiver result and subsection counts](evidence/cabo-espinhaco-foreground-2026-11-29.json).
+
 The Baía foreground command accepted a numbered PDF up to 64 MiB. The
 frozen Cabo input was a 2,381,875,301-byte website archive. The held-out
 Albarracín PDF contained 102 pages and was 234,990,961 bytes. Neither input

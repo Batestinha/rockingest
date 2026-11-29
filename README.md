@@ -33,6 +33,14 @@ deliveries, and the three-source run had not started.
 [Empty-start run receipt](docs/evidence/baia-empty-receiver-run-2026-11-29.json)
 and [comparison by climb and photograph](docs/evidence/baia-empty-receiver-comparison-2026-11-29.json).
 
+The subsequent Cabo da Roca trial failed at Espinhaço. Rockexplorer received
+five of 102 source climbs. All five routes on the Força na Verga photograph
+passed the independent drawing check. Their largest brush-centre deviation
+was 6.66 pixels against a 9-pixel tolerance. Three routes retained the guide’s
+explicitly missing names. The other 97 climbs had no receiver record.
+The trial used engineering interventions, and production imports remained off.
+[Espinhaço receiver results](docs/evidence/cabo-espinhaco-foreground-2026-11-29.json).
+
 The isolated Baía foreground trial on 28 November delivered zero of 140
 numbered climbs to Rockexplorer. Platform issued the automatic approvals, but
 Rockingest could not verify all the printed topo lines or deliver the photographs.

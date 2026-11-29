@@ -1,0 +1,373 @@
+{
+  "scope": "Isolated engineering trial of one Cabo website sector",
+  "result": "failed",
+  "observedAt": "2026-11-29T13:00:21.767997+00:00",
+  "codeRevision": "78fec50733b5fd2135eb73c1dd8557f1c9db3da6",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "sourceArchive": {
+    "contract": "topomare.rockdb.source-copy.v1",
+    "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+    "sha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "sizeBytes": 2381875301,
+    "objectKey": "source-copies/objects/9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "verifiedAt": "2026-11-29T10:52:25.752Z",
+    "receiptSha256": "0a17bdc76d8c899001e24e8e59ecdafa27f0b1c5f5fda6172dc67a07810c93c5"
+  },
+  "sourceManifestSha256": "6b2d2b66f38af233ea399c284f144b4fed851c2aaa26bf94e93492301d0e3247",
+  "supplements": {
+    "cabo-espinhaco-gallery-supplement-v1.zip": {
+      "sha256": "90a553271c972125bd9bcfc71772c3ac91128302ad65c2f9a3e12f9fac74f0ab",
+      "originalBytes": 15156403
+    },
+    "espinhaco-linked-map-v1.zip": {
+      "sha256": "a0467e5741120d81079c48c154b66b0ceb283621a65e4eced4a4f902e92935dd",
+      "originalBytes": 37781
+    }
+  },
+  "registeredSourceSettings": {
+    "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+    "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+    "sha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "kind": "web",
+    "identity": "web:https://cabodaroca.pt/:website",
+    "displayName": "Cabo da Roca",
+    "autoPublish": true,
+    "sourcePublicationDate": null,
+    "versionPublicationDate": null,
+    "archiveCaptureClosed": true
+  },
+  "scopeDecisions": {
+    "productionChanged": false,
+    "secondSectorRun": false,
+    "heldOutGuideOpened": false,
+    "formalThreeSourceRunStarted": false
+  },
+  "sourceChecks": {
+    "portugueseTableRows": 101,
+    "englishTableRows": 101,
+    "columns": 12,
+    "subsectors": 9,
+    "questionMarkTableNames": 28,
+    "tableRowsNumberedOne": 9,
+    "additionalGalleryOnlyClimbs": 1,
+    "sourceTotal": 102,
+    "frozenGalleryOriginals": 26,
+    "totalGalleryPlacements": 43,
+    "gallerySupplementPagesRegistered": 17,
+    "previouslyUncapturedHistoricalSketches": 3
+  },
+  "frozenArchiveOnly": {
+    "receiver": {
+      "observedAt": "2026-11-29T11:29:36.972975+00:00",
+      "records": 0,
+      "climbDeliveries": 0
+    },
+    "nativeAssemblies": 102
+  },
+  "firstIsolatedDefaultSource": {
+    "initial": {
+      "observedAt": "2026-11-29T10:51:02.119115+00:00",
+      "records": 0,
+      "climbDeliveries": 0
+    },
+    "climbs": 2,
+    "ownerRecords": 23,
+    "receiver": {
+      "rowsInReplica": 23,
+      "publiclyAvailable": 0,
+      "sourceRoutes": 2,
+      "reviewPending": 23,
+      "nativeDrawings": 0
+    },
+    "sourcePolicyCopied": false
+  },
+  "registeredSourceTrial": {
+    "initial": {
+      "observedAt": "2026-11-29T12:39:37.023388+00:00",
+      "receiverRecords": 0,
+      "climbDeliveries": 0
+    },
+    "sourcePolicyCopied": true,
+    "firstPassEligible": 1000,
+    "remainingEligibleInNextPass": 488,
+    "approvedRevisions": 1488,
+    "firstTwoBeforePublication": 0,
+    "tableAndGallerySubjectsAssembled": 102,
+    "uniqueClimbsReceived": 5,
+    "receiverRecordsIncludingContext": 26,
+    "allOwnerReceipts": 7,
+    "fullyCompleteAtOwner": 2,
+    "withVerifiedNameOmission": 3,
+    "distinctClimbsNotReceived": 97,
+    "unmatchedOwnerIds": [],
+    "unmatchedBySubsector": {
+      "Bloco Superior": 6,
+      "Sector Perdido": 13,
+      "Espinhaço": 35,
+      "Moedinhas": 23,
+      "Vale de Ordes": 5,
+      "Sérgio Bruno 1": 5,
+      "Sérgio Bruno 2": 4,
+      "Sector Baieta": 6
+    },
+    "sourceIdentityCounts": {
+      "Força na Verga": 5,
+      "Bloco Superior": 6,
+      "Sector Perdido": 13,
+      "Espinhaço": 35,
+      "Moedinhas": 23,
+      "Vale de Ordes": 5,
+      "Sérgio Bruno 1": 5,
+      "Sérgio Bruno 2": 4,
+      "Sector Baieta": 6
+    },
+    "stagedPhotographicAssociations": 124,
+    "stagedSourceLineObservations": 8,
+    "sourceElementsMissing": {
+      "name": 29,
+      "photograph": 15,
+      "line": 97,
+      "location": 51
+    },
+    "note": "Missing field counts overlap. The name count includes three source-verified omissions. Seven receipts include revisions of the same five climbs.",
+    "gradeFinding": "Festival porno de Barcelona showed 6b on the original photograph and 6b+ in the table and gallery legend. The receiver kept both readings. The other four printed grades retained an unspecified scale.",
+    "sectorRestrictions": "Restrictions: A escalada na parede principal de Espinhaço não é permitida de 1 de janeiro a 14 de junho devido a restrições sazonais. Outros setores De 1 de janeiro a 14 de julho - é permitido um máximo de 4 escaladores nesses setores; de 15 de julho a 31 de dezembro - é permitido um máximo de 10 escaladores nesses setores.",
+    "mapping": {
+      "releaseId": "osm-pedestrian-252ba9f7b305ba7f520d78e1-v1",
+      "manifestSha256": "158a19e0eac3ebd91cbd84725b1a726d644da40f2dc76e88e2fd39b370570d82",
+      "configurationRevision": "refresh-c1daaf0a-7c24-4c06-ae9a-8ea2fc67a6d3",
+      "geographyImage": "sha256:e3feca2e96b1fe6d21fc610b557e2555da2cf014937eda7e80e84a5d1ff8b868",
+      "navigationImage": "sha256:d8c67d19b29cc71452f516ea1e1a1b8150842407fabd0714572d827dd1580ad3",
+      "volume": "topomare-rockexplorer-geography-v1",
+      "readOnly": true
+    }
+  },
+  "controlledFace": {
+    "name": "Força na Verga",
+    "passed": true,
+    "expected": 5,
+    "checked": 5,
+    "rawPhoto": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+    "frame": {
+      "width": 1000,
+      "height": 663,
+      "units": "page pixels"
+    },
+    "tolerance": 9,
+    "sourcePhotoPixels": [
+      4732,
+      3139
+    ],
+    "ownerPhotoPixels": [
+      2400,
+      1592
+    ],
+    "nativeRevision": "b5dc9124-76f2-4c64-ab6c-b438c178216b",
+    "pngSha256": "0b973ba6d6773c606a438ed94445544bd563977034d985c425dcb9c2dd9b2be8",
+    "maximumNativeDabCenterError": 6.66066,
+    "routes": [
+      {
+        "printedNumber": "1",
+        "sourceName": null,
+        "climbId": "d2fd64c6-92c9-5082-a9e1-deee7515981b",
+        "latestReceipt": "6df0e588-34bf-5fb8-9fec-169e5777d08b",
+        "payloadSha256": "2b616cd9ec1d66e99d2ff6ca110f22e1af1d08a6184952d43edf93f700142341",
+        "ownerComplete": false,
+        "verifiedNameOmission": true,
+        "sourceGrade": {
+          "system": "UNSPECIFIED",
+          "value": "6b+"
+        },
+        "sourceGradeFindings": [],
+        "sourceDetails": {
+          "singlePitch": true,
+          "traditional": true,
+          "opening": true,
+          "equipment": true
+        },
+        "ownerDisplayNumber": 1,
+        "ownerDrawingErrorPixels": 4.178,
+        "renderedInkErrorPixels": 5.066,
+        "lowestAnchorErrorPixels": 1.837,
+        "sourcePreviewMeanAbsoluteError": 0.2612,
+        "attributedRecording": {
+          "recordingSha256": "cbf7f07eba259aff41a157439566f1463ca78a7290ecc386d8e78e1dd414d90a",
+          "nativeLineId": "d2fd64c6-92c9-5082-a9e1-deee7515981b",
+          "semanticLayer": "8b3ca76b-d6ce-4297-b4f8-78db4a261c50",
+          "appliedOperation": "61b4b2f7-35b4-4a18-88f1-5702da92d0bb",
+          "verifiedLayerPixels": 4121,
+          "nativeDabs": 110,
+          "orderedTraceError": 4.14957,
+          "maxDabCenterToGuide": 4.03966,
+          "maxGuideToAttributedBrush": 4.94418,
+          "passed": true
+        }
+      },
+      {
+        "printedNumber": "2",
+        "sourceName": "Hard-grito",
+        "climbId": "cb7fde02-c0dd-5e48-a9b3-f67d2b7d489c",
+        "latestReceipt": "5fc1d2f6-509e-5833-9661-9ae58a959761",
+        "payloadSha256": "d8e1ebe585e12abda3a6cdbd387eb88d7eadde391b456428f6663f5d7dfbc94d",
+        "ownerComplete": true,
+        "verifiedNameOmission": false,
+        "sourceGrade": {
+          "system": "UNSPECIFIED",
+          "value": "6c"
+        },
+        "sourceGradeFindings": [],
+        "sourceDetails": {
+          "singlePitch": true,
+          "traditional": true,
+          "opening": true,
+          "equipment": true
+        },
+        "ownerDisplayNumber": 2,
+        "ownerDrawingErrorPixels": 5.078,
+        "renderedInkErrorPixels": 5.182,
+        "lowestAnchorErrorPixels": 1.432,
+        "sourcePreviewMeanAbsoluteError": 0.2612,
+        "attributedRecording": {
+          "recordingSha256": "0966e8372f38ded402d456852dc6d6d1f3dc4e8e7df7f06b2536e28818df2c7e",
+          "nativeLineId": "cb7fde02-c0dd-5e48-a9b3-f67d2b7d489c",
+          "semanticLayer": "20b400d2-9248-4196-9626-87099198206d",
+          "appliedOperation": "04e46c9f-d221-49e0-89da-b5bd99150179",
+          "verifiedLayerPixels": 4627,
+          "nativeDabs": 121,
+          "orderedTraceError": 5.12767,
+          "maxDabCenterToGuide": 5.33469,
+          "maxGuideToAttributedBrush": 5.02115,
+          "passed": true
+        }
+      },
+      {
+        "printedNumber": "3",
+        "sourceName": null,
+        "climbId": "4502af68-29fd-5705-a8e2-0d39a33b0930",
+        "latestReceipt": "3842926a-6fb3-5496-8f01-c49c19a36c24",
+        "payloadSha256": "3ecef8d86dee68be8ea04b703987d286c8a41f8455e677733c4ed53a86f7cda2",
+        "ownerComplete": false,
+        "verifiedNameOmission": true,
+        "sourceGrade": {
+          "system": "UNSPECIFIED",
+          "value": "6c+"
+        },
+        "sourceGradeFindings": [],
+        "sourceDetails": {
+          "singlePitch": true,
+          "traditional": true,
+          "opening": true,
+          "equipment": true
+        },
+        "ownerDisplayNumber": 3,
+        "ownerDrawingErrorPixels": 6.41,
+        "renderedInkErrorPixels": 5.895,
+        "lowestAnchorErrorPixels": 1.121,
+        "sourcePreviewMeanAbsoluteError": 0.2612,
+        "attributedRecording": {
+          "recordingSha256": "71e0e71ce55718ddda44184ded9226894055ab7d2ef827a996a4b5b693e2807b",
+          "nativeLineId": "4502af68-29fd-5705-a8e2-0d39a33b0930",
+          "semanticLayer": "d8700189-1b54-4ea1-ba66-f5fc9103e26f",
+          "appliedOperation": "de27bca0-e9c2-415a-88d5-1442e03c10c4",
+          "verifiedLayerPixels": 5617,
+          "nativeDabs": 151,
+          "orderedTraceError": 6.53187,
+          "maxDabCenterToGuide": 6.66066,
+          "maxGuideToAttributedBrush": 5.63246,
+          "passed": true
+        }
+      },
+      {
+        "printedNumber": "4",
+        "sourceName": "Festival porno de Barcelona",
+        "climbId": "4f52deed-1588-5335-a59b-79a1e6354aa6",
+        "latestReceipt": "91c4aefe-ab93-5c58-bd5f-5eb2fa47d421",
+        "payloadSha256": "a4b4672940b8ad6b263df80741fbf7329ddaf20027c5db8d275674b9f7ade57c",
+        "ownerComplete": true,
+        "verifiedNameOmission": false,
+        "sourceGrade": null,
+        "sourceGradeFindings": [
+          {
+            "kind": "unclear",
+            "printed": "6b",
+            "page": 407,
+            "entryGrade": "6b+"
+          }
+        ],
+        "sourceDetails": {
+          "singlePitch": true,
+          "traditional": true,
+          "opening": true,
+          "equipment": true
+        },
+        "ownerDisplayNumber": 4,
+        "ownerDrawingErrorPixels": 4.699,
+        "renderedInkErrorPixels": 5.384,
+        "lowestAnchorErrorPixels": 0.995,
+        "sourcePreviewMeanAbsoluteError": 0.2612,
+        "attributedRecording": {
+          "recordingSha256": "abb8fdafd9d203b668b8f92c698530893a57bc0ae73754ceb7b26dbcd5d7bde3",
+          "nativeLineId": "4f52deed-1588-5335-a59b-79a1e6354aa6",
+          "semanticLayer": "113eed75-1512-4c52-997d-e338939349ec",
+          "appliedOperation": "7ad6bc49-ddaf-4bbb-a8c9-6f23d896e38c",
+          "verifiedLayerPixels": 6117,
+          "nativeDabs": 166,
+          "orderedTraceError": 4.65894,
+          "maxDabCenterToGuide": 4.81598,
+          "maxGuideToAttributedBrush": 5.11116,
+          "passed": true
+        }
+      },
+      {
+        "printedNumber": "5",
+        "sourceName": null,
+        "climbId": "a87454bd-e134-55b2-a966-8b7407048787",
+        "latestReceipt": "e75b76b0-0a8b-52c8-a8b0-af1419af56b3",
+        "payloadSha256": "ac271d71339a306c3fdaf3b94029aaecabefb256a3f2e4c62eb46cae2bd2acf1",
+        "ownerComplete": false,
+        "verifiedNameOmission": true,
+        "sourceGrade": {
+          "system": "UNSPECIFIED",
+          "value": "6b"
+        },
+        "sourceGradeFindings": [],
+        "sourceDetails": {
+          "singlePitch": true,
+          "traditional": true,
+          "opening": true,
+          "equipment": true
+        },
+        "ownerDisplayNumber": 5,
+        "ownerDrawingErrorPixels": 3.776,
+        "renderedInkErrorPixels": 4.597,
+        "lowestAnchorErrorPixels": 2.011,
+        "sourcePreviewMeanAbsoluteError": 0.2612,
+        "attributedRecording": {
+          "recordingSha256": "9a7d78210f116ad9072d8e8da41e9b50d17ba4669143560ac35c9afe4a6ea523",
+          "nativeLineId": "a87454bd-e134-55b2-a966-8b7407048787",
+          "semanticLayer": "47e1fc11-68f9-421c-853e-16a0f2e72d12",
+          "appliedOperation": "f4cabe27-32e4-41e0-81f4-71bd3d77f433",
+          "verifiedLayerPixels": 6115,
+          "nativeDabs": 161,
+          "orderedTraceError": 3.92198,
+          "maxDabCenterToGuide": 3.67736,
+          "maxGuideToAttributedBrush": 4.57904,
+          "passed": true
+        }
+      }
+    ]
+  },
+  "independentEvidence": {
+    "ownerSqlSha256": "dce9bf087b155c862ae1c05962ddf6cf9eaf8dd90f114a6ecee53fb9becadc08",
+    "ownerSnapshotSha256": "6e5509206f726f22fa4d79bffce35fdad83b1dffd617e754d628112f8363df03",
+    "fullReceiverComparisonSha256": "35dd18a88a139fcb6d5199422f9fd87213fcaf7fac569171633a9c0c72359570",
+    "attributedRecordingsExportSha256": "0788e1977256f4b94a8791ba4927255feb189d2ef8b14ee35ae51b898a89ee5d",
+    "independentScorerExit": 1
+  },
+  "limitations": [
+    "97 source identities lacked a receiver climb. Complete source photo lines and their physical rock associations were unresolved.",
+    "The trial used engineering interventions, the linked access map and a separately versioned gallery supplement.",
+    "The independent full-line reference covered the five routes on this face. The artifact records a failed Espinhaço sector trial."
+  ]
+}
