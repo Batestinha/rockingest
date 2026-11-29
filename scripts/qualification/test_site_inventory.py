@@ -6,9 +6,27 @@ import unittest
 from zipfile import ZipFile
 
 from site_inventory import frozen_guidebook
+from check_frozen_site_tables import compare_tables
 
 
 class FrozenWebsiteTests(unittest.TestCase):
+    def test_native_cells_and_pagination_citations_are_measured_separately(self):
+        fields={"Name":"A | B","Grade":"6b"}
+        headers=list(fields)
+        table={"tableIndex":0,"headers":headers,"rows":[{"rowIndex":0,"statePage":2,"stateRow":3,"fields":fields}],
+               "capturedStates":[{"page":2,"htmlSha256":"state2"}]}
+        page={"tables":[table],"sha256":"original"}
+        block={"kind":"row","headers":headers,"sourceUrl":"site","sourceSha256":"original",
+               "tablePath":"table","domPath":"table/row","stateSha256":"state2","stateRow":3,
+               "html":"<dl><dt>Name</dt><dd>A | <b>B</b></dd><dt>Grade</dt><dd>6b</dd></dl>"}
+        inventory={"url":"site","blocks":[block]}
+        good,errors=compare_tables(page,inventory)
+        self.assertEqual((good["matchedCells"],good["matchedRowCitations"],errors),(2,1,[]))
+        block.update(stateRow=0,html=block["html"].replace("6b","7b"))
+        bad,errors=compare_tables(page,inventory)
+        self.assertEqual((bad["matchedCells"],bad["matchedRowCitations"]),(1,0))
+        self.assertEqual([e["issue"] for e in errors],["row_citation","cell"])
+
     def test_identical_capture_alias_and_paginated_anonymous_route(self):
         url = "https://www.cabodaroca.pt/sectores/example"
         def markup(number, name):

@@ -288,3 +288,25 @@ pending publications. After 31 minutes 58 seconds the independent comparison
 matched all 140 numbered climbs, the named variant, 142 native line
 appearances and 34 boulder locations. This recovery began with 137 entries
 and included the earlier service repair. [Recovered climbs and publication evidence](evidence/baia-assisted-receiver-recovery-2026-11-29.json).
+
+The next run began at 04:23 UTC on 29 November. Rockexplorer returned zero
+source records and imports. Thirteen counts across five services were zero,
+the archives contained no files, and the drawing service already had its
+account and policy. One foreground command ran for 45 minutes 22 seconds.
+Rockexplorer accepted 141 deliveries from 143 submissions. It rejected two
+stale revisions, and the importer rebuilt both against current owner state.
+Sixteen native drawing commands also failed on their first attempt and
+succeeded on retry under their original keys. The operator made read-only
+checks after intake. All 16 peer containers, engine settings, source code
+and drawing service controls matched their starting observations. The run
+made zero model-provider calls. [Run receipt and recovered conflicts](evidence/baia-empty-receiver-run-2026-11-29.json).
+
+At 05:09 UTC an independent comparison found the 140 numbered climbs and
+the named variant at the receiver, with zero missing, duplicate, incorrect
+or unexpected entries. Of the numbered climbs, 118 were complete and the
+original omitted the names of 22. The guide described the variant without
+drawing a separate line. The comparison matched all 142 line appearances to
+the published images and to the brush strokes attributed to each climb. It
+also checked all 34 boulders on the two maps and the guide's access and
+safety information. Production scheduling remained retired and the formal
+three-source qualification had not started. [Full comparison](evidence/baia-empty-receiver-comparison-2026-11-29.json).

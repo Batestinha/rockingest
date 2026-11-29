@@ -1,0 +1,200 @@
+{
+  "scope": "One Baía foreground import through the isolated RockSuite services",
+  "formalThreeSourceQualificationStarted": false,
+  "productionScheduling": "retired",
+  "sourceId": "fe13bb30-d4b7-4f3f-b0af-f509c8c2888e",
+  "sourceEdition": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+  "photoReferenceSha256": "c560def8cd07c02499c14a7587e552136d468bc586e9d3f94f9f10322ddbfa08",
+  "comparison": {
+    "file": "baia-empty-receiver-comparison-2026-11-29.json",
+    "sha256": "bb268788e404c2f4fc68b6fddb63f81d9e5b9ee93d59f120e98231a34455267b",
+    "observedAt": "2026-11-29T05:09:24.905145+00:00"
+  },
+  "ownerSnapshotSha256": "e62bebdf87f62bbb6743196d9cb5f07beb48e628e0c470253f565171c22aeba0",
+  "recoveredOwnerConflicts": [
+    {
+      "climbId": "5c62d9f0-f609-5be5-a380-e18bf2aa29fc",
+      "rejectedDeliveryId": "faea31d7-81b0-5ef9-b64f-3c3d3b1ce722",
+      "rejectedPayloadSha256": "a84fe5039c05cf4a8d370bf0e17d6f0b4931e6840c4870baa461a9f15ed728e1",
+      "response": "SOURCE_REVISION_CONFLICT",
+      "acceptedDeliveryId": "f0734e7c-d891-52e7-8157-6dcd72b4cd10",
+      "acceptedPayloadSha256": "3631f88a730f09f3c2510abdd1dc3890a48b9e99e394deea5b39b2629e329dfd",
+      "ownerRevision": "1"
+    },
+    {
+      "climbId": "9f8e7a5b-fa91-52f5-a20a-9ff89416b928",
+      "rejectedDeliveryId": "5f89106d-c16f-554e-820b-0440dfda281a",
+      "rejectedPayloadSha256": "84447a21a001725e79078e246c0e5e76e7d0cf20369a92dee880bff9d6bccc0e",
+      "response": "SOURCE_REVISION_CONFLICT",
+      "acceptedDeliveryId": "f64513d3-43e9-59e6-861b-9341c60c8c11",
+      "acceptedPayloadSha256": "0d16ddc6a1984d1d3402df04d1be6dcde27e97abb0eaa5841678f11ac376fa7d",
+      "ownerRevision": "1"
+    }
+  ],
+  "fiveCorrectedPhotoChecks": [
+    {
+      "printedRock": "B",
+      "number": "3",
+      "page": 3,
+      "climbId": "d7a0ec0d-06f6-5810-a5be-a4bfc12371b1",
+      "originalPhotoSha256": "c8ea4f85a9d873b08d6bf15a332afeb2d021da4bac3d4b7c5ff51dc256f2c177",
+      "rockexplorerPhotoSha256": "ae8e04b98e4800fd2f17554ae32bf96c1db8ec3c1efef08ef7da093a20162bfa",
+      "nativeRevision": "ca22d9bf-4648-4198-ae4e-3dd9cecbebf9"
+    },
+    {
+      "printedRock": "J",
+      "number": "1",
+      "page": 6,
+      "climbId": "65a8a2b1-399a-53a2-a7bd-de5c8c5d8fe9",
+      "originalPhotoSha256": "66041abd3ab4da0b8ed0d27383fe1f369949f9cd4550b65ab89031bd7b645f45",
+      "rockexplorerPhotoSha256": "d4e778590934fa37c0074c0091e77a464899b367deee8700cf7f338cc277bace",
+      "nativeRevision": "1ba8cc5a-c587-44f3-914e-a889781ae00f"
+    },
+    {
+      "printedRock": "J",
+      "number": "4",
+      "page": 6,
+      "climbId": "161a5346-d642-5d95-a3a3-65dfc72e9cd1",
+      "originalPhotoSha256": "66041abd3ab4da0b8ed0d27383fe1f369949f9cd4550b65ab89031bd7b645f45",
+      "rockexplorerPhotoSha256": "d4e778590934fa37c0074c0091e77a464899b367deee8700cf7f338cc277bace",
+      "nativeRevision": "1ba8cc5a-c587-44f3-914e-a889781ae00f"
+    },
+    {
+      "printedRock": "A'",
+      "number": "2",
+      "page": 17,
+      "climbId": "f69a573f-e6dd-5a96-af3f-918ebb90c6fb",
+      "originalPhotoSha256": "62bf2fca6cd49b3584861e6ee3460ccf4bf879df0fd783e89f1d018ee989b173",
+      "rockexplorerPhotoSha256": "3f74883ac5ca481334b23c09a3ba5c5e8742803bb5994f468328a05d91e1de29",
+      "nativeRevision": "6e6df3b5-4812-48e7-ba31-a4d18706dd0f"
+    },
+    {
+      "printedRock": "M",
+      "number": "2",
+      "page": 7,
+      "climbId": "c520d73f-64bf-5faa-a899-04e5ce4abd86",
+      "originalPhotoSha256": "b3ee0fe4a6a78da89db0310668fcee811890d4bff2eb69cbeafcc9e822fc0e4f",
+      "rockexplorerPhotoSha256": "8133ff9f9fcf80fd03101117b6dc82bae8fb1e8f03f4ad854b48402edf78b08f",
+      "nativeRevision": "60d5dc5f-87fa-4d09-8ed5-4b6de71b9f22"
+    }
+  ],
+  "baseline": {
+    "observedAt": "2026-11-29T04:23:19.801928+00:00",
+    "records": 0,
+    "imports": 0,
+    "databaseCounts": {
+      "engine_verified": {
+        "sources": 0,
+        "versions": 0,
+        "facts": 0,
+        "climb_outbox": 0,
+        "provider_spend_entries": 0
+      },
+      "climbing": {
+        "climbing.records": 0,
+        "climbing.climb_deliveries": 0
+      },
+      "catalog": {
+        "catalog.climb_assets": 0
+      },
+      "platform": {
+        "iam.rockingest_automatic_authorizations": 0
+      },
+      "rockdev": {
+        "rockdev.climbing_cache": 0,
+        "rockdev.topo_lines": 0,
+        "rockdev.drawing_revisions": 0,
+        "rockdev.source_topo_inbox": 0
+      }
+    },
+    "archiveEntries": {
+      "directories": [
+        "catalog",
+        "community",
+        "explorer-objects",
+        "source-copies",
+        "catalog/copy-attempts",
+        "catalog/copy-receipts",
+        "catalog/copy-requests",
+        "catalog/sha256",
+        "community/objects",
+        "community/uploads",
+        "source-copies/objects",
+        "source-copies/pending",
+        "source-copies/receipts"
+      ],
+      "files": []
+    },
+    "emptyEvidenceStore": true
+  },
+  "run": {
+    "startedAt": "2026-11-29T04:23:21.723979+00:00",
+    "finishedAt": "2026-11-29T05:08:43.851210+00:00",
+    "elapsedSeconds": 2722.13,
+    "status": "delivered",
+    "posts": 143,
+    "receipts": 141,
+    "provider": {
+      "attempts": 0,
+      "entries": 0,
+      "settledMicroUsd": 0,
+      "unsettled": 0
+    }
+  },
+  "outcome": {
+    "owner": {
+      "expected": 140,
+      "ownerImports": 141,
+      "correct": 140,
+      "missing": 0,
+      "duplicated": 0,
+      "incorrect": 0,
+      "unexpected": 0,
+      "ownerComplete": 118,
+      "verifiedSourceNameOmissions": 22
+    },
+    "verifiedVariantLineOmissions": 1,
+    "publishedAppearances": 142,
+    "attributedRecordings": 142,
+    "checkedBoulderLocations": 34,
+    "sourceContext": {
+      "originalMaps": true,
+      "printedParking": true,
+      "walkMinutes": true,
+      "approachDescription": true,
+      "safety": true,
+      "restrictionsAndConditions": true,
+      "styleRockLandingAndDryingTime": true,
+      "printedBoulderCount": true,
+      "inlineVariants": true
+    }
+  },
+  "operations": {
+    "drawpileConfiguredBeforeIntake": {
+      "serviceAccount": true,
+      "serverPolicy": true,
+      "installedBeforeIntake": true
+    },
+    "engineActorAuditEvents": 0,
+    "peerContainersCompared": 16,
+    "changedControls": [],
+    "controlsBeforeSha256": "06396f940d5828774eb0e5e63a5ae3cc82df075008d8f02a0196455e0468419c",
+    "controlsAfterSha256": "25b3d76d2fc74e6bb86ff78687ee5a1d067a274880ab9f004af7732f85cbf60d",
+    "operatorObservation": "After starting the foreground command, the operator made read-only checks of ingestion and publication until the independent receiver comparison finished.",
+    "publicationObservations": 33,
+    "distinctNativeCommandsObserved": 348,
+    "nativeCommandsWithFailures": 16,
+    "nativeCommandsRecoveredUnderOriginalKey": 16,
+    "failedAttemptsByCode": {
+      "agent_unavailable": 16
+    },
+    "retryEvidenceSha256": "78d0f05d4d6b15b3cc9776497bc5b0489b7d3968665d4c9bfec68df9041fdd51"
+  },
+  "privateEvidence": {
+    "owner": "Rockingest qualification",
+    "bytes": 56774451,
+    "sha256": "06f4b386bbf5b40763fe7fff1429619dd4e25de550dcec382a609b66fda5611a",
+    "retention": "Keep with the historical Baía qualification until its owner explicitly retires this evidence."
+  }
+}

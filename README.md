@@ -23,6 +23,16 @@ inference workers from the production service. Automatic imports stopped.
 The read-only workspace retained the original captures, review history, and
 delivery receipts.
 
+On 29 November, a single foreground command imported the whole Baía guide
+into an empty, isolated Rockexplorer in 45 minutes 22 seconds. It delivered
+140 numbered climbs and one named variant without operator intervention
+after intake. The independent comparison matched 142 published line
+appearances and all 34 boulder locations. Production automatic imports
+remained off. Cabo da Roca and the held-out guide still lacked qualifying
+deliveries, and the three-source run had not started.
+[Empty-start run receipt](docs/evidence/baia-empty-receiver-run-2026-11-29.json)
+and [comparison by climb and photograph](docs/evidence/baia-empty-receiver-comparison-2026-11-29.json).
+
 The isolated Baía foreground trial on 28 November delivered zero of 140
 numbered climbs to Rockexplorer. Platform issued the automatic approvals, but
 Rockingest could not verify all the printed topo lines or deliver the photographs.

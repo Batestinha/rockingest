@@ -1,0 +1,4125 @@
+{
+  "observedAt": "2026-11-29T05:09:24.905145+00:00",
+  "scope": "isolated Baía foreground import",
+  "baseline": "empty",
+  "importsAtStart": 0,
+  "engineeringSourceChecksPassed": true,
+  "sourceId": "fe13bb30-d4b7-4f3f-b0af-f509c8c2888e",
+  "sourceVersion": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+  "photoReferenceSha256": "c560def8cd07c02499c14a7587e552136d468bc586e9d3f94f9f10322ddbfa08",
+  "fieldsSha256": "c0fc05c9651d15d652f6a5811c969ccf35be469dcfcc29118f848a5fd22a753d",
+  "ownerSnapshotSha256": "e62bebdf87f62bbb6743196d9cb5f07beb48e628e0c470253f565171c22aeba0",
+  "guide": {
+    "pages": 20,
+    "rocks": 34,
+    "photoPanels": 64,
+    "numberedClimbs": 140,
+    "fieldReferenceRows": 797,
+    "referenceTextDiscrepancies": [],
+    "sourceReadingSha256": "ec2c39f7903b669f8f2878ad0d013c6ab8b38e862a0499ae4a7ac0afefbf230c",
+    "numberedInventoryMatches": true,
+    "printedPhotoComparisons": {
+      "expected": 142,
+      "counts": {
+        "matched": 142,
+        "extra": 0
+      },
+      "discrepancies": []
+    }
+  },
+  "owner": {
+    "expected": 140,
+    "ownerImports": 141,
+    "correct": 140,
+    "missing": 0,
+    "duplicated": 0,
+    "incorrect": 0,
+    "unexpected": 0,
+    "ownerComplete": 118,
+    "verifiedSourceNameOmissions": 22
+  },
+  "context": {
+    "originalMaps": true,
+    "printedParking": true,
+    "walkMinutes": true,
+    "approachDescription": true,
+    "safety": true,
+    "restrictionsAndConditions": true,
+    "styleRockLandingAndDryingTime": true,
+    "printedBoulderCount": true,
+    "inlineVariants": true
+  },
+  "maps": {
+    "controlsSha256": "c71eee37961ecf9699d2bad1ba04fd2b73a14de09106ed7a4b04a438b26d0957",
+    "pages": [
+      {
+        "page": 2,
+        "sectorId": "4e758b14-5734-57ae-a1eb-73d1901f6bea",
+        "boulders": [
+          {
+            "rock": "A",
+            "id": "fa57014c-baf5-57cf-a89e-2e1cb674e587",
+            "coordinates": [
+              -9.4351507,
+              38.6934832
+            ],
+            "reportedUncertaintyMetres": 32,
+            "absoluteMapDifferenceMetres": 7.41,
+            "relativePageError": 0.586,
+            "passed": true
+          },
+          {
+            "rock": "B",
+            "id": "09b99956-3346-5e7f-aaa6-35b520396917",
+            "coordinates": [
+              -9.4351812,
+              38.6934144
+            ],
+            "reportedUncertaintyMetres": 31,
+            "absoluteMapDifferenceMetres": 7.46,
+            "relativePageError": 1.324,
+            "passed": true
+          },
+          {
+            "rock": "C",
+            "id": "3cc69d03-dd47-54b2-abd0-1090c9724705",
+            "coordinates": [
+              -9.4351116,
+              38.6933402
+            ],
+            "reportedUncertaintyMetres": 29,
+            "absoluteMapDifferenceMetres": 7.171,
+            "relativePageError": 1.752,
+            "passed": true
+          },
+          {
+            "rock": "D",
+            "id": "b1b58ab2-7a29-54ea-a82b-dce987ab4103",
+            "coordinates": [
+              -9.4349899,
+              38.6933207
+            ],
+            "reportedUncertaintyMetres": 29,
+            "absoluteMapDifferenceMetres": 7.151,
+            "relativePageError": 0.853,
+            "passed": true
+          },
+          {
+            "rock": "E",
+            "id": "24fd5d1c-c2c4-5f6c-a6bd-d2f6f17057bb",
+            "coordinates": [
+              -9.4350846,
+              38.6932741
+            ],
+            "reportedUncertaintyMetres": 28,
+            "absoluteMapDifferenceMetres": 7.467,
+            "relativePageError": 1.516,
+            "passed": true
+          },
+          {
+            "rock": "F",
+            "id": "3ff6bf3c-82df-5074-a3f4-a7224caeafc8",
+            "coordinates": [
+              -9.4352912,
+              38.6933156
+            ],
+            "reportedUncertaintyMetres": 30,
+            "absoluteMapDifferenceMetres": 7.295,
+            "relativePageError": 0.932,
+            "passed": true
+          },
+          {
+            "rock": "G",
+            "id": "abcb9f85-cbf8-5189-acd3-f9d1bd7b169f",
+            "coordinates": [
+              -9.4352236,
+              38.693254
+            ],
+            "reportedUncertaintyMetres": 28,
+            "absoluteMapDifferenceMetres": 7.155,
+            "relativePageError": 0.456,
+            "passed": true
+          },
+          {
+            "rock": "H",
+            "id": "5ac3a92f-9192-5012-a5d9-3d38a98fb4b0",
+            "coordinates": [
+              -9.4349316,
+              38.6932434
+            ],
+            "reportedUncertaintyMetres": 28,
+            "absoluteMapDifferenceMetres": 7.54,
+            "relativePageError": 1.255,
+            "passed": true
+          },
+          {
+            "rock": "I",
+            "id": "34fbeb6d-e3ec-5f0b-a8f5-7a19b7560024",
+            "coordinates": [
+              -9.4349857,
+              38.6932074
+            ],
+            "reportedUncertaintyMetres": 27,
+            "absoluteMapDifferenceMetres": 6.708,
+            "relativePageError": 2.996,
+            "passed": true
+          },
+          {
+            "rock": "J",
+            "id": "9b76fbb7-900b-5d85-aebc-28e13d062d2c",
+            "coordinates": [
+              -9.4350897,
+              38.69317
+            ],
+            "reportedUncertaintyMetres": 26,
+            "absoluteMapDifferenceMetres": 7.207,
+            "relativePageError": 0.499,
+            "passed": true,
+            "printedCoordinateDifferenceMetres": 7.207
+          },
+          {
+            "rock": "K",
+            "id": "69469f2c-b58e-5d46-a642-9eb591efdcf9",
+            "coordinates": [
+              -9.4351599,
+              38.6931378
+            ],
+            "reportedUncertaintyMetres": 27,
+            "absoluteMapDifferenceMetres": 6.889,
+            "relativePageError": 1.333,
+            "passed": true
+          },
+          {
+            "rock": "L",
+            "id": "b852677a-7f6b-54d4-a22b-faaaab211257",
+            "coordinates": [
+              -9.4351913,
+              38.693094
+            ],
+            "reportedUncertaintyMetres": 27,
+            "absoluteMapDifferenceMetres": 6.724,
+            "relativePageError": 2.88,
+            "passed": true
+          },
+          {
+            "rock": "M",
+            "id": "b6ca9a83-1aa7-5370-ac07-13fc45832d4b",
+            "coordinates": [
+              -9.4351434,
+              38.6930794
+            ],
+            "reportedUncertaintyMetres": 27,
+            "absoluteMapDifferenceMetres": 7.253,
+            "relativePageError": 1.421,
+            "passed": true
+          },
+          {
+            "rock": "N",
+            "id": "3d0020b5-fe36-5a15-a2d5-ee0359747e25",
+            "coordinates": [
+              -9.4350806,
+              38.6930229
+            ],
+            "reportedUncertaintyMetres": 28,
+            "absoluteMapDifferenceMetres": 6.941,
+            "relativePageError": 1.459,
+            "passed": true
+          },
+          {
+            "rock": "O",
+            "id": "36474d9f-cedc-528a-a7f3-8216452147de",
+            "coordinates": [
+              -9.4350492,
+              38.6931078
+            ],
+            "reportedUncertaintyMetres": 26,
+            "absoluteMapDifferenceMetres": 7.366,
+            "relativePageError": 1.813,
+            "passed": true,
+            "printedCoordinateDifferenceMetres": 7.21
+          },
+          {
+            "rock": "P",
+            "id": "81410d06-310c-517c-af1e-06dca91c07b6",
+            "coordinates": [
+              -9.4348783,
+              38.6930698
+            ],
+            "reportedUncertaintyMetres": 28,
+            "absoluteMapDifferenceMetres": 7.29,
+            "relativePageError": 0.657,
+            "passed": true
+          },
+          {
+            "rock": "Q",
+            "id": "1dd6ce9f-2f76-55e5-ac83-9f329ae43a01",
+            "coordinates": [
+              -9.4347845,
+              38.692957
+            ],
+            "reportedUncertaintyMetres": 30,
+            "absoluteMapDifferenceMetres": 7.43,
+            "relativePageError": 1.436,
+            "passed": true
+          },
+          {
+            "rock": "R",
+            "id": "fb730278-8623-5df0-a202-67bd9927af15",
+            "coordinates": [
+              -9.4347219,
+              38.692988
+            ],
+            "reportedUncertaintyMetres": 31,
+            "absoluteMapDifferenceMetres": 7.099,
+            "relativePageError": 1.313,
+            "passed": true
+          },
+          {
+            "rock": "S",
+            "id": "ef4f63be-6d66-5dd5-afcf-4d81a0676749",
+            "coordinates": [
+              -9.4346289,
+              38.6929025
+            ],
+            "reportedUncertaintyMetres": 33,
+            "absoluteMapDifferenceMetres": 6.739,
+            "relativePageError": 2.865,
+            "passed": true
+          }
+        ],
+        "publishedMaps": [
+          {
+            "role": "PAGE",
+            "sha256": "828c84efa3ab85533005b84b4beb76fd9c3536ae868ac43bed128726355f8187",
+            "byteSize": 269596,
+            "dimensions": [
+              1259,
+              1787
+            ],
+            "meanChannelErrorOf255": 0.2281,
+            "passed": true
+          },
+          {
+            "role": "FIGURE",
+            "sha256": "31cceab7fbc99fed409c4ed538e5861cd005b724c85d668d11db051ce417e7f3",
+            "byteSize": 242862,
+            "dimensions": [
+              1051,
+              1488
+            ],
+            "meanChannelErrorOf255": 0.3612,
+            "passed": true
+          }
+        ],
+        "passed": true
+      },
+      {
+        "page": 13,
+        "sectorId": "ade3eb55-5341-544b-a80c-7174f8e666fb",
+        "boulders": [
+          {
+            "rock": "T",
+            "id": "f2c33dee-2fd8-500c-aa21-9d78fc903ca5",
+            "coordinates": [
+              -9.4344872,
+              38.6926607
+            ],
+            "reportedUncertaintyMetres": 21,
+            "absoluteMapDifferenceMetres": 1.07,
+            "relativePageError": 1.155,
+            "passed": true
+          },
+          {
+            "rock": "U",
+            "id": "f65b5ec1-b854-5586-a04d-7dd432acf73c",
+            "coordinates": [
+              -9.4344735,
+              38.6927251
+            ],
+            "reportedUncertaintyMetres": 22,
+            "absoluteMapDifferenceMetres": 1.075,
+            "relativePageError": 0.172,
+            "passed": true
+          },
+          {
+            "rock": "V",
+            "id": "6f37d9a6-85a5-5140-a77e-47d683eaa041",
+            "coordinates": [
+              -9.4344151,
+              38.6926942
+            ],
+            "reportedUncertaintyMetres": 21,
+            "absoluteMapDifferenceMetres": 0.978,
+            "relativePageError": 1.377,
+            "passed": true
+          },
+          {
+            "rock": "W",
+            "id": "c2ec2c79-1920-5cc2-a00a-3aaaa238eb28",
+            "coordinates": [
+              -9.43446,
+              38.6926066
+            ],
+            "reportedUncertaintyMetres": 21,
+            "absoluteMapDifferenceMetres": 0.705,
+            "relativePageError": 2.149,
+            "passed": true
+          },
+          {
+            "rock": "X",
+            "id": "4b602589-2121-5d06-a0ca-ea9a2c417f98",
+            "coordinates": [
+              -9.434376,
+              38.6925767
+            ],
+            "reportedUncertaintyMetres": 19,
+            "absoluteMapDifferenceMetres": 0.35,
+            "relativePageError": 1.182,
+            "passed": true
+          },
+          {
+            "rock": "Y",
+            "id": "c906dcc8-4d0b-5fc3-a5d4-d9a8d1384040",
+            "coordinates": [
+              -9.4343333,
+              38.6925278
+            ],
+            "reportedUncertaintyMetres": 18,
+            "absoluteMapDifferenceMetres": 0.004,
+            "relativePageError": 2.178,
+            "passed": true,
+            "printedCoordinateDifferenceMetres": 0.004
+          },
+          {
+            "rock": "Z",
+            "id": "e506bec1-c7da-5cf3-a225-a2a29055b88b",
+            "coordinates": [
+              -9.4342461,
+              38.6925224
+            ],
+            "reportedUncertaintyMetres": 20,
+            "absoluteMapDifferenceMetres": 0.439,
+            "relativePageError": 0.796,
+            "passed": true
+          },
+          {
+            "rock": "A'",
+            "id": "1873693f-c680-5751-a116-d878ef9e25d2",
+            "coordinates": [
+              -9.4343313,
+              38.6924029
+            ],
+            "reportedUncertaintyMetres": 21,
+            "absoluteMapDifferenceMetres": 1.019,
+            "relativePageError": 0.562,
+            "passed": true
+          },
+          {
+            "rock": "B'",
+            "id": "e5cd6388-1b84-5d29-ab9e-b48860610b27",
+            "coordinates": [
+              -9.4342505,
+              38.6923368
+            ],
+            "reportedUncertaintyMetres": 22,
+            "absoluteMapDifferenceMetres": 1.201,
+            "relativePageError": 0.884,
+            "passed": true
+          },
+          {
+            "rock": "C'",
+            "id": "58fcc02b-2c92-5475-a474-9a78703bb9a9",
+            "coordinates": [
+              -9.4342569,
+              38.6923715
+            ],
+            "reportedUncertaintyMetres": 21,
+            "absoluteMapDifferenceMetres": 1.251,
+            "relativePageError": 0.885,
+            "passed": true
+          },
+          {
+            "rock": "D'",
+            "id": "db21eead-eefd-536d-aa8c-0506180f1075",
+            "coordinates": [
+              -9.4341811,
+              38.6923258
+            ],
+            "reportedUncertaintyMetres": 22,
+            "absoluteMapDifferenceMetres": 1.304,
+            "relativePageError": 0.948,
+            "passed": true
+          },
+          {
+            "rock": "E'",
+            "id": "d0d95568-78a9-5b76-a4cc-4c460c67172e",
+            "coordinates": [
+              -9.434166,
+              38.6922528
+            ],
+            "reportedUncertaintyMetres": 24,
+            "absoluteMapDifferenceMetres": 1.626,
+            "relativePageError": 1.151,
+            "passed": true
+          },
+          {
+            "rock": "F'",
+            "id": "768a6c32-450a-5ed6-afcd-cc4a7356ca74",
+            "coordinates": [
+              -9.4340808,
+              38.6922428
+            ],
+            "reportedUncertaintyMetres": 24,
+            "absoluteMapDifferenceMetres": 2.109,
+            "relativePageError": 0.838,
+            "passed": true
+          },
+          {
+            "rock": "G'",
+            "id": "37f28b66-cef7-576c-ada7-f656f6085dfa",
+            "coordinates": [
+              -9.4341609,
+              38.6921754
+            ],
+            "reportedUncertaintyMetres": 25,
+            "absoluteMapDifferenceMetres": 2.173,
+            "relativePageError": 0.609,
+            "passed": true
+          },
+          {
+            "rock": "H'",
+            "id": "d9876d99-c88c-5180-a8e0-5da19849c935",
+            "coordinates": [
+              -9.4340637,
+              38.6921706
+            ],
+            "reportedUncertaintyMetres": 25,
+            "absoluteMapDifferenceMetres": 2.476,
+            "relativePageError": 1.553,
+            "passed": true
+          }
+        ],
+        "publishedMaps": [
+          {
+            "role": "PAGE",
+            "sha256": "d32a7e5abeca7dc4f088ea42f54e6af9a870821c0f8dfc40d045403983355beb",
+            "byteSize": 221651,
+            "dimensions": [
+              1259,
+              1787
+            ],
+            "meanChannelErrorOf255": 0.2077,
+            "passed": true
+          },
+          {
+            "role": "FIGURE",
+            "sha256": "2244b428dabf70ce120371e4f5d414297f96dd78e6ee2945d2b128a5baabecca",
+            "byteSize": 192724,
+            "dimensions": [
+              1006,
+              1422
+            ],
+            "meanChannelErrorOf255": 0.3548,
+            "passed": true
+          }
+        ],
+        "passed": true
+      }
+    ],
+    "passed": true
+  },
+  "photoChecks": {
+    "numberedPassed": 140,
+    "appearances": 142,
+    "issues": [],
+    "auditSha256": "75115944b0e591df838d517601dda9b87b1ed8238213c112f97cc39b4e9ad24d"
+  },
+  "attributedInk": {
+    "appearances": 142,
+    "issues": [],
+    "exportSha256": "89dfced0d0a7a1d7e79bb3d8dc299c8f78b3b79beafffc964c1f78e3e85abdcb"
+  },
+  "variants": [
+    {
+      "name": "Americanóide",
+      "climbId": "2fb287e3-1a4f-5b2d-a470-9e4498a35040",
+      "grade": {
+        "system": "Font",
+        "value": "7B+"
+      },
+      "variantOf": "39ff8594-dde2-5e49-a7db-9ac1b18035a3",
+      "parentName": "Portuguesóide",
+      "drawings": 0,
+      "omissions": [
+        {
+          "element": "line",
+          "reason": "The guide named Americanóide as a stand start from pinch of Portuguesóide. The photograph carried the numbered routes 5, 6, 7, 8. It gave no separate line or marked start for this variant.",
+          "sourceDocumentId": "baf30c71-889f-43f1-a72f-315940e8bf79",
+          "sourceSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+          "assessmentId": "8bf4b4b5-d890-55c2-a474-894c77c34d3e",
+          "evidenceSha256": "cc2b9419d7648f625b403d567580282791527635ec150f232bb9e46580d7c41c"
+        }
+      ]
+    }
+  ],
+  "findings": [],
+  "entries": [
+    {
+      "rock": "F",
+      "number": "1",
+      "climbId": "d6dc5995-b8ba-5ac3-a6a2-b18d10635fd2",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "08587af79131b23cc2f98ad4105510f4f7092ceafef43a1fb5de227b1c1dcc35",
+          "cleaned": "76d240867db3e1745e6fba5b83fe76cad754546dc4ac69b0bfe594c99a3748dd",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "47a91a1e38c50fb209f5103ae32de9e0ccf3ebc8760385b2d724534e000bc569",
+          "nativeRevision": "adf04c4a-711d-4440-887a-3d9c1d1f1e34",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.16,
+          "publishedInkError": 4.93584,
+          "ownRecordingSha256": "092e12f1e766b64829049069e60f66af28328fb5d3ff554026558b8f9a2fec6d",
+          "nativeLineId": "d6dc5995-b8ba-5ac3-a6a2-b18d10635fd2",
+          "layerPixels": 2190,
+          "orderedPathError": 1.71159,
+          "maxGuideToOwnBrush": 4.78144,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "G'",
+      "number": "5",
+      "climbId": "552e40e6-18ac-57ea-a68b-f686580f5b20",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "0a94ff3af9c5f86f439edde8c3583d0ae18e1bda74e82b6379c5b9594db8aecb",
+          "cleaned": "0c37f40804a196244c8204d829125c4818f4b49514df1f6fe06220e9a632f8c5",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "9cfbf41f9c44007d53960108eca3e195e3e6049ad3f13704643fcb09d6a5f04b",
+          "nativeRevision": "33f67e4e-ee87-4ccb-833c-c3ed6c87e1da",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.37,
+          "publishedInkError": 4.2117,
+          "ownRecordingSha256": "3bf604bfab316df7d42468de6ed781eeb1f93d86cc6481615ac0ac3c043beace",
+          "nativeLineId": "552e40e6-18ac-57ea-a68b-f686580f5b20",
+          "layerPixels": 1893,
+          "orderedPathError": 1.49124,
+          "maxGuideToOwnBrush": 3.9621,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "G'",
+      "number": "6",
+      "climbId": "790e67d1-10e9-51db-a6a9-df538d48679e",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "0a94ff3af9c5f86f439edde8c3583d0ae18e1bda74e82b6379c5b9594db8aecb",
+          "cleaned": "0c37f40804a196244c8204d829125c4818f4b49514df1f6fe06220e9a632f8c5",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "9cfbf41f9c44007d53960108eca3e195e3e6049ad3f13704643fcb09d6a5f04b",
+          "nativeRevision": "33f67e4e-ee87-4ccb-833c-c3ed6c87e1da",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.26,
+          "publishedInkError": 4.85658,
+          "ownRecordingSha256": "eefd6877ce8ec4d91d4516b3a7095beffb65eb3dc377859f16bab65c0570e546",
+          "nativeLineId": "790e67d1-10e9-51db-a6a9-df538d48679e",
+          "layerPixels": 2015,
+          "orderedPathError": 1.43225,
+          "maxGuideToOwnBrush": 4.60675,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "G'",
+      "number": "7",
+      "climbId": "5518afd3-167d-5ef2-a99c-03b585482e7b",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "0a94ff3af9c5f86f439edde8c3583d0ae18e1bda74e82b6379c5b9594db8aecb",
+          "cleaned": "0c37f40804a196244c8204d829125c4818f4b49514df1f6fe06220e9a632f8c5",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "9cfbf41f9c44007d53960108eca3e195e3e6049ad3f13704643fcb09d6a5f04b",
+          "nativeRevision": "33f67e4e-ee87-4ccb-833c-c3ed6c87e1da",
+          "displayNumber": 3,
+          "lowerAnchorError": 0.82,
+          "publishedInkError": 5.13814,
+          "ownRecordingSha256": "84b2eacef9cbc0c22dd78d75d76f0c9ae927cdfc641dfb4bb3fd8e0260d98c8b",
+          "nativeLineId": "5518afd3-167d-5ef2-a99c-03b585482e7b",
+          "layerPixels": 1942,
+          "orderedPathError": 1.42626,
+          "maxGuideToOwnBrush": 4.91708,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "G'",
+      "number": "8",
+      "climbId": "de69fe9e-a67a-5e27-a8e4-3e920966a579",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "0a94ff3af9c5f86f439edde8c3583d0ae18e1bda74e82b6379c5b9594db8aecb",
+          "cleaned": "0c37f40804a196244c8204d829125c4818f4b49514df1f6fe06220e9a632f8c5",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "9cfbf41f9c44007d53960108eca3e195e3e6049ad3f13704643fcb09d6a5f04b",
+          "nativeRevision": "33f67e4e-ee87-4ccb-833c-c3ed6c87e1da",
+          "displayNumber": 4,
+          "lowerAnchorError": 2.57,
+          "publishedInkError": 5.07729,
+          "ownRecordingSha256": "d5b02b0a27add38c0333df99ba184e261bef0d72d71aaee75f03383fd8118fff",
+          "nativeLineId": "e54e5f49-730a-40d5-9342-55c806f7b0a5",
+          "layerPixels": 2008,
+          "orderedPathError": 1.95096,
+          "maxGuideToOwnBrush": 4.83937,
+          "passed": true
+        },
+        {
+          "original": "38c1d133b44d695f2cbb6217fdfecb62132040f886f0745f22249b4db3050e4e",
+          "cleaned": "bfea9706bdd7e1da4f17cac1d20dab52bfa7aced20753f5ab2ad2b1dacb9fd8d",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "f9fc91b4b3085b06b2d9058b1491ecaf6e77925e0396f432c78caae682a6398d",
+          "nativeRevision": "9ca999da-ff5c-4fe4-9955-dcfe3bbdec5d",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.06,
+          "publishedInkError": 4.90429,
+          "ownRecordingSha256": "1827ead2110f072c611b75f13bbec5842c42785d51ed1032eb7d5299c90bfb59",
+          "nativeLineId": "de69fe9e-a67a-5e27-a8e4-3e920966a579",
+          "layerPixels": 2021,
+          "orderedPathError": 2.49289,
+          "maxGuideToOwnBrush": 4.70479,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "Z",
+      "number": "1",
+      "climbId": "3021f500-b9f8-5e4a-a12f-9ec89869df7f",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "0b232eaa0c26a31fb76e0bb082b0ab2bad7065d417085044d8d2aebcf7405a94",
+          "cleaned": "628cb31b885780edb9555881469976999ee168fcbc2a6cd2f4f0b3334e45c096",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "202ae75adbec9f3e0fb076a1d86e309667fceec2769e41f6b67b4a8b6a71c0aa",
+          "nativeRevision": "795b5044-32d7-4f7a-a435-c6729b051ded",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.14,
+          "publishedInkError": 4.86825,
+          "ownRecordingSha256": "8837b630f4078bd83a9e1e16d0278b784a778436b8b322b2783eb3698dbc5705",
+          "nativeLineId": "3021f500-b9f8-5e4a-a12f-9ec89869df7f",
+          "layerPixels": 1803,
+          "orderedPathError": 2.32354,
+          "maxGuideToOwnBrush": 4.76164,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "Z",
+      "number": "2",
+      "climbId": "1b238550-0bd5-55cf-a553-6746b8628b2a",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "0b232eaa0c26a31fb76e0bb082b0ab2bad7065d417085044d8d2aebcf7405a94",
+          "cleaned": "628cb31b885780edb9555881469976999ee168fcbc2a6cd2f4f0b3334e45c096",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "202ae75adbec9f3e0fb076a1d86e309667fceec2769e41f6b67b4a8b6a71c0aa",
+          "nativeRevision": "795b5044-32d7-4f7a-a435-c6729b051ded",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.88,
+          "publishedInkError": 5.22697,
+          "ownRecordingSha256": "8af48e815670e4a995aed0b00585e3fa77a867e97e48a57070c3f5de278ce43f",
+          "nativeLineId": "1b238550-0bd5-55cf-a553-6746b8628b2a",
+          "layerPixels": 1478,
+          "orderedPathError": 1.90298,
+          "maxGuideToOwnBrush": 4.97516,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "E'",
+      "number": "1",
+      "climbId": "cafeaf83-00ec-51f1-a951-f4b951542ac0",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "0ddc7054f219ad13ea3910c79dffc7c810f00f1005a17df73cef979370d1b517",
+          "cleaned": "58533db5a3af9af986cd3d5346d9f29b7c740eac38ee68fa2388d4eaf16ee977",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "3912b165e0ab928c7141e4c103102d24710ca4108f1b02d1f429de4ff25bf0da",
+          "nativeRevision": "a845dc10-0956-446a-97a4-e47b974f4738",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.78,
+          "publishedInkError": 4.79336,
+          "ownRecordingSha256": "c2a90dfe254a2bf0f17e0e3f3833393254ef1737730ced914bed37a1e6829fc1",
+          "nativeLineId": "cafeaf83-00ec-51f1-a951-f4b951542ac0",
+          "layerPixels": 2768,
+          "orderedPathError": 2.88648,
+          "maxGuideToOwnBrush": 4.64409,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "B'",
+      "number": "1",
+      "climbId": "6fe18c22-01c5-5746-a72d-61d51b903d99",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "11bfcce9ff91203f4c68b64c11e6c85d11919df93ef491a14037fe59cc9783ab",
+          "cleaned": "bd3b14aa61ca7eecf4018a7c975a79eaa0d10dcb3115b193c3d59807a873187f",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "cdab83108e9a8555bae4e617d84f81b5ad0427f172a4e978421c9bf1223e4c0f",
+          "nativeRevision": "41a125c4-2349-4728-a79f-eb0511d2f415",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.87,
+          "publishedInkError": 4.88416,
+          "ownRecordingSha256": "9f888aaa0e1692ae8c5ef064c8b1c1bad5bdfc731f26b4dac5be44f51686dd75",
+          "nativeLineId": "6fe18c22-01c5-5746-a72d-61d51b903d99",
+          "layerPixels": 1981,
+          "orderedPathError": 1.69795,
+          "maxGuideToOwnBrush": 4.72949,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "B'",
+      "number": "2",
+      "climbId": "982bbd8c-175d-5f5b-ad54-fcda5be0dfd9",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "11bfcce9ff91203f4c68b64c11e6c85d11919df93ef491a14037fe59cc9783ab",
+          "cleaned": "bd3b14aa61ca7eecf4018a7c975a79eaa0d10dcb3115b193c3d59807a873187f",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "cdab83108e9a8555bae4e617d84f81b5ad0427f172a4e978421c9bf1223e4c0f",
+          "nativeRevision": "41a125c4-2349-4728-a79f-eb0511d2f415",
+          "displayNumber": 2,
+          "lowerAnchorError": 3.13,
+          "publishedInkError": 4.86002,
+          "ownRecordingSha256": "f999312f195df4d148221c0edab71ccdaf7664387e496856f940b1b0432d484c",
+          "nativeLineId": "982bbd8c-175d-5f5b-ad54-fcda5be0dfd9",
+          "layerPixels": 2501,
+          "orderedPathError": 2.04921,
+          "maxGuideToOwnBrush": 4.64599,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "B'",
+      "number": "3",
+      "climbId": "7546dfaa-0390-5a69-a684-0e52d906d7a2",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "11bfcce9ff91203f4c68b64c11e6c85d11919df93ef491a14037fe59cc9783ab",
+          "cleaned": "bd3b14aa61ca7eecf4018a7c975a79eaa0d10dcb3115b193c3d59807a873187f",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "cdab83108e9a8555bae4e617d84f81b5ad0427f172a4e978421c9bf1223e4c0f",
+          "nativeRevision": "41a125c4-2349-4728-a79f-eb0511d2f415",
+          "displayNumber": 3,
+          "lowerAnchorError": 2.55,
+          "publishedInkError": 5.07355,
+          "ownRecordingSha256": "7125b92dff60aab8c6081a4fe66a95784748fe560931c766f347c97be50289c7",
+          "nativeLineId": "7546dfaa-0390-5a69-a684-0e52d906d7a2",
+          "layerPixels": 2545,
+          "orderedPathError": 2.37157,
+          "maxGuideToOwnBrush": 5.00499,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "H'",
+      "number": "2",
+      "climbId": "528fc140-ede6-505b-a5d7-c70babcf3dc8",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "13dc66c74fc5380972c8135d1304ee58da7ef3720a66e648c258d17b4c54866d",
+          "cleaned": "eb7f49be125936c8a69eeda86655708ad7f57c0cfc3b65f95077f99f55b3893a",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "5efa212471ae014d5412eeff4f9be64f2be9f6a90d810a1d0610dd10e474c26f",
+          "nativeRevision": "f3e11875-4da1-47c2-bd00-b19df9c4e2ee",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.56,
+          "publishedInkError": 4.41653,
+          "ownRecordingSha256": "03a78fc33c7541324b5184da16b400be34944f272265933561568cf76d8cf2d8",
+          "nativeLineId": "528fc140-ede6-505b-a5d7-c70babcf3dc8",
+          "layerPixels": 1977,
+          "orderedPathError": 2.93298,
+          "maxGuideToOwnBrush": 4.95396,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "H'",
+      "number": "3",
+      "climbId": "b13ddd90-e6e6-53d4-a0dd-f546747ce802",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "13dc66c74fc5380972c8135d1304ee58da7ef3720a66e648c258d17b4c54866d",
+          "cleaned": "eb7f49be125936c8a69eeda86655708ad7f57c0cfc3b65f95077f99f55b3893a",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "5efa212471ae014d5412eeff4f9be64f2be9f6a90d810a1d0610dd10e474c26f",
+          "nativeRevision": "f3e11875-4da1-47c2-bd00-b19df9c4e2ee",
+          "displayNumber": 2,
+          "lowerAnchorError": 2.05,
+          "publishedInkError": 4.82552,
+          "ownRecordingSha256": "16137763845f691615f0db211bbbaddbede01b5482e8c057875cfefd29792543",
+          "nativeLineId": "b13ddd90-e6e6-53d4-a0dd-f546747ce802",
+          "layerPixels": 2087,
+          "orderedPathError": 3.25504,
+          "maxGuideToOwnBrush": 4.60071,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "H'",
+      "number": "4",
+      "climbId": "a96b04b5-31c2-5750-aa3d-0dddabe634f4",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "13dc66c74fc5380972c8135d1304ee58da7ef3720a66e648c258d17b4c54866d",
+          "cleaned": "eb7f49be125936c8a69eeda86655708ad7f57c0cfc3b65f95077f99f55b3893a",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "5efa212471ae014d5412eeff4f9be64f2be9f6a90d810a1d0610dd10e474c26f",
+          "nativeRevision": "f3e11875-4da1-47c2-bd00-b19df9c4e2ee",
+          "displayNumber": 3,
+          "lowerAnchorError": 1.1,
+          "publishedInkError": 4.92551,
+          "ownRecordingSha256": "c71dac21e5a58a646efd4d6f4a4720b9513ba4da008b8f57f552a4a9db70de4d",
+          "nativeLineId": "a96b04b5-31c2-5750-aa3d-0dddabe634f4",
+          "layerPixels": 1816,
+          "orderedPathError": 1.14417,
+          "maxGuideToOwnBrush": 4.72181,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "N",
+      "number": "1",
+      "climbId": "52210ec4-dc8b-55b6-aa43-8d6790775166",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "13ef7eba909d7beef0778d7efd8eeeb3bdcd7409fe6408866b82b55d5b277f0a",
+          "cleaned": "15eaa70deb43a65956b509ed10b662eeb8e5564ee6c600b2016774cd4871d9d9",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "28cc4deb2c11d936d41229c60a11ec79b1b45eb1985c5f86953045e1e4b01282",
+          "nativeRevision": "40b2fdaa-5da4-4623-b3ab-8b6a6d278935",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.91,
+          "publishedInkError": 4.40392,
+          "ownRecordingSha256": "654504b4cfd7350a9f8b44f9c13f290bbc32fe3a9942f48c56180232cbd09d17",
+          "nativeLineId": "52210ec4-dc8b-55b6-aa43-8d6790775166",
+          "layerPixels": 1867,
+          "orderedPathError": 1.33234,
+          "maxGuideToOwnBrush": 4.18966,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "N",
+      "number": "2",
+      "climbId": "4b09c509-d598-5a91-adf3-c5b57a048f24",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "13ef7eba909d7beef0778d7efd8eeeb3bdcd7409fe6408866b82b55d5b277f0a",
+          "cleaned": "15eaa70deb43a65956b509ed10b662eeb8e5564ee6c600b2016774cd4871d9d9",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "28cc4deb2c11d936d41229c60a11ec79b1b45eb1985c5f86953045e1e4b01282",
+          "nativeRevision": "40b2fdaa-5da4-4623-b3ab-8b6a6d278935",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.13,
+          "publishedInkError": 4.88473,
+          "ownRecordingSha256": "735cf9fad0a50ee4608421316fb69b822f89007e0c4af9a7521f4cec9489a1f4",
+          "nativeLineId": "4b09c509-d598-5a91-adf3-c5b57a048f24",
+          "layerPixels": 2017,
+          "orderedPathError": 1.56933,
+          "maxGuideToOwnBrush": 4.63553,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "V",
+      "number": "1",
+      "climbId": "9fc058f1-99ea-5e71-ad47-e9fb962dc613",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "14607d200732ed262243df5cdac992e0efce2863a876ac59e9182d5cf46fd86b",
+          "cleaned": "c8e021b64cef73d6c2b717a4745b0c66e01548dfbaec898552263505f7a1960c",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "fcba376e4be51be13b7c87763abc7d383332584bd0cbb527dc7c97dd47936a91",
+          "nativeRevision": "1e42e83e-a638-45bb-b0fd-0919ccbff999",
+          "displayNumber": 1,
+          "lowerAnchorError": 0.93,
+          "publishedInkError": 5.17556,
+          "ownRecordingSha256": "5c8089b1fcda716be8c439a14ced5b9b9e70f9863a7618455f7078cff358de25",
+          "nativeLineId": "9fc058f1-99ea-5e71-ad47-e9fb962dc613",
+          "layerPixels": 2201,
+          "orderedPathError": 1.99636,
+          "maxGuideToOwnBrush": 4.96054,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "H'",
+      "number": "1",
+      "climbId": "c2e808d5-ad08-575f-a583-56c1d40b612a",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "1b9c526f4e22863a2356062ccd76cb317497cacdfceadcb5e97aaddf2f94ffe2",
+          "cleaned": "84e8feccddacd5354506aff69d0aead79e6815efb5946488bf230072de8256b6",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "bfdb7875d887966fe7c1b9c01030cc94e986b1a11e594bb1b2b16bc9a4f02475",
+          "nativeRevision": "014183b8-3d52-4e14-9da5-12fe5b0631ad",
+          "displayNumber": 1,
+          "lowerAnchorError": 0.82,
+          "publishedInkError": 4.88165,
+          "ownRecordingSha256": "d2152eb0454588e63da52624ad7926ef5415b8d0acc99403c88bcb3542cb4e3d",
+          "nativeLineId": "c2e808d5-ad08-575f-a583-56c1d40b612a",
+          "layerPixels": 3321,
+          "orderedPathError": 2.71434,
+          "maxGuideToOwnBrush": 4.82695,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "Q",
+      "number": "4",
+      "climbId": "77a2a9c5-f333-5bf2-a9a2-622300b5a948",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "200d6de66c4d3c878a6d04f9148b7f187fd245e4a00067d2c123e10ec02f2f70",
+          "cleaned": "d9714a7bbec67b52fe31b5f1a3b032c85377f04783fc45c55c4e8e452b06cb16",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "75bd0229925feefd45005fb8a38438d24819a342082f348532c2d36cb78ff187",
+          "nativeRevision": "514ef24e-9a00-4a94-baa4-c0b1aa804341",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.53,
+          "publishedInkError": 4.93005,
+          "ownRecordingSha256": "1caef602d5a379035703d72008d1a76ab477156d46090c57aa89dd83b8a8ead6",
+          "nativeLineId": "77a2a9c5-f333-5bf2-a9a2-622300b5a948",
+          "layerPixels": 2213,
+          "orderedPathError": 3.01377,
+          "maxGuideToOwnBrush": 4.70522,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "Q",
+      "number": "5",
+      "climbId": "de8af0c5-afa0-5e51-ac74-39c7cbf01217",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "200d6de66c4d3c878a6d04f9148b7f187fd245e4a00067d2c123e10ec02f2f70",
+          "cleaned": "d9714a7bbec67b52fe31b5f1a3b032c85377f04783fc45c55c4e8e452b06cb16",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "75bd0229925feefd45005fb8a38438d24819a342082f348532c2d36cb78ff187",
+          "nativeRevision": "514ef24e-9a00-4a94-baa4-c0b1aa804341",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.78,
+          "publishedInkError": 5.05051,
+          "ownRecordingSha256": "84edcfd6bb24f3a4aa6ddffd7b99c7d9f7cda2621ea75c6c586b1aeb0558b9f3",
+          "nativeLineId": "de8af0c5-afa0-5e51-ac74-39c7cbf01217",
+          "layerPixels": 1584,
+          "orderedPathError": 7.06855,
+          "maxGuideToOwnBrush": 5.00107,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "L",
+      "number": "1",
+      "climbId": "456c50d6-1160-5acb-afe4-4306f58cae42",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "20d46ad77ac476641d50be28124aaae680242b230953b2c049d9c17e9ecb9962",
+          "cleaned": "fc203c0ddc47bd8e99ae23d69cf03f6bed886c99c96e10a9a5b5c7a44c8137c2",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "80a15406878dcea8d4feb2b9a725765c5c7e0931b1760f80fa1bcdd40bea3cd5",
+          "nativeRevision": "872b17d1-f24b-45aa-ac05-14651e0c8e38",
+          "displayNumber": 1,
+          "lowerAnchorError": 0.95,
+          "publishedInkError": 4.9577,
+          "ownRecordingSha256": "1c002f489542953bbf0dd6fb33d9ba2a9701be5f173247bf089645cbd710d543",
+          "nativeLineId": "456c50d6-1160-5acb-afe4-4306f58cae42",
+          "layerPixels": 2334,
+          "orderedPathError": 1.94654,
+          "maxGuideToOwnBrush": 4.75198,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "L",
+      "number": "2",
+      "climbId": "2acf7537-e548-59ba-ac9d-0a9691372bb3",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "20d46ad77ac476641d50be28124aaae680242b230953b2c049d9c17e9ecb9962",
+          "cleaned": "fc203c0ddc47bd8e99ae23d69cf03f6bed886c99c96e10a9a5b5c7a44c8137c2",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "80a15406878dcea8d4feb2b9a725765c5c7e0931b1760f80fa1bcdd40bea3cd5",
+          "nativeRevision": "872b17d1-f24b-45aa-ac05-14651e0c8e38",
+          "displayNumber": 2,
+          "lowerAnchorError": 0.59,
+          "publishedInkError": 5.09787,
+          "ownRecordingSha256": "c7e0e7f6f49e48a8311be2eb55b1e8dcec7c88b079805c122a1c7b9a6876642c",
+          "nativeLineId": "2acf7537-e548-59ba-ac9d-0a9691372bb3",
+          "layerPixels": 2397,
+          "orderedPathError": 1.47801,
+          "maxGuideToOwnBrush": 4.88008,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "D'",
+      "number": "1",
+      "climbId": "61833fce-ca50-56de-a074-167320ddfc75",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "230c0d28f6a18993070da4f9039cba679cd659231a93c6a44acb12df3b5641e9",
+          "cleaned": "b798fc5bb315f6c5f667dc5f6b2c0ff57f8270e125301d33c638346150cbe263",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "9fbdba6c6d7febc7473bcf92384da91cc53227a33eb6bb5b9593e8d1a713abce",
+          "nativeRevision": "34dfcb00-a40a-48f6-a29a-a69520be6864",
+          "displayNumber": 1,
+          "lowerAnchorError": 0.7,
+          "publishedInkError": 4.44808,
+          "ownRecordingSha256": "0a5f5714cef861d377b0375948a648164fa91bfa36471f71df0b33bff6c939a8",
+          "nativeLineId": "61833fce-ca50-56de-a074-167320ddfc75",
+          "layerPixels": 1972,
+          "orderedPathError": 1.56561,
+          "maxGuideToOwnBrush": 4.27837,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "U",
+      "number": "1",
+      "climbId": "864b9988-df06-5bfe-a65d-7e8ce46cd589",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "237567766c0372f85edf8f1904918a2c3880807e1362316fd8ff632b752b597f",
+          "cleaned": "e8629309e4d88ecb7a99feeeeb25150a87e3a98e7f70e9be80b8821e59fe0fcd",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "7f3d444007f8b72c38f594beabcb61f1b7388b25cd6f187fc9932b495e5c8c86",
+          "nativeRevision": "0881291a-4cd1-4591-bbd9-9dee9954a141",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.94,
+          "publishedInkError": 4.91035,
+          "ownRecordingSha256": "1ea35f386d0d204985adcbae64e8130f958618c4da3abb9d4b960f2976c8f532",
+          "nativeLineId": "864b9988-df06-5bfe-a65d-7e8ce46cd589",
+          "layerPixels": 1950,
+          "orderedPathError": 2.29306,
+          "maxGuideToOwnBrush": 4.66172,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "H'",
+      "number": "8",
+      "climbId": "44fb5ffd-b7c1-5fd2-a95c-41e709e03778",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "23d2c5a053d0c15272466a74ac905e998b8adcd60102b6698c47498febdfbe34",
+          "cleaned": "f039b26d9513486a861b748e52361baf7b9b8159188fefedbd8e6900f20e95c5",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "b74d0e5fed0d722f53d321e7add3103ef1c8d11733df87c13d0495a821aac7fc",
+          "nativeRevision": "390443b3-5142-4f7b-99d0-2a5d4d8dc69b",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.45,
+          "publishedInkError": 4.16033,
+          "ownRecordingSha256": "9345bda5630069a5284ce219213184404620330ad2f1e123bc5089306b636637",
+          "nativeLineId": "44fb5ffd-b7c1-5fd2-a95c-41e709e03778",
+          "layerPixels": 2941,
+          "orderedPathError": 4.79376,
+          "maxGuideToOwnBrush": 4.72169,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "H'",
+      "number": "9",
+      "climbId": "283824b9-6149-5339-abb0-dddfabc3182e",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "23d2c5a053d0c15272466a74ac905e998b8adcd60102b6698c47498febdfbe34",
+          "cleaned": "f039b26d9513486a861b748e52361baf7b9b8159188fefedbd8e6900f20e95c5",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "b74d0e5fed0d722f53d321e7add3103ef1c8d11733df87c13d0495a821aac7fc",
+          "nativeRevision": "390443b3-5142-4f7b-99d0-2a5d4d8dc69b",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.57,
+          "publishedInkError": 4.42597,
+          "ownRecordingSha256": "d46d66537c938700ed1d4d4f73d1a1c3b2a23649986c56c37a466864dcfe3f18",
+          "nativeLineId": "283824b9-6149-5339-abb0-dddfabc3182e",
+          "layerPixels": 1795,
+          "orderedPathError": 3.00884,
+          "maxGuideToOwnBrush": 4.5848,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "17",
+      "climbId": "2b7c67ee-bb3a-594b-a2e5-e23db2494ac4",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "256e227ccf09e09feaeafcdee9f1054bac2a049ebbee8faeaf491ecfc437ab36",
+          "cleaned": "48fb928332205e3e93dd93f6fe1356a633228994f208eb7964a1d17d7e8bb65c",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "72099fb4d89e00a8c097e3ec995d12d519318465c2ecbe816ab7089628f44461",
+          "nativeRevision": "06c442cd-72d9-476a-9bb3-f24d876278e1",
+          "displayNumber": 2,
+          "lowerAnchorError": 2.01,
+          "publishedInkError": 5.10356,
+          "ownRecordingSha256": "cffb0ec9a9e4d937e8f8faece83bdee3b06961664514bf2bc74e3fb84713e496",
+          "nativeLineId": "2b7c67ee-bb3a-594b-a2e5-e23db2494ac4",
+          "layerPixels": 1586,
+          "orderedPathError": 4.91352,
+          "maxGuideToOwnBrush": 5.01127,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "18",
+      "climbId": "a26a6a2b-bde3-5049-a91d-2beb099470f2",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "256e227ccf09e09feaeafcdee9f1054bac2a049ebbee8faeaf491ecfc437ab36",
+          "cleaned": "48fb928332205e3e93dd93f6fe1356a633228994f208eb7964a1d17d7e8bb65c",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "72099fb4d89e00a8c097e3ec995d12d519318465c2ecbe816ab7089628f44461",
+          "nativeRevision": "06c442cd-72d9-476a-9bb3-f24d876278e1",
+          "displayNumber": 4,
+          "lowerAnchorError": 3.17,
+          "publishedInkError": 4.92911,
+          "ownRecordingSha256": "7d85009e63f0f59f60cacfa78d7f74602b4064ee1fd1473dd0a27eecfba1bddd",
+          "nativeLineId": "a26a6a2b-bde3-5049-a91d-2beb099470f2",
+          "layerPixels": 1450,
+          "orderedPathError": 4.30255,
+          "maxGuideToOwnBrush": 4.72199,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "19",
+      "climbId": "736886a4-84a6-5ff2-a523-36d57e619282",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "256e227ccf09e09feaeafcdee9f1054bac2a049ebbee8faeaf491ecfc437ab36",
+          "cleaned": "48fb928332205e3e93dd93f6fe1356a633228994f208eb7964a1d17d7e8bb65c",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "72099fb4d89e00a8c097e3ec995d12d519318465c2ecbe816ab7089628f44461",
+          "nativeRevision": "06c442cd-72d9-476a-9bb3-f24d876278e1",
+          "displayNumber": 5,
+          "lowerAnchorError": 1.98,
+          "publishedInkError": 4.22032,
+          "ownRecordingSha256": "174ea955c71bdbb29261d57f750c93ccec915d57919021e5df9e108028ec2f6b",
+          "nativeLineId": "736886a4-84a6-5ff2-a523-36d57e619282",
+          "layerPixels": 1465,
+          "orderedPathError": 2.12313,
+          "maxGuideToOwnBrush": 3.97943,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "20",
+      "climbId": "001e7bde-575f-55cf-ab9a-de07775b26a1",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "256e227ccf09e09feaeafcdee9f1054bac2a049ebbee8faeaf491ecfc437ab36",
+          "cleaned": "48fb928332205e3e93dd93f6fe1356a633228994f208eb7964a1d17d7e8bb65c",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "72099fb4d89e00a8c097e3ec995d12d519318465c2ecbe816ab7089628f44461",
+          "nativeRevision": "06c442cd-72d9-476a-9bb3-f24d876278e1",
+          "displayNumber": 3,
+          "lowerAnchorError": 0.79,
+          "publishedInkError": 3.90674,
+          "ownRecordingSha256": "5a32b0faa972861704302105772074f3d92259a49b52d4dd6d2200c0af0d7ae2",
+          "nativeLineId": "001e7bde-575f-55cf-ab9a-de07775b26a1",
+          "layerPixels": 1510,
+          "orderedPathError": 1.86235,
+          "maxGuideToOwnBrush": 4.5363,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "W",
+      "number": "4",
+      "climbId": "5b3a5130-4c28-508a-a984-447470bfafac",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "284199756a05c48118d7108a04b5bbde0d83f7e2326af0e141c1c38ce5952ec6",
+          "cleaned": "23c1f8f8c1c30def3615bed9c7831b2d0d6d105584b41144995abcdce145ff84",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "f1631b333905c12f7b4374c9b02ac75fcef19807f496d47c10c8be1c60951382",
+          "nativeRevision": "7b362686-bd09-4626-bf12-75b330f74f72",
+          "displayNumber": 1,
+          "lowerAnchorError": 0.72,
+          "publishedInkError": 4.44031,
+          "ownRecordingSha256": "ef0b66f2929d254cc3aa0dd6254f1bc87697614d9f7e53b1759ad8fabdc73b55",
+          "nativeLineId": "5b3a5130-4c28-508a-a984-447470bfafac",
+          "layerPixels": 1844,
+          "orderedPathError": 0.85985,
+          "maxGuideToOwnBrush": 4.19373,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "X",
+      "number": "1",
+      "climbId": "ad05b08d-eac1-5c53-a6d4-2ad476bbb246",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "2d8b934a4ea588200edb73f7f94fc2cdd8451afd770ff75f3d80c44b393ca69b",
+          "cleaned": "2845803ed8e27238a87e05e143cb2ffeff82375e7ea1a4348b1241206911e93a",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "4895a211c520f12e1411ffaa9972959e4c41fb7e563b20e22c7b6a44569d970b",
+          "nativeRevision": "c229798f-fd9d-48d3-aeb8-2b00b4d01292",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.97,
+          "publishedInkError": 5.43965,
+          "ownRecordingSha256": "c314b9e8451e41d01871794b7b6314c5040d224f70369d1c9f45e51df55f0c3d",
+          "nativeLineId": "ad05b08d-eac1-5c53-a6d4-2ad476bbb246",
+          "layerPixels": 2156,
+          "orderedPathError": 2.81331,
+          "maxGuideToOwnBrush": 5.08136,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "R",
+      "number": "3",
+      "climbId": "ec6f556d-698b-5788-ac48-075dbaef797d",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "36475833fa650cb92b6b30079f41ac6e0732da9d95d59daec7625ccf92ff8b12",
+          "cleaned": "f4aaa825054c86880c02ed003c4a36b732ec5c9f7df6d7f09c996133d1dae4d5",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "5663090b60de3ba5afdc0ca0d02523cd39ba5ec58be5935b9c9940014d2d8640",
+          "nativeRevision": "dcd55ed4-8f9a-4124-8c6b-58cd4aa02ab4",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.0,
+          "publishedInkError": 5.14591,
+          "ownRecordingSha256": "05428b59d80c1c0233997432a31dcadeb341a5bd15c5d24b976d5d44dd92aa0c",
+          "nativeLineId": "ec6f556d-698b-5788-ac48-075dbaef797d",
+          "layerPixels": 1996,
+          "orderedPathError": 1.49831,
+          "maxGuideToOwnBrush": 4.89587,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "R",
+      "number": "4",
+      "climbId": "1ce16c1c-293e-55bc-a7a1-a8d3ba0f5b64",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "36475833fa650cb92b6b30079f41ac6e0732da9d95d59daec7625ccf92ff8b12",
+          "cleaned": "f4aaa825054c86880c02ed003c4a36b732ec5c9f7df6d7f09c996133d1dae4d5",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "5663090b60de3ba5afdc0ca0d02523cd39ba5ec58be5935b9c9940014d2d8640",
+          "nativeRevision": "dcd55ed4-8f9a-4124-8c6b-58cd4aa02ab4",
+          "displayNumber": 2,
+          "lowerAnchorError": 2.15,
+          "publishedInkError": 5.10224,
+          "ownRecordingSha256": "c4999b55dfd4413a3812ebb7a33f8f5d4fa924fec6d80e76e72466758e572306",
+          "nativeLineId": "1ce16c1c-293e-55bc-a7a1-a8d3ba0f5b64",
+          "layerPixels": 2011,
+          "orderedPathError": 3.44936,
+          "maxGuideToOwnBrush": 4.87699,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "R",
+      "number": "5",
+      "climbId": "73a6c870-bf6b-5780-a7de-a476a6b41152",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "36475833fa650cb92b6b30079f41ac6e0732da9d95d59daec7625ccf92ff8b12",
+          "cleaned": "f4aaa825054c86880c02ed003c4a36b732ec5c9f7df6d7f09c996133d1dae4d5",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "5663090b60de3ba5afdc0ca0d02523cd39ba5ec58be5935b9c9940014d2d8640",
+          "nativeRevision": "dcd55ed4-8f9a-4124-8c6b-58cd4aa02ab4",
+          "displayNumber": 3,
+          "lowerAnchorError": 2.32,
+          "publishedInkError": 5.26938,
+          "ownRecordingSha256": "cdb59b716c0f253dba2453e209a2f1d785e40ae634760421be236c812c0324b7",
+          "nativeLineId": "73a6c870-bf6b-5780-a7de-a476a6b41152",
+          "layerPixels": 1815,
+          "orderedPathError": 2.95938,
+          "maxGuideToOwnBrush": 5.03446,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "F'",
+      "number": "3",
+      "climbId": "f5052639-549d-55e9-a2be-687c6cf1aa93",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "371d7b83d004e2b85a1b2ccd94caf40790a8345ec2787a0f0376af8b809dbbac",
+          "cleaned": "1c98c0989a83e2c4ae455e09ae904b20dfc89f1f231d9fadb639a0942b4178df",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "86a7cf7385d3f2957c7e4442ab5df0ccef9e6f21c947e0cec4a8ebe5874e3fc8",
+          "nativeRevision": "a0a4d02e-9531-4552-9787-e830b98cc57c",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.84,
+          "publishedInkError": 4.28627,
+          "ownRecordingSha256": "c96f0757267c51195a9b764a390f6982be848e08780f65b72e93397574598aa1",
+          "nativeLineId": "f5052639-549d-55e9-a2be-687c6cf1aa93",
+          "layerPixels": 2366,
+          "orderedPathError": 1.77476,
+          "maxGuideToOwnBrush": 4.14887,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "C",
+      "number": "1",
+      "climbId": "976f30a8-bea8-5558-ac51-944d3854baca",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "3782c5ab67b7f7d1ef73c6f8326fe95baac85b083ac4521471cb8c59222f5962",
+          "cleaned": "aac9819279b145b9587e53efcd2d0aad73f77dfccb4cc019fdcc49d77097b763",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "66864dea95466d6e0269a88e9d0ee556fb031332b7f6915309af74610d427f6a",
+          "nativeRevision": "9acac483-4c69-4f91-9559-6ed9b8a61b76",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.08,
+          "publishedInkError": 4.90873,
+          "ownRecordingSha256": "a6c8284dfd4ca3800702234042ac6de6645d808bfc98b56ce233af3dcf46fb36",
+          "nativeLineId": "976f30a8-bea8-5558-ac51-944d3854baca",
+          "layerPixels": 1545,
+          "orderedPathError": 2.7214,
+          "maxGuideToOwnBrush": 4.90892,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "C",
+      "number": "2",
+      "climbId": "6e74a451-4d6e-5ef9-a2a2-ab6cff97cdfe",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "3782c5ab67b7f7d1ef73c6f8326fe95baac85b083ac4521471cb8c59222f5962",
+          "cleaned": "aac9819279b145b9587e53efcd2d0aad73f77dfccb4cc019fdcc49d77097b763",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "66864dea95466d6e0269a88e9d0ee556fb031332b7f6915309af74610d427f6a",
+          "nativeRevision": "9acac483-4c69-4f91-9559-6ed9b8a61b76",
+          "displayNumber": 2,
+          "lowerAnchorError": 2.7,
+          "publishedInkError": 5.09051,
+          "ownRecordingSha256": "323ef5cde2cd10291751ce123837cb1e5ce0c4299fb870b2a02fcca79029e9ec",
+          "nativeLineId": "6e74a451-4d6e-5ef9-a2a2-ab6cff97cdfe",
+          "layerPixels": 1504,
+          "orderedPathError": 1.79612,
+          "maxGuideToOwnBrush": 4.93199,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "C",
+      "number": "3",
+      "climbId": "89446ed9-6764-5b07-af67-0f0b16cdcf12",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "3782c5ab67b7f7d1ef73c6f8326fe95baac85b083ac4521471cb8c59222f5962",
+          "cleaned": "aac9819279b145b9587e53efcd2d0aad73f77dfccb4cc019fdcc49d77097b763",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "66864dea95466d6e0269a88e9d0ee556fb031332b7f6915309af74610d427f6a",
+          "nativeRevision": "9acac483-4c69-4f91-9559-6ed9b8a61b76",
+          "displayNumber": 3,
+          "lowerAnchorError": 1.17,
+          "publishedInkError": 4.70249,
+          "ownRecordingSha256": "55f4c5b35c60ee5f00be78f19503fc7cf62babf119072dd20981522d15f6ea4b",
+          "nativeLineId": "89446ed9-6764-5b07-af67-0f0b16cdcf12",
+          "layerPixels": 1391,
+          "orderedPathError": 1.96828,
+          "maxGuideToOwnBrush": 4.49681,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "C",
+      "number": "4",
+      "climbId": "19142682-a970-5e84-af4a-c4572e45ddd8",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "3782c5ab67b7f7d1ef73c6f8326fe95baac85b083ac4521471cb8c59222f5962",
+          "cleaned": "aac9819279b145b9587e53efcd2d0aad73f77dfccb4cc019fdcc49d77097b763",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "66864dea95466d6e0269a88e9d0ee556fb031332b7f6915309af74610d427f6a",
+          "nativeRevision": "9acac483-4c69-4f91-9559-6ed9b8a61b76",
+          "displayNumber": 4,
+          "lowerAnchorError": 3.85,
+          "publishedInkError": 4.62204,
+          "ownRecordingSha256": "31eff85233db3e4959e3df3acedd4e6f80d0a0f8fe9c58874706f13e19b5ecd9",
+          "nativeLineId": "19142682-a970-5e84-af4a-c4572e45ddd8",
+          "layerPixels": 3333,
+          "orderedPathError": 2.45332,
+          "maxGuideToOwnBrush": 4.49227,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "G'",
+      "number": "10",
+      "climbId": "527e220f-b9fb-5ba0-ac87-f898fb9be095",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "38c1d133b44d695f2cbb6217fdfecb62132040f886f0745f22249b4db3050e4e",
+          "cleaned": "bfea9706bdd7e1da4f17cac1d20dab52bfa7aced20753f5ab2ad2b1dacb9fd8d",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "f9fc91b4b3085b06b2d9058b1491ecaf6e77925e0396f432c78caae682a6398d",
+          "nativeRevision": "9ca999da-ff5c-4fe4-9955-dcfe3bbdec5d",
+          "displayNumber": 3,
+          "lowerAnchorError": 1.9,
+          "publishedInkError": 4.77609,
+          "ownRecordingSha256": "3c576cc6adf4928b831d736d62689c7b9a5fefe5193957633d8896e789ad3701",
+          "nativeLineId": "527e220f-b9fb-5ba0-ac87-f898fb9be095",
+          "layerPixels": 1200,
+          "orderedPathError": 4.0456,
+          "maxGuideToOwnBrush": 4.55518,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "G'",
+      "number": "9",
+      "climbId": "a122cf79-3a71-5125-a60d-dbfc7db1f612",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "38c1d133b44d695f2cbb6217fdfecb62132040f886f0745f22249b4db3050e4e",
+          "cleaned": "bfea9706bdd7e1da4f17cac1d20dab52bfa7aced20753f5ab2ad2b1dacb9fd8d",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "f9fc91b4b3085b06b2d9058b1491ecaf6e77925e0396f432c78caae682a6398d",
+          "nativeRevision": "9ca999da-ff5c-4fe4-9955-dcfe3bbdec5d",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.21,
+          "publishedInkError": 4.62646,
+          "ownRecordingSha256": "77ec7b074780e8a4fd0c25c2b1974c085eec40dda28dd2259ee1d4eb15932332",
+          "nativeLineId": "a122cf79-3a71-5125-a60d-dbfc7db1f612",
+          "layerPixels": 1996,
+          "orderedPathError": 1.78742,
+          "maxGuideToOwnBrush": 4.41505,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "F'",
+      "number": "2",
+      "climbId": "039a1c0a-adca-5f99-a6e7-32d1c4726446",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "44793c5709a99d63a1f55f16c1c22e4a0763a4e14ca6c1941b072d694b8dd2a3",
+          "cleaned": "003ba5d3a935ab7403e6f0cac8bdb0cf83850f124a25d7e4a1d0b5dbca65b1e0",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "98b37bed6029431f0042bde4b3cde0cb8eed3620df24cd4aaa999282641c67a8",
+          "nativeRevision": "a2a40478-844e-4907-9724-570b239cda6b",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.2,
+          "publishedInkError": 4.93492,
+          "ownRecordingSha256": "1726e74ad6a42a0efb96be4645265d420850dffe54be23b973790900148f1c2e",
+          "nativeLineId": "039a1c0a-adca-5f99-a6e7-32d1c4726446",
+          "layerPixels": 2294,
+          "orderedPathError": 1.64557,
+          "maxGuideToOwnBrush": 4.72076,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "A",
+      "number": "1",
+      "climbId": "74acf3c4-1d93-531b-a7d2-8b048726885c",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "491b36f81386d62325075ed2b834f8c83eb337733d0c1d594476a9a65fdbb3b7",
+          "cleaned": "106269712032a11f40a614e8495bd459d1872bf989678baa1c9412702fb51f12",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "e44e1626b4bd1fd92b380c8094c5461ccb93c34dfd6f329701b53b1543627675",
+          "nativeRevision": "9e117d49-5721-4e45-9087-543a0326cecd",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.2,
+          "publishedInkError": 4.91031,
+          "ownRecordingSha256": "5e1e4446565d5c5b03ba7cff1dcc516e2e7805b97bc17bf029e73ceaf2a37b0d",
+          "nativeLineId": "74acf3c4-1d93-531b-a7d2-8b048726885c",
+          "layerPixels": 1804,
+          "orderedPathError": 1.90197,
+          "maxGuideToOwnBrush": 4.75542,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "A",
+      "number": "2",
+      "climbId": "2ff7ed3e-34f2-544a-afd1-d84f847b50f1",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "491b36f81386d62325075ed2b834f8c83eb337733d0c1d594476a9a65fdbb3b7",
+          "cleaned": "106269712032a11f40a614e8495bd459d1872bf989678baa1c9412702fb51f12",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "e44e1626b4bd1fd92b380c8094c5461ccb93c34dfd6f329701b53b1543627675",
+          "nativeRevision": "9e117d49-5721-4e45-9087-543a0326cecd",
+          "displayNumber": 2,
+          "lowerAnchorError": 3.45,
+          "publishedInkError": 4.76243,
+          "ownRecordingSha256": "048b18abde519a2201f4f536e314bfae5098a4a031761d43f2b714368cf41e5d",
+          "nativeLineId": "2ff7ed3e-34f2-544a-afd1-d84f847b50f1",
+          "layerPixels": 3583,
+          "orderedPathError": 2.77956,
+          "maxGuideToOwnBrush": 4.76632,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "T",
+      "number": "5",
+      "climbId": "0aeba38d-9cb4-5752-a260-cd9f8d39e4ab",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "4b97c9e308a14bf1bde361884052cf3d1efdf976ccd63c89828b993fbd97e4af",
+          "cleaned": "d47340565b0eec1425c14fba7daf2effb8f7c1f61c03624e429b2fa2bd151f76",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "aae8a832bfcbfd8f85448df4ce64abd9057d125a59d0a3571dc1ea085ed24318",
+          "nativeRevision": "5c265866-7059-43f2-8b7e-a48b00efe05a",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.28,
+          "publishedInkError": 4.86953,
+          "ownRecordingSha256": "efa1487aed3c6973f0a5d0aa9a4ba0863bffbedb11cb6cbd0e0ff661ca047b72",
+          "nativeLineId": "0aeba38d-9cb4-5752-a260-cd9f8d39e4ab",
+          "layerPixels": 1852,
+          "orderedPathError": 1.41329,
+          "maxGuideToOwnBrush": 4.67643,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "T",
+      "number": "6",
+      "climbId": "5c62d9f0-f609-5be5-a380-e18bf2aa29fc",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "4b97c9e308a14bf1bde361884052cf3d1efdf976ccd63c89828b993fbd97e4af",
+          "cleaned": "d47340565b0eec1425c14fba7daf2effb8f7c1f61c03624e429b2fa2bd151f76",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "aae8a832bfcbfd8f85448df4ce64abd9057d125a59d0a3571dc1ea085ed24318",
+          "nativeRevision": "5c265866-7059-43f2-8b7e-a48b00efe05a",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.25,
+          "publishedInkError": 4.84999,
+          "ownRecordingSha256": "39e114a1d8b8edc73a3a8f2bfd3ce0bad4b6d28c5d98fae5fce9728d8289756a",
+          "nativeLineId": "5c62d9f0-f609-5be5-a380-e18bf2aa29fc",
+          "layerPixels": 1869,
+          "orderedPathError": 1.4982,
+          "maxGuideToOwnBrush": 4.62929,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "T",
+      "number": "7",
+      "climbId": "06929306-1459-5176-ac55-efea754a7c0d",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "4b97c9e308a14bf1bde361884052cf3d1efdf976ccd63c89828b993fbd97e4af",
+          "cleaned": "d47340565b0eec1425c14fba7daf2effb8f7c1f61c03624e429b2fa2bd151f76",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "aae8a832bfcbfd8f85448df4ce64abd9057d125a59d0a3571dc1ea085ed24318",
+          "nativeRevision": "5c265866-7059-43f2-8b7e-a48b00efe05a",
+          "displayNumber": 3,
+          "lowerAnchorError": 0.9,
+          "publishedInkError": 4.94,
+          "ownRecordingSha256": "a10102432850dc97998c812a0bb12819a8e59322ded82c1a8931463f9606741e",
+          "nativeLineId": "06929306-1459-5176-ac55-efea754a7c0d",
+          "layerPixels": 1998,
+          "orderedPathError": 1.78925,
+          "maxGuideToOwnBrush": 4.74857,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "T",
+      "number": "8",
+      "climbId": "5d32ff86-2258-545d-a213-3c911a921adc",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "4b97c9e308a14bf1bde361884052cf3d1efdf976ccd63c89828b993fbd97e4af",
+          "cleaned": "d47340565b0eec1425c14fba7daf2effb8f7c1f61c03624e429b2fa2bd151f76",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "aae8a832bfcbfd8f85448df4ce64abd9057d125a59d0a3571dc1ea085ed24318",
+          "nativeRevision": "5c265866-7059-43f2-8b7e-a48b00efe05a",
+          "displayNumber": 4,
+          "lowerAnchorError": 1.84,
+          "publishedInkError": 5.2711,
+          "ownRecordingSha256": "eb520bbd3d4079007344ebd3f7b4449ea8da878947443dbe099396cd12c7d27a",
+          "nativeLineId": "5d32ff86-2258-545d-a213-3c911a921adc",
+          "layerPixels": 2171,
+          "orderedPathError": 2.60406,
+          "maxGuideToOwnBrush": 5.02198,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "O",
+      "number": "9",
+      "climbId": "e2cb1a54-388c-5665-ac68-b90658fe32ff",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "4f4c271449af8a0a7da5378c485027f37d55d806b8819849b5ba9d03db12726c",
+          "cleaned": "8c6372e46e5813499ad7c27d806c35db7de958bea07e6ce498d8ff3e9688a873",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "fafbcce3949b36e1e58b3c9bdc08d18aefb4fe46c1a11d20645033556bdef7b6",
+          "nativeRevision": "3ee15ea6-195d-44a8-a559-eb97cc3f9b97",
+          "displayNumber": 1,
+          "lowerAnchorError": 3.08,
+          "publishedInkError": 5.06368,
+          "ownRecordingSha256": "396ac0bdbcb480030b515adaf24b78d325bae45e26eafe68567b2bb1e759a673",
+          "nativeLineId": "e2cb1a54-388c-5665-ac68-b90658fe32ff",
+          "layerPixels": 2725,
+          "orderedPathError": 2.61413,
+          "maxGuideToOwnBrush": 4.9905,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "D",
+      "number": "1",
+      "climbId": "7ab1fe45-1fbd-58ec-a637-1c44a37c38f8",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "5067f03af65cd4f9778d63ee557dc6ce95b7de2805a49bb8780d1b9a2775a4e2",
+          "cleaned": "7bce4d2246fc5be80497c8a80ccb42a2b930e4eee923919ec1f303270d0d5cde",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "c6dbca49456cd4459943b967899e2d6721b915e8729d7a2e2d7afa94cbbbf612",
+          "nativeRevision": "8804fab0-09aa-4179-be03-aa6334fd1d6d",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.62,
+          "publishedInkError": 5.18392,
+          "ownRecordingSha256": "cd07dd2f2732eb9b2fa870dada8d04df5cc47c90af89d6d9cb97edfe7a72bec6",
+          "nativeLineId": "7ab1fe45-1fbd-58ec-a637-1c44a37c38f8",
+          "layerPixels": 2175,
+          "orderedPathError": 2.52663,
+          "maxGuideToOwnBrush": 4.97761,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "Z",
+      "number": "3",
+      "climbId": "f7e960fa-d057-5e99-adea-2ce51b143ac4",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "51934a697d3de10bbb391048beccc37b84b8b9d91a7c4cbb0cdc5a5b667cc3a4",
+          "cleaned": "74ee3c697d421f5a9aa7f8da0ef597bad8178b0fa86ed90270fe041a29ebc1d4",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "14a77849aedaf2821c18b0ca603970874a4b6dd94fb62a2c5484bbc318f6bf1e",
+          "nativeRevision": "dc2fb4f3-7ff0-4c0b-8ba9-497482d16a40",
+          "displayNumber": 2,
+          "lowerAnchorError": 2.67,
+          "publishedInkError": 4.66552,
+          "ownRecordingSha256": "05d1c4ca492ffedd81ef63ac2a6c54f32ec17f3127049860b12224621a0a6e03",
+          "nativeLineId": "f7e960fa-d057-5e99-adea-2ce51b143ac4",
+          "layerPixels": 1989,
+          "orderedPathError": 4.72825,
+          "maxGuideToOwnBrush": 4.50163,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "Z",
+      "number": "4",
+      "climbId": "c34b1249-aeee-5fb2-a2fa-de451cc3bc9b",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "51934a697d3de10bbb391048beccc37b84b8b9d91a7c4cbb0cdc5a5b667cc3a4",
+          "cleaned": "74ee3c697d421f5a9aa7f8da0ef597bad8178b0fa86ed90270fe041a29ebc1d4",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "14a77849aedaf2821c18b0ca603970874a4b6dd94fb62a2c5484bbc318f6bf1e",
+          "nativeRevision": "dc2fb4f3-7ff0-4c0b-8ba9-497482d16a40",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.67,
+          "publishedInkError": 4.94097,
+          "ownRecordingSha256": "2620fb232ebcab748c0ef20539828495de1a9f4aa7fa858dcd9b7263b1667f7e",
+          "nativeLineId": "c34b1249-aeee-5fb2-a2fa-de451cc3bc9b",
+          "layerPixels": 2407,
+          "orderedPathError": 4.1599,
+          "maxGuideToOwnBrush": 4.6937,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "O",
+      "number": "1",
+      "climbId": "0cd7808c-cff8-5bb3-a33d-6557c5c16502",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "5538890b6a47232cf725e6ff8dad2e174a710f16d41bc65640c4fcdca3018a5b",
+          "cleaned": "d17a1bbfd62e6b4a9a92e227ddddd8229d563c53777352b5b01e416f61b4b589",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "be475320484c7f6924e551d4c094687b0c826e07bd1b9a25651e4bfca2008f54",
+          "nativeRevision": "7fb9cac6-6ddf-45a9-9589-36d873dac3c2",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.33,
+          "publishedInkError": 4.80505,
+          "ownRecordingSha256": "1ca2a357b3e71a2457a5bfb5f999caf1a96b239737880a6e7adad1a80372bde2",
+          "nativeLineId": "0cd7808c-cff8-5bb3-a33d-6557c5c16502",
+          "layerPixels": 3578,
+          "orderedPathError": 4.20255,
+          "maxGuideToOwnBrush": 4.58879,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "O",
+      "number": "2",
+      "climbId": "a829923d-21d2-5e00-a4a5-8c2dd89d5a0e",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "5538890b6a47232cf725e6ff8dad2e174a710f16d41bc65640c4fcdca3018a5b",
+          "cleaned": "d17a1bbfd62e6b4a9a92e227ddddd8229d563c53777352b5b01e416f61b4b589",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "be475320484c7f6924e551d4c094687b0c826e07bd1b9a25651e4bfca2008f54",
+          "nativeRevision": "7fb9cac6-6ddf-45a9-9589-36d873dac3c2",
+          "displayNumber": 3,
+          "lowerAnchorError": 1.42,
+          "publishedInkError": 4.77073,
+          "ownRecordingSha256": "e4dd2279392110fe3cf079b5d56990f89ace2401c44662b9f17b7d80ce1e0da2",
+          "nativeLineId": "a829923d-21d2-5e00-a4a5-8c2dd89d5a0e",
+          "layerPixels": 1958,
+          "orderedPathError": 2.46904,
+          "maxGuideToOwnBrush": 4.5603,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "O",
+      "number": "3",
+      "climbId": "587aac3e-f726-51a1-a748-2f07200b619d",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "5538890b6a47232cf725e6ff8dad2e174a710f16d41bc65640c4fcdca3018a5b",
+          "cleaned": "d17a1bbfd62e6b4a9a92e227ddddd8229d563c53777352b5b01e416f61b4b589",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "be475320484c7f6924e551d4c094687b0c826e07bd1b9a25651e4bfca2008f54",
+          "nativeRevision": "7fb9cac6-6ddf-45a9-9589-36d873dac3c2",
+          "displayNumber": 2,
+          "lowerAnchorError": 2.99,
+          "publishedInkError": 4.9518,
+          "ownRecordingSha256": "9ffc623f638a83dcdd102ee1a884469aec68521b32300dbf1d744cb7cb8f6fe6",
+          "nativeLineId": "587aac3e-f726-51a1-a748-2f07200b619d",
+          "layerPixels": 1595,
+          "orderedPathError": 4.1925,
+          "maxGuideToOwnBrush": 4.75028,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "O",
+      "number": "4",
+      "climbId": "6a5ff998-a34c-5b1f-a4f0-70a63609bb38",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "5538890b6a47232cf725e6ff8dad2e174a710f16d41bc65640c4fcdca3018a5b",
+          "cleaned": "d17a1bbfd62e6b4a9a92e227ddddd8229d563c53777352b5b01e416f61b4b589",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "be475320484c7f6924e551d4c094687b0c826e07bd1b9a25651e4bfca2008f54",
+          "nativeRevision": "7fb9cac6-6ddf-45a9-9589-36d873dac3c2",
+          "displayNumber": 4,
+          "lowerAnchorError": 3.48,
+          "publishedInkError": 4.33263,
+          "ownRecordingSha256": "6db80ecba3a1a8693d199402312b52d5041f39c6f1f3d3da764a3f1e660dcb53",
+          "nativeLineId": "6a5ff998-a34c-5b1f-a4f0-70a63609bb38",
+          "layerPixels": 2498,
+          "orderedPathError": 4.99505,
+          "maxGuideToOwnBrush": 5.09033,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "G'",
+      "number": "1",
+      "climbId": "8489e338-d429-57d1-a827-84c31cb5ab12",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "58597e596ea01217b7ab58aec2a5cd428d11da08f466331fd4eebe05ef19fe7c",
+          "cleaned": "7d03d1749c97935bff18dfd3a270e428e532a9e45c418d73fe0af325352cfd60",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "b7aba4099df54c744bc1a60c291cff3dac4bf78a64de9136c10c93c68aa39c72",
+          "nativeRevision": "1767d1a1-6092-4f66-ae12-88a31de79827",
+          "displayNumber": 1,
+          "lowerAnchorError": 3.07,
+          "publishedInkError": 4.92773,
+          "ownRecordingSha256": "051640b3337ac34daa7970f92bda9f4fd16495083fb16eae25361137d6fc8dc4",
+          "nativeLineId": "8489e338-d429-57d1-a827-84c31cb5ab12",
+          "layerPixels": 1998,
+          "orderedPathError": 1.63747,
+          "maxGuideToOwnBrush": 4.71418,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "G'",
+      "number": "2",
+      "climbId": "e880e60f-a36f-5a00-a937-c6ed45e22bd7",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "58597e596ea01217b7ab58aec2a5cd428d11da08f466331fd4eebe05ef19fe7c",
+          "cleaned": "7d03d1749c97935bff18dfd3a270e428e532a9e45c418d73fe0af325352cfd60",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "b7aba4099df54c744bc1a60c291cff3dac4bf78a64de9136c10c93c68aa39c72",
+          "nativeRevision": "1767d1a1-6092-4f66-ae12-88a31de79827",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.62,
+          "publishedInkError": 4.94866,
+          "ownRecordingSha256": "41805786796a7685fee130f60c094a208668e466d8a805abc6d0a28b7a4536e6",
+          "nativeLineId": "e880e60f-a36f-5a00-a937-c6ed45e22bd7",
+          "layerPixels": 2152,
+          "orderedPathError": 1.59399,
+          "maxGuideToOwnBrush": 4.73524,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "G'",
+      "number": "3",
+      "climbId": "fb8667b0-c281-594c-ae39-e61cd0d4761b",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "58597e596ea01217b7ab58aec2a5cd428d11da08f466331fd4eebe05ef19fe7c",
+          "cleaned": "7d03d1749c97935bff18dfd3a270e428e532a9e45c418d73fe0af325352cfd60",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "b7aba4099df54c744bc1a60c291cff3dac4bf78a64de9136c10c93c68aa39c72",
+          "nativeRevision": "1767d1a1-6092-4f66-ae12-88a31de79827",
+          "displayNumber": 3,
+          "lowerAnchorError": 1.82,
+          "publishedInkError": 5.1484,
+          "ownRecordingSha256": "e67e6c8126e33dde9f2fc07aedeb1655ad4ee7613abc6b425ff92dbff4cbcdf2",
+          "nativeLineId": "fb8667b0-c281-594c-ae39-e61cd0d4761b",
+          "layerPixels": 2357,
+          "orderedPathError": 1.83276,
+          "maxGuideToOwnBrush": 4.95785,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "G'",
+      "number": "4",
+      "climbId": "7a87cd52-35a0-5bfa-a698-b057e4d88aa3",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "58597e596ea01217b7ab58aec2a5cd428d11da08f466331fd4eebe05ef19fe7c",
+          "cleaned": "7d03d1749c97935bff18dfd3a270e428e532a9e45c418d73fe0af325352cfd60",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "b7aba4099df54c744bc1a60c291cff3dac4bf78a64de9136c10c93c68aa39c72",
+          "nativeRevision": "1767d1a1-6092-4f66-ae12-88a31de79827",
+          "displayNumber": 4,
+          "lowerAnchorError": 1.89,
+          "publishedInkError": 4.90201,
+          "ownRecordingSha256": "ee043c6622853fadd9416e70d4d1a15134c2e4c26df99e01869086d08b0a54ef",
+          "nativeLineId": "7a87cd52-35a0-5bfa-a698-b057e4d88aa3",
+          "layerPixels": 2177,
+          "orderedPathError": 1.4133,
+          "maxGuideToOwnBrush": 4.69042,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "E",
+      "number": "2",
+      "climbId": "484479a1-074a-5d34-a8cd-8680e22a6901",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "5dfd677249784170b5572616cbe155d1cd30dd13719a9e8b6a04a29d2df65041",
+          "cleaned": "b54ee0a35fe170f4f69b515f139e0892e805134249f9b1754678f4ef3807e80f",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "d35efa059af752d9235861f5d6b4714772e1ae91ab1b4f52b6223e8120766e65",
+          "nativeRevision": "29e8157a-018e-4e29-81e7-ccd04fd0ab8d",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.35,
+          "publishedInkError": 5.10035,
+          "ownRecordingSha256": "03b207565f305f62fdc95434884ab0a2380b46c3fb734a8a8337d274e56cb897",
+          "nativeLineId": "484479a1-074a-5d34-a8cd-8680e22a6901",
+          "layerPixels": 2883,
+          "orderedPathError": 3.65213,
+          "maxGuideToOwnBrush": 4.95753,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "E",
+      "number": "3",
+      "climbId": "f6893b28-076a-590f-aefd-e00d7dc7aee4",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "5dfd677249784170b5572616cbe155d1cd30dd13719a9e8b6a04a29d2df65041",
+          "cleaned": "b54ee0a35fe170f4f69b515f139e0892e805134249f9b1754678f4ef3807e80f",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "d35efa059af752d9235861f5d6b4714772e1ae91ab1b4f52b6223e8120766e65",
+          "nativeRevision": "29e8157a-018e-4e29-81e7-ccd04fd0ab8d",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.77,
+          "publishedInkError": 4.96519,
+          "ownRecordingSha256": "b4769c378179afd42dd491a312159dc3d7c3043fab90a4bc1b9b079d0e22708f",
+          "nativeLineId": "f6893b28-076a-590f-aefd-e00d7dc7aee4",
+          "layerPixels": 2181,
+          "orderedPathError": 1.80364,
+          "maxGuideToOwnBrush": 4.76415,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "A'",
+      "number": "2",
+      "climbId": "f69a573f-e6dd-5a96-af3f-918ebb90c6fb",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "62bf2fca6cd49b3584861e6ee3460ccf4bf879df0fd783e89f1d018ee989b173",
+          "cleaned": "16ccb1d307741b1e1cdb7697bd28a20aba677c2fcde58d2dcab93937bbb5cec2",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "3f74883ac5ca481334b23c09a3ba5c5e8742803bb5994f468328a05d91e1de29",
+          "nativeRevision": "6e6df3b5-4812-48e7-ba31-a4d18706dd0f",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.65,
+          "publishedInkError": 4.40106,
+          "ownRecordingSha256": "c0e5238ab6c396235c0447313c136a293d1c0ae506aaa24ddb2549054a376c6c",
+          "nativeLineId": "f69a573f-e6dd-5a96-af3f-918ebb90c6fb",
+          "layerPixels": 1579,
+          "orderedPathError": 2.30102,
+          "maxGuideToOwnBrush": 4.15574,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "A'",
+      "number": "3",
+      "climbId": "6832a875-2a51-5664-a481-8edc98d3f4ab",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "62bf2fca6cd49b3584861e6ee3460ccf4bf879df0fd783e89f1d018ee989b173",
+          "cleaned": "16ccb1d307741b1e1cdb7697bd28a20aba677c2fcde58d2dcab93937bbb5cec2",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "3f74883ac5ca481334b23c09a3ba5c5e8742803bb5994f468328a05d91e1de29",
+          "nativeRevision": "6e6df3b5-4812-48e7-ba31-a4d18706dd0f",
+          "displayNumber": 2,
+          "lowerAnchorError": 2.8,
+          "publishedInkError": 5.01175,
+          "ownRecordingSha256": "5c993cb26b27d8e01af8ddf5161eef1bbed9227be468aeac57dcd1f80a702a8a",
+          "nativeLineId": "6832a875-2a51-5664-a481-8edc98d3f4ab",
+          "layerPixels": 1833,
+          "orderedPathError": 2.62959,
+          "maxGuideToOwnBrush": 4.78303,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "S",
+      "number": "1",
+      "climbId": "2379f046-1f36-5dc2-a580-9da78ec4f8b6",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "65e5d742065d6ac6ad579c3be75b640c98e147b2189a99d3fbdc6cb78f7689f5",
+          "cleaned": "185e9e19315ff036344cfa4304c3164cab9ef35020777117fb80f592f54d9730",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ad2946543ac07cce7933067eb6ca03580409933d3635e2eff625771b0e86ea40",
+          "nativeRevision": "70e2a390-9c7a-4ad3-97b1-ddaf5941aa5f",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.06,
+          "publishedInkError": 4.86393,
+          "ownRecordingSha256": "5d877c6f0e5823705718318de09a55583e2e6fb6e0741744b119b18c71f9954c",
+          "nativeLineId": "2379f046-1f36-5dc2-a580-9da78ec4f8b6",
+          "layerPixels": 1919,
+          "orderedPathError": 1.9733,
+          "maxGuideToOwnBrush": 4.65923,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "S",
+      "number": "2",
+      "climbId": "0881c397-0780-5fd7-a369-b2ed42161076",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "65e5d742065d6ac6ad579c3be75b640c98e147b2189a99d3fbdc6cb78f7689f5",
+          "cleaned": "185e9e19315ff036344cfa4304c3164cab9ef35020777117fb80f592f54d9730",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ad2946543ac07cce7933067eb6ca03580409933d3635e2eff625771b0e86ea40",
+          "nativeRevision": "70e2a390-9c7a-4ad3-97b1-ddaf5941aa5f",
+          "displayNumber": 2,
+          "lowerAnchorError": 0.11,
+          "publishedInkError": 5.11444,
+          "ownRecordingSha256": "a6268948c8e304a3d39eb47867b50217cdd0a10d8be303109aaae46569af3329",
+          "nativeLineId": "0881c397-0780-5fd7-a369-b2ed42161076",
+          "layerPixels": 1981,
+          "orderedPathError": 1.8966,
+          "maxGuideToOwnBrush": 4.86754,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "S",
+      "number": "3",
+      "climbId": "0a0eb64d-0976-5eb8-a1f4-1f68275a383e",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "65e5d742065d6ac6ad579c3be75b640c98e147b2189a99d3fbdc6cb78f7689f5",
+          "cleaned": "185e9e19315ff036344cfa4304c3164cab9ef35020777117fb80f592f54d9730",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ad2946543ac07cce7933067eb6ca03580409933d3635e2eff625771b0e86ea40",
+          "nativeRevision": "70e2a390-9c7a-4ad3-97b1-ddaf5941aa5f",
+          "displayNumber": 3,
+          "lowerAnchorError": 2.57,
+          "publishedInkError": 4.20396,
+          "ownRecordingSha256": "7cbd2fdd70080d28a01333a7737a81bac9696162a331b4ba420ce5812dd3e19b",
+          "nativeLineId": "0a0eb64d-0976-5eb8-a1f4-1f68275a383e",
+          "layerPixels": 2042,
+          "orderedPathError": 4.3595,
+          "maxGuideToOwnBrush": 4.46015,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "S",
+      "number": "3'",
+      "climbId": "8686b35b-1494-590b-a854-fdaf35987012",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "65e5d742065d6ac6ad579c3be75b640c98e147b2189a99d3fbdc6cb78f7689f5",
+          "cleaned": "185e9e19315ff036344cfa4304c3164cab9ef35020777117fb80f592f54d9730",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ad2946543ac07cce7933067eb6ca03580409933d3635e2eff625771b0e86ea40",
+          "nativeRevision": "70e2a390-9c7a-4ad3-97b1-ddaf5941aa5f",
+          "displayNumber": 4,
+          "lowerAnchorError": 1.46,
+          "publishedInkError": 4.76251,
+          "ownRecordingSha256": "f563f97cc2b6da3eb13ae7602006e03981d5c536ecc07287d3da86008c9f55b5",
+          "nativeLineId": "8686b35b-1494-590b-a854-fdaf35987012",
+          "layerPixels": 2201,
+          "orderedPathError": 3.86695,
+          "maxGuideToOwnBrush": 4.69212,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "S",
+      "number": "4",
+      "climbId": "3dbde5ce-451d-5481-afc3-6917d55923fc",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "65e5d742065d6ac6ad579c3be75b640c98e147b2189a99d3fbdc6cb78f7689f5",
+          "cleaned": "185e9e19315ff036344cfa4304c3164cab9ef35020777117fb80f592f54d9730",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ad2946543ac07cce7933067eb6ca03580409933d3635e2eff625771b0e86ea40",
+          "nativeRevision": "70e2a390-9c7a-4ad3-97b1-ddaf5941aa5f",
+          "displayNumber": 5,
+          "lowerAnchorError": 4.52,
+          "publishedInkError": 4.8838,
+          "ownRecordingSha256": "6c507c96906cca57a9e94a3bc2682ac5d6c59f43594fa49c06216a96ab37f29c",
+          "nativeLineId": "3dbde5ce-451d-5481-afc3-6917d55923fc",
+          "layerPixels": 2157,
+          "orderedPathError": 3.07045,
+          "maxGuideToOwnBrush": 4.65383,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "J",
+      "number": "1",
+      "climbId": "65a8a2b1-399a-53a2-a7bd-de5c8c5d8fe9",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "66041abd3ab4da0b8ed0d27383fe1f369949f9cd4550b65ab89031bd7b645f45",
+          "cleaned": "336015c0f2f3f525183dcdf772559b496670ec174fb8d2c0507ce3046ea1a07c",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "d4e778590934fa37c0074c0091e77a464899b367deee8700cf7f338cc277bace",
+          "nativeRevision": "1ba8cc5a-c587-44f3-914e-a889781ae00f",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.73,
+          "publishedInkError": 4.90178,
+          "ownRecordingSha256": "adfe912fd819baf4d52db293b445840b2f34cad711db13ef492a991fe4416561",
+          "nativeLineId": "65a8a2b1-399a-53a2-a7bd-de5c8c5d8fe9",
+          "layerPixels": 2470,
+          "orderedPathError": 2.06273,
+          "maxGuideToOwnBrush": 4.69638,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "J",
+      "number": "2",
+      "climbId": "38461c1d-3c61-54cc-a19b-39e6411c646b",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "66041abd3ab4da0b8ed0d27383fe1f369949f9cd4550b65ab89031bd7b645f45",
+          "cleaned": "336015c0f2f3f525183dcdf772559b496670ec174fb8d2c0507ce3046ea1a07c",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "d4e778590934fa37c0074c0091e77a464899b367deee8700cf7f338cc277bace",
+          "nativeRevision": "1ba8cc5a-c587-44f3-914e-a889781ae00f",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.06,
+          "publishedInkError": 4.72,
+          "ownRecordingSha256": "2f998e89b477b8681f01191a7705236acb44db5934236f926ee36081043a4a6a",
+          "nativeLineId": "38461c1d-3c61-54cc-a19b-39e6411c646b",
+          "layerPixels": 1495,
+          "orderedPathError": 4.42583,
+          "maxGuideToOwnBrush": 4.51109,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "J",
+      "number": "3",
+      "climbId": "1f3908a4-468f-50fa-a8c5-3951f80c3d56",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "66041abd3ab4da0b8ed0d27383fe1f369949f9cd4550b65ab89031bd7b645f45",
+          "cleaned": "336015c0f2f3f525183dcdf772559b496670ec174fb8d2c0507ce3046ea1a07c",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "d4e778590934fa37c0074c0091e77a464899b367deee8700cf7f338cc277bace",
+          "nativeRevision": "1ba8cc5a-c587-44f3-914e-a889781ae00f",
+          "displayNumber": 3,
+          "lowerAnchorError": 1.6,
+          "publishedInkError": 4.77408,
+          "ownRecordingSha256": "ea13919ee56a0af686e052d0ffec7da00343650ad7318a87904737b8a4d95edd",
+          "nativeLineId": "1f3908a4-468f-50fa-a8c5-3951f80c3d56",
+          "layerPixels": 2667,
+          "orderedPathError": 3.54034,
+          "maxGuideToOwnBrush": 4.68274,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "J",
+      "number": "4",
+      "climbId": "161a5346-d642-5d95-a3a3-65dfc72e9cd1",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "66041abd3ab4da0b8ed0d27383fe1f369949f9cd4550b65ab89031bd7b645f45",
+          "cleaned": "336015c0f2f3f525183dcdf772559b496670ec174fb8d2c0507ce3046ea1a07c",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "d4e778590934fa37c0074c0091e77a464899b367deee8700cf7f338cc277bace",
+          "nativeRevision": "1ba8cc5a-c587-44f3-914e-a889781ae00f",
+          "displayNumber": 4,
+          "lowerAnchorError": 1.6,
+          "publishedInkError": 4.65137,
+          "ownRecordingSha256": "973ca141c9d86f143ea22172cd157ef61613ac230be02a491c16902f95c8a985",
+          "nativeLineId": "161a5346-d642-5d95-a3a3-65dfc72e9cd1",
+          "layerPixels": 1866,
+          "orderedPathError": 2.8817,
+          "maxGuideToOwnBrush": 4.50787,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "H'",
+      "number": "5",
+      "climbId": "d47bb4aa-8881-5ae1-aef9-b7a4fb7c7f60",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "67fed545fd0c891386302f5d52a0d309b9e9511ad69cf286fdea5f9060d74e20",
+          "cleaned": "cbd8451b8301d17a846968eeb3df32272804fa492463abd2ccf4e5d57c5724e9",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "edb475aca407759e3735413b8945bc11d38f3870ee48b922a1c8a8070c70fbe2",
+          "nativeRevision": "f6cdcbe3-cb5e-454b-a310-417d2fb20d47",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.36,
+          "publishedInkError": 4.83028,
+          "ownRecordingSha256": "c024da09a848fba074c669473287d9d9cb4a1e61b8ec54b75f0397f9db05cb8f",
+          "nativeLineId": "d47bb4aa-8881-5ae1-aef9-b7a4fb7c7f60",
+          "layerPixels": 2157,
+          "orderedPathError": 1.79787,
+          "maxGuideToOwnBrush": 4.95617,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "H'",
+      "number": "6",
+      "climbId": "5cf0ed29-eb7d-550b-a37d-ee7408ea98d6",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "67fed545fd0c891386302f5d52a0d309b9e9511ad69cf286fdea5f9060d74e20",
+          "cleaned": "cbd8451b8301d17a846968eeb3df32272804fa492463abd2ccf4e5d57c5724e9",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "edb475aca407759e3735413b8945bc11d38f3870ee48b922a1c8a8070c70fbe2",
+          "nativeRevision": "f6cdcbe3-cb5e-454b-a310-417d2fb20d47",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.1,
+          "publishedInkError": 4.48919,
+          "ownRecordingSha256": "acf2eecb805d198cea3c412f26b7be77abe7510bbfd0e212a0cf25f36b380a77",
+          "nativeLineId": "5cf0ed29-eb7d-550b-a37d-ee7408ea98d6",
+          "layerPixels": 1825,
+          "orderedPathError": 1.62049,
+          "maxGuideToOwnBrush": 5.01742,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "H'",
+      "number": "7",
+      "climbId": "8bf1e460-f07f-5cd4-af8f-818208fe4b13",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "67fed545fd0c891386302f5d52a0d309b9e9511ad69cf286fdea5f9060d74e20",
+          "cleaned": "cbd8451b8301d17a846968eeb3df32272804fa492463abd2ccf4e5d57c5724e9",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "edb475aca407759e3735413b8945bc11d38f3870ee48b922a1c8a8070c70fbe2",
+          "nativeRevision": "f6cdcbe3-cb5e-454b-a310-417d2fb20d47",
+          "displayNumber": 3,
+          "lowerAnchorError": 1.5,
+          "publishedInkError": 5.01168,
+          "ownRecordingSha256": "e2dd0351dfbb5296e6e79634e079a9f13560994a944c2d9fbb57b47b49fc7f5e",
+          "nativeLineId": "8bf1e460-f07f-5cd4-af8f-818208fe4b13",
+          "layerPixels": 2038,
+          "orderedPathError": 2.08658,
+          "maxGuideToOwnBrush": 4.82,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "1",
+      "climbId": "b334a0b7-64b9-50de-ac4a-447b633583c7",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "68d42e56c75da9f6954fc96e42791f1aa66f19222f3651d860a06d2c768e5061",
+          "cleaned": "047da2a1a614eed8acb4c6564b2346f58504afde2dcd443abe55bd8fdb0834dd",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ef99c8edda4a8d76e90e85321e2cac97cd5bac0b24c4603c63f809a487a9dae1",
+          "nativeRevision": "6042de79-7f3b-4b62-ae49-166db4f9affc",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.14,
+          "publishedInkError": 4.73021,
+          "ownRecordingSha256": "f29e4040923ee86352be2b0027b5827775cee8106a64c3e9ab51ae3273c404d1",
+          "nativeLineId": "b334a0b7-64b9-50de-ac4a-447b633583c7",
+          "layerPixels": 1665,
+          "orderedPathError": 4.15728,
+          "maxGuideToOwnBrush": 4.54661,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "2",
+      "climbId": "87a1db14-381e-5ac9-afd3-94e0dd13a850",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "68d42e56c75da9f6954fc96e42791f1aa66f19222f3651d860a06d2c768e5061",
+          "cleaned": "047da2a1a614eed8acb4c6564b2346f58504afde2dcd443abe55bd8fdb0834dd",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ef99c8edda4a8d76e90e85321e2cac97cd5bac0b24c4603c63f809a487a9dae1",
+          "nativeRevision": "6042de79-7f3b-4b62-ae49-166db4f9affc",
+          "displayNumber": 3,
+          "lowerAnchorError": 0.58,
+          "publishedInkError": 4.80695,
+          "ownRecordingSha256": "45124b33678b4b083ee57ed760bac5f80596ce0f45940112dc06ede20efb4eea",
+          "nativeLineId": "87a1db14-381e-5ac9-afd3-94e0dd13a850",
+          "layerPixels": 2098,
+          "orderedPathError": 3.69875,
+          "maxGuideToOwnBrush": 4.574,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "3",
+      "climbId": "7aeadb14-f51c-5c57-ab43-3859b2e09edf",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "68d42e56c75da9f6954fc96e42791f1aa66f19222f3651d860a06d2c768e5061",
+          "cleaned": "047da2a1a614eed8acb4c6564b2346f58504afde2dcd443abe55bd8fdb0834dd",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ef99c8edda4a8d76e90e85321e2cac97cd5bac0b24c4603c63f809a487a9dae1",
+          "nativeRevision": "6042de79-7f3b-4b62-ae49-166db4f9affc",
+          "displayNumber": 4,
+          "lowerAnchorError": 1.08,
+          "publishedInkError": 4.34239,
+          "ownRecordingSha256": "e3937ceed9200492ad51321c4e872d8c1497360d70d93de69a3bde6d3b48cb10",
+          "nativeLineId": "7aeadb14-f51c-5c57-ab43-3859b2e09edf",
+          "layerPixels": 2613,
+          "orderedPathError": 2.50651,
+          "maxGuideToOwnBrush": 4.14102,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "4",
+      "climbId": "aec6af30-d09d-5fa2-a29a-5dcc9d87c32b",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "68d42e56c75da9f6954fc96e42791f1aa66f19222f3651d860a06d2c768e5061",
+          "cleaned": "047da2a1a614eed8acb4c6564b2346f58504afde2dcd443abe55bd8fdb0834dd",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ef99c8edda4a8d76e90e85321e2cac97cd5bac0b24c4603c63f809a487a9dae1",
+          "nativeRevision": "6042de79-7f3b-4b62-ae49-166db4f9affc",
+          "displayNumber": 2,
+          "lowerAnchorError": 0.62,
+          "publishedInkError": 4.86402,
+          "ownRecordingSha256": "4792696d3f30f9860080eee370691f9a83b6c7bec79bdba6bc546d9de213a5f7",
+          "nativeLineId": "aec6af30-d09d-5fa2-a29a-5dcc9d87c32b",
+          "layerPixels": 1378,
+          "orderedPathError": 2.61158,
+          "maxGuideToOwnBrush": 4.62049,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "M",
+      "number": "3",
+      "climbId": "9f8e7a5b-fa91-52f5-a20a-9ff89416b928",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "68f42c0d5848b28f22d5de132daacbf89cf47e43ed2f274fa6b3844b1688b78c",
+          "cleaned": "57be826ce4dfbc7d50d3948da31b6dd690a2e992561bfee9fd83ab8d7db7ae6a",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "6fd3c7580475d3bbeea1bf23c15ff1df35d4b6f3765ae445da14e10b7e142b79",
+          "nativeRevision": "2d80ff4b-f9d3-462b-ae77-26090b9a51f9",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.82,
+          "publishedInkError": 4.80374,
+          "ownRecordingSha256": "eeb320e1b42e66778f9299a58f661e9b7ed3a39884e1e98f882b8ebf26299aa6",
+          "nativeLineId": "9f8e7a5b-fa91-52f5-a20a-9ff89416b928",
+          "layerPixels": 2167,
+          "orderedPathError": 2.62428,
+          "maxGuideToOwnBrush": 4.83852,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "X",
+      "number": "2",
+      "climbId": "12c22583-6e18-54f0-a6ab-85b31e69ad95",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "7ffd5529c2d8aa7e25782292582b15fc601c7607dea57a60fc17214de5c27680",
+          "cleaned": "586246c215781329c3a0bce648f0e51e63afc2bb130625b8c6a5aaa8b1af3de7",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "70f9a1573c2903bff5b64e3a0896cb56f0e01710f03f4d4b6bac26bc39b4bc89",
+          "nativeRevision": "ca3b4bd0-c79a-4824-be7c-f9158e3e440e",
+          "displayNumber": 1,
+          "lowerAnchorError": 0.91,
+          "publishedInkError": 4.92955,
+          "ownRecordingSha256": "c327f24440f92537f2c517a8a7f77ece75b40db1fb32882a627e06da66b302db",
+          "nativeLineId": "12c22583-6e18-54f0-a6ab-85b31e69ad95",
+          "layerPixels": 2163,
+          "orderedPathError": 2.51482,
+          "maxGuideToOwnBrush": 4.73778,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "5",
+      "climbId": "77b4a053-c137-54f9-ab01-f459498b25da",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "803b2a8abc74cff6101c049fa043a0cbd94977a328dc350611247b05b20d82ad",
+          "cleaned": "71acd0b80ca01356ac533f8a85a2aa48f260c540001fcc3586b0b5e28ff989a8",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "c3d325d6e429891cd2e0d6deecb27ca2962553e362c4893cd1b88680077830d6",
+          "nativeRevision": "a1354649-42d1-47c5-b6ac-4b85480b0936",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.3,
+          "publishedInkError": 4.72698,
+          "ownRecordingSha256": "30ad1012ee26e7e719abd4c3459ebe4d0b6b2f4a5249ea32b0415431e76728e8",
+          "nativeLineId": "77b4a053-c137-54f9-ab01-f459498b25da",
+          "layerPixels": 1845,
+          "orderedPathError": 2.97692,
+          "maxGuideToOwnBrush": 4.55261,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "6",
+      "climbId": "e5de43e1-91e3-52d6-a9cb-706f101c3e9c",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "803b2a8abc74cff6101c049fa043a0cbd94977a328dc350611247b05b20d82ad",
+          "cleaned": "71acd0b80ca01356ac533f8a85a2aa48f260c540001fcc3586b0b5e28ff989a8",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "c3d325d6e429891cd2e0d6deecb27ca2962553e362c4893cd1b88680077830d6",
+          "nativeRevision": "a1354649-42d1-47c5-b6ac-4b85480b0936",
+          "displayNumber": 2,
+          "lowerAnchorError": 0.85,
+          "publishedInkError": 4.72592,
+          "ownRecordingSha256": "592bb49a3be9bdb98a39a8098d15e46235ae49cf4f0c44da305d3e03a7354f42",
+          "nativeLineId": "e5de43e1-91e3-52d6-a9cb-706f101c3e9c",
+          "layerPixels": 1633,
+          "orderedPathError": 2.36518,
+          "maxGuideToOwnBrush": 4.48419,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "7",
+      "climbId": "c7cfa6b9-d8ed-52eb-adde-b934435b8184",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "803b2a8abc74cff6101c049fa043a0cbd94977a328dc350611247b05b20d82ad",
+          "cleaned": "71acd0b80ca01356ac533f8a85a2aa48f260c540001fcc3586b0b5e28ff989a8",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "c3d325d6e429891cd2e0d6deecb27ca2962553e362c4893cd1b88680077830d6",
+          "nativeRevision": "a1354649-42d1-47c5-b6ac-4b85480b0936",
+          "displayNumber": 4,
+          "lowerAnchorError": 1.19,
+          "publishedInkError": 4.18117,
+          "ownRecordingSha256": "637ea7da5bd94c85a58b298227298ff0bf1965a5089042fc7d3500e1434313a2",
+          "nativeLineId": "c7cfa6b9-d8ed-52eb-adde-b934435b8184",
+          "layerPixels": 1880,
+          "orderedPathError": 1.84152,
+          "maxGuideToOwnBrush": 3.98007,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "8",
+      "climbId": "e1729100-7778-584a-a969-c54d520d9394",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "803b2a8abc74cff6101c049fa043a0cbd94977a328dc350611247b05b20d82ad",
+          "cleaned": "71acd0b80ca01356ac533f8a85a2aa48f260c540001fcc3586b0b5e28ff989a8",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "c3d325d6e429891cd2e0d6deecb27ca2962553e362c4893cd1b88680077830d6",
+          "nativeRevision": "a1354649-42d1-47c5-b6ac-4b85480b0936",
+          "displayNumber": 3,
+          "lowerAnchorError": 2.24,
+          "publishedInkError": 4.8689,
+          "ownRecordingSha256": "6509abed43fadb39ac344b3f14d4a23be3a4358644e96dc81e535e1db54a9f44",
+          "nativeLineId": "e1729100-7778-584a-a969-c54d520d9394",
+          "layerPixels": 2766,
+          "orderedPathError": 2.96469,
+          "maxGuideToOwnBrush": 4.66544,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "H",
+      "number": "2",
+      "climbId": "fb140d55-6657-5ab3-ab3f-1a2a3d5f6efa",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "820ea046d981c58e7901588e8308e5c68934d8d4889b4edc0d38d699301875a7",
+          "cleaned": "d6a01d59099c7a23686fa11941bd55bb71e01b91da9dcf3eb7c4bddc677838d8",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "16cb5c9523056475832dc90367e219a9454c3d7aa058f2193ecb9ef53bd7cd33",
+          "nativeRevision": "8ee594bc-6397-4cb7-859a-b00527329fa3",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.84,
+          "publishedInkError": 5.17103,
+          "ownRecordingSha256": "ca17b86cffce620b1df27d572e3cf952536792431acc85e9a5de5d11106b3ab5",
+          "nativeLineId": "fb140d55-6657-5ab3-ab3f-1a2a3d5f6efa",
+          "layerPixels": 2006,
+          "orderedPathError": 3.49392,
+          "maxGuideToOwnBrush": 5.00656,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "H",
+      "number": "3",
+      "climbId": "a6bb8c75-8df1-5894-a120-ce02ad9bf2b3",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "820ea046d981c58e7901588e8308e5c68934d8d4889b4edc0d38d699301875a7",
+          "cleaned": "d6a01d59099c7a23686fa11941bd55bb71e01b91da9dcf3eb7c4bddc677838d8",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "16cb5c9523056475832dc90367e219a9454c3d7aa058f2193ecb9ef53bd7cd33",
+          "nativeRevision": "8ee594bc-6397-4cb7-859a-b00527329fa3",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.52,
+          "publishedInkError": 4.71279,
+          "ownRecordingSha256": "d67f7356885593c1c750ea1b149f76ce0d4c33dc771776937c2a1b8b503e502a",
+          "nativeLineId": "a6bb8c75-8df1-5894-a120-ce02ad9bf2b3",
+          "layerPixels": 1931,
+          "orderedPathError": 3.15257,
+          "maxGuideToOwnBrush": 4.4803,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "13",
+      "climbId": "12796f73-bd88-58d9-a8fe-f15228802719",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "896b00938740db6f085e7aa061a28df8892ae721ea2c80be4683388c0046a6f9",
+          "cleaned": "337349b508e4e3a862e316cf69db60260a13bbad9e7198d7991db0d0b61b0d86",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "4eeb87db727c492278b138b942f5dda416cfe5b24bd7745ad0f9aac8fee26bd6",
+          "nativeRevision": "92af4dfc-2a31-405f-89c2-b2586d389131",
+          "displayNumber": 1,
+          "lowerAnchorError": 3.03,
+          "publishedInkError": 4.9299,
+          "ownRecordingSha256": "64e20bca5d0d9d900644324007ce020b0983fada7c8325d8f240932ad3e21156",
+          "nativeLineId": "12796f73-bd88-58d9-a8fe-f15228802719",
+          "layerPixels": 1649,
+          "orderedPathError": 1.76308,
+          "maxGuideToOwnBrush": 4.68841,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "14",
+      "climbId": "e9c83324-1562-52b5-aaec-af6cba1f72ba",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "896b00938740db6f085e7aa061a28df8892ae721ea2c80be4683388c0046a6f9",
+          "cleaned": "337349b508e4e3a862e316cf69db60260a13bbad9e7198d7991db0d0b61b0d86",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "4eeb87db727c492278b138b942f5dda416cfe5b24bd7745ad0f9aac8fee26bd6",
+          "nativeRevision": "92af4dfc-2a31-405f-89c2-b2586d389131",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.5,
+          "publishedInkError": 4.8695,
+          "ownRecordingSha256": "9e709b7e0926cc13bad3c40eb8fff9981b2acdf552f9c79e7ce4181ae21b3abc",
+          "nativeLineId": "e9c83324-1562-52b5-aaec-af6cba1f72ba",
+          "layerPixels": 2418,
+          "orderedPathError": 2.26213,
+          "maxGuideToOwnBrush": 4.78686,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "15",
+      "climbId": "5f3b1b11-9914-5cec-a6e1-54a1d182e09b",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "896b00938740db6f085e7aa061a28df8892ae721ea2c80be4683388c0046a6f9",
+          "cleaned": "337349b508e4e3a862e316cf69db60260a13bbad9e7198d7991db0d0b61b0d86",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "4eeb87db727c492278b138b942f5dda416cfe5b24bd7745ad0f9aac8fee26bd6",
+          "nativeRevision": "92af4dfc-2a31-405f-89c2-b2586d389131",
+          "displayNumber": 3,
+          "lowerAnchorError": 2.7,
+          "publishedInkError": 4.83466,
+          "ownRecordingSha256": "d879d7d07d83f50e51913fc99d21e7d4b3b5e084c9405579dac5004cbf777353",
+          "nativeLineId": "5f3b1b11-9914-5cec-a6e1-54a1d182e09b",
+          "layerPixels": 1559,
+          "orderedPathError": 1.64277,
+          "maxGuideToOwnBrush": 4.59663,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "16",
+      "climbId": "a24041f2-9a98-591b-a313-f516743d7dd5",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "896b00938740db6f085e7aa061a28df8892ae721ea2c80be4683388c0046a6f9",
+          "cleaned": "337349b508e4e3a862e316cf69db60260a13bbad9e7198d7991db0d0b61b0d86",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "4eeb87db727c492278b138b942f5dda416cfe5b24bd7745ad0f9aac8fee26bd6",
+          "nativeRevision": "92af4dfc-2a31-405f-89c2-b2586d389131",
+          "displayNumber": 4,
+          "lowerAnchorError": 0.74,
+          "publishedInkError": 4.96396,
+          "ownRecordingSha256": "b2063f050dca59696d0b75c2c37eecb053b45fd5fb56081bdfa700149deb1309",
+          "nativeLineId": "a24041f2-9a98-591b-a313-f516743d7dd5",
+          "layerPixels": 1632,
+          "orderedPathError": 2.83264,
+          "maxGuideToOwnBrush": 4.80578,
+          "passed": true
+        },
+        {
+          "original": "256e227ccf09e09feaeafcdee9f1054bac2a049ebbee8faeaf491ecfc437ab36",
+          "cleaned": "48fb928332205e3e93dd93f6fe1356a633228994f208eb7964a1d17d7e8bb65c",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "72099fb4d89e00a8c097e3ec995d12d519318465c2ecbe816ab7089628f44461",
+          "nativeRevision": "06c442cd-72d9-476a-9bb3-f24d876278e1",
+          "displayNumber": 1,
+          "lowerAnchorError": 0.91,
+          "publishedInkError": 4.44542,
+          "ownRecordingSha256": "79c8babfaa67cdc7ca1e7b13e953cf6a3602c043a0c1563d037ef13f771a191e",
+          "nativeLineId": "f1647cbb-3e7b-4805-b011-df474576721e",
+          "layerPixels": 1867,
+          "orderedPathError": 2.91263,
+          "maxGuideToOwnBrush": 4.39387,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "S",
+      "number": "5",
+      "climbId": "e5d84a0f-a71f-5a78-a5c2-bcf5c289d143",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "8b72e6a656a0ecd48ce9678f066cbc586c7b56380a1e01b9c14bb10dc1dd30e2",
+          "cleaned": "c39e37d9a1f11166cd9e410ade593a5476ab480a3083c4732f771e194068407e",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "b6d2c60f0426b26ebf18dfa83aaf48385034029393d3e11929a7a76d34c902b7",
+          "nativeRevision": "c2098e4f-5592-4ed6-add9-053f9f0d423f",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.61,
+          "publishedInkError": 4.8737,
+          "ownRecordingSha256": "2574288932dc0fe54e44dcd12814beb1d5855e344d342800503c71b3e85fcbae",
+          "nativeLineId": "e5d84a0f-a71f-5a78-a5c2-bcf5c289d143",
+          "layerPixels": 1830,
+          "orderedPathError": 1.54018,
+          "maxGuideToOwnBrush": 4.66174,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "S",
+      "number": "6",
+      "climbId": "2c12da4d-fc2d-53e1-aded-f6e48e2be183",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "8b72e6a656a0ecd48ce9678f066cbc586c7b56380a1e01b9c14bb10dc1dd30e2",
+          "cleaned": "c39e37d9a1f11166cd9e410ade593a5476ab480a3083c4732f771e194068407e",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "b6d2c60f0426b26ebf18dfa83aaf48385034029393d3e11929a7a76d34c902b7",
+          "nativeRevision": "c2098e4f-5592-4ed6-add9-053f9f0d423f",
+          "displayNumber": 2,
+          "lowerAnchorError": 2.19,
+          "publishedInkError": 5.14323,
+          "ownRecordingSha256": "176f4da419b924ea982c3fb5de1336f5af4ad3bfbbd0898b67b181af13a214b3",
+          "nativeLineId": "2c12da4d-fc2d-53e1-aded-f6e48e2be183",
+          "layerPixels": 2201,
+          "orderedPathError": 1.49478,
+          "maxGuideToOwnBrush": 4.89535,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "Y",
+      "number": "1",
+      "climbId": "1f495958-cf72-5945-adce-fe5101eeedb7",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "913110c02a1dbfd592e06df7c7dee1f282392930b6f2d84f1f2e810dca880fd1",
+          "cleaned": "500efbe7f6600302e928a93ba7506757d18274d02ef84c5ff23fa3d5d43590b3",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "fd199fee82a1cfda54622a206118e5caa93424eee3c4145ba58e3b1609923c94",
+          "nativeRevision": "45dd20d4-085b-4c66-8be6-66e3d735f432",
+          "displayNumber": 1,
+          "lowerAnchorError": 0.11,
+          "publishedInkError": 4.78273,
+          "ownRecordingSha256": "7d7fc9d3ca68679c5edd1951dc4f894a4fbfda6d203327e8e259c05e37f53897",
+          "nativeLineId": "1f495958-cf72-5945-adce-fe5101eeedb7",
+          "layerPixels": 1840,
+          "orderedPathError": 3.12005,
+          "maxGuideToOwnBrush": 4.79802,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "Y",
+      "number": "2",
+      "climbId": "fb204b6a-ca62-500b-a813-ca028cc74ba5",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "913110c02a1dbfd592e06df7c7dee1f282392930b6f2d84f1f2e810dca880fd1",
+          "cleaned": "500efbe7f6600302e928a93ba7506757d18274d02ef84c5ff23fa3d5d43590b3",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "fd199fee82a1cfda54622a206118e5caa93424eee3c4145ba58e3b1609923c94",
+          "nativeRevision": "45dd20d4-085b-4c66-8be6-66e3d735f432",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.0,
+          "publishedInkError": 4.30873,
+          "ownRecordingSha256": "9577913d26f9461f4a1736f9986fbe957cbd122fa483b3e2c9c6b637a3f8b821",
+          "nativeLineId": "fb204b6a-ca62-500b-a813-ca028cc74ba5",
+          "layerPixels": 2047,
+          "orderedPathError": 2.25108,
+          "maxGuideToOwnBrush": 4.17623,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "K",
+      "number": "4",
+      "climbId": "f411aa87-0a23-5e71-a71f-36b2026e278e",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "989f798af5c0ccb0fb8a1cd4375f76cecde4333cb2fddbf1fb1d81c2b7cc9692",
+          "cleaned": "6a9e6719bcfe70275dfb951449b1c62d96f2d757f38c5b92f62375941f128a19",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "10235c64a0e4cb6bdcc8b08cac714ffa4be5a91e26b0f5131ec84d095b51573e",
+          "nativeRevision": "47154d83-1025-4307-9c90-89ebc9987dcf",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.94,
+          "publishedInkError": 5.13199,
+          "ownRecordingSha256": "dbe1eb2367058138200949e43bb4642078f322e783ef7b5a39060e0939b4ffc5",
+          "nativeLineId": "f411aa87-0a23-5e71-a71f-36b2026e278e",
+          "layerPixels": 2526,
+          "orderedPathError": 2.32471,
+          "maxGuideToOwnBrush": 5.00505,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "K",
+      "number": "5",
+      "climbId": "596639fa-527a-5b13-acea-84c25692a9d1",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "989f798af5c0ccb0fb8a1cd4375f76cecde4333cb2fddbf1fb1d81c2b7cc9692",
+          "cleaned": "6a9e6719bcfe70275dfb951449b1c62d96f2d757f38c5b92f62375941f128a19",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "10235c64a0e4cb6bdcc8b08cac714ffa4be5a91e26b0f5131ec84d095b51573e",
+          "nativeRevision": "47154d83-1025-4307-9c90-89ebc9987dcf",
+          "displayNumber": 2,
+          "lowerAnchorError": 2.47,
+          "publishedInkError": 5.02313,
+          "ownRecordingSha256": "7d2de86ba9bbac09bcd65db8a752c5925eb98e151b78c83edfa3803ce734a42b",
+          "nativeLineId": "596639fa-527a-5b13-acea-84c25692a9d1",
+          "layerPixels": 1979,
+          "orderedPathError": 1.74773,
+          "maxGuideToOwnBrush": 4.96948,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "A'",
+      "number": "1",
+      "climbId": "f4ceed5c-cb65-557b-a6ca-68c8377ef2c6",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "9e8da0d77a778d7555ffba869703c28c89f2611682033e839863e3b2aa1a25bc",
+          "cleaned": "92d38ccb9180884477e6a3d69af37e79595dcc2f0ff1875552c73307ed823484",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "4a0fe500f6a3fd8f3894d552623f4369cb851106318752c3d56d601da24d864a",
+          "nativeRevision": "26cc736b-2cf1-4263-8bba-6d5f6fec8478",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.42,
+          "publishedInkError": 4.9927,
+          "ownRecordingSha256": "3245fb279dac5aa0ce6e9755f96975f6da9152c7f32b6b4f23ae1da2c084e71e",
+          "nativeLineId": "f4ceed5c-cb65-557b-a6ca-68c8377ef2c6",
+          "layerPixels": 1484,
+          "orderedPathError": 2.37119,
+          "maxGuideToOwnBrush": 4.79476,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "K",
+      "number": "1",
+      "climbId": "81a284fe-293b-5345-a691-23a2abc5a8ec",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "a61c3ee9f3eeb6ba8d3d51d3ef587848bfcec644321d5e7fa47deb6caba715b4",
+          "cleaned": "988575ea1e3c85ab1c1b16fac429e507793a0afcfa6143598a2de5b4ba2d858f",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "d21bce5df4d13a04f7cab45e8aa62e82435fb0971d559f4afd5c9c97a3f44ca8",
+          "nativeRevision": "b99fecdd-6cc9-4c39-961e-3a71e7755566",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.23,
+          "publishedInkError": 4.39917,
+          "ownRecordingSha256": "c884d6bbd8c8145a1099aa82aed3ce66ff66b159604d429408605d7772c01593",
+          "nativeLineId": "81a284fe-293b-5345-a691-23a2abc5a8ec",
+          "layerPixels": 1152,
+          "orderedPathError": 2.04234,
+          "maxGuideToOwnBrush": 4.20294,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "K",
+      "number": "2",
+      "climbId": "420a8f17-b0f9-50c3-acda-45ba386ff3b6",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "a61c3ee9f3eeb6ba8d3d51d3ef587848bfcec644321d5e7fa47deb6caba715b4",
+          "cleaned": "988575ea1e3c85ab1c1b16fac429e507793a0afcfa6143598a2de5b4ba2d858f",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "d21bce5df4d13a04f7cab45e8aa62e82435fb0971d559f4afd5c9c97a3f44ca8",
+          "nativeRevision": "b99fecdd-6cc9-4c39-961e-3a71e7755566",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.26,
+          "publishedInkError": 5.04168,
+          "ownRecordingSha256": "9831b4615c851f1649b0c187cd4c4c0bcad774c40f407d259bd7ca8930d1d764",
+          "nativeLineId": "420a8f17-b0f9-50c3-acda-45ba386ff3b6",
+          "layerPixels": 1897,
+          "orderedPathError": 2.38319,
+          "maxGuideToOwnBrush": 4.88087,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "K",
+      "number": "3",
+      "climbId": "76a85af0-8aff-5a05-a9d7-eb77c9a6c74f",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "a61c3ee9f3eeb6ba8d3d51d3ef587848bfcec644321d5e7fa47deb6caba715b4",
+          "cleaned": "988575ea1e3c85ab1c1b16fac429e507793a0afcfa6143598a2de5b4ba2d858f",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "d21bce5df4d13a04f7cab45e8aa62e82435fb0971d559f4afd5c9c97a3f44ca8",
+          "nativeRevision": "b99fecdd-6cc9-4c39-961e-3a71e7755566",
+          "displayNumber": 3,
+          "lowerAnchorError": 1.96,
+          "publishedInkError": 5.02191,
+          "ownRecordingSha256": "889be4acee458f1f1493ee9ae783335819f6ec0cbd10737b8341e7c778eba6ea",
+          "nativeLineId": "76a85af0-8aff-5a05-a9d7-eb77c9a6c74f",
+          "layerPixels": 2177,
+          "orderedPathError": 6.58237,
+          "maxGuideToOwnBrush": 4.8116,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "M",
+      "number": "1",
+      "climbId": "ac8b3b88-1b51-5c4a-a4aa-88fb3655dbff",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "b3ee0fe4a6a78da89db0310668fcee811890d4bff2eb69cbeafcc9e822fc0e4f",
+          "cleaned": "41749fb67792ef91a6448f2c9336e162033be03bd08b2d84c73c3f81f028f498",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "8133ff9f9fcf80fd03101117b6dc82bae8fb1e8f03f4ad854b48402edf78b08f",
+          "nativeRevision": "60d5dc5f-87fa-4d09-8ed5-4b6de71b9f22",
+          "displayNumber": 1,
+          "lowerAnchorError": 0.15,
+          "publishedInkError": 5.17593,
+          "ownRecordingSha256": "0d228e7b2d109de611cd88c16927c82da836a06eaea1d4faedfc80151aefa09d",
+          "nativeLineId": "ac8b3b88-1b51-5c4a-a4aa-88fb3655dbff",
+          "layerPixels": 1869,
+          "orderedPathError": 2.55821,
+          "maxGuideToOwnBrush": 5.04919,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "M",
+      "number": "2",
+      "climbId": "c520d73f-64bf-5faa-a899-04e5ce4abd86",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "b3ee0fe4a6a78da89db0310668fcee811890d4bff2eb69cbeafcc9e822fc0e4f",
+          "cleaned": "41749fb67792ef91a6448f2c9336e162033be03bd08b2d84c73c3f81f028f498",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "8133ff9f9fcf80fd03101117b6dc82bae8fb1e8f03f4ad854b48402edf78b08f",
+          "nativeRevision": "60d5dc5f-87fa-4d09-8ed5-4b6de71b9f22",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.98,
+          "publishedInkError": 5.01336,
+          "ownRecordingSha256": "b422432a8263cce799c9840b3d55729ad289d709adc9ddc9bff27efe129f80c9",
+          "nativeLineId": "c520d73f-64bf-5faa-a899-04e5ce4abd86",
+          "layerPixels": 1931,
+          "orderedPathError": 1.85446,
+          "maxGuideToOwnBrush": 4.78027,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "C",
+      "number": "5",
+      "climbId": "8e9733e3-a95a-524a-af0f-543aaa865651",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "b64d138a6cfd29cdd21aa1d5a99b4b3f7bc569cdc9ee9a20217324dc4e71e291",
+          "cleaned": "d656089f1e1708a3ab4517b2dcf1b94af775efcd43d02bb11cb6cdd002cfb804",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "bf4401279ce81905825b90b559368bb541d6d54ca3179e659ddd05c304ea88a2",
+          "nativeRevision": "4acacaad-401c-47d1-811c-769995e093a0",
+          "displayNumber": 1,
+          "lowerAnchorError": 4.05,
+          "publishedInkError": 5.42874,
+          "ownRecordingSha256": "e0aea8d2009dc6e4b993323a8fde391bb6577ff3a8ad40f304ef700197613903",
+          "nativeLineId": "8e9733e3-a95a-524a-af0f-543aaa865651",
+          "layerPixels": 2851,
+          "orderedPathError": 4.10775,
+          "maxGuideToOwnBrush": 5.28415,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "K",
+      "number": "6",
+      "climbId": "405e83d6-8949-5ceb-a6f5-d665d0b50f92",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "b98cd4d2bfa588255966909f851301ef3c72fa0eeec366eb450b6bf83d9579c6",
+          "cleaned": "5aec2735c4c47cbc9e5e83b09acb13f5498c658dbc41396b055b3c792b8d99d2",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "b085c830a1c5344ede3710e2ada696387731422a3b28e5c88619ee220f9d5f2f",
+          "nativeRevision": "bc28f0b9-5ec1-475e-88e3-83df88f5adc0",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.11,
+          "publishedInkError": 4.78822,
+          "ownRecordingSha256": "ec9cf9cde5a9a5f7b56e56f7ee9bd2103f427ab95fb26b5dd34e582459302eb4",
+          "nativeLineId": "405e83d6-8949-5ceb-a6f5-d665d0b50f92",
+          "layerPixels": 3244,
+          "orderedPathError": 2.1782,
+          "maxGuideToOwnBrush": 4.6749,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "Q",
+      "number": "1",
+      "climbId": "fd3e013e-1699-5169-ad38-01e53344e0b0",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "b9e4ed05772dadf3b8585d64d4d019244354cdf3d068773236570713d4845f4b",
+          "cleaned": "a1bb6eae59deff32e99760a2c887e9021a1035415ad0c6708e19dfc119130d30",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "9035ff93670df70bd5fab6cf932a069675c70eb9322e12899f37b38a29332d12",
+          "nativeRevision": "731d0eae-9a91-44ab-943d-a0efad0feb0a",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.16,
+          "publishedInkError": 5.29002,
+          "ownRecordingSha256": "06d141820e576681bfd96a9bc5766024157e1a7bd5c8f4fc664e40c8a741024f",
+          "nativeLineId": "fd3e013e-1699-5169-ad38-01e53344e0b0",
+          "layerPixels": 1831,
+          "orderedPathError": 2.14861,
+          "maxGuideToOwnBrush": 5.33699,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "Q",
+      "number": "2",
+      "climbId": "8a1dd64d-4e26-5868-a16a-c3973d2dd5b4",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "b9e4ed05772dadf3b8585d64d4d019244354cdf3d068773236570713d4845f4b",
+          "cleaned": "a1bb6eae59deff32e99760a2c887e9021a1035415ad0c6708e19dfc119130d30",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "9035ff93670df70bd5fab6cf932a069675c70eb9322e12899f37b38a29332d12",
+          "nativeRevision": "731d0eae-9a91-44ab-943d-a0efad0feb0a",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.19,
+          "publishedInkError": 4.59722,
+          "ownRecordingSha256": "f6a684c14f0d12616ca36809473911fed72682b2dcf8dc9dcf519ac6ed650bdd",
+          "nativeLineId": "8a1dd64d-4e26-5868-a16a-c3973d2dd5b4",
+          "layerPixels": 1628,
+          "orderedPathError": 3.22745,
+          "maxGuideToOwnBrush": 4.36234,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "Q",
+      "number": "3",
+      "climbId": "f21a5094-d9c8-553e-aed8-f2292a8f3857",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "b9e4ed05772dadf3b8585d64d4d019244354cdf3d068773236570713d4845f4b",
+          "cleaned": "a1bb6eae59deff32e99760a2c887e9021a1035415ad0c6708e19dfc119130d30",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "9035ff93670df70bd5fab6cf932a069675c70eb9322e12899f37b38a29332d12",
+          "nativeRevision": "731d0eae-9a91-44ab-943d-a0efad0feb0a",
+          "displayNumber": 3,
+          "lowerAnchorError": 1.41,
+          "publishedInkError": 4.26689,
+          "ownRecordingSha256": "ad7d4e08c36f63cd4badcec531e7882aaa1a9b8161426e8fe6fb9f16aeed35ea",
+          "nativeLineId": "f21a5094-d9c8-553e-aed8-f2292a8f3857",
+          "layerPixels": 2255,
+          "orderedPathError": 2.23063,
+          "maxGuideToOwnBrush": 4.16546,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "F'",
+      "number": "1",
+      "climbId": "ead60be3-7774-5a6c-a4c3-14518c55b562",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "ba88ed068ed1e1bf571d07ed5cd7dce6b158242daf61fefe6975126496eb2d23",
+          "cleaned": "205bad4877190acd58d9ea014c34d3b432fba2f5a51843bc60e6ca6b5e5d40bf",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "b167aeb191d0a7364acc81a27ddb8637bb3834cd49c599b3677354f29271d205",
+          "nativeRevision": "f33bc049-1594-426e-b64d-db0fa100c393",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.28,
+          "publishedInkError": 4.47192,
+          "ownRecordingSha256": "4e919141d36eebcf4a688029087e2e6a71c279410a8cd0230ed6aee43d8c6141",
+          "nativeLineId": "ead60be3-7774-5a6c-a4c3-14518c55b562",
+          "layerPixels": 3365,
+          "orderedPathError": 3.5405,
+          "maxGuideToOwnBrush": 4.36762,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "C'",
+      "number": "1",
+      "climbId": "47528f53-d8c1-59fe-a791-be763d3fb82e",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "c298f87bf4ac50a0df94e7969ab3359a2eaf505d55cc19f7d89570922bf7627b",
+          "cleaned": "709dce46bdddcbcef5b87e2edd2d29b37524f3dd87627b65ce2c10c3a6ca798f",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "6a9ff88386086e98a82a88c0a6db1fab211c220632eb00f8998933e94e0921c9",
+          "nativeRevision": "bc04ad10-2df4-4061-a096-ab9d057dfc98",
+          "displayNumber": 1,
+          "lowerAnchorError": 0.72,
+          "publishedInkError": 4.44176,
+          "ownRecordingSha256": "748c6cb37b01060c37b440520e5cce8c938173ac060c52b0356950d65a6924a5",
+          "nativeLineId": "47528f53-d8c1-59fe-a791-be763d3fb82e",
+          "layerPixels": 2376,
+          "orderedPathError": 2.98324,
+          "maxGuideToOwnBrush": 4.19969,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "G",
+      "number": "1",
+      "climbId": "704fe5e6-cb36-516e-a597-b003474e1567",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "c38decccc7cf39fc9eecd4ff7b77409b65cbfc3db14cf6695d20ed8f8879efa8",
+          "cleaned": "3e2e07f619d81836042cf2b0e440abfa70b97ee02f1d98a2d47f293edd08e357",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "54f850e4e1afa04c9a2570f7253311a0aea348a3c6b9505a66785eb6d04678ab",
+          "nativeRevision": "f2d6fc51-e7b9-4ba1-b2f2-5a6603b1e914",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.49,
+          "publishedInkError": 5.17297,
+          "ownRecordingSha256": "40523bb3df9acd73e70b2206e5ea168c36429f12dcc5e0fbbc87297013f138e0",
+          "nativeLineId": "704fe5e6-cb36-516e-a597-b003474e1567",
+          "layerPixels": 3234,
+          "orderedPathError": 2.12013,
+          "maxGuideToOwnBrush": 4.96132,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "B",
+      "number": "1",
+      "climbId": "89691aaf-b5f6-5e23-a365-31c8c2297ec6",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "c8ea4f85a9d873b08d6bf15a332afeb2d021da4bac3d4b7c5ff51dc256f2c177",
+          "cleaned": "40b4ec3fa2dcf09c6dfc8b06753f955795ec061472d786afd0ba2823960850d0",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ae8e04b98e4800fd2f17554ae32bf96c1db8ec3c1efef08ef7da093a20162bfa",
+          "nativeRevision": "ca22d9bf-4648-4198-ae4e-3dd9cecbebf9",
+          "displayNumber": 1,
+          "lowerAnchorError": 2.29,
+          "publishedInkError": 5.01768,
+          "ownRecordingSha256": "97c9cade1c064accfa5464fc32c7c8c6e1e80abf70b7263e478a7837db88e026",
+          "nativeLineId": "89691aaf-b5f6-5e23-a365-31c8c2297ec6",
+          "layerPixels": 1815,
+          "orderedPathError": 1.57733,
+          "maxGuideToOwnBrush": 4.9004,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "B",
+      "number": "2",
+      "climbId": "8cc6a8e8-cd6b-5404-a6bb-5bdc22c76cab",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "c8ea4f85a9d873b08d6bf15a332afeb2d021da4bac3d4b7c5ff51dc256f2c177",
+          "cleaned": "40b4ec3fa2dcf09c6dfc8b06753f955795ec061472d786afd0ba2823960850d0",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ae8e04b98e4800fd2f17554ae32bf96c1db8ec3c1efef08ef7da093a20162bfa",
+          "nativeRevision": "ca22d9bf-4648-4198-ae4e-3dd9cecbebf9",
+          "displayNumber": 3,
+          "lowerAnchorError": 3.7,
+          "publishedInkError": 4.9306,
+          "ownRecordingSha256": "c81b5c798b56d68d72ab892e61467d1505f9da14dfcd74a8f33cce5b79c2c364",
+          "nativeLineId": "8cc6a8e8-cd6b-5404-a6bb-5bdc22c76cab",
+          "layerPixels": 3095,
+          "orderedPathError": 7.24519,
+          "maxGuideToOwnBrush": 4.74531,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "B",
+      "number": "3",
+      "climbId": "d7a0ec0d-06f6-5810-a5be-a4bfc12371b1",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "c8ea4f85a9d873b08d6bf15a332afeb2d021da4bac3d4b7c5ff51dc256f2c177",
+          "cleaned": "40b4ec3fa2dcf09c6dfc8b06753f955795ec061472d786afd0ba2823960850d0",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ae8e04b98e4800fd2f17554ae32bf96c1db8ec3c1efef08ef7da093a20162bfa",
+          "nativeRevision": "ca22d9bf-4648-4198-ae4e-3dd9cecbebf9",
+          "displayNumber": 2,
+          "lowerAnchorError": 2.58,
+          "publishedInkError": 4.2002,
+          "ownRecordingSha256": "a828572205b35f5e589cb375514cc8b42f070fecf6274e4cb8a7d53a8cfddb61",
+          "nativeLineId": "d7a0ec0d-06f6-5810-a5be-a4bfc12371b1",
+          "layerPixels": 1884,
+          "orderedPathError": 1.74268,
+          "maxGuideToOwnBrush": 3.98504,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "A",
+      "number": "3",
+      "climbId": "2d805f0f-1af1-5a25-a8b9-bcc0c9ff473b",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "d00b8c332a48ccd5ffbfaa96a9bc4363a93e6a4da17baf1cc4bb1b0be96ea24b",
+          "cleaned": "c6214c2c9d7c5d9685d7a17f410c0b668f0153c2561f6720fb531f2833d613a8",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "1392e2dbd39000789e2a673c44f80fd3dcb0fc21c41a8c6f3fceedda13e33c16",
+          "nativeRevision": "586a9ad5-9266-40d5-af09-3765d1941ec6",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.66,
+          "publishedInkError": 5.28953,
+          "ownRecordingSha256": "58817b893bb0974e0adbe7e1c0dd4688e90acffea9126a51f3f34bee7ab50516",
+          "nativeLineId": "2d805f0f-1af1-5a25-a8b9-bcc0c9ff473b",
+          "layerPixels": 2112,
+          "orderedPathError": 2.43814,
+          "maxGuideToOwnBrush": 5.02464,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "R",
+      "number": "1",
+      "climbId": "4bb69873-5cc8-53b2-abfd-f2a2ae30b42a",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "d1cf178a7d7e8b3752d60ac2ee22949f8c7f66f57bb08f49d1bfd4efb04048b5",
+          "cleaned": "894c224cee61ddb7a04f4f8c2eaef63459dbfcecb325fa22440e7e2f76c07e99",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "b3c18243d491de32399500070da3068b94d30fb497c4303b3b5af8f4dd9e56e7",
+          "nativeRevision": "a03edf4b-9697-4c08-b64d-3f2c9f6af7f8",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.5,
+          "publishedInkError": 5.08665,
+          "ownRecordingSha256": "9e431f01aec294c4d6ba4f541c3b4e7aae9332168805877d93c93dd40cabbf2f",
+          "nativeLineId": "4bb69873-5cc8-53b2-abfd-f2a2ae30b42a",
+          "layerPixels": 2031,
+          "orderedPathError": 0.62498,
+          "maxGuideToOwnBrush": 4.85998,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "R",
+      "number": "2",
+      "climbId": "c178ea51-b075-5f9e-ad15-e71358b5d1ab",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "d1cf178a7d7e8b3752d60ac2ee22949f8c7f66f57bb08f49d1bfd4efb04048b5",
+          "cleaned": "894c224cee61ddb7a04f4f8c2eaef63459dbfcecb325fa22440e7e2f76c07e99",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "b3c18243d491de32399500070da3068b94d30fb497c4303b3b5af8f4dd9e56e7",
+          "nativeRevision": "a03edf4b-9697-4c08-b64d-3f2c9f6af7f8",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.55,
+          "publishedInkError": 5.20632,
+          "ownRecordingSha256": "01d8d8c58cd0895337b42e1a3f53e787a96a411d74f67181d036f4a1cb273cbe",
+          "nativeLineId": "c178ea51-b075-5f9e-ad15-e71358b5d1ab",
+          "layerPixels": 2005,
+          "orderedPathError": 2.32788,
+          "maxGuideToOwnBrush": 4.95972,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "W",
+      "number": "1",
+      "climbId": "4fcd1bd6-a41e-58ee-a399-1a779695de41",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "d4d70a89c117438ae9b868700334d9d4b8bafe9762a37089cd88a235de138bab",
+          "cleaned": "b17bac2456cb0b64d870e18af317e863f2c6d655dacf21a3d59ea0486dbf9e45",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ac5663d905c555c34502e280de83619b9e0d81fc4f250302f2651fbe8f6240b2",
+          "nativeRevision": "6822c719-e79f-438c-a31c-e2ff470f38a3",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.29,
+          "publishedInkError": 4.82932,
+          "ownRecordingSha256": "17272246ee2906cf1e3f0bb41c857608de58b8a95682cc156dba0fd1fc1cb9e9",
+          "nativeLineId": "4fcd1bd6-a41e-58ee-a399-1a779695de41",
+          "layerPixels": 1839,
+          "orderedPathError": 3.64564,
+          "maxGuideToOwnBrush": 4.7719,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "W",
+      "number": "2",
+      "climbId": "68f376ee-7675-5823-a0af-1e7a460c6489",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "d4d70a89c117438ae9b868700334d9d4b8bafe9762a37089cd88a235de138bab",
+          "cleaned": "b17bac2456cb0b64d870e18af317e863f2c6d655dacf21a3d59ea0486dbf9e45",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ac5663d905c555c34502e280de83619b9e0d81fc4f250302f2651fbe8f6240b2",
+          "nativeRevision": "6822c719-e79f-438c-a31c-e2ff470f38a3",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.69,
+          "publishedInkError": 4.44534,
+          "ownRecordingSha256": "2d358fa0a4e4b04906d00c2bd28e6b2ab0fb9d71960c286c1894744b6af763ec",
+          "nativeLineId": "68f376ee-7675-5823-a0af-1e7a460c6489",
+          "layerPixels": 1475,
+          "orderedPathError": 1.20315,
+          "maxGuideToOwnBrush": 4.21631,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "W",
+      "number": "3",
+      "climbId": "9a16b07f-db26-56f4-abf2-08a503491f96",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "d4d70a89c117438ae9b868700334d9d4b8bafe9762a37089cd88a235de138bab",
+          "cleaned": "b17bac2456cb0b64d870e18af317e863f2c6d655dacf21a3d59ea0486dbf9e45",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ac5663d905c555c34502e280de83619b9e0d81fc4f250302f2651fbe8f6240b2",
+          "nativeRevision": "6822c719-e79f-438c-a31c-e2ff470f38a3",
+          "displayNumber": 3,
+          "lowerAnchorError": 2.76,
+          "publishedInkError": 4.36832,
+          "ownRecordingSha256": "1ead5cb0358503a718af8d7c22b45c969b702d938a5e65fd02438d363db644ec",
+          "nativeLineId": "9a16b07f-db26-56f4-abf2-08a503491f96",
+          "layerPixels": 1520,
+          "orderedPathError": 1.58972,
+          "maxGuideToOwnBrush": 4.16929,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "I",
+      "number": "1",
+      "climbId": "32435f80-f19b-502b-a543-cb5718b27227",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "d6da35b486aace964c8c43e58bf70fe76c1bea01c41dd20a60a88dea14bc1f9e",
+          "cleaned": "154cfd796b2c8d23e1786f6aa75a7a9b2f81da12d3671a369c83e3778bd68677",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "8a70a13a9b0d4eb0e9311b6f6cfc8abc3958e0d2f6fa91cfc1f0b555df0b16ff",
+          "nativeRevision": "39b1b8ba-bbe6-4bb4-a989-0f25e18d1b8d",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.61,
+          "publishedInkError": 4.38498,
+          "ownRecordingSha256": "515130fd2683afd84a55cdd483cd3d22fc64f18ea6b6a950b2294bdf42275877",
+          "nativeLineId": "32435f80-f19b-502b-a543-cb5718b27227",
+          "layerPixels": 1960,
+          "orderedPathError": 2.0707,
+          "maxGuideToOwnBrush": 4.17628,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "T",
+      "number": "1",
+      "climbId": "582862dd-7f4c-5052-a6f2-22547245201d",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "dc2404884e4103418ddee4b4673a77ff8d0398ca85c334984f2324e0ffa74ec2",
+          "cleaned": "eaa48a4fd08d149919c9ced54703fae2d3665a80862d2b008e9d0b4e10f17b1e",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "fe06fb35f7b3d7b60aa0298fad8bb1e13f66cf864d6ca56f466c8b8d67734aa4",
+          "nativeRevision": "fc3711b5-3de1-4a53-a0db-0621ca728987",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.37,
+          "publishedInkError": 4.4322,
+          "ownRecordingSha256": "cb0709f17d963314327ecd173652bb076daf8dafd5c8419395addeac5faa027e",
+          "nativeLineId": "582862dd-7f4c-5052-a6f2-22547245201d",
+          "layerPixels": 1481,
+          "orderedPathError": 1.52655,
+          "maxGuideToOwnBrush": 4.22263,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "T",
+      "number": "2",
+      "climbId": "e9cbf682-4a15-5296-a136-c0f3658149c6",
+      "ownerComplete": false,
+      "verifiedSourceNameOmission": true,
+      "appearances": [
+        {
+          "original": "dc2404884e4103418ddee4b4673a77ff8d0398ca85c334984f2324e0ffa74ec2",
+          "cleaned": "eaa48a4fd08d149919c9ced54703fae2d3665a80862d2b008e9d0b4e10f17b1e",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "fe06fb35f7b3d7b60aa0298fad8bb1e13f66cf864d6ca56f466c8b8d67734aa4",
+          "nativeRevision": "fc3711b5-3de1-4a53-a0db-0621ca728987",
+          "displayNumber": 2,
+          "lowerAnchorError": 3.32,
+          "publishedInkError": 4.45362,
+          "ownRecordingSha256": "80f8fb34d445fe6a8e8f349e73e175d3fbd85595ca8bd929ff36db134a613b71",
+          "nativeLineId": "e9cbf682-4a15-5296-a136-c0f3658149c6",
+          "layerPixels": 1474,
+          "orderedPathError": 1.75327,
+          "maxGuideToOwnBrush": 4.20638,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "T",
+      "number": "3",
+      "climbId": "d772b8b6-199c-5f47-abc4-5fe5a8f2cf75",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "dc2404884e4103418ddee4b4673a77ff8d0398ca85c334984f2324e0ffa74ec2",
+          "cleaned": "eaa48a4fd08d149919c9ced54703fae2d3665a80862d2b008e9d0b4e10f17b1e",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "fe06fb35f7b3d7b60aa0298fad8bb1e13f66cf864d6ca56f466c8b8d67734aa4",
+          "nativeRevision": "fc3711b5-3de1-4a53-a0db-0621ca728987",
+          "displayNumber": 3,
+          "lowerAnchorError": 2.51,
+          "publishedInkError": 5.4099,
+          "ownRecordingSha256": "315b520acb5f3023f17d7f6eb0517aba027ce9106be4a5ff9643c1ad71988cd4",
+          "nativeLineId": "d772b8b6-199c-5f47-abc4-5fe5a8f2cf75",
+          "layerPixels": 1971,
+          "orderedPathError": 3.44054,
+          "maxGuideToOwnBrush": 5.20405,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "T",
+      "number": "4",
+      "climbId": "fa95cf7b-cff3-53fa-ada3-d1b78dea048c",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "dc2404884e4103418ddee4b4673a77ff8d0398ca85c334984f2324e0ffa74ec2",
+          "cleaned": "eaa48a4fd08d149919c9ced54703fae2d3665a80862d2b008e9d0b4e10f17b1e",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "fe06fb35f7b3d7b60aa0298fad8bb1e13f66cf864d6ca56f466c8b8d67734aa4",
+          "nativeRevision": "fc3711b5-3de1-4a53-a0db-0621ca728987",
+          "displayNumber": 4,
+          "lowerAnchorError": 0.85,
+          "publishedInkError": 4.20494,
+          "ownRecordingSha256": "3b0de3d216083a0f6243b4964bbe4c817cc6cb4c3e1d02a53632e0de1a15d361",
+          "nativeLineId": "fa95cf7b-cff3-53fa-ada3-d1b78dea048c",
+          "layerPixels": 1433,
+          "orderedPathError": 1.50329,
+          "maxGuideToOwnBrush": 4.02808,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "H",
+      "number": "1",
+      "climbId": "89e29d45-0ce9-5ca6-ad4e-a492b05aac2c",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "dec58e85d44a9a8c8f0445333f94a2090c0bf6c27899eab6d2bc7f529dbceb46",
+          "cleaned": "d49719deadb3ec209a44e2f6a605f79aa134c7e96fef8d7e6c2793684d647400",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "c26b5c71281b48c184550d11f5186ff113db0a3d9d41b57339d0535bcddf0587",
+          "nativeRevision": "a96cd278-c95d-4cbb-8e8d-0bbc2102d707",
+          "displayNumber": 1,
+          "lowerAnchorError": 0.77,
+          "publishedInkError": 5.082,
+          "ownRecordingSha256": "f2654fb3aa5cf0a1aeeca9a347982415bfbda51e2c0c2f2be3f6c1b8981a0fb7",
+          "nativeLineId": "89e29d45-0ce9-5ca6-ad4e-a492b05aac2c",
+          "layerPixels": 2485,
+          "orderedPathError": 3.61539,
+          "maxGuideToOwnBrush": 5.04774,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "O",
+      "number": "5",
+      "climbId": "e357ccde-fcdb-5f85-a3be-24309a1a8653",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "eb808667006ef45d38c3270ab81312207ebc4d0fc2f3f49fa4a2348067249f51",
+          "cleaned": "b8daa51e676427bd4ccfa34c792737ecbd129b009492d10ccb3023a609fadc6d",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "2f26237cdc312ff8cd20314684f2c735a29cdd78605d14e033a0a578d4584055",
+          "nativeRevision": "a5c98bae-8e2e-4725-a495-15a2ee97c6fe",
+          "displayNumber": 1,
+          "lowerAnchorError": 0.94,
+          "publishedInkError": 4.36124,
+          "ownRecordingSha256": "3f581c58b43649cb07063d52e1d85663f0863c402e2f6e1b02f899150d8492d7",
+          "nativeLineId": "e357ccde-fcdb-5f85-a3be-24309a1a8653",
+          "layerPixels": 3404,
+          "orderedPathError": 3.43437,
+          "maxGuideToOwnBrush": 4.24239,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "O",
+      "number": "6",
+      "climbId": "1beadd27-52fa-5b94-a1c4-062eed03b39a",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "eb808667006ef45d38c3270ab81312207ebc4d0fc2f3f49fa4a2348067249f51",
+          "cleaned": "b8daa51e676427bd4ccfa34c792737ecbd129b009492d10ccb3023a609fadc6d",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "2f26237cdc312ff8cd20314684f2c735a29cdd78605d14e033a0a578d4584055",
+          "nativeRevision": "a5c98bae-8e2e-4725-a495-15a2ee97c6fe",
+          "displayNumber": 2,
+          "lowerAnchorError": 0.83,
+          "publishedInkError": 4.53597,
+          "ownRecordingSha256": "c8e25d0acc3e0e58e00e33f8d626fc81feaf2d19b9130e5d205b08bc63b6b1d1",
+          "nativeLineId": "1beadd27-52fa-5b94-a1c4-062eed03b39a",
+          "layerPixels": 3036,
+          "orderedPathError": 5.04835,
+          "maxGuideToOwnBrush": 4.31823,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "O",
+      "number": "7",
+      "climbId": "39ff8594-dde2-5e49-a7db-9ac1b18035a3",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "eb808667006ef45d38c3270ab81312207ebc4d0fc2f3f49fa4a2348067249f51",
+          "cleaned": "b8daa51e676427bd4ccfa34c792737ecbd129b009492d10ccb3023a609fadc6d",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "2f26237cdc312ff8cd20314684f2c735a29cdd78605d14e033a0a578d4584055",
+          "nativeRevision": "a5c98bae-8e2e-4725-a495-15a2ee97c6fe",
+          "displayNumber": 3,
+          "lowerAnchorError": 1.64,
+          "publishedInkError": 3.9039,
+          "ownRecordingSha256": "f782d922e5f1abe1caaf60fe6dc8dec0b900548f59bc26a4575c365ba34b382c",
+          "nativeLineId": "39ff8594-dde2-5e49-a7db-9ac1b18035a3",
+          "layerPixels": 2514,
+          "orderedPathError": 3.02726,
+          "maxGuideToOwnBrush": 4.39101,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "O",
+      "number": "8",
+      "climbId": "72e00dd5-1088-5c40-a0f3-c6462fe3e2dd",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "eb808667006ef45d38c3270ab81312207ebc4d0fc2f3f49fa4a2348067249f51",
+          "cleaned": "b8daa51e676427bd4ccfa34c792737ecbd129b009492d10ccb3023a609fadc6d",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "2f26237cdc312ff8cd20314684f2c735a29cdd78605d14e033a0a578d4584055",
+          "nativeRevision": "a5c98bae-8e2e-4725-a495-15a2ee97c6fe",
+          "displayNumber": 4,
+          "lowerAnchorError": 2.02,
+          "publishedInkError": 4.81309,
+          "ownRecordingSha256": "ddd7498a5db4eb70ac505cc29378a26623835275f795c799b8585074ef40bb6f",
+          "nativeLineId": "72e00dd5-1088-5c40-a0f3-c6462fe3e2dd",
+          "layerPixels": 1778,
+          "orderedPathError": 3.50084,
+          "maxGuideToOwnBrush": 4.67187,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "10",
+      "climbId": "6df3920b-c380-5deb-a52b-67546dc62091",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "ef6fcea8386baa37c235b373d81001cbef3a57dc44d0c7eaf1a33c312d0ec975",
+          "cleaned": "80cfef4dfc33e6da1dbddfe8b455b795469b3483270338bda0f376b3cf35ff8c",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "8cabcef75596265f4fdfc6f18da786ceb630d92e7db2d1fc86492934fc74c9bc",
+          "nativeRevision": "f006bc4c-0eb6-4295-b179-eccc2d8af391",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.73,
+          "publishedInkError": 4.42514,
+          "ownRecordingSha256": "8da6fdae85a00c121b4c2cb0f87eaaa193b849a723d10b453c3f4dca216a635d",
+          "nativeLineId": "6df3920b-c380-5deb-a52b-67546dc62091",
+          "layerPixels": 1987,
+          "orderedPathError": 2.37144,
+          "maxGuideToOwnBrush": 4.22177,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "11",
+      "climbId": "d13f1603-281f-5043-ac26-99a4cca54903",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "ef6fcea8386baa37c235b373d81001cbef3a57dc44d0c7eaf1a33c312d0ec975",
+          "cleaned": "80cfef4dfc33e6da1dbddfe8b455b795469b3483270338bda0f376b3cf35ff8c",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "8cabcef75596265f4fdfc6f18da786ceb630d92e7db2d1fc86492934fc74c9bc",
+          "nativeRevision": "f006bc4c-0eb6-4295-b179-eccc2d8af391",
+          "displayNumber": 3,
+          "lowerAnchorError": 1.14,
+          "publishedInkError": 4.93551,
+          "ownRecordingSha256": "56836d3e8ed92db19f6f225a2e0560f8a157f32a63b6ab1d96b3105e20584210",
+          "nativeLineId": "d13f1603-281f-5043-ac26-99a4cca54903",
+          "layerPixels": 1580,
+          "orderedPathError": 1.91627,
+          "maxGuideToOwnBrush": 4.71208,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "12",
+      "climbId": "6274f4c2-5b77-5448-ade6-52fe6a9c9c7f",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "ef6fcea8386baa37c235b373d81001cbef3a57dc44d0c7eaf1a33c312d0ec975",
+          "cleaned": "80cfef4dfc33e6da1dbddfe8b455b795469b3483270338bda0f376b3cf35ff8c",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "8cabcef75596265f4fdfc6f18da786ceb630d92e7db2d1fc86492934fc74c9bc",
+          "nativeRevision": "f006bc4c-0eb6-4295-b179-eccc2d8af391",
+          "displayNumber": 4,
+          "lowerAnchorError": 2.8,
+          "publishedInkError": 4.50592,
+          "ownRecordingSha256": "dec62ce9319cc1210b01cdf22b8eb38672e9f7f54fa0fb4e5746166c6694d801",
+          "nativeLineId": "6274f4c2-5b77-5448-ade6-52fe6a9c9c7f",
+          "layerPixels": 1999,
+          "orderedPathError": 1.81287,
+          "maxGuideToOwnBrush": 4.26003,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "P",
+      "number": "9",
+      "climbId": "112659f6-7863-5d55-ac35-ddff57909aac",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "ef6fcea8386baa37c235b373d81001cbef3a57dc44d0c7eaf1a33c312d0ec975",
+          "cleaned": "80cfef4dfc33e6da1dbddfe8b455b795469b3483270338bda0f376b3cf35ff8c",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "8cabcef75596265f4fdfc6f18da786ceb630d92e7db2d1fc86492934fc74c9bc",
+          "nativeRevision": "f006bc4c-0eb6-4295-b179-eccc2d8af391",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.73,
+          "publishedInkError": 4.18802,
+          "ownRecordingSha256": "95b5579dbfdbf72b973b81a62ad4261895033efaacc175ffc05701177caddafa",
+          "nativeLineId": "112659f6-7863-5d55-ac35-ddff57909aac",
+          "layerPixels": 1976,
+          "orderedPathError": 2.47978,
+          "maxGuideToOwnBrush": 4.13224,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "N",
+      "number": "3",
+      "climbId": "ace3edc4-ce3d-586d-a8de-db052abeea58",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "fa0a496bc6700c40e53057a04705b690256edfc896dd71e7e5c30a10d203c994",
+          "cleaned": "e616c93be9715a318f723812cafbf5dfd8e3fe9ec1184bd9bf155ea65ba2cdd9",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "f67bad0db52b8e16193b258d85d2949548fefbc2615465a91f3f3faabf1851f0",
+          "nativeRevision": "e2dfdec7-7a9c-4585-ae2b-2c35fe25a512",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.74,
+          "publishedInkError": 4.19912,
+          "ownRecordingSha256": "9685e0753f1e3972e3422ce7097eb6892bfb3f63dcbf68cdd1bddbc7e7ebbac6",
+          "nativeLineId": "ace3edc4-ce3d-586d-a8de-db052abeea58",
+          "layerPixels": 2073,
+          "orderedPathError": 1.33387,
+          "maxGuideToOwnBrush": 3.99887,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "N",
+      "number": "4",
+      "climbId": "e4e24537-f933-5528-ad35-980a701a8cdf",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "fa0a496bc6700c40e53057a04705b690256edfc896dd71e7e5c30a10d203c994",
+          "cleaned": "e616c93be9715a318f723812cafbf5dfd8e3fe9ec1184bd9bf155ea65ba2cdd9",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "f67bad0db52b8e16193b258d85d2949548fefbc2615465a91f3f3faabf1851f0",
+          "nativeRevision": "e2dfdec7-7a9c-4585-ae2b-2c35fe25a512",
+          "displayNumber": 2,
+          "lowerAnchorError": 1.03,
+          "publishedInkError": 5.08795,
+          "ownRecordingSha256": "aedb4b6ba67072e49fb1eb62d2af06ff4df51a66b9b200b871e4e0fb34c4dec3",
+          "nativeLineId": "e4e24537-f933-5528-ad35-980a701a8cdf",
+          "layerPixels": 2014,
+          "orderedPathError": 1.48425,
+          "maxGuideToOwnBrush": 4.86302,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "N",
+      "number": "5",
+      "climbId": "e2476825-3426-58be-aac1-09bd3b783b2b",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "fd1351cd7f035ab7fc7355b0ead239eea39d4d11d73760827337dfad842b03f1",
+          "cleaned": "29417314a62cd374b1f23145841034a5c793bbd3150f6bad9e7992ffcd380da8",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "b30892e989b8c549ddd48804a15f6e51b99180a8d770ba524b60afd7b11fc878",
+          "nativeRevision": "17ede026-b28b-481e-8c09-6ca5537bc93e",
+          "displayNumber": 1,
+          "lowerAnchorError": 0.81,
+          "publishedInkError": 5.03306,
+          "ownRecordingSha256": "73277ef29980def413b6f19e7e51dd4df3467d600f00e1ef939a0e67572a4d47",
+          "nativeLineId": "e2476825-3426-58be-aac1-09bd3b783b2b",
+          "layerPixels": 2206,
+          "orderedPathError": 1.44491,
+          "maxGuideToOwnBrush": 4.97184,
+          "passed": true
+        }
+      ]
+    },
+    {
+      "rock": "E",
+      "number": "1",
+      "climbId": "87761e78-0526-5040-a3db-2e63470db755",
+      "ownerComplete": true,
+      "verifiedSourceNameOmission": false,
+      "appearances": [
+        {
+          "original": "fe3c8bc12d926e23677440f4930fa2ed4a813fd4776a8b81f321fbfdb09d2f43",
+          "cleaned": "2c2227331de4c7e7625427903cde9b7b3f984106b177f574e72614cba6f71b10",
+          "remainingAtPrintedInk": 0,
+          "publishedPngSha256": "ba79576463e205841078e9eda29efdd8ec72b1b79576477062451552bf7e8ce5",
+          "nativeRevision": "b96a720c-f657-4a56-bd84-5dbcf6b530a8",
+          "displayNumber": 1,
+          "lowerAnchorError": 1.74,
+          "publishedInkError": 5.13071,
+          "ownRecordingSha256": "ba74f28a5a06847eadea568b00459dd1b3e5414b00fb0d56f12d847cd87ef29d",
+          "nativeLineId": "87761e78-0526-5040-a3db-2e63470db755",
+          "layerPixels": 2174,
+          "orderedPathError": 1.57383,
+          "maxGuideToOwnBrush": 4.88401,
+          "passed": true
+        }
+      ]
+    }
+  ],
+  "runner": {
+    "startedAt": "2026-11-29T04:23:21.723979+00:00",
+    "finishedAt": "2026-11-29T05:08:43.851210+00:00",
+    "elapsedSeconds": 2722.13,
+    "status": "delivered",
+    "owner": {
+      "after": 141,
+      "awaitingVerification": 0,
+      "before": 0,
+      "complete": 118,
+      "pendingClimbIds": [],
+      "verifiedSourceNameOmissions": 22,
+      "verifiedVariantLineOmissions": 1
+    },
+    "provider": {
+      "attempts": 0,
+      "entries": 0,
+      "settledMicroUsd": 0,
+      "unsettled": 0
+    },
+    "posts": 143,
+    "receipts": 141,
+    "refusals": []
+  }
+}

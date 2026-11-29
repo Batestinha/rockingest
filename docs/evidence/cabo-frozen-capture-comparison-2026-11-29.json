@@ -1,0 +1,820 @@
+{
+  "scope": "Native website capture of displayed route-table cells and their row citations",
+  "checkedOwnerDeliveries": false,
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "sourceManifestSha256": "6b2d2b66f38af233ea399c284f144b4fed851c2aaa26bf94e93492301d0e3247",
+  "documents": 80,
+  "totals": {
+    "rows": 1426,
+    "tables": 62,
+    "cells": 16230,
+    "matchedCells": 16230,
+    "matchedRowCitations": 1426
+  },
+  "captureMatchedIndependentTables": true,
+  "findingCount": 0,
+  "firstFindings": [],
+  "documentResults": [
+    {
+      "url": "https://www.cabodaroca.pt/en",
+      "language": "en",
+      "inventorySha256": "4cc6a77b28daf1bc716080486b9cf2e13107aa9b68b376011a332e8c0833b0cb",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/anchors",
+      "language": "en",
+      "inventorySha256": "c98ba1162e413742d6ac3e619a7c6176b8ffab13872bf681234a84b8d7a9cfcc",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/areas",
+      "language": "en",
+      "inventorySha256": "f3fbb6b1d377b6415a15d2a3a2888761687d2661ff6d54041625f068b5f0402c",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/boulder",
+      "language": "en",
+      "inventorySha256": "797c2ca7c76b2708e4f543711344d2b946a2cc9398a088a7f1a6c38aac78a8dd",
+      "tables": 6,
+      "rows": 69,
+      "cells": 483,
+      "matchedCells": 483,
+      "matchedRowCitations": 69
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/ethics-style",
+      "language": "en",
+      "inventorySha256": "a95ab80d6c5c26ad966a561999a77b07daa29956bad667bbdaadf17b1e22a4f1",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/geology",
+      "language": "en",
+      "inventorySha256": "c10f5fcaf23cba91225d189d7bca78bb3a5f38ba9d02c729b861e3c4126dbf5e",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/history",
+      "language": "en",
+      "inventorySha256": "0fd7828cfe22333cfaf3e13a8b2731a35f4478ff19c9eff1db379dcfa17d1c6d",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/logistics",
+      "language": "en",
+      "inventorySha256": "ef9274fd1de3fb488a3cf0fe13562da09569b26c97c908b8af037aacf36149a4",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/norte-zonas/biscaia",
+      "language": "en",
+      "inventorySha256": "855e413232cc6c9e7322a7056c5af3e132bc98d6dd64481c6263c96c811da57a",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/norte-zonas/cinzentos",
+      "language": "en",
+      "inventorySha256": "ab3f139f79f0f70d8ac789728cbb867a23f027abe2058355fdebaac3f69ef687",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/norte-zonas/espinha%C3%A7o",
+      "language": "en",
+      "inventorySha256": "7bdfe13af3022e1e191710dffc1bdfe031e3f457785754a8e5258009f97abe35",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/norte-zonas/farol",
+      "language": "en",
+      "inventorySha256": "313a7ff70e628ea9d8ae560057473a46f4137ed432bdaf8e7d87e8cdb1f6f193",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/norte-zonas/pirolita",
+      "language": "en",
+      "inventorySha256": "83244ea74933005dfe0c107e641294d98d16e980ae39f34a557560385ab8174d",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/norte-zonas/praia-da-adraga",
+      "language": "en",
+      "inventorySha256": "cdfaa22186c85d674fb402c805b849b41f971956297faadf1611513de3aa7ad6",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/norte-zonas/praia-grande-do-rod%C3%ADzio",
+      "language": "en",
+      "inventorySha256": "08bc5448a9e3293eae0866377848a51a11230e8d0380c04efe233251e0a67b70",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/norte-zonas/ursa",
+      "language": "en",
+      "inventorySha256": "a61acb7d668b3d0b3e2171197834489b390ad440dbbf791e8e9057a6511c025b",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/restrictions",
+      "language": "en",
+      "inventorySha256": "f9dc724476b2d7f0254eb205484baf15226b548fe33916da7fa8d5a562c4991d",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores",
+      "language": "en",
+      "inventorySha256": "816a782e05a0d59527143864d5bb5c482eea0e4af31937c6305cbb19a56ffac4",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/aroeira",
+      "language": "en",
+      "inventorySha256": "c41de9b193965de16ac0aaa299472a111ea46bb1ba47e0d5a4ecdbb19f7b3d3e",
+      "tables": 1,
+      "rows": 30,
+      "cells": 360,
+      "matchedCells": 360,
+      "matchedRowCitations": 30
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/baia-assentiz",
+      "language": "en",
+      "inventorySha256": "55d1175e62f9e368f6a9b4630799fcab2c2b92b07e1e6de83876838d5785b92f",
+      "tables": 1,
+      "rows": 18,
+      "cells": 216,
+      "matchedCells": 216,
+      "matchedRowCitations": 18
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/baia-das-quatro-pedras",
+      "language": "en",
+      "inventorySha256": "5470fde20b95efc79cdecae25f136cf9b4c40e597132ef01a10b4e67e25841a9",
+      "tables": 1,
+      "rows": 52,
+      "cells": 624,
+      "matchedCells": 624,
+      "matchedRowCitations": 52
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/baia-dos-naufragos",
+      "language": "en",
+      "inventorySha256": "af31ffcb51f2f0e5d9201f9aa3b52842963b9c5a356a459fd0d6dd40e3fa4f82",
+      "tables": 1,
+      "rows": 24,
+      "cells": 288,
+      "matchedCells": 288,
+      "matchedRowCitations": 24
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/baia-estreita",
+      "language": "en",
+      "inventorySha256": "7f3d5a0fe0b8ff2782a53c38ef4722c602d70dcbd716a36f3a8c72ed3f3dba0f",
+      "tables": 1,
+      "rows": 20,
+      "cells": 240,
+      "matchedCells": 240,
+      "matchedRowCitations": 20
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/baia-terror",
+      "language": "en",
+      "inventorySha256": "b8313546298e272e79e7f85efe8f7fbf9fd3f35215e247f6000d06665d302944",
+      "tables": 1,
+      "rows": 13,
+      "cells": 156,
+      "matchedCells": 156,
+      "matchedRowCitations": 13
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/cinzentos",
+      "language": "en",
+      "inventorySha256": "9daecd9d7d34708318a72683d0c82bc8435f30e34ab7da86f64755bca8eb864e",
+      "tables": 1,
+      "rows": 21,
+      "cells": 252,
+      "matchedCells": 252,
+      "matchedRowCitations": 21
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+      "language": "en",
+      "inventorySha256": "098167c0adf8131a442511d68672faaf9165434c9bd9d67c9f266e3bc678b8f2",
+      "tables": 1,
+      "rows": 101,
+      "cells": 1212,
+      "matchedCells": 1212,
+      "matchedRowCitations": 101
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/figueira-do-guincho",
+      "language": "en",
+      "inventorySha256": "68710fb0ea59097f594243eb0adc0a1cc518eedf430d4971b4b97454bc95d465",
+      "tables": 1,
+      "rows": 37,
+      "cells": 444,
+      "matchedCells": 444,
+      "matchedRowCitations": 37
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/noiva",
+      "language": "en",
+      "inventorySha256": "1d936b072428ef50c9826c24cb0d92d7100ec759db40f4bf8c44fe3c181db995",
+      "tables": 1,
+      "rows": 16,
+      "cells": 192,
+      "matchedCells": 192,
+      "matchedRowCitations": 16
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/pedra-alvidrar",
+      "language": "en",
+      "inventorySha256": "e5d0daacdd8d104d9f905147bebb9bd7d5f83dcd34d0e1da968581e20206468d",
+      "tables": 1,
+      "rows": 3,
+      "cells": 36,
+      "matchedCells": 36,
+      "matchedRowCitations": 3
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/ponta-atl%C3%A2ntica",
+      "language": "en",
+      "inventorySha256": "f7bf47b98a9b312407f456bd1d9963be837aa38a5adf80757aafbad15b161751",
+      "tables": 1,
+      "rows": 62,
+      "cells": 744,
+      "matchedCells": 744,
+      "matchedRowCitations": 62
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/ponta-do-assobio",
+      "language": "en",
+      "inventorySha256": "805fddd59993c4e7f2a8f694d9bc46c941c3660c2f599eab14f17ac7765d6724",
+      "tables": 1,
+      "rows": 10,
+      "cells": 120,
+      "matchedCells": 120,
+      "matchedRowCitations": 10
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/praia-da-ursa",
+      "language": "en",
+      "inventorySha256": "91f75a4dbd7b8eeff4d8926807fd7800b9a0848a04c3b0500a43bd471ef0842b",
+      "tables": 1,
+      "rows": 49,
+      "cells": 588,
+      "matchedCells": 588,
+      "matchedRowCitations": 49
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/praia-do-cavalo",
+      "language": "en",
+      "inventorySha256": "01f0fbf7d27924bd8f1b5805ad670bfc96b22006ec536ad6d0af1f0ce0c6431e",
+      "tables": 1,
+      "rows": 46,
+      "cells": 552,
+      "matchedCells": 552,
+      "matchedRowCitations": 46
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/praia-grande",
+      "language": "en",
+      "inventorySha256": "487cfd378869707e420d6ec6188bbe124eaa75a8c2f3c26eff290f487b792cf8",
+      "tables": 1,
+      "rows": 5,
+      "cells": 60,
+      "matchedCells": 60,
+      "matchedRowCitations": 5
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/praialourical",
+      "language": "en",
+      "inventorySha256": "99d88035aac202e7ecf364ab6c41300aa93f735ee5de29f2bc889dedb0e72c1e",
+      "tables": 1,
+      "rows": 19,
+      "cells": 228,
+      "matchedCells": 228,
+      "matchedRowCitations": 19
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/ravina-do-abrigo",
+      "language": "en",
+      "inventorySha256": "b16af902bc972de4235a588a3ffb950e5ae237c760f28a92d74f8b175174314e",
+      "tables": 1,
+      "rows": 16,
+      "cells": 192,
+      "matchedCells": 192,
+      "matchedRowCitations": 16
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/ultramar",
+      "language": "en",
+      "inventorySha256": "479daeb9a91d6457cebf112c6127fe0db838cde95a95d180dd6b84b3074fcde3",
+      "tables": 1,
+      "rows": 48,
+      "cells": 576,
+      "matchedCells": 576,
+      "matchedRowCitations": 48
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sectores/ursa",
+      "language": "en",
+      "inventorySha256": "6deb117dc922407521982632fd1ae4067adbb26559e3be4b55fbd7b25fc0574d",
+      "tables": 1,
+      "rows": 6,
+      "cells": 72,
+      "matchedCells": 72,
+      "matchedRowCitations": 6
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/sport",
+      "language": "en",
+      "inventorySha256": "6e943a26c073319b0b3b8c1375d62c338809d215873e928c8703b4b72fb8e900",
+      "tables": 5,
+      "rows": 48,
+      "cells": 480,
+      "matchedCells": 480,
+      "matchedRowCitations": 48
+    },
+    {
+      "url": "https://www.cabodaroca.pt/en/trad-adventure-routes",
+      "language": "en",
+      "inventorySha256": "fc7cf143b1d5a59d1bda9e0d30aa95b748aefacf5821a75aca0bfec3f14ce228",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/",
+      "language": "pt",
+      "inventorySha256": "cee788195ff9312f9dec286ea35bd588db5545a7857ae97737e9ba02855782db",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/anchors",
+      "language": "pt",
+      "inventorySha256": "e2c5451e7af97055bf62f079469869a6154510d2d8dfcbc824ca219386da71c5",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/areas",
+      "language": "pt",
+      "inventorySha256": "0f449f7a58f8ce076535b44cc089358585434a3d4d25b1c296f22ea6e92cc893",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/boulder",
+      "language": "pt",
+      "inventorySha256": "e6cdecb6ce6e60c4d42af8a281499195182161d92ef55d9998a58c918d9eb0fa",
+      "tables": 6,
+      "rows": 69,
+      "cells": 483,
+      "matchedCells": 483,
+      "matchedRowCitations": 69
+    },
+    {
+      "url": "https://www.cabodaroca.pt/ethics-style",
+      "language": "pt",
+      "inventorySha256": "e1dad4a203452ff4534a7847267be17d0ad101ff4f6c5ce24acfbd9ece5b92e7",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/geology",
+      "language": "pt",
+      "inventorySha256": "77b49d2be2273f152a78e5c847e78285a01e860c26ce9a31e293087eedecb869",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/history",
+      "language": "pt",
+      "inventorySha256": "8d09f3b0e560d4d5fa667179bb67ac580dfcdd5ddf13bf618bcf9729d17d05f4",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/logistics",
+      "language": "pt",
+      "inventorySha256": "c29db90783afc36f50859c0565ce2c06ce6893fd1032619969cba71c44f5b2b9",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/norte-zonas/biscaia",
+      "language": "pt",
+      "inventorySha256": "420244422cd14ed255fb8c7275bf9db9de62de82a2d4c5c31e4396558095e074",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/norte-zonas/cinzentos",
+      "language": "pt",
+      "inventorySha256": "ed3ff8528679cc4c99c9ed378c2d8a842fd913c720ed34ff4029398ba0823e8d",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/norte-zonas/espinha%C3%A7o",
+      "language": "pt",
+      "inventorySha256": "98eab0aa53aa58bf7dc43a65fc9451c3473fb693899ef26c12fb8db94229153c",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/norte-zonas/farol",
+      "language": "pt",
+      "inventorySha256": "c5e0fce9e0d1ddfcc3c5069caea9ddd5df06d9840547c653fc30798e3d123bb9",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/norte-zonas/pirolita",
+      "language": "pt",
+      "inventorySha256": "e91d860ca48893781c82180aa7cf3c9124ee62427c94f6f4d5764e65208b4326",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/norte-zonas/praia-da-adraga",
+      "language": "pt",
+      "inventorySha256": "c546aaee79f92934e3f7df83920d1aa210da9283150851db8d736d306cf6c41f",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/norte-zonas/praia-grande-do-rod%C3%ADzio",
+      "language": "pt",
+      "inventorySha256": "8aeb1696068e0975acde42cca256453e79baf664338a0305667fc50546ae6f50",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/norte-zonas/ursa",
+      "language": "pt",
+      "inventorySha256": "6884168c005afbd6f1b984b43f78ee119ce1e945eb96f9e706964cc1da191083",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/restrictions",
+      "language": "pt",
+      "inventorySha256": "d492a912345cf0160df2bde8da707f4db7808ecf56e94017c333d49b9b90df00",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores",
+      "language": "pt",
+      "inventorySha256": "7bab9f5279c1e5dc70e67b7b4738abc0ca004d2b3c0894c48e32540c407cd5d5",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/aroeira",
+      "language": "pt",
+      "inventorySha256": "c2a8f6ba932b1f5259a6027bf59cba8a8170e963a0cb8644612306424c48887d",
+      "tables": 1,
+      "rows": 30,
+      "cells": 360,
+      "matchedCells": 360,
+      "matchedRowCitations": 30
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/baia-assentiz",
+      "language": "pt",
+      "inventorySha256": "4994af95b195dd1b4b2e81a74d625afa82214116b10fd9430775e4907e7deae2",
+      "tables": 1,
+      "rows": 18,
+      "cells": 216,
+      "matchedCells": 216,
+      "matchedRowCitations": 18
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/baia-das-quatro-pedras",
+      "language": "pt",
+      "inventorySha256": "48041cf4aa136b1c5ade8bb74f06b40620bb97485f34ac917da35c4fc8ae2835",
+      "tables": 1,
+      "rows": 52,
+      "cells": 624,
+      "matchedCells": 624,
+      "matchedRowCitations": 52
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/baia-dos-naufragos",
+      "language": "pt",
+      "inventorySha256": "c01711e5f2c87f8ef26d0feb1f35d87eeac9d2cabba9406e5f57d7c0db3106df",
+      "tables": 1,
+      "rows": 24,
+      "cells": 288,
+      "matchedCells": 288,
+      "matchedRowCitations": 24
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/baia-estreita",
+      "language": "pt",
+      "inventorySha256": "66df8068c4b286e53cb795cf1d760ca0f09fdcfac16925f17d098f5035bd82e4",
+      "tables": 1,
+      "rows": 20,
+      "cells": 240,
+      "matchedCells": 240,
+      "matchedRowCitations": 20
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/baia-terror",
+      "language": "pt",
+      "inventorySha256": "4bd4cb1793230cd86849ab66e9de87123417de30acf151d8234b228028828658",
+      "tables": 1,
+      "rows": 13,
+      "cells": 156,
+      "matchedCells": 156,
+      "matchedRowCitations": 13
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/cinzentos",
+      "language": "pt",
+      "inventorySha256": "7d71c80499715c13f9e277f8b47cf5778ce4ad39f9b7e9c350b82d29d0b26eb5",
+      "tables": 1,
+      "rows": 21,
+      "cells": 252,
+      "matchedCells": 252,
+      "matchedRowCitations": 21
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/espinhaco",
+      "language": "pt",
+      "inventorySha256": "f2a410d0ffc9fa08124f5224cadb1b2da13f380c7c1b6c89ddef1bbd524d965d",
+      "tables": 1,
+      "rows": 101,
+      "cells": 1212,
+      "matchedCells": 1212,
+      "matchedRowCitations": 101
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/figueira-do-guincho",
+      "language": "pt",
+      "inventorySha256": "984c258cd53a39e9bbede411aef00d48020724e37b0207049b751552432ab5f2",
+      "tables": 1,
+      "rows": 37,
+      "cells": 444,
+      "matchedCells": 444,
+      "matchedRowCitations": 37
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/noiva",
+      "language": "pt",
+      "inventorySha256": "3707f8f862ab0f6e1acac025cef8670fba2b87e3f3918831b41acb8a7391ef76",
+      "tables": 1,
+      "rows": 16,
+      "cells": 192,
+      "matchedCells": 192,
+      "matchedRowCitations": 16
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/pedra-alvidrar",
+      "language": "pt",
+      "inventorySha256": "94e9a28fafa4e8b4cd14f3e0cb72da77ae7ffefc5643ceffb03109304caf09f9",
+      "tables": 1,
+      "rows": 3,
+      "cells": 36,
+      "matchedCells": 36,
+      "matchedRowCitations": 3
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/ponta-atl%C3%A2ntica",
+      "language": "pt",
+      "inventorySha256": "3a3d117583b9c80b66db8f8b8c10c33d1cc39255098bf6b0674b77b3c086fb9a",
+      "tables": 1,
+      "rows": 62,
+      "cells": 744,
+      "matchedCells": 744,
+      "matchedRowCitations": 62
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/ponta-do-assobio",
+      "language": "pt",
+      "inventorySha256": "28dabd917bd0ce6314cb109eea1ef1c1ae04a60014aab0d2ea104e0c1c3cbbd5",
+      "tables": 1,
+      "rows": 10,
+      "cells": 120,
+      "matchedCells": 120,
+      "matchedRowCitations": 10
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/praia-da-ursa",
+      "language": "pt",
+      "inventorySha256": "9e6963d221200865d260dd03660b67d4b63f6ca412eedf047b7c2bd8421f4893",
+      "tables": 1,
+      "rows": 49,
+      "cells": 588,
+      "matchedCells": 588,
+      "matchedRowCitations": 49
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/praia-do-cavalo",
+      "language": "pt",
+      "inventorySha256": "680a2539dd612c67c29b2ee1e45d23be66a2c46a75812e5896fbd562bc1a284e",
+      "tables": 1,
+      "rows": 46,
+      "cells": 552,
+      "matchedCells": 552,
+      "matchedRowCitations": 46
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/praia-grande",
+      "language": "pt",
+      "inventorySha256": "24f36811f37bfa5fd87ccf0656ebe8486d8c11456bf3654c3f6d0d4375833751",
+      "tables": 1,
+      "rows": 5,
+      "cells": 60,
+      "matchedCells": 60,
+      "matchedRowCitations": 5
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/praialourical",
+      "language": "pt",
+      "inventorySha256": "f235c95da3f88e55a2e324c46e842e5ef8a353c8c403e035d9ba32c733617660",
+      "tables": 1,
+      "rows": 19,
+      "cells": 228,
+      "matchedCells": 228,
+      "matchedRowCitations": 19
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+      "language": "pt",
+      "inventorySha256": "9d12621edf8d30c60dbc8a101b9a0378c0e6ac03548e33f4930135fbbdd606ce",
+      "tables": 1,
+      "rows": 16,
+      "cells": 192,
+      "matchedCells": 192,
+      "matchedRowCitations": 16
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/ultramar",
+      "language": "pt",
+      "inventorySha256": "c527265c99e6f9b0e95348c94b185876c0007e127d17be728d2d9f5aad0f27d1",
+      "tables": 1,
+      "rows": 48,
+      "cells": 576,
+      "matchedCells": 576,
+      "matchedRowCitations": 48
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sectores/ursa",
+      "language": "pt",
+      "inventorySha256": "75827520af3533f28f918dec669bb4120e8913b97193f836e4fd9adc4a10b266",
+      "tables": 1,
+      "rows": 6,
+      "cells": 72,
+      "matchedCells": 72,
+      "matchedRowCitations": 6
+    },
+    {
+      "url": "https://www.cabodaroca.pt/sport",
+      "language": "pt",
+      "inventorySha256": "c0e7e1bbcd25cbba2d263f563c71e55533d1f4216e294a6ded6d03d878cd7374",
+      "tables": 5,
+      "rows": 48,
+      "cells": 480,
+      "matchedCells": 480,
+      "matchedRowCitations": 48
+    },
+    {
+      "url": "https://www.cabodaroca.pt/trad-adventure-routes",
+      "language": "pt",
+      "inventorySha256": "7d8a98dc6aa966089282a25cfdbc81d8c93b679f4db3d74605c3479517f4ae5f",
+      "tables": 0,
+      "rows": 0,
+      "cells": 0,
+      "matchedCells": 0,
+      "matchedRowCitations": 0
+    }
+  ],
+  "independentTablesSha256": "7af88814ea9e35e312596de723b04deefda7512b6caa47205a1079a124e261e5"
+}

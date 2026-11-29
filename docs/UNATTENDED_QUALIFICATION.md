@@ -73,6 +73,12 @@ Climb identity across sections, image-only entries, access and topo drawings
 still needed independent comparison before the full-source reference could
 be frozen. [Archived table rows and pagination hashes](../scripts/qualification/gold/cabo-frozen-html-20261129.json).
 
+A separate check matched the archived Rockingest capture against those
+Portuguese and English tables. All 16,230 cell values and 1,426 row
+citations matched the independently read HTML. This check measured capture
+coverage. A complete Cabo import into Rockexplorer still had to be tested.
+[Captured cells and row citations by document](evidence/cabo-frozen-capture-comparison-2026-11-29.json).
+
 The Baía foreground command accepted a numbered PDF up to 64 MiB. The
 frozen Cabo input was a 2,381,875,301-byte website archive. The held-out
 Albarracín PDF contained 102 pages and was 234,990,961 bytes. Neither input
@@ -112,6 +118,14 @@ It recorded 289 events and zero events with an actor ID while an engineer
 restored Drawpile's service account. An unattended comparison must account for
 operator actions on the participating services throughout the window.
 [Run times and the Drawpile intervention](evidence/baia-empty-start-failures-2026-11-29.json).
+
+In the subsequent successful Baía trial the drawing service was provisioned
+before intake. The observer compared the peer containers, settings and
+deployed source before and after the run. The receiver comparison used
+`--baseline empty` and bound all 141 distinct acknowledgements to the
+receiver's climb IDs. This trial covered one foreground command.
+[Empty-start controls and receipt](evidence/baia-empty-receiver-run-2026-11-29.json) and
+[independent receiver comparison](evidence/baia-empty-receiver-comparison-2026-11-29.json).
 
 Read-only observer fixes can be installed separately from ingestion. Record
 their source commit and hash, execute the committed source inside the existing
