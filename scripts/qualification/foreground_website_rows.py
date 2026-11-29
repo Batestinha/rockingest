@@ -27,7 +27,7 @@ from read_sector_website import captured
 from read_website_photos import body
 from website_photo_sources import checked_plates, matched_views, register_photo, visual_fields
 from website_illustrations import printed_access_map
-from website_printed_grades import registered_grades
+from website_printed_grades import grade_key, registered_grades
 from website_clean_photo import prepare as prepare_photos
 from website_rock_faces import marked_faces
 from website_unnamed import check_names, name_evidence
@@ -312,8 +312,8 @@ def main():
     p.add_argument("--linked-map", type=Path)
     p.add_argument("--overview-path", action="append", default=[])
     args = p.parse_args()
-    if bool(args.gallery_supplement) != bool(args.gallery_supplement_sha256) or (args.gallery_supplement and not args.gallery_readings):
-        p.error("A gallery supplement requires its exact digest and the source photo readings")
+    if bool(args.gallery_supplement) != bool(args.gallery_supplement_sha256):
+        p.error("A gallery supplement requires its exact digest")
     target = urlsplit(args.sector_url)
     base = f"{target.scheme}://{target.netloc.removeprefix('www.')}/"
     receipt = json.loads(args.copy_receipt.read_bytes())
@@ -349,8 +349,8 @@ def main():
                          for index,d in [*docs,*overviews]}
         page, unit, blocks = archive_pages[args.sector_url]
         plates = checked_plates(args.gallery_readings, (hashlib.sha256(manifest_bytes).hexdigest(), manifest),
-                                primary[1], supplement, supplement_sha=args.gallery_supplement_sha256,
-                                source_sha=args.sha256) if args.gallery_readings else {}
+                                primary[1], supplement, archive=archive, supplement_sha=args.gallery_supplement_sha256,
+                                source_sha=args.sha256)
         def photo_archive(plate):
             return supplement if plate["supplementReceipt"] else archive
         for slot, plate in plates.items():
@@ -419,7 +419,7 @@ def main():
             plate = plates[slot]
             photo, image_unit = register_photo(db, version, photo_archive(plate), plate)
             grades = {}
-            if plate["reading"].get("lines") and not plate["reading"]["held"]:
+            if plate["reading"].get("lines"):
                 grades = registered_grades(blobs.read(photo["sha256"]), plate)
                 complete_plates[photo["number"]] = (plate, grades)
             with Image.open(io.BytesIO(blobs.read(photo["image_blob"]))) as im:
@@ -433,9 +433,9 @@ def main():
                     reading = semantics.citation(photo, grade["grade"], {"x":left,"y":top,"width":right-left,"height":bottom-top})
                     reading["locator"].update(gallerySlot=slot, sourceOriginalSha256=photo["sha256"], printedLabel=ref["label"])
                     fields_for(db,version,image_unit,e,subject,reading,{"source_photo_grade":grade["grade"]},counts,placement=photo["sha256"])
-                    if grade["grade"] == ref["grade"] == table_grades.get(subject):
-                        fields_for(db,version,image_unit,e,subject,reading,{"grade":grade["grade"]},counts)
-                    elif table_grades.get(subject) and grade["grade"] != table_grades[subject]:
+                    if grade_key(grade["grade"]) == grade_key(ref["grade"]) == grade_key(table_grades.get(subject) or ""):
+                        fields_for(db,version,image_unit,e,subject,reading,{"grade":table_grades[subject]},counts)
+                    elif table_grades.get(subject) and grade_key(grade["grade"]) != grade_key(table_grades[subject]):
                         finding = {"kind": "unclear", "printed": grade["grade"], "entryGrade": table_grades[subject],
                                    "page": photo["number"]}
                         fields_for(db, version, image_unit, e, subject, reading,
@@ -462,7 +462,7 @@ def main():
                               "maps":[{"page":m["pageNumber"],"crop":None,"markers":[]} for m in printed_maps]}},
                               only={sector["key"]})
     asset_receipts, preparations = [], {}
-    if args.gallery_readings:
+    if plates:
         with connect() as db:
             assets = climb_assets.attachments(db, args.version_id, plan=True)
         preparations = prepare_photos(args.version_id, assets, complete_plates)
@@ -497,7 +497,16 @@ def main():
     delivery = reconcile_deliveries(args.source_id, args.version_id, delivery, rebuild)
     candidates = list(by_id.values())
     after = climb_assembly.snapshot(args.source_id)
+    with connect() as db:
+        provider = db.execute("""SELECT (SELECT count(*) FROM agent_attempts a JOIN units u ON u.id=a.unit_id
+            WHERE u.version_id=%s) AS attempts, count(*) AS entries, coalesce(sum(e.settled_microusd),0)::bigint AS "settledMicroUsd",
+            count(*) FILTER(WHERE e.settled_microusd IS NULL) AS unsettled FROM provider_spend_entries e
+            JOIN agent_attempts a ON a.id=e.attempt_id JOIN units u ON u.id=a.unit_id WHERE u.version_id=%s""",
+            (args.version_id,args.version_id)).fetchone()
     result = {"sourceId": args.source_id, "versionId": args.version_id, "copyReceipt": receipt["receiptSha256"],
+              "provider":provider,
+              "unresolvedPhotoReadings":[{"slot":slot,"originalSha256":p["reading"]["originalSha256"],
+                                          "issues":p["reading"]["held"]} for slot,p in plates.items() if p["reading"].get("held")],
               "registeredSourceSettings": settings,
               "supplementalGalleryPages": supplemental_pages,
               "nameChecks": name_checks,

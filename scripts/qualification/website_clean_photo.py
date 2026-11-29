@@ -1,5 +1,6 @@
 """Prepare a photograph whose complete coloured route plate and grade captions have been read."""
 import io
+from collections import Counter
 
 import cv2
 import numpy as np
@@ -12,11 +13,81 @@ from numbered_web_photo import colour_mask
 from website_photo_sources import ink_coverage
 
 
+def solid_plate_mask(rgb, reading, grades, group):
+    """Account for the whole printed overlay even when a neighboring fork is held."""
+    from rockingest_engine.web_sector_reading import caption_rows
+    from website_printed_grades import grade_key
+    words = reading.get("printing",[])
+    if not words or not all(word["recognized"] for word in words):
+        raise ValueError("Unresolved printed caption on numbered photograph")
+    marks = reading["marks"]
+    labels = {m.get("label") for m in marks}
+    printed = list(caption_rows(reading["caption"]))
+    counts = Counter(v["label"] for v in printed)
+    if not all(counts[n] == 1 for n in labels):
+        raise ValueError("Unresolved number in full photograph overlay")
+    required = Counter(grade_key(v["grade"]) for v in printed if v["label"] in labels)
+    observed = Counter(grade_key(word["text"]) for word in words)
+    if required-observed:
+        raise ValueError("Incomplete printed grade inventory for full photograph")
+    lines = {v["label"]:v for v in reading["lines"]}
+    requested = [v.get("label") for v in group["lines"]]
+    if len(set(requested)) != len(requested) or not set(requested) <= lines.keys() & grades.keys():
+        raise ValueError("Published path lacks an independently located number and grade")
+    h,w = rgb.shape[:2]
+    mask = np.zeros((h,w),np.uint8)
+    boxes = [tuple(round(c*n) for c,n in zip(word["box"],(w,h,w,h),strict=True)) for word in words]
+    radius = max(3,round(np.median([m["radiusPixels"] for m in marks])*w/reading["pixels"][0]))
+    for colour in sorted({m["colour"] for m in marks}):
+        hsv = cv2.cvtColor(rgb,cv2.COLOR_RGB2HSV)
+        strong = colour_mask(hsv,colour) != 0
+        discs = []
+        modes = []
+        for m in (m for m in marks if m["colour"]==colour):
+            x,y = round(m["x"]*w),round(m["y"]*h)
+            r = max(3,round(m["radiusPixels"]*w/reading["pixels"][0]))
+            d = max(1,r//2)
+            patch = rgb[y-d:y+d+1,x-d:x+d+1][strong[y-d:y+d+1,x-d:x+d+1]]
+            if len(patch) < d*d:
+                raise ValueError("Photo does not contain the cited disc colour")
+            modes.append(np.median(patch,axis=0))
+            discs.append((x,y,r))
+        mode = np.median(modes,axis=0).astype(np.int16)
+        core = (strong & (np.abs(rgb.astype(np.int16)-mode).max(axis=2)<40)).astype(np.uint8)
+        if not .0001 < core.mean() < .14:
+            raise ValueError("Source paint cannot be isolated from the photo")
+        connected = cv2.dilate(core,np.ones((3,3),np.uint8))
+        for x,y,r in discs:
+            cv2.circle(connected,(x,y),r,1,-1)
+        for x0,y0,x1,y1 in boxes:
+            cv2.rectangle(connected,(x0-2,y0-2),(x1+2,y1+2),1,-1)
+        _,ids,_,_ = cv2.connectedComponentsWithStats(connected)
+        selected = {ids[y,x] for x,y,_ in discs}
+        accepted = np.isin(ids,list(selected))
+        # Some originals have a one-pixel coloured image border. Preserve
+        # unassociated boundary pixels and check all interior paint.
+        extra = core & ~accepted
+        if np.count_nonzero(extra[2:-2,2:-2]) > radius:
+            raise ValueError("Coloured ink outside the numbered overlay remains unaccounted for")
+        ink = cv2.dilate((core*accepted).astype(np.uint8),cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(7,7)))
+        mask |= ink*255
+        for x,y,r in discs:
+            cv2.circle(mask,(x,y),round(r*1.15),255,-1)
+    for x0,y0,x1,y1 in boxes:
+        pad = max(2,round(.15*radius))
+        cv2.rectangle(mask,(x0-pad,y0-pad),(x1+pad,y1+pad),255,-1)
+    for n in requested:
+        if ink_coverage(rgb,lines[n]["points"],lines[n]["colour"])<.98:
+            raise ValueError("Accepted path no longer follows the printed ink")
+    return mask
+
+
 def clean(original, group, plate, grades):
     reading = plate["reading"]
     lines = {line["label"]:line for line in reading["lines"]}
     marks = {m["label"]:m for m in reading["marks"]}
-    if (reading["held"] or set(lines) != set(grades) or set(lines) != set(marks) or
+    solid = bool(reading.get("detectorRecipe"))
+    if not solid and (reading["held"] or set(lines) != set(grades) or set(lines) != set(marks) or
             {l.get("label") for l in group["lines"]} != set(lines) or len(group["lines"]) != len(lines)):
         raise ValueError("Independent labels, complete paths and printed grade locations are required")
     with Image.open(io.BytesIO(blobs.read(original["image_blob"]))) as im:
@@ -24,8 +95,8 @@ def clean(original, group, plate, grades):
     h,w = rgb.shape[:2]
     frame = np.array([w,h])
     hsv = cv2.cvtColor(rgb,cv2.COLOR_RGB2HSV)
-    mask = np.zeros((h,w),np.uint8)
-    for number, line in lines.items():
+    mask = solid_plate_mask(rgb,reading,grades,group) if solid else np.zeros((h,w),np.uint8)
+    for number, line in (() if solid else lines.items()):
         points = np.round(np.asarray(line["points"])*frame).astype(np.int32)
         if ink_coverage(rgb,line["points"],line["colour"]) < .98:
             raise ValueError("Native asset no longer matches the source ink")
@@ -55,7 +126,14 @@ def clean(original, group, plate, grades):
     residual = {n:ink_coverage(decoded,line["points"],line["colour"]) for n,line in lines.items()}
     if any(v>.16 for v in residual.values()):
         raise ValueError("Coloured ink remains on a measured source route")
-    for word in grades.values():
+    if solid:
+        repaired_hsv = cv2.cvtColor(decoded,cv2.COLOR_RGB2HSV)
+        for colour in {m["colour"] for m in reading["marks"]}:
+            region = (mask!=0) & (colour_mask(hsv,colour)!=0)
+            remaining = np.count_nonzero(region & (colour_mask(repaired_hsv,colour)!=0))
+            if not region.any() or remaining > .06*np.count_nonzero(region):
+                raise ValueError("Coloured ink remains elsewhere on the numbered photograph")
+    for word in (reading["printing"] if solid else grades.values()):
         x0,y0,x1,y1 = (round(c*n) for c,n in zip(word["box"],(w,h,w,h),strict=True))
         was = np.count_nonzero(rgb[y0:y1,x0:x1].min(axis=2)>218)
         after = np.count_nonzero(decoded[y0:y1,x0:x1].min(axis=2)>218)
@@ -63,9 +141,10 @@ def clean(original, group, plate, grades):
             raise ValueError("A printed grade is still visible")
     sha = blobs.put(data)
     result = {"imageBlob":sha,"imageSha256":sha,"width":w,"height":h,"lines":group["lines"],"attempted":True,
-              "pixelCleanupRecipe":"website-coloured-plate-v1","lineTracingRecipe":"numbered-solid-web-line-v1",
+              "pixelCleanupRecipe":"website-whole-numbered-plate-v1" if solid else "website-coloured-plate-v1",
+              "lineTracingRecipe":reading.get("detectorRecipe","numbered-solid-web-line-v1"),
               "maskOutcome":"INK_REMOVED"}
-    verdict = {"outcome":"CLEANED", "reason":"All numbered strokes and grade labels were located on the original and the decoded repair passed independent ink and exterior pixel checks.",
+    verdict = {"outcome":"CLEANED", "reason":"The source markings were located on the original and the decoded repair passed ink, caption and exterior pixel checks.",
                "rockPhotograph":True,"linesRegistered":True,"remainingInk":[]}
     return result,verdict,residual
 

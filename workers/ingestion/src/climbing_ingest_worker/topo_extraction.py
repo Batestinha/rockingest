@@ -408,6 +408,9 @@ def detect_topo(
 
     if image.width * image.height > MAX_IMAGE_PIXELS:
         raise ValueError("Topo source exceeds bounded pixel size")
+    if source_role == "numbered_photo":
+        from .numbered_topo import numbered_photo
+        return numbered_photo(image, asset_sha256, labels or [], citation_ids or [])
     if source_role != "topo":
         return {"schemaVersion": "topo_hypothesis_v1", "detectorVersion": DETECTOR_VERSION, "assetSha256": asset_sha256, "features": [], "issues": ["source_role_is_not_topo"]}
     exclusions = list(excluded_boxes or []) + [label["boundingBox"] for label in labels or [] if isinstance(label.get("boundingBox"), dict)]
@@ -695,7 +698,7 @@ def match_topo_labels(
         raise ValueError("Source-local topo matching exceeds its bounded input")
     eligible = [candidate for candidate in candidates
         if candidate.get("sourceDocumentId") == source_document_id
-        and candidate.get("entityType") in {"sport_route", "boulder_problem", "multipitch_route", "pitch"}
+        and candidate.get("entityType") in {"sport_route", "boulder_problem", "multipitch_route", "pitch", "numbered_climb"}
         and candidate.get("sourceLocalIdentity", {}).get("hierarchyCertain") is True
         and hierarchy_key(candidate["sourceLocalIdentity"].get("hierarchy", [])) == matching_hierarchy and matching_hierarchy]
     matches = []
@@ -705,6 +708,12 @@ def match_topo_labels(
         basis = {}
         for candidate in eligible:
             context = candidate.get("sourceLocalIdentity", {})
+            if candidate["entityType"] == "numbered_climb":
+                # Punctuation is significant in printed identifiers (4.1 and 41).
+                if feature.get("displayLabel") and feature["displayLabel"] == context.get("sourceLabel"):
+                    possible.append(candidate)
+                    basis[candidate["id"]] = "exact_source_label"
+                continue
             candidate_label = _normalize(context.get("sourceLabel"))
             name = _normalize(candidate.get("name") or candidate.get("displayName"))
             if label and (label == candidate_label or label == name):

@@ -1,11 +1,57 @@
 """Trace a connected coloured route from its printed number to its unambiguous anchor."""
 import heapq
 import math
+from collections import Counter
 
 import cv2
 import numpy as np
 
 from numbered_web_photo import colour_mask, disc_centres, glyph_bitmap, printed_discs
+
+
+def numbered_routes(rgb, marks, *, original_sha, legend, placement):
+    """Bind geometry to an exact, unique number in this original's own legend."""
+    from PIL import Image
+    from climbing_ingest_worker.topo_extraction import detect_topo, match_topo_labels
+    from climbing_ingest_worker.numbered_topo import RECIPE
+
+    result = isolated_routes(rgb, marks)
+    by_number = Counter(m.get("label") for m in marks)
+    caption_numbers = Counter(row["label"] for row in legend)
+    legacy = [v for v in result["lines"] if by_number[v["label"]] == caption_numbers[v["label"]] == 1]
+    if not result["held"] and len(legacy) == len(result["lines"]):
+        return result
+    h,w = rgb.shape[:2]
+    labels = []
+    for m in marks:
+        r = m["radiusPixels"]
+        number = m.get("label") or ""
+        labels.append({"text":number,"colour":m["colour"],
+                       "verified":bool(number and m.get("ocr") == m.get("glyph") == number and
+                                       m.get("ocrConfidence",0) >= 65 and m.get("glyphScore",0) >= .62),
+                       "boundingBox":{"x":m["x"]-r/w,"y":m["y"]-r/h,"width":2*r/w,"height":2*r/h}})
+    topo = detect_topo(Image.fromarray(rgb), asset_sha256=original_sha, labels=labels,
+                       source_role="numbered_photo", citation_ids=[original_sha])
+    candidates = [{"id":str(i),"entityType":"numbered_climb","sourceDocumentId":original_sha,
+                   "sourceLocalIdentity":{"hierarchy":[placement],"hierarchyCertain":True,"sourceLabel":row["label"]}}
+                  for i,row in enumerate(legend)]
+    matched = match_topo_labels(topo["features"], candidates, source_document_id=original_sha, hierarchy=[placement])
+    known = {v["label"] for v in legacy}
+    proposed = Counter(f["displayLabel"] for f in topo["features"])
+    added = []
+    held = list(topo["issues"])
+    for feature,m in zip(topo["features"], matched, strict=True):
+        label = feature["displayLabel"]
+        if label in known:
+            continue
+        if proposed[label]!=1 or m.get("basis") != "exact_source_label" or m["status"] != "proposed":
+            held.append({"code":"ambiguous_legend_identity","label":label,"point":feature["sourceAnchors"][0]})
+            continue
+        added.append({"label":label,"colour":feature["colour"],"points":feature["polylines"][0],
+                      "recipe":RECIPE,"sourceAnchors":feature["sourceAnchors"],"originalSha256":original_sha})
+    complete = known | {v["label"] for v in added}
+    return {"marks":marks,"lines":[*legacy,*added],"detectorRecipe":RECIPE,
+            "held":[{**v,"originalSha256":original_sha} for v in held if v["label"] not in complete]}
 
 
 def centre_path(region, start, end):

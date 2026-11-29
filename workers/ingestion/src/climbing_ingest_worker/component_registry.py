@@ -8,7 +8,7 @@ REGISTRY_VERSION = 'image-components-v1'
 # A family includes its coupled algorithms, not its drivers, oracle or tests.
 FAMILIES = {
     'ocr': ('ocr_regions.py', 'rendered_tables.py'),
-    'topo': ('topo_extraction.py', 'map_extraction.py', 'pdf_objects.py'),
+    'topo': ('topo_extraction.py', 'numbered_topo.py', 'map_extraction.py', 'pdf_objects.py'),
     'guidebook': ('guidebook_observations.py',),
     'text_layer': ('text_layer.py',),
 }
@@ -38,7 +38,7 @@ INPUT_KEYS = {
 }
 TESTS = {
     'ocr': ('test_ocr_regions.py', 'test_ocr_quality.py', 'test_ocr_retry_crop.py', 'test_rendered_tables.py'),
-    'topo': ('test_topo_extraction.py', 'test_topo_matching.py', 'test_map_extraction.py', 'test_pdf_objects.py'),
+    'topo': ('test_topo_extraction.py', 'test_topo_matching.py', 'test_numbered_topo.py', 'test_map_extraction.py', 'test_pdf_objects.py'),
     'guidebook': ('test_guidebook_observations.py',),
     'text_layer': ('test_component_contract.py',),
 }

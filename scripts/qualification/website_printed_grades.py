@@ -1,6 +1,7 @@
 """Read the white grade beside a numbered route start from the source photograph."""
 import csv
 import io
+import math
 import re
 import subprocess
 
@@ -8,6 +9,103 @@ import cv2
 import numpy as np
 
 GRADE = re.compile(r"(?:[1-9][a-cA-C][+-]?|[IVX]+[+-]?)")
+ANNOTATION = re.compile(r"(?:[1-9][abc][+\-]?)(?:/[1-9][abc][+\-]?)?(?:\(dropoff\))?|proj\.?",re.I)
+
+
+def grade_key(value):
+    """A publisher may space or hyphenate 'drop off' within the same grade."""
+    return re.sub(r"drop-?off", "dropoff", re.sub(r"\s+", "", value), flags=re.I)
+
+
+def printed_annotations(rgb, marks):
+    """Locate flat white typography on a whole solid-colour numbered plate."""
+    h,w = rgb.shape[:2]
+    r = float(np.median([m["radiusPixels"] for m in marks]))
+    light = rgb.min(axis=2)
+    white = ((light >= 218) & (np.ptp(rgb,axis=2) < 28)).astype(np.uint8)
+    for m in marks:
+        cv2.circle(white,(round(m["x"]*w),round(m["y"]*h)),round(1.12*m["radiusPixels"]),0,-1)
+    n,ids,stats,_ = cv2.connectedComponentsWithStats(white)
+    flat = np.bincount(ids[light>249],minlength=n)
+    keep = ((stats[:,4] >= r*r*.012) & (flat >= .22*stats[:,4]) &
+            (stats[:,3] >= .09*r) & (stats[:,3] <= 1.95*r) &
+            (stats[:,2] >= .05*r) & (stats[:,2] <= 1.9*r))
+    keep[0] = False
+    glyphs = keep[ids].astype(np.uint8)
+    joined = cv2.dilate(glyphs,np.ones((max(1,round(.16*r)),max(1,round(1.22*r))),np.uint8))
+    _,groups,boxes,_ = cv2.connectedComponentsWithStats(joined)
+    annotations = []
+    for i,(x,y,bw,bh,_) in enumerate(boxes[1:],1):
+        if bw < 1.3*r or bh < .55*r or bh > 2.45*r:
+            continue
+        crop = (groups[y:y+bh,x:x+bw] == i) & (glyphs[y:y+bh,x:x+bw] != 0)
+        letters = np.unique(ids[y:y+bh,x:x+bw][crop])
+        if len(letters)<2 or sum(stats[k,3]>.49*r for k in letters) < 2:
+            continue
+        if len(annotations)>=80:
+            raise ValueError("numbered_photo_print_inventory_limit")
+        ys,xs = np.nonzero(crop)
+        x0,x1,y0,y1 = xs.min(),xs.max()+1,ys.min(),ys.max()+1
+        glyph = crop[y0:y1,x0:x1].astype(np.uint8)
+        patch = cv2.resize((1-glyph)*255,(max(1,round(glyph.shape[1]*54/glyph.shape[0])),54),
+                           interpolation=cv2.INTER_CUBIC)
+        field = cv2.copyMakeBorder(patch,12,12,12,12,cv2.BORDER_CONSTANT,value=255)
+        data = cv2.imencode(".png",field)[1].tobytes()
+        run = subprocess.run(["tesseract","stdin","stdout","--psm","7"],input=data,
+                             capture_output=True,timeout=12,check=True)
+        text = run.stdout.decode().strip()
+        if not ANNOTATION.fullmatch(grade_key(text)):
+            # A second segmentation reads the printed pixels with the alphabet
+            # of a grade or project annotation. It never receives a legend value.
+            run = subprocess.run(["tesseract","stdin","stdout","--psm","8","-c",
+                                  "tessedit_char_whitelist=0123456789abcABC+-/().Projdropf "],
+                                 input=data,capture_output=True,timeout=12,check=True)
+            second = run.stdout.decode().strip()
+            if ANNOTATION.fullmatch(grade_key(second)):
+                text = second
+        recognized = bool(ANNOTATION.fullmatch(grade_key(text)))
+        annotations.append({"text":text,"recognized":recognized,
+                            "box":[(x+x0)/w,(y+y0)/h,(x+x1)/w,(y+y1)/h]})
+    return annotations
+
+
+def paired_annotations(reading):
+    width,height = reading["pixels"]
+    found = {}
+    for word in reading["printing"]:
+        if not word["recognized"]:
+            continue
+        x0,y0,x1,y1 = np.array(word["box"])*[width,height,width,height]
+        options = {}
+        for m in reading["marks"]:
+            label = m.get("label")
+            if not label or m.get("ocr") != label or m.get("glyph") != label:
+                continue
+            x,y,r = m["x"]*width,m["y"]*height,m["radiusPixels"]
+            d = math.hypot(max(x0-x,x-x1,0),max(y0-y,y-y1,0))/r
+            options[label] = min(d,options.get(label,math.inf))
+        order = sorted((d,n) for n,d in options.items())
+        if not order or order[0][0]>2.35 or (len(order)>1 and order[1][0]-order[0][0]<.65):
+            # A grade can sit halfway along a stroke. Accept only a close
+            # stroke with a reliable number and no competing nearby numeral.
+            middle = np.array([(x0+x1)/2,(y0+y1)/2])
+            alternatives = []
+            for line in reading["lines"]:
+                label = line["label"]
+                if label not in options:
+                    continue
+                points = np.array(line["points"])*[width,height]
+                v = np.diff(points,axis=0)
+                t = np.clip(((middle-points[:-1])*v).sum(1)/np.maximum((v*v).sum(1),1e-12),0,1)
+                error = np.linalg.norm(middle-points[:-1]-t[:,None]*v,axis=1).min()
+                alternatives.append((error / np.median([m["radiusPixels"] for m in reading["marks"]]),label))
+            order = sorted(alternatives)
+            if (not order or order[0][0]>1.5 or (len(order)>1 and order[1][0]-order[0][0]<.8)
+                    or any(n!=order[0][1] and d<2.35 for n,d in options.items())):
+                continue
+        found.setdefault(order[0][1],[]).append(word)
+    return {label:{"grade":words[0]["text"],"box":words[0]["box"]} for label,words in found.items()
+            if len({grade_key(v["text"]) for v in words})==1}
 
 
 def grade_words(rgb, mark):
@@ -66,6 +164,8 @@ def registered_grades(raw, plate):
     from PIL import Image
     from rockingest_engine.web_sector_reading import caption_rows
     reading = plate["reading"]
+    if "printing" in reading:
+        return paired_annotations(reading)
     lines = {line["label"]:line for line in reading.get("lines", [])}
     labels = [m["label"] for m in reading.get("marks", [])]
     if (not lines or reading.get("held") or len(set(labels)) != len(labels) or set(labels) != set(lines) or

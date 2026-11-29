@@ -13,7 +13,8 @@ from PIL import Image
 from rockingest_engine.web_gallery import media_slug
 from rockingest_engine.web_sector_reading import caption_rows
 from read_sector_website import captured
-from solid_web_lines import isolated_routes
+from numbered_web_photo import printed_discs
+from solid_web_lines import numbered_routes
 
 
 def body(archive, sha):
@@ -21,6 +22,19 @@ def body(archive, sha):
     if hashlib.sha256(raw).hexdigest() != sha:
         raise ValueError("Image bytes differ from the seal")
     return raw
+
+
+def inspect_original(raw, original_sha, gallery):
+    with Image.open(io.BytesIO(raw)) as photo:
+        out = {"pixels":list(photo.size)}
+        if not (legend := list(caption_rows(gallery["caption"]))):
+            return {**out, "reading":"no_numbered_text_legend"}
+        rgb = np.asarray(photo.convert("RGB"))
+    reading = numbered_routes(rgb,printed_discs(rgb),original_sha=original_sha,legend=legend,placement=gallery["slug"])
+    if reading.get("detectorRecipe") and reading["lines"]:
+        from website_printed_grades import printed_annotations
+        reading["printing"] = printed_annotations(rgb,reading["marks"])
+    return {**out,"reading":"coloured_route_marks",**reading}
 
 
 def main():
@@ -74,13 +88,7 @@ def main():
                 raw = None
                 output.update(evidenceSource="missing")
             if raw:
-                with Image.open(io.BytesIO(raw)) as photo:
-                    output["pixels"] = list(photo.size)
-                    if list(caption_rows(gallery["caption"])):
-                        output.update(isolated_routes(np.asarray(photo.convert("RGB"))))
-                        output["reading"] = "coloured_route_marks"
-                    else:
-                        output["reading"] = "no_numbered_text_legend"
+                output.update(inspect_original(raw, output["originalSha256"], gallery))
             dest = args.output / f"slot-{slot:02d}.json"
             dest.with_suffix(".tmp").write_text(json.dumps(output, ensure_ascii=False) + "\n")
             dest.with_suffix(".tmp").replace(dest)

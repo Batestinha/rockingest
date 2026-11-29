@@ -12,7 +12,7 @@ from psycopg.types.json import Jsonb
 from rockingest_engine import blobs, semantics
 from rockingest_engine.db import stable_id
 from rockingest_engine.web_gallery import media_slug
-from read_website_photos import body
+from read_website_photos import body, inspect_original
 
 
 def supplement_images(archive, source_sha, evidence_sha):
@@ -30,10 +30,12 @@ def supplement_images(archive, source_sha, evidence_sha):
     return items
 
 
-def checked_plates(directory, manifest, document, supplement=None, *, supplement_sha=None, source_sha=None):
+def checked_plates(directory, manifest, document, supplement=None, *, archive, supplement_sha=None, source_sha=None):
     manifest_sha, records = manifest
-    originals = {(o.get("url"), o.get("original")): (i, o)
-                 for i, o in enumerate(records["originals"], 1) if o.get("image")}
+    originals = {}
+    for i,o in enumerate(records["originals"],1):
+        if o.get("image"):
+            originals.setdefault(media_slug(o["url"]),[]).append((i,o))
     extra = supplement_images(supplement, source_sha, supplement_sha)
     result = {}
     for b in document["blocks"]:
@@ -41,20 +43,15 @@ def checked_plates(directory, manifest, document, supplement=None, *, supplement
         if not g:
             continue
         slot = g["index"] + 1
-        reading = json.loads((Path(directory) / f"slot-{slot:02d}.json").read_bytes())
-        if (reading["slot"], reading["slug"], reading["title"], reading["caption"], reading["sourceUrl"],
-                reading["frozenManifestSha256"]) != (slot, g["slug"], g["title"], g["caption"], document["url"], manifest_sha):
-            raise ValueError("Photo reading does not cite its source gallery placement")
+        reading = {"slot":slot,"slug":g["slug"],"title":g["title"],"caption":g["caption"],
+                   "sourceUrl":document["url"],"frozenManifestSha256":manifest_sha}
         provenance = None
-        if reading["evidenceSource"] == "frozen":
-            member = originals.get((reading["imageUrl"], reading["originalSha256"]))
-            if not member or media_slug(member[1]["url"]) != g["slug"]:
-                raise ValueError("Photo reading is absent from the primary edition")
-            index, original = member
-        elif reading["evidenceSource"] == "supplement" and supplement is not None:
-            item = extra.pop(slot, None)
-            if not item or (item["slug"], item["url"], item["title"], item["sha256"], item["pixels"]) != (
-                    g["slug"], reading["imageUrl"], g["title"], reading["originalSha256"], reading["pixels"]):
+        if members := originals.get(g["slug"]):
+            index, original = next((pair for pair in members if pair[1]["url"] == g["assetUrl"]),members[0])
+            raw = body(archive,original["original"])
+            source = "frozen"
+        elif item := extra.pop(slot,None):
+            if (item["slug"],item["title"]) != (g["slug"],g["title"]):
                 raise ValueError("Supplemental photo does not match its published gallery placement")
             raw = body(supplement, item["sha256"])
             if len(raw) != item["bytes"] or media_slug(item["url"]) != g["slug"]:
@@ -63,8 +60,19 @@ def checked_plates(directory, manifest, document, supplement=None, *, supplement
             original = {"url": item["url"], "original": item["sha256"], "image": item["sha256"]}
             provenance = {"supplementSha256": supplement_sha, "fetchedAtUtc": item["fetchedAtUtc"],
                           "gallerySlot": slot, "sectorUrl": document["url"]}
+            source = "supplement"
         else:
             continue
+        reading.update(evidenceSource=source, imageUrl=original["url"],originalSha256=original["original"])
+        if directory:
+            previous = json.loads((Path(directory) / f"slot-{slot:02d}.json").read_bytes())
+            if any(previous.get(k) != v for k,v in reading.items()):
+                raise ValueError("Photo reading does not cite its source gallery placement")
+        # Read the source with the running parser. A retained reading can identify
+        # a placement, but its past route coordinates never authorize a new fact.
+        reading.update(inspect_original(raw,original["original"],g))
+        if source == "supplement" and reading["pixels"] != item["pixels"]:
+            raise ValueError("Supplemental photo frame differs from its sealed receipt")
         result[slot] = {"reading": reading, "original": original, "gallery": g, "block": b,
                         "pageNumber":len(records["documents"])+index, "supplementReceipt": provenance}
     if extra:
@@ -163,9 +171,25 @@ def visual_fields(photo, plate, ref, marks, rgb):
     if len(found) == 1:
         line = found[0]
         start = line["points"][0]
-        if any(m["colour"] == line["colour"] and math.dist(start, (m["x"],m["y"])) < .006 for m in marks):
+        bound = any(m["colour"] == line["colour"] and math.dist(start, (m["x"],m["y"])) < .006 for m in marks)
+        if line.get("sourceAnchors"):
+            anchors = [(m["x"],m["y"]) for m in marks if m["colour"] == line["colour"]]
+            # All admitted numbers must also lie on the actual source stroke.
+            frame = np.array([width,height])
+            points = np.asarray(line["points"])*frame
+            delta = np.diff(points,axis=0)
+            def on_stroke(point):
+                offset = np.asarray(point)*frame-points[:-1]
+                t = np.clip((offset*delta).sum(1)/np.maximum((delta*delta).sum(1),1e-12),0,1)
+                return np.linalg.norm(offset-delta*t[:,None],axis=1).min() <= mark["radiusPixels"]
+            bound = (line.get("originalSha256") == reading["originalSha256"] and
+                     len(anchors) == len(line["sourceAnchors"]) and
+                     all(any(math.dist(p,q)<.002 for q in anchors) and on_stroke(p) for p in line["sourceAnchors"]))
+        if bound:
             coverage = ink_coverage(rgb, line["points"], line["colour"])
             if coverage >= .98:
                 cite["locator"]["originalInkCoverage"] = round(coverage, 5)
+                if line.get("sourceAnchors"):
+                    cite["locator"].update(parserRecipe=line["recipe"],sourceAnchors=line["sourceAnchors"])
                 fields["topo_line"] = {**value, "geometry": {"type":"polyline", "points":[{"x":x,"y":y} for x,y in line["points"]]}}
     return cite, fields
