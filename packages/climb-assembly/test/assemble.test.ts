@@ -4,6 +4,7 @@ import {describe,it,expect} from 'vitest';
 import {assemble,assembleClimb,validate,validateGraph,type AssemblyInput,type Candidate} from '../src/assemble.js';
 import type {SourceProjectionFact} from '../src/raw-facts.js';
 import {newSourceRecord,contribute} from '@batestinha/rockexplorer/climbing/record-state';
+import {ClimbingRecordSchema} from '@batestinha/rockexplorer/climbing/model';
 import {approachLength} from '@batestinha/rockexplorer/climbing/approach-network';
 import {emptySourceFields,sourceRecordContribution} from '../src/source-record.js';
 
@@ -175,6 +176,13 @@ describe('producer-owned climb assembly',()=>{
     expect(approach.fields.parentId).toBe(area.id);
     expect(parking.fields.sectorIds).toContain(branch.sectorId);
     expect(approach.fields.sectorId).toBe(branch.sectorId);
+    const boundaryRecords=result.records.filter(r=>['SECTOR','AREA','REGION'].includes(r.fields.kind))
+      .map(r=>ClimbingRecordSchema.parse({...r.fields,id:r.id,revision:1,review:'PENDING'}));
+    const next=assembleClimb({...f.input,snapshot:{...f.input.snapshot,boundaryRecords},climbSubjectId:f.ids.neighbour});
+    expect(next.errors).toEqual([]);
+    expect(next.records[0]!.fields.climb!.areaId).toBe(area.id);
+    expect(next.records.find(r=>r.fields.kind==='APPROACH')!.fields.parentId).toBe(area.id);
+    for(const r of next.records.filter(r=>r.referenceRevision))expect(r.fields.review).toBeUndefined();
   });
   it('measures an approach only to its first source-supported sector border and preserves the Raw Fact',()=>{
     const f=fixture(),polygon={type:'Polygon',coordinates:[[[-9.001,37.999],[-8.999,37.999],[-8.999,38.001],[-9.001,38.001],[-9.001,37.999]]]};

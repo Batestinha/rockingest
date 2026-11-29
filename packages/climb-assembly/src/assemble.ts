@@ -511,8 +511,18 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       }
     }
     const existingContext=new Set(hierarchy.keys());
-    for(const r of records)hierarchy.set(r.id,{record:ClimbingRecordSchema.parse({...r.fields,id:r.id,revision:1}),
-      createdByHuman:false,contributions:[],corrections:{}});
+    for(const r of records){
+      const previous=hierarchy.get(r.id)?.record;
+      const parent=previous?.parentId?hierarchy.get(previous.parentId)?.record:undefined;
+      // A sector-only source still has the area the shared hierarchy assigned on its first delivery.
+      // Discarding that edge makes the same deterministic area appear to belong to two branches.
+      if(!r.fields.parentId && previous?.kind===r.fields.kind && parent?.generated &&
+          parent.grouping?.membership==='AUTOMATIC' && parent.stage!=='ARCHIVED' &&
+          !r.fields.sources.some(s=>assertedParents.get(subjectFor(s.subjectId))))
+        r.fields.parentId=parent.id;
+      hierarchy.set(r.id,{record:ClimbingRecordSchema.parse({...r.fields,id:r.id,revision:1}),
+        createdByHuman:false,contributions:[],corrections:{}});
+    }
     for(const [id,state] of completePhysicalHierarchy(hierarchy,(kind,parts)=>identity(input.sourceId+':'+kind+':'+parts.join(':')))){
       hierarchy.set(id,state);
       const {id:_,revision:__,ratings:___,sourceResolution:_resolution,...fields}=state.record;
@@ -526,7 +536,12 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       ancestors.add(ancestorId);
       const ancestor=hierarchy.get(ancestorId)?.record;
       if(!ancestor)throw Error('automatic_context_unavailable');
-      if(!records.some(value=>value.id===ancestor.id))records.push(sourceContextReference(ancestor));
+      if(!records.some(value=>value.id===ancestor.id)){
+        const reference=sourceContextReference(ancestor);
+        // References identify an owner revision. Owner review, verification and votes cannot be sent as source fields.
+        const {review,verification,ratings,discoveryOrigins,...fields}=reference.fields;
+        records.push({...reference,fields});
+      }
       ancestorId=ancestor.parentId;
     }
     // Only this climb's closure may be delivered, even if other old context

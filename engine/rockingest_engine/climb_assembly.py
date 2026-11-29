@@ -785,7 +785,9 @@ def context_reference(record):
     """The owner's record as a context reference, exactly as core's sourceContextReference builds one: its accepted
     revision and placement, asserting nothing of its own (no sources, media, container statement or information)."""
     # Its own copy: the owner's snapshot is shared read-only between completions (completion_snapshot).
-    fields = copy.deepcopy({k: v for k, v in record.items() if k not in ('id', 'revision', 'container', 'information', 'sourceResolution')})
+    owner_fields = {'id', 'revision', 'container', 'information', 'sourceResolution', 'ratings',
+                    'review', 'verification', 'discoveryOrigins'}
+    fields = copy.deepcopy({k: v for k, v in record.items() if k not in owner_fields})
     fields.update(media=[], sources=[], establishment=[], characteristics=[])
     return {'id': record['id'], 'referenceRevision': record['revision'], 'fields': fields, 'aliases': [], 'evidenceIds': [],
             'replaces': []}
