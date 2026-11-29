@@ -147,7 +147,8 @@ def audit(args,records,imports,latest,sector,media_body,media,tapes,publication_
                 continue
             seen.append(slot)
             plate=next((p for p in ref["plates"] if p["slot"]==slot and number in p["routes"]),None)
-            obs={"slot":slot,"printedLabel":line.get("label"),"passed":False};out["appearances"].append(obs)
+            obs={"slot":slot,"printedLabel":line.get("label"),"originalMediaSha256":orig["sha256"],
+                 "cleanedMediaSha256":m["sha256"],"passed":False};out["appearances"].append(obs)
             if not plate:
                 continue
             route=plate["routes"][number]
@@ -161,11 +162,13 @@ def audit(args,records,imports,latest,sector,media_body,media,tapes,publication_
             pitch_errors=pitch_drawing_errors(pitches,m,route,frame,tol)
             obs["pitchDrawingErrorsPixels"]=pitch_errors
             data=body(m)
-            obs["cleanup"]=clean_check(body(orig),data,plate,route)
+            original_data=body(orig)
+            obs["cleanup"]=clean_check(original_data,data,plate,route)
             with Image.open(io.BytesIO(data)) as im:size=im.size
             png=args.png_dir/(plate["sha256"]+".png") if args.png_dir else None
             if args.png_dir:
                 (args.png_dir/("clean-"+m["sha256"]+".jpg")).write_bytes(data)
+                (args.png_dir/("original-"+orig["sha256"]+".jpg")).write_bytes(original_data)
             publication_check(obs,args,media_body,media,m,cid,size,route["points"],frame,tol,tapes,png=png)
             pub=obs.get("publication",{})
             obs["passed"]=(obs["ownerDrawingErrorPixels"] is not None and obs["ownerDrawingErrorPixels"]<=tol
