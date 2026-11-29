@@ -32,7 +32,7 @@ def supplement_images(archive, source_sha, evidence_sha):
 
 
 def checked_plates(directory, manifest, document, supplement=None, *, archive, supplement_sha=None, source_sha=None,
-                   audit_directory=None):
+                   audit_directory=None, entries=()):
     manifest_sha, records = manifest
     originals = {}
     for i,o in enumerate(records["originals"],1):
@@ -92,6 +92,17 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
                         "pageNumber":len(records["documents"])+index, "supplementReceipt": provenance}
     if extra:
         raise ValueError("Photo supplement contains images outside the checked sector placements")
+    if entries:
+        from website_pitch_views import register_pitch_views
+        def original_rgb(slot):
+            plate=result[slot]
+            selected=supplement if plate["supplementReceipt"] else archive
+            with Image.open(io.BytesIO(body(selected,plate["original"]["original"]))) as im:
+                return np.asarray(im.convert("RGB"))
+        register_pitch_views(entries,result,original_rgb)
+        if audit_directory:
+            for slot,plate in result.items():
+                (audit_directory/f"slot-{slot:02d}.json").write_text(json.dumps(plate["reading"],ensure_ascii=False)+"\n")
     return result
 
 
@@ -110,10 +121,21 @@ def matched_views(entry, plates, primary, languages):
         plate = plates[slot]
         # Featured routes have their own legend. Old pitch numbers can remain on
         # the same image. Resolving a name alone does not identify the right ink.
-        if label != entry["label"] or plate.get("renumbered"):
-            continue
         src = next((r for r in variants if r["citation"]["sourceUrl"] == primary), None)
         marks = reliable_marks(plate, label)
+        if label != entry["label"] or plate.get("renumbered"):
+            # An older number can survive elsewhere on this same photo. The
+            # locally numbered foot, its pitch list and the bilingual name
+            # together bind the featured photograph to the catalogue entry.
+            from rockingest_engine.web_sector_reading import normalized
+            from website_pitch_topo import pitch_grades
+            runs = [p for p in plate["reading"].get("lines",[]) if p["label"]==label and p.get("pitchSegments")]
+            if not src or not entry.get("name") or not src.get("name") or normalized(entry["name"])!=normalized(src["name"]):
+                continue
+            if len(runs)!=1 or pitch_grades(src["grade"])!=runs[0]["printedPitchGrades"]:
+                continue
+            anchor=runs[0]["sourceAnchors"][0]
+            marks=[m for m in marks if math.dist(anchor,(m["x"],m["y"]))<.002]
         if src and marks:
             result.append((slot, src, marks))
     return result
@@ -185,7 +207,10 @@ def visual_fields(photo, plate, ref, marks, rgb):
         line = found[0]
         start = line["points"][0]
         bound = any(m["colour"] == line["colour"] and math.dist(start, (m["x"],m["y"])) < .006 for m in marks)
-        if line.get("sourceAnchors"):
+        if line.get("pitchSegments"):
+            bound = (bound and line.get("originalSha256")==reading["originalSha256"] and
+                     len(line["pitchSegments"])==len(line["printedPitchGrades"]))
+        elif line.get("sourceAnchors"):
             anchors = [(m["x"],m["y"]) for m in marks if m["colour"] == line["colour"]]
             # All admitted numbers must also lie on the actual source stroke.
             frame = np.array([width,height])

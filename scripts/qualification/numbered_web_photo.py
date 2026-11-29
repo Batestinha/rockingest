@@ -171,7 +171,10 @@ def verified_number(mark):
     second = (mark.get("singleOcr")==mark.get("contourGlyph")==label and
               mark.get("singleOcrConfidence",0)>=65 and mark.get("contourScore",0)>=.75 and
               mark.get("ocr") in (None,label))
-    return primary or second
+    specimen = (mark.get("registeredGlyph")==label==mark.get("singleOcr") and
+                mark.get("singleOcrConfidence",0)>=60 and mark.get("specimenIoU",0)>=.72 and
+                len(mark.get("specimenOriginalSha256",""))==64)
+    return primary or second or specimen
 
 
 def printed_discs(rgb):

@@ -341,6 +341,7 @@ def main():
     cross_listings, table_grades = [], {}
     map_audit, printed_maps, source_grades, complete_plates = None, [], [], {}
     supplemental_pages, unnamed_by_subject = [], {}
+    multipitch, pitch_views = {}, {}
     primary = next((pair for pair in docs if pair[1]["url"] == args.sector_url), None)
     if not primary:
         raise ValueError("Missing primary-language page")
@@ -350,7 +351,7 @@ def main():
             ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as supplement:
         plates = checked_plates(args.gallery_readings, (hashlib.sha256(manifest_bytes).hexdigest(), manifest),
                                 primary[1], supplement, archive=archive, supplement_sha=args.gallery_supplement_sha256,
-                                source_sha=args.sha256,audit_directory=args.photo_audit_dir)
+                                source_sha=args.sha256,audit_directory=args.photo_audit_dir,entries=checked)
     with connect() as db, ZipFile(blobs.path(args.sha256)) as archive, (
             ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as supplement:
         archive_pages = {d["url"]:(*register_page(db, version, d, index), {b["key"]:b for b in d["blocks"]})
@@ -392,6 +393,8 @@ def main():
             e, subject = row_facts(db, version, page, unit, reading, blocks[reading["citation"]["block"]],
                                    counts, parent, sector_id)
             subjects.append(subject)
+            if reading["fields"]["Type"].strip().casefold()=="multipitch":
+                multipitch[subject]=(e,entry)
             if proof := unnamed.get((entry["place"], entry["label"])):
                 unnamed_by_subject[subject] = proof
             table_grades[subject] = reading["fields"]["Grade"]
@@ -432,6 +435,10 @@ def main():
             for e, subject, ref, marks in by_subject:
                 cite, values = visual_fields(photo, plate, ref, marks, rgb)
                 fields_for(db, version, image_unit, e, subject, cite, values, counts, placement=photo["sha256"])
+                if subject in multipitch and "topo_line" in values:
+                    line=next((x for x in plate["reading"]["lines"] if x["label"]==ref["label"] and x.get("pitchSegments")),None)
+                    if line:
+                        pitch_views.setdefault(subject,[]).append((image_unit,cite,values,line))
                 grade = grades.get(ref["label"])
                 if grade:
                     left, top, right, bottom = grade["box"]
@@ -447,6 +454,9 @@ def main():
                                    {"source_grade_finding": finding}, counts, placement=photo["sha256"])
                     source_grades.append({"slot":slot,"subject":subject,"label":ref["label"],"photoGrade":grade["grade"],
                                           "legendGrade":ref["grade"],"originalSha256":photo["sha256"],"box":grade["box"]})
+        from website_pitch_records import stage as stage_pitches
+        pitch_parents,pitch_names=stage_pitches(db,version,unit,multipitch,pitch_views,counts,fields_for)
+        unnamed_by_subject.update(pitch_names)
         for slot, plate in plates.items():
             guide_map = printed_access_map(photo_archive(plate), plate, {e["place"] for e in readings["tableClimbs"]})
             if guide_map:
@@ -500,6 +510,29 @@ def main():
         return [{"climbId": item["id"], "assemblyId": sealed.get(item["id"]), "errors": item["errors"]}
                 for item in rebuilt]
     delivery = reconcile_deliveries(args.source_id, args.version_id, delivery, rebuild)
+    if pitch_parents:
+        # A pitch can reference a route the receiver already owns. The route's
+        # complete sequence can then reference the individually acknowledged pitches.
+        route_ids={c["subjectId"]:c["id"] for c in candidates if c["subjectId"] in set(pitch_parents.values())}
+        for dependent in (True, False):
+            fresh=climb_assembly.snapshot(args.source_id)
+            held={r["id"] for r in fresh["imports"]}
+            children={c["subjectId"]:c["id"] for c in candidates if c["subjectId"] in pitch_parents}
+            selected=({child for child,parent in pitch_parents.items() if route_ids.get(parent) in held}
+                      if dependent else {parent for child,parent in pitch_parents.items() if children.get(child) in held})
+            if not selected:
+                continue
+            while True:
+                batch,seals=assemble(version,fresh,rows,evidence,settled,photos,pending,selected)
+                if not check_names(args.version_id,batch,unnamed_by_subject,name_checks):
+                    break
+            by_id.update((c["id"],c) for c in batch)
+            sent=deliver(args.version_id,climb_ids=list(seals),current=seals)
+            sent=reconcile_deliveries(args.source_id,args.version_id,sent,rebuild)
+            for key in ("pending","posts"):
+                delivery[key]+=sent[key]
+            for key in ("receipts","refusals","rebuilt"):
+                delivery.setdefault(key,[]).extend(sent.get(key,[]))
     candidates = list(by_id.values())
     after = climb_assembly.snapshot(args.source_id)
     with connect() as db:

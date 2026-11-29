@@ -111,8 +111,9 @@ def published_rows(items):
 
 
 def caption_rows(caption):
-    for line in caption.splitlines():
-        found = NUMBERED.match(line.strip())
+    lines = [line.strip() for line in caption.splitlines()]
+    for index, line in enumerate(lines):
+        found = NUMBERED.match(line)
         if not found:
             continue
         label, body = found.groups()
@@ -124,10 +125,25 @@ def caption_rows(caption):
             has_grade = sep and GRADE.fullmatch(last)
             name, grade = (first.rstrip(" -"), last) if has_grade else (body.strip(), "")
         # Featured lists print the length alongside the name and the grade below.
-        name = re.sub(r"\s*\(\d+\s*m\)\s*$", "", name).strip()
+        length = re.search(r"\s*\(\d+\s*m\)\s*$", name)
+        quote = line
+        if length and not grade:
+            # In a featured list the date and grade occupy the following lines.
+            continuation = []
+            for part in lines[index+1:index+8]:
+                if NUMBERED.match(part):
+                    break
+                if part:
+                    continuation.append(part)
+            if len(continuation) >= 2 and re.fullmatch(r"(?:\d{1,2}/\d{1,2}/\d{4}|[^\W\d_]+\s+\d{4}|\d{4})", continuation[0]):
+                printed = " ".join(continuation[1:])
+                if re.match(r"^(?:[1-9][abcа][+-]?|[IVX]+|A[0-5])(?:\s|[,;/+(]|$)", printed, re.I):
+                    grade = printed
+                    quote = "\n".join([line, *continuation])
+        name = name[:length.start()].strip() if length else name.strip()
         if name:
             yield {"label": label, "name": None if semantics.placeholder(name) else name,
-                   "grade": grade, "quote": line.strip()}
+                   "grade": grade, "quote": quote}
 
 
 def name_variant(entry, item):

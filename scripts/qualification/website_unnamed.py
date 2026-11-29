@@ -101,6 +101,23 @@ def check_names(version, candidates, readings, tried):
                 continue
             climb = data["climb"]
             proof = by_id[climb["id"]]
+            if "pitch" in proof:
+                if climb.get("kind")!="PITCH" or not proof["routeName"] or not proof["views"]:
+                    continue
+                source_pages={p["sha256"] for p in data["scopeManifest"]}
+                evidence={p["sha256"]:p["id"] for p in data["evidence"]}
+                table_languages={r["language"] for r in proof["tableCitations"]}
+                if len(table_languages)<2 or not evidence or not source_pages<=set(proof["originals"]) or not evidence.keys()<=source_pages:
+                    continue
+                secondary=unit["kind"]=="climb_verify_absence"
+                basis="numbered photo legend and the station-to-station drawing" if secondary else "bilingual route table and its pitch-grade cell"
+                reason=f"The {basis} identifies pitch {proof['pitch']} of {proof['routeName']} by position and grade {proof['grade']}, without a separate pitch name."
+                answer={"method":"numbered-stations" if secondary else "publisher-pitch-list","sourceEvidence":proof,
+                        "assessments":[{"element":"name","status":"ABSENT","reason":reason,"pageIds":list(dict.fromkeys(evidence.values()))}]}
+                climb_assessment.commit(db,unit,answer,dispatch=False)
+                tried[key]={"climbId":climb["id"],"check":unit["kind"],"sourceEvidence":proof}
+                done=True
+                continue
             context = [v for v in climb.get("context", []) if v["kind"] == "CLIFF" and v["name"] == proof["place"]]
             originals = {proof["pt"], proof["en"], proof["photo"]}
             scope = {p["sha256"] for p in data["scopeManifest"]}

@@ -53,6 +53,13 @@ function envelope(candidate:Candidate,input:AssemblyInput,version:string,sha:str
     sources:[{sourceDocumentId:version,sha256:sha}],releaseContextIds:[],retireLegacyContext:candidate.retireLegacyContext};
 }
 describe('producer-owned climb assembly',()=>{
+  it('preserves an explicitly unknown multipitch sequence on the owner route',()=>{
+    const f=fixture();
+    f.input.rows.push(f.row('climb','pitch_sequence',{schemaVersion:1,pitchSourceSubjectIds:[],sequenceComplete:false,statedPitchCount:null}));
+    for(const r of f.input.rows)if(r.fact.sourceSubjectId===f.ids.climb)r.fact.subjectKind='route';
+    const route=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    expect(route.records[0]?.fields.route).toMatchObject({pitchIds:[],pitchSequenceComplete:false,statedPitchCount:null});
+  });
   it('preserves the owner review status through validation and refuses unknown values',()=>{
     const f=fixture();
     const climb=assembleClimb({...f.input,climbSubjectId:f.ids.climb});

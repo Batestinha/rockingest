@@ -31,10 +31,22 @@ def inspect_original(raw, original_sha, gallery, *, type_specimens=None):
             return {**out, "reading":"no_numbered_text_legend"}
         rgb = np.asarray(photo.convert("RGB"))
     reading = numbered_routes(rgb,printed_discs(rgb),original_sha=original_sha,legend=legend,placement=gallery["slug"])
+    from website_pitch_topo import pitch_grades, pitch_lines
+    multipart = {r["label"] for r in legend if pitch_grades(r["grade"])}
     if reading.get("detectorRecipe") and reading["lines"]:
         from website_panorama import pitch_plate, read_panorama
         if pitch_plate(legend,reading["marks"]):
-            return {**out,"reading":"coloured_route_marks",**reading,**read_panorama(rgb,reading,legend,type_specimens)}
+            reading.update(read_panorama(rgb,reading,legend,type_specimens))
+            if multipart:
+                complete = pitch_lines(rgb, {**reading,"originalSha256":original_sha}, legend)
+                reading["lines"] = [line for line in reading["lines"] if line["label"] not in multipart] + complete
+                solved = {line["label"] for line in complete}
+                for label in sorted(multipart-solved):
+                    foot = max((m for m in reading["marks"] if m.get("label")==label),key=lambda m:m["y"],default=None)
+                    if foot:
+                        reading["held"].append({"label":label,"code":"unresolved_pitch_sequence",
+                                                "point":[foot["x"],foot["y"]],"originalSha256":original_sha})
+            return {**out,"reading":"coloured_route_marks",**reading}
         from website_printed_grades import printed_annotations
         try:
             reading["printing"] = printed_annotations(rgb,reading["marks"])

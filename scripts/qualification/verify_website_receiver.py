@@ -127,7 +127,8 @@ def verify_numbered_face(args,ref,records,imports,latest,sector,media_body,all_m
              and v["parentId"]==sector["id"]]
     if len(rocks)>1:
         raise ValueError("Numbered rock has multiple owner identities")
-    candidates = [records[c] for c in imports if rocks and records[c]["parentId"]==rocks[0]["id"]]
+    candidates = [records[c] for c in imports if rocks and records[c]["parentId"]==rocks[0]["id"]
+                  and records[c]["kind"]==ref.get("kind","PROBLEM")]
     if not candidates:
         return []
     previews = {}
@@ -261,6 +262,9 @@ def verify(args):
         receipt = received["receipt"]
         assert (int(heads[cid]["revision"]), receipt["climbId"], receipt["payloadSha256"]) == (
             received["revision"], cid, received["payloadSha256"])
+    all_imports,all_latest=imports,latest
+    imports={k:v for k,v in imports.items() if records[k]["kind"]!="PITCH"}
+    latest={k:v for k,v in latest.items() if k in imports}
     frame = drawing["coordinateFrame"]
     scale = np.array([frame["width"],frame["height"]])
     tolerance = frame["distanceTolerancePixels"]
@@ -373,6 +377,11 @@ def verify(args):
     numbered_checks = verify_numbered_face(args,numbered,records,imports,latest,sector,media_body,all_media,tapes,
             {"sourceVersionId":trial["sourceVersionId"],"originalSha256":trial["sourceArchiveSha256"]})
     checked.extend(numbered_checks)
+    pitch_audit=[]
+    if getattr(args,"multipitch",False):
+        from verify_website_pitches import audit
+        pitch_audit=audit(args,records,all_imports,all_latest,sector,media_body,all_media,tapes,publication_check)
+        checked.extend(v for v in pitch_audit if v["matchesReference"])
     bindings = list(checked)
     cohort_delivered = []
     if panorama:
@@ -405,6 +414,7 @@ def verify(args):
                     any(v["number"]=="1" and any(p["slot"]==10 and p["passed"] for p in v["appearances"])
                         for v in numbered_checks))
     return {**result, "status":status, "checked":checked, "restrictions":sector["description"],
+            "multipitchAudit":pitch_audit, "nativePitchReceipts":len(all_imports)-len(imports),
             "verifiedReceiverClimbs":verified,"eightClimbMilestonePassed":milestone,
             "panoramaReceiverMilestonePassed":new_gate,"priorLineOnlyDelivered":len(cohort_delivered),
             "priorLineOnlyReceiverIdentities":cohort_delivered,
@@ -419,6 +429,7 @@ if __name__ == "__main__":
     for n in ("gold","archive","snapshot","deliveries","output","ca","projection-token","rockdev-token"):
         parser.add_argument("--"+n,type=Path,required=True)
     parser.add_argument("--catalog",required=True)
+    parser.add_argument("--multipitch",action="store_true")
     parser.add_argument("--rockdev",required=True)
     parser.add_argument("--tapes",type=Path)
     parser.add_argument("--foreground",type=Path,help="Verify source grade readings and reconcile all delivered subject IDs")

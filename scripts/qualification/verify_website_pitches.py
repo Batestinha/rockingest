@@ -1,0 +1,121 @@
+"""Compare the twelve source entries to delivered records and score the two frozen complete traces."""
+import hashlib
+import io
+import json
+from pathlib import Path
+from zipfile import ZipFile
+
+import cv2
+import numpy as np
+from PIL import Image
+
+from website_photo_reference import ordered_line_error
+
+
+REFERENCE_SHA="81cbdb1ac9533aa2232bda39923b171cc4e093eec40f4159ffed17502ade9e71"
+
+
+def clean_check(original,clean,plate,route):
+    size=tuple(plate["frame"])
+    def pixels(data):
+        with Image.open(io.BytesIO(data)) as im:
+            return np.asarray(im.convert("RGB").resize(size,Image.Resampling.LANCZOS),np.int16)
+    a,b=pixels(original),pixels(clean)
+    region=np.zeros(a.shape[:2],np.uint8)
+    cv2.polylines(region,[np.round(route["points"]).astype(np.int32)],False,1,4)
+    green=lambda x:(x[:,:,1]>x[:,:,0]+25)&(x[:,:,1]>x[:,:,2]+16)
+    selected=green(a)&(region!=0)
+    fraction=float(green(b)[selected].mean()) if selected.any() else None
+    errors=[]
+    for x,y in plate["naturalRockControls"]:
+        roi=np.s_[round(y)-2:round(y)+3,round(x)-2:round(x)+3]
+        errors.append(round(float(np.abs(a[roi]-b[roi]).mean()),3))
+    return {"remainingRouteInk":fraction,"naturalRockMeanErrors":errors,
+            "passed":fraction is not None and fraction<=.15 and all(v<=5 for v in errors)}
+
+
+def audit(args,records,imports,latest,sector,media_body,media,tapes,publication_check):
+    raw=(args.gold/"cabo-espinhaco-multipitch-v1.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest()!=REFERENCE_SHA:
+        raise ValueError("Multipitch reference differs from the original freeze")
+    ref=json.loads(raw)
+    originals={}
+    with ZipFile(args.archive) as archive:
+        for plate in ref["plates"]:
+            buf=archive.read("sha256/"+plate["sha256"])
+            if hashlib.sha256(buf).hexdigest()!=plate["sha256"]:
+                raise ValueError("Wrong source photograph")
+            with Image.open(io.BytesIO(buf)) as im:
+                originals[plate["slot"]]=np.asarray(im.convert("RGB").resize((270,180),Image.Resampling.LANCZOS),np.int16)
+    def body(m):
+        path="/v1/rockdev-projections/source-maps/"+m["assetId"]+"/"+m["sha256"]
+        return media_body(args.catalog,path,args.projection_token)
+    by_original={}
+    for r in records.values():
+        for m in r["media"]:
+            if (m.get("imageView") or {}).get("role")!="ORIGINAL" or m["sha256"] in by_original:
+                continue
+            with Image.open(io.BytesIO(body(m))) as im:
+                sample=np.asarray(im.convert("RGB").resize((270,180),Image.Resampling.LANCZOS),np.int16)
+            matches=[slot for slot,img in originals.items() if np.abs(sample-img).mean()<3]
+            by_original[m["sha256"]]=matches[0] if len(matches)==1 else None
+    cliffs={v["id"] for v in records.values() if v["kind"]=="CLIFF" and v["name"]==ref["subsector"] and v["parentId"]==sector["id"]}
+    checks=[]
+    for number,expected in ref["routes"].items():
+        owners=[r for k,r in records.items() if k in imports and r["kind"]=="ROUTE" and
+                r["parentId"] in cliffs and r["name"]==expected["name"]]
+        out={"subsector":ref["subsector"],"number":number,"name":expected["name"],"owners":len(owners),
+             "expectedViews":expected["views"],"appearances":[],"missingAppearances":list(expected["views"]),"matchesReference":False}
+        checks.append(out)
+        if len(owners)!=1:
+            continue
+        record=owners[0];cid=record["id"];out.update(climbId=cid,deliveryId=latest[cid]["idempotencyKey"])
+        clean={m["assetId"]:m for m in record["media"] if (m.get("imageView") or {}).get("role")=="CLEANED"}
+        source={m["sha256"]:m for m in record["media"] if (m.get("imageView") or {}).get("role")=="ORIGINAL"}
+        seen=[]
+        for line in record["climb"]["drawings"]:
+            m=clean.get(line["photoId"])
+            if not m or m["sha256"]!=line["photoSha256"]:
+                out["appearances"].append({"issue":"unmatched_cleaned_photo"});continue
+            orig=source[m["imageView"]["originalSha256"]];slot=by_original[orig["sha256"]]
+            seen.append(slot)
+            plate=next((p for p in ref["plates"] if p["slot"]==slot and number in p["routes"]),None)
+            obs={"slot":slot,"printedLabel":line.get("label"),"passed":False};out["appearances"].append(obs)
+            if not plate:
+                continue
+            route=plate["routes"][number]
+            if line.get("label")!=route["localLabel"]:
+                obs["issue"]="incorrect_photo_local_identity";continue
+            if "points" not in route:
+                obs["presenceConfirmed"]=True;continue
+            frame=np.array(plate["frame"]);tol=ref["tolerancePixels"]
+            points=np.array([[v["x"],v["y"]] for v in line["points"]])*frame
+            obs["ownerDrawingErrorPixels"]=ordered_line_error(route["points"],points,tol)
+            data=body(m)
+            obs["cleanup"]=clean_check(body(orig),data,plate,route)
+            with Image.open(io.BytesIO(data)) as im:size=im.size
+            png=args.png_dir/(plate["sha256"]+".png") if args.png_dir else None
+            if args.png_dir:
+                (args.png_dir/("clean-"+m["sha256"]+".jpg")).write_bytes(data)
+            publication_check(obs,args,media_body,media,m,cid,size,route["points"],frame,tol,tapes,png=png)
+            pub=obs.get("publication",{})
+            obs["passed"]=(obs["ownerDrawingErrorPixels"] is not None and obs["ownerDrawingErrorPixels"]<=tol
+                and obs["cleanup"]["passed"] and obs.get("nativeRecording",{}).get("passed",False)
+                and all(pub.get(k) is not None and pub[k]<=tol for k in ("inkError","bottomAnchorError")))
+        out["missingAppearances"]=sorted(set(expected["views"])-set(seen))
+        structure=record["route"];pitch_ids=structure["pitchIds"]
+        pitches=[records.get(k) for k in pitch_ids]
+        out["statedPitchCount"]=structure["statedPitchCount"]
+        out["pitchSequenceComplete"]=structure["pitchSequenceComplete"]
+        out["pitches"]=[{"id":p["id"],"ownerRoute":p["climb"]["routeId"],
+                         "free":(p.get("grade") or {}).get("value"),"aid":p["roped"]["aidGrade"]} for p in pitches if p]
+        if number not in (ref["development"],ref["transfer"]):
+            continue
+        grades=[("7a","A0") if g=="A0 (7a)" else (g,None) for g in expected["pitchGrades"]]
+        out["pitchOrderPassed"]=bool(structure["pitchSequenceComplete"] and len(pitches)==structure["statedPitchCount"]==len(grades)
+                and len(set(pitch_ids))==len(grades) and all(p and p["id"] in imports and p["kind"]=="PITCH" and
+                p["climb"]["routeId"]==cid and ((p.get("grade") or {}).get("value"),p["roped"]["aidGrade"])==grade
+                for p,grade in zip(pitches,grades)))
+        out["matchesReference"]=bool(out["pitchOrderPassed"] and sorted(seen,key=str)==sorted(expected["views"],key=str)
+                and all(v["passed"] for v in out["appearances"]))
+    return checks

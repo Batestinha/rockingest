@@ -21,6 +21,26 @@ from website_photo_reference import score_readings
 
 
 class ForegroundWebsiteTests(unittest.TestCase):
+    def test_featured_caption_preserves_local_number_and_pitch_qualifiers(self):
+        from rockingest_engine.web_sector_reading import caption_rows
+        from website_pitch_topo import pitch_grades
+        from website_pitch_records import grade_fields
+        rows=list(caption_rows("Selected routes\n2\tNorth slab (60 m)\nMay 1987\n6b, A0 (7a), 5c\n3\tEast wall (20 m)\n1989\n6a"))
+        self.assertEqual([(r["label"],r["name"],r["grade"]) for r in rows],
+                         [("2","North slab","6b, A0 (7a), 5c"),("3","East wall","6a")])
+        self.assertEqual(pitch_grades(rows[0]["grade"]),["6b","A0 (7a)","5c"])
+        self.assertEqual(grade_fields("A0 (7a)"),{"aid_grade":"A0","grade":"7a","grade_system":"FRENCH"})
+        self.assertEqual(pitch_grades("Proj. (8c?)"),[])
+
+    def test_table_sequence_without_station_evidence_stays_incomplete(self):
+        from website_pitch_records import stage
+        write=MagicMock()
+        entity={"citation":{"locator":{}}}
+        db=MagicMock()
+        children,_=stage(db,{},None,{"parent":(entity,{"table":[{"fields":{"Grade":"6a, 6b"}}]})},{},{},write)
+        self.assertFalse(children)
+        self.assertEqual(write.call_args.args[6]["pitch_sequence"],{"schemaVersion":1,"pitchSourceSubjectIds":[],
+                          "sequenceComplete":False,"statedPitchCount":None})
     def test_rock_highlights_do_not_authorize_a_panorama_grade(self):
         photo = np.full((180,290,3),(171,145,125),np.uint8)
         cv2.line(photo,(55,141),(55,28),(224,30,43),3)

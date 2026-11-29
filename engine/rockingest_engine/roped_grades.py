@@ -48,6 +48,7 @@ ROMAN_NOTE = ('Derived from the printed grade «{printed}»: this source writes 
 AID_GRADE = r'A[0-5][+-]?'
 FREE_AID = (re.compile(rf'^(?P<free>{FREE})\s*/\s*(?P<aid>{AID_GRADE})$'),
             re.compile(rf'^(?P<aid>{AID_GRADE})\s*/\s*(?P<free>{FREE})$'),
+            re.compile(rf'^(?P<aid>{AID_GRADE})\s*\(\s*(?P<free>{FREE})\s*\)$'),
             re.compile(rf'^(?P<free>{FREE})\s*\(\s*(?P<aid>{AID_GRADE})\s*\)$'))
 SYSTEM_NOTE = ('Derived from the printed grade «{printed}»: a number with a, b or c is a French route grade. '
                'The source does not name its grade scale.')

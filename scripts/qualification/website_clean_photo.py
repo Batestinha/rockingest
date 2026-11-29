@@ -98,7 +98,21 @@ def clean(original, group, plate, grades):
     panorama = "panorama" in reading
     if panorama:
         from website_panorama import panorama_mask, verify_clean
-        mask = panorama_mask(rgb,reading,[v.get("label") for v in group["lines"]])
+        requested = []
+        for drawing in group["lines"]:
+            number=drawing.get("label")
+            measured=lines.get(number)
+            if not measured:
+                raise ValueError("Drawing has no source route")
+            if measured.get("pitchSegments"):
+                points=[[p["x"],p["y"]] if isinstance(p,dict) else list(p) for p in drawing["points"]]
+                alternatives=[measured["points"],*measured["pitchSegments"]]
+                if not any(len(path)==len(points) and np.allclose(path,points,rtol=0,atol=.00001) for path in alternatives):
+                    raise ValueError("Pitch drawing differs from its measured source segment")
+            elif number in requested:
+                raise ValueError("Repeated drawing for a source route")
+            requested.append(number)
+        mask = panorama_mask(rgb,reading,list(dict.fromkeys(requested)))
     else:
         mask = solid_plate_mask(rgb,reading,grades,group) if solid else np.zeros((h,w),np.uint8)
     for number, line in (() if solid else lines.items()):

@@ -487,7 +487,7 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
         .sort((a,b)=>a.order-b.order).map(p=>p.id);
       const retained=pitches.filter(s=>available(s,'PITCH'));
       climb.fields.route={...climb.fields.route,pitchIds:retained.map(canonical),
-        pitchSequenceComplete:pitches.length===0?(!count||count===1):retained.length===pitches.length&&(ordered?.sequenceComplete??count===pitches.length),
+        pitchSequenceComplete:pitches.length===0?(ordered?.sequenceComplete??(!count||count===1)):retained.length===pitches.length&&(ordered?.sequenceComplete??count===pitches.length),
         statedPitchCount:ordered?.statedPitchCount??(Number.isInteger(count)&&count>0&&count<=100?count:null)};
     }
     if(kind==='PROBLEM'&&value(subjectId,VARIANT_OF_FIELD)){
