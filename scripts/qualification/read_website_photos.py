@@ -33,7 +33,12 @@ def inspect_original(raw, original_sha, gallery):
     reading = numbered_routes(rgb,printed_discs(rgb),original_sha=original_sha,legend=legend,placement=gallery["slug"])
     if reading.get("detectorRecipe") and reading["lines"]:
         from website_printed_grades import printed_annotations
-        reading["printing"] = printed_annotations(rgb,reading["marks"])
+        try:
+            reading["printing"] = printed_annotations(rgb,reading["marks"])
+        except ValueError as exc:
+            if str(exc)!="numbered_photo_print_inventory_limit":
+                raise
+            reading.update(printing=[],printingIssue={"code":str(exc),"originalSha256":original_sha})
     return {**out,"reading":"coloured_route_marks",**reading}
 
 

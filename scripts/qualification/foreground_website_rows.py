@@ -340,17 +340,21 @@ def main():
     cross_listings, table_grades = [], {}
     map_audit, printed_maps, source_grades, complete_plates = None, [], [], {}
     supplemental_pages, unnamed_by_subject = [], {}
-    with connect() as db, ZipFile(blobs.path(args.sha256)) as archive, (
+    primary = next((pair for pair in docs if pair[1]["url"] == args.sector_url), None)
+    if not primary:
+        raise ValueError("Missing primary-language page")
+    # Image/OCR work can take minutes. Finish it before opening the native
+    # proposal transaction, including on a replay with retained readings.
+    with ZipFile(blobs.path(args.sha256)) as archive, (
             ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as supplement:
-        primary = next((pair for pair in docs if pair[1]["url"] == args.sector_url), None)
-        if not primary:
-            raise ValueError("Missing primary-language page")
-        archive_pages = {d["url"]:(*register_page(db, version, d, index), {b["key"]:b for b in d["blocks"]})
-                         for index,d in [*docs,*overviews]}
-        page, unit, blocks = archive_pages[args.sector_url]
         plates = checked_plates(args.gallery_readings, (hashlib.sha256(manifest_bytes).hexdigest(), manifest),
                                 primary[1], supplement, archive=archive, supplement_sha=args.gallery_supplement_sha256,
                                 source_sha=args.sha256)
+    with connect() as db, ZipFile(blobs.path(args.sha256)) as archive, (
+            ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as supplement:
+        archive_pages = {d["url"]:(*register_page(db, version, d, index), {b["key"]:b for b in d["blocks"]})
+                         for index,d in [*docs,*overviews]}
+        page, unit, blocks = archive_pages[args.sector_url]
         def photo_archive(plate):
             return supplement if plate["supplementReceipt"] else archive
         for slot, plate in plates.items():

@@ -252,9 +252,16 @@ def numbered_photo(image, digest, labels, citations):
             xy = lambda point: [round((point[0]+x)/w,7),round((point[1]+y)/h,7)]
             local = [((u-x,v-y),r,m) for (u,v),r,m in members]
             edges,neighbors,anchors = {},{},{}
+            limit = None
             if cc and area < .16*w*h:
                 crop = ids[y:y+height,x:x+width] == cc
-                edges,neighbors,anchors = stroke_network(crop,local)
+                try:
+                    edges,neighbors,anchors = stroke_network(crop,local)
+                except ValueError as exc:
+                    if str(exc) not in ("numbered_photo_graph_limit","Stroke skeleton exceeds bounded graph size",
+                                        "Stroke thinning did not converge within its iteration bound"):
+                        raise
+                    limit = str(exc)
             numbered,positions = defaultdict(set),defaultdict(list)
             for center,r,m in local:
                 node = anchors.get(m["index"])
@@ -265,7 +272,9 @@ def numbered_photo(image, digest, labels, citations):
                 nodes = [p for p,_,_ in observed if p is not None]
                 where = observed[0][2]
                 path = None
-                if not re.fullmatch(r"\d+(?:\.\d+)?",label) or not all(m.get("verified") for _,m,_ in observed):
+                if limit:
+                    issue = limit
+                elif not re.fullmatch(r"\d+(?:\.\d+)?",label) or not all(m.get("verified") for _,m,_ in observed):
                     issue = "unverified_number"
                 elif len(occurrences[label]) != 1 or len(set(nodes)) != len(observed) or not nodes:
                     issue = "disconnected_numbered_markers"

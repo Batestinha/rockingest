@@ -34,7 +34,7 @@ def printed_annotations(rgb, marks):
     glyphs = keep[ids].astype(np.uint8)
     joined = cv2.dilate(glyphs,np.ones((max(1,round(.16*r)),max(1,round(1.22*r))),np.uint8))
     _,groups,boxes,_ = cv2.connectedComponentsWithStats(joined)
-    annotations = []
+    locations = []
     for i,(x,y,bw,bh,_) in enumerate(boxes[1:],1):
         if bw < 1.3*r or bh < .55*r or bh > 2.45*r:
             continue
@@ -42,11 +42,14 @@ def printed_annotations(rgb, marks):
         letters = np.unique(ids[y:y+bh,x:x+bw][crop])
         if len(letters)<2 or sum(stats[k,3]>.49*r for k in letters) < 2:
             continue
-        if len(annotations)>=80:
+        if len(locations)>=80:
             raise ValueError("numbered_photo_print_inventory_limit")
         ys,xs = np.nonzero(crop)
         x0,x1,y0,y1 = xs.min(),xs.max()+1,ys.min(),ys.max()+1
         glyph = crop[y0:y1,x0:x1].astype(np.uint8)
+        locations.append((glyph,[(x+x0)/w,(y+y0)/h,(x+x1)/w,(y+y1)/h]))
+    annotations = []
+    for glyph,box in locations:
         patch = cv2.resize((1-glyph)*255,(max(1,round(glyph.shape[1]*54/glyph.shape[0])),54),
                            interpolation=cv2.INTER_CUBIC)
         field = cv2.copyMakeBorder(patch,12,12,12,12,cv2.BORDER_CONSTANT,value=255)
@@ -64,8 +67,7 @@ def printed_annotations(rgb, marks):
             if ANNOTATION.fullmatch(grade_key(second)):
                 text = second
         recognized = bool(ANNOTATION.fullmatch(grade_key(text)))
-        annotations.append({"text":text,"recognized":recognized,
-                            "box":[(x+x0)/w,(y+y0)/h,(x+x1)/w,(y+y1)/h]})
+        annotations.append({"text":text,"recognized":recognized,"box":box})
     return annotations
 
 
