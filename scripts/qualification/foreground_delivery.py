@@ -51,13 +51,16 @@ def producer_seals():
             thread.join()
 
 
-def deliver(version, *, climb_id=None, current=None):
+def deliver(version, *, climb_id=None, climb_ids=None, current=None):
+    if climb_id is not None and climb_ids is not None:
+        raise ValueError("choose either one climb or a batch")
+    selected=[climb_id] if climb_id is not None else None if climb_ids is None else sorted(climb_ids)
     with connect() as db:
         if owner_deliveries_paused(db):
             raise RuntimeError("owner deliveries are paused")
         rows=db.execute("""SELECT * FROM climb_outbox WHERE version_id=%s
-            AND state IN ('pending','waiting') AND (%s::text IS NULL OR climb_id=%s)
-            ORDER BY climb_id,revision""",(version,climb_id,climb_id)).fetchall()
+            AND state IN ('pending','waiting') AND (%s::text[] IS NULL OR climb_id=ANY(%s::text[]))
+            ORDER BY climb_id,revision""",(version,selected,selected)).fetchall()
     result={"pending":len(rows),"posts":0,"receipts":[],"refusals":[],"reassemble":[]}
     if not rows:
         return result

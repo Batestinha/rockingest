@@ -1,5 +1,6 @@
 import unittest
 import math
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -102,6 +103,26 @@ class PrintedGuideTests(unittest.TestCase):
         result=positions(anchors,marks,{"A","B","C"},legend)
         self.assertAlmostEqual((result["C"]["longitude"]+9)*metres_per_degree,20,places=2)
         self.assertAlmostEqual(result["C"]["latitude"],40,places=6)
+
+    def test_shared_context_refusals_recompile_together_and_one_collision_retries_alone(self):
+        import foreground_boulder_guide as guide
+        ids={"one","two","held"}
+        def refusal(climb,previous):
+            return dict(climbId=climb,id=previous,code="climb_owner_changed")
+        first=dict(pending=3,posts=3,receipts=[],refusals=[refusal(i,"old-"+i) for i in ids],reassemble=list(ids))
+        batch=dict(pending=2,posts=2,receipts=[dict(id="ok-one",climbId="one")],
+                   refusals=[refusal("two","second-two")],reassemble=["two"])
+        last=dict(pending=1,posts=1,receipts=[dict(id="ok-two",climbId="two")],refusals=[],reassemble=[])
+        def assemble(*args,only_climbs):
+            return {},[dict(climbId=i,assemblyId="assembly-"+i,errors=["unverified"] if i=="held" else []) for i in only_climbs]
+        with patch.object(guide.climb_assembly,"snapshot",return_value={"imports":[]}), \
+                patch.object(guide,"assemble",side_effect=assemble) as compiled, \
+                patch.object(guide,"deliver",side_effect=[first,batch,last]) as sent:
+            result=guide.deliver_ready("source","version",[],{"sharedRouteChecks":{"policy":POLICY}},[],{},assemblies=[])
+        self.assertEqual([c.kwargs["only_climbs"] for c in compiled.call_args_list],[ids,{"two"}])
+        self.assertEqual([set(c.kwargs["climb_ids"]) for c in sent.call_args_list[1:]], [{"one","two"},{"two"}])
+        self.assertEqual(result["refusals"],[{"climbId":"held","code":"unverified"}])
+        self.assertEqual([v["climbId"] for v in result["receipts"]],["one","two"])
 
     def test_number_uses_the_lower_section_of_a_traverse(self):
         annotation={"width":100,"height":100}

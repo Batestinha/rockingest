@@ -60,6 +60,19 @@ score from 137 to 142 of 142 line appearances. The same Rockexplorer snapshot
 matched 133 of 140 numbered climbs under the corrected reference. Seven
 were still missing. [Both scores on the same inputs](docs/evidence/baia-five-photo-corrections-2026-11-29.json).
 
+Rockexplorer subsequently received all 140 numbered climbs and the named
+variant. In the first settled photo comparison, 139 numbered climbs passed.
+On Q4, the last native dash ended 10.02 page pixels from the printed route.
+A new drawing on the same climb reduced that distance to 4.93 pixels.
+The first check of the two original maps also found three boulders outside
+their reported positional uncertainty. [Photo and map measurements](docs/evidence/baia-native-endpoint-correction-2026-11-29.json).
+
+After the importer read the scale and north arrow on each original map,
+Rockexplorer accepted all 141 corrected deliveries. An independent client
+matched all 140 numbered climbs, the named variant, 142 published line
+appearances and all 34 approximate boulder locations. This isolated run
+started with 141 imports already present. [Full receiver comparison](docs/evidence/baia-full-receiver-comparison-2026-11-29.json).
+
 ## Product promise
 
 The agreed qualification required all three frozen sources to reach complete,

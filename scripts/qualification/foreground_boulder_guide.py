@@ -255,28 +255,42 @@ def deliver_ready(source, version, checked, observations, appearances, context, 
     replaced={e["climbId"]:e["id"] for e in result["refusals"] if e["climbId"] in changed}
     result["rebuilt"]=[]
     result["refusals"]=[e for e in result["refusals"] if e["climbId"] not in changed]
-    for climb in sorted(changed):
-        for _ in range(2):
+    # One owner change can invalidate dozens of sibling payloads. Compile all
+    # newly refused climbs against one fresh source graph. Only a climb that
+    # collides again needs its own final read immediately before its next POST.
+    batches=[changed] if changed else []
+    for attempt in range(2):
+        collided=set()
+        for group in batches:
             owner=climb_assembly.snapshot(source)
-            _,holds=assemble(source,version,owner,checked,observations,appearances,context,only_climbs={climb})
-            if holds and holds[0]["errors"]:
-                result["refusals"].append({"climbId":climb,"code":",".join(holds[0]["errors"])})
-                break
-            sent=deliver(version,climb_id=climb,current={r["climbId"]:r["assemblyId"] for r in holds if not r["errors"]})
+            _,holds=assemble(source,version,owner,checked,observations,appearances,context,only_climbs=group)
+            eligible={h["climbId"]:h["assemblyId"] for h in holds if not h["errors"]}
+            for h in holds:
+                if h["errors"]:
+                    result["refusals"].append({"climbId":h["climbId"],"code":",".join(h["errors"])})
+            for climb in group-{h["climbId"] for h in holds}:
+                result["refusals"].append({"climbId":climb,"code":"reassembly_did_not_seal"})
+            if not eligible:
+                continue
+            sent=deliver(version,climb_ids=eligible,current=eligible)
             result["posts"]+=sent["posts"]
             result["receipts"].extend(sent["receipts"])
-            result["rebuilt"].append({"climbId":climb,"supersededDeliveryId":replaced[climb],
-                                      "acceptedDeliveryIds":[r["id"] for r in sent["receipts"]]})
-            for refusal in sent["refusals"]:
-                if refusal["code"] in ("climb_owner_changed","climb_evidence_changed"):
-                    replaced[climb]=refusal["id"]
-            if not sent["reassemble"]:
-                result["refusals"].extend(sent["refusals"])
-                if not sent["pending"] and not any(row["id"]==climb for row in owner["imports"]):
+            retry=set(sent["reassemble"])
+            existing={v["id"] for v in owner["imports"]}
+            refused={v["climbId"] for v in sent["refusals"]}
+            for climb in eligible:
+                receipts=[v["id"] for v in sent["receipts"] if v["climbId"]==climb]
+                result["rebuilt"].append({"climbId":climb,"supersededDeliveryId":replaced[climb],
+                                          "acceptedDeliveryIds":receipts})
+                if not receipts and climb not in existing|refused|retry:
                     result["refusals"].append({"climbId":climb,"code":"reassembly_did_not_seal"})
-                break
-        else:
-            result["refusals"].extend(sent["refusals"])
+            for refusal in sent["refusals"]:
+                if refusal["climbId"] in retry:
+                    replaced[refusal["climbId"]]=refusal["id"]
+                if attempt==1 or refusal["climbId"] not in retry:
+                    result["refusals"].append(refusal)
+            collided.update(retry)
+        batches=[{climb} for climb in sorted(collided)]
     return result
 
 

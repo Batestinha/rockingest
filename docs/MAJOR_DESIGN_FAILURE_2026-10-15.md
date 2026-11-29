@@ -219,3 +219,42 @@ matched all 142 line appearances. The previous reference matched 137.
 The same Rockexplorer snapshot moved from 130 to 133 matching numbered
 entries. Both scores recorded seven missing entries. No import occurred
 between those two measurements. [Reference hashes, snapshot hash and both scores](evidence/baia-five-photo-corrections-2026-11-29.json).
+
+### Native brush endpoints and map positions
+
+The next published-photo comparison inspected the original, the cleaned
+background and RockDev's delivered PNG for each of 142 appearances. It passed
+139 of the 140 numbered climbs. The independent checker also read the
+attributed brush recording and positive native-layer pixel count for every
+appearance. This let it identify a climb's own ink on photos where siblings
+shared a colour.
+
+The two checks both found Q4. Its stored vector was within 3.01 page pixels
+of the hand trace. Its last dash ended in a gap, putting the printed end
+10.02 pixels from visible ink. RockDev corrected the native brush and compared
+the recordings on all 64 prepared photos. Thirty-nine needed a different
+recording. The republished Q4 kept its climb ID and per-photo number. Its
+maximum error was 4.93 pixels against the original ten-pixel tolerance.
+
+The two original guide maps also provided a check on published rock
+locations. The page and figure copies matched their source images. In a
+comparison using the printed scale bar, north arrow and named coordinates,
+boulders A, B and F on page 2 lay outside their reported uncertainty.
+The earlier importer had inferred scale from the distance between printed
+captions. [Measured Q4 revisions and three map findings](evidence/baia-native-endpoint-correction-2026-11-29.json).
+
+The revised map reader measured the scale bar and north arrow, then placed
+each labelled boulder relative to the named printed coordinates. Rockexplorer
+accepted 141 revisions during the 15-minute 59-second run. The receiver
+already held those 141 entries at its start. The largest difference from
+the map was 7.54 metres on page 2 and 2.48 metres on page 13. All 34
+boulders fell within their reported uncertainty and retained the printed
+layout. Both sectors and the area had the matching map page and figure.
+
+The independent comparison matched all 140 numbered records with zero missing,
+duplicate, incorrect or unexpected entries. It verified 118 complete entries,
+22 source name omissions and one additional named variant without a separate
+line. All 142 native line appearances matched both the rendered ink and the
+recording attributable to that climb. The access, parking, approach, safety
+and restriction checks passed. No model-provider calls were made. Production
+automation remained retired at this checkpoint. [Comparison by climb, drawing and boulder](evidence/baia-full-receiver-comparison-2026-11-29.json).

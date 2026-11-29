@@ -138,6 +138,9 @@ def published_image(args, by_id, rec, cleaned, frame, hand, ref, expected_size, 
 def inspect(args):
     ref=read_reference(args.gold)
     raw=read(args.owner,"/v1/climbing/sources/"+args.source+"/assembly-snapshot",args.owner_token,args.owner_ca,32*1024**2)
+    if args.snapshot_output:
+        with args.snapshot_output.open("xb") as target:
+            target.write(raw)
     source=json.loads(raw)
     by_id={r["record"]["id"]:r["record"] for r in source["records"]}
     expected=reference_photos(ref,args.pdf)
@@ -254,6 +257,7 @@ if __name__=="__main__":
     p.add_argument("--rockdev-token",type=Path)
     p.add_argument("--rockdev-ca",type=Path)
     p.add_argument("--map-controls",type=Path)
+    p.add_argument("--snapshot-output",type=Path,help="Keep the exact owner response for independent field and map comparisons")
     args=p.parse_args()
     if args.rockdev and not (args.rockdev_token and args.rockdev_ca):
         p.error("a RockDev read requires its token and CA")
