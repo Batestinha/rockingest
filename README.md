@@ -64,6 +64,15 @@ passed again. The deterministic import made zero model calls. The two-route
 milestone failed and production scheduling stayed retired.
 [Multipitch trial and original-photo comparisons](docs/evidence/cabo-espinhaco-multipitch-2026-11-29.json).
 
+On 30 November the Espinhaço multipitch recheck passed. A fresh Rockexplorer
+received 22 of 102 climbs. Imaginária and Lunática each passed on photos
+6, 7 and 8, including all three ordered pitch drawings, the published PNGs
+and the native recordings. That brought the independently verified count
+from six climbs to eight. The separate Miradouro test failed. Only photo 7
+arrived, its line exceeded tolerance, and its pitch sequence was incomplete.
+The deterministic run made zero model calls. Production scheduling stayed retired.
+[Receiver results and retained evidence](docs/evidence/cabo-espinhaco-multipitch-2026-11-30.json).
+
 The isolated Baía foreground trial on 28 November delivered zero of 140
 numbered climbs to Rockexplorer. Platform issued the automatic approvals, but
 Rockingest could not verify all the printed topo lines or deliver the photographs.

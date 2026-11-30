@@ -223,8 +223,9 @@ three ordered pitches, graded `6b+`, `A0 (7a)` and `6a+`. It preserved
 both the aid grade and the free alternative on the second pitch. All six
 individual pitch drawings on photos 6 and 7 passed the nine-pixel geometry
 check. The parent route's published PNG and native recording also passed on
-both photos. Photo 7 passed every check. On photo 6 one natural-rock
-sample changed by a mean of 34.12 intensity levels against a limit of 5.
+both photos. Photo 7 passed every check. On photo 6 the v1 scorer treated
+part of the printed `6b` as natural rock. That sample changed by a mean
+of 34.12 intensity levels against a limit of 5.
 Photo 8, which labelled Imaginária as 3, never reached the receiver.
 
 Lunática's first reserved test found the locally numbered line 4 on photo
@@ -246,6 +247,57 @@ climbs passed again. All 142 Baía appearances matched in the independent
 photo replay. The Cabo import recorded zero model attempts and zero spend.
 The two-route milestone failed. Production scheduling remained retired.
 [Receiver scores, missing views and original failure crops](evidence/cabo-espinhaco-multipitch-2026-11-29.json).
+
+### Espinhaço multipitch recheck, 30 November
+
+The v2 photo 6 control moved the bare-rock sample away from the printed
+`6b` and scored the lettering separately. Replaying Imaginária's saved
+receiver JPEGs reproduced the v1 score. On the same bytes the replacement
+rock sample changed by 0.387 intensity levels against a limit of 5. All six
+sampled white lettering pixels had been removed. Both previously published
+views then passed v2. The earlier run still lacked photo 8.
+[Versioned control](../scripts/qualification/gold/cabo-espinhaco-multipitch-v2.json)
+and [offline rescorer](../scripts/qualification/rescore_website_photo.py).
+
+The new foreground run started with zero receiver records and deliveries.
+It read all 43 placements, retained the 20 earlier climb identities, and
+delivered Lunática and #30. Rockexplorer received 22 of 102 source climbs
+and 14 separate pitch records. All six earlier controls passed again.
+Each of the two target routes passed independently on all three views.
+
+| Route | Printed labels on photos 6 / 7 / 8 | Largest parent-line error | Largest pitch-line error | Largest published PNG ink error |
+| --- | --- | ---: | ---: | ---: |
+| Lunática (#11) | 11 / 11 / 4 | 5.813 px | 6.276 px | 6.326 px |
+| Imaginária (#13) | 13 / 13 / 3 | 4.989 px | 7.668 px | 6.051 px |
+
+The tolerance was 9 pixels at a width of 1,000 pixels. Rockexplorer retained
+the pitch grades and order, including Imaginária's aid and free alternatives.
+The published route numbers, cleaned media and attributed native recordings
+passed on each view. On the actual photo 8 background, the sky-edge sample
+changed by 1.228 levels. All 471 sampled white pixels of `6b` and all 193
+of `V` were removed.
+
+Two obsolete envelopes for #30 lacked an owner receipt. One named stale
+shared fields, and the next referenced superseded area and region revisions.
+A fresh assembly obtained a receipt. Reposting its exact key and body before
+and after publication returned the identical receipt and left one owner
+identity for the route.
+
+Miradouro (#16) was frozen from the originals before implementation and
+scored separately. Photo 6 had no candidate line. Photo 7's second belay
+missed by 27.605 pixels. Its published ink missed by 10.521 pixels. Photo 8
+had a candidate line without the pitch boundaries. Only photo 7 reached
+the receiver and the route had no ordered pitch children. The first transfer
+score and all three original-photo comparisons were retained. One failed
+native recording initially interrupted the observer. The corrected observer
+recorded that failure and scored the same final publications.
+[Frozen Miradouro reference](../scripts/qualification/gold/cabo-espinhaco-miradouro-v1.json).
+
+The Baía regression matched 142 of 142 appearances with zero extras. The
+compiler passed 108 tests and the Python suites passed 88. The source run
+made zero model-provider calls. The eight-climb milestone passed. Full
+Espinhaço qualification and unattended production scheduling remained open.
+[Scores, commits, media hashes and evidence archive](evidence/cabo-espinhaco-multipitch-2026-11-30.json).
 
 The Baía foreground command accepted a numbered PDF up to 64 MiB. The
 frozen Cabo input was a 2,381,875,301-byte website archive. The held-out

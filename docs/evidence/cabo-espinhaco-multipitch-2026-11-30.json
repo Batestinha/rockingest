@@ -1,0 +1,736 @@
+{
+  "scope": "All 43 gallery placements in one isolated foreground import. The two-route milestone and the reserved transfer used separate scores.",
+  "candidateCommit": "bd6ab1f66396a09d50617b558ad737d4a4d620ca",
+  "observerCommit": "16509f0a36befb8049a0d6e68632f55af34a5456",
+  "referenceFreezeCommit": "60e1ec1e2e854935399062578a96bedaf9665f74",
+  "archiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "referenceSha256": {
+    "reference/cabo-espinhaco-miradouro-v1.json": "2cf7cf11a669572cee6aae9581b329b6eae5e0d9a5e9c969dcb0db24d008ac76",
+    "reference/cabo-espinhaco-multipitch-v1.json": "81cbdb1ac9533aa2232bda39923b171cc4e093eec40f4159ffed17502ade9e71",
+    "reference/cabo-espinhaco-multipitch-v2.json": "e2cd2f131e8e40ab6fb15cce71cd9ec7ca6ed4aebe5be8476dfa6b96030ab12f"
+  },
+  "frameWidth": 1000,
+  "tolerancePixels": 9,
+  "emptyReceiver": {
+    "observedAt": "2026-11-30T00:59:13.440111+00:00",
+    "records": 0,
+    "climbDeliveries": 0
+  },
+  "foregroundStart": "2026-11-30T01:17:24Z",
+  "foregroundEnd": "2026-11-30T01:28:52Z",
+  "publicationSettledAt": "2026-11-30T01:56:05.227978+00:00",
+  "sector": {
+    "expected": 102,
+    "received": 22,
+    "ownerMarkedComplete": 19,
+    "independentlyVerifiedAllViews": 8,
+    "separatePitchRecords": 14,
+    "additionalIdentities": [
+      [
+        "Espinhaço",
+        "11"
+      ],
+      [
+        "Espinhaço",
+        "30"
+      ]
+    ],
+    "status": "failed"
+  },
+  "twoRouteMilestone": {
+    "priorOwnerClimbsRetained": 20,
+    "priorIdentityRegressions": [],
+    "missingRequiredReceipts": [],
+    "requiredControlsPassed": 8,
+    "failedRequiredControls": [],
+    "passed": true
+  },
+  "reservedTransfer": {
+    "name": "Miradouro",
+    "number": "16",
+    "auditOutcome": "failed",
+    "matchesReference": false,
+    "missingAppearances": [
+      6,
+      8
+    ]
+  },
+  "routeComparisons": [
+    {
+      "number": "11",
+      "name": "Lunática",
+      "auditOutcome": "passed",
+      "matchesReference": true,
+      "owners": 1,
+      "pitchOrderPassed": true,
+      "missingAppearances": [],
+      "statedPitchCount": 3,
+      "appearanceChecks": [
+        {
+          "slot": 8,
+          "printedLabel": "4",
+          "passed": true,
+          "ownerDrawingErrorPixels": 5.813,
+          "pitchDrawingErrorsPixels": [
+            5.092,
+            6.137,
+            3.82
+          ],
+          "cleanup": {
+            "remainingRouteInk": 0.0,
+            "naturalRockMeanErrors": [
+              0.227,
+              0.36,
+              0.293
+            ],
+            "passed": true
+          },
+          "publication": {
+            "sha256": "8c54310637a5d94879d21fe9671eebf32a15a5f24d35238c6652d5878dbcb446",
+            "revisionId": "e70e4612-d6eb-4bd2-b569-8e8d69668062",
+            "ownerDisplayNumber": 5,
+            "startError": 1.392,
+            "bottomAnchorError": 1.392,
+            "inkError": 6.326
+          },
+          "nativeRecording": {
+            "recordingSha256": "ce859f8d19c657382ad9f0d13ca444b2a7e505ec34442f1fbc3f66d1be918cd2",
+            "nativeLineId": "cd6a14be-be97-4786-9c51-e57aa0c69882",
+            "semanticLayer": "0bafb326-d99e-4a8d-bb92-1d3bfdcd5f3e",
+            "appliedOperation": "e247d0fa-b541-401a-bebc-32ad6607f503",
+            "verifiedLayerPixels": 19627,
+            "nativeDabs": 255,
+            "orderedTraceError": 5.81337,
+            "maxDabCenterToGuide": 4.34708,
+            "maxGuideToAttributedBrush": 6.18431,
+            "passed": true
+          },
+          "issue": null,
+          "publicationIssue": null
+        },
+        {
+          "slot": 6,
+          "printedLabel": "11",
+          "passed": true,
+          "ownerDrawingErrorPixels": 3.128,
+          "pitchDrawingErrorsPixels": [
+            1.882,
+            4.779,
+            4.779
+          ],
+          "cleanup": {
+            "remainingRouteInk": 0.0,
+            "naturalRockMeanErrors": [
+              0.253,
+              0.173,
+              0.387
+            ],
+            "passed": true,
+            "printedGrade": {
+              "text": "6b",
+              "sourceInkPixels": 6,
+              "remainingFraction": 0.0
+            }
+          },
+          "publication": {
+            "sha256": "a2be813adb6cc9b49182c8f4d1697d49b0bdab03d839652abf1e66713e0f5ae4",
+            "revisionId": "9bc80d58-4462-49f0-ad9c-48177361e601",
+            "ownerDisplayNumber": 15,
+            "startError": 2.008,
+            "bottomAnchorError": 2.008,
+            "inkError": 4.113
+          },
+          "nativeRecording": {
+            "recordingSha256": "68d78ed1495823477918f497b5a9b62011b7d930ec541b24460ac8cadbea25c1",
+            "nativeLineId": "4185ad0e-bc04-4629-8dff-44d4959c3d8e",
+            "semanticLayer": "fc65113a-2dd0-4a38-b275-96f8c8c95aa0",
+            "appliedOperation": "3860b6e0-7760-40ef-8b31-8c35e99e094c",
+            "verifiedLayerPixels": 4872,
+            "nativeDabs": 139,
+            "orderedTraceError": 3.1282,
+            "maxDabCenterToGuide": 2.79118,
+            "maxGuideToAttributedBrush": 3.89513,
+            "passed": true
+          },
+          "issue": null,
+          "publicationIssue": null
+        },
+        {
+          "slot": 7,
+          "printedLabel": "11",
+          "passed": true,
+          "ownerDrawingErrorPixels": 5.571,
+          "pitchDrawingErrorsPixels": [
+            4.329,
+            6.276,
+            2.296
+          ],
+          "cleanup": {
+            "remainingRouteInk": 0.0,
+            "naturalRockMeanErrors": [
+              0.333,
+              0.36,
+              0.24
+            ],
+            "passed": true
+          },
+          "publication": {
+            "sha256": "8a6d7c29309e9d0cd2e9eb1c65f64a9533001e2b88f2ae0594ffc107cde244e1",
+            "revisionId": "f0571068-1b7d-436a-90fe-170e3e0c5564",
+            "ownerDisplayNumber": 13,
+            "startError": 1.884,
+            "bottomAnchorError": 1.884,
+            "inkError": 5.292
+          },
+          "nativeRecording": {
+            "recordingSha256": "79fb3a33e1de4f5287b681c9b2a5d37ad9166dbd4efa9c78227f8b70575bf0af",
+            "nativeLineId": "a389760a-9087-5b17-afdc-5088951d4b1d",
+            "semanticLayer": "345e0f2a-539f-4012-afc1-4a144f3c9b96",
+            "appliedOperation": "b6c2cd48-90f9-4b15-bcab-b62d1e31e9c0",
+            "verifiedLayerPixels": 13891,
+            "nativeDabs": 237,
+            "orderedTraceError": 5.57101,
+            "maxDabCenterToGuide": 3.99585,
+            "maxGuideToAttributedBrush": 5.14777,
+            "passed": true
+          },
+          "issue": null,
+          "publicationIssue": null
+        }
+      ],
+      "opticalChecks": [
+        {
+          "slot": 6,
+          "candidateLines": 1,
+          "orderedTraceErrorPixels": 3.128,
+          "belayErrorsPixels": [
+            0.161,
+            0.756
+          ]
+        },
+        {
+          "slot": 7,
+          "candidateLines": 1,
+          "orderedTraceErrorPixels": 5.571,
+          "belayErrorsPixels": [
+            3.348,
+            3.449
+          ]
+        },
+        {
+          "slot": 8,
+          "candidateLines": 1,
+          "orderedTraceErrorPixels": 5.813,
+          "belayErrorsPixels": [
+            4.049,
+            2.289
+          ]
+        }
+      ]
+    },
+    {
+      "number": "13",
+      "name": "Imaginária",
+      "auditOutcome": "passed",
+      "matchesReference": true,
+      "owners": 1,
+      "pitchOrderPassed": true,
+      "missingAppearances": [],
+      "statedPitchCount": 3,
+      "appearanceChecks": [
+        {
+          "slot": 7,
+          "printedLabel": "13",
+          "passed": true,
+          "ownerDrawingErrorPixels": 3.739,
+          "pitchDrawingErrorsPixels": [
+            4.536,
+            4.349,
+            3.302
+          ],
+          "cleanup": {
+            "remainingRouteInk": 0.0,
+            "naturalRockMeanErrors": [
+              0.333,
+              0.36,
+              0.24
+            ],
+            "passed": true
+          },
+          "publication": {
+            "sha256": "8a6d7c29309e9d0cd2e9eb1c65f64a9533001e2b88f2ae0594ffc107cde244e1",
+            "revisionId": "f0571068-1b7d-436a-90fe-170e3e0c5564",
+            "ownerDisplayNumber": 18,
+            "startError": 1.564,
+            "bottomAnchorError": 1.564,
+            "inkError": 4.942
+          },
+          "nativeRecording": {
+            "recordingSha256": "c7b447fd0210ef35248ce2fbcb9af26d1be9120322b216c157f1ecac39909ae4",
+            "nativeLineId": "28752fa3-3def-5638-a9ad-24728735b44f",
+            "semanticLayer": "7d21c627-028a-484b-9e4c-e40f4c22f0b7",
+            "appliedOperation": "ad904038-75f2-4764-bbfc-2a01b3770426",
+            "verifiedLayerPixels": 12739,
+            "nativeDabs": 210,
+            "orderedTraceError": 3.73869,
+            "maxDabCenterToGuide": 3.63954,
+            "maxGuideToAttributedBrush": 4.89194,
+            "passed": true
+          },
+          "issue": null,
+          "publicationIssue": null
+        },
+        {
+          "slot": 8,
+          "printedLabel": "3",
+          "passed": true,
+          "ownerDrawingErrorPixels": 4.798,
+          "pitchDrawingErrorsPixels": [
+            3.704,
+            3.341,
+            4.798
+          ],
+          "cleanup": {
+            "remainingRouteInk": 0.0,
+            "naturalRockMeanErrors": [
+              0.227,
+              0.36,
+              0.293
+            ],
+            "passed": true
+          },
+          "publication": {
+            "sha256": "8c54310637a5d94879d21fe9671eebf32a15a5f24d35238c6652d5878dbcb446",
+            "revisionId": "e70e4612-d6eb-4bd2-b569-8e8d69668062",
+            "ownerDisplayNumber": 8,
+            "startError": 2.888,
+            "bottomAnchorError": 2.888,
+            "inkError": 6.051
+          },
+          "nativeRecording": {
+            "recordingSha256": "48ec0321710f0d18f0d7006086d163dd9abf8b6dc757d4b031ef1363ac2197ae",
+            "nativeLineId": "11bce0e4-e4d9-4f69-9583-afcdc65be9be",
+            "semanticLayer": "15644513-6eea-4abf-ade9-6ff7fc942472",
+            "appliedOperation": "1ad2d5cb-a571-4eed-b217-5970ee8d59e9",
+            "verifiedLayerPixels": 17688,
+            "nativeDabs": 228,
+            "orderedTraceError": 4.7978,
+            "maxDabCenterToGuide": 5.02311,
+            "maxGuideToAttributedBrush": 5.8819,
+            "passed": true
+          },
+          "issue": null,
+          "publicationIssue": null
+        },
+        {
+          "slot": 6,
+          "printedLabel": "13",
+          "passed": true,
+          "ownerDrawingErrorPixels": 4.989,
+          "pitchDrawingErrorsPixels": [
+            7.668,
+            7.668,
+            4.989
+          ],
+          "cleanup": {
+            "remainingRouteInk": 0.0,
+            "naturalRockMeanErrors": [
+              0.253,
+              0.173,
+              0.387
+            ],
+            "passed": true,
+            "printedGrade": {
+              "text": "6b",
+              "sourceInkPixels": 6,
+              "remainingFraction": 0.0
+            }
+          },
+          "publication": {
+            "sha256": "a2be813adb6cc9b49182c8f4d1697d49b0bdab03d839652abf1e66713e0f5ae4",
+            "revisionId": "9bc80d58-4462-49f0-ad9c-48177361e601",
+            "ownerDisplayNumber": 18,
+            "startError": 1.393,
+            "bottomAnchorError": 1.393,
+            "inkError": 3.792
+          },
+          "nativeRecording": {
+            "recordingSha256": "e011a847e8ead01aa60eeb54b03516dff386d160afd806be6c50c19b07b3759f",
+            "nativeLineId": "1b6c9877-1638-4154-8076-e8a55f5ecd1b",
+            "semanticLayer": "cf1a5046-aa3c-4ec2-a9eb-995a55c5b84f",
+            "appliedOperation": "41cf2150-92bf-4943-8d8d-3db0c299c262",
+            "verifiedLayerPixels": 4404,
+            "nativeDabs": 125,
+            "orderedTraceError": 4.98884,
+            "maxDabCenterToGuide": 5.14852,
+            "maxGuideToAttributedBrush": 3.74658,
+            "passed": true
+          },
+          "issue": null,
+          "publicationIssue": null
+        }
+      ],
+      "opticalChecks": [
+        {
+          "slot": 6,
+          "candidateLines": 1,
+          "orderedTraceErrorPixels": 4.989,
+          "belayErrorsPixels": [
+            0.422,
+            0.324
+          ]
+        },
+        {
+          "slot": 7,
+          "candidateLines": 1,
+          "orderedTraceErrorPixels": 3.739,
+          "belayErrorsPixels": [
+            4.372,
+            1.124
+          ]
+        },
+        {
+          "slot": 8,
+          "candidateLines": 1,
+          "orderedTraceErrorPixels": 4.798,
+          "belayErrorsPixels": [
+            3.341,
+            1.367
+          ]
+        }
+      ]
+    },
+    {
+      "number": "16",
+      "name": "Miradouro",
+      "auditOutcome": "failed",
+      "matchesReference": false,
+      "owners": 1,
+      "pitchOrderPassed": false,
+      "missingAppearances": [
+        6,
+        8
+      ],
+      "statedPitchCount": null,
+      "appearanceChecks": [
+        {
+          "slot": 7,
+          "printedLabel": "16",
+          "passed": false,
+          "ownerDrawingErrorPixels": null,
+          "pitchDrawingErrorsPixels": [],
+          "cleanup": {
+            "remainingRouteInk": 0.0,
+            "naturalRockMeanErrors": [
+              0.333,
+              0.36,
+              0.24
+            ],
+            "passed": true
+          },
+          "publication": {
+            "sha256": "8a6d7c29309e9d0cd2e9eb1c65f64a9533001e2b88f2ae0594ffc107cde244e1",
+            "revisionId": "f0571068-1b7d-436a-90fe-170e3e0c5564",
+            "ownerDisplayNumber": 22,
+            "startError": 1.322,
+            "bottomAnchorError": 1.322,
+            "inkError": 10.521
+          },
+          "nativeRecording": {
+            "passed": false,
+            "issue": "the attributed source path departs from or reverses the printed route",
+            "publicationSha256": "8a6d7c29309e9d0cd2e9eb1c65f64a9533001e2b88f2ae0594ffc107cde244e1",
+            "revisionId": "f0571068-1b7d-436a-90fe-170e3e0c5564",
+            "cleanedSha256": "56a2364ea176e6237b50eeb20072bee559b36032e87a6c7f9fe7d27eed31938d"
+          },
+          "issue": null,
+          "publicationIssue": null
+        }
+      ],
+      "opticalChecks": [
+        {
+          "slot": 6,
+          "candidateLines": 0,
+          "orderedTraceErrorPixels": null,
+          "belayErrorsPixels": null
+        },
+        {
+          "slot": 7,
+          "candidateLines": 1,
+          "orderedTraceErrorPixels": null,
+          "belayErrorsPixels": [
+            3.997,
+            27.605
+          ]
+        },
+        {
+          "slot": 8,
+          "candidateLines": 1,
+          "orderedTraceErrorPixels": null,
+          "belayErrorsPixels": []
+        }
+      ]
+    },
+    {
+      "number": "30",
+      "name": "E tu tens força na verga? (proj.)",
+      "auditOutcome": "missing_source_view",
+      "matchesReference": false,
+      "owners": 1,
+      "pitchOrderPassed": null,
+      "missingAppearances": [
+        7
+      ],
+      "statedPitchCount": null,
+      "appearanceChecks": [
+        {
+          "slot": 6,
+          "printedLabel": "30",
+          "passed": false,
+          "ownerDrawingErrorPixels": null,
+          "pitchDrawingErrorsPixels": null,
+          "cleanup": null,
+          "publication": null,
+          "nativeRecording": null,
+          "issue": null,
+          "publicationIssue": null
+        }
+      ],
+      "opticalChecks": []
+    }
+  ],
+  "photo8Checks": {
+    "measurements": [
+      {
+        "slot": 8,
+        "climb": "11",
+        "originalSha256": "41f9f53f5b42277912ad36f6e38ee142d981ed7f513ff243c04d0abd0ca12a7f",
+        "cleanedSha256": "26bbab962feef77ba574e23a0aa7c46f9601fcc7398b4a3babfaf46b345a79eb",
+        "name": "sky edge",
+        "box": [
+          72.93,
+          282.56,
+          75.43,
+          286.1
+        ],
+        "sourceInk": 0,
+        "remainingFraction": null,
+        "meanChange": 1.228,
+        "passed": true
+      },
+      {
+        "slot": 8,
+        "climb": "11",
+        "originalSha256": "41f9f53f5b42277912ad36f6e38ee142d981ed7f513ff243c04d0abd0ca12a7f",
+        "cleanedSha256": "26bbab962feef77ba574e23a0aa7c46f9601fcc7398b4a3babfaf46b345a79eb",
+        "name": "6b",
+        "box": [
+          507,
+          166,
+          528,
+          185
+        ],
+        "sourceInk": 471,
+        "remainingFraction": 0.0,
+        "meanChange": 25.349,
+        "passed": true
+      },
+      {
+        "slot": 8,
+        "climb": "11",
+        "originalSha256": "41f9f53f5b42277912ad36f6e38ee142d981ed7f513ff243c04d0abd0ca12a7f",
+        "cleanedSha256": "26bbab962feef77ba574e23a0aa7c46f9601fcc7398b4a3babfaf46b345a79eb",
+        "name": "V",
+        "box": [
+          197,
+          232,
+          212,
+          247
+        ],
+        "sourceInk": 193,
+        "remainingFraction": 0.0,
+        "meanChange": 32.779,
+        "passed": true
+      },
+      {
+        "slot": 8,
+        "climb": "13",
+        "originalSha256": "41f9f53f5b42277912ad36f6e38ee142d981ed7f513ff243c04d0abd0ca12a7f",
+        "cleanedSha256": "26bbab962feef77ba574e23a0aa7c46f9601fcc7398b4a3babfaf46b345a79eb",
+        "name": "sky edge",
+        "box": [
+          72.93,
+          282.56,
+          75.43,
+          286.1
+        ],
+        "sourceInk": 0,
+        "remainingFraction": null,
+        "meanChange": 1.228,
+        "passed": true
+      },
+      {
+        "slot": 8,
+        "climb": "13",
+        "originalSha256": "41f9f53f5b42277912ad36f6e38ee142d981ed7f513ff243c04d0abd0ca12a7f",
+        "cleanedSha256": "26bbab962feef77ba574e23a0aa7c46f9601fcc7398b4a3babfaf46b345a79eb",
+        "name": "6b",
+        "box": [
+          507,
+          166,
+          528,
+          185
+        ],
+        "sourceInk": 471,
+        "remainingFraction": 0.0,
+        "meanChange": 25.349,
+        "passed": true
+      },
+      {
+        "slot": 8,
+        "climb": "13",
+        "originalSha256": "41f9f53f5b42277912ad36f6e38ee142d981ed7f513ff243c04d0abd0ca12a7f",
+        "cleanedSha256": "26bbab962feef77ba574e23a0aa7c46f9601fcc7398b4a3babfaf46b345a79eb",
+        "name": "V",
+        "box": [
+          197,
+          232,
+          212,
+          247
+        ],
+        "sourceInk": 193,
+        "remainingFraction": 0.0,
+        "meanChange": 32.779,
+        "passed": true
+      }
+    ],
+    "passed": true
+  },
+  "historicalPhotoRescore": {
+    "route": "Imaginária",
+    "historicalMissingAppearances": [
+      8
+    ],
+    "scores": [
+      {
+        "slot": 7,
+        "reference": 1,
+        "cleanup": {
+          "remainingRouteInk": 0.0,
+          "naturalRockMeanErrors": [
+            0.333,
+            0.36,
+            0.24
+          ],
+          "passed": true
+        },
+        "appearancePassed": true,
+        "originalSha256": "4a1f30697155c2c817775d7bcff8522b8de9eacb797861f66849b81c6139d4d5",
+        "cleanedSha256": "71f56d8c4e314b06db922ca9a0f13e72eac9ed1e788a114e0d69ade6b57bcbf3"
+      },
+      {
+        "slot": 6,
+        "reference": 1,
+        "cleanup": {
+          "remainingRouteInk": 0.0,
+          "naturalRockMeanErrors": [
+            0.253,
+            0.173,
+            34.12
+          ],
+          "passed": false
+        },
+        "appearancePassed": false,
+        "originalSha256": "0b3f56310b1d1015aebc1277e4d0aa79c5a4da70438aac0c6ea99409ec34a432",
+        "cleanedSha256": "090deafd7490a8628412549b8c55001256137c178f44557453034c46b575bcab"
+      },
+      {
+        "slot": 7,
+        "reference": 2,
+        "cleanup": {
+          "remainingRouteInk": 0.0,
+          "naturalRockMeanErrors": [
+            0.333,
+            0.36,
+            0.24
+          ],
+          "passed": true
+        },
+        "appearancePassed": true,
+        "originalSha256": "4a1f30697155c2c817775d7bcff8522b8de9eacb797861f66849b81c6139d4d5",
+        "cleanedSha256": "71f56d8c4e314b06db922ca9a0f13e72eac9ed1e788a114e0d69ade6b57bcbf3"
+      },
+      {
+        "slot": 6,
+        "reference": 2,
+        "cleanup": {
+          "remainingRouteInk": 0.0,
+          "naturalRockMeanErrors": [
+            0.253,
+            0.173,
+            0.387
+          ],
+          "passed": true,
+          "printedGrade": {
+            "text": "6b",
+            "sourceInkPixels": 6,
+            "remainingFraction": 0.0
+          }
+        },
+        "appearancePassed": true,
+        "originalSha256": "0b3f56310b1d1015aebc1277e4d0aa79c5a4da70438aac0c6ea99409ec34a432",
+        "cleanedSha256": "090deafd7490a8628412549b8c55001256137c178f44557453034c46b575bcab"
+      }
+    ]
+  },
+  "delivery30": {
+    "acceptedKey": "fe9a01a1-d984-5ae0-b0d0-d44479da0e8d",
+    "payloadSha256": "a0486823aeb015f86a71e5225fd45dd03c9f0bf2d270afbe4fc37a379fbba045",
+    "outboxHistory": [
+      {
+        "id": "5b63b27e-d4cc-5961-ae28-9ec13729d997",
+        "revision": 1,
+        "payloadSha256": "0cbb438cc74a5beae48c7a72d9dc012cb4b8ce4a90745a88c72822d9969999a3",
+        "state": "superseded"
+      },
+      {
+        "id": "c4a2d5e1-fa21-5334-b223-8bdd0b6cdd68",
+        "revision": 1,
+        "payloadSha256": "2fe818042bd6a92142eb5a1d538f9d4257cec766b9cf96b4d5987fdf34868afa",
+        "state": "superseded"
+      },
+      {
+        "id": "fe9a01a1-d984-5ae0-b0d0-d44479da0e8d",
+        "revision": 1,
+        "payloadSha256": "a0486823aeb015f86a71e5225fd45dd03c9f0bf2d270afbe4fc37a379fbba045",
+        "state": "delivered"
+      }
+    ],
+    "firstReplayMatched": true,
+    "finalReplayMatched": true,
+    "ownerIdentityCount": 1
+  },
+  "provider": {
+    "attempts": 0,
+    "entries": 0,
+    "settledMicroUsd": 0,
+    "unsettled": 0
+  },
+  "baiaPhotos": {
+    "matched": 142,
+    "extra": 0
+  },
+  "pythonTestsPassed": 88,
+  "compilerTestsPassed": 108,
+  "productionScheduling": "retired",
+  "evidence": {
+    "path": "/home/sidecar/work/import-controls/cabo-qualification-20261129/espinhaco-multipitch-recheck-v2.zip",
+    "sha256": "5b8f2bd697656236a88fcd68576fbbd887197722af34630a8faa6f2f7217b4ff",
+    "membersVerified": 651,
+    "byteSize": 89250621,
+    "owner": "sidecar",
+    "retention": "Qualification evidence retained with the source references and published scores.",
+    "historicalArchive": "espinhaco-multipitch-first-v1.zip",
+    "observerNote": "The first observer stopped at a native trace failure. The final observer preserved that failure on the same captured publications. Both the error and the scored outputs are archived."
+  }
+}
