@@ -1,0 +1,872 @@
+{
+  "schema": "rockingest.caption-face-reference.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "linkedMapSha256": "746d18f44dea592f9abc5f4a7b7b714d7e9d7fa61215b8f5340263361a262cd8",
+  "method": "Measured from the publisher JPEGs, map placemarks and guide text before changing the importer. Coordinates use the full image at 1000 pixels wide. Each route begins at its printed numeral and ends at the terminal station. A normal Rockexplorer per-photo display number may differ from the printed number.",
+  "tolerancePixels": 9,
+  "rockMeanErrorLimit": 5,
+  "maximumRemainingInkFraction": 0.15,
+  "developmentSlot": 3,
+  "reservedSlots": [
+    2,
+    19
+  ],
+  "skyControl": {
+    "slot": 8,
+    "frame": [
+      1000,
+      970
+    ],
+    "box": [
+      72.93,
+      282.56,
+      75.43,
+      286.1
+    ]
+  },
+  "plates": [
+    {
+      "slot": 3,
+      "place": "Sector Perdido",
+      "originalSha256": "908ff51da1dda140af6e78e4535cfd8e5a9e2b23733408925c7f83bcf3b35fa1",
+      "frame": [
+        1000,
+        768
+      ],
+      "location": {
+        "marker": "Sector Perdido",
+        "point": [
+          -9.495017,
+          38.769765
+        ],
+        "evidence": "The Portuguese description E / SETOR PERDIDO explicitly identifies a wall. Its map point carries the 13-entry numbered photo legend."
+      },
+      "naturalRock": [
+        [
+          845,
+          420
+        ],
+        [
+          449,
+          348
+        ],
+        [
+          218,
+          574
+        ]
+      ],
+      "routes": {
+        "3": {
+          "name": "Atração pelo grotesco",
+          "tableGrade": "V+",
+          "photoGrade": "V+",
+          "gradeBox": [
+            640,
+            355,
+            666,
+            375
+          ],
+          "points": [
+            [
+              681,
+              460
+            ],
+            [
+              671,
+              438
+            ],
+            [
+              651,
+              397
+            ],
+            [
+              633,
+              358
+            ],
+            [
+              602,
+              325
+            ],
+            [
+              579,
+              286
+            ],
+            [
+              562,
+              249
+            ]
+          ]
+        },
+        "4": {
+          "name": "Alá, que é cardoso!",
+          "tableGrade": "7a",
+          "photoGrade": "7a",
+          "gradeBox": [
+            601,
+            370,
+            626,
+            391
+          ],
+          "points": [
+            [
+              603,
+              508
+            ],
+            [
+              598,
+              486
+            ],
+            [
+              597,
+              462
+            ],
+            [
+              603,
+              437
+            ],
+            [
+              602,
+              404
+            ],
+            [
+              595,
+              380
+            ],
+            [
+              595,
+              354
+            ],
+            [
+              589,
+              337
+            ],
+            [
+              555,
+              287
+            ]
+          ]
+        },
+        "6": {
+          "name": "Meio grau… marca a diferença",
+          "tableGrade": "7a",
+          "photoGrade": "7a",
+          "gradeBox": [
+            343,
+            435,
+            373,
+            458
+          ],
+          "points": [
+            [
+              423,
+              622
+            ],
+            [
+              424,
+              592
+            ],
+            [
+              417,
+              559
+            ],
+            [
+              395,
+              526
+            ],
+            [
+              385,
+              511
+            ],
+            [
+              355,
+              493
+            ],
+            [
+              345,
+              484
+            ],
+            [
+              341,
+              472
+            ],
+            [
+              342,
+              453
+            ],
+            [
+              346,
+              431
+            ],
+            [
+              344,
+              413
+            ],
+            [
+              339,
+              390
+            ],
+            [
+              333,
+              373
+            ],
+            [
+              328,
+              340
+            ],
+            [
+              321,
+              294
+            ]
+          ]
+        },
+        "7": {
+          "name": "Três tristes trintões",
+          "tableGrade": "7a+",
+          "photoGrade": "7a+",
+          "gradeBox": [
+            316,
+            552,
+            354,
+            573
+          ],
+          "points": [
+            [
+              380,
+              613
+            ],
+            [
+              362,
+              578
+            ],
+            [
+              355,
+              553
+            ],
+            [
+              345,
+              541
+            ],
+            [
+              335,
+              506
+            ],
+            [
+              329,
+              485
+            ],
+            [
+              324,
+              457
+            ],
+            [
+              319,
+              448
+            ],
+            [
+              304,
+              432
+            ],
+            [
+              298,
+              417
+            ],
+            [
+              295,
+              401
+            ],
+            [
+              287,
+              379
+            ]
+          ]
+        },
+        "10": {
+          "name": "Coxos do oeste",
+          "tableGrade": "6b",
+          "photoGrade": "6b",
+          "gradeBox": [
+            145,
+            436,
+            170,
+            457
+          ],
+          "points": [
+            [
+              143,
+              715
+            ],
+            [
+              137,
+              698
+            ],
+            [
+              134,
+              679
+            ],
+            [
+              131,
+              650
+            ],
+            [
+              136,
+              606
+            ],
+            [
+              131,
+              567
+            ],
+            [
+              130,
+              548
+            ],
+            [
+              131,
+              523
+            ],
+            [
+              136,
+              489
+            ],
+            [
+              140,
+              466
+            ],
+            [
+              144,
+              447
+            ],
+            [
+              148,
+              427
+            ],
+            [
+              149,
+              406
+            ],
+            [
+              159,
+              384
+            ],
+            [
+              174,
+              362
+            ],
+            [
+              184,
+              345
+            ],
+            [
+              197,
+              328
+            ],
+            [
+              215,
+              306
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "slot": 2,
+      "place": "Bloco Superior",
+      "originalSha256": "4caa49ed8847e523ddb9299e40c39193b9706eede50ba27dbb9c46705317a2f3",
+      "frame": [
+        1000,
+        665
+      ],
+      "location": {
+        "marker": null,
+        "point": null,
+        "evidence": "The published approach line leads to Bloco Superior. Its endpoint alone does not locate a climbing face. The photo and guide confirm the named subsector."
+      },
+      "naturalRock": [
+        [
+          251,
+          429
+        ],
+        [
+          600,
+          520
+        ],
+        [
+          802,
+          306
+        ]
+      ],
+      "routes": {
+        "1": {
+          "name": "Aresta sem nome",
+          "tableGrade": "6a+",
+          "photoGrade": "6a",
+          "gradeBox": [
+            339,
+            394,
+            365,
+            415
+          ],
+          "points": [
+            [
+              405,
+              600
+            ],
+            [
+              402,
+              572
+            ],
+            [
+              395,
+              545
+            ],
+            [
+              390,
+              509
+            ],
+            [
+              377,
+              483
+            ],
+            [
+              361,
+              450
+            ],
+            [
+              346,
+              421
+            ],
+            [
+              328,
+              394
+            ],
+            [
+              315,
+              376
+            ],
+            [
+              292,
+              354
+            ],
+            [
+              284,
+              344
+            ],
+            [
+              284,
+              331
+            ],
+            [
+              289,
+              300
+            ],
+            [
+              294,
+              285
+            ],
+            [
+              310,
+              269
+            ],
+            [
+              330,
+              261
+            ],
+            [
+              354,
+              242
+            ],
+            [
+              367,
+              232
+            ]
+          ]
+        },
+        "5": {
+          "name": "Palácio da lua",
+          "tableGrade": "7b",
+          "photoGrade": "7b",
+          "gradeBox": [
+            558,
+            291,
+            586,
+            314
+          ],
+          "points": [
+            [
+              631,
+              366
+            ],
+            [
+              608,
+              349
+            ],
+            [
+              579,
+              332
+            ],
+            [
+              550,
+              313
+            ],
+            [
+              521,
+              294
+            ],
+            [
+              494,
+              275
+            ],
+            [
+              470,
+              259
+            ],
+            [
+              456,
+              245
+            ],
+            [
+              438,
+              235
+            ],
+            [
+              420,
+              220
+            ],
+            [
+              417,
+              211
+            ],
+            [
+              416,
+              196
+            ],
+            [
+              404,
+              177
+            ]
+          ]
+        },
+        "6": {
+          "name": "É balente!",
+          "tableGrade": "6c+",
+          "photoGrade": "6c",
+          "gradeBox": [
+            627,
+            286,
+            653,
+            310
+          ],
+          "points": [
+            [
+              664,
+              378
+            ],
+            [
+              664,
+              347
+            ],
+            [
+              661,
+              328
+            ],
+            [
+              655,
+              300
+            ],
+            [
+              638,
+              274
+            ],
+            [
+              625,
+              251
+            ],
+            [
+              617,
+              241
+            ],
+            [
+              592,
+              235
+            ],
+            [
+              577,
+              227
+            ],
+            [
+              565,
+              204
+            ],
+            [
+              545,
+              183
+            ],
+            [
+              522,
+              168
+            ],
+            [
+              498,
+              155
+            ],
+            [
+              473,
+              137
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "slot": 19,
+      "place": "Sérgio Bruno 1",
+      "originalSha256": "a39bd62f0ac2e60fabbdbe7007bc2a691dacf538cbf0d9a79e4c8f49b7885195",
+      "frame": [
+        1000,
+        748
+      ],
+      "location": {
+        "marker": "Sérgio Bruno I",
+        "point": [
+          -9.493586,
+          38.768821
+        ],
+        "evidence": "The five numbered single routes on the same photographed rock match the list on the point labelled I. The separate point II lists four different entries. The guide states that the original names were never recorded."
+      },
+      "naturalRock": [
+        [
+          530,
+          255
+        ],
+        [
+          452,
+          363
+        ],
+        [
+          845,
+          546
+        ]
+      ],
+      "routes": {
+        "1": {
+          "name": null,
+          "tableGrade": "V+",
+          "photoGrade": "V+",
+          "gradeBox": [
+            412,
+            434,
+            440,
+            456
+          ],
+          "points": [
+            [
+              363,
+              595
+            ],
+            [
+              380,
+              573
+            ],
+            [
+              395,
+              547
+            ],
+            [
+              405,
+              505
+            ],
+            [
+              408,
+              472
+            ],
+            [
+              409,
+              424
+            ],
+            [
+              410,
+              390
+            ],
+            [
+              415,
+              361
+            ],
+            [
+              422,
+              320
+            ],
+            [
+              428,
+              295
+            ],
+            [
+              433,
+              278
+            ],
+            [
+              432,
+              256
+            ],
+            [
+              422,
+              222
+            ],
+            [
+              411,
+              192
+            ],
+            [
+              395,
+              134
+            ],
+            [
+              392,
+              122
+            ]
+          ]
+        },
+        "2": {
+          "name": null,
+          "tableGrade": "V",
+          "photoGrade": "V",
+          "gradeBox": [
+            514,
+            456,
+            533,
+            480
+          ],
+          "points": [
+            [
+              478,
+              639
+            ],
+            [
+              487,
+              601
+            ],
+            [
+              495,
+              553
+            ],
+            [
+              509,
+              490
+            ],
+            [
+              511,
+              447
+            ],
+            [
+              513,
+              415
+            ],
+            [
+              523,
+              383
+            ],
+            [
+              525,
+              366
+            ],
+            [
+              522,
+              343
+            ],
+            [
+              515,
+              306
+            ],
+            [
+              507,
+              253
+            ],
+            [
+              501,
+              223
+            ],
+            [
+              498,
+              207
+            ],
+            [
+              489,
+              189
+            ],
+            [
+              470,
+              174
+            ],
+            [
+              446,
+              154
+            ],
+            [
+              418,
+              135
+            ],
+            [
+              393,
+              122
+            ]
+          ]
+        },
+        "5": {
+          "name": null,
+          "tableGrade": "6a+",
+          "photoGrade": "6a+",
+          "gradeBox": [
+            774,
+            402,
+            808,
+            426
+          ],
+          "points": [
+            [
+              809,
+              527
+            ],
+            [
+              812,
+              485
+            ],
+            [
+              813,
+              450
+            ],
+            [
+              809,
+              423
+            ],
+            [
+              802,
+              385
+            ],
+            [
+              798,
+              365
+            ],
+            [
+              780,
+              323
+            ],
+            [
+              779,
+              311
+            ],
+            [
+              781,
+              268
+            ],
+            [
+              782,
+              235
+            ],
+            [
+              785,
+              214
+            ]
+          ]
+        }
+      }
+    }
+  ]
+}
