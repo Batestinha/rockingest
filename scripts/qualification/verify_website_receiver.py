@@ -407,7 +407,13 @@ def verify(args):
             bindings.append(identity)
             if s["previouslyLineOnly"]:
                 cohort_delivered.append(identity)
-    verified = sum(bool(v["matchesReference"]) for v in checked)
+    caption_checks = []
+    if getattr(args,"caption_prior",None):
+        from verify_website_caption_faces import audit, milestone as caption_milestone
+        caption_checks,caption_prior,caption_ref=audit(args,trial,foreground,serial,records,imports,latest,sector,
+                                                      media_body,all_media,tapes,publication_check)
+        checked.extend(v for v in caption_checks if v["received"])
+    verified = len({v["climbId"] for v in checked if v["matchesReference"]})
     target = set(numbered["milestone"])
     milestone = face_passed and target <= {v["number"] for v in numbered_checks if v["matchesReference"]}
     status = "failed" if len(imports)!=source_total or any(not v["matchesReference"] for v in checked) else "incomplete_reference"
@@ -420,7 +426,7 @@ def verify(args):
     scored_ids = {v["climbId"] for v in checked}
     scored_ids.update(v["climbId"] for v in pitch_audit if v.get("climbId") and
                       v["auditOutcome"] in ("failed","missing_source_view"))
-    return {**result, "status":status, "checked":checked, "restrictions":sector["description"],
+    result = {**result, "status":status, "checked":checked, "restrictions":sector["description"],
             "multipitchAudit":pitch_audit, "nativePitchReceipts":len(all_imports)-len(imports),
             "verifiedReceiverClimbs":verified,"eightClimbMilestonePassed":milestone,
             "panoramaReceiverMilestonePassed":new_gate,"priorLineOnlyDelivered":len(cohort_delivered),
@@ -429,6 +435,10 @@ def verify(args):
             "ownerIdsWithoutSourceMatch":sorted(set(imports) - {v["climbId"] for v in bindings}),
             "ownerIdsWithoutIndependentViewScore":sorted(set(imports) - scored_ids),
             "missingOnControlledFace":outstanding, "verifiedOnControlledFace":matched, "controlledFacePassed":face_passed}
+    if caption_checks:
+        result["captionFaceAudit"]=caption_checks
+        result["captionFaceMilestone"]=caption_milestone(caption_checks,caption_prior,result,checked,caption_ref,foreground)
+    return result
 
 
 def multipitch_recheck(result, prior, foreground):
@@ -461,6 +471,7 @@ if __name__ == "__main__":
     parser.add_argument("--pitch-reference",type=int,choices=(1,2),default=1)
     parser.add_argument("--transfer-score",action="store_true",help="Include the independently frozen Miradouro measurements")
     parser.add_argument("--previous-score",type=Path,help="Frozen twenty-climb receiver result for the multipitch recheck")
+    parser.add_argument("--caption-prior",type=Path,help="Use the frozen eleven-route controls and previous 22 receipts")
     parser.add_argument("--readings",type=Path,help="Original-photo optical readings for the multipitch comparison")
     parser.add_argument("--rockdev",required=True)
     parser.add_argument("--tapes",type=Path)
@@ -471,6 +482,8 @@ if __name__ == "__main__":
     args=parser.parse_args()
     if bool(args.foreground)!=bool(args.cohort):
         parser.error("Supply foreground readings and source cohort together")
+    if args.caption_prior and not (args.foreground and args.readings and args.transfer_score):
+        parser.error("Caption qualification requires the fresh readings, full cohort and previous transfer controls")
     if args.multipitch and not (args.readings and args.foreground):
         parser.error("Multipitch verification requires the optical readings, foreground report and cohort")
     if (args.transfer_score or args.pitch_reference!=1) and not args.multipitch:
