@@ -218,6 +218,8 @@ def registered_grades(raw, plate):
     if "panorama" in reading:
         from website_panorama import attributed_grades
         return attributed_grades(reading)
+    if "locatedGrades" in reading:
+        return reading["locatedGrades"]
     if "printing" in reading:
         return paired_annotations(reading)
     lines = {line["label"]:line for line in reading.get("lines", [])}

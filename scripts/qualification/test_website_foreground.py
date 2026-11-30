@@ -78,6 +78,20 @@ class ForegroundWebsiteTests(unittest.TestCase):
         for drawing in ({"label":"6","points":item["drawing"]["points"]},{"label":"2","points":[{"x":.1,"y":.1}]}):
             self.assertEqual(unchecked_subjects([{**item,"drawing":drawing}],expected,prepared),{"route"})
 
+    def test_held_finish_preserves_a_grade_located_halfway_along_the_stroke(self):
+        from website_single_pitch import verify_paths
+        from website_printed_grades import registered_grades
+        rgb=np.full((160,120,3),100,np.uint8)
+        cv2.line(rgb,(60,140),(60,18),(20,230,20),3)
+        mark=dict(x=.5,y=.875,radiusPixels=8,colour="green",label="1",ocr="1",glyph="1",ocrConfidence=95,glyphScore=.9)
+        cv2.circle(rgb,(60,140),8,(20,230,20),-1)
+        word={"text":"6a","recognized":True,"box":[.50,.48,.58,.53],"confidence":90}
+        reading={"marks":[mark],"printing":[word],"pixels":[120,160],"originalSha256":"a"*64,"held":[],
+                 "lines":[{"label":"1","colour":"green","points":[[.5,.875],[.5,.35]]}]}
+        verify_paths(rgb,reading,{"1"})
+        self.assertFalse(reading["lines"])
+        self.assertEqual(registered_grades(b"",{"reading":reading})["1"]["grade"],"6a")
+
     def test_roman_grade_requires_source_pigment_near_the_letter(self):
         from website_printed_grades import ANNOTATION, near_printed_colour
         self.assertTrue(all(ANNOTATION.fullmatch(word) for word in ("V","V+","IV","VI-","6b+")))

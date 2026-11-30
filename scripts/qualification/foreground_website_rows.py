@@ -435,8 +435,9 @@ def main():
             plate = plates[slot]
             photo, image_unit = register_photo(db, version, photo_archive(plate), plate)
             grades = {}
-            if plate["reading"].get("lines"):
+            if plate["reading"].get("lines") or plate["reading"].get("locatedGrades"):
                 grades = registered_grades(blobs.read(photo["sha256"]), plate)
+            if plate["reading"].get("lines"):
                 complete_plates[photo["number"]] = (plate, grades)
             with Image.open(io.BytesIO(blobs.read(photo["image_blob"]))) as im:
                 rgb = np.asarray(im.convert("RGB"))

@@ -120,6 +120,11 @@ def verify_paths(rgb, reading, labels):
     frame=np.array([w,h])
     small=np.asarray(cv2.resize(rgb,(w,h),interpolation=cv2.INTER_AREA))
     marks=reading["marks"]
+    if reading.get("printing"):
+        from website_printed_grades import paired_annotations
+        # A grade alongside a measured part of a stroke can still be read
+        # when the path above it has an unresolved branch or station.
+        reading["locatedGrades"]=paired_annotations(reading)
     symbols=specimen_shapes(rgb,reading) if reading.get("lines") else []
     reading["singlePitchCheck"]={"recipe":RECIPE,"originalSha256":reading["originalSha256"],
                                 "labels":sorted(labels),"secondarySymbols":symbols}
