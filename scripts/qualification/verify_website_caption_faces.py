@@ -52,6 +52,10 @@ def audit(args, trial, foreground, serial, records, imports, latest, sector, med
     if ref["sourceArchiveSha256"]!=trial["sourceArchiveSha256"] or ref["linkedMapSha256"]!=foreground["linkedMap"]["sha256"]:
         raise ValueError("Caption reference cites another guide or linked map")
     prior = sealed(args.caption_prior,PRIOR)
+    return score_faces(ref,args,trial,foreground,serial,records,imports,latest,sector,media_body,all_media,tapes,publication),prior,ref
+
+
+def score_faces(ref, args, trial, foreground, serial, records, imports, latest, sector, media_body, all_media, tapes, publication):
     sources = {(s["place"],s["number"]):s for s in serial["subjects"]}
     assemblies = {row["subjectId"]:row for row in foreground["nativeAssemblies"]}
     original = {}
@@ -172,7 +176,7 @@ def audit(args, trial, foreground, serial, records, imports, latest, sector, med
                                       and len(out["appearances"])==1 and out["appearances"][0]["passed"])
             if out["matchesReference"]:
                 out["auditOutcome"]="passed"
-    return checks,prior,ref
+    return checks
 
 
 def milestone(checks, prior, result, controls, ref, foreground):
