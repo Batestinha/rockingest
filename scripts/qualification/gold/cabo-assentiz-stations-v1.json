@@ -1,0 +1,185 @@
+{
+  "schema": "rockingest.station-transfer-reference.v1",
+  "selection": "First captured Portuguese sector and gallery placement, in URL and publisher order, outside Espinhaço and the reserved Ponta Atlântica where a complete 2–8 entry legend matches a table of single-pitch routes by number, name and grade. No prior optical output was used for selection or tracing.",
+  "sector": "Baía de Assentiz",
+  "url": "https://www.cabodaroca.pt/sectores/baia-assentiz",
+  "place": "Baia Assentiz Sul",
+  "slot": 2,
+  "slug": "d3d205_90219a4b8a7e44b0bdc4673537f6a807~mv2.jpg",
+  "originalSha256": "529e7295b9e48839a24b4e62521721d217ed36b4bd27995e8e4afccada3a0e16",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "mapSha256": "34586d67ad6f3584c3302737c0d200242c2c940b2465e9449df1d23d4e54ef01",
+  "mapPoint": [
+    -9.4936981,
+    38.7743213
+  ],
+  "frame": [
+    1000,
+    726
+  ],
+  "distanceTolerancePixels": 9,
+  "naturalRock": [
+    [
+      208,
+      390
+    ],
+    [
+      320,
+      380
+    ],
+    [
+      443,
+      455
+    ]
+  ],
+  "maximumRemainingInkFraction": 0.15,
+  "routes": {
+    "1": {
+      "name": "Base aérea",
+      "grade": "6b",
+      "printedGradeBox": [
+        277,
+        345,
+        298,
+        363
+      ],
+      "finish": "plain stroke tip",
+      "points": [
+        [
+          295,
+          504
+        ],
+        [
+          288,
+          485
+        ],
+        [
+          282,
+          464
+        ],
+        [
+          277,
+          444
+        ],
+        [
+          276,
+          426
+        ],
+        [
+          277,
+          414
+        ],
+        [
+          280,
+          402
+        ],
+        [
+          285,
+          387
+        ],
+        [
+          291,
+          374
+        ],
+        [
+          299,
+          356
+        ],
+        [
+          302,
+          341
+        ],
+        [
+          302,
+          325
+        ],
+        [
+          300,
+          305
+        ],
+        [
+          297,
+          286
+        ],
+        [
+          293,
+          270
+        ]
+      ]
+    },
+    "2": {
+      "name": "Festival aéreo",
+      "grade": "6a",
+      "printedGradeBox": [
+        378,
+        371,
+        400,
+        390
+      ],
+      "finish": "plain stroke tip",
+      "points": [
+        [
+          340,
+          524
+        ],
+        [
+          340,
+          503
+        ],
+        [
+          340,
+          482
+        ],
+        [
+          342,
+          464
+        ],
+        [
+          345,
+          445
+        ],
+        [
+          350,
+          424
+        ],
+        [
+          356,
+          405
+        ],
+        [
+          363,
+          385
+        ],
+        [
+          370,
+          366
+        ],
+        [
+          374,
+          345
+        ],
+        [
+          378,
+          323
+        ],
+        [
+          382,
+          300
+        ],
+        [
+          386,
+          278
+        ],
+        [
+          391,
+          253
+        ],
+        [
+          395,
+          235
+        ]
+      ]
+    }
+  },
+  "meaning": "Trace from the centre of the printed number to the end of the coloured route. Neither top is a printed belay symbol. The guide describes a natural top anchor for Festival aéreo. Ground and sea colours outside the ink must be preserved."
+}
