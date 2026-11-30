@@ -1,0 +1,1195 @@
+{
+  "candidateCommit": "74ced9fefa0e722c3cab5008ab9d08643051a613",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "foregroundStart": "2026-11-30T02:42:17Z",
+  "foregroundEnd": "2026-11-30T02:54:42Z",
+  "publicationSettledAt": "2026-11-30T03:25:54.428302+00:00",
+  "initialOwner": {
+    "observedAt": "2026-11-30T02:32:10.36513+00:00",
+    "records": 0,
+    "climbDeliveries": 0
+  },
+  "emptyHttpSnapshot": true,
+  "galleryPlacementsRead": 43,
+  "nativeClimbs": 29,
+  "sectorExpected": 102,
+  "allViewsVerified": 8,
+  "nativePitchReceipts": 14,
+  "ownerMarkedComplete": 24,
+  "sourceRowsScored": 11,
+  "captionMilestone": {
+    "expected": 11,
+    "newReceipts": 5,
+    "newAllViewPasses": 0,
+    "passingSlots": [],
+    "reservedPassingSlots": [],
+    "priorIdentitiesRetained": 22,
+    "identityRegressions": [],
+    "priorAllViewPassesRetained": 8,
+    "lostVerifiedIds": [],
+    "runtimeModelCalls": 0,
+    "receiverGatePassed": false
+  },
+  "provider": {
+    "attempts": 0,
+    "entries": 0,
+    "settledMicroUsd": 0,
+    "unsettled": 0
+  },
+  "miradouro": {
+    "name": "Miradouro",
+    "number": "16",
+    "auditOutcome": "failed",
+    "matchesReference": false,
+    "missingAppearances": [
+      6,
+      8
+    ]
+  },
+  "multipitchRecheck": {
+    "priorOwnerClimbsRetained": 20,
+    "priorIdentityRegressions": [],
+    "missingRequiredReceipts": [],
+    "requiredControlsPassed": 8,
+    "failedRequiredControls": [],
+    "passed": true
+  },
+  "baia": {
+    "expected": 142,
+    "counts": {
+      "matched": 142,
+      "extra": 0
+    },
+    "extraProposals": 0,
+    "passed": true
+  },
+  "skyAndPrintedControlsPassed": true,
+  "nativePublicationsSettled": true,
+  "nativePublicationJobState": {
+    "observedAt": "2026-11-30T03:25:54.428302+00:00",
+    "applied": 7,
+    "pending": 0,
+    "failed": [],
+    "unsettled": 0,
+    "queue": [],
+    "terminal": true
+  },
+  "regressions": {
+    "python": 90,
+    "pythonPassed": true,
+    "compilerPassed": 108,
+    "compilerTotal": 108
+  },
+  "milestonePassed": false,
+  "scope": "Fresh isolated native Rockingest to Rockexplorer and RockDev qualification of the single-pitch caption and location class.",
+  "firstTransferDiagnostics": [
+    {
+      "slot": 2,
+      "pixels": [
+        2400,
+        1595
+      ],
+      "numberRadius": 27,
+      "wholeCaptionInventoryMatches": true,
+      "unattachedColours": {
+        "green": {
+          "swatchRgb": [
+            1,
+            141,
+            54
+          ],
+          "unattachedPixels": 0,
+          "maximumPermitted": 27,
+          "largestRegionsXYWHAndArea": []
+        },
+        "red": {
+          "swatchRgb": [
+            226,
+            6,
+            18
+          ],
+          "unattachedPixels": 0,
+          "maximumPermitted": 27,
+          "largestRegionsXYWHAndArea": []
+        }
+      },
+      "remainingRouteColour": {
+        "5": 0.0,
+        "6": 0.0,
+        "1": 0.96721
+      }
+    },
+    {
+      "slot": 19,
+      "pixels": [
+        2400,
+        1794
+      ],
+      "numberRadius": 22,
+      "wholeCaptionInventoryMatches": true,
+      "unattachedColours": {
+        "green": {
+          "swatchRgb": [
+            1,
+            141,
+            54
+          ],
+          "unattachedPixels": 0,
+          "maximumPermitted": 22,
+          "largestRegionsXYWHAndArea": []
+        },
+        "red": {
+          "swatchRgb": [
+            224,
+            11,
+            20
+          ],
+          "unattachedPixels": 1041,
+          "maximumPermitted": 22,
+          "largestRegionsXYWHAndArea": [
+            [
+              946,
+              278,
+              20,
+              22,
+              179
+            ],
+            [
+              1403,
+              447,
+              21,
+              23,
+              177
+            ],
+            [
+              1889,
+              499,
+              20,
+              22,
+              176
+            ],
+            [
+              1430,
+              448,
+              20,
+              22,
+              172
+            ],
+            [
+              1863,
+              505,
+              20,
+              22,
+              169
+            ],
+            [
+              920,
+              285,
+              20,
+              22,
+              168
+            ]
+          ]
+        }
+      },
+      "maskHold": "Coloured ink outside the numbered overlay remains unaccounted for"
+    }
+  ],
+  "referenceFreezeCommit": "8a87da85f84e47a5fe4cb8a55bf1f91db36b8270",
+  "observerCommit": "371e670387fcedb3e0d574779daf61e338cef4df",
+  "referenceSha256": "87728bee170865dd5e226a2964c30958adb9b947a22c8482f43d4dc1f8735e97",
+  "previousReceiverScoreSha256": "f259b4134636ebae37bb2f3a666ff0c0fb4a57a0a209545628a5be0d15a227a3",
+  "firstTrial": {
+    "developmentSlot": 3,
+    "reservedSlots": [
+      2,
+      19
+    ],
+    "rows": [
+      {
+        "subsector": "Sector Perdido",
+        "number": "3",
+        "slot": 3,
+        "name": "Atração pelo grotesco",
+        "auditOutcome": "failed",
+        "received": true,
+        "tableGrade": "V+",
+        "expectedPhotoGrade": "V+",
+        "sourceTraceErrorPixels": null,
+        "sourceStrokeComparison": {
+          "expectedStart": [
+            681,
+            460
+          ],
+          "measuredStart": [
+            680.714,
+            460.8
+          ],
+          "expectedTop": [
+            562,
+            249
+          ],
+          "measuredTop": [
+            552.143,
+            264.335
+          ],
+          "startErrorPixels": 0.849,
+          "topErrorPixels": 18.23,
+          "pathDistancePixels": 15.398,
+          "orderedPathPassed": false
+        },
+        "photoGrade": {
+          "text": "V+",
+          "legend": "V+",
+          "observedBox": [
+            642.9166666666667,
+            357.233523189585,
+            662.0833333333334,
+            369.5231895850285
+          ],
+          "fractionInReferenceBox": 1.0,
+          "passed": true
+        },
+        "mapEvidencePassed": true,
+        "expectedPoint": [
+          -9.495017,
+          38.769765
+        ],
+        "observedLocation": [
+          {
+            "sourceName": "Sector Perdido",
+            "place": "Sector Perdido",
+            "kind": "cliff",
+            "point": [
+              -9.495017,
+              38.769765
+            ]
+          }
+        ],
+        "photoPreparationHolds": [],
+        "assemblyMissing": [],
+        "assemblyErrors": [],
+        "matchesReference": false,
+        "climbId": "b9856831-d010-5697-a5b0-8a38d26d3ec3",
+        "deliveryId": "9217f434-60cc-5e88-800b-3ec3ed99cc82",
+        "identityMatches": true,
+        "parentMatches": true,
+        "gradePreserved": true,
+        "ownerGrade": {},
+        "ownerGradeConversion": {
+          "source": {
+            "system": "UNSPECIFIED",
+            "value": "V+"
+          },
+          "status": "UNRESOLVED",
+          "french": null,
+          "tableVersion": null,
+          "qualifiers": []
+        },
+        "ownerGradeFindings": [],
+        "nameOmissionProved": false,
+        "ownerComplete": true,
+        "appearances": [
+          {
+            "printedLabel": "3",
+            "passed": false,
+            "originalMediaSha256": "a5414f39b0f61806ecf5b9ac26ecdb77bcfd63fa54788c24d5bdfb10f072bfcb",
+            "cleanedMediaSha256": "82e3134154ed7c1327dc47ef393539fb3d39737c05eca541f5cee8d46a2b0504",
+            "sourcePreviewMeanAbsoluteError": 0.239,
+            "slot": 3,
+            "ownerDrawingErrorPixels": null,
+            "cleanup": {
+              "remainingRouteInk": 0.0,
+              "naturalRockMeanErrors": [
+                0.467,
+                0.32,
+                0.267
+              ],
+              "passed": true,
+              "printedGrade": {
+                "text": "V+",
+                "sourceInkPixels": 53,
+                "remainingFraction": 0.0
+              }
+            },
+            "publication": {
+              "sha256": "9acaf8165b857b003fee07cae0e9c9c4c49dc3f4bb73fa4e8eac72a14b8f70af",
+              "revisionId": "cd8a4a14-6193-4838-86ef-abede13ba627",
+              "ownerDisplayNumber": 5,
+              "startError": 2.778,
+              "bottomAnchorError": 2.778,
+              "inkError": 4.794
+            },
+            "nativeRecordingPassed": false
+          }
+        ]
+      },
+      {
+        "subsector": "Sector Perdido",
+        "number": "4",
+        "slot": 3,
+        "name": "Alá, que é cardoso!",
+        "auditOutcome": "failed",
+        "received": true,
+        "tableGrade": "7a",
+        "expectedPhotoGrade": "7a",
+        "sourceTraceErrorPixels": null,
+        "sourceStrokeComparison": {
+          "expectedStart": [
+            603,
+            508
+          ],
+          "measuredStart": [
+            602.143,
+            506.523
+          ],
+          "expectedTop": [
+            555,
+            287
+          ],
+          "measuredTop": [
+            545.0,
+            301.485
+          ],
+          "startErrorPixels": 1.708,
+          "topErrorPixels": 17.601,
+          "pathDistancePixels": 16.425,
+          "orderedPathPassed": false
+        },
+        "photoGrade": {
+          "text": "7a",
+          "legend": "7a",
+          "observedBox": [
+            606.0416666666667,
+            373.8974776240846,
+            622.9166666666666,
+            386.3954434499593
+          ],
+          "fractionInReferenceBox": 1.0,
+          "passed": true
+        },
+        "mapEvidencePassed": true,
+        "expectedPoint": [
+          -9.495017,
+          38.769765
+        ],
+        "observedLocation": [
+          {
+            "sourceName": "Sector Perdido",
+            "place": "Sector Perdido",
+            "kind": "cliff",
+            "point": [
+              -9.495017,
+              38.769765
+            ]
+          }
+        ],
+        "photoPreparationHolds": [],
+        "assemblyMissing": [],
+        "assemblyErrors": [],
+        "matchesReference": false,
+        "climbId": "8ede460c-4d94-53c3-ae26-cae3d86926cb",
+        "deliveryId": "9770d8a9-291c-5fff-8cb6-25061042f8d3",
+        "identityMatches": true,
+        "parentMatches": true,
+        "gradePreserved": true,
+        "ownerGrade": {},
+        "ownerGradeConversion": {
+          "source": {
+            "system": "UNSPECIFIED",
+            "value": "7a"
+          },
+          "status": "UNRESOLVED",
+          "french": null,
+          "tableVersion": null,
+          "qualifiers": []
+        },
+        "ownerGradeFindings": [],
+        "nameOmissionProved": false,
+        "ownerComplete": true,
+        "appearances": [
+          {
+            "printedLabel": "4",
+            "passed": false,
+            "originalMediaSha256": "a5414f39b0f61806ecf5b9ac26ecdb77bcfd63fa54788c24d5bdfb10f072bfcb",
+            "cleanedMediaSha256": "82e3134154ed7c1327dc47ef393539fb3d39737c05eca541f5cee8d46a2b0504",
+            "sourcePreviewMeanAbsoluteError": 0.239,
+            "slot": 3,
+            "ownerDrawingErrorPixels": null,
+            "cleanup": {
+              "remainingRouteInk": 0.0,
+              "naturalRockMeanErrors": [
+                0.467,
+                0.32,
+                0.267
+              ],
+              "passed": true,
+              "printedGrade": {
+                "text": "7a",
+                "sourceInkPixels": 56,
+                "remainingFraction": 0.0
+              }
+            },
+            "publication": {
+              "sha256": "9acaf8165b857b003fee07cae0e9c9c4c49dc3f4bb73fa4e8eac72a14b8f70af",
+              "revisionId": "cd8a4a14-6193-4838-86ef-abede13ba627",
+              "ownerDisplayNumber": 4,
+              "startError": 1.058,
+              "bottomAnchorError": 1.058,
+              "inkError": 4.689
+            },
+            "nativeRecordingPassed": false
+          }
+        ]
+      },
+      {
+        "subsector": "Sector Perdido",
+        "number": "6",
+        "slot": 3,
+        "name": "Meio grau… marca a diferença",
+        "auditOutcome": "failed",
+        "received": true,
+        "tableGrade": "7a",
+        "expectedPhotoGrade": "7a",
+        "sourceTraceErrorPixels": null,
+        "sourceStrokeComparison": {
+          "expectedStart": [
+            423,
+            622
+          ],
+          "measuredStart": [
+            422.857,
+            622.259
+          ],
+          "expectedTop": [
+            321,
+            294
+          ],
+          "measuredTop": [
+            337.857,
+            383.643
+          ],
+          "startErrorPixels": 0.295,
+          "topErrorPixels": 91.214,
+          "pathDistancePixels": 91.214,
+          "orderedPathPassed": false
+        },
+        "photoGrade": {
+          "text": "7a",
+          "legend": "7a",
+          "observedBox": [
+            347.08333333333337,
+            440.9698942229455,
+            364.1666666666667,
+            453.46786004882017
+          ],
+          "fractionInReferenceBox": 1.0,
+          "passed": true
+        },
+        "mapEvidencePassed": true,
+        "expectedPoint": [
+          -9.495017,
+          38.769765
+        ],
+        "observedLocation": [
+          {
+            "sourceName": "Sector Perdido",
+            "place": "Sector Perdido",
+            "kind": "cliff",
+            "point": [
+              -9.495017,
+              38.769765
+            ]
+          }
+        ],
+        "photoPreparationHolds": [],
+        "assemblyMissing": [],
+        "assemblyErrors": [],
+        "matchesReference": false,
+        "climbId": "df62df14-e924-543a-a7fd-25a1f79f0c85",
+        "deliveryId": "0057f3ea-a7d7-5cc9-a118-2e762e7597ba",
+        "identityMatches": true,
+        "parentMatches": true,
+        "gradePreserved": true,
+        "ownerGrade": {},
+        "ownerGradeConversion": {
+          "source": {
+            "system": "UNSPECIFIED",
+            "value": "7a"
+          },
+          "status": "UNRESOLVED",
+          "french": null,
+          "tableVersion": null,
+          "qualifiers": []
+        },
+        "ownerGradeFindings": [],
+        "nameOmissionProved": false,
+        "ownerComplete": true,
+        "appearances": [
+          {
+            "printedLabel": "6",
+            "passed": false,
+            "originalMediaSha256": "a5414f39b0f61806ecf5b9ac26ecdb77bcfd63fa54788c24d5bdfb10f072bfcb",
+            "cleanedMediaSha256": "82e3134154ed7c1327dc47ef393539fb3d39737c05eca541f5cee8d46a2b0504",
+            "sourcePreviewMeanAbsoluteError": 0.239,
+            "slot": 3,
+            "ownerDrawingErrorPixels": null,
+            "cleanup": {
+              "remainingRouteInk": 0.0,
+              "naturalRockMeanErrors": [
+                0.467,
+                0.32,
+                0.267
+              ],
+              "passed": true,
+              "printedGrade": {
+                "text": "7a",
+                "sourceInkPixels": 65,
+                "remainingFraction": 0.0
+              }
+            },
+            "publication": {
+              "sha256": "9acaf8165b857b003fee07cae0e9c9c4c49dc3f4bb73fa4e8eac72a14b8f70af",
+              "revisionId": "cd8a4a14-6193-4838-86ef-abede13ba627",
+              "ownerDisplayNumber": 3,
+              "startError": 1.961,
+              "bottomAnchorError": 1.961,
+              "inkError": 88.967
+            },
+            "nativeRecordingPassed": false
+          }
+        ]
+      },
+      {
+        "subsector": "Sector Perdido",
+        "number": "7",
+        "slot": 3,
+        "name": "Três tristes trintões",
+        "auditOutcome": "failed",
+        "received": true,
+        "tableGrade": "7a+",
+        "expectedPhotoGrade": "7a+",
+        "sourceTraceErrorPixels": null,
+        "sourceStrokeComparison": {
+          "expectedStart": [
+            380,
+            613
+          ],
+          "measuredStart": [
+            380.0,
+            612.257
+          ],
+          "expectedTop": [
+            287,
+            379
+          ],
+          "measuredTop": [
+            275.714,
+            390.073
+          ],
+          "startErrorPixels": 0.743,
+          "topErrorPixels": 15.81,
+          "pathDistancePixels": 14.407,
+          "orderedPathPassed": false
+        },
+        "photoGrade": {
+          "text": "7a+",
+          "legend": "7a+",
+          "observedBox": [
+            320.625,
+            555.3262815296989,
+            347.5,
+            567.6159479251423
+          ],
+          "fractionInReferenceBox": 1.0,
+          "passed": true
+        },
+        "mapEvidencePassed": true,
+        "expectedPoint": [
+          -9.495017,
+          38.769765
+        ],
+        "observedLocation": [
+          {
+            "sourceName": "Sector Perdido",
+            "place": "Sector Perdido",
+            "kind": "cliff",
+            "point": [
+              -9.495017,
+              38.769765
+            ]
+          }
+        ],
+        "photoPreparationHolds": [],
+        "assemblyMissing": [],
+        "assemblyErrors": [],
+        "matchesReference": false,
+        "climbId": "fd4e19f4-475f-5c9d-a7e1-51aac22cdb7d",
+        "deliveryId": "a5edc3be-a00d-58c7-8563-807910755d2a",
+        "identityMatches": true,
+        "parentMatches": true,
+        "gradePreserved": true,
+        "ownerGrade": {},
+        "ownerGradeConversion": {
+          "source": {
+            "system": "UNSPECIFIED",
+            "value": "7a+"
+          },
+          "status": "UNRESOLVED",
+          "french": null,
+          "tableVersion": null,
+          "qualifiers": []
+        },
+        "ownerGradeFindings": [],
+        "nameOmissionProved": false,
+        "ownerComplete": true,
+        "appearances": [
+          {
+            "printedLabel": "7",
+            "passed": false,
+            "originalMediaSha256": "a5414f39b0f61806ecf5b9ac26ecdb77bcfd63fa54788c24d5bdfb10f072bfcb",
+            "cleanedMediaSha256": "82e3134154ed7c1327dc47ef393539fb3d39737c05eca541f5cee8d46a2b0504",
+            "sourcePreviewMeanAbsoluteError": 0.239,
+            "slot": 3,
+            "ownerDrawingErrorPixels": null,
+            "cleanup": {
+              "remainingRouteInk": 0.0,
+              "naturalRockMeanErrors": [
+                0.467,
+                0.32,
+                0.267
+              ],
+              "passed": true,
+              "printedGrade": {
+                "text": "7a+",
+                "sourceInkPixels": 85,
+                "remainingFraction": 0.0
+              }
+            },
+            "publication": {
+              "sha256": "9acaf8165b857b003fee07cae0e9c9c4c49dc3f4bb73fa4e8eac72a14b8f70af",
+              "revisionId": "cd8a4a14-6193-4838-86ef-abede13ba627",
+              "ownerDisplayNumber": 2,
+              "startError": 0.9,
+              "bottomAnchorError": 0.9,
+              "inkError": 4.874
+            },
+            "nativeRecordingPassed": false
+          }
+        ]
+      },
+      {
+        "subsector": "Sector Perdido",
+        "number": "10",
+        "slot": 3,
+        "name": "Coxos do oeste",
+        "auditOutcome": "failed",
+        "received": true,
+        "tableGrade": "6b",
+        "expectedPhotoGrade": "6b",
+        "sourceTraceErrorPixels": null,
+        "sourceStrokeComparison": {
+          "expectedStart": [
+            143,
+            715
+          ],
+          "measuredStart": [
+            125.714,
+            702.273
+          ],
+          "expectedTop": [
+            215,
+            306
+          ],
+          "measuredTop": [
+            130.714,
+            564.391
+          ],
+          "startErrorPixels": 21.465,
+          "topErrorPixels": 271.79,
+          "pathDistancePixels": 271.79,
+          "orderedPathPassed": false
+        },
+        "photoGrade": {
+          "passed": false,
+          "observations": []
+        },
+        "mapEvidencePassed": true,
+        "expectedPoint": [
+          -9.495017,
+          38.769765
+        ],
+        "observedLocation": [
+          {
+            "sourceName": "Sector Perdido",
+            "place": "Sector Perdido",
+            "kind": "cliff",
+            "point": [
+              -9.495017,
+              38.769765
+            ]
+          }
+        ],
+        "photoPreparationHolds": [],
+        "assemblyMissing": [],
+        "assemblyErrors": [],
+        "matchesReference": false,
+        "climbId": "be2221e4-b0fb-5cd9-a823-7e382fd2e221",
+        "deliveryId": "fc2da604-ef1f-5ea5-8d13-54d3586b59f1",
+        "identityMatches": true,
+        "parentMatches": true,
+        "gradePreserved": false,
+        "ownerGrade": {},
+        "ownerGradeConversion": {},
+        "ownerGradeFindings": [],
+        "nameOmissionProved": false,
+        "ownerComplete": true,
+        "appearances": [
+          {
+            "printedLabel": "10",
+            "passed": false,
+            "originalMediaSha256": "a5414f39b0f61806ecf5b9ac26ecdb77bcfd63fa54788c24d5bdfb10f072bfcb",
+            "cleanedMediaSha256": "82e3134154ed7c1327dc47ef393539fb3d39737c05eca541f5cee8d46a2b0504",
+            "sourcePreviewMeanAbsoluteError": 0.239,
+            "slot": 3,
+            "ownerDrawingErrorPixels": null,
+            "cleanup": {
+              "remainingRouteInk": 0.0,
+              "naturalRockMeanErrors": [
+                0.467,
+                0.32,
+                0.267
+              ],
+              "passed": true,
+              "printedGrade": {
+                "text": "6b",
+                "sourceInkPixels": 106,
+                "remainingFraction": 0.0
+              }
+            },
+            "publication": {
+              "sha256": "9acaf8165b857b003fee07cae0e9c9c4c49dc3f4bb73fa4e8eac72a14b8f70af",
+              "revisionId": "cd8a4a14-6193-4838-86ef-abede13ba627",
+              "ownerDisplayNumber": 1,
+              "startError": 7.493,
+              "bottomAnchorError": 7.493,
+              "inkError": 132.194
+            },
+            "nativeRecordingPassed": false
+          }
+        ]
+      },
+      {
+        "subsector": "Bloco Superior",
+        "number": "1",
+        "slot": 2,
+        "name": "Aresta sem nome",
+        "auditOutcome": "missing_receipt",
+        "received": false,
+        "tableGrade": "6a+",
+        "expectedPhotoGrade": "6a",
+        "sourceTraceErrorPixels": null,
+        "sourceStrokeComparison": {
+          "expectedStart": [
+            405,
+            600
+          ],
+          "measuredStart": [
+            405.0,
+            600.0
+          ],
+          "expectedTop": [
+            367,
+            232
+          ],
+          "measuredTop": [
+            356.429,
+            240.0
+          ],
+          "startErrorPixels": 0.0,
+          "topErrorPixels": 13.257,
+          "pathDistancePixels": 13.257,
+          "orderedPathPassed": false
+        },
+        "photoGrade": {
+          "text": "6a",
+          "legend": "6a+",
+          "observedBox": [
+            342.4149956408021,
+            396.3836065573771,
+            360.94158674803833,
+            410.1196721311476
+          ],
+          "fractionInReferenceBox": 1.0,
+          "passed": true
+        },
+        "mapEvidencePassed": true,
+        "expectedPoint": null,
+        "observedLocation": [],
+        "photoPreparationHolds": [
+          "Coloured ink remains on a measured source route"
+        ],
+        "assemblyMissing": [
+          "line",
+          "location"
+        ],
+        "assemblyErrors": [
+          "physical_rock_unresolved"
+        ],
+        "matchesReference": false,
+        "appearances": []
+      },
+      {
+        "subsector": "Bloco Superior",
+        "number": "5",
+        "slot": 2,
+        "name": "Palácio da lua",
+        "auditOutcome": "missing_receipt",
+        "received": false,
+        "tableGrade": "7b",
+        "expectedPhotoGrade": "7b",
+        "sourceTraceErrorPixels": 7.385,
+        "sourceStrokeComparison": {
+          "expectedStart": [
+            631,
+            366
+          ],
+          "measuredStart": [
+            630.714,
+            366.428
+          ],
+          "expectedTop": [
+            404,
+            177
+          ],
+          "measuredTop": [
+            402.857,
+            177.143
+          ],
+          "startErrorPixels": 0.515,
+          "topErrorPixels": 1.152,
+          "pathDistancePixels": 7.385,
+          "orderedPathPassed": true
+        },
+        "photoGrade": {
+          "text": "7b",
+          "legend": "7b",
+          "observedBox": [
+            563.6442894507411,
+            293.472131147541,
+            582.1708805579773,
+            308.2983606557377
+          ],
+          "fractionInReferenceBox": 1.0,
+          "passed": true
+        },
+        "mapEvidencePassed": true,
+        "expectedPoint": null,
+        "observedLocation": [],
+        "photoPreparationHolds": [
+          "Coloured ink remains on a measured source route"
+        ],
+        "assemblyMissing": [
+          "line",
+          "location"
+        ],
+        "assemblyErrors": [
+          "physical_rock_unresolved"
+        ],
+        "matchesReference": false,
+        "appearances": []
+      },
+      {
+        "subsector": "Bloco Superior",
+        "number": "6",
+        "slot": 2,
+        "name": "É balente!",
+        "auditOutcome": "missing_receipt",
+        "received": false,
+        "tableGrade": "6c+",
+        "expectedPhotoGrade": "6c",
+        "sourceTraceErrorPixels": null,
+        "sourceStrokeComparison": {
+          "expectedStart": [
+            664,
+            378
+          ],
+          "measuredStart": [
+            663.571,
+            377.143
+          ],
+          "expectedTop": [
+            473,
+            137
+          ],
+          "measuredTop": [
+            484.286,
+            145.714
+          ],
+          "startErrorPixels": 0.958,
+          "topErrorPixels": 14.259,
+          "pathDistancePixels": 14.259,
+          "orderedPathPassed": false
+        },
+        "photoGrade": {
+          "text": "6c",
+          "legend": "6c+",
+          "observedBox": [
+            630.3400174367915,
+            290.6377049180328,
+            646.4690496948562,
+            304.155737704918
+          ],
+          "fractionInReferenceBox": 1.0,
+          "passed": true
+        },
+        "mapEvidencePassed": true,
+        "expectedPoint": null,
+        "observedLocation": [],
+        "photoPreparationHolds": [
+          "Coloured ink remains on a measured source route"
+        ],
+        "assemblyMissing": [
+          "line",
+          "location"
+        ],
+        "assemblyErrors": [
+          "physical_rock_unresolved"
+        ],
+        "matchesReference": false,
+        "appearances": []
+      },
+      {
+        "subsector": "Sérgio Bruno 1",
+        "number": "1",
+        "slot": 19,
+        "name": null,
+        "auditOutcome": "missing_receipt",
+        "received": false,
+        "tableGrade": "V+",
+        "expectedPhotoGrade": "V+",
+        "sourceTraceErrorPixels": 1.868,
+        "sourceStrokeComparison": {
+          "expectedStart": [
+            363,
+            595
+          ],
+          "measuredStart": [
+            362.857,
+            594.252
+          ],
+          "expectedTop": [
+            392,
+            122
+          ],
+          "measuredTop": [
+            392.143,
+            120.138
+          ],
+          "startErrorPixels": 0.761,
+          "topErrorPixels": 1.868,
+          "pathDistancePixels": 1.868,
+          "orderedPathPassed": true
+        },
+        "photoGrade": {
+          "text": "V+",
+          "legend": "V+",
+          "observedBox": [
+            416.4583333333333,
+            440.29431438127096,
+            435.83333333333337,
+            452.8026755852843
+          ],
+          "fractionInReferenceBox": 1.0,
+          "passed": true
+        },
+        "mapEvidencePassed": true,
+        "expectedPoint": [
+          -9.493586,
+          38.768821
+        ],
+        "observedLocation": [
+          {
+            "sourceName": "Sérgio Bruno I",
+            "place": "Sérgio Bruno 1",
+            "kind": "cliff",
+            "point": [
+              -9.493586,
+              38.768821
+            ]
+          }
+        ],
+        "photoPreparationHolds": [
+          "Coloured ink outside the numbered overlay remains unaccounted for"
+        ],
+        "assemblyMissing": [
+          "name",
+          "line"
+        ],
+        "assemblyErrors": [
+          "pending_work:line",
+          "pending_work:name"
+        ],
+        "matchesReference": false,
+        "appearances": []
+      },
+      {
+        "subsector": "Sérgio Bruno 1",
+        "number": "2",
+        "slot": 19,
+        "name": null,
+        "auditOutcome": "missing_receipt",
+        "received": false,
+        "tableGrade": "V",
+        "expectedPhotoGrade": "V",
+        "sourceTraceErrorPixels": 7.936,
+        "sourceStrokeComparison": {
+          "expectedStart": [
+            478,
+            639
+          ],
+          "measuredStart": [
+            477.857,
+            638.589
+          ],
+          "expectedTop": [
+            393,
+            122
+          ],
+          "measuredTop": [
+            400.714,
+            120.138
+          ],
+          "startErrorPixels": 0.435,
+          "topErrorPixels": 7.936,
+          "pathDistancePixels": 7.936,
+          "orderedPathPassed": true
+        },
+        "photoGrade": {
+          "text": "V",
+          "legend": "V",
+          "observedBox": [
+            517.0833333333334,
+            461.55852842809367,
+            527.5,
+            474.2753623188406
+          ],
+          "fractionInReferenceBox": 1.0,
+          "passed": true
+        },
+        "mapEvidencePassed": true,
+        "expectedPoint": [
+          -9.493586,
+          38.768821
+        ],
+        "observedLocation": [
+          {
+            "sourceName": "Sérgio Bruno I",
+            "place": "Sérgio Bruno 1",
+            "kind": "cliff",
+            "point": [
+              -9.493586,
+              38.768821
+            ]
+          }
+        ],
+        "photoPreparationHolds": [
+          "Coloured ink outside the numbered overlay remains unaccounted for"
+        ],
+        "assemblyMissing": [
+          "name",
+          "line"
+        ],
+        "assemblyErrors": [
+          "pending_work:line",
+          "pending_work:name"
+        ],
+        "matchesReference": false,
+        "appearances": []
+      },
+      {
+        "subsector": "Sérgio Bruno 1",
+        "number": "5",
+        "slot": 19,
+        "name": null,
+        "auditOutcome": "missing_receipt",
+        "received": false,
+        "tableGrade": "6a+",
+        "expectedPhotoGrade": "6a+",
+        "sourceTraceErrorPixels": 6.958,
+        "sourceStrokeComparison": {
+          "expectedStart": [
+            809,
+            527
+          ],
+          "measuredStart": [
+            809.286,
+            526.317
+          ],
+          "expectedTop": [
+            785,
+            214
+          ],
+          "measuredTop": [
+            787.143,
+            207.381
+          ],
+          "startErrorPixels": 0.74,
+          "topErrorPixels": 6.958,
+          "pathDistancePixels": 6.958,
+          "orderedPathPassed": true
+        },
+        "photoGrade": {
+          "text": "6a+",
+          "legend": "6a+",
+          "observedBox": [
+            777.7083333333334,
+            406.52173913043475,
+            805.0,
+            419.44704570791527
+          ],
+          "fractionInReferenceBox": 1.0,
+          "passed": true
+        },
+        "mapEvidencePassed": true,
+        "expectedPoint": [
+          -9.493586,
+          38.768821
+        ],
+        "observedLocation": [
+          {
+            "sourceName": "Sérgio Bruno I",
+            "place": "Sérgio Bruno 1",
+            "kind": "cliff",
+            "point": [
+              -9.493586,
+              38.768821
+            ]
+          }
+        ],
+        "photoPreparationHolds": [
+          "Coloured ink outside the numbered overlay remains unaccounted for"
+        ],
+        "assemblyMissing": [
+          "name",
+          "line"
+        ],
+        "assemblyErrors": [
+          "pending_work:line",
+          "pending_work:name"
+        ],
+        "matchesReference": false,
+        "appearances": []
+      }
+    ]
+  },
+  "productionScheduling": "retired",
+  "evidence": {
+    "path": "/home/sidecar/work/import-controls/cabo-qualification-20261129/espinhaco-caption-faces-first-v1.zip",
+    "sha256": "cca98745971d2a5b395d49cac55b46df2b7adf66c7179dd97ec1f6cd47a14b06",
+    "bytes": 96656601,
+    "membersVerified": 650,
+    "owner": "sidecar",
+    "retention": "Immutable first-transfer qualification evidence, retained with the Cabo reference archive for future comparisons."
+  }
+}

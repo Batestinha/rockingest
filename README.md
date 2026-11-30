@@ -73,6 +73,16 @@ arrived, its line exceeded tolerance, and its pitch sequence was incomplete.
 The deterministic run made zero model calls. Production scheduling stayed retired.
 [Receiver results and retained evidence](docs/evidence/cabo-espinhaco-multipitch-2026-11-30.json).
 
+The next Espinhaço trial raised the number of received climbs from 22 to
+29 of 102. The number verified on every source photo stayed at eight.
+Five of the eleven selected climbs reached Rockexplorer, all on Sector
+Perdido. Each delivered line missed its frozen reference. Sérgio Bruno 1's
+three source traces met tolerance, but six red symbols held up the shared
+photo. Bloco Superior had an approach trail without a confirmed wall point.
+The two-face milestone failed. All 142 Baía photo checks passed again, and
+the import made zero model calls.
+[Eleven-climb receiver score](docs/evidence/cabo-espinhaco-caption-faces-2026-11-30.json).
+
 The isolated Baía foreground trial on 28 November delivered zero of 140
 numbered climbs to Rockexplorer. Platform issued the automatic approvals, but
 Rockingest could not verify all the printed topo lines or deliver the photographs.

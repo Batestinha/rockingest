@@ -299,6 +299,45 @@ made zero model-provider calls. The eight-climb milestone passed. Full
 Espinhaço qualification and unattended production scheduling remained open.
 [Scores, commits, media hashes and evidence archive](evidence/cabo-espinhaco-multipitch-2026-11-30.json).
 
+### First transfer of single-pitch photo captions and wall locations
+
+Before changing the reader, the trial froze eleven full route traces, their
+printed grades, bare-rock controls and location evidence from the publisher.
+The development photo was Sector Perdido (slot 3). Bloco Superior (slot 2)
+and Sérgio Bruno 1 (slot 19) supplied the first independent test. Each route
+appeared on one source photo. The threshold was two newly verified climbs
+across two faces, including one on a reserved photo. All 22 previous receiver
+identities, eight verified climbs and 142 Baía photo appearances also had to
+survive. The source tolerance was 9 pixels in a 1,000-pixel-wide frame.
+[Frozen original-photo measurements](../scripts/qualification/gold/cabo-espinhaco-caption-faces-v1.json).
+
+| Source photo | Target routes | What the first run found |
+| --- | --- | --- |
+| Sector Perdido | 3, 4, 6, 7, 10 | Rockexplorer received all five. Routes 3, 4 and 7 continued into terminal arrows. Route 6 stopped early. Route 10 followed a different path, and its grade could not be assigned. |
+| Bloco Superior | 1, 5, 6 | All three printed grades were read. The table added a plus to the grades printed on routes 1 and 6. The approach had no wall point. The cleaned photo still triggered the red-line check on route 1. None received a delivery. |
+| Sérgio Bruno 1 | 1, 2, 5 | All three source traces and grades matched, and the map point matched the five-route roster. Six detached red asterisks at the route tops accounted for 1,041 unassigned pixels on the native image. Cleanup held the photo and none received a delivery. |
+
+The reader distinguished the points for Sérgio Bruno I and II using each
+point's numbered route list. Rockexplorer also received Sérgio Bruno 2 routes
+2 and 4. That photo was outside the frozen eleven-route test.
+
+The empty receiver accepted 29 of 102 source climbs and 14 separate pitch
+records. All 22 prior climb identities and all eight previously verified
+climbs survived. None of the eleven targets passed every check. For Perdido
+3, 4 and 7, the published colour covered the expected path within tolerance,
+but the recorded stroke continued past the station. The independent recording
+check caught those errors. The other two Perdido drawings also missed part
+of the expected route. The first transfer failed the two-face threshold.
+
+All 43 gallery placements ran through the frozen candidate. The Baía reader
+matched 142 of 142 photo appearances with zero extras. The genuine printed V
+and 6b controls and the skyline control passed. The compiler passed 108
+tests and the Python suites passed 90. The foreground import made zero
+model calls and took 12 minutes 25 seconds. Native drawings finished
+31 minutes 12 seconds later. Miradouro still failed its separate transfer
+check. Production scheduling remained retired.
+[Receiver measurements, original-photo diagnostics and retained evidence](evidence/cabo-espinhaco-caption-faces-2026-11-30.json).
+
 The Baía foreground command accepted a numbered PDF up to 64 MiB. The
 frozen Cabo input was a 2,381,875,301-byte website archive. The held-out
 Albarracín PDF contained 102 pages and was 234,990,961 bytes. Neither input
