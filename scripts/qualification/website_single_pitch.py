@@ -120,6 +120,9 @@ def verify_paths(rgb, reading, labels):
     frame=np.array([w,h])
     small=np.asarray(cv2.resize(rgb,(w,h),interpolation=cv2.INTER_AREA))
     marks=reading["marks"]
+    from website_rock_faces import surface_samples
+    numbered={m["label"] for m in marks if verified_number(m)}
+    reading["faceSamples"]=surface_samples([ow,oh],[v for v in reading["lines"] if v["label"] in numbered])
     if reading.get("printing"):
         from website_printed_grades import paired_annotations
         # A grade alongside a measured part of a stroke can still be read

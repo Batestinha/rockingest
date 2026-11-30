@@ -15,16 +15,26 @@ from numbered_web_photo import verified_number
 from read_website_photos import body
 
 
-def ink_on_one_surface(rgb, lines):
-    """Test the exposed rock between neighbouring traces at several heights."""
-    h,w=rgb.shape[:2]
-    ordered=[]
+def surface_samples(frame, lines):
+    """Locate four interior source positions on each long numbered stroke."""
+    w,h=frame
+    samples=[]
     for line in lines:
         points=np.asarray(line["points"])*[w,h]
         distances=np.r_[0.,np.cumsum(np.linalg.norm(np.diff(points,axis=0),axis=1))]
         if distances[-1] < .12*h:
-            return False
-        ordered.append(np.stack([np.interp(distances[-1]*np.array([.26,.42,.57,.7]),distances,points[:,k]) for k in (0,1)],axis=1))
+            return []
+        pts=np.stack([np.interp(distances[-1]*np.array([.26,.42,.57,.7]),distances,points[:,k]) for k in (0,1)],axis=1)
+        samples.append({"label":line["label"],"interior":(pts/[w,h]).tolist()})
+    return samples
+
+
+def ink_on_one_surface(rgb, samples):
+    """Inspect the rock texture between source samples independently of the proposed route ends."""
+    h,w=rgb.shape[:2]
+    if len(samples)<2:
+        return False
+    ordered=[np.asarray(sample["interior"])*[w,h] for sample in samples]
     ordered.sort(key=lambda path:np.median(path[:,0]))
     radius = max(7,round(w*.004))
     for left,right in zip(ordered,ordered[1:]):
@@ -138,7 +148,10 @@ def marked_faces(bundle, photo_archive, source_sha, doc, entries, plates):
             continue
         if quote.get("kind")!="cliff":
             with Image.open(io.BytesIO(body(photo_archive(plate),plate["original"]["image"]))) as photo:
-                if not ink_on_one_surface(np.asarray(photo.convert("RGB")),lines):
+                samples=r.get("faceSamples")
+                if samples is None:
+                    samples=surface_samples(photo.size,lines)
+                if not ink_on_one_surface(np.asarray(photo.convert("RGB")),samples):
                     continue
         proof={"kind":"cliff","block":quote["block"],"text":quote["text"],"slot":slot,
                "originalSha256":r["originalSha256"],"mapSha256":meta["sha256"],"mapPoint":point,

@@ -91,6 +91,8 @@ class ForegroundWebsiteTests(unittest.TestCase):
         verify_paths(rgb,reading,{"1"})
         self.assertFalse(reading["lines"])
         self.assertEqual(registered_grades(b"",{"reading":reading})["1"]["grade"],"6a")
+        self.assertEqual(len(reading["faceSamples"][0]["interior"]),4)
+        self.assertTrue(all(.35<y<.875 for _,y in reading["faceSamples"][0]["interior"]))
 
     def test_roman_grade_requires_source_pigment_near_the_letter(self):
         from website_printed_grades import ANNOTATION, near_printed_colour
