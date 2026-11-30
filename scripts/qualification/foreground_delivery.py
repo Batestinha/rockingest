@@ -51,6 +51,19 @@ def producer_seals():
             thread.join()
 
 
+def owner_basis(owner, refusal):
+    """Only changes to the climb, its records, or their sharing heads justify another attempt."""
+    ids=set(refusal.get("recordIds",[]))
+    if not ids:
+        return None
+    records=sorted((s["record"]["id"],s["record"]["revision"]) for s in owner["records"] if s["record"]["id"] in ids)
+    boundaries=sorted((r["id"],r["revision"]) for r in owner.get("boundaryRecords",[]) if r["id"] in ids)
+    heads=sorted((h["climb_id"],h["revision_id"]) for h in owner["heads"]
+                 if h["climb_id"] in ids or ids.intersection(h["context_ids"]))
+    aliases=sorted(pair for pair in owner.get("aliases",[]) if ids.intersection(pair))
+    return climb_assembly.wire_digest([records,boundaries,heads,aliases])
+
+
 def deliver(version, *, climb_id=None, climb_ids=None, current=None):
     if climb_id is not None and climb_ids is not None:
         raise ValueError("choose either one climb or a batch")
@@ -88,7 +101,7 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None):
                             detail=None
                         if response.status_code==409 and detail in (
                                 "climb_revision_conflict","SOURCE_REVISION_CONFLICT","DELIVERY_CONFLICT","climb_context_withdrawal_required"):
-                            raise climb_assembly.CompilerFailure("climb_owner_changed",detail)
+                            raise climb_assembly.CompilerFailure("climb_owner_changed",json.dumps(response.json(),sort_keys=True)[:2048])
                         raise RuntimeError(f"owner HTTP {response.status_code} {str(detail or '')[:140]}")
                     sent=checked_json(response)
                     lookup=client.get(path,params=query,headers=headers)
@@ -100,7 +113,10 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None):
                 result["receipts"].append({"id":key,"payloadSha256":row["payload_sha256"],"climbId":row["climb_id"]})
             except (ValueError,RuntimeError,httpx.HTTPError) as exc:
                 code=str(exc)[:180]
+                refusal={"id":key,"climbId":row["climb_id"],"code":code}
                 if code in ("climb_owner_changed","climb_evidence_changed"):
+                    refusal.update(detail=str(getattr(exc,"check",getattr(exc,"detail","")))[:2048],
+                                   payloadSha256=row["payload_sha256"],recordIds=sorted({r["id"] for r in row["payload"]["records"]}))
                     # An acknowledgement could have arrived since the preflight
                     # lookup. Only an explicitly absent receipt permits a new key.
                     try:
@@ -122,24 +138,35 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None):
                             audit(db,None,'rocksuite.climb_delivery.superseded',key,
                                   {"code":code,"detail":str(getattr(exc,"check",getattr(exc,"detail","")))[:350]})
                             result["reassemble"].append(moved["climb_id"])
-                result["refusals"].append({"id":key,"climbId":row["climb_id"],"code":code})
+                result["refusals"].append(refusal)
     return result
 
 
 def reconcile_deliveries(source, version, result, rebuild):
     """Reassemble only explicitly unacknowledged deliveries against fresh owner state."""
     changed=set(result.pop("reassemble"))
-    replaced={e["climbId"]:e["id"] for e in result["refusals"] if e["climbId"] in changed}
+    replaced={e["climbId"]:e for e in result["refusals"] if e["climbId"] in changed}
     result["rebuilt"]=[]
     result["refusals"]=[e for e in result["refusals"] if e["climbId"] not in changed]
     # One owner change can invalidate dozens of sibling payloads. Compile all
     # newly refused climbs against one fresh source graph. Only a climb that
     # collides again needs its own final read immediately before its next POST.
     batches=[changed] if changed else []
-    for attempt in range(2):
+    # A fresh batch, then individual collisions. Even under a continuously
+    # changing owner each climb has a finite foreground budget.
+    for attempt in range(3):
         collided=set()
         for group in batches:
             owner=climb_assembly.snapshot(source)
+            group=set(group)
+            bases={climb:owner_basis(owner,replaced[climb]) for climb in group}
+            for climb in sorted(group):
+                basis=bases[climb]
+                if basis and basis==replaced[climb].get("lastAttemptBasis"):
+                    result["refusals"].append(replaced[climb])
+                    group.remove(climb)
+            if not group:
+                continue
             holds=rebuild(owner, group)
             eligible={h["climbId"]:h["assemblyId"] for h in holds if not h["errors"]}
             for h in holds:
@@ -157,15 +184,19 @@ def reconcile_deliveries(source, version, result, rebuild):
             refused={v["climbId"] for v in sent["refusals"]}
             for climb in eligible:
                 receipts=[v["id"] for v in sent["receipts"] if v["climbId"]==climb]
-                result["rebuilt"].append({"climbId":climb,"supersededDeliveryId":replaced[climb],
+                result["rebuilt"].append({"climbId":climb,"supersededDeliveryId":replaced[climb]["id"],
+                                          "previousRefusal":replaced[climb],"ownerBasis":bases[climb],
                                           "acceptedDeliveryIds":receipts})
                 if not receipts and climb not in existing|refused|retry:
                     result["refusals"].append({"climbId":climb,"code":"reassembly_did_not_seal"})
             for refusal in sent["refusals"]:
                 if refusal["climbId"] in retry:
-                    replaced[refusal["climbId"]]=refusal["id"]
-                if attempt==1 or refusal["climbId"] not in retry:
+                    refusal["lastAttemptBasis"]=bases[refusal["climbId"]]
+                    replaced[refusal["climbId"]]=refusal
+                if attempt==2 or refusal["climbId"] not in retry:
                     result["refusals"].append(refusal)
             collided.update(retry)
         batches=[{climb} for climb in sorted(collided)]
+        if not batches:
+            break
     return result

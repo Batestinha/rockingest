@@ -1,7 +1,8 @@
-"""Compare the twelve source entries to delivered records and score the two frozen complete traces."""
+"""Compare photographed multipitch routes, child records and publications to their frozen originals."""
 import hashlib
 import io
 import json
+import re
 from pathlib import Path
 from urllib.error import HTTPError
 from zipfile import ZipFile
@@ -14,6 +15,36 @@ from website_photo_reference import ordered_line_error
 
 
 REFERENCE_SHA="81cbdb1ac9533aa2232bda39923b171cc4e093eec40f4159ffed17502ade9e71"
+CORRECTION_SHA="e2cd2f131e8e40ab6fb15cce71cd9ec7ca6ed4aebe5be8476dfa6b96030ab12f"
+TRANSFER_SHA="2cf7cf11a669572cee6aae9581b329b6eae5e0d9a5e9c969dcb0db24d008ac76"
+
+
+def reference(gold, revision=1, transfer=False):
+    def frozen(name, digest):
+        raw=(gold/name).read_bytes()
+        if hashlib.sha256(raw).hexdigest()!=digest:
+            raise ValueError(f"Wrong frozen reference for {name}")
+        return json.loads(raw)
+    result=frozen("cabo-espinhaco-multipitch-v1.json",REFERENCE_SHA)
+    if revision==2:
+        change=frozen("cabo-espinhaco-multipitch-v2.json",CORRECTION_SHA)
+        plate=next(p for p in result["plates"] if p["slot"]==change["slot"])
+        if change["baseSha256"]!=REFERENCE_SHA or change["originalSha256"]!=plate["sha256"]:
+            raise ValueError("Photo correction belongs to another original")
+        idx=plate["naturalRockControls"].index(change["formerRockControl"])
+        plate["naturalRockControls"][idx]=change["bareRockControl"]
+        plate["printedGradeControl"]=change["printedGrade"]
+    elif revision!=1:
+        raise ValueError("Unknown multipitch reference version")
+    if transfer:
+        extra=frozen("cabo-espinhaco-miradouro-v1.json",TRANSFER_SHA)
+        number=extra["catalogueNumber"]
+        if result["routes"][number]!=extra["route"] or result["sourceArchiveSha256"]!=extra["sourceArchiveSha256"]:
+            raise ValueError("Reserved route belongs to a different source edition")
+        for plate in result["plates"]:
+            matched,=(p for p in extra["plates"] if p["sha256"]==plate["sha256"] and p["frame"]==plate["frame"])
+            plate["routes"][number]=matched["routes"][number]
+    return result
 
 
 def pitch_drawing_errors(pitches, photo, route, frame, tolerance):
@@ -53,8 +84,32 @@ def clean_check(original,clean,plate,route):
     for x,y in plate["naturalRockControls"]:
         roi=np.s_[round(y)-2:round(y)+3,round(x)-2:round(x)+3]
         errors.append(round(float(np.abs(a[roi]-b[roi]).mean()),3))
-    return {"remainingRouteInk":fraction,"naturalRockMeanErrors":errors,
+    result={"remainingRouteInk":fraction,"naturalRockMeanErrors":errors,
             "passed":fraction is not None and fraction<=.15 and all(v<=5 for v in errors)}
+    if control:=plate.get("printedGradeControl"):
+        x,y,u,v=np.rint(control["box"]).astype(int)
+        white=lambda im:(im.min(axis=2)>=207)&(np.ptp(im,axis=2)<=37)
+        ink=white(a[y:v,x:u])
+        remaining=float(white(b[y:v,x:u])[ink].mean()) if ink.any() else None
+        result["printedGrade"]={"text":control["text"],"sourceInkPixels":int(ink.sum()),"remainingFraction":remaining}
+        result["passed"] &= remaining is not None and remaining<=control["maximumRemainingInkFraction"]
+    return result
+
+
+def appearance_passed(obs, count, tolerance):
+    pitches=obs.get("pitchDrawingErrorsPixels",[])
+    errors=[obs.get("ownerDrawingErrorPixels"),*pitches,
+            *(obs.get("publication",{}).get(k) for k in ("inkError","bottomAnchorError"))]
+    return (len(pitches)==count and all(e is not None and e<=tolerance for e in errors)
+            and obs["cleanup"]["passed"] and obs.get("nativeRecording",{}).get("passed",False))
+
+
+def pitch_grade(cell):
+    qualifiers=re.fullmatch(r"(?:(.+?)/)?(A[0-5][+-]?)\s*\(([^)]+)\)",cell)
+    if qualifiers:
+        obligatory,aid,free=qualifiers.groups()
+        return free,aid,obligatory
+    return cell,None,None
 
 
 def measured_source_views(directory, plates, number, tolerance):
@@ -86,10 +141,8 @@ def measured_source_views(directory, plates, number, tolerance):
 
 
 def audit(args,records,imports,latest,sector,media_body,media,tapes,publication_check):
-    raw=(args.gold/"cabo-espinhaco-multipitch-v1.json").read_bytes()
-    if hashlib.sha256(raw).hexdigest()!=REFERENCE_SHA:
-        raise ValueError("Multipitch reference differs from the original freeze")
-    ref=json.loads(raw)
+    ref=reference(args.gold,getattr(args,"pitch_reference",1),getattr(args,"transfer_score",False))
+    traced={number for plate in ref["plates"] for number,route in plate["routes"].items() if "points" in route}
     originals={}
     with ZipFile(args.archive) as archive:
         for plate in ref["plates"]:
@@ -117,7 +170,7 @@ def audit(args,records,imports,latest,sector,media_body,media,tapes,publication_
         out={"subsector":ref["subsector"],"number":number,"name":expected["name"],"owners":len(owners),
              "expectedViews":expected["views"],"appearances":[],"missingAppearances":list(expected["views"]),"matchesReference":False,
              "auditOutcome":"missing_receipt" if not owners else "ambiguous_owner"}
-        if number in (ref["development"],ref["transfer"]):
+        if number in traced:
             out["sourceTraceComparison"]=measured_source_views(
                 args.readings,ref["plates"],number,ref["tolerancePixels"])
         checks.append(out)
@@ -170,23 +223,21 @@ def audit(args,records,imports,latest,sector,media_body,media,tapes,publication_
                 (args.png_dir/("clean-"+m["sha256"]+".jpg")).write_bytes(data)
                 (args.png_dir/("original-"+orig["sha256"]+".jpg")).write_bytes(original_data)
             publication_check(obs,args,media_body,media,m,cid,size,route["points"],frame,tol,tapes,png=png)
-            pub=obs.get("publication",{})
-            obs["passed"]=(obs["ownerDrawingErrorPixels"] is not None and obs["ownerDrawingErrorPixels"]<=tol
-                and len(pitch_errors)==len(route["belays"])+1 and all(e is not None and e<=tol for e in pitch_errors)
-                and obs["cleanup"]["passed"] and obs.get("nativeRecording",{}).get("passed",False)
-                and all(pub.get(k) is not None and pub[k]<=tol for k in ("inkError","bottomAnchorError")))
+            obs["passed"]=appearance_passed(obs,len(route["belays"])+1,tol)
         out["missingAppearances"]=sorted(set(expected["views"])-set(seen))
         out["statedPitchCount"]=structure["statedPitchCount"]
         out["pitchSequenceComplete"]=structure["pitchSequenceComplete"]
         out["pitches"]=[{"id":p["id"],"ownerRoute":p["climb"]["routeId"],
-                         "free":(p.get("grade") or {}).get("value"),"aid":p["roped"]["aidGrade"]} for p in pitches if p]
+                         "free":(p.get("grade") or {}).get("value"),"aid":p["roped"]["aidGrade"],
+                         "obligatory":(p["roped"].get("obligatoryGrade") or {}).get("value")} for p in pitches if p]
         out["auditOutcome"]="missing_source_view" if out["missingAppearances"] else "presence_only"
-        if number not in (ref["development"],ref["transfer"]):
+        if number not in traced:
             continue
-        grades=[("7a","A0") if g=="A0 (7a)" else (g,None) for g in expected["pitchGrades"]]
+        grades=[pitch_grade(g) for g in expected["pitchGrades"]]
         out["pitchOrderPassed"]=bool(structure["pitchSequenceComplete"] and len(pitches)==structure["statedPitchCount"]==len(grades)
                 and len(set(pitch_ids))==len(grades) and all(p and p["id"] in imports and p["kind"]=="PITCH" and
-                p["climb"]["routeId"]==cid and ((p.get("grade") or {}).get("value"),p["roped"]["aidGrade"])==grade
+                p["climb"]["routeId"]==cid and ((p.get("grade") or {}).get("value"),p["roped"]["aidGrade"],
+                (p["roped"].get("obligatoryGrade") or {}).get("value"))==grade
                 for p,grade in zip(pitches,grades)))
         out["matchesReference"]=bool(out["pitchOrderPassed"] and sorted(seen,key=str)==sorted(expected["views"],key=str)
                 and all(v["passed"] for v in out["appearances"]))

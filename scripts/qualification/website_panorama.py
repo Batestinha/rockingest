@@ -109,7 +109,20 @@ def source_ink(rgb, pigments, radius, width):
 def type_boxes(rgb, marks, small_paint):
     """Measure letter groups at native resolution in strips around source ink."""
     h,w = rgb.shape[:2]
-    r = float(np.median([m["radiusPixels"] for m in marks]))
+    numbers = [m for m in marks if verified_number(m)]
+    r = float(np.median([m["radiusPixels"] for m in numbers or marks]))
+    # Confirm the colour of printed white from the lettering inside numbered
+    # discs on this original. Pale terrain can have a glyph-like silhouette.
+    levels = []
+    for m in numbers:
+        x,y = round(m["x"]*w),round(m["y"]*h)
+        rad = max(2,round(m["radiusPixels"]*.7))
+        tile = rgb[max(0,y-rad):y+rad+1,max(0,x-rad):x+rad+1]
+        white = tile.min(2)
+        samples = white[(white>=191)&(np.ptp(tile,axis=2)<37)]
+        if len(samples)>=5:
+            levels.append(np.percentile(samples,85))
+    core_level = max(191,np.median(levels)-22) if levels else None
     step = max(128,round(r*15))
     overlap = max(16,round(r*3))
     sh,sw = small_paint.shape
@@ -130,6 +143,9 @@ def type_boxes(rgb, marks, small_paint):
         n,ids,stats,_ = cv2.connectedComponentsWithStats(white)
         keep = ((stats[:,4]>=max(3,.012*r*r)) & (stats[:,3]>=.18*r)&(stats[:,3]<=1.8*r)&
                 (stats[:,2]>=.065*r)&(stats[:,2]<=1.85*r))
+        if core_level is not None:
+            core_counts = np.bincount(ids[strip.min(2)>=core_level],minlength=n)
+            keep &= core_counts >= np.maximum(2,.08*stats[:,4])
         keep[0] = False
         strokes = keep[ids].astype(np.uint8)
         join = cv2.dilate(strokes,np.ones((max(1,round(.14*r)),max(3,round(.47*r))),np.uint8))

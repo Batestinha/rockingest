@@ -6,7 +6,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 from scipy.sparse.csgraph import dijkstra
 
-from numbered_web_photo import colour_mask, disc_centres, glyph_bitmap, ocr_discs, verified_number
+from numbered_web_photo import colour_mask, disc_centres, glyph_bitmap, ocr_discs, read_disc, verified_number
 from website_pitch_topo import ink_graph
 
 
@@ -83,18 +83,48 @@ def glyph_shape(bitmap):
     return canvas
 
 
+def read_registered_number(bitmap, label):
+    whole=ocr_discs([bitmap],single=True).get(0)
+    if whole:
+        return (whole,"disc") if whole[0]==label and whole[1]>=60 else None
+    # Closely spaced numerals can be rejected as a word even when each digit
+    # is legible. Require separate aligned glyphs and a matching whole shape.
+    shape=read_disc(bitmap)
+    if not label.isdigit() or len(label)<2 or not shape or shape[0]!=label or shape[1]<.80:
+        return None
+    _,indices,stats,_=cv2.connectedComponentsWithStats(bitmap)
+    r=bitmap.shape[0]//2
+    parts=sorted((x,y,w,h,i) for i,(x,y,w,h,area) in enumerate(stats[1:],1) if area>=max(2,r*r*.008))
+    if len(parts)!=len(label):
+        return None
+    height=max(p[3] for p in parts)
+    digits=[]
+    for index,(x,y,w,h,i) in enumerate(parts):
+        if h<.80*height or abs(y-parts[0][1])>.2*height or index and x<parts[index-1][0]+parts[index-1][2]:
+            return None
+        glyph=(indices[y:y+h,x:x+w]==i).astype(np.uint8)
+        digit=ocr_discs([glyph],single=True).get(0)
+        if not digit or digit[0]!=label[index] or digit[1]<65:
+            return None
+        digits.append(digit[1])
+    return (label,min(digits)),"individualDigits"
+
+
 def corroborate_foot(source,dest,line,label,warp,src_frame,target_frame,read_original,target_slot,source_slot):
     """Read a missed foot on the original using its area and separately witnessed numeral."""
-    if label!=line["label"]:
-        return False
     predicted=warp([np.asarray(line["points"][0])*src_frame])[0]
     old=foot(dest,label)
     if old and np.linalg.norm(target_frame*[old["x"],old["y"]]-predicted)<22:
         return False
-    prior=foot(source,label)
+    # A featured plate can renumber the climb. Read the target's numeral
+    # against a different, independently legible disc in the target alphabet.
+    if label==line["label"]:
+        witness, specimen_slot, prior = source, source_slot, foot(source,label)
+    else:
+        witness, specimen_slot, prior = dest, target_slot, old
     if not prior:
         return False
-    rgb=read_original(source_slot);sh,sw=rgb.shape[:2]
+    rgb=read_original(specimen_slot);sh,sw=rgb.shape[:2]
     example=glyph_shape(glyph_bitmap(rgb,prior["x"]*sw,prior["y"]*sh,prior["radiusPixels"]))
     del rgb
     if example is None:
@@ -123,12 +153,14 @@ def corroborate_foot(source,dest,line,label,warp,src_frame,target_frame,read_ori
     if not candidates or len(candidates)>1 and candidates[0][0]-candidates[1][0]<.08:
         return False
     score,x,y,r,bitmap=candidates[0]
-    ocr=ocr_discs([bitmap],single=True).get(0)
-    if not ocr or ocr[0]!=label or ocr[1]<60:
+    verified=read_registered_number(bitmap,label)
+    if not verified:
         return False
+    ocr,method=verified
     mark={"label":label,"colour":line["colour"],"x":x/w,"y":y/h,"radiusPixels":r,
-          "singleOcr":ocr[0],"singleOcrConfidence":ocr[1],"registeredGlyph":label,
-          "specimenIoU":round(score,4),"specimenOriginalSha256":source["originalSha256"]}
+          "singleOcr":ocr[0],"singleOcrConfidence":ocr[1],"registeredGlyph":label,"registeredOcrMethod":method,
+          "specimenIoU":round(score,4),"specimenOriginalSha256":witness["originalSha256"],
+          "specimenPoint":[prior["x"],prior["y"]]}
     nearby=[m for m in dest["marks"] if np.linalg.norm((np.array([m["x"],m["y"]])-[x/w,y/h])*[w,h])<r*.6]
     if any(verified_number(m) and m["label"]!=label for m in nearby):
         return False
@@ -139,7 +171,32 @@ def corroborate_foot(source,dest,line,label,warp,src_frame,target_frame,read_ori
     return True
 
 
-def transfer(line,reading,net,warp,strong,src_frame,frame,label,source=None):
+def ink_departure(rgb, marker):
+    """Follow the connected printed stroke out of a numbered disc until its first break or fork."""
+    h,w=rgb.shape[:2]
+    x,y=round(marker["x"]*w),round(marker["y"]*h)
+    radius=marker["radiusPixels"]
+    span=round(radius*10)+3
+    a,b=max(0,x-span),max(0,y-span)
+    tile=rgb[b:min(h,y+span+1),a:min(w,x+span+1)]
+    ink=colour_mask(cv2.cvtColor(tile,cv2.COLOR_RGB2HSV),marker["colour"])>0
+    yy,xx=np.ogrid[b:b+tile.shape[0],a:a+tile.shape[1]]
+    radial=np.hypot(xx-x,yy-y)
+    points=[[x/w,y/h]]
+    for ring in np.arange(1.55,10,.65)*radius:
+        _,pieces=cv2.connectedComponents((ink&(radial<=ring+1)).astype(np.uint8))
+        inside=pieces[ink&(radial<radius*.75)]
+        if not len(inside):
+            break
+        disc=np.bincount(inside).argmax()
+        sy,sx=np.where((pieces==disc)&(radial>=ring-2))
+        if not len(sx) or np.hypot(np.ptp(sx),np.ptp(sy))>radius:
+            break
+        points.append([(a+np.median(sx))/w,(b+np.median(sy))/h])
+    return np.array(points)
+
+
+def transfer(line,reading,net,warp,strong,src_frame,frame,label,source=None,departure=None):
     nodes,starts,centers,xx,yy,zones,graph=net
     marker=foot(reading,label)
     if not marker or label not in starts:
@@ -170,6 +227,17 @@ def transfer(line,reading,net,warp,strong,src_frame,frame,label,source=None):
                 continue
             f=(lengths/lengths[-1])[:,None]
             adjusted=reference+(1-f)*delta0+f*delta1
+            if index==0 and departure is not None and len(departure)>=3:
+                first_ink=departure*frame
+                near=np.linalg.norm(adjusted-first_ink[0],axis=1)
+                end=np.flatnonzero(near>np.linalg.norm(first_ink[-1]-first_ink[0]))
+                if len(end):
+                    j=end[0]
+                    # The observed stroke also measures local parallax. Carry
+                    # that displacement toward the next established station.
+                    fraction=(lengths[j:]-lengths[j])/max(1,lengths[-1]-lengths[j])
+                    tail=adjusted[j:]+(1-fraction[:,None])*(first_ink[-1]-adjusted[j])
+                    adjusted=np.vstack([first_ink,tail[1:]])
             path=np.zeros((int(frame[1]),int(frame[0])),np.uint8)
             cv2.polylines(path,[np.round(adjusted).astype(np.int32)],False,255,1)
             distance=cv2.distanceTransform(255-path,cv2.DIST_L2,3)[yy,xx]
@@ -204,11 +272,18 @@ def transfer(line,reading,net,warp,strong,src_frame,frame,label,source=None):
                 continue
             chain.append(at);chain=chain[::-1]
             deviations=distance[chain]
-            if np.percentile(deviations,95)>bound or deviations.max()>bound*1.7:
+            deviation95=float(np.percentile(deviations,95))
+            if deviation95>bound or deviations.max()>bound*1.7:
                 continue
             curve=np.stack((xx[chain],yy[chain]),axis=1)
-            score=err+np.mean(deviations)*2
-            fits.append((score,goal,curve,float(np.percentile(deviations,95))))
+            # A nearby alternative belay can share most of the route before
+            # diverging. Include the sustained off-line section in the ranking.
+            # Different perspectives leave a local registration offset. A
+            # candidate branching away from the offset at the measured start
+            # needs more support than its projected endpoint alone supplies.
+            drift=np.linalg.norm(delta1-delta0) if not strong and nearest[0][0]>bound else 0
+            score=err+np.mean(deviations)+deviation95+drift
+            fits.append((score,goal,curve,deviation95))
         fits.sort(key=lambda v:v[0])
         if not fits or len(fits)>1 and fits[1][0]-fits[0][0]<(3 if strong else 6):
             return None
@@ -275,7 +350,9 @@ def register_pitch_views(entries,plates,read_rgb):
                     marks=[(round(m["x"]*size[0]),round(m["y"]*size[1]),max(2,round(m["radiusPixels"]*size[0]/dest["pixels"][0])),m["label"])
                            for m in dest["marks"] if m["colour"]==colour and verified_number(m)]
                     nets[cache]=ink_graph(frame(target),colour,marks) if marks else None
-                if nets[cache] and (found:=transfer(line,dest,nets[cache],*match,src_size,size,label,source)):
+                marker=foot(dest,label)
+                departure=ink_departure(read_rgb(target),marker) if nets[cache] and marker and not match[1] else None
+                if nets[cache] and (found:=transfer(line,dest,nets[cache],*match,src_size,size,label,source,departure)):
                     live[label]=found
                     registered.append(target)
             dest["lines"]=list(live.values())

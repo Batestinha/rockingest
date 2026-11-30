@@ -21,6 +21,42 @@ from website_photo_reference import score_readings
 
 
 class ForegroundWebsiteTests(unittest.TestCase):
+    def test_registered_digits_require_separate_readings_and_reject_a_contradictory_word(self):
+        from website_pitch_views import read_registered_number
+        bitmap=np.zeros((33,33),np.uint8)
+        bitmap[6:26,7:11]=1
+        bitmap[6:26,20:24]=1
+        with patch("website_pitch_views.read_disc",return_value=("11",.90)), \
+             patch("website_pitch_views.ocr_discs",side_effect=[{},{0:("1",81)},{0:("1",76)}]):
+            self.assertEqual(read_registered_number(bitmap,"11"),(("11",76),"individualDigits"))
+        with patch("website_pitch_views.ocr_discs",return_value={0:("1",88)}):
+            self.assertIsNone(read_registered_number(bitmap,"11"))
+        with patch("website_pitch_views.read_disc",return_value=("11",.90)), \
+             patch("website_pitch_views.ocr_discs",side_effect=[{},{0:("1",81)},{0:("7",90)}]):
+            self.assertIsNone(read_registered_number(bitmap,"11"))
+
+    def test_foreground_conflict_retries_only_a_changed_owner_basis(self):
+        import foreground_delivery as delivery
+        refusal={"climbId":"climb","id":"old","code":"climb_owner_changed","recordIds":["climb","cliff"]}
+        def owner(revision):
+            return {"heads":[],"imports":[],"records":[{"record":{"id":"cliff","revision":revision}}]}
+        def refused(key):
+            return {"pending":1,"posts":1,"receipts":[],"refusals":[{**refusal,"id":key}],"reassemble":["climb"]}
+        rebuild=MagicMock(return_value=[{"climbId":"climb","assemblyId":"seal","errors":[]}])
+        with patch.object(delivery.climb_assembly,"snapshot",side_effect=[owner(1),owner(1)]), \
+             patch.object(delivery,"deliver",return_value=refused("second")) as send:
+            stopped=delivery.reconcile_deliveries("source","version",refused("old"),rebuild)
+        self.assertEqual(send.call_count,1)
+        self.assertEqual(stopped["refusals"][0]["id"],"second")
+        retry={**refused("second"),"refusals":stopped["refusals"]}
+        accepted={"pending":1,"posts":1,"receipts":[{"climbId":"climb","id":"accepted"}],"refusals":[],"reassemble":[]}
+        with patch.object(delivery.climb_assembly,"snapshot",return_value=owner(2)), \
+             patch.object(delivery,"deliver",return_value=accepted) as send:
+            finished=delivery.reconcile_deliveries("source","version",retry,rebuild)
+        self.assertEqual(send.call_count,1)
+        self.assertEqual(finished["refusals"],[])
+        self.assertEqual(finished["receipts"],accepted["receipts"])
+
     def test_featured_caption_preserves_local_number_and_pitch_qualifiers(self):
         from rockingest_engine.web_sector_reading import caption_rows
         from website_pitch_topo import pitch_grades

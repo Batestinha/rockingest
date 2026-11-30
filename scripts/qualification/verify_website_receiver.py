@@ -427,12 +427,36 @@ def verify(args):
             "missingOnControlledFace":outstanding, "verifiedOnControlledFace":matched, "controlledFacePassed":face_passed}
 
 
+def multipitch_recheck(result, prior, foreground):
+    if address(prior)!="46aa8ca83fda6bb499c5ac10be18779aec7a6f19ddbf31fa5c8a6c74f1e01ea0":
+        raise ValueError("Wrong historical Espinhaço receiver score")
+    previous=json.loads(prior)
+    def received(score):
+        return {(r["subsector"],r["printedNumber"]):r["matchedOwnerId"] for r in score["sourceInventory"] if r["matchedOwnerId"]}
+    old,now=received(previous),received(result)
+    missing=[key for key in old if now.get(key)!=old[key]]
+    routes={("Espinhaço",n) for n in ("11","13")}
+    controls={(r["subsector"],r["number"]) for r in previous["checked"] if r["matchesReference"]}|routes
+    passed={(r["subsector"],r["number"]) for r in result["checked"] if r["matchesReference"]}
+    additional={("Espinhaço","11"),("Espinhaço","30")}
+    provider=foreground["provider"]
+    return {"priorOwnerClimbsRetained":len(old)-len(missing),"priorIdentityRegressions":sorted(missing),
+            "missingRequiredReceipts":sorted(additional-now.keys()),"requiredControlsPassed":len(controls&passed),
+            "failedRequiredControls":sorted(controls-passed),
+            "passed":bool(result["sourceExpected"]==102 and len(now)>=22 and len(old)==20 and not missing
+                          and additional<=now.keys() and len(controls)==8 and controls<=passed
+                          and all(provider[k]==0 for k in ("attempts","entries","unsettled","settledMicroUsd")))}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for n in ("gold","archive","snapshot","deliveries","output","ca","projection-token","rockdev-token"):
         parser.add_argument("--"+n,type=Path,required=True)
     parser.add_argument("--catalog",required=True)
     parser.add_argument("--multipitch",action="store_true")
+    parser.add_argument("--pitch-reference",type=int,choices=(1,2),default=1)
+    parser.add_argument("--transfer-score",action="store_true",help="Include the independently frozen Miradouro measurements")
+    parser.add_argument("--previous-score",type=Path,help="Frozen twenty-climb receiver result for the multipitch recheck")
     parser.add_argument("--readings",type=Path,help="Original-photo optical readings for the multipitch comparison")
     parser.add_argument("--rockdev",required=True)
     parser.add_argument("--tapes",type=Path)
@@ -445,9 +469,18 @@ if __name__ == "__main__":
         parser.error("Supply foreground readings and source cohort together")
     if args.multipitch and not (args.readings and args.foreground):
         parser.error("Multipitch verification requires the optical readings, foreground report and cohort")
+    if (args.transfer_score or args.pitch_reference!=1) and not args.multipitch:
+        parser.error("A versioned pitch reference or transfer score requires multipitch verification")
     if args.png_dir:
         args.png_dir.mkdir(parents=True,exist_ok=True)
     result=verify(args)
+    if args.previous_score:
+        if not args.multipitch or args.pitch_reference!=2:
+            parser.error("The multipitch recheck requires the corrected reference")
+        result["multipitchRecheck"]=multipitch_recheck(result,args.previous_score.read_bytes(),json.loads(args.foreground.read_bytes()))
+    if args.transfer_score:
+        transfer,=(r for r in result["multipitchAudit"] if r["number"]=="16")
+        result["reservedTransfer"]={k:transfer[k] for k in ("name","number","auditOutcome","matchesReference","missingAppearances")}
     args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
     print(json.dumps({k:result[k] for k in ("status","sourceExpected","ownerClimbs","verifiedOnControlledFace","controlledFacePassed")}))
     raise SystemExit(0 if result["status"] == "passed" else 1)

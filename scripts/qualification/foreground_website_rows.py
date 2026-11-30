@@ -533,6 +533,16 @@ def main():
                 delivery[key]+=sent[key]
             for key in ("receipts","refusals","rebuilt"):
                 delivery.setdefault(key,[]).extend(sent.get(key,[]))
+        # Ordered children and their completed parents can change the shared
+        # owner records after the original route pass finished.
+        survivors={r["climbId"]:r for r in delivery["refusals"] if r.get("lastAttemptBasis")}
+        if survivors:
+            final={"pending":0,"posts":0,"receipts":[],"refusals":list(survivors.values()),"reassemble":list(survivors)}
+            final=reconcile_deliveries(args.source_id,args.version_id,final,rebuild)
+            delivery["refusals"]=[r for r in delivery["refusals"] if r["climbId"] not in survivors or not r.get("lastAttemptBasis")]
+            delivery["posts"]+=final["posts"]
+            for key in ("receipts","refusals","rebuilt"):
+                delivery[key].extend(final[key])
     candidates = list(by_id.values())
     after = climb_assembly.snapshot(args.source_id)
     with connect() as db:
