@@ -21,6 +21,25 @@ from website_photo_reference import score_readings
 
 
 class ForegroundWebsiteTests(unittest.TestCase):
+    def test_failed_native_trace_preserves_the_measured_publication(self):
+        from types import SimpleNamespace
+        from verify_website_receiver import publication_check
+        image=io.BytesIO()
+        Image.new("RGB",(20,20),"green").save(image,"PNG")
+        raw=image.getvalue()
+        item={"sha256":hashlib.sha256(raw).hexdigest(),"byteSize":len(raw),"versionId":"rev","assetId":"asset"}
+        route={"number":1,"color":"#008000"}
+        obs={}
+        with patch("verify_website_receiver.published_route",return_value=(item,route)), \
+             patch("verify_website_receiver.published_anchor_errors",return_value=(0,0)), \
+             patch("verify_website_receiver.inspect_tape",side_effect=ValueError("recorded line leaves the route")):
+            publication_check(obs,SimpleNamespace(rockdev="receiver",rockdev_token=None),lambda *args:raw,
+                              {},{"sha256":"photo"},"climb",(20,20),[(5,15),(10,2)],np.array([20,20]),9,
+                              {("climb","rev",item["sha256"],"photo"): {}})
+        self.assertEqual(obs["publication"]["sha256"],item["sha256"])
+        self.assertFalse(obs["nativeRecording"]["passed"])
+        self.assertEqual(obs["nativeRecording"]["issue"],"recorded line leaves the route")
+
     def test_registered_digits_require_separate_readings_and_reject_a_contradictory_word(self):
         from website_pitch_views import read_registered_number
         bitmap=np.zeros((33,33),np.uint8)

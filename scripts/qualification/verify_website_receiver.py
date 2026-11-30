@@ -71,7 +71,11 @@ def publication_check(f,args,media_body,all_media,clean,cid,size,original,scale,
                 png.write_bytes(data)
         if key in tapes:
             binding = {"publication":f["publication"],"assetSha256":{"CLEANED":clean["sha256"]}}
-            f["nativeRecording"] = inspect_tape(tapes[key],binding,np.asarray(original),(0,0,1,1),np.asarray(size),annotation)
+            try:
+                f["nativeRecording"] = inspect_tape(tapes[key],binding,np.asarray(original),(0,0,1,1),np.asarray(size),annotation)
+            except ValueError as exc:
+                f["nativeRecording"] = {"passed":False,"issue":str(exc),"publicationSha256":item["sha256"],
+                                        "revisionId":item["versionId"],"cleanedSha256":clean["sha256"]}
 
 
 def panorama_control(plate,source,clean,observations):
