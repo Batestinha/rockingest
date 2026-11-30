@@ -10,7 +10,8 @@ import numpy as np
 from bs4 import BeautifulSoup
 from PIL import Image
 
-from rockingest_engine.web_sector_reading import caption_rows, normalized
+from rockingest_engine.web_sector_reading import caption_rows, described_rocks, normalized, place_name
+from numbered_web_photo import verified_number
 from read_website_photos import body
 
 
@@ -24,24 +25,67 @@ def ink_on_one_surface(rgb, lines):
         if distances[-1] < .12*h:
             return False
         ordered.append(np.stack([np.interp(distances[-1]*np.array([.26,.42,.57,.7]),distances,points[:,k]) for k in (0,1)],axis=1))
-    for level in range(4):
-        cross=sorted((v[level] for v in ordered),key=lambda p:p[0])
-        for a,b in zip(cross,cross[1:]):
+    ordered.sort(key=lambda path:np.median(path[:,0]))
+    radius = max(7,round(w*.004))
+    for left,right in zip(ordered,ordered[1:]):
+        supported = []
+        for a,b in zip(left,right,strict=True):
+            rock = 0
             for fraction in (.2,.4,.6,.8):
                 x,y=np.round(a+(b-a)*fraction).astype(int)
-                p=rgb[max(0,y-7):y+8,max(0,x-7):x+8].astype(float)
+                p=rgb[max(0,y-radius):y+radius+1,max(0,x-radius):x+radius+1].astype(float)
                 if not p.size:
                     return False
                 avg=p.mean(axis=(0,1))
                 # Sky, vegetation, open water, a panel border or white paper do
                 # not corroborate a continuous exposed face.
-                if p.mean(axis=2).std()<3.0 or avg[2]>1.35*avg[0] or avg[1]>1.33*avg[0] or min(avg)>222:
-                    return False
+                if p.mean(axis=2).std()>=3.0 and avg[2]<=1.35*avg[0] and avg[1]<=1.33*avg[0] and min(avg)<=222:
+                    rock += 1
+            supported.append(rock)
+        if min(supported)<2 or sum(level>=3 for level in supported)<3:
+            return False
     return True
 
 
 def tupled(caption):
     return [(r["label"],normalized(r["name"] or ""),r["grade"].strip()) for r in caption_rows(caption)]
+
+
+def numbered_name(name):
+    """Resolve only a separate terminal ordinal, preserving the full parent name."""
+    words = normalized(name).split()
+    roman = ("i","ii","iii","iv","v","vi","vii","viii","ix","x")
+    if len(words)<2:
+        return None
+    tail = words[-1]
+    number = roman.index(tail)+1 if tail in roman else int(tail) if re.fullmatch(r"[1-9][0-9]?",tail) else None
+    return (" ".join(words[:-1]),number) if number else None
+
+
+def face_description(doc, place, members, pins, complete):
+    definition = described_rocks(doc["blocks"]).get(place_name(place))
+    if definition and definition["kind"]=="cliff":
+        return definition
+    ordinal = numbered_name(place)
+    numbers = ("zero","uma","duas","três","quatro","cinco","seis","sete","oito","nove","dez")
+    if ordinal and any((other:=numbered_name(name)) and other[0]==ordinal[0] and other[1]!=ordinal[1] for name in pins):
+        heading = ordinal[0]
+    elif complete and len(members)<len(numbers):
+        heading = normalized(place)
+    else:
+        return None
+    matches = []
+    for block in doc["blocks"]:
+        if block["kind"]!="text":
+            continue
+        for section in re.split(r"(?:^|\s)[A-Z]\s*/\s*",block["text"])[1:]:
+            name = re.match(r"[A-ZÀ-ÖØ-Þ0-9]+(?:\s+[A-ZÀ-ÖØ-Þ0-9]+)*(?=\s+[A-ZÀ-ÖØ-Þ][a-zà-ÿ])",section)
+            if not name or normalized(name[0])!=heading:
+                continue
+            if not ordinal and not re.search(r"\b(?:"+numbers[len(members)]+"|"+str(len(members))+r")\s+vias\s+curtas\b",section,re.I):
+                continue
+            matches.append({"block":block["key"],"text":section.strip()})
+    return matches[0] if len(matches)==1 else None
 
 
 def marked_faces(bundle, photo_archive, source_sha, doc, entries, plates):
@@ -62,16 +106,16 @@ def marked_faces(bundle, photo_archive, source_sha, doc, entries, plates):
         legend=BeautifulSoup(item.findtext("{*}description",""),"html.parser")
         for br in legend.find_all("br"):
             br.replace_with("\n")
-        pins[normalized(name)].append((tupled(legend.get_text()),[float(v) for v in pos.split(",")[:2]]))
+        pins[name].append((tupled(legend.get_text()),[float(v) for v in pos.split(",")[:2]]))
     grouped=defaultdict(list)
     for e in entries:
         grouped[e["place"]].append(e)
-    numbers=("zero","uma","duas","três","quatro","cinco","seis","sete","oito","nove","dez")
     facts={}
     for slot,plate in plates.items():
         r,g=plate["reading"],plate["gallery"]
-        if (not r.get("lines") or r.get("held") or not r.get("marks") or len(r["marks"])!=len(r["lines"])
-                or len({m["label"] for m in r["marks"]})!=len(r["lines"])):
+        labels = {m["label"] for m in r.get("marks",[]) if verified_number(m)}
+        lines = [line for line in r.get("lines",[]) if line["label"] in labels]
+        if len({line["label"] for line in lines})<2:
             continue
         matches=[place for place in grouped if normalized(place)==normalized(g["title"])]
         if len(matches)!=1:
@@ -79,23 +123,26 @@ def marked_faces(bundle, photo_archive, source_sha, doc, entries, plates):
         place=matches[0]
         members=grouped[place]
         signature=[(e["label"],normalized(e["name"] or ""),e["table"][0]["fields"]["Grade"]) for e in members]
-        if (len(members)<2 or len(members)>=len(numbers) or tupled(g["caption"])!=signature or
+        if (len(members)<2 or len({n for n,_,_ in signature})!=len(signature) or tupled(g["caption"])!=signature or
                 any(row["fields"]["Type"].casefold() != "single" for e in members for row in e["table"])
-                or {m["label"] for m in r["marks"]} != {e["label"] for e in members}):
+                or not labels <= {e["label"] for e in members}):
             continue
-        pin=[coords for rows,coords in pins[normalized(place)] if rows==signature]
-        if len(pin)!=1:
+        ordinal = numbered_name(place)
+        names = [name for name in pins if normalized(name)==normalized(place) or (ordinal and ordinal==numbered_name(name))]
+        if len(names)!=1 or len(pins[names[0]])!=1:
             continue
-        pattern=(r"\b[A-Z]\s*/\s*"+re.escape(place)+r"\s+(.{1,400}?\b(?:"+
-                 re.escape(numbers[len(members)])+"|"+str(len(members))+r")\s+vias\s+curtas\b[^.]*\.)")
-        quotes=[(b,m[0]) for b in doc["blocks"] if b["kind"]=="text" and (m:=re.search(pattern,b["text"],re.I))]
-        if len(quotes)!=1:
+        roster,point = pins[names[0]][0]
+        complete = not r.get("held") and labels=={e["label"] for e in members} and len(r["marks"])==len(lines)==len(labels)
+        quote = face_description(doc, place, members, pins, complete)
+        if roster!=signature or not quote:
             continue
-        with Image.open(io.BytesIO(body(photo_archive(plate),plate["original"]["image"]))) as photo:
-            rgb=np.asarray(photo.convert("RGB"))
-        if not ink_on_one_surface(rgb,r["lines"]):
-            continue
-        block,quote=quotes[0]
-        facts[place]={"kind":"cliff","block":block["key"],"text":quote,"slot":slot,
-                      "originalSha256":r["originalSha256"],"mapSha256":meta["sha256"],"mapPoint":pin[0]}
-    return facts
+        if quote.get("kind")!="cliff":
+            with Image.open(io.BytesIO(body(photo_archive(plate),plate["original"]["image"]))) as photo:
+                if not ink_on_one_surface(np.asarray(photo.convert("RGB")),lines):
+                    continue
+        proof={"kind":"cliff","block":quote["block"],"text":quote["text"],"slot":slot,
+               "originalSha256":r["originalSha256"],"mapSha256":meta["sha256"],"mapPoint":point,
+               "markerName":names[0],"matchedRouteCount":len(signature)}
+        # Repeated photographic placements require a separate multi-view resolution.
+        facts[place] = None if place in facts else proof
+    return {place:proof for place,proof in facts.items() if proof}

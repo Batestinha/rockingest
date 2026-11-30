@@ -21,6 +21,26 @@ from website_photo_reference import score_readings
 
 
 class ForegroundWebsiteTests(unittest.TestCase):
+    def test_roman_grade_requires_source_pigment_near_the_letter(self):
+        from website_printed_grades import ANNOTATION, near_printed_colour
+        self.assertTrue(all(ANNOTATION.fullmatch(word) for word in ("V","V+","IV","VI-","6b+")))
+        self.assertFalse(any(ANNOTATION.fullmatch(word) for word in ("VX","VV","V++","6d")))
+        photo=np.full((150,200,3),212,np.uint8)
+        cv2.line(photo,(45,34),(45,115),(20,222,40),3)
+        cv2.circle(photo,(45,115),9,(20,222,40),-1)
+        marks=[{"x":45/200,"y":115/150,"radiusPixels":9,"colour":"green"}]
+        self.assertTrue(near_printed_colour(photo,marks,[.25,.38,.29,.45],9))
+        self.assertFalse(near_printed_colour(photo,marks,[.78,.12,.84,.2],9))
+
+    def test_ordinal_alias_requires_the_named_parent_and_the_exact_terminal_number(self):
+        from website_rock_faces import numbered_name, face_description
+        self.assertEqual(numbered_name("Falésia Sul 2"),numbered_name("Falesia Sul II"))
+        self.assertNotEqual(numbered_name("Sul I"),numbered_name("Sul II"))
+        self.assertIsNone(numbered_name("Sul II acesso"))
+        doc={"blocks":[{"key":"1","kind":"text","text":"A / SUL Este setor fica junto ao mar."}]}
+        self.assertIsNone(face_description(doc,"Sul 1",[1,2],{"Sul I"},False))
+        self.assertEqual(face_description(doc,"Sul 1",[1,2],{"Sul I","Sul II"},False)["block"],"1")
+
     def test_failed_native_trace_preserves_the_measured_publication(self):
         from types import SimpleNamespace
         from verify_website_receiver import publication_check

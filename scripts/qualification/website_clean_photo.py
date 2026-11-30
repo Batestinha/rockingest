@@ -24,15 +24,27 @@ def solid_plate_mask(rgb, reading, grades, group):
     labels = {m.get("label") for m in marks}
     printed = list(caption_rows(reading["caption"]))
     counts = Counter(v["label"] for v in printed)
-    if not all(counts[n] == 1 for n in labels):
-        raise ValueError("Unresolved number in full photograph overlay")
-    required = Counter(grade_key(v["grade"]) for v in printed if v["label"] in labels)
+    # A number can be unreadable even when the entire printed grade list is
+    # independently accounted for. Only verified numbers may own drawings.
     observed = Counter(grade_key(word["text"]) for word in words)
+    # Text independently localized at one route can differ from the catalogue.
+    # It is the observed text that needs removing, including a differing suffix.
+    observed_boxes = {(tuple(word["box"]),grade_key(word["text"])) for word in words}
+    actual = {label:grade_key(word["grade"]) for label,word in grades.items()
+              if (tuple(word["box"]),grade_key(word["grade"])) in observed_boxes}
+    expected = [(v["label"],actual.get(v["label"],grade_key(v["grade"]))) for v in printed]
+    complete = all(n==1 for n in counts.values()) and Counter(value for _,value in expected)==observed
+    if not all(counts[n] == 1 for n in labels if n is not None) or (None in labels and not complete):
+        raise ValueError("Unresolved number in full photograph overlay")
+    required = Counter(value for label,value in expected if label in labels)
     if required-observed:
         raise ValueError("Incomplete printed grade inventory for full photograph")
     lines = {v["label"]:v for v in reading["lines"]}
     requested = [v.get("label") for v in group["lines"]]
-    if len(set(requested)) != len(requested) or not set(requested) <= lines.keys() & grades.keys():
+    from numbered_web_photo import verified_number
+    readable = {m["label"] for m in marks if verified_number(m)}
+    if (len(set(requested)) != len(requested) or not set(requested) <= lines.keys() & readable or
+            (not complete and not set(requested)<=grades.keys())):
         raise ValueError("Published path lacks an independently located number and grade")
     h,w = rgb.shape[:2]
     mask = np.zeros((h,w),np.uint8)
@@ -67,12 +79,27 @@ def solid_plate_mask(rgb, reading, grades, group):
         # Some originals have a one-pixel coloured image border. Preserve
         # unassociated boundary pixels and check all interior paint.
         extra = core & ~accepted
+        if complete and np.count_nonzero(extra[2:-2,2:-2]) > radius:
+            # A dashed stroke can have gaps about one numeral radius long.
+            # Bridge only to check connectivity. Paint removal uses the actual
+            # pigment pixels, never the bridging region.
+            span = max(2,round(radius*.72))
+            bridge = cv2.dilate(connected,cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(2*span+1,2*span+1)))
+            _,islands = cv2.connectedComponents(bridge)
+            accepted = np.isin(islands,[islands[y,x] for x,y,_ in discs])
+            extra = core & ~accepted
         if np.count_nonzero(extra[2:-2,2:-2]) > radius:
             raise ValueError("Coloured ink outside the numbered overlay remains unaccounted for")
         ink = cv2.dilate((core*accepted).astype(np.uint8),cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(7,7)))
         mask |= ink*255
         for x,y,r in discs:
             cv2.circle(mask,(x,y),round(r*1.15),255,-1)
+        if complete:
+            contours,tree = cv2.findContours(mask,cv2.RETR_CCOMP,cv2.CHAIN_APPROX_SIMPLE)
+            if tree is not None:
+                for contour,link in zip(contours,tree[0],strict=True):
+                    if link[3]>=0 and cv2.contourArea(contour)<=2.8*radius**2:
+                        cv2.drawContours(mask,[contour],0,255,-1)
     for x0,y0,x1,y1 in boxes:
         pad = max(2,round(.15*radius))
         cv2.rectangle(mask,(x0-pad,y0-pad),(x1+pad,y1+pad),255,-1)

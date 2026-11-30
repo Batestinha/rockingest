@@ -60,14 +60,21 @@ def name_evidence(archive, docs, entries, faces, plates, bundle):
         if len(values) != 1:
             continue
         name, grade = values.pop()
-        if name != "?" or english[(place, label)] != [(name, grade)]:
+        # Paginated rows may only appear in the captured dataset. In that case
+        # require the publisher's explicit statement of name absence as well.
+        missing_names = re.search(r"\bnomes originais(?: das vias)? não foram (?:registrados|registados)\b",face["text"],re.I)
+        row_sources = {(r["citation"]["language"],r["publisherRecord"]["sourceRowId"]) for r in entry["table"]}
+        dataset = ({lang for lang,_ in row_sources}==set(pages) and len({key for _,key in row_sources})==1)
+        original = english[(place,label)]
+        if name!="?" or (original!=[(name,grade)] and (original or not (missing_names and dataset))):
             continue
         refs = entry["legends"]
         if ({r["citation"]["language"] for r in refs} != set(pages) or
                 any(r["name"] or r["slot"] != face["slot"] or r["label"] != label for r in refs)):
             continue
         pattern = re.compile(r"^\s*" + re.escape(label) + r"\s+\?\s+" + re.escape(grade) + r"\s*$")
-        if len(descriptions[place]) != 1 or not any(pattern.fullmatch(line) for line in descriptions[place][0].splitlines()):
+        marker = face["markerName"]
+        if len(descriptions[marker]) != 1 or not any(pattern.fullmatch(line) for line in descriptions[marker][0].splitlines()):
             continue
         plate = plates[face["slot"]]
         if (face["mapSha256"] != meta["sha256"] or
@@ -83,6 +90,8 @@ def name_evidence(archive, docs, entries, faces, plates, bundle):
         result[(place, label)] = dict(place=place, label=label, grade=grade, pt=pages["pt"]["originalSha256"],
             en=pages["en"]["originalSha256"], photo=face["originalSha256"], map=face["mapSha256"],
             sourceRowId=entry["table"][0]["publisherRecord"]["sourceRowId"])
+        if missing_names:
+            result[(place,label)]["publisherNameStatement"] = missing_names[0]
     return result
 
 
@@ -125,7 +134,9 @@ def check_names(version, candidates, readings, tried):
             if len(context) != 1 or scope != originals or not evidence or not evidence.keys() <= originals:
                 continue
             secondary = unit["kind"] == "climb_verify_absence"
-            basis = ("The English original table and the independently captured map marker" if secondary else
+            basis = ("The publisher's explicit name statement and the independently captured map marker"
+                     if secondary and proof.get("publisherNameStatement") else
+                     "The English original table and the independently captured map marker" if secondary else
                      "The Portuguese source table, its catalogue row and the numbered photo legend")
             reason = f"{basis} identify {proof['place']} route {proof['label']} as “?” at {proof['grade']}."
             answer = {"method": "original-html-and-kml" if secondary else "publisher-row-and-gallery",

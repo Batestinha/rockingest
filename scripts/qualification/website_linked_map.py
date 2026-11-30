@@ -55,6 +55,13 @@ def read_map(bundle, version, archive, docs, page, context, table_entries, db):
         key = linked_maps.resolve(marker, names, scopes)
         if key in by_key:
             positions[key].append(marker)
+    for name, proof in context.get("photographedFaces",{}).items():
+        rock = context["rocks"].get(name)
+        if not rock or rock["kind"]!="cliff" or proof["mapSha256"]!=capture["sha256"]:
+            continue
+        matches = [m for m in nonparking if m["name"]==proof["markerName"] and m["point"]==proof["mapPoint"]]
+        if len(matches)==1 and matches[0] not in positions[rock["key"]]:
+            positions[rock["key"]].append(matches[0])
     matched = []
     for key, markers in positions.items():
         point = linked_maps.agreed_point([m["point"] for m in markers])
@@ -70,6 +77,8 @@ def read_map(bundle, version, archive, docs, page, context, table_entries, db):
         cite = map_access.citation(version["id"], {"page":pages[0], "link":pages[0]["links"][0],
                                     "map":identifier,"mapName":found["name"]}, feature)
         cite["locator"].update(linkedOriginalSha256=capture["sha256"], linkedOriginalCapturedAt=capture["capturedAt"])
+        if proof := context.get("photographedFaces",{}).get(place["name"]):
+            cite["locator"]["photographedFace"] = proof
         facts.append((place, "spatial_observation", "map-position-"+identifier, value, cite))
         matched.append({"sourceName":markers[0]["name"], "place":place["name"], "kind":place["kind"], "point":point})
     if blobs.put(data) != capture["sha256"]:

@@ -173,7 +173,7 @@ def physical_context(db, version, page, unit, doc, counts, source_names, photogr
         defining = {**blocks[proof["block"]],"text":proof["text"]}
         places[place_name_key] = place("cliff",defining,sector,name=place_name_key,key=normalized(place_name_key),
                                        locator={"photographedFace":proof})
-    return {"sector": sector, "mainCliff": cliff, "rocks": places}, this_sector
+    return {"sector": sector, "mainCliff": cliff, "rocks": places, "photographedFaces":photographed}, this_sector
 
 
 def row_parent(context, place, views, plates):

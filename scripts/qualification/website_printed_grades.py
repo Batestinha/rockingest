@@ -9,7 +9,33 @@ import cv2
 import numpy as np
 
 GRADE = re.compile(r"(?:[1-9][a-cA-C][+-]?|[IVX]+[+-]?)")
-ANNOTATION = re.compile(r"(?:[1-9][abc][+\-]?)(?:/[1-9][abc][+\-]?)?(?:\(dropoff\))?|proj\.?",re.I)
+ARABIC = r"[1-9][a-c][+-]?"
+ROMAN = r"(?:VIII|VII|VI|IV|IX|III|II|I|V|X)[+-]?"
+ANNOTATION = re.compile(rf"(?i:{ARABIC}(?:/{ARABIC})?(?:\(dropoff\))?|proj\.?)|{ROMAN}")
+
+
+def near_printed_colour(rgb, marks, box, radius):
+    """Require pigment from a source number near an otherwise ambiguous Roman letter."""
+    from numbered_web_photo import colour_mask
+    h,w = rgb.shape[:2]
+    x0,y0,x1,y1 = np.round(np.array(box)*[w,h,w,h]).astype(int)
+    pad = max(2,round(1.7*radius))
+    tile = rgb[max(0,y0-pad):min(h,y1+pad),max(0,x0-pad):min(w,x1+pad)]
+    hsv = cv2.cvtColor(tile,cv2.COLOR_RGB2HSV)
+    for colour in {m["colour"] for m in marks}:
+        for mark in (m for m in marks if m["colour"]==colour):
+            x,y = round(mark["x"]*w),round(mark["y"]*h)
+            d = max(2,round(mark["radiusPixels"]*.53))
+            disc = rgb[max(0,y-d):y+d+1,max(0,x-d):x+d+1]
+            bits = colour_mask(cv2.cvtColor(disc,cv2.COLOR_RGB2HSV),colour)!=0
+            if not bits.any():
+                continue
+            sample = np.median(disc[bits],axis=0)
+            ink = (colour_mask(hsv,colour)!=0)&(np.max(np.abs(tile-sample),axis=2)<40)
+            if np.count_nonzero(ink)>=max(3,.1*radius**2):
+                return True
+            break
+    return False
 
 
 def grade_key(value):
@@ -40,16 +66,21 @@ def printed_annotations(rgb, marks):
             continue
         crop = (groups[y:y+bh,x:x+bw] == i) & (glyphs[y:y+bh,x:x+bw] != 0)
         letters = np.unique(ids[y:y+bh,x:x+bw][crop])
-        if len(letters)<2 or sum(stats[k,3]>.49*r for k in letters) < 2:
+        tall = sum(stats[k,3]>.49*r for k in letters)
+        if not tall or (len(letters)>1 and tall<2):
             continue
         if len(locations)>=80:
             raise ValueError("numbered_photo_print_inventory_limit")
         ys,xs = np.nonzero(crop)
         x0,x1,y0,y1 = xs.min(),xs.max()+1,ys.min(),ys.max()+1
         glyph = crop[y0:y1,x0:x1].astype(np.uint8)
-        locations.append((glyph,[(x+x0)/w,(y+y0)/h,(x+x1)/w,(y+y1)/h]))
+        box = [(x+x0)/w,(y+y0)/h,(x+x1)/w,(y+y1)/h]
+        single = len(letters)==1
+        if single and not near_printed_colour(rgb,marks,box,r):
+            continue
+        locations.append((glyph,box,single))
     annotations = []
-    for glyph,box in locations:
+    for glyph,box,single in locations:
         patch = cv2.resize((1-glyph)*255,(max(1,round(glyph.shape[1]*54/glyph.shape[0])),54),
                            interpolation=cv2.INTER_CUBIC)
         field = cv2.copyMakeBorder(patch,12,12,12,12,cv2.BORDER_CONSTANT,value=255)
@@ -61,12 +92,15 @@ def printed_annotations(rgb, marks):
             # A second segmentation reads the printed pixels with the alphabet
             # of a grade or project annotation. It never receives a legend value.
             run = subprocess.run(["tesseract","stdin","stdout","--psm","8","-c",
-                                  "tessedit_char_whitelist=0123456789abcABC+-/().Projdropf "],
+                                  "tessedit_char_whitelist=0123456789abcABCIVX+-/().Projdropf "],
                                  input=data,capture_output=True,timeout=12,check=True)
             second = run.stdout.decode().strip()
             if ANNOTATION.fullmatch(grade_key(second)):
                 text = second
         recognized = bool(ANNOTATION.fullmatch(grade_key(text)))
+        roman = bool(re.fullmatch(ROMAN,grade_key(text)))
+        if (single and not roman) or (roman and not near_printed_colour(rgb,marks,box,r)):
+            continue
         annotations.append({"text":text,"recognized":recognized,"box":box})
     return annotations
 
@@ -92,6 +126,7 @@ def paired_annotations(reading):
             # A grade can sit halfway along a stroke. Accept only a close
             # stroke with a reliable number and no competing nearby numeral.
             middle = np.array([(x0+x1)/2,(y0+y1)/2])
+            radius = np.median([m["radiusPixels"] for m in reading["marks"]])
             alternatives = []
             for line in reading["lines"]:
                 label = line["label"]
@@ -100,12 +135,25 @@ def paired_annotations(reading):
                 points = np.array(line["points"])*[width,height]
                 v = np.diff(points,axis=0)
                 t = np.clip(((middle-points[:-1])*v).sum(1)/np.maximum((v*v).sum(1),1e-12),0,1)
-                error = np.linalg.norm(middle-points[:-1]-t[:,None]*v,axis=1).min()
-                alternatives.append((error / np.median([m["radiusPixels"] for m in reading["marks"]]),label))
-            order = sorted(alternatives)
-            if (not order or order[0][0]>1.5 or (len(order)>1 and order[1][0]-order[0][0]<.8)
-                    or any(n!=order[0][1] and d<2.35 for n,d in options.items())):
+                nearest = points[:-1]+t[:,None]*v
+                distance = np.linalg.norm(middle-nearest,axis=1).min()/radius
+                # Long labels can be set alongside the stroke by their edge.
+                delta = np.maximum(0,np.maximum([x0,y0]-nearest,nearest-[x1,y1]))
+                gap = np.linalg.norm(delta,axis=1).min()/radius
+                alternatives.append((gap,distance,label))
+            alternatives.sort()
+            if not alternatives:
                 continue
+            gap,center,label = alternatives[0]
+            if (gap>1.05 or center>2.2 or (len(alternatives)>1 and alternatives[1][0]-gap<.45)
+                    or any(n!=label and d<2.35 for n,d in options.items())):
+                # Preserve a clear centre-based association on older plates.
+                order=sorted((d,n) for _,d,n in alternatives)
+                if (order[0][0]>1.5 or (len(order)>1 and order[1][0]-order[0][0]<.8)
+                        or any(n!=order[0][1] and d<2.35 for n,d in options.items())):
+                    continue
+            else:
+                order=[(gap,label)]
         found.setdefault(order[0][1],[]).append(word)
     return {label:{"grade":words[0]["text"],"box":words[0]["box"]} for label,words in found.items()
             if len({grade_key(v["text"]) for v in words})==1}
