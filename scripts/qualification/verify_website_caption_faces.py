@@ -8,7 +8,7 @@ from zipfile import ZipFile
 import numpy as np
 from PIL import Image
 
-from compare_foreground_guide import verified_unnamed
+from compare_foreground_guide import distance, verified_unnamed
 from verify_website_pitches import clean_check
 from website_photo_reference import ordered_line_error
 
@@ -88,9 +88,20 @@ def audit(args, trial, foreground, serial, records, imports, latest, sector, med
             frame=np.array(plate["frame"])
             tolerance=ref["tolerancePixels"]
             candidates=[v for v in reading.get("lines",[]) if v["label"]==number]
-            proposal_error=ordered_line_error(route["points"],np.array(candidates[0]["points"])*frame,tolerance) if len(candidates)==1 else None
+            proposal_error=None
+            stroke=None
+            if len(candidates)==1:
+                expected=np.asarray(route["points"])
+                points=np.array(candidates[0]["points"])*frame
+                proposal_error=ordered_line_error(expected,points,tolerance)
+                stroke={"expectedStart":expected[0].tolist(),"measuredStart":points[0].round(3).tolist(),
+                        "expectedTop":expected[-1].tolist(),"measuredTop":points[-1].round(3).tolist(),
+                        "startErrorPixels":round(float(np.linalg.norm(points[0]-expected[0])),3),
+                        "topErrorPixels":round(float(np.linalg.norm(points[-1]-expected[-1])),3),
+                        "pathDistancePixels":round(distance(expected,points),3),"orderedPathPassed":proposal_error is not None}
             checks.append(out:={"subsector":place,"number":number,"name":route["name"],"slot":slot,"subjectId":sid,
                   "candidateClimbId":cid,"received":cid in imports,"matchesReference":False,"sourceTraceErrorPixels":proposal_error,
+                  "sourceStrokeComparison":stroke,
                   "photoGrade":word,"tableGrade":route["tableGrade"],"expectedPhotoGrade":route["photoGrade"],"mapEvidencePassed":map_ok,
                   "expectedPoint":point,"observedLocation":positions,"assemblyMissing":attempt["missing"],"assemblyErrors":attempt["errors"],
                   "photoPreparationHolds":[v["reason"] for v in foreground["photoPreparation"].get("held",[]) if v["slot"]==slot],
