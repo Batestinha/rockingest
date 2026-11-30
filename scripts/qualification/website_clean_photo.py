@@ -11,6 +11,7 @@ from rockingest_engine.db import connect
 from foreground_media import proof_unit
 from numbered_web_photo import colour_mask
 from website_photo_sources import ink_coverage
+from website_single_pitch import RECIPE as STATION_RECIPE
 
 
 def solid_plate_mask(rgb, reading, grades, group):
@@ -89,6 +90,18 @@ def solid_plate_mask(rgb, reading, grades, group):
             accepted = np.isin(islands,[islands[y,x] for x,y,_ in discs])
             extra = core & ~accepted
         if np.count_nonzero(extra[2:-2,2:-2]) > radius:
+            # Disconnected secondary symbols can belong to a different colour
+            # than the route itself. Admit only the measured pigment within
+            # boxes matched to repeated specimens on this exact original.
+            for symbol in reading.get("singlePitchCheck",{}).get("secondarySymbols",[]):
+                if (symbol["colour"]!=colour or symbol["originalSha256"]!=reading["originalSha256"] or
+                        symbol["sourceSpecimens"]<2 or np.max(np.abs(mode-symbol["rgb"]))>45):
+                    continue
+                a,b,c,d=np.rint(np.array(symbol["box"])*[w,h,w,h]).astype(int)
+                region=np.s_[max(0,b-2):min(h,d+2),max(0,a-2):min(w,c+2)]
+                accepted[region] |= core[region]!=0
+            extra=core & ~accepted
+        if np.count_nonzero(extra[2:-2,2:-2]) > radius:
             raise ValueError("Coloured ink outside the numbered overlay remains unaccounted for")
         ink = cv2.dilate((core*accepted).astype(np.uint8),cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(7,7)))
         mask |= ink*255
@@ -100,6 +113,14 @@ def solid_plate_mask(rgb, reading, grades, group):
                 for contour,link in zip(contours,tree[0],strict=True):
                     if link[3]>=0 and cv2.contourArea(contour)<=2.8*radius**2:
                         cv2.drawContours(mask,[contour],0,255,-1)
+    # A smaller secondary sign may have no numbered disc in its colour.
+    for symbol in reading.get("singlePitchCheck",{}).get("secondarySymbols",[]):
+        if symbol["originalSha256"]!=reading["originalSha256"] or symbol["sourceSpecimens"]<2:
+            raise ValueError("Secondary symbol lacks same-photo specimens")
+        a,b,c,d=np.rint(np.array(symbol["box"])*[w,h,w,h]).astype(int)
+        region=np.s_[max(0,b-5):min(h,d+5),max(0,a-5):min(w,c+5)]
+        ink=(np.abs(rgb[region].astype(np.int16)-symbol["rgb"]).max(axis=2)<47).astype(np.uint8)
+        mask[region] |= cv2.dilate(ink,np.ones((7,7),np.uint8))*255
     for x0,y0,x1,y1 in boxes:
         pad = max(2,round(.15*radius))
         cv2.rectangle(mask,(x0-pad,y0-pad),(x1+pad,y1+pad),255,-1)
@@ -113,6 +134,16 @@ def clean(original, group, plate, grades):
     reading = plate["reading"]
     lines = {line["label"]:line for line in reading["lines"]}
     marks = {m["label"]:m for m in reading["marks"]}
+    for drawing in group["lines"]:
+        label=drawing.get("label")
+        if label not in reading.get("singlePitchCheck",{}).get("labels",[]):
+            continue
+        measured=lines.get(label,{})
+        proof=measured.get("stationProof",{})
+        actual=[[p["x"],p["y"]] for p in drawing["points"]]
+        if (proof.get("number")!=label or proof.get("originalSha256")!=reading["originalSha256"] or
+                len(actual)!=len(measured.get("points",[])) or not np.allclose(actual,measured["points"],rtol=0,atol=.00001)):
+            raise ValueError("Drawing differs from the checked single-pitch route")
     solid = bool(reading.get("detectorRecipe"))
     if not solid and (reading["held"] or set(lines) != set(grades) or set(lines) != set(marks) or
             {l.get("label") for l in group["lines"]} != set(lines) or len(group["lines"]) != len(lines)):
@@ -175,6 +206,14 @@ def clean(original, group, plate, grades):
         raise ValueError("Coloured ink remains on a measured source route")
     if solid and not panorama:
         repaired_hsv = cv2.cvtColor(decoded,cv2.COLOR_RGB2HSV)
+        for symbol in reading.get("singlePitchCheck",{}).get("secondarySymbols",[]):
+            a,b,c,d=np.rint(np.array(symbol["box"])*[w,h,w,h]).astype(int)
+            region=np.s_[b:d,a:c]
+            swatch=np.array(symbol["rgb"])
+            ink=np.max(np.abs(rgb[region].astype(int)-swatch),axis=2)<47
+            remaining=np.max(np.abs(decoded[region].astype(int)-swatch),axis=2)<47
+            if not ink.any() or remaining[ink].mean()>.15:
+                raise ValueError("A secondary station symbol remains on the decoded photograph")
         for colour in {m["colour"] for m in reading["marks"]}:
             region = (mask!=0) & (colour_mask(hsv,colour)!=0)
             remaining = np.count_nonzero(region & (colour_mask(repaired_hsv,colour)!=0))
@@ -189,6 +228,7 @@ def clean(original, group, plate, grades):
     sha = blobs.put(data)
     result = {"imageBlob":sha,"imageSha256":sha,"width":w,"height":h,"lines":group["lines"],"attempted":True,
               "pixelCleanupRecipe":reading["panorama"]["recipe"] if panorama else (
+                  STATION_RECIPE if reading.get("singlePitchCheck") else
                   "website-whole-numbered-plate-v1" if solid else "website-coloured-plate-v1"),
               "lineTracingRecipe":reading.get("detectorRecipe","numbered-solid-web-line-v1"),
               "maskOutcome":"INK_REMOVED"}
@@ -205,7 +245,9 @@ def prepare(version, associations, plates_by_page):
         plate,grades=plates_by_page[group["pages"][0]]
         with connect() as db:
             previous=climb_topos.reusable(db,version,asset,group["lines"])
-            if previous:
+            station_check=plate["reading"].get("singlePitchCheck")
+            if previous and (not station_check or
+                             previous["input"].get("result",{}).get("pixelCleanupRecipe")==STATION_RECIPE):
                 finished.append({"slot":plate["reading"]["slot"],"cleanedAsset":previous["receipt"]["assetId"],"reused":True})
                 continue
             original=db.execute("SELECT * FROM climb_media_assets WHERE asset_id=%s",(asset,)).fetchone()
@@ -215,6 +257,8 @@ def prepare(version, associations, plates_by_page):
             held.append({"slot":plate["reading"]["slot"],"reason":str(exc)})
             continue
         key=climb_topos.key(asset,group["lines"])
+        if station_check:
+            key=climb_topos.wire_digest([key,STATION_RECIPE])
         data={"assetId":asset,"originalSha256":original["sha256"],"imageBlob":original["image_blob"],
               "sourcePages":group["pages"],"subjectIds":group["subjects"],"lines":group["lines"]}
         with connect() as db:

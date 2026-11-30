@@ -21,6 +21,63 @@ from website_photo_reference import score_readings
 
 
 class ForegroundWebsiteTests(unittest.TestCase):
+    def test_station_trims_arrow_and_rejects_an_early_finish(self):
+        from website_single_pitch import trim_at_station
+        path=np.array([[20.,80.],[20.,30.],[20.,18.]])
+        top=(np.array([20.,30.]),6.,"printed station disc")
+        self.assertEqual(trim_at_station(path,[top],6)[0][0].tolist(),path[:2].tolist())
+        self.assertEqual(trim_at_station(np.array([[20.,80.],[20.,55.]]),[top],6),[])
+
+    def test_untraced_branch_and_ink_beyond_plain_tip_are_held(self):
+        from website_single_pitch import branch_check, plain_end
+        path=np.array([[40.,85.],[40.,25.]])
+        ink=np.zeros((100,100),np.uint8)
+        cv2.line(ink,(40,85),(40,25),1,3)
+        def supported():
+            _,ids,stats,_=cv2.connectedComponentsWithStats(ink)
+            return branch_check(path,ids,stats,6)
+        self.assertTrue(supported())
+        self.assertTrue(plain_end(path,ink,6))
+        cv2.line(ink,(40,48),(64,30),1,3)
+        self.assertFalse(supported())
+        cv2.line(ink,(40,17),(40,10),1,3)
+        self.assertFalse(plain_end(path,ink,6))
+
+    def test_repeated_secondary_paint_needs_independent_sites(self):
+        from website_station_symbols import specimen_shapes
+        image=np.full((160,240,3),100,np.uint8)
+        marks=[]
+        lines=[]
+        for number,x in enumerate((60,175),1):
+            green=(20,230,20)
+            cv2.line(image,(x,130),(x,45),green,3)
+            marks.append(dict(label=str(number),ocr=str(number),glyph=str(number),ocrConfidence=90,
+                              glyphScore=.9,colour="green",radiusPixels=14,x=x/240,y=130/160))
+            lines.append({"points":[[x/240,130/160],[x/240,45/160]]})
+            for center in (x-8,x+8):
+                angles=np.arange(12)*np.pi/6
+                radii=np.tile([6,2],6)
+                vertices=np.column_stack((center+radii*np.cos(angles),45+radii*np.sin(angles)))
+                cv2.fillPoly(image,[np.rint(vertices).astype(np.int32)],(235,10,12))
+        cv2.rectangle(image,(55,72),(67,85),(235,10,12),-1)
+        reading=dict(lines=lines,marks=marks,pixels=[240,160],originalSha256="a"*64)
+        signs=specimen_shapes(image,reading)
+        self.assertEqual(len(signs),4)
+        self.assertTrue(all(s["box"][3]<.34 for s in signs))
+        self.assertEqual(specimen_shapes(image,{**reading,"lines":lines[:1]}),[])
+
+    def test_retry_requires_current_clean_asset_and_measured_drawing(self):
+        from website_single_pitch import unchecked_subjects
+        wanted=[[.2,.8],[.3,.1]]
+        expected={("route","original"):{"2":wanted,"6":None}}
+        media={"assetId":"clean","imageView":{"id":"original","role":"CLEANED"}}
+        item={"subjectId":"route","media":media,"drawing":{"label":"2","points":[dict(x=x,y=y) for x,y in wanted]}}
+        prepared={"original":"clean"}
+        self.assertFalse(unchecked_subjects([item],expected,prepared))
+        self.assertEqual(unchecked_subjects([item],expected,{}),{"route"})
+        for drawing in ({"label":"6","points":item["drawing"]["points"]},{"label":"2","points":[{"x":.1,"y":.1}]}):
+            self.assertEqual(unchecked_subjects([{**item,"drawing":drawing}],expected,prepared),{"route"})
+
     def test_roman_grade_requires_source_pigment_near_the_letter(self):
         from website_printed_grades import ANNOTATION, near_printed_colour
         self.assertTrue(all(ANNOTATION.fullmatch(word) for word in ("V","V+","IV","VI-","6b+")))

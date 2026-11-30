@@ -41,6 +41,11 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
     extra = supplement_images(supplement, source_sha, supplement_sha)
     result = {}
     type_specimens = {}
+    single_by_slot = {}
+    for entry in entries:
+        if entry.get("table") and all(row["fields"]["Type"].strip().casefold()=="single" for row in entry["table"]):
+            for link in entry["legends"]:
+                single_by_slot.setdefault(link["slot"],set()).add(link["label"])
     if audit_directory:
         (audit_directory/"crops").mkdir(parents=True,exist_ok=True)
 
@@ -83,6 +88,10 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
         # Read the source with the running parser. A retained reading can identify
         # a placement, but its past route coordinates never authorize a new fact.
         reading.update(inspect_original(raw,original["original"],g,type_specimens=type_specimens))
+        if slot in single_by_slot and not reading.get("panorama") and "lines" in reading:
+            from website_single_pitch import verify_paths
+            with Image.open(io.BytesIO(raw)) as photo:
+                verify_paths(np.asarray(photo.convert("RGB")),reading,single_by_slot[slot])
         reading["sourceHolds"] = photo_holds(reading,raw,save_crop)
         if audit_directory:
             (audit_directory/f"slot-{slot:02d}.json").write_text(json.dumps(reading,ensure_ascii=False)+"\n")
@@ -223,6 +232,13 @@ def visual_fields(photo, plate, ref, marks, rgb):
             bound = (line.get("originalSha256") == reading["originalSha256"] and
                      len(anchors) == len(line["sourceAnchors"]) and
                      all(any(math.dist(p,q)<.002 for q in anchors) and on_stroke(p) for p in line["sourceAnchors"]))
+        if ref["label"] in reading.get("singlePitchCheck",{}).get("labels",[]):
+            proof=line.get("stationProof") or {}
+            bound=(bound and proof.get("originalSha256")==reading["originalSha256"] and
+                   proof.get("number")==ref["label"] and proof.get("start")==start and
+                   proof.get("finish")==line["points"][-1] and any(math.dist(start,(m["x"],m["y"]))<.006 for m in marks))
+            if bound:
+                cite["locator"]["singlePitchStation"]=proof
         if bound:
             coverage = ink_coverage(rgb, line["points"], line["colour"])
             if coverage >= .98:

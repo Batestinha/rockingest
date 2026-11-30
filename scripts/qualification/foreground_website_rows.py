@@ -342,6 +342,7 @@ def main():
     map_audit, printed_maps, source_grades, complete_plates = None, [], [], {}
     supplemental_pages, unnamed_by_subject = [], {}
     multipitch, pitch_views = {}, {}
+    checked_drawings = {}
     primary = next((pair for pair in docs if pair[1]["url"] == args.sector_url), None)
     if not primary:
         raise ValueError("Missing primary-language page")
@@ -393,6 +394,13 @@ def main():
             e, subject = row_facts(db, version, page, unit, reading, blocks[reading["citation"]["block"]],
                                    counts, parent, sector_id)
             subjects.append(subject)
+            for ref in entry["legends"]:
+                plate=plates.get(ref["slot"])
+                if not plate or ref["label"] not in plate["reading"].get("singlePitchCheck",{}).get("labels",[]):
+                    continue
+                key=(subject,plate["pageNumber"])
+                checked_drawings.setdefault(key,{})[ref["label"]]=next((line["points"] for line in plate["reading"]["lines"]
+                    if line["label"]==ref["label"] and line.get("stationProof")),None)
             if reading["fields"]["Type"].strip().casefold()=="multipitch":
                 multipitch[subject]=(e,entry)
             if proof := unnamed.get((entry["place"], entry["label"])):
@@ -491,6 +499,18 @@ def main():
         rows = climb_assembly.approved_rows(db, args.version_id)
         settled = sorted(settled_subjects(db, args.version_id))
         photos, pending = climb_assets.photos(db, args.version_id)
+    if checked_drawings:
+        from website_single_pitch import unchecked_subjects
+        clean_by_page={plates[p["slot"]]["pageNumber"]:p["cleanedAsset"] for p in preparations["prepared"]}
+        expected,prepared={},{}
+        for asset in assets:
+            for page_number in asset.get("sourcePages",[]):
+                key=(asset["subjectId"],page_number)
+                if key in checked_drawings:
+                    expected[(asset["subjectId"],asset["assetId"])]=checked_drawings[key]
+                    if page_number in clean_by_page:
+                        prepared[asset["assetId"]]=clean_by_page[page_number]
+        pending=sorted(set(pending)|unchecked_subjects(photos,expected,prepared))
     evidence = [{"sequence": i, "receivedAt": r["created_at"].isoformat(), "fact": {**r["payload"],
                  "approval": {"kind": "system_derivation" if r["automatic"] else "fact_decision"}}}
                 for i, r in enumerate(rows, 1)]
