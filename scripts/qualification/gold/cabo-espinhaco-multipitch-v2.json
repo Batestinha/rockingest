@@ -1,0 +1,26 @@
+{
+  "schema": "rockingest.multipitch-reference-correction.v1",
+  "revision": 2,
+  "baseSha256": "81cbdb1ac9533aa2232bda39923b171cc4e093eec40f4159ffed17502ade9e71",
+  "slot": 6,
+  "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+  "formerRockControl": [
+    610.19,
+    322.29
+  ],
+  "bareRockControl": [
+    600,
+    315
+  ],
+  "printedGrade": {
+    "text": "6b",
+    "box": [
+      608,
+      318.8,
+      616.8,
+      326
+    ],
+    "maximumRemainingInkFraction": 0.15
+  },
+  "reason": "The original shows the former natural-rock control inside the white printed 6b. The replacement five-by-five sample lies on bare rock in the same original. The reference frame is 1000 pixels wide. The earlier trial and its score remain immutable."
+}
