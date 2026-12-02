@@ -451,7 +451,7 @@ def run(args):
         named_boulders=captioned_boulders([d for _,d in docs],checked,plates)
         named_boulders.extend(standalone_boulders([d for _,d in docs],checked,plates))
         unnamed = name_evidence(archive, docs, [*checked,*readings["legendOnlyReadings"]], photographed, plates,
-                                args.linked_map,boulders=named_boulders)
+                                args.linked_map,boulders=named_boulders,overviews=overviews)
         for row in inventory:
             if proof:=unnamed.get((row["place"],row["number"])):
                 row["sourceNameOmission"]=proof

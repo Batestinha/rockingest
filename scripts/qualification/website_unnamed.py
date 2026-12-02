@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 
 from rockingest_engine import climb_assessment
 from rockingest_engine.db import connect
-from rockingest_engine.web_sector_reading import caption_rows, described_rocks, normalized, place_name
+from rockingest_engine.web_sector_reading import caption_rows, described_rocks, normalized, place_name, table_fields
 from read_website_photos import body
 
 
@@ -78,7 +78,28 @@ def roster_name_omission(entry, pages, plates, english, descriptions, rock, map_
                 map=map_sha,marker=markers[0],sourceRowId=next(iter(identifiers),None))
 
 
-def name_evidence(archive, docs, entries, faces, plates, bundle, *, boulders=()):
+def overview_name_pages(entry, grade, documents):
+    """Bind each separately captured overview row to the numbered entry and its literal name cell."""
+    refs=entry.get("overview",[])
+    result=set()
+    for ref in refs:
+        cite=ref["citation"]
+        doc=documents.get(cite["sourceUrl"])
+        if not doc or doc["originalSha256"]!=cite["sourceSha256"]:
+            return None
+        rows=[b for b in doc["blocks"] if b["kind"]=="row" and b.get("headings") and
+              place_name(b["headings"][-1])==place_name(entry["place"]) and
+              {"#","Grade"}.issubset(b["headers"]) and table_fields(b).get("#")==entry["label"]]
+        if len(rows)!=1 or rows[0]["key"]!=cite["block"]:
+            return None
+        fields=table_fields(rows[0])
+        if fields!=ref["fields"] or fields.get("Name",fields.get("Route Name"))!="?" or fields["Grade"]!=grade:
+            return None
+        result.add(doc["originalSha256"])
+    return sorted(result)
+
+
+def name_evidence(archive, docs, entries, faces, plates, bundle, *, boulders=(),overviews=()):
     if not bundle:
         return {}
     pages = {d["language"]: d for _, d in docs}
@@ -141,6 +162,7 @@ def name_evidence(archive, docs, entries, faces, plates, bundle, *, boulders=())
             result[(place,label)]["publisherNameStatement"] = missing_names[0]
     parents = {(rock["subsection"],label):rock["name"] for rock in boulders for label in rock["routes"]}
     described = described_rocks(pages["pt"]["blocks"])
+    overview_docs={d["url"]:d for _,d in overviews}
     for entry in entries:
         place, label = entry["place"], entry["label"]
         parent = parents.get((place,label))
@@ -151,6 +173,11 @@ def name_evidence(archive, docs, entries, faces, plates, bundle, *, boulders=())
                for r in caption_rows(g["caption"])):
             continue
         if proof := roster_name_omission(entry,pages,plates,english[place,label],descriptions,parent,meta["sha256"]):
+            overview=overview_name_pages(entry,proof["grade"],overview_docs)
+            if overview is None:
+                continue
+            if overview:
+                proof["overviewOriginals"]=overview
             result[place,label] = proof
     return result
 
@@ -192,7 +219,7 @@ def check_names(version, candidates, readings, tried):
             kind = "BOULDER" if "boulder" in proof or proof.get("catalogueRoster") else "CLIFF"
             context = [v for v in climb.get("context", []) if v["kind"]==kind and v["name"]==rock]
             photos = set(proof.get("photos",[proof["photo"]]))
-            originals = {proof["pt"], proof["en"]} | photos
+            originals = {proof["pt"], proof["en"]} | photos | set(proof.get("overviewOriginals",()))
             scope = {p["sha256"] for p in data["scopeManifest"]}
             evidence = {p["sha256"]:p["id"] for p in data["evidence"]}
             identity=(len(context)==1 or (proof.get("catalogueRoster") and "boulder" not in proof and

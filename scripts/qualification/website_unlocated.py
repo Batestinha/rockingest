@@ -70,7 +70,7 @@ def location_evidence(docs, faces, bundle, *, boulders=(), names=None):
             # RockSuite represents the physical rock climbed by a roped route
             # as a CLIFF, including when its literal source name says Boulder.
             result[title]=dict(place=title,kind="CLIFF" if rock["climbKind"]=="ROUTE" else "BOULDER",
-                    climbKind=rock["climbKind"],routes=rock["routes"],
+                    climbKind=rock["climbKind"],routes=rock["routes"],sourceRouteName=title,
                     containingMapMarker=matches[0].findtext("{*}name"),containingMapNumbers=sorted(registered),
                     photo=rock["originalSha256"],map=meta["sha256"],slot=rock["slot"],
                     pt=pages["pt"]["originalSha256"],en=pages["en"]["originalSha256"],markers=len(markers))
@@ -103,6 +103,17 @@ def location_evidence(docs, faces, bundle, *, boulders=(), names=None):
     return result
 
 
+def matches_photo_identity(climb, proof):
+    if climb.get("kind")!=proof.get("climbKind","PROBLEM"):
+        return False
+    if climb.get("printedLabel") is not None:
+        return climb["printedLabel"] in proof["routes"]
+    # Named roped routes retain the printed number on their drawings. The
+    # owner omits printedLabel on the climb itself.
+    return bool(climb["kind"]=="ROUTE" and len(proof["routes"])==1 and proof.get("sourceRouteName")
+                and climb.get("name")==proof["sourceRouteName"])
+
+
 def check_locations(version, candidates, unlocated, tried):
     """Commit the two independent absence answers for the position of a climb on an unlocated face."""
     ids = [c["id"] for c in candidates if "location" in (c.get("missing") or [])]
@@ -131,8 +142,8 @@ def check_locations(version, candidates, unlocated, tried):
             if not evidence or not evidence.keys() <= scope or not {proof["pt"], proof["en"]} <= scope:
                 continue
             secondary = unit["kind"] == "climb_verify_absence"
-            if proof.get("containingMapMarker") and (climb.get("kind")!=proof.get("climbKind","PROBLEM") or climb.get("printedLabel") not in proof["routes"]
-                                               or scope!={proof["pt"],proof["en"],proof["photo"]}):
+            if proof.get("containingMapMarker") and (not matches_photo_identity(climb,proof)
+                    or scope!={proof["pt"],proof["en"],proof["photo"]}):
                 continue
             reason = (f"The guide's linked map, read on its own, has none of its {proof['markers']} markers named "
                       f"like {proof['place']}." if secondary else

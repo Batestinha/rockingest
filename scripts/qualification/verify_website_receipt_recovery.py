@@ -180,7 +180,8 @@ def audit(args):
             parent=records[rec["parentId"]]
             omitted={o["element"] for o in rec["climb"]["omissions"] if o.get("assessmentId") and o["sourceSha256"]==archive}
             expected_name=spec["name"]
-            row["identityPassed"]=(str(rec.get("printedLabel"))==number and parent["name"]==spec.get("rock",place) and
+            numbered=(rec.get("printedLabel")==number or rec["kind"]=="ROUTE" and rec.get("printedLabel") is None and expected_name)
+            row["identityPassed"]=bool(numbered and parent["name"]==spec.get("rock",place) and
                     (rec.get("name")==expected_name if expected_name else not rec.get("name") and "name" in omitted))
             grades=[(rec.get("grade") or {}).get("value"),((rec.get("gradeConversion") or {}).get("source") or {}).get("value")]
             if expected_grade:=spec.get("grade"):

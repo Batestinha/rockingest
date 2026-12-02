@@ -16,6 +16,17 @@ def mark(label):
 
 
 class ReceiptRecoveryTests(unittest.TestCase):
+    def test_overview_with_a_competing_name_does_not_close_the_name_question(self):
+        from website_unnamed import overview_name_pages
+        fields={"#":"2.1","Name":"?","Grade":"Proj."}
+        block=dict(kind="row",key="4",headings=["Boulder Pedra"],headers=list(fields),cellValues=list(fields.values()))
+        doc=dict(originalSha256="capture",blocks=[block])
+        entry=dict(place="Pedra",label="2.1",overview=[dict(fields=fields,citation={
+            "sourceUrl":"catalogue","sourceSha256":"capture","block":"4"})])
+        self.assertEqual(overview_name_pages(entry,"Proj.",{"catalogue":doc}),["capture"])
+        block["cellValues"][1]="Named on the overview"
+        self.assertIsNone(overview_name_pages(entry,"Proj.",{"catalogue":doc}))
+
     def test_unaccounted_number_or_clipped_paint_prevents_an_absence(self):
         image=np.zeros((220,400,3),np.uint8)
         marks=[]
@@ -89,6 +100,7 @@ class ReceiptRecoveryTests(unittest.TestCase):
             self.assertEqual(check(),"unresolved")
 
     def test_named_boulder_retains_the_catalogue_climb_type_and_disputed_grade(self):
+        from website_unlocated import matches_photo_identity
         g=dict(index=0,slug="rock.jpg",title="Boulder da Rocha",caption="6 Boulder da Rocha V")
         docs=[{"language":lang,"url":lang,"blocks":[{"key":"1","galleryItem":dict(g)}]} for lang in ("pt","en")]
         e=dict(place="Sector Rocha",label="6",name=g["title"],legends=[{"slot":1}],
@@ -96,6 +108,10 @@ class ReceiptRecoveryTests(unittest.TestCase):
         p={1:{"gallery":g,"reading":{"originalSha256":"photo","marks":[mark("6")],"lines":[{"label":"6","originalSha256":"photo"}]}}}
         proof,=standalone_boulders(docs,[e],p)
         self.assertEqual((proof["name"],proof["climbKind"],proof["routes"]),(g["title"],"ROUTE",["6"]))
+        scoped=dict(proof,sourceRouteName=proof["name"])
+        self.assertTrue(matches_photo_identity(dict(kind="ROUTE",name=proof["name"]),scoped))
+        self.assertFalse(matches_photo_identity(dict(kind="ROUTE",name=proof["name"],printedLabel="5"),scoped))
+        self.assertFalse(matches_photo_identity(dict(kind="ROUTE",name="Other"),scoped))
         docs[1]["blocks"][0]["galleryItem"]["title"]="Rocha"
         self.assertEqual(standalone_boulders(docs,[e],p),[])
 
