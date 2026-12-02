@@ -1,0 +1,14 @@
+{
+  "schema": "rockingest.original-photo-route-measurements.v1",
+  "measurementWidth": 1000,
+  "toleranceAtWidth1000": 9,
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "method": "Read the titled publisher photograph on a 1000-pixel-wide frame, its numbered source table and the linked map before implementing the standalone boulder rule.",
+  "plates": [{
+    "slot": 23, "place": "Sector Baieta", "rock": "Boulder da Baieta", "number": "6", "name": "Boulder da Baieta",
+    "originalSha256": "7a4551ae74957da7980141969eb02687079b8191ddbb00bec39674b0736a713b",
+    "printedNumber": [623,246], "path": [[623,246],[620,208],[617,159],[616,109],[614,51]],
+    "catalogueType": "Single", "catalogueGrade": "6b", "photoGrade": "V",
+    "map": {"marker": "Sector Baieta", "numbers": ["1","2","3","4","5"], "separatePoint": false}
+  }]
+}
