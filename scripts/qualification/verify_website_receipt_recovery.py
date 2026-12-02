@@ -74,6 +74,26 @@ def compare_clean(source, cleaned, spec):
     return dict(whiteInkRemaining=residual,rockPatchMeanErrors=rock,passed=max(residual)<=.08 and max(rock)<=5)
 
 
+def undelivered(entry):
+    def appearance(v):
+        issues=[]
+        for issue in v.get("issues",[]):
+            hold={k:issue[k] for k in ("code","point","gradeWitnesses","sequenceComplete") if k in issue}
+            if segments:=issue.get("pitchSegments"):
+                hold["measuredPitchEnds"]=[segment[-1] for segment in segments]
+            if crop:=issue.get("crop"):
+                hold["sourceCropSha256"]=crop["sha256"]
+            issues.append(hold)
+        return dict(slot=v["slot"],number=v["number"],originalSha256=v.get("originalSha256"),trace=v["trace"],
+                    visibility=v.get("visibility"),preparation=(v.get("cleanPhoto") or {}).get("verificationId"),
+                    photoHold=(v.get("photoHold") or {}).get("reason"),issues=issues)
+    evidence=entry.get("sourceNameOmission",{})
+    return dict(place=entry["place"],number=entry["number"],name=entry["name"],climbId=entry.get("climbId"),
+                missing=entry.get("missing",[]),assemblyErrors=entry["assemblyErrors"],
+                printedNamePlaceholder=bool(evidence),sourceGrade=evidence.get("grade"),
+                appearances=[appearance(v) for v in entry["appearances"]])
+
+
 def audit(args):
     from rockingest_engine import blobs
     archive,specs=controls()
@@ -215,6 +235,7 @@ def audit(args):
             "missingPriorIds":sorted(prior_ids-heads.keys()),"priorFullPasses":len(prior_full),"lostPriorPasses":lost_full,
             "unchangedPriorTraces":unchanged,"changedPriorTraces":changed,"changedPriorBackgrounds":backgrounds,
             "refreshedBackgroundChecks":refresh,
+            "undelivered":[undelivered(e) for e in ledger["entries"] if not e["ownerReceipt"]],
             "firstMilestonePassed":passed==TARGETS and ledger["received"]>=62 and not (prior_ids-heads.keys())
                   and not changed and not lost_full and all(v["passed"] for v in refresh)}
 
@@ -232,6 +253,6 @@ if __name__=="__main__":
     if args.record_version:
         from record_publication_checks import record_views
         record_views(args.record_version,result["reference"],result["checked"],json.loads(args.snapshot.read_bytes()))
-    print(json.dumps({k:v for k,v in result.items() if k not in ("checked","changedPriorBackgrounds","refreshedBackgroundChecks")}))
+    print(json.dumps({k:v for k,v in result.items() if k not in ("checked","changedPriorBackgrounds","refreshedBackgroundChecks","undelivered")}))
     raise SystemExit(0 if result["firstMilestonePassed"] else 1)
 
