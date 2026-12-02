@@ -158,4 +158,90 @@ def marked_faces(bundle, photo_archive, source_sha, doc, entries, plates):
                "markerName":names[0],"matchedRouteCount":len(signature)}
         # Repeated photographic placements require a separate multi-view resolution.
         facts[place] = None if place in facts else proof
-    return {place:proof for place,proof in facts.items() if proof}
+    proven = {place:proof for place,proof in facts.items() if proof}
+    for place, proof in photographed_faces(doc, grouped, pins, meta["sha256"], plates, photo_archive).items():
+        if place not in facts:
+            proven[place] = proof
+    return proven
+
+
+PARTICLES = {"de", "da", "do", "das", "dos"}
+
+
+def titled_place(title, place):
+    """A photo title naming a subsector, perhaps without its particles or with a face after a dash."""
+    def words(text):
+        return [w for w in normalized(text).split() if w not in PARTICLES]
+    head = re.split(r"\s+[-\u2013]\s+", title.strip(), maxsplit=1)[0]
+    return bool(words(place)) and words(place) in (words(title), words(head))
+
+
+def agrees(row, table_row):
+    """A caption row agrees with its table row when every value both of them state is the same.
+
+    A "?" or an empty value states nothing. A grade typed into the name column
+    reads as that grade.
+    """
+    if row[0] != table_row[0]:
+        return False
+    if all(a == b or a in ("", "?") or b in ("", "?") for a, b in zip(row[1:], table_row[1:])):
+        return True
+    def text(name, grade):
+        return [w for w in (name + " " + normalized(grade)).split() if w != "?"]
+    return text(*row[1:]) == text(*table_row[1:])
+
+
+def photographed_faces(doc, grouped, pins, map_sha, plates, photo_archive):
+    """Cliffs shown on a titled photograph of one subsector, with or without a map pin.
+
+    A rock can be established without a map pin (user, 2026-11-30). A photograph
+    titled with a subsector, whose caption lists routes of that subsector's table
+    and whose verified numbers are exactly those routes, proves that the routes
+    are on the one rock face it shows once at least two of its traced routes are
+    printed on one continuous exposed surface. The proof holds only the routes on
+    the photograph. A map pin named like the subsector must list the same
+    numbers, and then places the face.
+    """
+    gallery = {b["galleryItem"]["index"] + 1: b for b in doc["blocks"] if b.get("galleryItem")}
+    found = {}
+    for slot, plate in plates.items():
+        r, g = plate["reading"], plate["gallery"]
+        block = gallery.get(slot)
+        matches = [place for place in grouped if titled_place(g["title"], place)]
+        if len(matches) != 1 or not block or block["galleryItem"]["slug"] != g["slug"]:
+            continue
+        place = matches[0]
+        members = grouped[place]
+        table = {e["label"]: (e["label"], normalized(e["name"] or ""), e["table"][0]["fields"]["Grade"]) for e in members}
+        caption = tupled(g["caption"])
+        shown = [row[0] for row in caption]
+        labels = {m["label"] for m in r.get("marks", []) if verified_number(m)}
+        lines = [line for line in r.get("lines", []) if line["label"] in labels]
+        if (len(members) < 2 or len(table) != len(members) or not caption or len(set(shown)) != len(shown) or
+                any(row["fields"]["Type"].casefold() != "single" for e in members for row in e["table"]) or
+                not all(row[0] in table and agrees(row, table[row[0]]) for row in caption) or
+                labels != set(shown) or len({line["label"] for line in lines}) < 2):
+            continue
+        ordinal = numbered_name(place)
+        names = [name for name in pins if normalized(name)==normalized(place) or (ordinal and ordinal==numbered_name(name))]
+        point = marker = None
+        if names:
+            if len(names) != 1 or len(pins[names[0]]) != 1:
+                continue
+            roster, point = pins[names[0]][0]
+            marker = names[0]
+            rows = {row[0]: row for row in caption}
+            if sorted(x[0] for x in roster) != sorted(shown) or not all(agrees(x, rows[x[0]]) for x in roster):
+                continue
+        with Image.open(io.BytesIO(body(photo_archive(plate), plate["original"]["image"]))) as photo:
+            samples = r.get("faceSamples")
+            if samples is None:
+                samples = surface_samples(photo.size, lines)
+            if not ink_on_one_surface(np.asarray(photo.convert("RGB")), samples):
+                continue
+        proof = {"kind": "cliff", "block": block["key"], "text": block["text"], "slot": slot,
+                 "originalSha256": r["originalSha256"], "mapSha256": map_sha if marker else None,
+                 "mapPoint": point, "markerName": marker, "matchedRouteCount": len(shown),
+                 "routes": sorted(shown, key=lambda v: (len(v), v)), "evidence": "titled photograph of one rock face"}
+        found[place] = None if place in found else proof
+    return {place: proof for place, proof in found.items() if proof}

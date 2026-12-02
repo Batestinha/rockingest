@@ -28,19 +28,32 @@ def colour_mask(hsv, colour):
     return mask
 
 
-def disc_centres(mask):
+def disc_centres(mask, edge=False):
+    """Centres of filled discs in a colour mask.
+
+    With edge set, a disc printed against the photo's edge also counts when all
+    of it lies inside the photo; the photo stops where its unpainted shell would
+    be measured, and nothing is painted beyond it.
+    """
     closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7)))
     distance = cv2.distanceTransform(closed, cv2.DIST_L2, 5)
     peaks = (distance == cv2.dilate(distance, np.ones((7, 7), dtype=np.uint8))) & (distance >= 4.7) & (distance < 35)
     count, _, _, centres = cv2.connectedComponentsWithStats(peaks.astype(np.uint8))
     height, width = mask.shape
+    margin = 70
+    padded = np.pad(mask != 0, margin) if edge else None
     found = []
     for raw_x, raw_y in centres[1:count]:
         x, y = round(raw_x), round(raw_y)
         radius = round(float(distance[y, x]))
-        if radius < 5 or x < 2 * radius or y < 2 * radius or x + 2 * radius >= width or y + 2 * radius >= height:
+        if radius < 5:
             continue
-        area = mask[y-2*radius:y+2*radius+1, x-2*radius:x+2*radius+1] != 0
+        if x < 2 * radius or y < 2 * radius or x + 2 * radius >= width or y + 2 * radius >= height:
+            if not edge or x - radius < 1 or y - radius < 1 or x + radius >= width - 1 or y + radius >= height - 1:
+                continue
+            area = padded[y+margin-2*radius:y+margin+2*radius+1, x+margin-2*radius:x+margin+2*radius+1]
+        else:
+            area = mask[y-2*radius:y+2*radius+1, x-2*radius:x+2*radius+1] != 0
         ring = circle_grid(radius)
         # Distinguish filled discs from stroke intersections and coloured rock.
         inside = area[ring <= .92].mean()
@@ -184,7 +197,7 @@ def printed_discs(rgb):
     hsv = cv2.cvtColor(small, cv2.COLOR_RGB2HSV)
     marks, bitmaps = [], []
     for colour in HUES:
-        for x, y, radius in disc_centres(colour_mask(hsv, colour)):
+        for x, y, radius in disc_centres(colour_mask(hsv, colour), edge=True):
             bitmap = glyph_bitmap(rgb, x / scale, y / scale, radius / scale)
             if bitmap is None or not .018 < bitmap.mean() < .42:
                 continue

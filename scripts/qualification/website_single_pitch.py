@@ -8,6 +8,7 @@ import numpy as np
 from climbing_ingest_worker.numbered_topo import disc_ink
 from numbered_web_photo import colour_mask, disc_centres, glyph_bitmap, verified_number
 from website_station_symbols import specimen_shapes
+from solid_web_lines import branch_check, dense_path, fill_small_holes, without_attached_signs
 
 
 RECIPE="numbered-single-pitch-stations-v1"
@@ -37,20 +38,21 @@ def stations(rgb, small, colour, marks, radius, symbols):
             d=max(2,round(.55*radius))
             if pigment[max(0,y-d):y+d+1,max(0,x-d):x+d+1].any():
                 found.append((mid,radius,"paired station symbols"))
-    for x,y,r in disc_centres(pigment):
-        if not .48*radius<=r<=1.55*radius or any(math.hypot(x-m["x"]*w,y-m["y"]*h)<1.4*radius for m in marks):
+    # Ring stations and stations printed over by signs are discs once their
+    # enclosed unpainted interior is filled.
+    for x,y,r in disc_centres(fill_small_holes(pigment,math.pi*(1.6*radius)**2)):
+        if not .35*radius<=r<=1.55*radius or any(math.hypot(x-m["x"]*w,y-m["y"]*h)<1.4*radius for m in marks):
             continue
         if any(np.linalg.norm(np.array([x,y])-v[0])<=1.35*radius for v in found):
             continue
         inside=glyph_bitmap(rgb,x*ow/w,y*oh/h,r*ow/w)
         if inside is not None and inside.mean()<.035:
             found.append((np.array([x,y]),r,"printed station disc"))
-    return found
-
-
-def dense_path(points):
-    return np.vstack([np.linspace(a,b,max(2,int(math.ceil(np.linalg.norm(a-b)))+1))[:-1]
-                      for a,b in zip(points,points[1:])] + [points[-1:]])
+        elif inside is not None and inside.mean()>=.18:
+            found.append((np.array([x,y]),r,"printed station ring"))
+    printed=[(float(c[0]),float(c[1]),float(r)) for c,r,k in found if k!="paired station symbols"]
+    kept=set(without_attached_signs(printed))
+    return [v for v in found if v[2]=="paired station symbols" or (float(v[0][0]),float(v[0][1]),float(v[1])) in kept]
 
 
 def trim_at_station(points, markers, radius):
@@ -68,29 +70,6 @@ def trim_at_station(points, markers, radius):
             fixed=np.vstack([points[:i+1],center])
             choices.append((fixed,center,r,kind))
     return choices
-
-
-def branch_check(points, ids, stats, radius):
-    """Count untraced arms of the same stroke after excising the numbered and terminal glyphs."""
-    h,w=ids.shape
-    coords=np.rint(dense_path(points)).astype(int)
-    selected=np.unique(ids[np.clip(coords[:,1],0,h-1),np.clip(coords[:,0],0,w-1)])
-    selected=selected[selected!=0]
-    if not len(selected):
-        return False
-    path=np.zeros((h,w),np.uint8)
-    cv2.polylines(path,[np.rint(points).astype(np.int32)],False,1,max(5,round(1.8*radius)))
-    for i in selected:
-        x,y,bw,bh,area=stats[i]
-        if area<=.12*radius**2:
-            continue
-        box=np.s_[y:y+bh,x:x+bw]
-        extra=((ids[box]==i)&(path[box]==0)).astype(np.uint8)
-        if extra.any():
-            _,_,regions,_=cv2.connectedComponentsWithStats(extra)
-            if any(st[4]>=max(4,.13*radius**2) and max(st[2:4])>1.15*radius for st in regions[1:]):
-                return False
-    return True
 
 
 def plain_end(points, mask, radius):
@@ -163,10 +142,26 @@ def verify_paths(rgb, reading, labels):
         for line in (v for v in reading["lines"] if v["colour"]==colour and v["label"] in labels):
             points=np.array(line["points"])*frame
             starts=[np.asarray(c) for c,_,m in discs if m["label"]==line["label"]]
-            if len(starts)!=1 or np.linalg.norm(points[0]-starts[0])>max(2,.6*radius):
+            below=line.get("startKind") in ("station","foot")
+            if len(starts)!=1:
                 hold(line,"trace_does_not_start_at_its_numeral",points[0])
                 continue
-            points[0]=starts[0]
+            if below:
+                # The number sits partway up the line. The line must pass through
+                # the number and begin at a printed station or a plain foot below it.
+                through=np.linalg.norm(dense_path(points)-starts[0],axis=1).min()<=max(2,.6*radius)
+                if line["startKind"]=="station":
+                    begun=any(np.linalg.norm(points[0]-c)<=1.2*max(r,.5*radius) for c,r,_ in ends)
+                else:
+                    begun=plain_end(points[::-1],mask,radius)
+                if not (through and begun and points[0][1]>starts[0][1]):
+                    hold(line,"trace_does_not_start_at_its_numeral",points[0])
+                    continue
+            elif np.linalg.norm(points[0]-starts[0])>max(2,.6*radius):
+                hold(line,"trace_does_not_start_at_its_numeral",points[0])
+                continue
+            else:
+                points[0]=starts[0]
             choices=trim_at_station(points,ends,radius)
             if len(choices)==1:
                 points,top,_,kind=choices[0]
@@ -175,7 +170,9 @@ def verify_paths(rgb, reading, labels):
                 continue
             else:
                 top,kind=points[-1],"plain stroke tip"
-            if not branch_check(points,ids,stats,radius):
+            explained=[np.array(v["points"])*frame for v in reading["lines"]
+                       if v["colour"]==colour and v.get("sharedInk") and v["label"]!=line["label"]]
+            if not branch_check(points,ids,stats,radius,explained if line.get("sharedInk") else ()):
                 hold(line,"unresolved_route_branch",points[-1])
                 continue
             fixed=(points/frame).round(7).tolist()

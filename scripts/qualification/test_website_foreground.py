@@ -105,6 +105,40 @@ class ForegroundWebsiteTests(unittest.TestCase):
         self.assertTrue(near_printed_colour(photo,marks,[.25,.38,.29,.45],9))
         self.assertFalse(near_printed_colour(photo,marks,[.78,.12,.84,.2],9))
 
+    def test_photo_face_title_and_caption_agree_only_on_stated_values(self):
+        from website_rock_faces import agrees, titled_place
+        self.assertTrue(titled_place("Vale Ordes","Vale de Ordes"))
+        self.assertTrue(titled_place("Vale de Ordes - Caveira","Vale de Ordes"))
+        self.assertTrue(titled_place("Bloco superior ","Bloco Superior"))
+        self.assertFalse(titled_place("Espinhaço best off","Espinhaço"))
+        self.assertFalse(titled_place("Boulder da Baieta ","Sector Baieta"))
+        self.assertTrue(agrees(("1","aresta indigesta","V"),("1","aresta indigesta","?")))
+        self.assertTrue(agrees(("1","aresta indigesta v","?"),("1","aresta indigesta","V")))
+        self.assertTrue(agrees(("2","","?"),("2","o raspador","6b/c")))
+        self.assertFalse(agrees(("2","caveira","V"),("2","caveira","6a")))
+        self.assertFalse(agrees(("2","caveira","V"),("3","caveira","V")))
+
+    def test_unpinned_face_position_is_absent_only_without_marker_or_coordinates(self):
+        from website_unlocated import location_evidence
+        kml=('<kml xmlns="http://www.opengis.net/kml/2.2"><Document>'
+             '<Placemark><name>Espinhaço</name><Point><coordinates>-9.49,38.77</coordinates></Point></Placemark>'
+             '</Document></kml>').encode()
+        sha=hashlib.sha256(kml).hexdigest()
+        face={"markerName":None,"routes":["1","2"],"slot":2,"originalSha256":"photo"}
+        def docs(text):
+            return [(1,{"language":"pt","originalSha256":"pt","blocks":[{"text":text}]}),
+                    (2,{"language":"en","originalSha256":"en","blocks":[{"text":"Bloco superior 1 Fendinha V+"}]})]
+        with tempfile.TemporaryDirectory() as d:
+            bundle=Path(d)/"map.zip"
+            with ZipFile(bundle,"w") as z:
+                z.writestr("manifest.json",json.dumps({"sha256":sha}))
+                z.writestr("sha256/"+sha,kml)
+            found=location_evidence(docs("Bloco superior 1 Fendinha V+"),{"Bloco Superior":face},bundle)
+            self.assertEqual(found["Bloco Superior"]["routes"],["1","2"])
+            self.assertEqual(location_evidence(docs("Bloco Superior 38.7712, -9.4935"),{"Bloco Superior":face},bundle),{})
+            self.assertEqual(location_evidence(docs("Espinhaço"),{"Espinhaço":face},bundle),{})
+            self.assertEqual(location_evidence(docs("Bloco superior"),{"Bloco Superior":{**face,"markerName":"Bloco"}},bundle),{})
+
     def test_ordinal_alias_requires_the_named_parent_and_the_exact_terminal_number(self):
         from website_rock_faces import numbered_name, face_description
         self.assertEqual(numbered_name("Falésia Sul 2"),numbered_name("Falesia Sul II"))

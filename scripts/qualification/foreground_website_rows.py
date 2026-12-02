@@ -31,6 +31,7 @@ from website_printed_grades import grade_key, registered_grades
 from website_clean_photo import prepare as prepare_photos
 from website_rock_faces import marked_faces
 from website_unnamed import check_names, name_evidence
+from website_unlocated import check_locations, location_evidence
 
 
 RECIPE = "website-publisher-row-v1"
@@ -139,7 +140,7 @@ def physical_context(db, version, page, unit, doc, counts, source_names, photogr
     if len(binding_ids) != 1:
         return {}, None
     this_sector = next(iter(binding_ids))
-    def place(kind, original, parent=None, *, name=name, key=None, locator=None):
+    def place(kind, original, parent=None, *, name=name, key=None, locator=None, describe=True):
         cite = semantics.citation(page, original["text"])
         cite["locator"].update(domPath=original["domPath"], publishedSectorRecord=this_sector)
         if locator:
@@ -149,7 +150,7 @@ def physical_context(db, version, page, unit, doc, counts, source_names, photogr
                   "label": "", "parent_key": parent["key"] if parent else None, "path": [kind, this_sector], "citation": cite}
         subject = register_entities(db, {"entities": [entity]}, version)[entity["key"]]
         values = {"name": name}
-        if key:
+        if key and describe:
             values["source_description"] = original["text"]
         if parent:
             values["subject_relation"] = parent_relation(parent)
@@ -171,18 +172,20 @@ def physical_context(db, version, page, unit, doc, counts, source_names, photogr
         if place_name_key in places:
             continue
         defining = {**blocks[proof["block"]],"text":proof["text"]}
-        places[place_name_key] = place("cliff",defining,sector,name=place_name_key,key=normalized(place_name_key),
-                                       locator={"photographedFace":proof})
+        face = place("cliff",defining,sector,name=place_name_key,key=normalized(place_name_key),
+                     locator={"photographedFace":proof},describe="routes" not in proof)
+        # A face proved by its photograph alone holds only the routes printed on it.
+        places[place_name_key] = {**face,"routes":proof["routes"]} if "routes" in proof else face
     return {"sector": sector, "mainCliff": cliff, "rocks": places, "photographedFaces":photographed}, this_sector
 
 
-def row_parent(context, place, views, plates):
+def row_parent(context, place, views, plates, label=None):
     cliff = context["mainCliff"]
     if cliff and normalized(place) == normalized(cliff["name"]):
         return cliff
     rock = context["rocks"].get(place)
     if rock and rock["kind"] == "cliff":
-        return rock
+        return rock if rock.get("routes") is None or label in rock["routes"] else context["sector"]
     if rock and any(normalized(plates[slot]["gallery"]["title"]) in {
             normalized(place + " " + qualifier) for qualifier in ("lado esquerdo", "centro", "lado direito",
                                                                    "left side", "centre", "center", "right side")}
@@ -371,6 +374,7 @@ def main():
                                        "sourceUrl":staged["url"], **plate["supplementReceipt"]})
         photographed = marked_faces(args.linked_map, photo_archive, args.sha256, primary[1], checked, plates)
         unnamed = name_evidence(archive, docs, checked, photographed, plates, args.linked_map)
+        unlocated = location_evidence(docs, photographed, args.linked_map)
         context, sector_id = physical_context(db, version, page, unit, primary[1], counts,
                                               {entry["place"] for entry in readings["tableClimbs"]},photographed)
         restrictions = restriction_readings(archive, docs, sector_id)
@@ -390,7 +394,7 @@ def main():
         for entry in checked:
             reading = next(r for r in entry["table"] if r["citation"]["sourceUrl"] == args.sector_url)
             views = matched_views(entry, plates, args.sector_url, languages)
-            parent = row_parent(context, entry["place"], views, plates)
+            parent = row_parent(context, entry["place"], views, plates, entry["label"])
             e, subject = row_facts(db, version, page, unit, reading, blocks[reading["citation"]["block"]],
                                    counts, parent, sector_id)
             subjects.append(subject)
@@ -424,7 +428,7 @@ def main():
             views = matched_views(entry, plates, args.sector_url, languages)
             if len({plates[s]["original"]["original"] for s, _, _ in views}) < 2:
                 continue
-            parent = row_parent(context, entry["place"], views, plates)
+            parent = row_parent(context, entry["place"], views, plates, entry["label"])
             staged = gallery_subject(db, version, page, unit, entry, views, parent, counts)
             if staged:
                 e, subject = staged
@@ -515,12 +519,13 @@ def main():
     evidence = [{"sequence": i, "receivedAt": r["created_at"].isoformat(), "fact": {**r["payload"],
                  "approval": {"kind": "system_derivation" if r["automatic"] else "fact_decision"}}}
                 for i, r in enumerate(rows, 1)]
-    routing, name_checks = {}, {}
+    routing, name_checks, location_checks = {}, {}, {}
     while True:
         candidates, current = assemble(version, owner, rows, evidence, settled, photos, pending)
         new_routes = check_approaches(args.version_id, routing)
         new_names = check_names(args.version_id, candidates, unnamed_by_subject, name_checks)
-        if not new_routes and not new_names:
+        new_locations = check_locations(args.version_id, candidates, unlocated, location_checks)
+        if not new_routes and not new_names and not new_locations:
             break
     delivery = deliver(args.version_id, climb_ids=[item["id"] for item in candidates], current=current)
     by_id = {item["id"]: item for item in candidates}
@@ -580,6 +585,7 @@ def main():
               "registeredSourceSettings": settings,
               "supplementalGalleryPages": supplemental_pages,
               "nameChecks": name_checks,
+              "locationChecks": location_checks,
               "corroboratedTableSubjects": len(set(subjects)), "legendOnlyCandidates": len(readings["legendOnlyReadings"]),
               "stagedGalleryOnlySubjects": gallery_subjects, "stagedPhotoRevisions": counts["rock_photo"],
               "stagedLineRevisions": counts["topo_line"], "newAssetReceipts": asset_receipts,
