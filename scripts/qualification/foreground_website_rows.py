@@ -536,11 +536,16 @@ def run(args):
                     reading["locator"].update(gallerySlot=slot, sourceOriginalSha256=photo["sha256"], printedLabel=ref["label"])
                     fields_for(db,version,image_unit,e,subject,reading,{"source_photo_grade":grade["grade"]},counts,placement=photo["sha256"])
                     if grade_key(grade["grade"]) == grade_key(ref["grade"]) == grade_key(table_grades.get(subject) or ""):
-                        fields_for(db,version,image_unit,e,subject,reading,{"grade":table_grades[subject]},counts)
-                        corrected = corrected_grade_finding(db,version,e,photo,grade)
-                        if corrected:
+                        if semantics.placeholder_grade(table_grades[subject]):
+                            finding = {"kind":"unclear","printed":grade["grade"],"page":photo["number"]}
                             fields_for(db,version,image_unit,e,subject,reading,
-                                       {"source_grade_finding":corrected},counts,placement=photo["sha256"])
+                                       {"source_grade_finding":finding},counts,placement=photo["sha256"])
+                        else:
+                            fields_for(db,version,image_unit,e,subject,reading,{"grade":table_grades[subject]},counts)
+                            corrected = corrected_grade_finding(db,version,e,photo,grade)
+                            if corrected:
+                                fields_for(db,version,image_unit,e,subject,reading,
+                                           {"source_grade_finding":corrected},counts,placement=photo["sha256"])
                     elif table_grades.get(subject) and grade_key(grade["grade"]) != grade_key(table_grades[subject]):
                         finding = {"kind": "unclear", "printed": grade["grade"], "entryGrade": table_grades[subject],
                                    "page": photo["number"]}
