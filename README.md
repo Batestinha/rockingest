@@ -23,6 +23,28 @@ inference workers from the production service. Automatic imports stopped.
 The read-only workspace retained the original captures, review history, and
 delivery receipts.
 
+On 2 December, isolated imports of the frozen Cabo website raised Espinhaço
+from **44 to 51 of 102 guidebook climbs**, plus 14 separately counted pitch
+records. Bloco Superior 2–3 and Baieta 1–5 passed on a receiver with earlier
+preparations and again on an empty receiver. The independent scorer checked
+each printed grade, physical parent, stored route, rendered PNG and native
+stroke. All 87 earlier stored traces survived. Five used a refreshed
+background and passed a fresh publication check on each receiver.
+
+The source ledger recorded 172 expected photo appearances for the 102
+entries. Main Espinhaço still lacked 19 climbs and Moedinhas lacked 22.
+The successful empty run followed a failed attempt that delivered zero
+records when two isolated services exited. Production imports remained
+retired and the formal three-guide trial did not start.
+[Receiver scores, failed attempts and remaining climbs](docs/evidence/cabo-espinhaco-entry-delivery-2026-12-02.json).
+
+The normal Baía upload also reached Rockexplorer. All 140 numbered climbs
+and one named variant passed, along with 142 published illustrations and
+34 boulder locations. The isolated run needed owner and gateway repairs and
+recovery of two stale drawing requests. It also exposed 20 repeated Cabo
+sector readings and 142 redundant per-stroke render requests on 64 photos.
+[Baía comparison and host-load measurements](docs/evidence/baia-normal-intake-2026-12-02.json).
+
 On 29 November, a single foreground command imported the whole Baía guide
 into an empty, isolated Rockexplorer in 45 minutes 22 seconds. It delivered
 140 numbered climbs and one named variant without operator intervention

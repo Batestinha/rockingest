@@ -13,6 +13,87 @@ inventories and the held-out source still needed independent annotation. The
 November 28 observation recorded engineering results. Its manifest retained
 its original `not_started` status.
 
+### Isolated intake and publication milestone on 2 December
+
+The replacement worker ran behind the qualification environment setting
+`ROCKINGEST_DETERMINISTIC_IMPORTS=qualification` and the PostgreSQL setting
+`rockingest.qualification=foreground`. The trials submitted the two supplements
+through the engine's upload API and registered the website through its ordinary
+URL intake. That URL resolved to the frozen archive. Live capture and the
+public UI were outside the measured path.
+
+| Espinhaço measurement | Existing receiver | Empty receiver |
+| --- | ---: | ---: |
+| Guidebook climbs acknowledged at the end | 51 of 102 | 51 of 102 |
+| Separately acknowledged pitch children | 14 | 14 |
+| Seven target climbs passing grade, original, stored, PNG and native checks | 7 | 7 |
+| Earlier stored traces preserved | 87 of 87 | 87 of 87 |
+| Changed backgrounds passing fresh PNG and native checks | 5 of 5 | 5 of 5 |
+
+Bloco Superior's shared-start lines passed through their printed numbers
+above the foot of the climb. A second check had rejected both traces because
+the number lay inside the line. On Baieta, white interiors of two printed
+station symbols had held photo preparation. The first receiver comparison then
+found that routes 2 and 3 lacked their printed `6b/c` grades. All seven passed
+after the grade reader assigned the remaining captions uniquely across the
+complete photograph.
+
+The first empty attempt stopped after four failed connections. Its isolated
+Platform and archive services had exited. The successful run began with zero
+facts, producer deliveries, receiver records and drawing revisions. All 20 Cabo
+sector jobs reached a recorded hold. Espinhaço retained 102 entries and 172
+expected photo appearances. The main face had received 16 of 35 climbs and
+Moedinhas one of 23. The seven-climb score covered neither group's unresolved
+drawings. No complete Cabo or Albarracín reference had been frozen.
+[Originals, both receiver comparisons and examples of parked source crops](evidence/cabo-espinhaco-entry-delivery-2026-12-02.json).
+
+On the next replay the publisher's matching gallery captions tied Moedinhas
+14–19 to *Moedinhas - bloco de aquecimento*. All six gained that separate
+physical boulder identity. They still lacked accepted name, location and
+line evidence. The 19 unreceived main-face climbs included numbered
+markers that fell on disconnected ink and unresolved branches on both
+panoramas. A regression test checked that a failed cross-photo match retained
+the local pitch candidate and preserved an already corroborated drawing. A subsequent
+comparison recorded 12 current, fully checked Espinhaço climbs in the
+ledger. The rest of the 51 receipts still needed appearance comparisons or
+additional views.
+
+Website discovery enumerated the 69 bouldering and 48 sport overview
+placements separately from the 596 sector rows. Each overview placement
+needed one corroborated source identity before its hold could clear. The
+annotation set for the whole Cabo site was still incomplete.
+
+The normal PDF upload registered a fresh Baía edition at 15:52 UTC. By
+16:57 Rockexplorer had acknowledged 141 climbs. RockDev applied 64 photos
+and drained its drawing queue, but *Pirata da Baía* and *VUF* still had no
+published photo. One drawing had captured numbering generation 4 and its
+place required generation 5. The isolated recovery queued two stale drawings
+across two places and queued zero when repeated. At 17:36 the independent
+comparison passed all 797 field-reference rows, 140 numbered climbs, the
+named variant, 142 photo appearances and native recordings, and 34 mapped
+boulders. The source ledger then showed 141 received and 141 checked.
+The run included engineering interventions. [Registered edition, repairs and full comparison](evidence/baia-normal-intake-2026-12-02.json).
+
+On the six-CPU host the one-minute load reached 6.02 during publication.
+The production Rockingest engine sampled at 0.09% CPU. In a 25-minute
+window the isolated renderer verified 315 native cuts for 108 distinct
+drawing/PNG pairs. Across the PDF run 142 individual stroke requests
+overlapped the final grouped renders for 64 photos. The source importer
+retained a native receipt for each stroke. A database regression checked
+individual publication for human and ungrouped strokes and grouped
+publication for tracked imports and restyles. The website worker had also
+replayed 20 sectors after a shared reader release. All ended with the same
+identified and received counts and the same hold reason. A PostgreSQL
+regression verified that a PDF-only reader change left the website parked.
+The one-minute load had fallen to 1.04 by 17:38. A complete repeat with
+these efficiency fixes had not been measured.
+
+The independent PDF observer accepted a registered edition, the frozen
+field, photo and map references, and a RockDev recording export. It saved
+the exact owner response and the immutable identities of every requested
+native cut. The observer resumed from that photo audit when RockDev
+supplied the recordings. [Registered PDF observer](../scripts/qualification/score_registered_boulder_guide.py).
+
 The [29 November field inventory](../scripts/qualification/gold/baia-inventory-20261129.json) retained the original photo traces.
 The user approved one correction to the 797 field references. The description
 of *Traseiro*, S6, ended on page 12. The earlier reference appended the sector

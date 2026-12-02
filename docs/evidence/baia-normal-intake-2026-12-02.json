@@ -1,0 +1,175 @@
+{
+  "scope": "Baía PDF submitted through the normal isolated engine upload endpoint. This engineering run included service interventions.",
+  "formalQualificationStarted": false,
+  "productionAutomaticImports": "retired",
+  "sourceId": "0b985456-7561-4cf8-8a1b-d7869e5ab909",
+  "sourceEdition": "a7d72611-03d4-4a68-aa5a-4ff6be0fd7e6",
+  "archiveReceipt": {
+    "contract": "topomare.rockdb.source-copy.v1",
+    "objectKey": "source-copies/objects/e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "receiptSha256": "696e169881f3362dd317a209d06d97df2afb5ede9392627384ef7a34f5eaf8cf",
+    "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "sizeBytes": 3903375,
+    "sourceDocumentId": "a7d72611-03d4-4a68-aa5a-4ff6be0fd7e6",
+    "verifiedAt": "2026-12-02T16:20:51.004Z"
+  },
+  "annotatedEdition": "baf30c71-889f-43f1-a72f-315940e8bf79",
+  "photoReferenceSha256": "c560def8cd07c02499c14a7587e552136d468bc586e9d3f94f9f10322ddbfa08",
+  "initialAttempt": {
+    "acknowledgedClimbs": 0,
+    "rawRunSha256": "5184812c1d666e059810c3570a5375127cf08904ed4218442fcf029c33a4fa0a",
+    "status": "incomplete",
+    "error": {
+      "phase": "deliver sealed climbs and reconcile receipts",
+      "reason": "climb_identity_unavailable",
+      "type": "RuntimeError"
+    },
+    "compiledClimbs": 141,
+    "newlyCleanedAssets": 64,
+    "startedAt": "2026-12-02T16:20:50.430258+00:00",
+    "finishedAt": "2026-12-02T16:24:51.699627+00:00",
+    "sourcePhotoComparison": {
+      "expected": 142,
+      "matched": 142,
+      "extra": 0,
+      "discrepancies": 0
+    }
+  },
+  "interventions": [
+    "Restored the isolated Rockexplorer owner after it exited during parking evidence retrieval. Its gateway had exposed HTTP 500 with only internal_error in the response.",
+    "Restored the isolated RockDB gateway after the owner served the evidence and the gateway exited. The qualification worker retained the source inventory, waited, and retried the same job.",
+    "The isolated owner and gateway each used a 768 MiB container limit for the replay. The services had started with 384 MiB limits.",
+    "Changed the isolated worker to classify an authenticated owner read failure behind an opaque gateway error as a recoverable disconnection.",
+    "Recovered stale native numbering in the isolated RockDev. Its final grouped and per-stroke render queues had drained and all 64 photos had been applied, but Pirata da Baía and VUF had no published view at the owner. The recovery enqueued two stale drawings across two boulders. Repeating the migration enqueued zero. RockDev verified the revisions before the owner published the missing views."
+  ],
+  "comparisonBinding": "The RockDB source-copy receipt, PDF byte count, original SHA-256 and frozen reference bind this new registered edition to the previously annotated guide.",
+  "engineeringSourceChecksPassed": true,
+  "readerInMeasuredWorker": "3766491c512a34e0a01ce31d8f510cdb33cf0ef98f5003b4ebb9e466a236c066",
+  "intakeRegisteredUtc": "2026-12-02T15:52:08Z",
+  "lastOwnerReceiptUtc": "2026-12-02T16:57:15.814Z",
+  "independentComparisonUtc": "2026-12-02T17:36:35.132195+00:00",
+  "publishedLedgerUtc": "2026-12-02T17:36:37.154766Z",
+  "nativeObserver": "The first native recording export from the auditor lacked permission. RockDev supplied its own read-only export for the 142 published cuts. The observer resumed from the original owner snapshot and photo measurements.",
+  "comparison": {
+    "completeSourceChecksPassed": true,
+    "registeredEntries": 141,
+    "numberedClimbs": {
+      "expected": 140,
+      "ownerImports": 141,
+      "correct": 140,
+      "missing": 0,
+      "duplicated": 0,
+      "incorrect": 0,
+      "unexpected": 0,
+      "ownerComplete": 118,
+      "verifiedSourceNameOmissions": 22
+    },
+    "variants": [
+      {
+        "name": "Americanóide",
+        "climbId": "7b86cb1f-d7d1-5016-a056-c5599204da06",
+        "grade": {
+          "system": "Font",
+          "value": "7B+"
+        },
+        "variantOf": "6c33d9a8-4c31-549a-a1c8-17c199a78c40",
+        "parentName": "Portuguesóide",
+        "drawings": 0,
+        "omissions": [
+          {
+            "element": "line",
+            "reason": "The guide named Americanóide as a stand start from pinch of Portuguesóide. The photograph carried the numbered routes 5, 6, 7, 8. It gave no separate line or marked start for this variant.",
+            "sourceDocumentId": "a7d72611-03d4-4a68-aa5a-4ff6be0fd7e6",
+            "sourceSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+            "assessmentId": "1f3a4841-7687-5796-94a6-e936ca58147d",
+            "evidenceSha256": "2131078683965a75060ca1b8a30ef93c4b362fcc4f5c014b0e9547fc902fc875"
+          }
+        ]
+      }
+    ],
+    "fieldsCompared": 797,
+    "mapBouldersChecked": 34,
+    "context": {
+      "originalMaps": true,
+      "printedParking": true,
+      "walkMinutes": true,
+      "approachDescription": true,
+      "safety": true,
+      "restrictionsAndConditions": true,
+      "styleRockLandingAndDryingTime": true,
+      "printedBoulderCount": true,
+      "inlineVariants": true
+    },
+    "photos": {
+      "numberedPassed": 140,
+      "appearances": 142,
+      "issues": [],
+      "auditSha256": "9914b9073c9243c16866828236a2e3bfb984af126bc2fd5cbd790dbff9b8edfd"
+    },
+    "native": {
+      "appearances": 142,
+      "issues": [],
+      "exportSha256": "c55f547bda522c3d10ee0f6ecbfede010f36b669bb4c731ebaa24b608fcf934a"
+    },
+    "fullComparisonSha256": "4b7b4af1e3205c4c623768d1688b4b3e0cee558def85716ef77701d8ec093ed6",
+    "ownerSnapshotSha256": "ab3d69ae46a8bae9588ba8e819518c68bdb5618274dd8a623a10dc4b64e93136",
+    "ownerReceiptExportSha256": "540c35b8f890f1d9956b18027180b935d97ccffb681766220c936021faba6802",
+    "nativeScoreSha256": "6ddcc8d80582c233523785b8ffdb76578dc1f8eb1c1c000c1b543f7d11a665ef",
+    "rawCompletedReaderSha256": "2b68f663342a99c648ab5a67d072e9e3bbf08f75fe7f54820e89dd8862e9b653",
+    "modelProviderAttempts": 0,
+    "ledger": {
+      "identified": 141,
+      "received": 141,
+      "allViewsChecked": 141,
+      "unresolvedSourceReadings": 0
+    },
+    "mediaFilesRetained": 196
+  },
+  "hostLoad": {
+    "host": "strongsidecar",
+    "timeZone": "UTC",
+    "logicalCPUs": 6,
+    "at171529": {
+      "oneMinuteLoad": 6.02,
+      "productionEngineCpuPercent": 0.09,
+      "protectedIoFullAvg10": 0.87,
+      "hostIoFullAvg10": 2.39,
+      "starving": false
+    },
+    "at173816": {
+      "oneMinuteLoad": 1.04,
+      "hostIoFullAvg10": 0,
+      "protectedIoFullAvg10": 0,
+      "starving": false
+    },
+    "webSectorReplay": {
+      "sectorsWithSameIdentifiedReceivedAndHoldReason": 20,
+      "cause": "The global reader fingerprint re-admitted both guide formats after a code release.",
+      "fix": "Per-format reader and installed dependency digests. A PostgreSQL regression left the website held when only the PDF reader changed."
+    },
+    "rockdev": {
+      "measured25MinuteWindow": {
+        "verifiedNativeRevisions": 315,
+        "distinctDrawingPngPairs": 108,
+        "distinctNativeCuts": 315
+      },
+      "sourceRequests": {
+        "groupedOrPerStrokeApplied": 225,
+        "base": 64,
+        "presentation": 162,
+        "individualStrokeTriggersAlsoCoveredByGroup": 142,
+        "photos": 64
+      },
+      "fix": "The native worker retained every replay receipt. Grouped source imports and restyles requested the final native publication per batch. A transaction-rolled-back regression exercised grouped, restyled, human and untracked operations twice.",
+      "numberingRepair": "A native request which captured an older place numbering generation now schedules a follow-up when the newest generation still needs proof."
+    },
+    "scope": "The source-specific replay correction and grouped-stroke savings were checked separately. A fresh complete run to measure the reduction in CPU, bytes written and wall time was not performed."
+  },
+  "privateEvidence": {
+    "file": "rockingest-cabo-baia-2026-12-02.tar.gz",
+    "sha256": "62b37937e95d6780d2e81f559218a0f069107d07c9eaabb2b37c13e8a72517c9",
+    "sizeBytes": 84832309,
+    "owner": "Rockingest qualification",
+    "retention": "Until the qualification owner explicitly retires these trials."
+  }
+}

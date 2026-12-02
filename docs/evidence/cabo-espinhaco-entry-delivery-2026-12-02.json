@@ -1,0 +1,1180 @@
+{
+  "scope": "Seven previously missing climbs on two Espinhaço photographs. Each new trace and each previously delivered trace on a changed background was compared at the receiver.",
+  "observedOn": "2026-12-02",
+  "productionAutomaticImports": "retired",
+  "formalThreeSourceTrialStarted": false,
+  "source": {
+    "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+    "edition": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+    "sealedWebsiteSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "gallerySupplementSha256": "90a553271c972125bd9bcfc71772c3ac91128302ad65c2f9a3e12f9fac74f0ab",
+    "linkedMapSha256": "a0467e5741120d81079c48c154b66b0ceb283621a65e4eced4a4f902e92935dd",
+    "annotationSha256": "33503e14af6b7183793d35592b5d7a0df4507a1b66103e2325eb2ef917dad867",
+    "sourceFrameWidth": 1000,
+    "tolerancePixels": 9
+  },
+  "prior": {
+    "guidebookClimbs": 44,
+    "pitchChildren": 14,
+    "storedTraces": 87,
+    "receiverInventorySha256": "9bc938765a6afff769cb5ab9277b8d4dc22156014d5028967870d51743c9b04e"
+  },
+  "intake": "Internal engine HTTP uploads for the two original supplements and website registration by URL. The URL resolved its existing sealed archive and archive receipt. No publisher recrawl or public UI submission was measured.",
+  "failedAttempts": [
+    {
+      "scope": "Existing receiver, first grade comparison",
+      "scoreSha256": "1cb808849201aa86c23e16d8b9e838dcbf339d2fdb0d29c53a01a4096ea023d8",
+      "targetPasses": 5,
+      "missingSourceGrades": [
+        {
+          "place": "Sector Baieta",
+          "number": "2",
+          "expected": "6b/c"
+        },
+        {
+          "place": "Sector Baieta",
+          "number": "3",
+          "expected": "6b/c"
+        }
+      ]
+    },
+    {
+      "scope": "Empty receiver, first service setup",
+      "receiverDeliveries": 0,
+      "parkedAfterAttempts": 4,
+      "parkedReason": "ConnectError",
+      "producerFactsAtEnd": 5665,
+      "details": "The isolated Platform launcher could not write its config. The isolated archive process could not initialize its storage directory. A new empty producer, receiver and drawing baseline was established after repairing the fixture."
+    }
+  ],
+  "existingReceiver": {
+    "expectedInitialState": "44 guidebook climbs and 14 pitch children with existing photo preparations",
+    "reader": "548bcea44cf78cccd48f0ed61a85ae35c475cc98de7dab67833b408a2a3a828c",
+    "scoreSha256": "52446df4cc457549e1ff879b7bab75196cd0b9889374e6837c08b54a95873be9",
+    "ownerSnapshotSha256": "c1a6ac1b38cdd540e2cea28e38b171fba8b334ae66ab9df39a3b9514716912c0",
+    "ownerReceiptsSha256": "87cfa4da16a6c145797829c6c15630130849888105e419c82307dd02b0363487",
+    "nativeExportSha256": "5395159c0158ea0097a30626c441af45a7760850774369260335ff3ce111f1fa",
+    "score": {
+      "referenceSha256": "33503e14af6b7183793d35592b5d7a0df4507a1b66103e2325eb2ef917dad867",
+      "uniqueGuideClimbs": 51,
+      "pitchChildren": 14,
+      "missingPriorReceiverIds": [],
+      "priorDrawings": {
+        "unchangedStoredTraces": 87,
+        "missingOrChangedTraces": [],
+        "changedBackgrounds": [
+          {
+            "climbId": "4502af68-29fd-5705-a8e2-0d39a33b0930",
+            "place": "Força na Verga",
+            "number": "3"
+          },
+          {
+            "climbId": "4f52deed-1588-5335-a59b-79a1e6354aa6",
+            "place": "Força na Verga",
+            "number": "4"
+          },
+          {
+            "climbId": "a87454bd-e134-55b2-a966-8b7407048787",
+            "place": "Força na Verga",
+            "number": "5"
+          },
+          {
+            "climbId": "cb7fde02-c0dd-5e48-a9b3-f67d2b7d489c",
+            "place": "Força na Verga",
+            "number": "2"
+          },
+          {
+            "climbId": "d2fd64c6-92c9-5082-a9e1-deee7515981b",
+            "place": "Força na Verga",
+            "number": "1"
+          }
+        ],
+        "backgroundChecks": [
+          {
+            "place": "Força na Verga",
+            "number": "3",
+            "slot": 1,
+            "name": "?",
+            "originalSha256": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+            "passed": true,
+            "climbId": "4502af68-29fd-5705-a8e2-0d39a33b0930",
+            "payloadSha256": "4290b1ae6984342ee5cc4561739c3927f5d3c3b421a2e8a5127d0e0a2ff3af3c",
+            "gradeMatches": true,
+            "preparation": "45a57f27-264b-5ccd-af20-afab18314eeb",
+            "storedLineError": 5.76,
+            "publication": {
+              "sha256": "27d7b1300db56fed8bfaf99529bcd909f9061f349cbacbe5926c5150e5a433bc",
+              "revisionId": "5f7e9f6b-4ceb-44c7-8d5b-712e138fa91c",
+              "ownerDisplayNumber": 3,
+              "startError": 1.503,
+              "bottomAnchorError": 0.631,
+              "inkError": 4.199
+            },
+            "nativeRecording": {
+              "recordingSha256": "efa3bb7d1edb819aa7fcfb027369f6e4fba78bd23d1d6a84f65e1b22eadd31b2",
+              "nativeLineId": "f82143b3-8f73-49bf-94cc-49aee1a37a73",
+              "semanticLayer": "16a6c1c4-f10f-4e3d-abe5-3763d3237be2",
+              "appliedOperation": "44b39823-b1ab-4052-817a-bbd08ca1f234",
+              "verifiedLayerPixels": 5615,
+              "nativeDabs": 151,
+              "orderedTraceError": 5.76009,
+              "maxDabCenterToGuide": 4.40677,
+              "maxGuideToAttributedBrush": 4.04159,
+              "passed": true
+            }
+          },
+          {
+            "place": "Força na Verga",
+            "number": "4",
+            "slot": 1,
+            "name": "Festival porno de Barcelona",
+            "originalSha256": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+            "passed": true,
+            "climbId": "4f52deed-1588-5335-a59b-79a1e6354aa6",
+            "payloadSha256": "3074be0dd920cfef97fe58f0c5103da66a79a80d47165b56da254dbb74534efb",
+            "gradeMatches": false,
+            "preparation": "45a57f27-264b-5ccd-af20-afab18314eeb",
+            "storedLineError": 4.89,
+            "publication": {
+              "sha256": "27d7b1300db56fed8bfaf99529bcd909f9061f349cbacbe5926c5150e5a433bc",
+              "revisionId": "5f7e9f6b-4ceb-44c7-8d5b-712e138fa91c",
+              "ownerDisplayNumber": 4,
+              "startError": 0.995,
+              "bottomAnchorError": 0.995,
+              "inkError": 4.312
+            },
+            "nativeRecording": {
+              "recordingSha256": "abb8fdafd9d203b668b8f92c698530893a57bc0ae73754ceb7b26dbcd5d7bde3",
+              "nativeLineId": "5aa40e4d-cc73-4953-8732-4c0b0fadab66",
+              "semanticLayer": "539dd97f-1348-4bf5-ab0f-6bb73a2b56a4",
+              "appliedOperation": "6e2a7c0f-a953-4096-9072-6a14009b5b53",
+              "verifiedLayerPixels": 6117,
+              "nativeDabs": 166,
+              "orderedTraceError": 4.89114,
+              "maxDabCenterToGuide": 4.20315,
+              "maxGuideToAttributedBrush": 4.16085,
+              "passed": true
+            }
+          },
+          {
+            "place": "Força na Verga",
+            "number": "5",
+            "slot": 1,
+            "name": "?",
+            "originalSha256": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+            "passed": true,
+            "climbId": "a87454bd-e134-55b2-a966-8b7407048787",
+            "payloadSha256": "57be5d79f3bb3d62e93474b80387bd52ffceb644e665342b0a0a8722319162d4",
+            "gradeMatches": true,
+            "preparation": "45a57f27-264b-5ccd-af20-afab18314eeb",
+            "storedLineError": 3.86,
+            "publication": {
+              "sha256": "27d7b1300db56fed8bfaf99529bcd909f9061f349cbacbe5926c5150e5a433bc",
+              "revisionId": "5f7e9f6b-4ceb-44c7-8d5b-712e138fa91c",
+              "ownerDisplayNumber": 5,
+              "startError": 1.986,
+              "bottomAnchorError": 0.608,
+              "inkError": 4.319
+            },
+            "nativeRecording": {
+              "recordingSha256": "9a7d78210f116ad9072d8e8da41e9b50d17ba4669143560ac35c9afe4a6ea523",
+              "nativeLineId": "56a80b72-4706-4478-8c19-e7cc69e09da1",
+              "semanticLayer": "19b76d1e-e562-4d26-8a61-f1a5c39291fe",
+              "appliedOperation": "850ed52a-bf60-4981-982d-d9a59fd79f16",
+              "verifiedLayerPixels": 6115,
+              "nativeDabs": 161,
+              "orderedTraceError": 3.86483,
+              "maxDabCenterToGuide": 2.92052,
+              "maxGuideToAttributedBrush": 4.14487,
+              "passed": true
+            }
+          },
+          {
+            "place": "Força na Verga",
+            "number": "2",
+            "slot": 1,
+            "name": "Hard-grito",
+            "originalSha256": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+            "passed": true,
+            "climbId": "cb7fde02-c0dd-5e48-a9b3-f67d2b7d489c",
+            "payloadSha256": "e7247b6607c868c374b985f9647aca26095ffc8afa3a0156c2e395c41bb394c4",
+            "gradeMatches": true,
+            "preparation": "45a57f27-264b-5ccd-af20-afab18314eeb",
+            "storedLineError": 5.27,
+            "publication": {
+              "sha256": "27d7b1300db56fed8bfaf99529bcd909f9061f349cbacbe5926c5150e5a433bc",
+              "revisionId": "5f7e9f6b-4ceb-44c7-8d5b-712e138fa91c",
+              "ownerDisplayNumber": 2,
+              "startError": 1.432,
+              "bottomAnchorError": 1.432,
+              "inkError": 4.331
+            },
+            "nativeRecording": {
+              "recordingSha256": "0966e8372f38ded402d456852dc6d6d1f3dc4e8e7df7f06b2536e28818df2c7e",
+              "nativeLineId": "0ed483df-8350-4684-9958-6946e22b1a41",
+              "semanticLayer": "63e6f2c1-317a-4baa-a6c0-13a0d69bf498",
+              "appliedOperation": "3ef59676-4340-436e-b820-2d8a1609348b",
+              "verifiedLayerPixels": 4627,
+              "nativeDabs": 121,
+              "orderedTraceError": 5.27244,
+              "maxDabCenterToGuide": 3.57203,
+              "maxGuideToAttributedBrush": 4.11425,
+              "passed": true
+            }
+          },
+          {
+            "place": "Força na Verga",
+            "number": "1",
+            "slot": 1,
+            "name": "?",
+            "originalSha256": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+            "passed": true,
+            "climbId": "d2fd64c6-92c9-5082-a9e1-deee7515981b",
+            "payloadSha256": "329800abeb2b3885be5c41132bce6b503b17e6477d8d78549f6a8a394ab226e7",
+            "gradeMatches": true,
+            "preparation": "45a57f27-264b-5ccd-af20-afab18314eeb",
+            "storedLineError": 4.1,
+            "publication": {
+              "sha256": "27d7b1300db56fed8bfaf99529bcd909f9061f349cbacbe5926c5150e5a433bc",
+              "revisionId": "5f7e9f6b-4ceb-44c7-8d5b-712e138fa91c",
+              "ownerDisplayNumber": 1,
+              "startError": 1.837,
+              "bottomAnchorError": 1.837,
+              "inkError": 4.368
+            },
+            "nativeRecording": {
+              "recordingSha256": "ac779e507df630993de9f402dd456580dd369e6665492ebc267d6f66d2ca5121",
+              "nativeLineId": "f6c990bb-cebb-4b3a-9f0a-9f79cd000772",
+              "semanticLayer": "62c9aded-29da-4ec3-a77b-e68c18c6eb6f",
+              "appliedOperation": "d2671040-3551-40f0-9953-8f9d3d501991",
+              "verifiedLayerPixels": 4096,
+              "nativeDabs": 109,
+              "orderedTraceError": 4.10209,
+              "maxDabCenterToGuide": 3.72326,
+              "maxGuideToAttributedBrush": 4.15313,
+              "passed": true
+            }
+          }
+        ],
+        "passed": true
+      },
+      "checked": [
+        {
+          "place": "Bloco Superior",
+          "number": "2",
+          "slot": 2,
+          "name": "Fendinha",
+          "originalSha256": "4caa49ed8847e523ddb9299e40c39193b9706eede50ba27dbb9c46705317a2f3",
+          "passed": true,
+          "climbId": "2424c19a-32d1-5c7a-a2c2-fddeac792027",
+          "payloadSha256": "a7a26a465768dd570243252e4c8e04695d3f7ca5a18a51889ccd02c20c5ad857",
+          "gradeMatches": true,
+          "preparation": "00b44bdf-0da2-59f1-98fc-5092e64304ab",
+          "storedLineError": 7.65,
+          "publication": {
+            "sha256": "90567518af1ee5964221419036c59dd9bbf6477f9d7ae9956d91962213e500cf",
+            "revisionId": "d1c6ae85-85fa-457c-a0ef-e0be63add9b3",
+            "ownerDisplayNumber": 2,
+            "startError": 2.152,
+            "bottomAnchorError": 2.152,
+            "inkError": 5.679
+          },
+          "nativeRecording": {
+            "recordingSha256": "6a08507221a3b789a404ff97848b0229b8076e08c3f55bc2270929450bb15974",
+            "nativeLineId": "2424c19a-32d1-5c7a-a2c2-fddeac792027",
+            "semanticLayer": "3cc2d1ad-9a80-4ff6-b864-79368fb3ef5b",
+            "appliedOperation": "7dc4bb9c-2361-4f73-8db1-481b27b80468",
+            "verifiedLayerPixels": 7078,
+            "nativeDabs": 191,
+            "orderedTraceError": 7.6526,
+            "maxDabCenterToGuide": 1.21282,
+            "maxGuideToAttributedBrush": 5.45643,
+            "passed": true
+          }
+        },
+        {
+          "place": "Bloco Superior",
+          "number": "3",
+          "slot": 2,
+          "name": "Diedro",
+          "originalSha256": "4caa49ed8847e523ddb9299e40c39193b9706eede50ba27dbb9c46705317a2f3",
+          "passed": true,
+          "climbId": "c15d0140-75c4-5fc7-a72c-5ff4e59fb4b2",
+          "payloadSha256": "866dd854a1dc53d3b4fb75ce6d8578d1df13fa51e79bea6885d67caffb16c8a3",
+          "gradeMatches": true,
+          "preparation": "00b44bdf-0da2-59f1-98fc-5092e64304ab",
+          "storedLineError": 6.32,
+          "publication": {
+            "sha256": "90567518af1ee5964221419036c59dd9bbf6477f9d7ae9956d91962213e500cf",
+            "revisionId": "d1c6ae85-85fa-457c-a0ef-e0be63add9b3",
+            "ownerDisplayNumber": 1,
+            "startError": 2.152,
+            "bottomAnchorError": 2.152,
+            "inkError": 4.074
+          },
+          "nativeRecording": {
+            "recordingSha256": "b1d324e7db27b71e29702d088df5ce9a45e28bfe045ab84df1afcd786afa8d10",
+            "nativeLineId": "c15d0140-75c4-5fc7-a72c-5ff4e59fb4b2",
+            "semanticLayer": "b2daac3e-3847-4095-afa5-1f88aa00a6b2",
+            "appliedOperation": "121fffeb-9ca4-4450-b75a-98055d8d0b4c",
+            "verifiedLayerPixels": 6884,
+            "nativeDabs": 186,
+            "orderedTraceError": 6.31543,
+            "maxDabCenterToGuide": 3.70707,
+            "maxGuideToAttributedBrush": 4.11495,
+            "passed": true
+          }
+        },
+        {
+          "place": "Sector Baieta",
+          "number": "1",
+          "slot": 22,
+          "name": "Baieta",
+          "originalSha256": "af733182e55607d748024d8997ae41c1c8c63089f2ed367593acc1e56285acc8",
+          "passed": true,
+          "climbId": "9b7e7da9-5b0a-5650-a3bc-4d477a1a5c51",
+          "payloadSha256": "5e53f6d7c743765e759bc8a9ff02b4cc9979b15917d03d4645bfd78ed848fd9c",
+          "gradeMatches": true,
+          "preparation": "4bb610b5-fb5d-5bb5-8be4-9f64417d0437",
+          "storedLineError": 4.67,
+          "publication": {
+            "sha256": "71bddf8160c7745c5543c5e7ce87e90e9fd0c48c529dd49370c1f4cf860f9c24",
+            "revisionId": "35fab406-abe0-4aee-b925-95039cebcec5",
+            "ownerDisplayNumber": 3,
+            "startError": 1.7,
+            "bottomAnchorError": 1.7,
+            "inkError": 4.411
+          },
+          "nativeRecording": {
+            "recordingSha256": "273992877ee09a6ce4066452b269b97bb60d4f0677d7b52940efd9501d80b11f",
+            "nativeLineId": "9b7e7da9-5b0a-5650-a3bc-4d477a1a5c51",
+            "semanticLayer": "1b4eafbc-0388-4332-b9ed-f579479050f4",
+            "appliedOperation": "055727ee-d855-47e6-aa28-aac88454969f",
+            "verifiedLayerPixels": 10240,
+            "nativeDabs": 275,
+            "orderedTraceError": 4.67026,
+            "maxDabCenterToGuide": 3.76787,
+            "maxGuideToAttributedBrush": 4.2617,
+            "passed": true
+          }
+        },
+        {
+          "place": "Sector Baieta",
+          "number": "2",
+          "slot": 22,
+          "name": "O raspador",
+          "originalSha256": "af733182e55607d748024d8997ae41c1c8c63089f2ed367593acc1e56285acc8",
+          "passed": true,
+          "climbId": "0a9b2648-dc3c-5eee-ae89-49c65752c963",
+          "payloadSha256": "a5425886e0483e10d767d21b4538fa72ec8f492b654d45d20155ef427cd131e4",
+          "gradeMatches": true,
+          "preparation": "4bb610b5-fb5d-5bb5-8be4-9f64417d0437",
+          "storedLineError": 7.38,
+          "publication": {
+            "sha256": "71bddf8160c7745c5543c5e7ce87e90e9fd0c48c529dd49370c1f4cf860f9c24",
+            "revisionId": "35fab406-abe0-4aee-b925-95039cebcec5",
+            "ownerDisplayNumber": 1,
+            "startError": 1.7,
+            "bottomAnchorError": 1.7,
+            "inkError": 5.205
+          },
+          "nativeRecording": {
+            "recordingSha256": "2caf49f69ddd20803c2b5454cd60bc2160064d6a54f223afbadd04be5bb1e3ca",
+            "nativeLineId": "0a9b2648-dc3c-5eee-ae89-49c65752c963",
+            "semanticLayer": "ea317798-45cc-4204-bc07-ade6b09315c0",
+            "appliedOperation": "197f5a65-0af2-4e92-bd25-624eaa487a97",
+            "verifiedLayerPixels": 7402,
+            "nativeDabs": 198,
+            "orderedTraceError": 7.38309,
+            "maxDabCenterToGuide": 4.47125,
+            "maxGuideToAttributedBrush": 5.19985,
+            "passed": true
+          }
+        },
+        {
+          "place": "Sector Baieta",
+          "number": "3",
+          "slot": 22,
+          "name": "A raspadinha",
+          "originalSha256": "af733182e55607d748024d8997ae41c1c8c63089f2ed367593acc1e56285acc8",
+          "passed": true,
+          "climbId": "b91496c2-ade6-5dab-ac58-29b7edb32f82",
+          "payloadSha256": "18824c7857f266318179a979d99c2b6f767e074d150ef0a26d26cca55fb5fc8e",
+          "gradeMatches": true,
+          "preparation": "4bb610b5-fb5d-5bb5-8be4-9f64417d0437",
+          "storedLineError": 5.28,
+          "publication": {
+            "sha256": "71bddf8160c7745c5543c5e7ce87e90e9fd0c48c529dd49370c1f4cf860f9c24",
+            "revisionId": "35fab406-abe0-4aee-b925-95039cebcec5",
+            "ownerDisplayNumber": 2,
+            "startError": 1.7,
+            "bottomAnchorError": 1.7,
+            "inkError": 4.767
+          },
+          "nativeRecording": {
+            "recordingSha256": "31b9a60165c8fc89e8c05396cbc4b54175ab912ebfa4277b109c44de32f131f9",
+            "nativeLineId": "b91496c2-ade6-5dab-ac58-29b7edb32f82",
+            "semanticLayer": "4fea8374-f8b3-44b4-8c04-c4b93baf4a74",
+            "appliedOperation": "152bfd20-916d-48cd-b7fb-5b7f16f457d0",
+            "verifiedLayerPixels": 7769,
+            "nativeDabs": 207,
+            "orderedTraceError": 5.28472,
+            "maxDabCenterToGuide": 3.33933,
+            "maxGuideToAttributedBrush": 4.76302,
+            "passed": true
+          }
+        },
+        {
+          "place": "Sector Baieta",
+          "number": "4",
+          "slot": 22,
+          "name": "Nadador-escalador",
+          "originalSha256": "af733182e55607d748024d8997ae41c1c8c63089f2ed367593acc1e56285acc8",
+          "passed": true,
+          "climbId": "aebe4056-fbfb-5122-a85b-61a71f637b30",
+          "payloadSha256": "0f02d7887a583ecdd71d4e2ba0f724248e895bf4ec154051b820c5114277f97c",
+          "gradeMatches": true,
+          "preparation": "4bb610b5-fb5d-5bb5-8be4-9f64417d0437",
+          "storedLineError": 7.28,
+          "publication": {
+            "sha256": "71bddf8160c7745c5543c5e7ce87e90e9fd0c48c529dd49370c1f4cf860f9c24",
+            "revisionId": "35fab406-abe0-4aee-b925-95039cebcec5",
+            "ownerDisplayNumber": 5,
+            "startError": 0.577,
+            "bottomAnchorError": 0.577,
+            "inkError": 6.273
+          },
+          "nativeRecording": {
+            "recordingSha256": "d9c619d5fe7abec0c04b19992d63f7a73daf994b6ad98dcd63969d3b18d9765d",
+            "nativeLineId": "aebe4056-fbfb-5122-a85b-61a71f637b30",
+            "semanticLayer": "905ded97-a7f3-428b-bdec-f51451385a0f",
+            "appliedOperation": "8665b0c6-a830-4444-a40d-1a83a2cb4740",
+            "verifiedLayerPixels": 7757,
+            "nativeDabs": 209,
+            "orderedTraceError": 7.28292,
+            "maxDabCenterToGuide": 5.17458,
+            "maxGuideToAttributedBrush": 6.05476,
+            "passed": true
+          }
+        },
+        {
+          "place": "Sector Baieta",
+          "number": "5",
+          "slot": 22,
+          "name": "Escalador-salvador",
+          "originalSha256": "af733182e55607d748024d8997ae41c1c8c63089f2ed367593acc1e56285acc8",
+          "passed": true,
+          "climbId": "116b3348-2fb9-5b88-aa75-d775cfd998df",
+          "payloadSha256": "41cafc71c9306c7d372d698e737f3d490854e04f73078e5472b2b0a8de7fc75e",
+          "gradeMatches": true,
+          "preparation": "4bb610b5-fb5d-5bb5-8be4-9f64417d0437",
+          "storedLineError": 6.24,
+          "publication": {
+            "sha256": "71bddf8160c7745c5543c5e7ce87e90e9fd0c48c529dd49370c1f4cf860f9c24",
+            "revisionId": "35fab406-abe0-4aee-b925-95039cebcec5",
+            "ownerDisplayNumber": 4,
+            "startError": 0.577,
+            "bottomAnchorError": 0.577,
+            "inkError": 4.611
+          },
+          "nativeRecording": {
+            "recordingSha256": "29f5cae5862af7b2a4df85ac9fe9bd08aca183ad091c4bb5aecb9733293c8418",
+            "nativeLineId": "116b3348-2fb9-5b88-aa75-d775cfd998df",
+            "semanticLayer": "127a9dc8-1b0b-4b85-a1a3-20c9742d1740",
+            "appliedOperation": "c8a3189a-d114-4936-842d-30dc32e05abc",
+            "verifiedLayerPixels": 8267,
+            "nativeDabs": 222,
+            "orderedTraceError": 6.24054,
+            "maxDabCenterToGuide": 4.87041,
+            "maxGuideToAttributedBrush": 4.59616,
+            "passed": true
+          }
+        }
+      ],
+      "passed": true
+    }
+  },
+  "emptyReceiver": {
+    "baseline": {
+      "facts": 0,
+      "climb_outbox": 0,
+      "climb_requirements": 0,
+      "source_import_runs": 0,
+      "climbing.records": 0,
+      "climbing.climb_deliveries": 0,
+      "rockdev.climbing_cache": 0,
+      "rockdev.drawing_revisions": 0
+    },
+    "reader": "f115bc9f688f07e6d2aba6dfdd050abda2dc6f638d35f4319430d80638767a87",
+    "intakeStartedUtc": "2026-12-02T14:57:28Z",
+    "firstNativeReceiptUtc": "2026-12-02T15:05:24.765Z",
+    "lastEspinhacoReceiptUtc": "2026-12-02T15:16:50.534Z",
+    "independentScoreWrittenUtc": "2026-12-02T15:48:53Z",
+    "scoreSha256": "e1610776d9a1b7a429bf35583a66440c61c44d9f17b463825b87a331e61846e4",
+    "ownerSnapshotSha256": "65c30b177968b50099e8b0b66c88008950ba06119a6b988b1dfb7cf55f585af0",
+    "ownerReceiptsSha256": "83d3c032ec4471ce72ec73793e91f07aa32445108e285e214de9410e116a63e9",
+    "nativeExportSha256": "49d2f0c141d29c92d43553c38edd283e1808ecca4c4d4453ba3883aa9d9c4a80",
+    "score": {
+      "referenceSha256": "33503e14af6b7183793d35592b5d7a0df4507a1b66103e2325eb2ef917dad867",
+      "uniqueGuideClimbs": 51,
+      "pitchChildren": 14,
+      "missingPriorReceiverIds": [],
+      "priorDrawings": {
+        "unchangedStoredTraces": 87,
+        "missingOrChangedTraces": [],
+        "changedBackgrounds": [
+          {
+            "climbId": "4502af68-29fd-5705-a8e2-0d39a33b0930",
+            "place": "Força na Verga",
+            "number": "3"
+          },
+          {
+            "climbId": "4f52deed-1588-5335-a59b-79a1e6354aa6",
+            "place": "Força na Verga",
+            "number": "4"
+          },
+          {
+            "climbId": "a87454bd-e134-55b2-a966-8b7407048787",
+            "place": "Força na Verga",
+            "number": "5"
+          },
+          {
+            "climbId": "cb7fde02-c0dd-5e48-a9b3-f67d2b7d489c",
+            "place": "Força na Verga",
+            "number": "2"
+          },
+          {
+            "climbId": "d2fd64c6-92c9-5082-a9e1-deee7515981b",
+            "place": "Força na Verga",
+            "number": "1"
+          }
+        ],
+        "backgroundChecks": [
+          {
+            "place": "Força na Verga",
+            "number": "3",
+            "slot": 1,
+            "name": "?",
+            "originalSha256": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+            "passed": true,
+            "climbId": "4502af68-29fd-5705-a8e2-0d39a33b0930",
+            "payloadSha256": "4029013de4fba40301ac9b264d51d63eb7d3c659587aeafb9047be05152a3aee",
+            "gradeMatches": false,
+            "preparation": "45a57f27-264b-5ccd-af20-afab18314eeb",
+            "storedLineError": 5.76,
+            "publication": {
+              "sha256": "27d7b1300db56fed8bfaf99529bcd909f9061f349cbacbe5926c5150e5a433bc",
+              "revisionId": "55320b06-e1e7-4291-b829-0eb84cc992f7",
+              "ownerDisplayNumber": 3,
+              "startError": 1.503,
+              "bottomAnchorError": 0.631,
+              "inkError": 4.199
+            },
+            "nativeRecording": {
+              "recordingSha256": "efa3bb7d1edb819aa7fcfb027369f6e4fba78bd23d1d6a84f65e1b22eadd31b2",
+              "nativeLineId": "4502af68-29fd-5705-a8e2-0d39a33b0930",
+              "semanticLayer": "4ec57ba6-8a43-4815-adb6-cc40a93a0739",
+              "appliedOperation": "44b39823-b1ab-4052-817a-bbd08ca1f234",
+              "verifiedLayerPixels": 5615,
+              "nativeDabs": 151,
+              "orderedTraceError": 5.76009,
+              "maxDabCenterToGuide": 4.40677,
+              "maxGuideToAttributedBrush": 4.04159,
+              "passed": true
+            }
+          },
+          {
+            "place": "Força na Verga",
+            "number": "4",
+            "slot": 1,
+            "name": "Festival porno de Barcelona",
+            "originalSha256": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+            "passed": true,
+            "climbId": "4f52deed-1588-5335-a59b-79a1e6354aa6",
+            "payloadSha256": "55c86ec7449d2581433e64da57b74a517707ec9e9246bee078f528534b430418",
+            "gradeMatches": false,
+            "preparation": "45a57f27-264b-5ccd-af20-afab18314eeb",
+            "storedLineError": 4.89,
+            "publication": {
+              "sha256": "27d7b1300db56fed8bfaf99529bcd909f9061f349cbacbe5926c5150e5a433bc",
+              "revisionId": "55320b06-e1e7-4291-b829-0eb84cc992f7",
+              "ownerDisplayNumber": 4,
+              "startError": 0.995,
+              "bottomAnchorError": 0.995,
+              "inkError": 4.312
+            },
+            "nativeRecording": {
+              "recordingSha256": "abb8fdafd9d203b668b8f92c698530893a57bc0ae73754ceb7b26dbcd5d7bde3",
+              "nativeLineId": "4f52deed-1588-5335-a59b-79a1e6354aa6",
+              "semanticLayer": "861b416b-24bb-493b-9c22-b19aac1262a9",
+              "appliedOperation": "6e2a7c0f-a953-4096-9072-6a14009b5b53",
+              "verifiedLayerPixels": 6117,
+              "nativeDabs": 166,
+              "orderedTraceError": 4.89114,
+              "maxDabCenterToGuide": 4.20315,
+              "maxGuideToAttributedBrush": 4.16085,
+              "passed": true
+            }
+          },
+          {
+            "place": "Força na Verga",
+            "number": "5",
+            "slot": 1,
+            "name": "?",
+            "originalSha256": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+            "passed": true,
+            "climbId": "a87454bd-e134-55b2-a966-8b7407048787",
+            "payloadSha256": "9fac3da89f6ce887ab1e99dfbb7206081e9b4acb07b873d3b67d85917a053ec4",
+            "gradeMatches": true,
+            "preparation": "45a57f27-264b-5ccd-af20-afab18314eeb",
+            "storedLineError": 3.86,
+            "publication": {
+              "sha256": "27d7b1300db56fed8bfaf99529bcd909f9061f349cbacbe5926c5150e5a433bc",
+              "revisionId": "55320b06-e1e7-4291-b829-0eb84cc992f7",
+              "ownerDisplayNumber": 5,
+              "startError": 1.986,
+              "bottomAnchorError": 0.608,
+              "inkError": 4.319
+            },
+            "nativeRecording": {
+              "recordingSha256": "9a7d78210f116ad9072d8e8da41e9b50d17ba4669143560ac35c9afe4a6ea523",
+              "nativeLineId": "a87454bd-e134-55b2-a966-8b7407048787",
+              "semanticLayer": "60489aa4-b42d-4076-bbbd-384378fc5cb2",
+              "appliedOperation": "850ed52a-bf60-4981-982d-d9a59fd79f16",
+              "verifiedLayerPixels": 6115,
+              "nativeDabs": 161,
+              "orderedTraceError": 3.86483,
+              "maxDabCenterToGuide": 2.92052,
+              "maxGuideToAttributedBrush": 4.14487,
+              "passed": true
+            }
+          },
+          {
+            "place": "Força na Verga",
+            "number": "2",
+            "slot": 1,
+            "name": "Hard-grito",
+            "originalSha256": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+            "passed": true,
+            "climbId": "cb7fde02-c0dd-5e48-a9b3-f67d2b7d489c",
+            "payloadSha256": "3bc279732932311f8442f047ba7888d9c3cceeda404353f69be0f82c4fb72ceb",
+            "gradeMatches": false,
+            "preparation": "45a57f27-264b-5ccd-af20-afab18314eeb",
+            "storedLineError": 5.27,
+            "publication": {
+              "sha256": "27d7b1300db56fed8bfaf99529bcd909f9061f349cbacbe5926c5150e5a433bc",
+              "revisionId": "55320b06-e1e7-4291-b829-0eb84cc992f7",
+              "ownerDisplayNumber": 2,
+              "startError": 1.432,
+              "bottomAnchorError": 1.432,
+              "inkError": 4.331
+            },
+            "nativeRecording": {
+              "recordingSha256": "0966e8372f38ded402d456852dc6d6d1f3dc4e8e7df7f06b2536e28818df2c7e",
+              "nativeLineId": "cb7fde02-c0dd-5e48-a9b3-f67d2b7d489c",
+              "semanticLayer": "e7fbf5ed-2417-45e8-935d-a8e337cb6350",
+              "appliedOperation": "3ef59676-4340-436e-b820-2d8a1609348b",
+              "verifiedLayerPixels": 4627,
+              "nativeDabs": 121,
+              "orderedTraceError": 5.27244,
+              "maxDabCenterToGuide": 3.57203,
+              "maxGuideToAttributedBrush": 4.11425,
+              "passed": true
+            }
+          },
+          {
+            "place": "Força na Verga",
+            "number": "1",
+            "slot": 1,
+            "name": "?",
+            "originalSha256": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+            "passed": true,
+            "climbId": "d2fd64c6-92c9-5082-a9e1-deee7515981b",
+            "payloadSha256": "dbabae6e5ca576c66ece81d775aa3aa3d65cd8768c50d3fba947da157f197ee5",
+            "gradeMatches": true,
+            "preparation": "45a57f27-264b-5ccd-af20-afab18314eeb",
+            "storedLineError": 4.1,
+            "publication": {
+              "sha256": "27d7b1300db56fed8bfaf99529bcd909f9061f349cbacbe5926c5150e5a433bc",
+              "revisionId": "55320b06-e1e7-4291-b829-0eb84cc992f7",
+              "ownerDisplayNumber": 1,
+              "startError": 1.837,
+              "bottomAnchorError": 1.837,
+              "inkError": 4.368
+            },
+            "nativeRecording": {
+              "recordingSha256": "ac779e507df630993de9f402dd456580dd369e6665492ebc267d6f66d2ca5121",
+              "nativeLineId": "d2fd64c6-92c9-5082-a9e1-deee7515981b",
+              "semanticLayer": "8031a853-0917-4fa1-83bc-719b94d6802e",
+              "appliedOperation": "d2671040-3551-40f0-9953-8f9d3d501991",
+              "verifiedLayerPixels": 4096,
+              "nativeDabs": 109,
+              "orderedTraceError": 4.10209,
+              "maxDabCenterToGuide": 3.72326,
+              "maxGuideToAttributedBrush": 4.15313,
+              "passed": true
+            }
+          }
+        ],
+        "passed": true
+      },
+      "checked": [
+        {
+          "place": "Bloco Superior",
+          "number": "2",
+          "slot": 2,
+          "name": "Fendinha",
+          "originalSha256": "4caa49ed8847e523ddb9299e40c39193b9706eede50ba27dbb9c46705317a2f3",
+          "passed": true,
+          "climbId": "2424c19a-32d1-5c7a-a2c2-fddeac792027",
+          "payloadSha256": "428c2c72b487eda2f637752213af342eb17453eecc4d08a905e0085b8241e67a",
+          "gradeMatches": true,
+          "preparation": "00b44bdf-0da2-59f1-98fc-5092e64304ab",
+          "storedLineError": 7.65,
+          "publication": {
+            "sha256": "b4137530b636aaed89a53e2a97e081b8f43b01e5058fa01ce38508394cef3e60",
+            "revisionId": "ab2bea2f-c9f0-427a-9896-94f4ee60124c",
+            "ownerDisplayNumber": 1,
+            "startError": 2.152,
+            "bottomAnchorError": 2.152,
+            "inkError": 5.679
+          },
+          "nativeRecording": {
+            "recordingSha256": "6a08507221a3b789a404ff97848b0229b8076e08c3f55bc2270929450bb15974",
+            "nativeLineId": "2424c19a-32d1-5c7a-a2c2-fddeac792027",
+            "semanticLayer": "b2dc20f5-6f6d-4da8-83d3-38e3a10900d0",
+            "appliedOperation": "7dc4bb9c-2361-4f73-8db1-481b27b80468",
+            "verifiedLayerPixels": 7078,
+            "nativeDabs": 191,
+            "orderedTraceError": 7.6526,
+            "maxDabCenterToGuide": 1.21282,
+            "maxGuideToAttributedBrush": 5.45643,
+            "passed": true
+          }
+        },
+        {
+          "place": "Bloco Superior",
+          "number": "3",
+          "slot": 2,
+          "name": "Diedro",
+          "originalSha256": "4caa49ed8847e523ddb9299e40c39193b9706eede50ba27dbb9c46705317a2f3",
+          "passed": true,
+          "climbId": "c15d0140-75c4-5fc7-a72c-5ff4e59fb4b2",
+          "payloadSha256": "6a1783911dfa5e06b1b23ab6c9fade0245b08402020617b27b85f349bc3dc8b1",
+          "gradeMatches": true,
+          "preparation": "00b44bdf-0da2-59f1-98fc-5092e64304ab",
+          "storedLineError": 6.32,
+          "publication": {
+            "sha256": "b4137530b636aaed89a53e2a97e081b8f43b01e5058fa01ce38508394cef3e60",
+            "revisionId": "ab2bea2f-c9f0-427a-9896-94f4ee60124c",
+            "ownerDisplayNumber": 2,
+            "startError": 2.152,
+            "bottomAnchorError": 2.152,
+            "inkError": 4.074
+          },
+          "nativeRecording": {
+            "recordingSha256": "b1d324e7db27b71e29702d088df5ce9a45e28bfe045ab84df1afcd786afa8d10",
+            "nativeLineId": "c15d0140-75c4-5fc7-a72c-5ff4e59fb4b2",
+            "semanticLayer": "6c459399-b47d-4b4c-b1c0-a95ea29b5d46",
+            "appliedOperation": "121fffeb-9ca4-4450-b75a-98055d8d0b4c",
+            "verifiedLayerPixels": 6884,
+            "nativeDabs": 186,
+            "orderedTraceError": 6.31543,
+            "maxDabCenterToGuide": 3.70707,
+            "maxGuideToAttributedBrush": 4.11495,
+            "passed": true
+          }
+        },
+        {
+          "place": "Sector Baieta",
+          "number": "1",
+          "slot": 22,
+          "name": "Baieta",
+          "originalSha256": "af733182e55607d748024d8997ae41c1c8c63089f2ed367593acc1e56285acc8",
+          "passed": true,
+          "climbId": "9b7e7da9-5b0a-5650-a3bc-4d477a1a5c51",
+          "payloadSha256": "92fd2965a6230d1bc3c3bd784a092f95383ce002f69c2a1b2d8d63c4a23b683a",
+          "gradeMatches": true,
+          "preparation": "5d99ed12-282c-51b7-96ce-5e934275fe29",
+          "storedLineError": 4.67,
+          "publication": {
+            "sha256": "71bddf8160c7745c5543c5e7ce87e90e9fd0c48c529dd49370c1f4cf860f9c24",
+            "revisionId": "84b6c575-a3b3-47a0-8ed6-645d368a9ae9",
+            "ownerDisplayNumber": 3,
+            "startError": 1.7,
+            "bottomAnchorError": 1.7,
+            "inkError": 4.411
+          },
+          "nativeRecording": {
+            "recordingSha256": "273992877ee09a6ce4066452b269b97bb60d4f0677d7b52940efd9501d80b11f",
+            "nativeLineId": "9b7e7da9-5b0a-5650-a3bc-4d477a1a5c51",
+            "semanticLayer": "856eeb7b-d060-43e9-a331-7d246773c551",
+            "appliedOperation": "055727ee-d855-47e6-aa28-aac88454969f",
+            "verifiedLayerPixels": 10240,
+            "nativeDabs": 275,
+            "orderedTraceError": 4.67026,
+            "maxDabCenterToGuide": 3.76787,
+            "maxGuideToAttributedBrush": 4.2617,
+            "passed": true
+          }
+        },
+        {
+          "place": "Sector Baieta",
+          "number": "2",
+          "slot": 22,
+          "name": "O raspador",
+          "originalSha256": "af733182e55607d748024d8997ae41c1c8c63089f2ed367593acc1e56285acc8",
+          "passed": true,
+          "climbId": "0a9b2648-dc3c-5eee-ae89-49c65752c963",
+          "payloadSha256": "7f8460a416a607c8296af42044a12a4ceb7e660d2fc13407f9930506010ec1bd",
+          "gradeMatches": true,
+          "preparation": "5d99ed12-282c-51b7-96ce-5e934275fe29",
+          "storedLineError": 7.38,
+          "publication": {
+            "sha256": "71bddf8160c7745c5543c5e7ce87e90e9fd0c48c529dd49370c1f4cf860f9c24",
+            "revisionId": "84b6c575-a3b3-47a0-8ed6-645d368a9ae9",
+            "ownerDisplayNumber": 1,
+            "startError": 1.7,
+            "bottomAnchorError": 1.7,
+            "inkError": 5.205
+          },
+          "nativeRecording": {
+            "recordingSha256": "2caf49f69ddd20803c2b5454cd60bc2160064d6a54f223afbadd04be5bb1e3ca",
+            "nativeLineId": "0a9b2648-dc3c-5eee-ae89-49c65752c963",
+            "semanticLayer": "9725e57c-179c-467e-9b91-5a8f8270d29c",
+            "appliedOperation": "197f5a65-0af2-4e92-bd25-624eaa487a97",
+            "verifiedLayerPixels": 7402,
+            "nativeDabs": 198,
+            "orderedTraceError": 7.38309,
+            "maxDabCenterToGuide": 4.47125,
+            "maxGuideToAttributedBrush": 5.19985,
+            "passed": true
+          }
+        },
+        {
+          "place": "Sector Baieta",
+          "number": "3",
+          "slot": 22,
+          "name": "A raspadinha",
+          "originalSha256": "af733182e55607d748024d8997ae41c1c8c63089f2ed367593acc1e56285acc8",
+          "passed": true,
+          "climbId": "b91496c2-ade6-5dab-ac58-29b7edb32f82",
+          "payloadSha256": "ab2fc4883e9fc739c5a47b63b066a9a7bf5c3250da7e17bce06c213d70dcff7f",
+          "gradeMatches": true,
+          "preparation": "5d99ed12-282c-51b7-96ce-5e934275fe29",
+          "storedLineError": 5.28,
+          "publication": {
+            "sha256": "71bddf8160c7745c5543c5e7ce87e90e9fd0c48c529dd49370c1f4cf860f9c24",
+            "revisionId": "84b6c575-a3b3-47a0-8ed6-645d368a9ae9",
+            "ownerDisplayNumber": 2,
+            "startError": 1.7,
+            "bottomAnchorError": 1.7,
+            "inkError": 4.767
+          },
+          "nativeRecording": {
+            "recordingSha256": "31b9a60165c8fc89e8c05396cbc4b54175ab912ebfa4277b109c44de32f131f9",
+            "nativeLineId": "b91496c2-ade6-5dab-ac58-29b7edb32f82",
+            "semanticLayer": "4ad35401-a8ca-4a36-b173-b6b76e91ea9b",
+            "appliedOperation": "152bfd20-916d-48cd-b7fb-5b7f16f457d0",
+            "verifiedLayerPixels": 7769,
+            "nativeDabs": 207,
+            "orderedTraceError": 5.28472,
+            "maxDabCenterToGuide": 3.33933,
+            "maxGuideToAttributedBrush": 4.76302,
+            "passed": true
+          }
+        },
+        {
+          "place": "Sector Baieta",
+          "number": "4",
+          "slot": 22,
+          "name": "Nadador-escalador",
+          "originalSha256": "af733182e55607d748024d8997ae41c1c8c63089f2ed367593acc1e56285acc8",
+          "passed": true,
+          "climbId": "aebe4056-fbfb-5122-a85b-61a71f637b30",
+          "payloadSha256": "50dc6013ca2f69bf3acdb01f364410f7b5aa06aa30d2a7a3c99b9487d1d14a94",
+          "gradeMatches": true,
+          "preparation": "5d99ed12-282c-51b7-96ce-5e934275fe29",
+          "storedLineError": 7.28,
+          "publication": {
+            "sha256": "71bddf8160c7745c5543c5e7ce87e90e9fd0c48c529dd49370c1f4cf860f9c24",
+            "revisionId": "84b6c575-a3b3-47a0-8ed6-645d368a9ae9",
+            "ownerDisplayNumber": 5,
+            "startError": 0.577,
+            "bottomAnchorError": 0.577,
+            "inkError": 6.273
+          },
+          "nativeRecording": {
+            "recordingSha256": "d9c619d5fe7abec0c04b19992d63f7a73daf994b6ad98dcd63969d3b18d9765d",
+            "nativeLineId": "aebe4056-fbfb-5122-a85b-61a71f637b30",
+            "semanticLayer": "41cb680e-66c5-468b-b561-0dec2128d255",
+            "appliedOperation": "8665b0c6-a830-4444-a40d-1a83a2cb4740",
+            "verifiedLayerPixels": 7757,
+            "nativeDabs": 209,
+            "orderedTraceError": 7.28292,
+            "maxDabCenterToGuide": 5.17458,
+            "maxGuideToAttributedBrush": 6.05476,
+            "passed": true
+          }
+        },
+        {
+          "place": "Sector Baieta",
+          "number": "5",
+          "slot": 22,
+          "name": "Escalador-salvador",
+          "originalSha256": "af733182e55607d748024d8997ae41c1c8c63089f2ed367593acc1e56285acc8",
+          "passed": true,
+          "climbId": "116b3348-2fb9-5b88-aa75-d775cfd998df",
+          "payloadSha256": "b4566595a89006c061a1128ac67ab8faa53e44c554fa95df8deff06ccc89f6d4",
+          "gradeMatches": true,
+          "preparation": "5d99ed12-282c-51b7-96ce-5e934275fe29",
+          "storedLineError": 6.24,
+          "publication": {
+            "sha256": "71bddf8160c7745c5543c5e7ce87e90e9fd0c48c529dd49370c1f4cf860f9c24",
+            "revisionId": "84b6c575-a3b3-47a0-8ed6-645d368a9ae9",
+            "ownerDisplayNumber": 4,
+            "startError": 0.577,
+            "bottomAnchorError": 0.577,
+            "inkError": 4.611
+          },
+          "nativeRecording": {
+            "recordingSha256": "29f5cae5862af7b2a4df85ac9fe9bd08aca183ad091c4bb5aecb9733293c8418",
+            "nativeLineId": "116b3348-2fb9-5b88-aa75-d775cfd998df",
+            "semanticLayer": "cdac7998-c9e9-403d-ad9d-4546738bd704",
+            "appliedOperation": "c8a3189a-d114-4936-842d-30dc32e05abc",
+            "verifiedLayerPixels": 8267,
+            "nativeDabs": 222,
+            "orderedTraceError": 6.24054,
+            "maxDabCenterToGuide": 4.87041,
+            "maxGuideToAttributedBrush": 4.59616,
+            "passed": true
+          }
+        }
+      ],
+      "passed": true
+    }
+  },
+  "espinhacoInventory": {
+    "sourceEntries": 102,
+    "appearanceRequirements": 172,
+    "traceStatus": {
+      "blocked": 100,
+      "verified": 72
+    },
+    "subsectors": {
+      "Bloco Superior": {
+        "identified": 6,
+        "received": 3,
+        "outstandingElements": {
+          "line": 3,
+          "location": 3
+        }
+      },
+      "Espinhaço": {
+        "identified": 35,
+        "received": 16,
+        "outstandingElements": {
+          "line": 19,
+          "photograph": 8
+        }
+      },
+      "Força na Verga": {
+        "identified": 5,
+        "received": 5,
+        "outstandingElements": {}
+      },
+      "Moedinhas": {
+        "identified": 23,
+        "received": 1,
+        "outstandingElements": {
+          "name": 17,
+          "line": 21,
+          "location": 10
+        }
+      },
+      "Sector Baieta": {
+        "identified": 6,
+        "received": 5,
+        "outstandingElements": {
+          "location": 1
+        }
+      },
+      "Sector Perdido": {
+        "identified": 13,
+        "received": 10,
+        "outstandingElements": {
+          "line": 3,
+          "photograph": 1
+        }
+      },
+      "Sérgio Bruno 1": {
+        "identified": 5,
+        "received": 5,
+        "outstandingElements": {}
+      },
+      "Sérgio Bruno 2": {
+        "identified": 4,
+        "received": 4,
+        "outstandingElements": {}
+      },
+      "Vale de Ordes": {
+        "identified": 5,
+        "received": 2,
+        "outstandingElements": {
+          "line": 3,
+          "location": 3
+        }
+      }
+    },
+    "blockedCropExamples": [
+      {
+        "place": "Moedinhas",
+        "number": "2",
+        "name": null,
+        "view": {
+          "crop": "1c5c22abc4efedd2182e087da175c1fb4ebd582dc4aa3295e31f420a44349ba7",
+          "view": "9",
+          "photo": false,
+          "reason": "numbered_span_disconnected_or_ambiguous",
+          "traced": "blocked",
+          "original": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a"
+        }
+      },
+      {
+        "place": "Moedinhas",
+        "number": "14",
+        "name": null,
+        "view": {
+          "crop": "5a05f750a8d810312b7c4df365afe9ee392948bf4e7504fb049cd60a1ee98fd4",
+          "view": "15",
+          "photo": false,
+          "reason": "ambiguous_junction",
+          "traced": "blocked",
+          "original": "60eb2fec25fcae56ded762c94c40262ecee4f86c13d0e6fb9da0ae326b767e47"
+        }
+      },
+      {
+        "place": "Espinhaço",
+        "number": "1",
+        "name": "Cavalgar o tigre",
+        "view": {
+          "crop": "78b27a17e45f33a66cbf46c60dd2cc9425677b1113edc8b525e5d6a08c9e5212",
+          "view": "6",
+          "photo": true,
+          "reason": "unverified_number",
+          "traced": "blocked",
+          "original": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c"
+        }
+      },
+      {
+        "place": "Espinhaço",
+        "number": "11",
+        "name": "Lunática",
+        "view": {
+          "crop": "ba6a9cf9d350d5b561ee1b91bd3628c483eb3b8d8f97ae28fe75240c95ef2534",
+          "view": "6",
+          "photo": true,
+          "reason": "unverified_number",
+          "traced": "verified",
+          "original": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c"
+        }
+      }
+    ]
+  },
+  "furtherQualification": "The independent seven-climb score cannot be extrapolated to all 51 delivered climbs. Some earlier climbs still lack a view. The complete Cabo and held-out reference sets remain unfinished.",
+  "nextReader": {
+    "currentEspinhaco": {
+      "identified": 102,
+      "received": 51,
+      "allViewsChecked": 12,
+      "unresolvedSourceReadings": 0,
+      "warmupBoulder": [
+        {
+          "number": "14",
+          "rock": "Moedinhas - bloco de aquecimento",
+          "assemblyErrors": [
+            "pending_work:line",
+            "pending_work:location",
+            "pending_work:name"
+          ]
+        },
+        {
+          "number": "15",
+          "rock": "Moedinhas - bloco de aquecimento",
+          "assemblyErrors": [
+            "pending_work:line",
+            "pending_work:location",
+            "pending_work:name"
+          ]
+        },
+        {
+          "number": "16",
+          "rock": "Moedinhas - bloco de aquecimento",
+          "assemblyErrors": [
+            "pending_work:line",
+            "pending_work:location",
+            "pending_work:name"
+          ]
+        },
+        {
+          "number": "17",
+          "rock": "Moedinhas - bloco de aquecimento",
+          "assemblyErrors": [
+            "pending_work:line",
+            "pending_work:location",
+            "pending_work:name"
+          ]
+        },
+        {
+          "number": "18",
+          "rock": "Moedinhas - bloco de aquecimento",
+          "assemblyErrors": [
+            "pending_work:line",
+            "pending_work:location",
+            "pending_work:name"
+          ]
+        },
+        {
+          "number": "19",
+          "rock": "Moedinhas - bloco de aquecimento",
+          "assemblyErrors": [
+            "pending_work:line",
+            "pending_work:location",
+            "pending_work:name"
+          ]
+        }
+      ]
+    },
+    "scoreSha256": "4bbf5a647b55b628887d283fd0f75533a8f489f751027d1e0ac1feafbf3c616b",
+    "ownerSnapshotSha256": "45ddfa7c9d429d247235b40bb6debc0ce46cceb7586cfd4b47acb4016775e45e",
+    "ownerReceiptExportSha256": "56f1a523c3eaabeb26c585ade6365f3a4a3b7a854c26f3d0b8c1039f5aefc037",
+    "nativeExportSha256": "49d2f0c141d29c92d43553c38edd283e1808ecca4c4d4453ba3883aa9d9c4a80",
+    "wholeWebsiteDiscovery": {
+      "sectorPages": 20,
+      "sectorTableRows": 596,
+      "boulderingOverviewPlacements": 69,
+      "sportOverviewPlacements": 48,
+      "portugueseTableRowsIncludingCrossListings": 713,
+      "portugueseTables": 31
+    }
+  },
+  "finalRecheck": {
+    "sourceReader": "3766491c512a34e0a01ce31d8f510cdb33cf0ef98f5003b4ebb9e466a236c066",
+    "passed": true,
+    "guidebookClimbsReceived": 51,
+    "pitchChildren": 14,
+    "allViewsCheckedInCurrentLedger": 12,
+    "priorStoredTracesRetained": 87,
+    "priorChangedBackgroundsRechecked": 5,
+    "scoreSha256": "4bbf5a647b55b628887d283fd0f75533a8f489f751027d1e0ac1feafbf3c616b",
+    "ownerSnapshotSha256": "db4a835d4689c41b9f752d0e8e6b76a34203e7481d012861bfedaa17f4720b21",
+    "nativeExportSha256": "49d2f0c141d29c92d43553c38edd283e1808ecca4c4d4453ba3883aa9d9c4a80"
+  },
+  "privateEvidence": {
+    "file": "rockingest-cabo-baia-2026-12-02.tar.gz",
+    "sha256": "62b37937e95d6780d2e81f559218a0f069107d07c9eaabb2b37c13e8a72517c9",
+    "sizeBytes": 84832309,
+    "owner": "Rockingest qualification",
+    "retention": "Until the qualification owner explicitly retires these trials."
+  }
+}
