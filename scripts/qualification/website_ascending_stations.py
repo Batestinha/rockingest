@@ -36,7 +36,7 @@ def upward_fork(mask, x, y, radius):
     return False
 
 
-def ascending_stroke(mask, center, radius, ends, others):
+def ascending_stroke(mask, center, radius, ends, others, *, terminal_rim=False):
     x,y=center
     # A start owns its exit only if the thin stroke leaves its disc on top and
     # no stroke leaves it below. This excludes mid-line numbers.
@@ -91,7 +91,16 @@ def ascending_stroke(mask, center, radius, ends, others):
                     delta=max(2,round(.33*radius))
                     ahead=spans(mask,yy-delta,options[0]+slope*delta,1.1*radius,.62*radius)
                     if sum(abs(z-options[0]-slope*delta)<=max(2,.25*radius) for z in ahead)!=1:
-                        return None
+                        if not terminal_rim:
+                            return None
+                        # The last dash can land directly on a station rim. The
+                        # rim is wider than a stroke. Check its measured centre
+                        # and tangent here, then let the ordinary stop test finish.
+                        rims=[end for end,r,_ in ends if 0<yy-end[1]<=1.15*r
+                              and np.hypot(options[0]-end[0],yy-end[1])<=1.19*r
+                              and abs(end[0]-options[0]-slope*(yy-end[1]))<=.60*r]
+                        if ahead or len(rims)!=1:
+                            return None
                     gaps.append([samples[-1],next_point])
                 break
         if next_point is None or any(np.hypot(next_point[0]-b,next_point[1]-c)<.91*r for (b,c),r in others):
@@ -100,12 +109,14 @@ def ascending_stroke(mask, center, radius, ends, others):
     return None
 
 
-def recover_stations(rgb, reading):
+def recover_stations(rgb, reading, *, new_numbers=None):
     check=reading.get("singlePitchCheck",{})
     existing={line["label"] for line in reading["lines"]}
     eligible={v["label"] for v in reading.get("sourceHolds",[])+reading.get("held",[]) if
               v.get("code") in ("trace_does_not_start_at_its_numeral","ambiguous_junction","unresolved_route_branch")}
     wanted=(set(check.get("labels",[])) & eligible)-existing
+    if new_numbers is not None:
+        wanted&=new_numbers
     if not wanted or check.get("originalSha256")!=reading["originalSha256"]:
         return
     oh,ow=rgb.shape[:2]
@@ -128,7 +139,7 @@ def recover_stations(rgb, reading):
             others=[(c,rr) for j,(c,rr,_) in enumerate(discs) if j!=i]
             if not any(np.linalg.norm(np.subtract(center,c))<2.8*r for c,_ in others):
                 continue
-            route=ascending_stroke(mask,center,r,ends,others)
+            route=ascending_stroke(mask,center,r,ends,others,terminal_rim=new_numbers is not None)
             if route is None:
                 continue
             points,kind,gaps=route
@@ -182,7 +193,33 @@ def printed_coverage(rgb, line, reading):
     cuts.append((running,along[-1]))
     painted=sum(b-a for a,b in cuts)
     if painted<.8*along[-1]:
-        return 0.
+        # A regularly dashed line can print as much blank space as paint.
+        # Confirm both the period and the absence of its actual pigment inside
+        # every gap. An interrupted or guessed continuation fails this check.
+        if len(cuts)<7 or painted<.44*along[-1]:
+            return 0.
+        widths=np.array([b-a for a,b in cuts[1:-1]])
+        blanks=np.array([cuts[i+1][0]-b for i,(_,b) in enumerate(cuts[:-1])])
+        if any(min(series)<.55*np.median(series) or max(series)>1.5*np.median(series) for series in (widths,blanks)):
+            return 0.
+        mark=next((m for m in reading["marks"] if m["label"]==line["label"] and verified_number(m)),None)
+        if not mark:
+            return 0.
+        channel={"red":0,"green":1,"blue":2}[colour]
+        x,y=np.rint(np.array([mark["x"],mark["y"]])*frame).astype(int)
+        pad=max(2,round(.63*radius))
+        sample=rgb[max(0,y-pad):y+pad+1,max(0,x-pad):x+pad+1].astype(np.int16)
+        chroma=sample[:,:,channel]-np.max(np.delete(sample,channel,axis=2),axis=2)
+        if not np.any(chroma>45):
+            return 0.
+        pigment=np.median(sample[chroma>45],axis=0)
+        pad=max(1,round(.085*radius))
+        for i,(_,b) in enumerate(cuts[:-1]):
+            middle=(b+cuts[i+1][0])/2
+            x,y=[round(np.interp(middle,along,path[:,k])) for k in (0,1)]
+            tile=rgb[max(0,y-pad):y+pad+1,max(0,x-pad):x+pad+1]
+            if not tile.size or np.any(np.max(np.abs(tile-pigment),axis=2)<35):
+                return 0.
     count=0.
     for a,b in cuts:
         if b<=a:

@@ -426,6 +426,10 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
       }
       if(['SECTOR','AREA','REGION','BOULDER','CLIFF'].includes(recordKind))fields.grouping={membership:'EXPLICIT',nameComponents:[]};
       if(['BOULDER','CLIFF'].includes(recordKind)){
+        // A located physical rock can be explicitly unnamed in its source.
+        // The resolver's display fallback must not become a published name.
+        if(rows.some(r=>r.fact.operation==='upsert'&&r.fact.field==='source_name'&&r.fact.value===null)&&!sourceClimbName(rows))
+          fields.name='';
         fields.printedLabel=rockLabel(subject,id,fields.name,findings);
         const hint=sourceLocationHint([subject,...chain.slice(chain.indexOf(subject)+1)].map(id=>({kind:kinds.get(id)??'',rows:groups.get(id)??[]})));
         fields.rock={schemaVersion:1,...(hint?{locationHint:hint}:{})};

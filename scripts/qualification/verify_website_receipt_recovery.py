@@ -17,12 +17,13 @@ from website_photo_reference import ordered_line_error
 
 
 GUIDE="b1606d163219c6a517797a97d3d0c020951018b7ea54407ffb31e4d8bf336488"
+ROCKS="1ef32dcd951d3b14b8f5c455092203d8f3a721d22f29528fd5d2586b1ae7bc14"
 BAIETA="41a1d69a26baca2231548fea80032554dd3675ad33d0769e23cfd9e70ba5df44"
 MOEDINHAS="22ee52e6503691c8361046137a4f15b40217207f544056769e091df9cf1333c4"
 TARGETS={("Moedinhas","9"),("Moedinhas","4")}
 
 
-def controls():
+def controls(batch="receipt-recovery"):
     root=Path(__file__).with_name("gold")
     guide=sealed(root/"cabo-espinhaco-receipt-recovery-v1.json",GUIDE)
     boulder=sealed(root/"cabo-baieta-boulder-v1.json",BAIETA)
@@ -48,6 +49,18 @@ def controls():
         if measured.get("extent")=="full":
             specs.append(dict(slot=p["slot"],place="Moedinhas",number="1",name="Moedinhas",
                               originalSha256=p["originalSha256"],grade=earlier["climbs"]["1"]["grade"],path=measured["points"]))
+    if batch=="rocks-and-sheets":
+        frozen=sealed(root/"cabo-espinhaco-rocks-and-sheets-v1.json",ROCKS)
+        if frozen["sourceArchiveSha256"]!=guide["sourceArchiveSha256"]:
+            raise ValueError("Reference editions differ")
+        specs=[p for p in specs if p["place"]=="Sector Perdido"]+[dict(p) for p in frozen["plates"]]
+        for p in specs:
+            sheets=[(sheet,row) for sheet in frozen["descriptionSheets"] for row in sheet["rows"]
+                    if sheet["title"].startswith(p["place"]+" -") and row[3]==p["number"]]
+            if sheets:
+                sheet,row=sheets[0]
+                p["sheetControl"]=(sheet["originalSha256"],row)
+            p["rockControl"]=next((r for r in frozen["rockEvidence"] if r["slot"]==p["slot"]),None)
     return guide["sourceArchiveSha256"],specs
 
 
@@ -98,7 +111,8 @@ def undelivered(entry):
 
 def audit(args):
     from rockingest_engine import blobs
-    archive,specs=controls()
+    batch=getattr(args,"batch","receipt-recovery")
+    archive,specs=controls(batch)
     def load(p):
         return json.loads(p.read_bytes())
     owner=load(args.snapshot)
@@ -181,15 +195,37 @@ def audit(args):
             omitted={o["element"] for o in rec["climb"]["omissions"] if o.get("assessmentId") and o["sourceSha256"]==archive}
             expected_name=spec["name"]
             numbered=(rec.get("printedLabel")==number or rec["kind"]=="ROUTE" and rec.get("printedLabel") is None and expected_name)
-            row["identityPassed"]=bool(numbered and parent["name"]==spec.get("rock",place) and
+            rock_ok=parent["name"]==spec.get("rock",place)
+            if control:=spec.get("rockControl"):
+                if control.get("otherCluster"):
+                    known={records[source[place,n]["climbId"]]["parentId"] for n in control["otherCluster"]}
+                    rock_ok=(not parent.get("name") and parent["kind"]=="CLIFF" and parent["id"] not in known and
+                             parent["spatial"]["point"] is None and "location" in omitted and
+                             place in ((parent.get("rock") or {}).get("locationHint") or {}).get("description",""))
+                else:
+                    same_face={records[peer["climbId"]]["parentId"] for n in control["numbers"]
+                               if (peer:=source[place,n])["climbId"] in heads}
+                    rock_ok=(parent["kind"]=="BOULDER" and same_face=={parent["id"]} and
+                             (e.get("sharedRockObservation") or {}).get("samePhotographedFace") is True)
+            row["identityPassed"]=bool(numbered and rock_ok and
                     (rec.get("name")==expected_name if expected_name else not rec.get("name") and "name" in omitted))
+            if sheet:=spec.get("sheetControl"):
+                original_sha,(sheet_num,sheet_name,sheet_grade,local)=sheet
+                from website_description_sheets import name_key
+                row["sheetPassed"]=any(v["originalSha256"]==original_sha and v["number"]==sheet_num and
+                    v["catalogueNumber"]==local and v["grade"]==sheet_grade and name_key(v["name"])==name_key(sheet_name)
+                    for v in e.get("descriptionSheets",[]))
             grades=[(rec.get("grade") or {}).get("value"),((rec.get("gradeConversion") or {}).get("source") or {}).get("value")]
             if expected_grade:=spec.get("grade"):
                 row["gradePassed"]=expected_grade in grades
-            elif "photoGrade" in spec:
-                row["gradePassed"]=(not any(grades) and any(f["kind"]=="unclear" and f["printed"]==spec["photoGrade"]
+            elif "photoGrade" in spec or "descriptionGrade" in spec:
+                printed=spec.get("photoGrade",spec.get("descriptionGrade"))
+                row["gradePassed"]=(not any(grades) and any(f["kind"]=="unclear" and f["printed"]==printed
                                   and f.get("entryGrade")==spec["catalogueGrade"] for f in rec.get("sourceGradeFindings",[]))
                                   and "location" in omitted)
+            elif "printedUnknownGrade" in spec:
+                row["gradePassed"]=not any(grades) and any(f["kind"]=="unclear" and f.get("printed")==spec["printedUnknownGrade"]
+                                                         for f in rec.get("sourceGradeFindings",[]))
             else:
                 row["gradePassed"]=True
             original=blobs.read(spec["originalSha256"])
@@ -221,7 +257,7 @@ def audit(args):
             row.update(preparation=clean["preparation"]["verificationId"],storedLineError=ordered_line_error(hand,path,9))
             publication_check(row,args,body,media,clean,cid,size,hand,frame,9,tapes)
             pub=row.get("publication",{})
-            row["passed"]=bool(row["identityPassed"] and row["gradePassed"] and row["storedLineError"] is not None
+            row["passed"]=bool(row["identityPassed"] and row["gradePassed"] and row.get("sheetPassed",True) and row["storedLineError"] is not None
                 and row["storedLineError"]<=9 and pub.get("inkError") is not None and
                 max(pub["inkError"],pub["bottomAnchorError"])<=9 and row.get("nativeRecording",{}).get("passed")
                 and row.get("photographicCleanup",{}).get("passed",True))
@@ -233,14 +269,18 @@ def audit(args):
     prior_full={cid for cid,e in prior.items() if e["allViewsChecked"]}
     lost_full=sorted(cid for cid in prior_full if not live.get(cid,{}).get("allViewsChecked"))
     passed={k for k in TARGETS if any((v["place"],v["number"])==k and v["passed"] and v["newAtReceiver"] for v in rows)}
-    return {"reference":GUIDE,"sourceArchiveSha256":archive,"checked":rows,"received":ledger["received"],
+    milestone=passed==TARGETS and ledger["received"]>=62
+    if batch=="rocks-and-sheets":
+        fresh={v["climbId"] for v in rows if v["passed"] and v["newAtReceiver"] and live[v["climbId"]]["allViewsChecked"]}
+        milestone=(ledger["received"]>=67 and ledger["allViewsChecked"]>=19 and len(fresh)>=2)
+    return {"reference":ROCKS if batch=="rocks-and-sheets" else GUIDE,"sourceArchiveSha256":archive,"checked":rows,"received":ledger["received"],
             "allViewsChecked":ledger["allViewsChecked"],"pitchChildren":sum(records[c]["kind"]=="PITCH" for c in heads),
             "newGuideIds":sorted(c for c in heads.keys()-prior_ids if records[c]["kind"]!="PITCH"),
             "missingPriorIds":sorted(prior_ids-heads.keys()),"priorFullPasses":len(prior_full),"lostPriorPasses":lost_full,
             "unchangedPriorTraces":unchanged,"changedPriorTraces":changed,"changedPriorBackgrounds":backgrounds,
             "refreshedBackgroundChecks":refresh,
             "undelivered":[undelivered(e) for e in ledger["entries"] if not e["ownerReceipt"]],
-            "firstMilestonePassed":passed==TARGETS and ledger["received"]>=62 and not (prior_ids-heads.keys())
+            "firstMilestonePassed":milestone and not (prior_ids-heads.keys())
                   and not changed and not lost_full and all(v["passed"] for v in refresh)}
 
 
@@ -251,6 +291,7 @@ if __name__=="__main__":
     for key in ("catalog","rockdev"):
         p.add_argument("--"+key,required=True)
     p.add_argument("--record-version")
+    p.add_argument("--batch",choices=("receipt-recovery","rocks-and-sheets"),default="receipt-recovery")
     args=p.parse_args()
     result=audit(args)
     args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")

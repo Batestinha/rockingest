@@ -289,6 +289,18 @@ describe('producer-owned climb assembly',()=>{
       expect(()=>validate(envelope(c,f.input,f.version,f.sha))).toThrow(/climb_physical_rock_required/);
     }
   });
+  it('publishes the whereabouts of an explicitly unnamed rock and preserves a later source name',()=>{
+    const f=fixture();
+    f.input.rows=f.input.rows.filter(r=>r.fact.sourceSubjectId!==f.ids.rock||
+      !['name','spatial_observation'].includes(r.fact.field));
+    f.input.rows.push(f.row('rock','source_name',null),f.row('rock','location_description','Slab above the waterline'));
+    const rock=()=>assembleClimb({...f.input,climbSubjectId:f.ids.climb}).records.find(r=>r.fields.kind==='BOULDER')!.fields;
+    expect(rock().name).toBe('');
+    expect(rock().rock?.locationHint?.description).toBe('Slab above the waterline');
+    expect(rock().spatial.point).toBeNull();
+    f.input.rows.push(f.row('rock','name','Riverside slab'));
+    expect(rock().name).toBe('Riverside slab');
+  });
   it('retains a known upper container when the intermediate sector or area is missing',()=>{
     const f=fixture();
     f.input.rows=f.input.rows.filter(row=>row.fact.sourceSubjectId!==f.ids.area&&row.fact.sourceSubjectId!==f.ids.sector

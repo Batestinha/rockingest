@@ -28,9 +28,9 @@ def named_like(name, place):
             or bool(ordinal and numbered_name(name) == ordinal))
 
 
-def location_evidence(docs, faces, bundle, *, boulders=(), names=None):
+def location_evidence(docs, faces, bundle, *, boulders=(), names=None, observed=()):
     """Photographed faces whose position neither the linked map nor the sector page gives."""
-    if not bundle or not (faces or boulders):
+    if not bundle or not (faces or boulders or observed):
         return {}
     pages = {d["language"]: d for _, d in docs}
     if set(pages) != {"pt", "en"}:
@@ -40,7 +40,25 @@ def location_evidence(docs, faces, bundle, *, boulders=(), names=None):
         raw = body(z, meta["sha256"])
     places=ElementTree.fromstring(raw).findall(".//{*}Placemark")
     markers = [m.findtext("{*}name", "") for m in places]
+    map_text=[normalized(BeautifulSoup(m.findtext("{*}description",""),"html.parser").get_text(" ",strip=True)).replace(" ","")
+              for m in places] if observed else []
     result = {}
+    for rock in observed:
+        if not rock.get("whereabouts") or rock.get("name"):
+            continue
+        group=rock["subsection"]
+        aliases=[group,*rock["sourceRouteNames"].values()]
+        if (any(named_like(n,alias) for n in markers for alias in aliases) or
+                any(normalized(alias).replace(" ","") in text for text in map_text for alias in aliases) or
+                any(COORDINATES.search(b.get("text") or "") for d in pages.values() for b in d["blocks"]
+                    if any(normalized(alias) in normalized(b.get("text") or "") for alias in aliases)) or
+                any(COORDINATES.search(v["description"]) for v in rock["descriptionRows"])):
+            continue
+        for n in rock["routes"]:
+            result[group,n]=dict(place=group,kind=rock["kind"].upper(),climbKind="ROUTE",sourceRouteName=rock["sourceRouteNames"][n],
+                 routes=[n],observedRock=True,whereabouts=rock["whereabouts"],slot=rock["slot"],photo=rock["originalSha256"],
+                 sheet=rock["sheet"],pt=pages["pt"]["originalSha256"],en=pages["en"]["originalSha256"],
+                 map=meta["sha256"],markers=len(markers))
     for place, face in faces.items():
         if face.get("markerName") or "routes" not in face:
             continue
@@ -119,6 +137,16 @@ def check_locations(version, candidates, unlocated, tried):
     ids = [c["id"] for c in candidates if "location" in (c.get("missing") or [])]
     if not ids or not unlocated:
         return False
+    by_subject={v["subjectId"]:v for v in unlocated.values() if v.get("observedRock") and v.get("subjectId")}
+    identified={}
+    for candidate in candidates:
+        if proof:=by_subject.get(candidate["subjectId"]):
+            parent_id=candidate["records"][0]["fields"].get("parentId")
+            parents=[r for r in candidate["records"][1:] if r["id"]==parent_id and
+                     r["fields"]["kind"]==proof["kind"] and not r["fields"].get("name") and
+                     any(s["subjectId"]==proof["rockSubjectId"] for s in r["fields"].get("sources",[]))]
+            if len(parents)==1:
+                identified[candidate["id"]]=(parent_id,proof)
     with connect() as db:
         tasks = db.execute("""SELECT * FROM units WHERE version_id=%s AND receipt IS NULL
             AND kind IN ('climb_assess','climb_verify_absence') AND input->'elements'='["location"]'::jsonb
@@ -131,6 +159,11 @@ def check_locations(version, candidates, unlocated, tried):
             climb = data["climb"]
             rocks = [unlocated[v["name"]] for v in climb.get("context", []) if v["name"] in unlocated and
                      v["kind"]==unlocated[v["name"]].get("kind","CLIFF")]
+            if climb["id"] in identified:
+                parent_id,proof=identified[climb["id"]]
+                if matches_photo_identity(climb,proof) and any(v["id"]==parent_id and v["kind"]==proof["kind"]
+                        for v in climb.get("context",[])):
+                    rocks.append(proof)
             if len(rocks)!=1:
                 continue
             proof, = rocks
@@ -142,6 +175,9 @@ def check_locations(version, candidates, unlocated, tried):
             if not evidence or not evidence.keys() <= scope or not {proof["pt"], proof["en"]} <= scope:
                 continue
             secondary = unit["kind"] == "climb_verify_absence"
+            if proof.get("observedRock") and (proof["photo"] not in scope or not scope<={
+                    proof["pt"],proof["en"],proof["photo"],proof["sheet"]}):
+                continue
             if proof.get("containingMapMarker") and (not matches_photo_identity(climb,proof)
                     or scope!={proof["pt"],proof["en"],proof["photo"]}):
                 continue
@@ -153,6 +189,9 @@ def check_locations(version, candidates, unlocated, tried):
                 reason = (f"The linked map lists {', '.join(proof['containingMapNumbers'])} at {proof['containingMapMarker']}."
                           if "containingMapNumbers" in proof else f"The linked map lists these problems at {proof['containingMapMarker']}.")
                 reason += f" It supplies no separate point for the photographed boulder {proof['place']}."
+            if proof.get("observedRock") and not secondary:
+                reason=(f"The two sector pages and the photographed description sheet locate {proof['sourceRouteName']} "
+                        f"on the slab at {proof['whereabouts']}. They supply no coordinates for that face.")
             answer = {"method": "linked-map-markers" if secondary else "sector-page-text", "sourceEvidence": proof,
                       "assessments": [{"element": "location", "status": "ABSENT", "reason": reason,
                                        "pageIds": list(dict.fromkeys(evidence.values()))}]}

@@ -31,6 +31,9 @@ from website_printed_grades import grade_key, registered_grades
 from website_clean_photo import prepare as prepare_photos
 from website_rock_faces import captioned_boulders, marked_faces
 from website_ascending_stations import add_dashed_drawing
+from website_description_sheets import bind_sheets
+from website_sheet_annotations import apply_sheet_evidence
+from website_observed_rocks import observed_rocks
 from website_plate_evidence import refine_plates, standalone_boulders
 from website_unnamed import check_names, name_evidence
 from website_unlocated import check_locations, location_evidence
@@ -166,7 +169,7 @@ def restriction_readings(archive, docs, sector_id):
     return readings
 
 
-def physical_context(db, version, page, unit, doc, counts, source_names, photographed, named_boulders=()):
+def physical_context(db, version, page, unit, doc, counts, source_names, photographed, named_boulders=(), observed=()):
     headings = [b for b in doc["blocks"] if b["kind"] == "heading" and len(b["headings"]) == 1]
     if len(headings) != 1:
         return {}, None
@@ -176,16 +179,20 @@ def physical_context(db, version, page, unit, doc, counts, source_names, photogr
     if len(binding_ids) != 1:
         return {}, None
     this_sector = next(iter(binding_ids))
-    def place(kind, original, parent=None, *, name=name, key=None, locator=None, describe=True):
+    def place(kind, original, parent=None, *, name=name, key=None, locator=None, describe=True, whereabouts=None):
         cite = semantics.citation(page, original["text"])
         cite["locator"].update(domPath=original["domPath"], publishedSectorRecord=this_sector)
         if locator:
             cite["locator"].update(locator)
         entity_key = stable_id(str(version["id"]), RECIPE, kind, this_sector, key) if key else stable_id(str(version["id"]), RECIPE, kind, this_sector)
-        entity = {"key": entity_key, "kind": kind, "name": name,
+        entity = {"key": entity_key, "kind": kind, "name": name or "",
                   "label": "", "parent_key": parent["key"] if parent else None, "path": [kind, this_sector], "citation": cite}
         subject = register_entities(db, {"entities": [entity]}, version)[entity["key"]]
-        values = {"name": name}
+        values = {"name": name} if name else {}
+        if whereabouts:
+            values["location_description"]=whereabouts
+            if name is None:
+                values["source_name"]=None
         if key and describe:
             values["source_description"] = original["text"]
         if parent:
@@ -219,6 +226,19 @@ def physical_context(db, version, page, unit, doc, counts, source_names, photogr
                       locator={"captionedBoulder":proof},describe=False)
         for number in proof["routes"]:
             by_route[proof["subsection"],number]=boulder
+    for proof in observed:
+        group=proof["subsection"]
+        if proof.get("reuseName"):
+            matches={v["key"]:v for v in [*places.values(),*by_route.values()] if v["name"]==proof["reuseName"]}
+            if len(matches)!=1:
+                continue
+            rock=next(iter(matches.values()))
+        else:
+            original=blocks[proof["editions"][doc["url"]]]
+            rock=place(proof["kind"],original,sector,name=None,key=proof["sourceKey"],describe=False,
+                       locator={"photographedRock":proof},whereabouts=proof["whereabouts"])
+        for number in proof["routes"]:
+            by_route[group,number]=rock
     return {"sector":sector,"mainCliff":cliff,"rocks":places,"photographedFaces":photographed,"captionedBoulders":by_route},this_sector
 
 
@@ -428,6 +448,11 @@ def run(args):
             with Image.open(io.BytesIO(body(source,plate["original"]["original"]))) as image:
                 return np.asarray(image.convert("RGB"))
         refine_plates(plates,original_rgb,version=args.version_id)
+        sheets=bind_sheets([d for _,d in docs],checked,plates,original_rgb,version=args.version_id)
+        apply_sheet_evidence(plates,checked,sheets,original_rgb)
+        for item in inventory:
+            if refs:=sheets.get((item["place"],item["number"])):
+                item["descriptionSheets"]=refs
         if args.photo_audit_dir:
             for slot,plate in plates.items():
                 (args.photo_audit_dir/f"slot-{slot:02d}.json").write_text(json.dumps(plate["reading"],ensure_ascii=False)+"\n")
@@ -450,14 +475,19 @@ def run(args):
         photographed = marked_faces(args.linked_map, photo_archive, args.sha256, primary[1], checked, plates)
         named_boulders=captioned_boulders([d for _,d in docs],checked,plates)
         named_boulders.extend(standalone_boulders([d for _,d in docs],checked,plates))
+        observed,shared=observed_rocks([d for _,d in docs],checked,plates,sheets,named_boulders,photographed,original_rgb)
+        for item in inventory:
+            for observation in shared:
+                if item["place"]==observation["subsection"] and item["number"] in observation["routes"]:
+                    item["sharedRockObservation"]=observation
         unnamed = name_evidence(archive, docs, [*checked,*readings["legendOnlyReadings"]], photographed, plates,
                                 args.linked_map,boulders=named_boulders,overviews=overviews)
         for row in inventory:
             if proof:=unnamed.get((row["place"],row["number"])):
                 row["sourceNameOmission"]=proof
-        unlocated = location_evidence(docs, photographed, args.linked_map,boulders=named_boulders,names=unnamed)
+        unlocated = location_evidence(docs, photographed, args.linked_map,boulders=named_boulders,names=unnamed,observed=observed)
         context, sector_id = physical_context(db, version, page, unit, primary[1], counts,
-                                              {entry["place"] for entry in readings["tableClimbs"]},photographed,named_boulders)
+                                              {entry["place"] for entry in readings["tableClimbs"]},photographed,named_boulders,observed)
         restrictions = restriction_readings(archive, docs, sector_id)
         if restrictions:
             original = restrictions[args.sector_url]
@@ -480,7 +510,7 @@ def run(args):
                                    counts, parent, sector_id)
             subjects.append(subject)
             if parent and parent["kind"] in ("cliff","boulder"):
-                source_rocks[subject]={"sourceSubjectId":parent["sourceSubjectId"],"name":parent["name"],
+                source_rocks[subject]={"sourceSubjectId":parent["sourceSubjectId"],"name":parent["name"] or None,
                                        "kind":parent["kind"],"citation":parent["citation"]}
             for ref in entry["legends"]:
                 plate=plates.get(ref["slot"])
@@ -494,6 +524,18 @@ def run(args):
             if proof := unnamed.get((entry["place"], entry["label"])):
                 unnamed_by_subject[subject] = proof
             table_grades[subject] = reading["fields"]["Grade"]
+            if scoped:=unlocated.get((entry["place"],entry["label"])):
+                scoped.update(subjectId=subject,rockSubjectId=parent["sourceSubjectId"])
+            for sheet in sheets.get((entry["place"],entry["label"]),[]):
+                if not sheet["grade"] or grade_key(sheet["grade"])==grade_key(table_grades[subject]):
+                    continue
+                plate=plates[sheet["slot"]]
+                sheet_page,sheet_unit=register_photo(db,version,photo_archive(plate),plate)
+                x,y,X,Y=sheet["box"]
+                cite=semantics.citation(sheet_page,sheet["grade"],{"x":x,"y":y,"width":X-x,"height":Y-y})
+                cite["locator"].update(descriptionSheet=sheet)
+                finding={"kind":"unclear","printed":sheet["grade"],"entryGrade":table_grades[subject],"page":sheet_page["number"]}
+                fields_for(db,version,sheet_unit,e,subject,cite,{"source_grade_finding":finding},counts,placement=sheet["originalSha256"])
             identities[(entry["place"],entry["label"],entry["name"])]=subject
             listings = []
             for source_row in [*entry["table"],*entry["overview"]]:
@@ -561,6 +603,8 @@ def run(args):
                     left, top, right, bottom = grade["box"]
                     reading = semantics.citation(photo, grade["grade"], {"x":left,"y":top,"width":right-left,"height":bottom-top})
                     reading["locator"].update(gallerySlot=slot, sourceOriginalSha256=photo["sha256"], printedLabel=ref["label"])
+                    if grade.get("descriptionSheet"):
+                        reading["locator"].update(descriptionSheet=grade["descriptionSheet"],sheetNumber=grade["sheetNumber"])
                     fields_for(db,version,image_unit,e,subject,reading,{"source_photo_grade":grade["grade"]},counts,placement=photo["sha256"])
                     if grade_key(grade["grade"]) == grade_key(ref["grade"]) == grade_key(table_grades.get(subject) or ""):
                         if semantics.placeholder_grade(table_grades[subject]):
@@ -727,6 +771,7 @@ def run(args):
               "printedGradeReadings":source_grades,
               "crossPageListings":cross_listings,
               "mappedPhotographicFaces":photographed,
+              "observedRockFaces":observed,"sharedPhotographicFaces":shared,
               "sectorRestrictions":restrictions,
               "photoPreparation":preparations,
               "approachEvidence": routing,
