@@ -43,6 +43,54 @@ def grade_key(value):
     return re.sub(r"drop-?off", "dropoff", re.sub(r"\s+", "", value), flags=re.I)
 
 
+def unknown_annotations(rgb, marks, expected_count):
+    """Read an inventory of question marks from actual white printing on the plate."""
+    h,w = rgb.shape[:2]
+    r = np.median([m["radiusPixels"] for m in marks])
+    light = rgb.min(2)
+    white = ((light>=204)&(np.ptp(rgb,axis=2)<35)).astype(np.uint8)
+    for mark in marks:
+        cv2.circle(white,(round(mark["x"]*w),round(mark["y"]*h)),round(1.13*mark["radiusPixels"]),0,-1)
+    n,ids,stats,_ = cv2.connectedComponentsWithStats(white)
+    flat = np.bincount(ids[light>=231],minlength=n)
+    bright = flat>=.50*stats[:,cv2.CC_STAT_AREA]
+    bright[0] = False
+    _,_,widths,heights,areas = stats.T
+    hooks = np.flatnonzero(bright & (.45*r<=widths) & (widths<=r) & (.6*r<=heights) & (heights<=1.18*r)
+                          & (.13*r*r<=areas) & (areas<=.48*r*r))
+    dots = np.flatnonzero(bright & (.16*r<=widths) & (widths<=.43*r) & (.14*r<=heights) & (heights<=.37*r)
+                         & (.024*r*r<=areas) & (areas<=.09*r*r))
+    if len(hooks)>80 or len(dots)>512:
+        return []
+    annotations = []
+    attempted = 0
+    for hook in hooks:
+        x,y,bw,bh,_ = stats[hook]
+        for dot in dots:
+            dx,dy,dw,dh,_ = stats[dot]
+            if not (.07*r<=dy-y-bh<=.39*r and x<=dx and dx+dw<=x+bw and abs(dx+dw/2-x-bw/2)<=.24*r):
+                continue
+            attempted += 1
+            if attempted>2*expected_count:
+                return []
+            lower = dy+dh
+            tile = ids[y:lower,x:x+bw]
+            glyph = ((tile!=hook)&(tile!=dot)).astype(np.uint8)*255
+            enlarged = cv2.resize(glyph,(max(1,round(bw*55/glyph.shape[0])),55),interpolation=cv2.INTER_CUBIC)
+            field = cv2.copyMakeBorder(enlarged,18,18,18,18,cv2.BORDER_CONSTANT,value=255)
+            data = cv2.imencode(".png",field)[1].tobytes()
+            for mode in ("10","13"):
+                run = subprocess.run(["tesseract","stdin","stdout","--psm",mode],input=data,
+                                     capture_output=True,timeout=12,check=True)
+                if run.stdout.decode().strip()!="?":
+                    break
+            else:
+                annotations.append({"box":[x/w,y/h,(x+bw)/w,lower/h],"text":"?","recognized":True})
+                if len(annotations)>expected_count:
+                    return []
+    return annotations if len(annotations)==expected_count else []
+
+
 def printed_annotations(rgb, marks):
     """Locate flat white typography on a whole solid-colour numbered plate."""
     h,w = rgb.shape[:2]

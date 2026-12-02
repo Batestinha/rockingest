@@ -15,6 +15,8 @@ from .topo_extraction import _skeleton_graph, simplify_path, skeletonize
 RECIPE = "numbered-solid-photo-v1"
 MAX_EDGES = 512
 MAX_SEARCH = 4096
+GRAPH_LIMITS = {"numbered_photo_graph_limit", "Stroke skeleton exceeds bounded graph size",
+                "Stroke thinning did not converge within its iteration bound"}
 
 
 def disc_ink(rgb, discs):
@@ -222,6 +224,77 @@ def resolved_path(edges, neighbors, numbered, nodes, label):
     return simplify_path(points,epsilon_pixels=.85),None,None
 
 
+def shared_finish_paths(rgb, component, discs):
+    """Prove a single upper tip shared by uniquely numbered lower limbs of one ink tree."""
+    labels = [m["text"] for _,_,m in discs]
+    if len(labels)<2 or len(set(labels))!=len(labels) or not all(m.get("verified") for _,_,m in discs):
+        return {}
+    # Keep the saturated core of the sampled pigment. Antialiased edges and white
+    # type can otherwise join two nearby limbs before the actual shared finish.
+    channel = {"red":0,"green":1,"blue":2}[discs[0][2]["colour"]]
+    colour = rgb.astype(np.int16)
+    dominance = colour[:,:,channel]-np.max(np.delete(colour,channel,axis=2),axis=2)
+    samples = []
+    for (x,y),radius,_ in discs:
+        patch = dominance[max(0,y-radius):y+radius+1,max(0,x-radius):x+radius+1]
+        ink = patch[patch>80]
+        if len(ink)<radius**2:
+            return {}
+        samples.append(ink.mean())
+    mask = (component & (dominance>max(65,.63*np.median(samples)))).astype(np.uint8)
+    for center,radius,_ in discs:
+        cv2.circle(mask,center,radius,1,-1)
+    mask &= component.astype(np.uint8)
+    _,ids = cv2.connectedComponents(mask)
+    parts = {ids[y,x] for (x,y),_,_ in discs}
+    if len(parts)!=1 or 0 in parts:
+        return {}
+    core = ids==parts.pop()
+    distance = cv2.distanceTransform((~core).astype(np.uint8),cv2.DIST_L2,3)
+    if distance[component].max()>max(3,.55*np.median([r for _,r,_ in discs])):
+        return {}
+    try:
+        edges,neighbors,anchors = stroke_network(core,discs)
+    except ValueError as exc:
+        if str(exc) not in GRAPH_LIMITS:
+            raise
+        return {}
+    if len(anchors)!=len(discs) or len(edges)!=len(neighbors)-1:
+        return {}
+    numbers = {anchors[m["index"]]:m["text"] for _,_,m in discs}
+    leaves = {node for node,arms in neighbors.items() if len(arms)==1}
+    tops = [p for p in leaves if all(p[1]<mark[1] for mark in numbers)]
+    if len(leaves)!=len(numbers)+1 or len(numbers)!=len(discs) or len(tops)!=1:
+        return {}
+    top, = tops
+    parent = {top:None}
+    pending = [top]
+    while pending:
+        node = pending.pop()
+        for key in neighbors[node]:
+            other = outward(edges[key],node)[-1]
+            if other not in parent:
+                parent[other] = key
+                pending.append(other)
+    if len(parent)!=len(neighbors):
+        return {}
+    paths = {}
+    for foot in sorted(leaves-{top}):
+        points = [foot]
+        marks = []
+        node = foot
+        while node!=top:
+            if node in numbers:
+                marks.append(node)
+            arc = outward(edges[parent[node]],node)
+            points.extend(arc[1:])
+            node = arc[-1]
+        if len(marks)!=1 or foot[1]<=marks[0][1] or numbers[marks[0]] in paths:
+            return {}
+        paths[numbers[marks[0]]] = simplify_path(points,epsilon_pixels=.85)
+    return paths
+
+
 def numbered_photo(image, digest, labels, citations):
     if len(labels) > MAX_FEATURES:
         raise ValueError("numbered_photo_marker_limit")
@@ -252,14 +325,14 @@ def numbered_photo(image, digest, labels, citations):
             xy = lambda point: [round((point[0]+x)/w,7),round((point[1]+y)/h,7)]
             local = [((u-x,v-y),r,m) for (u,v),r,m in members]
             edges,neighbors,anchors = {},{},{}
+            shared = None
             limit = None
             if cc and area < .16*w*h:
                 crop = ids[y:y+height,x:x+width] == cc
                 try:
                     edges,neighbors,anchors = stroke_network(crop,local)
                 except ValueError as exc:
-                    if str(exc) not in ("numbered_photo_graph_limit","Stroke skeleton exceeds bounded graph size",
-                                        "Stroke thinning did not converge within its iteration bound"):
+                    if str(exc) not in GRAPH_LIMITS:
                         raise
                     limit = str(exc)
             numbered,positions = defaultdict(set),defaultdict(list)
@@ -280,6 +353,12 @@ def numbered_photo(image, digest, labels, citations):
                     issue = "disconnected_numbered_markers"
                 else:
                     path,where,issue = resolved_path(edges,neighbors,numbered,nodes,label)
+                    if not path and issue=="ambiguous_junction" and len(local)>1:
+                        if shared is None:
+                            shared = shared_finish_paths(rgb[y:y+height,x:x+width],crop,local) if all(
+                                len(occurrences[m["text"]])==1 for _,_,m in local) else {}
+                        if label in shared:
+                            path,issue = shared[label],None
                 if path and 2 <= len(path) <= MAX_POINTS:
                     pts = [xy(p) for p in path]
                     features.append({"id":str(uuid5(NAMESPACE_URL,f"{digest}:{RECIPE}:{colour}:{label}")),

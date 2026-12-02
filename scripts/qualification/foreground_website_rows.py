@@ -109,6 +109,38 @@ def parent_relation(parent):
             "targetSourceSubjectId": parent["sourceSubjectId"]}
 
 
+def tentative_project(grade):
+    """Keep the exact catalogue wording when a publisher marks its estimate as provisional."""
+    return bool(re.fullmatch(r"proj(?:ect|ecto|eto)?\.?\s*\(\s*[1-9][abc]?[+-]?\s*\?\s*\)", grade.strip(), re.I))
+
+
+def corrected_grade_finding(db, version, entity, photo, grade):
+    """Replace an automatic conflict from a truncated reading of this same printed word."""
+    if not grade.get("fragments"):
+        return None
+    prior = db.execute("""SELECT f.value,f.citation FROM facts f JOIN source_fact_revisions r
+        ON r.id=f.delivery_revision_id WHERE f.version_id=%s AND f.subject_key=%s AND f.page_id=%s
+        AND f.recipe=%s AND f.field='source_grade_finding' AND f.value->>'kind'='unclear'
+        AND NOT f.removed AND NOT f.superseded AND f.inherited_decision_id IS NULL
+        AND NOT EXISTS(SELECT 1 FROM source_fact_revisions other JOIN facts edit ON edit.id=other.fact_id
+           LEFT JOIN decisions d ON d.fact_id=edit.id WHERE other.observation_id=r.observation_id AND
+           (edit.recipe='reviewer-edit-v1' OR d.id IS NOT NULL AND coalesce(d.note,'') NOT LIKE 'Automatic:%%'))
+        ORDER BY r.revision DESC LIMIT 1""",(version["id"],entity["key"],photo["id"],RECIPE)).fetchone()
+    if not prior:
+        return None
+    previous = prior["value"]
+    prefix = "".join(grade["fragments"][:-1])
+    region = prior["citation"]["locator"].get("region")
+    if (previous.get("printed","").casefold()!=prefix.casefold() or not region
+            or grade_key(previous.get("entryGrade",""))!=grade_key(grade["grade"])):
+        return None
+    x,y,u,v = grade["box"]
+    cx,cy = region["x"]+region["width"]/2, region["y"]+region["height"]/2
+    if x<=cx<=u and y<=cy<=v:
+        return {**previous,"kind":"misread"}
+    return None
+
+
 def restriction_readings(archive, docs, sector_id):
     readings = {}
     for _, doc in docs:
@@ -230,6 +262,8 @@ def row_facts(db, version, page, unit, reading, block, counts, parent, sector_id
         # The table and the publisher's data feed can agree while the grade
         # printed by the route on the photo differs. Keep the table reading.
         values["source_table_grade"] = fields["Grade"]
+        if tentative_project(fields["Grade"]):
+            values["source_grade_finding"] = {"kind": "unclear", "printed": fields["Grade"], "page": page["number"]}
     for column, field in (("Quality", "quality"), ("Opened by", "opened_by"), ("Date", "opened_at"),
                           ("Rock Type", "rock_type")):
         if fields[column] and not semantics.placeholder(fields[column]):
@@ -403,9 +437,9 @@ def run(args):
             supplemental_pages.append({"slot":slot, "pageId":str(staged["id"]), "sha256":staged["sha256"],
                                        "sourceUrl":staged["url"], **plate["supplementReceipt"]})
         photographed = marked_faces(args.linked_map, photo_archive, args.sha256, primary[1], checked, plates)
-        unnamed = name_evidence(archive, docs, checked, photographed, plates, args.linked_map)
-        unlocated = location_evidence(docs, photographed, args.linked_map)
         named_boulders=captioned_boulders([d for _,d in docs],checked,plates)
+        unnamed = name_evidence(archive, docs, checked, photographed, plates, args.linked_map,boulders=named_boulders)
+        unlocated = location_evidence(docs, photographed, args.linked_map,boulders=named_boulders,names=unnamed)
         context, sector_id = physical_context(db, version, page, unit, primary[1], counts,
                                               {entry["place"] for entry in readings["tableClimbs"]},photographed,named_boulders)
         restrictions = restriction_readings(archive, docs, sector_id)
@@ -503,6 +537,10 @@ def run(args):
                     fields_for(db,version,image_unit,e,subject,reading,{"source_photo_grade":grade["grade"]},counts,placement=photo["sha256"])
                     if grade_key(grade["grade"]) == grade_key(ref["grade"]) == grade_key(table_grades.get(subject) or ""):
                         fields_for(db,version,image_unit,e,subject,reading,{"grade":table_grades[subject]},counts)
+                        corrected = corrected_grade_finding(db,version,e,photo,grade)
+                        if corrected:
+                            fields_for(db,version,image_unit,e,subject,reading,
+                                       {"source_grade_finding":corrected},counts,placement=photo["sha256"])
                     elif table_grades.get(subject) and grade_key(grade["grade"]) != grade_key(table_grades[subject]):
                         finding = {"kind": "unclear", "printed": grade["grade"], "entryGrade": table_grades[subject],
                                    "page": photo["number"]}

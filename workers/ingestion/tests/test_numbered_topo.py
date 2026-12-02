@@ -40,6 +40,19 @@ class NumberedTopoTests(unittest.TestCase):
     def test_label_rectangle_alone_cannot_create_a_stroke(self):
         self.assertFalse(self.plate([], [("1",100,70)], paint_marks=False)["features"])
 
+    def test_numbered_limbs_may_share_the_only_upper_tip(self):
+        strokes = [[(74,204),(95,155),(140,96),(150,39)],
+                   [(221,214),(191,158),(140,96)]]
+        labels = [("4",95,155),("5",191,158)]
+        result = self.plate(strokes,labels)
+        self.assertEqual({f["displayLabel"] for f in result["features"]},{"4","5"})
+        for feature in result["features"]:
+            points, = feature["polylines"]
+            self.assertAlmostEqual(points[-1][1]*240,39,delta=4)
+        extra = self.plate([*strokes,[(145,68),(183,56)]],labels)
+        self.assertFalse(extra["features"])
+        self.assertFalse(self.plate(strokes,labels[:1])["features"])
+
     def test_source_scope_and_decimal_identity(self):
         scope = ["one face"]
         rows = [{"id":label,"sourceDocumentId":"photo","entityType":"numbered_climb",

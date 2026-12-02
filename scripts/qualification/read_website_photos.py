@@ -24,7 +24,7 @@ def body(archive, sha):
     return raw
 
 
-def inspect_original(raw, original_sha, gallery, *, type_specimens=None):
+def inspect_original(raw, original_sha, gallery, *, type_specimens=None, single_pitch_labels=()):
     with Image.open(io.BytesIO(raw)) as photo:
         out = {"pixels":list(photo.size)}
         if not (legend := list(caption_rows(gallery["caption"]))):
@@ -36,7 +36,8 @@ def inspect_original(raw, original_sha, gallery, *, type_specimens=None):
     if reading.get("detectorRecipe") and reading["lines"]:
         from website_panorama import pitch_plate, read_panorama
         if pitch_plate(legend,reading["marks"]):
-            reading.update(read_panorama(rgb,reading,legend,type_specimens))
+            reading.update(read_panorama(rgb,reading,legend,type_specimens,
+                                         single_pitch_labels=single_pitch_labels, original_sha=original_sha))
             if multipart:
                 complete = pitch_lines(rgb, {**reading,"originalSha256":original_sha}, legend)
                 reading["lines"] = [line for line in reading["lines"] if line["label"] not in multipart] + complete
@@ -47,9 +48,11 @@ def inspect_original(raw, original_sha, gallery, *, type_specimens=None):
                         reading["held"].append({"label":label,"code":"unresolved_pitch_sequence",
                                                 "point":[foot["x"],foot["y"]],"originalSha256":original_sha})
             return {**out,"reading":"coloured_route_marks",**reading}
-        from website_printed_grades import printed_annotations
+        from website_printed_grades import printed_annotations, unknown_annotations
         try:
             reading["printing"] = printed_annotations(rgb,reading["marks"])
+            if not reading["printing"] and all(row["grade"]=="?" for row in legend):
+                reading["printing"] = unknown_annotations(rgb,reading["marks"],len(legend))
         except ValueError as exc:
             if str(exc)!="numbered_photo_print_inventory_limit":
                 raise

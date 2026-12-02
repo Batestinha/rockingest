@@ -21,6 +21,66 @@ from website_photo_reference import score_readings
 
 
 class ForegroundWebsiteTests(unittest.TestCase):
+    def test_tentative_project_and_corrected_automatic_grade(self):
+        from foreground_website_rows import corrected_grade_finding, tentative_project
+        self.assertTrue(tentative_project("Proj. (8a+?)"))
+        for value in ("Proj.", "8a+", "Proj. (8a+)", "?"):
+            self.assertFalse(tentative_project(value))
+        db = MagicMock()
+        finding = {"kind":"unclear","printed":"7C","entryGrade":"7c+","page":4}
+        region = {"x":.32,"y":.40,"width":.04,"height":.01}
+        db.execute.return_value.fetchone.return_value = {"value":finding,"citation":{"locator":{"region":region}}}
+        grade = {"grade":"7c+","fragments":["7C","+"],"box":[.32,.40,.39,.42]}
+        args = (db,{"id":"edition"},{"key":"climb"},{"id":"photo"})
+        self.assertEqual(corrected_grade_finding(*args,grade),{**finding,"kind":"misread"})
+        self.assertIsNone(corrected_grade_finding(*args,{**grade,"box":[.1,.1,.2,.2]}))
+        self.assertIsNone(corrected_grade_finding(*args,{**grade,"fragments":["6C","+"]}))
+
+    def test_traversing_pitch_keeps_its_belays_and_holds_an_uncorroborated_exit(self):
+        from website_pitch_topo import marked_traverse
+        nodes = [(60,90,3),(60,50,3),(18,52,3),(21,15,3),(41,51,3)]
+        cache = {a:[(b,np.rint(np.linspace(nodes[a][:2],nodes[b][:2],52)).astype(int))]
+                 for a,b in [(0,1),(1,2),(2,3)]}
+        net = (nodes,{"1":[0,4]})
+        words = [(np.array(p),w) for p,w in [((60,70),"6b"),((42,50),"iii"),((20,30),"v")]]
+        args = (net,cache,0,"1",["6b","III","V"])
+        frame = np.array([100,100])
+        full = marked_traverse(*args,words,frame)
+        self.assertTrue(full["sequenceComplete"])
+        self.assertEqual(full["traversePitches"],[2])
+        partial = marked_traverse(*args,words[:-1],frame)
+        self.assertFalse(partial["sequenceComplete"])
+        self.assertEqual(len(partial["pitchSegments"]),2)
+        self.assertEqual(partial["pitchSegments"][-1][-1],[.18,.52])
+
+    def test_shared_ring_fork_needs_one_assignment_and_no_unexplained_arm(self):
+        from website_station_forks import fork_paths
+        image = np.zeros((101,91),np.uint8)
+        foot, fork, left, right = (45,92),(45,53),(10,15),(79,12)
+        for top in (left,right):
+            cv2.polylines(image,[np.array([foot,fork,top])],False,1,3)
+        rings = [(*foot,4),(*right,4),(*left,4)]
+        labels = [(24,30,4),(45,73,4)]
+        left_line,right_line = fork_paths(image,rings,labels,4)
+        self.assertEqual([tuple(p[0]) for p in (left_line,right_line)],[foot,foot])
+        self.assertEqual([tuple(p[-1]) for p in (left_line,right_line)],[left,right])
+        self.assertEqual(fork_paths(image,rings,[(45,73,4),(45,61,4)],4),[])
+        cv2.line(image,(45,70),(75,72),1,2)
+        self.assertEqual(fork_paths(image,rings,labels,4),[])
+
+    def test_grade_fragments_share_a_baseline_and_keep_the_printed_suffix(self):
+        from website_panorama import join_grade_fragments
+        size = np.array([100,100])
+        def fragment(text,x,y,w,h):
+            box = (np.array([x,y,x+w,y+h])/100).tolist()
+            return ({"text":text,"box":box},(box,np.ones((h,w),np.uint8)))
+        parts = [fragment("7",3,6,6,10),fragment("+",18,10,5,6),fragment("C",10,10,6,6),
+                 fragment("6a",3,30,12,10),fragment("+",16,42,5,6)]
+        words,samples = join_grade_fragments([p[0] for p in parts],[p[1] for p in parts],size)
+        self.assertEqual([w["text"] for w in words],["7C+","6a","+"])
+        self.assertEqual(words[0]["fragments"],["7","C","+"])
+        self.assertEqual(samples[0][1].shape,(10,20))
+
     def test_failed_pitch_transfer_retains_local_evidence_and_an_already_corroborated_view(self):
         from website_pitch_views import register_pitch_views
         entries=[]

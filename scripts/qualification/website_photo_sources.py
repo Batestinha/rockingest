@@ -74,7 +74,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
         cached=stored_reading(version,'verified_gallery_reading',basis)
         photo_reader=module_revision(('website_photo_sources','read_website_photos','numbered_web_photo','numbered_photo_lines',
             'dashed_line_graph','solid_web_lines','website_panorama',
-            'website_pitch_topo','website_single_pitch','website_station_symbols','website_printed_grades',
+            'website_pitch_topo','website_single_pitch','website_station_symbols','website_station_forks','website_printed_grades',
             'website_rock_faces','rockingest_engine.web_sector_reading','climbing_ingest_worker.numbered_topo',
             'climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence'))
 
@@ -123,7 +123,8 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
                 saved={**reading,**visual}
         if saved is None:
             metadata=set(reading)
-            reading.update(inspect_original(raw,original["original"],g,type_specimens=type_specimens))
+            reading.update(inspect_original(raw,original["original"],g,type_specimens=type_specimens,
+                                            single_pitch_labels=single_by_slot.get(slot,())))
             if slot in single_by_slot and not reading.get("panorama") and "lines" in reading:
                 from website_single_pitch import verify_paths
                 with Image.open(io.BytesIO(raw)) as photo:

@@ -13,7 +13,7 @@ from zipfile import ZipFile
 
 from rockingest_engine import climb_assessment
 from rockingest_engine.db import connect
-from rockingest_engine.web_sector_reading import normalized
+from rockingest_engine.web_sector_reading import caption_rows, described_rocks, normalized, place_name
 from read_website_photos import body
 from website_rock_faces import numbered_name, titled_place
 
@@ -27,9 +27,9 @@ def named_like(name, place):
             or bool(ordinal and numbered_name(name) == ordinal))
 
 
-def location_evidence(docs, faces, bundle):
+def location_evidence(docs, faces, bundle, *, boulders=(), names=None):
     """Photographed faces whose position neither the linked map nor the sector page gives."""
-    if not bundle or not faces:
+    if not bundle or not (faces or boulders):
         return {}
     pages = {d["language"]: d for _, d in docs}
     if set(pages) != {"pt", "en"}:
@@ -50,6 +50,33 @@ def location_evidence(docs, faces, bundle):
         result[place] = {"place": place, "slot": face["slot"], "routes": face["routes"],
                          "photo": face["originalSha256"], "pt": pages["pt"]["originalSha256"],
                          "en": pages["en"]["originalSha256"], "map": meta["sha256"], "markers": len(markers)}
+    for rock in boulders:
+        group, title = rock["subsection"], rock["name"]
+        row_proofs = [(names or {}).get((group,label),{}) for label in rock["routes"]]
+        group_markers = {v.get("marker") for v in row_proofs}
+        if not all(v.get("boulder")==title and v.get("map")==meta["sha256"] for v in row_proofs) or len(group_markers)!=1:
+            continue
+        group_marker, = group_markers
+        title_parts = re.split(r"\s+[–—-]\s+",title,maxsplit=1)
+        if len(title_parts)!=2 or normalized(title_parts[0])!=normalized(group) or group_marker not in markers:
+            continue
+        short = title_parts[1]
+        # A marker for the containing group may list every problem on several
+        # rocks. Its point identifies the individually described main boulder.
+        original_planes = [b["galleryItem"] for b in pages["pt"]["blocks"] if b.get("galleryItem")]
+        main_boulder = described_rocks(pages["pt"]["blocks"]).get(place_name(group),{})
+        other_numbers = {v["label"] for photo in original_planes if photo["index"]+1!=rock["slot"] and
+                         titled_place(photo["title"],group) for v in caption_rows(photo["caption"])}
+        if main_boulder.get("kind")!="boulder" or not other_numbers or other_numbers.intersection(rock["routes"]):
+            continue
+        aliases = (title, short, re.sub(r"^(?:bloco|boulder)\s+(?:de\s+)?","",short,flags=re.I))
+        if (any(named_like(marker,alias) for marker in markers for alias in aliases) or
+                any(COORDINATES.search(b.get("text") or "") for d in pages.values() for b in d["blocks"]
+                    if any(normalized(alias) in normalized(b.get("text") or "") for alias in aliases))):
+            continue
+        result[title] = {"place":title,"kind":"BOULDER","containingMapMarker":group_marker,"slot":rock["slot"],
+                         "routes":rock["routes"],"photo":rock["originalSha256"],"map":meta["sha256"],
+                         "pt":pages["pt"]["originalSha256"],"en":pages["en"]["originalSha256"],"markers":len(markers)}
     return result
 
 
@@ -68,19 +95,29 @@ def check_locations(version, candidates, unlocated, tried):
             if key in tried or not data.get("sourceCaptureClosed"):
                 continue
             climb = data["climb"]
-            cliffs = [v["name"] for v in climb.get("context", []) if v["kind"] == "CLIFF"]
-            if len(cliffs) != 1 or cliffs[0] not in unlocated:
+            rocks = [unlocated[v["name"]] for v in climb.get("context", []) if v["name"] in unlocated and
+                     v["kind"]==unlocated[v["name"]].get("kind","CLIFF")]
+            if len(rocks)!=1:
                 continue
-            proof = unlocated[cliffs[0]]
+            proof, = rocks
+            kind = proof.get("kind","CLIFF")
+            if sum(v["kind"]==kind for v in climb.get("context",[]))!=1:
+                continue
             scope = {p["sha256"] for p in data["scopeManifest"]}
             evidence = {p["sha256"]: p["id"] for p in data["evidence"]}
             if not evidence or not evidence.keys() <= scope or not {proof["pt"], proof["en"]} <= scope:
                 continue
             secondary = unit["kind"] == "climb_verify_absence"
+            if proof.get("kind")=="BOULDER" and (climb.get("kind")!="PROBLEM" or climb.get("printedLabel") not in proof["routes"]
+                                               or scope!={proof["pt"],proof["en"],proof["photo"]}):
+                continue
             reason = (f"The guide's linked map, read on its own, has none of its {proof['markers']} markers named "
                       f"like {proof['place']}." if secondary else
                       f"Neither language of the publisher's sector page gives a position for {proof['place']}; "
                       f"it is shown only on a titled photograph of its routes.")
+            if proof.get("kind")=="BOULDER" and secondary:
+                reason = (f"The linked map lists these problems at {proof['containingMapMarker']}. It supplies no separate point "
+                          f"for the photographed boulder {proof['place']}.")
             answer = {"method": "linked-map-markers" if secondary else "sector-page-text", "sourceEvidence": proof,
                       "assessments": [{"element": "location", "status": "ABSENT", "reason": reason,
                                        "pageIds": list(dict.fromkeys(evidence.values()))}]}

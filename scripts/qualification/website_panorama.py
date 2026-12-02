@@ -202,6 +202,51 @@ def single_grade(glyph):
     return run.stdout.decode().strip()
 
 
+def join_grade_fragments(words, locations, size, *, accept=None):
+    """Reassemble adjacent OCR fragments on one baseline in their original pixel positions."""
+    if not words:
+        return words, locations
+    pixels = np.rint(np.asarray([w["box"] for w in words])*np.tile(size,2)).astype(int)
+    combined, consumed = {}, set()
+    for i in sorted(range(len(words)), key=lambda k:pixels[k,0]):
+        if i in consumed:
+            continue
+        token = words[i]["text"]
+        indices = [i]
+        if re.fullmatch(r"[3-9](?:[abcABC])?",token):
+            x,y,u,v = pixels[i]
+            height = v-y
+            for pattern in ([r"[abcABC]",r"[+-]"] if len(token)==1 else [r"[+-]"]):
+                matches = [j for j in np.flatnonzero((pixels[:,0]>=u) & (pixels[:,0]-u<=.46*height) &
+                           (np.abs(pixels[:,3]-v)<=.22*height) & (pixels[:,1]>=y-.18*height))
+                           if j not in consumed and re.fullmatch(pattern,words[j]["text"])]
+                if len(matches)!=1:
+                    break
+                j, = matches
+                indices.append(j)
+                u = pixels[j,2]
+        if len(indices)==1:
+            continue
+        x,y = pixels[indices,:2].min(axis=0)
+        u,v = pixels[indices,2:].max(axis=0)
+        glyph = np.zeros((v-y,u-x),np.uint8)
+        for j in indices:
+            left,top = pixels[j,:2]-[x,y]
+            part = locations[j][1]
+            glyph[top:top+part.shape[0], left:left+part.shape[1]] |= part
+        box = ([x,y,u,v]/np.tile(size,2)).tolist()
+        token = "".join(words[j]["text"] for j in indices)
+        combined_word = {"box":box,"text":token,"recognized":True,"fragments":[words[j]["text"] for j in indices]}
+        if accept:
+            combined_word = accept(words[i],combined_word,glyph)
+            if combined_word is None:
+                continue
+        combined[i] = (combined_word,(box,glyph))
+        consumed.update(indices[1:])
+    items = [combined.get(i,pair) for i,pair in enumerate(zip(words,locations,strict=True)) if i not in consumed]
+    return [word for word,_ in items], [location for _,location in items]
+
+
 def complete_specimen(actual, specimen):
     """Require each glyph, including a suffix, to be visible at the new location."""
     n,ids,stats,_ = cv2.connectedComponentsWithStats(specimen)
@@ -338,15 +383,23 @@ def repeated_grade(rgb, line, radius, atlas):
             "specimenCorrelation":round(score,3),"method":method}
 
 
-def read_panorama(rgb, reading, legend, atlas=None):
+def read_panorama(rgb, reading, legend, atlas=None, *, single_pitch_labels=(), original_sha=None):
     h,w = rgb.shape[:2]
     width = min(2200,w)
     small = cv2.resize(rgb,(width,round(h*width/w)),interpolation=cv2.INTER_AREA)
     pigments = palette(small,reading["marks"],w)
+    if single_pitch_labels and original_sha:
+        from website_station_forks import shared_station_lines
+        missing = set(single_pitch_labels) - {line["label"] for line in reading["lines"]}
+        forks = shared_station_lines(rgb, reading["marks"], pigments, missing, original_sha)
+        if forks:
+            solved = {line["label"] for line in forks}
+            reading["lines"].extend(forks)
+            reading["held"] = [issue for issue in reading["held"] if issue.get("label") not in solved]
     radius = float(np.median([m["radiusPixels"] for m in reading["marks"]]))
     core = source_ink(rgb,pigments,radius,width)
     locations = type_boxes(rgb,reading["marks"],core)
-    words = read_words(locations)
+    words,locations = join_grade_fragments(read_words(locations),locations,np.array([w,h]))
     atlas = {} if atlas is None else atlas
     labels = {m["label"] for m in reading["marks"] if verified_number(m)}
     single = {v["label"] for v in legend if "," not in v["grade"]}
@@ -367,7 +420,26 @@ def read_panorama(rgb, reading, legend, atlas=None):
         if GRADE.fullmatch(value) and (not word["recognized"] or value.casefold()==word["text"].casefold()):
             if word["recognized"] and value not in atlas:
                 atlas[value] = (glyph.copy(),radius)
+            if word.get("fragments") and label in single_pitch_labels and re.fullmatch(r"[3-9][abc][+-]?",value,re.I):
+                value = value.lower()
             word.update(text=value,recognized=True,printedLabel=label)
+    def confirm_join(prefix, combined, glyph):
+        label = prefix.get("printedLabel")
+        if (label not in single_pitch_labels or combined["fragments"][-1] not in ("+","-")
+                or word_owner(combined["box"],lines,labels,np.array([w,h]),radius)!=label):
+            return None
+        # A crop of the bare prefix can read clearly even when batch OCR garbles
+        # its last letter. Check the full word again on the original pixels.
+        x,y,u,v = np.rint(np.asarray(combined["box"])*[w,h,w,h]).astype(int)
+        patch = rgb[y:v,x:u]
+        original_glyph = ((patch.min(axis=2)>=191)&(np.ptp(patch,axis=2)<37)).astype(np.uint8)
+        value = single_grade(original_glyph)
+        if not re.fullmatch(r"[3-9][abc][+-]",value,re.I) or value.casefold()!=combined["text"].casefold():
+            return None
+        atlas[value.lower()] = (original_glyph,radius)
+        return {**combined,"text":value.lower(),"printedLabel":label}
+
+    words,_ = join_grade_fragments(words,locations,np.array([w,h]),accept=confirm_join)
     for label in sorted(single & labels & by_label.keys()):
         if not any(word.get("printedLabel")==label for word in words):
             candidate = repeated_grade(rgb,by_label[label],radius,atlas)
@@ -384,7 +456,8 @@ def attributed_grades(reading):
     for word in reading["printing"]:
         if word.get("printedLabel"):
             by_label.setdefault(word["printedLabel"],[]).append(word)
-    return {label:{"grade":words[0]["text"],"box":words[0]["box"]} for label,words in by_label.items()
+    return {label:{"grade":words[0]["text"],"box":words[0]["box"],
+                   **({"fragments":words[0]["fragments"]} if words[0].get("fragments") else {})} for label,words in by_label.items()
             if len(words)==1}
 
 

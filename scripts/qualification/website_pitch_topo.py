@@ -71,7 +71,7 @@ def station_rings(rgb, ink, radius):
     return result
 
 
-def ink_graph(rgb, colour, marks):
+def ink_graph(rgb, colour, marks, *, printing=()):
     h,w = rgb.shape[:2]
     channel = {"green":1, "red":0, "blue":2}.get(colour)
     if channel is None:
@@ -117,6 +117,13 @@ def ink_graph(rgb, colour, marks):
                     off=(round(sign*dy*(reach+extension)),round(sign*dx*(reach+extension)))
                     candidate &= np.roll(close,off,axis=(0,1))
             path |= candidate
+    if printing:
+        from website_station_forks import around_lettering
+        boxes = np.zeros((h,w), np.uint8)
+        for word in printing:
+            x,y,u,v = np.rint(np.asarray(word["box"])*[w,h,w,h]).astype(int)
+            cv2.rectangle(boxes, (x-2,y-2), (u+2,v+2), 1, -1)
+        path |= (boxes != 0) & (around_lettering(ink.astype(np.uint8),rgb,radius) != 0)
     path[:2,:]=False;path[-2:,:]=False;path[:,:2]=False;path[:,-2:]=False
     zone = np.full((h,w),-1,np.int16)
     for i,(x,y,r) in enumerate(nodes):
@@ -145,13 +152,15 @@ def ink_graph(rgb, colour, marks):
     return nodes,starts,np.array(starts_at),xx,yy,zone[yy,xx],graph
 
 
-def segment_options(net, start, height):
+def segment_options(net, start, height, *, traverses=False):
     nodes,starts,centers,xx,yy,zones,graph = net
     costs,back = dijkstra(graph, indices=centers[start],return_predecessors=True)
     numbered={n for group in starts.values() for n in group}
     result=[]
     for j,(ex,ey,r) in enumerate(nodes):
-        if j in numbered or ey>nodes[start][1]-.028*height or not np.isfinite(costs[centers[j]]):
+        x,y,_ = nodes[start]
+        lateral = traverses and abs(ex-x) >= max(4*r,.035*height) and abs(ey-y) <= .55*abs(ex-x)
+        if j==start or j in numbered or (ey>y-.028*height and not lateral) or not np.isfinite(costs[centers[j]]):
             continue
         at=centers[j]; chain=[]
         while at!=centers[start] and at>=0 and len(chain)<4500:
@@ -165,12 +174,71 @@ def segment_options(net, start, height):
         if crossed-numbered-{start,j}:
             continue
         line=np.stack((xx[chain],yy[chain]),axis=1)
-        if line[:,1].max()>nodes[start][1]+nodes[start][2]*1.5:
+        if line[:,1].max()>max(y,ey if lateral else y)+nodes[start][2]*1.5:
             continue
-        if line[:,1].min()<ey-max(1.6*r,(nodes[start][1]-ey)*.09):
+        if line[:,1].min()<min(y,ey)-max(1.6*r,(y-ey)*.09):
             continue
         result.append((j,line))
     return result
+
+
+def marked_traverse(net, cache, start, label, grades, words, frame):
+    """Follow repeated numbers through a traverse and keep an unresolved exit as a source hold."""
+    nodes, starts = net[:2]
+    markers = starts[label]
+    radius = nodes[start][2]
+    options = [([start], [], set(), [], [])]
+    longest = []
+    for grade in grades:
+        allowed = {m.group().casefold() for m in GRADE.finditer(grade)}
+        following = []
+        for stops, parts, seen, lettering, sideways in options:
+            before = stops[-1]
+            if before not in cache:
+                cache[before] = segment_options(net,before,frame[1],traverses=True)
+            for after, line in cache[before]:
+                if after in stops:
+                    continue
+                passed = {i for i in markers if i!=start and
+                          np.linalg.norm(line-nodes[i][:2],axis=1).min() <= .9*nodes[i][2]}
+                near = sorted((float(np.linalg.norm(line-p,axis=1).min()),word) for p,word in words)
+                word = near[0][1] if near and near[0][0] <= max(13,2.1*radius) else None
+                dx,dy = line[-1]-line[0]
+                lateral = abs(dx)>=4*radius and abs(dy)<=.55*abs(dx)
+                if lateral and not (passed or word in allowed):
+                    continue
+                following.append(([*stops,after],[*parts,line],seen|passed,
+                                  [*lettering,(word,word in allowed)],[*sideways,lateral]))
+                if len(following)>96:
+                    return None
+        if not following:
+            break
+        options = following
+        identified = [o for o in options if any(o[4]) and o[2]]
+        if identified:
+            longest = identified
+    if not longest:
+        return None
+    rank = lambda o: (len(o[2]), sum(hit for _,hit in o[3]))
+    best = max(map(rank,longest))
+    candidates = [o for o in longest if rank(o)==best]
+    stops,parts,seen,words_on_line,lateral = candidates[0]
+    # A fork beyond the last number needs its own corroboration. Record only
+    # the common, identified prefix if the source cannot assign the exit.
+    length = next((i for i in range(len(parts)) if any(o[0][i+1]!=stops[i+1] for o in candidates)),len(parts))
+    while length and not any(np.linalg.norm(parts[length-1]-nodes[i][:2],axis=1).min()<=.9*nodes[i][2]
+                             for i in seen) and not all(hit for _,hit in words_on_line[:length]):
+        length -= 1
+    if not length or not any(lateral[:length]):
+        return None
+    segments = [simplified(part,frame) for part in parts[:length]]
+    return {"pitchSegments":segments, "gradeWitnesses":[word for word,_ in words_on_line[:length]],
+            "sequenceComplete":length==len(grades) and len(candidates)==1 and all(hit for _,hit in words_on_line),
+            "traversePitches":[i for i,v in enumerate(lateral[:length],1) if v]}
+
+
+def simplified(line, frame):
+    return (cv2.approxPolyDP(line.astype(np.float32),.85,False).reshape(-1,2)/frame).round(7).tolist()
 
 
 def pitch_lines(rgb, reading, legend):
@@ -189,6 +257,7 @@ def pitch_lines(rgb, reading, legend):
         if not marks or not (net:=ink_graph(small,colour,marks)):
             continue
         nodes,starts,*_=net;cache={}
+        pending = []
         for lab,parts in sequences.items():
             if lab not in starts:
                 continue
@@ -209,14 +278,35 @@ def pitch_lines(rgb, reading, legend):
                         steps.append((target,[*segments,line],score+int(credit),[*witnesses,min(hits)[1] if credit else None]))
                 options=steps if len(steps)<=96 else []
             if not options:
+                if len(starts[lab])>1:
+                    pending.append(lab)
                 continue
             best=max(v[2] for v in options);chosen=[v for v in options if v[2]==best]
             if len(chosen)!=1:
+                if len(starts[lab])>1:
+                    pending.append(lab)
                 continue
             _,parts_ink,_,witness=chosen[0];frame=np.array([w,h])
-            segments=[(cv2.approxPolyDP(v.astype(np.float32),.85,False).reshape(-1,2)/frame).round(7).tolist() for v in parts_ink]
+            segments=[simplified(v,frame) for v in parts_ink]
             points=segments[0]+[p for segment in segments[1:] for p in segment[1:]]
             results.append({"label":lab,"colour":colour,"points":points,"recipe":RECIPE,
                             "sourceAnchors":[points[0]],"pitchSegments":segments,"printedPitchGrades":parts,
                             "gradeWitnesses":witness,"originalSha256":reading["originalSha256"]})
+        if pending and (enhanced:=ink_graph(small,colour,marks,printing=reading.get("printing",()))):
+            cache = {}
+            frame = np.array([w,h])
+            for lab in pending:
+                start = max(enhanced[1][lab],key=lambda i:enhanced[0][i][1])
+                observed = marked_traverse(enhanced,cache,start,lab,sequences[lab],words,frame)
+                if not observed:
+                    continue
+                segments = observed["pitchSegments"]
+                points = segments[0]+[p for segment in segments[1:] for p in segment[1:]]
+                if observed["sequenceComplete"]:
+                    results.append({**observed,"label":lab,"colour":colour,"points":points,
+                                    "recipe":"repeated-number-traverse-v1","sourceAnchors":[points[0]],
+                                    "printedPitchGrades":sequences[lab],"originalSha256":reading["originalSha256"]})
+                else:
+                    reading["held"].append({"label":lab,"colour":colour,"code":"unresolved_traverse_continuation",
+                                      "point":points[-1],"originalSha256":reading["originalSha256"],**observed})
     return results
