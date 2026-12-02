@@ -119,6 +119,7 @@ def audit(args):
     changed=[]
     unchanged=0
     backgrounds=[]
+    refresh=[]
     for cid in prior_ids & heads.keys():
         now=drawings(records[cid])
         for key,(a,bg) in drawings(old[cid]).items():
@@ -129,6 +130,17 @@ def audit(args):
                 unchanged+=1
                 if clean["sha256"]!=bg["sha256"]:
                     backgrounds.append([cid,*key])
+                    with photo(clean) as repaired:
+                        size=repaired.size
+                    frame=np.array([1000,round(1000*size[1]/size[0])])
+                    accepted=np.array([[p["x"],p["y"]] for p in a["points"]])*frame
+                    item={"climbId":cid,"number":key[1],"receiverOriginalSha256":key[0],
+                          "previousBackground":bg["sha256"],"currentBackground":clean["sha256"]}
+                    publication_check(item,args,body,media,clean,cid,size,accepted,frame,9,tapes)
+                    pub=item.get("publication",{})
+                    item["passed"]=bool(pub.get("inkError") is not None and
+                          max(pub["inkError"],pub["bottomAnchorError"])<=9 and item.get("nativeRecording",{}).get("passed"))
+                    refresh.append(item)
     rows=[]
     for spec in specs:
         place,number=spec["place"],spec["number"]
@@ -202,7 +214,9 @@ def audit(args):
             "newGuideIds":sorted(c for c in heads.keys()-prior_ids if records[c]["kind"]!="PITCH"),
             "missingPriorIds":sorted(prior_ids-heads.keys()),"priorFullPasses":len(prior_full),"lostPriorPasses":lost_full,
             "unchangedPriorTraces":unchanged,"changedPriorTraces":changed,"changedPriorBackgrounds":backgrounds,
-            "firstMilestonePassed":passed==TARGETS and ledger["received"]>=62 and not (prior_ids-heads.keys()) and not changed and not lost_full}
+            "refreshedBackgroundChecks":refresh,
+            "firstMilestonePassed":passed==TARGETS and ledger["received"]>=62 and not (prior_ids-heads.keys())
+                  and not changed and not lost_full and all(v["passed"] for v in refresh)}
 
 
 if __name__=="__main__":
@@ -218,6 +232,6 @@ if __name__=="__main__":
     if args.record_version:
         from record_publication_checks import record_views
         record_views(args.record_version,result["reference"],result["checked"],json.loads(args.snapshot.read_bytes()))
-    print(json.dumps({k:v for k,v in result.items() if k not in ("checked","changedPriorBackgrounds")}))
+    print(json.dumps({k:v for k,v in result.items() if k not in ("checked","changedPriorBackgrounds","refreshedBackgroundChecks")}))
     raise SystemExit(0 if result["firstMilestonePassed"] else 1)
 
