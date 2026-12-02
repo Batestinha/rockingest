@@ -187,8 +187,9 @@ def audit(args):
             if expected_grade:=spec.get("grade"):
                 row["gradePassed"]=expected_grade in grades
             elif "photoGrade" in spec:
-                row["gradePassed"]=(not any(grades) and any(f["kind"]=="unclear" and f["printed"]==spec["catalogueGrade"]
-                                  for f in rec.get("sourceGradeFindings",[])) and "location" in omitted)
+                row["gradePassed"]=(not any(grades) and any(f["kind"]=="unclear" and f["printed"]==spec["photoGrade"]
+                                  and f.get("entryGrade")==spec["catalogueGrade"] for f in rec.get("sourceGradeFindings",[]))
+                                  and "location" in omitted)
             else:
                 row["gradePassed"]=True
             original=blobs.read(spec["originalSha256"])
