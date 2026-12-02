@@ -11,6 +11,7 @@ import re
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
+from bs4 import BeautifulSoup
 from rockingest_engine import climb_assessment
 from rockingest_engine.db import connect
 from rockingest_engine.web_sector_reading import caption_rows, described_rocks, normalized, place_name
@@ -37,7 +38,8 @@ def location_evidence(docs, faces, bundle, *, boulders=(), names=None):
     with ZipFile(bundle) as z:
         meta = json.loads(z.read("manifest.json"))
         raw = body(z, meta["sha256"])
-    markers = [m.findtext("{*}name", "") for m in ElementTree.fromstring(raw).findall(".//{*}Placemark")]
+    places=ElementTree.fromstring(raw).findall(".//{*}Placemark")
+    markers = [m.findtext("{*}name", "") for m in places]
     result = {}
     for place, face in faces.items():
         if face.get("markerName") or "routes" not in face:
@@ -52,6 +54,27 @@ def location_evidence(docs, faces, bundle, *, boulders=(), names=None):
                          "en": pages["en"]["originalSha256"], "map": meta["sha256"], "markers": len(markers)}
     for rock in boulders:
         group, title = rock["subsection"], rock["name"]
+        if rock.get("standaloneTitle"):
+            matches=[m for m in places if named_like(m.findtext("{*}name",""),group)]
+            if len(matches)!=1 or any(named_like(name,title) for name in markers):
+                continue
+            legends=BeautifulSoup(matches[0].findtext("{*}description",""),"html.parser")
+            for br in legends.find_all("br"):
+                br.replace_with("\n")
+            registered={r["label"] for r in caption_rows(legends.get_text())}
+            if not registered or registered.intersection(rock["routes"]):
+                continue
+            if any(COORDINATES.search(b.get("text") or "") for d in pages.values() for b in d["blocks"]
+                   if normalized(title) in normalized(b.get("text") or "")):
+                continue
+            # RockSuite represents the physical rock climbed by a roped route
+            # as a CLIFF, including when its literal source name says Boulder.
+            result[title]=dict(place=title,kind="CLIFF" if rock["climbKind"]=="ROUTE" else "BOULDER",
+                    climbKind=rock["climbKind"],routes=rock["routes"],
+                    containingMapMarker=matches[0].findtext("{*}name"),containingMapNumbers=sorted(registered),
+                    photo=rock["originalSha256"],map=meta["sha256"],slot=rock["slot"],
+                    pt=pages["pt"]["originalSha256"],en=pages["en"]["originalSha256"],markers=len(markers))
+            continue
         row_proofs = [(names or {}).get((group,label),{}) for label in rock["routes"]]
         group_markers = {v.get("marker") for v in row_proofs}
         if not all(v.get("boulder")==title and v.get("map")==meta["sha256"] for v in row_proofs) or len(group_markers)!=1:
@@ -108,16 +131,17 @@ def check_locations(version, candidates, unlocated, tried):
             if not evidence or not evidence.keys() <= scope or not {proof["pt"], proof["en"]} <= scope:
                 continue
             secondary = unit["kind"] == "climb_verify_absence"
-            if proof.get("kind")=="BOULDER" and (climb.get("kind")!="PROBLEM" or climb.get("printedLabel") not in proof["routes"]
+            if proof.get("containingMapMarker") and (climb.get("kind")!=proof.get("climbKind","PROBLEM") or climb.get("printedLabel") not in proof["routes"]
                                                or scope!={proof["pt"],proof["en"],proof["photo"]}):
                 continue
             reason = (f"The guide's linked map, read on its own, has none of its {proof['markers']} markers named "
                       f"like {proof['place']}." if secondary else
                       f"Neither language of the publisher's sector page gives a position for {proof['place']}; "
                       f"it is shown only on a titled photograph of its routes.")
-            if proof.get("kind")=="BOULDER" and secondary:
-                reason = (f"The linked map lists these problems at {proof['containingMapMarker']}. It supplies no separate point "
-                          f"for the photographed boulder {proof['place']}.")
+            if proof.get("containingMapMarker") and secondary:
+                reason = (f"The linked map lists {', '.join(proof['containingMapNumbers'])} at {proof['containingMapMarker']}."
+                          if "containingMapNumbers" in proof else f"The linked map lists these problems at {proof['containingMapMarker']}.")
+                reason += f" It supplies no separate point for the photographed boulder {proof['place']}."
             answer = {"method": "linked-map-markers" if secondary else "sector-page-text", "sourceEvidence": proof,
                       "assessments": [{"element": "location", "status": "ABSENT", "reason": reason,
                                        "pageIds": list(dict.fromkeys(evidence.values()))}]}

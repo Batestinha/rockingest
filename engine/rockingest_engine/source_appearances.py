@@ -14,6 +14,13 @@ def trace(db, version, resource, source, geometry, issues):
     return str(row['id'])
 
 
+def absent(db,version,resource,evidence):
+    row=requirements.require(db,version,resource,'source_appearance_visibility',evidence)
+    if row['state']!='absent':
+        requirements.finish(db,row['id'],'absent',receipt=evidence)
+    return str(row['id'])
+
+
 def inventory(db, version, section, entries, unresolved, *, basis, stage):
     """Replace the current pointer atomically. Keep previous readings and proofs addressable."""
     data = {'section':section, 'entries':entries, 'unresolved':unresolved, 'basis':basis, 'stage':stage}
@@ -43,6 +50,10 @@ def report(db, source, version=None, *, offset=0, limit=50, section=None):
             for r in db.execute("""SELECT resource_key,input,receipt FROM climb_requirements
                 WHERE version_id=%s AND kind='source_appearance_publication' AND state='verified'
                 ORDER BY updated_at""",(version,))}
+    absence_ids=[v['visibilityRequirementId'] for row in rows for v in row['appearances'] if v.get('visibilityRequirementId')]
+    absences={str(r['id']):r['receipt'] for r in db.execute("""SELECT id,receipt FROM climb_requirements
+             WHERE version_id=%s AND kind='source_appearance_visibility' AND state='absent' AND id=ANY(%s::uuid[])""",
+             (version,absence_ids))} if absence_ids else {}
     latest = db.execute('SELECT publication_observation FROM climb_reconciliation WHERE source_id=%s',(source,)).fetchone()
     observed = (latest or {}).get('publication_observation') or {}
     if observed.get('sourceVersion')!=str(version):
@@ -57,11 +68,19 @@ def report(db, source, version=None, *, offset=0, limit=50, section=None):
                 view.get('cleanPhoto',{}).get('verificationId'),delivery['payload_sha256'] if delivery else None))
             published=observed.get('publishedDrawings',{}).get(row.get('climbId'),[])
             view['publicationCheck']=proof if proof and [proof.get('publishedRevisionId'),proof['publishedSha256']] in published else None
+            if view.get('visibility')=='absent':
+                drawn=observed.get('drawnSourcePhotos',{}).get(row.get('climbId'))
+                proof=absences.get(view.get('visibilityRequirementId')) or {}
+                receiver_photo=proof.get('receiverOriginalSha256')
+                view['absenceChecked']=bool(proof==view.get('visibilityEvidence') and proof.get('originalSha256')==view['originalSha256']
+                    and proof.get('number')==view['number'] and proof.get('subjectId')==row.get('subjectId') and receiver_photo and drawn is not None
+                    and None not in drawn and receiver_photo not in drawn)
         omission=observed.get('verifiedOmissions',{}).get(row.get('climbId'),{})
         if row.get('namedVariant') and not views and omission.get('element')=='line':
             row['verifiedLineOmission']=omission
         row['allViewsChecked']=bool(delivery and not row.get('assemblyErrors') and
-            (row.get('verifiedLineOmission') or (views and all(v['publicationCheck'] for v in views))))
+            (row.get('verifiedLineOmission') or (any(v['publicationCheck'] for v in views) and
+                all(v['publicationCheck'] or v.get('absenceChecked') for v in views))))
         groups.setdefault(row.get('subjectId') or row.get('sourceRowKey') or (row['section'],row['place'],row['number'],row['name']),[]).append(row)
     overview_subjects={}
     for row in rows:

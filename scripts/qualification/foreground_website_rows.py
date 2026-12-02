@@ -30,6 +30,8 @@ from website_illustrations import printed_access_map
 from website_printed_grades import grade_key, registered_grades
 from website_clean_photo import prepare as prepare_photos
 from website_rock_faces import captioned_boulders, marked_faces
+from website_ascending_stations import add_dashed_drawing
+from website_plate_evidence import refine_plates, standalone_boulders
 from website_unnamed import check_names, name_evidence
 from website_unlocated import check_locations, location_evidence
 from rockingest_engine import source_appearances
@@ -420,6 +422,15 @@ def run(args):
         plates = checked_plates(args.gallery_readings, (hashlib.sha256(manifest_bytes).hexdigest(), manifest),
                                 primary[1], supplement, archive=archive, supplement_sha=args.gallery_supplement_sha256,
                                 source_sha=args.sha256,audit_directory=args.photo_audit_dir,entries=checked,version=args.version_id)
+        def original_rgb(slot):
+            plate=plates[slot]
+            source=supplement if plate["supplementReceipt"] else archive
+            with Image.open(io.BytesIO(body(source,plate["original"]["original"]))) as image:
+                return np.asarray(image.convert("RGB"))
+        refine_plates(plates,original_rgb,version=args.version_id)
+        if args.photo_audit_dir:
+            for slot,plate in plates.items():
+                (args.photo_audit_dir/f"slot-{slot:02d}.json").write_text(json.dumps(plate["reading"],ensure_ascii=False)+"\n")
     with connect() as db, ZipFile(blobs.path(args.sha256)) as archive, (
             ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as supplement:
         archive_pages = {d["url"]:(*register_page(db, version, d, index), {b["key"]:b for b in d["blocks"]})
@@ -438,7 +449,12 @@ def run(args):
                                        "sourceUrl":staged["url"], **plate["supplementReceipt"]})
         photographed = marked_faces(args.linked_map, photo_archive, args.sha256, primary[1], checked, plates)
         named_boulders=captioned_boulders([d for _,d in docs],checked,plates)
-        unnamed = name_evidence(archive, docs, checked, photographed, plates, args.linked_map,boulders=named_boulders)
+        named_boulders.extend(standalone_boulders([d for _,d in docs],checked,plates))
+        unnamed = name_evidence(archive, docs, [*checked,*readings["legendOnlyReadings"]], photographed, plates,
+                                args.linked_map,boulders=named_boulders)
+        for row in inventory:
+            if proof:=unnamed.get((row["place"],row["number"])):
+                row["sourceNameOmission"]=proof
         unlocated = location_evidence(docs, photographed, args.linked_map,boulders=named_boulders,names=unnamed)
         context, sector_id = physical_context(db, version, page, unit, primary[1], counts,
                                               {entry["place"] for entry in readings["tableClimbs"]},photographed,named_boulders)
@@ -505,6 +521,16 @@ def run(args):
                 e, subject = staged
                 identities[(entry["place"],entry["label"],entry["name"])]=subject
                 gallery_subjects.append(subject)
+                if proof := unnamed.get((entry["place"], entry["label"])):
+                    unnamed_by_subject[subject] = proof
+                for ref in entry["legends"]:
+                    locator=ref["citation"]
+                    source_page,source_unit,_=archive_pages[locator["sourceUrl"]]
+                    cite=semantics.citation(source_page,ref["quote"])
+                    cite["locator"].update(sourceBlock=locator,gallerySlot=ref["slot"],printedLabel=ref["label"])
+                    fields_for(db,version,source_unit,e,subject,cite,{"source_listing":{"#":ref["label"],
+                               "Sub Sector":entry["place"],"Route Name":ref["name"] or "?","Grade":ref["grade"]}},
+                               counts,placement=f"{locator['sourceUrl']}#gallery-{ref['slot']}")
                 if parent["kind"] in ("cliff","boulder"):
                     source_rocks[subject]={"sourceSubjectId":parent["sourceSubjectId"],"name":parent["name"],
                                            "kind":parent["kind"],"citation":parent["citation"]}
@@ -522,6 +548,7 @@ def run(args):
                 rgb = np.asarray(im.convert("RGB"))
             for e, subject, ref, marks in by_subject:
                 cite, values = visual_fields(photo, plate, ref, marks, rgb)
+                add_dashed_drawing(photo,plate["reading"],ref,marks,rgb,cite,values)
                 if "topo_line" in values:
                     geometry[(subject,slot,ref["label"])]=values["topo_line"]["geometry"]
                 fields_for(db, version, image_unit, e, subject, cite, values, counts, placement=photo["sha256"])

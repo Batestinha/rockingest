@@ -12,6 +12,7 @@ from foreground_media import proof_unit
 from numbered_web_photo import colour_mask
 from website_photo_sources import ink_coverage
 from website_single_pitch import RECIPE as STATION_RECIPE
+from website_ascending_stations import printed_coverage
 
 
 def station_interior(rgb, reading, word):
@@ -53,10 +54,10 @@ def station_interior(rgb, reading, word):
 def solid_plate_mask(rgb, reading, grades, group):
     """Account for the whole printed overlay even when a neighboring fork is held."""
     from rockingest_engine.web_sector_reading import caption_rows
-    from website_printed_grades import grade_key
+    from website_printed_grades import GRADE, grade_key
     printing = reading.get("printing",[])
     words = [word for word in printing if word["recognized"] or not station_interior(rgb,reading,word)]
-    if not words or not all(word["recognized"] for word in words):
+    if not words or not all(word["recognized"] or word.get("cleanupGrade") for word in words):
         raise ValueError("Unresolved printed caption on numbered photograph")
     marks = reading["marks"]
     labels = {m.get("label") for m in marks}
@@ -64,19 +65,30 @@ def solid_plate_mask(rgb, reading, grades, group):
     counts = Counter(v["label"] for v in printed)
     # A number can be unreadable even when the entire printed grade list is
     # independently accounted for. Only verified numbers may own drawings.
-    observed = Counter(grade_key(word["text"]) for word in words)
+    observed = Counter(word.get("cleanupGrade") or grade_key(word["text"]) for word in words)
     # Text independently localized at one route can differ from the catalogue.
     # It is the observed text that needs removing, including a differing suffix.
     observed_boxes = {(tuple(word["box"]),grade_key(word["text"])) for word in words}
     actual = {label:grade_key(word["grade"]) for label,word in grades.items()
               if (tuple(word["box"]),grade_key(word["grade"])) in observed_boxes}
     expected = [(v["label"],actual.get(v["label"],grade_key(v["grade"]))) for v in printed]
+    # Some captions put a grade at the end of the name cell and leave the
+    # grade cell blank. Check that interpretation against the complete glyph
+    # inventory. This test is confined to background cleanup.
+    by_label={v["label"]:(v["name"] or "").split() for v in printed}
+    alternatives=[(label,parts[-1] if grade=="?" and (parts:=by_label[label]) and GRADE.fullmatch(parts[-1])
+                           else grade) for label,grade in expected]
+    if Counter(grade for _,grade in alternatives)==observed:
+        expected=alternatives
     complete = all(n==1 for n in counts.values()) and Counter(value for _,value in expected)==observed
     if not all(counts[n] == 1 for n in labels if n is not None) or (None in labels and not complete):
         raise ValueError("Unresolved number in full photograph overlay")
     required = Counter(value for label,value in expected if label in labels)
-    if required-observed:
-        raise ValueError("Incomplete printed grade inventory for full photograph")
+    if missing:=required-observed:
+        from website_plate_evidence import grade_instances_accounted
+        if (reading.get("visibleRoster",{}).get("originalSha256")!=reading.get("originalSha256")
+                or not all(observed[value] and grade_instances_accounted(rgb,value,words) for value in missing)):
+            raise ValueError("Incomplete printed grade inventory for full photograph")
     lines = {v["label"]:v for v in reading["lines"]}
     requested = [v.get("label") for v in group["lines"]]
     from numbered_web_photo import verified_number
@@ -162,7 +174,7 @@ def solid_plate_mask(rgb, reading, grades, group):
         pad = max(2,round(.15*radius))
         cv2.rectangle(mask,(x0-pad,y0-pad),(x1+pad,y1+pad),255,-1)
     for n in requested:
-        if ink_coverage(rgb,lines[n]["points"],lines[n]["colour"])<.98:
+        if printed_coverage(rgb,lines[n],reading)<.98:
             raise ValueError("Accepted path no longer follows the printed ink")
     return mask
 
@@ -277,6 +289,8 @@ def clean(original, group, plate, grades):
 def preparation_key(asset, group, reading, grades):
     basis={key:reading.get(key) for key in ("originalSha256","pixels","marks","printing","lines","held",
                                             "singlePitchCheck","caption","panorama","detectorRecipe")}
+    if reading.get("visibleRoster"):
+        basis["visibleRoster"]=reading["visibleRoster"]
     return climb_topos.wire_digest(["website-clean-photo-v2",asset,group["pages"],group["lines"],basis,grades])
 
 

@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 
 from rockingest_engine import climb_assessment
 from rockingest_engine.db import connect
-from rockingest_engine.web_sector_reading import caption_rows, normalized
+from rockingest_engine.web_sector_reading import caption_rows, described_rocks, normalized, place_name
 from read_website_photos import body
 
 
@@ -31,8 +31,55 @@ def raw_rows(archive, doc):
     return tables
 
 
+def roster_name_omission(entry, pages, plates, english, descriptions, rock, map_sha):
+    """Read the name column independently of the grade on this exact numbered entry."""
+    place, label = entry["place"], entry["label"]
+    if entry.get("name") or not re.fullmatch(r"\d+(?:\.\d+)*", label):
+        return None
+    aliases = {normalized(place), normalized("Boulder "+place), normalized("Bloco "+place)}
+    markers = [key for key in descriptions if normalized(key) in aliases]
+    if len(markers) != 1 or len(descriptions[markers[0]]) != 1:
+        return None
+    numeral = re.compile(r"^\s*"+re.escape(label)+r"\s+")
+    row_text = re.compile(numeral.pattern+r"\?\s+(.+?)\s*$")
+    map_rows = [line for line in descriptions[markers[0]][0].splitlines() if numeral.match(line)]
+    if len(map_rows) != 1 or not (value := row_text.fullmatch(map_rows[0])):
+        return None
+    grade = value[1]
+    placements = defaultdict(set)
+    photos = set()
+    for ref in entry["legends"]:
+        slot = ref["slot"]
+        plate = plates.get(slot)
+        if not plate or ref.get("name") or ref["label"] != label or ref["slug"] != plate["gallery"]["slug"]:
+            return None
+        rows = [line for line in plate["gallery"]["caption"].splitlines() if numeral.match(line)]
+        if (len(rows)!=1 or not (match:=row_text.fullmatch(rows[0])) or match[1]!=grade or
+                not (citation:=row_text.fullmatch(ref["quote"])) or citation[1]!=grade):
+            return None
+        placements[slot].add(ref["citation"]["language"])
+        photos.add(plate["reading"]["originalSha256"])
+    if not photos or any(langs != set(pages) for langs in placements.values()):
+        return None
+    table = entry.get("table", [])
+    identifiers = {r["publisherRecord"]["sourceRowId"] for r in table}
+    if table:
+        if (len(identifiers) != 1 or {r["citation"]["language"] for r in table} != set(pages)
+                or any((r["fields"]["Route Name"],r["fields"]["Grade"]) != ("?",grade) for r in table)):
+            return None
+    elif len(photos) < 2:
+        return None
+    if english and english != [("?",grade)]:
+        return None
+    # A name column belongs to the publisher's entry even if the physical
+    # rock has not yet been established. Keep those claims independent.
+    return dict(place=place,catalogueRoster=True,**({"boulder":rock} if rock else {}),label=label,grade=grade,pt=pages["pt"]["originalSha256"],
+                en=pages["en"]["originalSha256"],photos=sorted(photos),photo=sorted(photos)[0],
+                map=map_sha,marker=markers[0],sourceRowId=next(iter(identifiers),None))
+
+
 def name_evidence(archive, docs, entries, faces, plates, bundle, *, boulders=()):
-    if not bundle or not (faces or boulders):
+    if not bundle:
         return {}
     pages = {d["language"]: d for _, d in docs}
     if set(pages) != {"pt", "en"}:
@@ -53,7 +100,7 @@ def name_evidence(archive, docs, entries, faces, plates, bundle, *, boulders=())
     result = {}
     for entry in entries:
         place, label = entry["place"], entry["label"]
-        if entry["name"] or place not in faces or not re.fullmatch(r"\d+", label):
+        if entry["name"] or not entry.get("table") or place not in faces or not re.fullmatch(r"\d+", label):
             continue
         face = faces[place]
         values = {(r["fields"]["Route Name"], r["fields"]["Grade"]) for r in entry["table"]}
@@ -73,7 +120,7 @@ def name_evidence(archive, docs, entries, faces, plates, bundle, *, boulders=())
                 any(r["name"] or r["slot"] != face["slot"] or r["label"] != label for r in refs)):
             continue
         pattern = re.compile(r"^\s*" + re.escape(label) + r"\s+\?\s+" + re.escape(grade) + r"\s*$")
-        marker = face["markerName"]
+        marker = face.get("markerName")
         if len(descriptions[marker]) != 1 or not any(pattern.fullmatch(line) for line in descriptions[marker][0].splitlines()):
             continue
         plate = plates[face["slot"]]
@@ -92,41 +139,25 @@ def name_evidence(archive, docs, entries, faces, plates, bundle, *, boulders=())
             sourceRowId=entry["table"][0]["publisherRecord"]["sourceRowId"])
         if missing_names:
             result[(place,label)]["publisherNameStatement"] = missing_names[0]
-    for rock in boulders:
-        place = rock["subsection"]
-        rows = [e for e in entries if e["place"]==place and e["label"] in rock["routes"]]
-        marker_names = [name for name in descriptions if normalized(name) in
-                        {normalized(place),normalized("Boulder "+place),normalized("Bloco "+place)}]
-        if len(marker_names)!=1 or len(descriptions[marker_names[0]])!=1 or len(rows)!=len(rock["routes"]):
+    parents = {(rock["subsection"],label):rock["name"] for rock in boulders for label in rock["routes"]}
+    described = described_rocks(pages["pt"]["blocks"])
+    for entry in entries:
+        place, label = entry["place"], entry["label"]
+        parent = parents.get((place,label))
+        if not parent and described.get(place_name(place),{}).get("kind")!="boulder":
             continue
-        marker, = marker_names
-        map_lines = descriptions[marker][0].splitlines()
-        plate = plates[rock["slot"]]
-        caption = list(caption_rows(plate["gallery"]["caption"]))
-        for row in rows:
-            label = row["label"]
-            original = english[(place,label)]
-            same_row = {v["publisherRecord"]["sourceRowId"] for v in row["table"]}
-            if (row["name"] or not re.fullmatch(r"\d+",label) or len(same_row)!=1 or
-                    {v["citation"]["language"] for v in row["table"]}!=set(pages) or
-                    any(v["fields"]["Route Name"]!="?" or v["fields"]["Grade"]!="?" for v in row["table"]) or
-                    (original and original!=[("?","?")])):
-                continue
-            numbered_map_row = re.compile(r"^\s*"+re.escape(label)+r"\s+\?\s+\?\s*$")
-            numbered_rows = [line for line in map_lines if re.match(r"^\s*"+re.escape(label)+r"\s+",line)]
-            if (len(numbered_rows)!=1 or not numbered_map_row.fullmatch(numbered_rows[0]) or
-                    [(v["name"],v["grade"]) for v in caption if v["label"]==label]!=[(None,"?")]):
-                continue
-            result[place,label] = dict(place=place,boulder=rock["name"],label=label,grade="?",
-                                       pt=pages["pt"]["originalSha256"],en=pages["en"]["originalSha256"],
-                                       photo=rock["originalSha256"],map=meta["sha256"],marker=marker,
-                                       sourceRowId=same_row.pop())
+        if any(r["label"]==label and r["name"] for _,doc in docs for block in doc["blocks"]
+               if (g:=block.get("galleryItem")) and normalized(place) in normalized(g["title"])
+               for r in caption_rows(g["caption"])):
+            continue
+        if proof := roster_name_omission(entry,pages,plates,english[place,label],descriptions,parent,meta["sha256"]):
+            result[place,label] = proof
     return result
 
 
 def check_names(version, candidates, readings, tried):
     by_id = {c["id"]:proof for c in candidates if (proof:=readings.get(c["subjectId"])) and
-             "name" in c["missing"] and ("boulder" in proof or c["missing"]==["name"])}
+             "name" in c["missing"] and (proof.get("catalogueRoster") or "boulder" in proof or c["missing"]==["name"])}
     if not by_id:
         return False
     with connect() as db:
@@ -158,12 +189,16 @@ def check_names(version, candidates, readings, tried):
                 done=True
                 continue
             rock = proof.get("boulder",proof["place"])
-            kind = "BOULDER" if "boulder" in proof else "CLIFF"
+            kind = "BOULDER" if "boulder" in proof or proof.get("catalogueRoster") else "CLIFF"
             context = [v for v in climb.get("context", []) if v["kind"]==kind and v["name"]==rock]
-            originals = {proof["pt"], proof["en"], proof["photo"]}
+            photos = set(proof.get("photos",[proof["photo"]]))
+            originals = {proof["pt"], proof["en"]} | photos
             scope = {p["sha256"] for p in data["scopeManifest"]}
             evidence = {p["sha256"]:p["id"] for p in data["evidence"]}
-            if len(context) != 1 or scope != originals or not evidence or not evidence.keys() <= originals:
+            identity=(len(context)==1 or (proof.get("catalogueRoster") and "boulder" not in proof and
+                       not climb.get("context") and proof.get("sourceRowId")))
+            if (not identity or not {proof["pt"],proof["en"]} <= scope or not scope & photos
+                    or not scope <= originals or not evidence or not evidence.keys() <= scope):
                 continue
             secondary = unit["kind"] == "climb_verify_absence"
             if kind=="BOULDER" and (climb.get("kind")!="PROBLEM" or climb.get("printedLabel")!=proof["label"]):
@@ -174,8 +209,9 @@ def check_names(version, candidates, readings, tried):
                      "The Portuguese source table, its catalogue row and the numbered photo legend")
             if kind=="BOULDER":
                 basis = ("The numbered photo caption and independently captured map roster" if secondary
-                         else "The publisher's bilingual catalogue rows")
-            reason = f"{basis} identify {rock} route {proof['label']} with a question mark in the name column."
+                         else "The publisher's bilingual catalogue rows" if proof.get("sourceRowId")
+                         else "The bilingual gallery captions on distinct original photographs")
+            reason = f"{basis} identify the {rock} entry numbered {proof['label']} with a question mark in the name column."
             answer = {"method": ("numbered-caption-and-kml" if kind=="BOULDER" else "original-html-and-kml")
                       if secondary else "publisher-row-and-gallery",
                       "sourceEvidence": proof, "assessments": [{"element":"name", "status":"ABSENT",

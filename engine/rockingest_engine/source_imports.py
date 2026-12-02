@@ -22,7 +22,7 @@ WORKER_LOCK = 'rockingest-deterministic-reader'
 PEER_ORIGINS = ('ROCKINGEST_SYSTEM_SUBMITTER_ORIGIN','ROCKDB_APPROVED_DELIVERY_ORIGIN','ROCKDB_SOURCE_COPY_ORIGIN')
 
 
-SHARED_MODULES=('rockingest_engine.source_readers','rockingest_engine.source_appearances',
+SHARED_MODULES=('rockingest_engine.source_readers','rockingest_engine.source_appearances','rockingest_engine.climb_publication',
     'rockingest_engine.climb_assembly','rockingest_engine.climb_assets','rockingest_engine.climb_topos',
     'foreground_delivery','foreground_verified_text','foreground_media','numbered_photo_lines','dashed_line_graph')
 PDF_MODULES=('rockingest_engine.source_pdf_reader','foreground_boulder_guide','numbered_boulder_pdf',
@@ -31,7 +31,7 @@ WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','websi
     'website_pitch_topo','website_pitch_views','website_single_pitch','website_panorama','website_station_symbols','website_station_forks',
     'website_printed_grades','website_clean_photo','website_rock_faces','foreground_website_rows','read_sector_website',
     'website_entry_inventory','website_illustrations','website_linked_map','website_pitch_records','website_unlocated',
-    'website_unnamed','rockingest_engine.web_sector_reading','rockingest_engine.source_web_capture',
+    'website_unnamed','website_plate_evidence','website_ascending_stations','rockingest_engine.web_sector_reading','rockingest_engine.source_web_capture',
     'climbing_ingest_worker.numbered_topo','climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence')
 
 
