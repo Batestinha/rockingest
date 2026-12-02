@@ -1,0 +1,23 @@
+{
+  "schema": "rockingest.original-photo-route-measurements.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "slot": 15,
+  "title": "Moedinhas - bloco de aquecimento",
+  "originalSha256": "60eb2fec25fcae56ded762c94c40262ecee4f86c13d0e6fb9da0ae326b767e47",
+  "pixels": [2340,1756],
+  "measurementWidth": 910,
+  "toleranceAtWidth1000": 9,
+  "supersedesSha256": "0ce09392cf11afc22a4788fd76da5b9c8cfcfbb3549a484e7a407495a41e5f26",
+  "revisionNote": "Corrected the lower endpoint of 14. The connected blue paint ends at native row 1243 within columns 158–159. The first reading extended the line into the rock below it. A native crop and four independent blue-dominance thresholds gave the same last row.",
+  "method": "Read the original blue strokes in a width-910 aspect-preserving frame. Each photograph number lies between the two tips of its stroke. The source prints a white question mark beside each numbered line.",
+  "catalogue": "The two editions and the gallery list numbers 14 through 19 with a question mark in each name and grade cell. The linked map lists those numbers at the Boulder Moedinhas marker. The photo separately names the warm-up boulder and gives no point for that individual rock.",
+  "mapSha256": "746d18f44dea592f9abc5f4a7b7b714d7e9d7fa61215b8f5340263361a262cd8",
+  "routes": {
+    "14": {"number":[115,399],"points":[[61.64,483.39],[63,471],[72,440],[80,423],[89,414],[103,404],[115,399],[143,391],[177,379],[235,356],[291,334],[351,309],[394,289],[415,276],[435,260],[440,249],[442,235],[441,217],[435,192],[425,172]]},
+    "15": {"number":[405,370],"points":[[438,488],[430,458],[420,420],[405,370],[396,337],[390,314],[390,301],[395,292],[415,276],[435,260],[440,249],[442,235],[441,217],[435,192],[425,172]]},
+    "16": {"number":[496,341],"points":[[552,506],[537,460],[522,417],[509,380],[496,341],[481,299],[467,255],[451,216],[425,172]]},
+    "17": {"number":[560,341],"points":[[582,507],[570,484],[559,460],[553,438],[551,419],[551,390],[554,362],[560,341],[566,307],[572,269],[574,247]]},
+    "18": {"number":[660,352],"points":[[684,451],[676,421],[670,391],[660,352],[650,325],[638,296],[622,271],[607,255],[595,245]]},
+    "19": {"number":[736,345],"points":[[744,405],[741,381],[736,345],[726,296],[714,249],[704,226],[692,207],[677,193],[655,182],[639,175]]}
+  }
+}
