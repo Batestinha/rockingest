@@ -220,4 +220,3 @@ def recover_hardware_face(plate, face, original_rgb):
         if len(words)==1:
             word, = words
             located[n] = dict(grade=word["text"],box=word["box"],descriptionSheet=row["originalSha256"],sheetNumber=row["number"])
-
