@@ -179,6 +179,35 @@ def solid_plate_mask(rgb, reading, grades, group):
     return mask
 
 
+def specimen_residual(original, repaired, reading, line):
+    """Measure the numbered disc's actual pigment along a stroke on similarly coloured rock."""
+    from numbered_web_photo import verified_number
+    owners=[m for m in reading["marks"] if m.get("label")==line["label"] and
+            m["colour"]==line["colour"] and verified_number(m)]
+    if len(owners)!=1:
+        return 1.
+    h,w=original.shape[:2]
+    mark,=owners
+    radius=max(2,round(mark["radiusPixels"]*w/reading["pixels"][0]/2))
+    x,y=np.rint(np.array([mark["x"],mark["y"]])*[w,h]).astype(int)
+    tile=original[y-radius:y+radius+1,x-radius:x+radius+1]
+    paint=colour_mask(cv2.cvtColor(tile,cv2.COLOR_RGB2HSV),mark["colour"])!=0
+    if np.count_nonzero(paint)<radius**2:
+        return 1.
+    specimen=np.median(tile[paint],axis=0)
+    from solid_web_lines import dense_path
+    step=max(2,round(max(w,h)*.0028))
+    path=dense_path(np.array(line["points"])*[w,h])[::step]
+    found=remaining=0
+    for x,y in np.rint(path).astype(int):
+        area=np.s_[max(0,y-step):y+step+1,max(0,x-step):x+step+1]
+        before=np.abs(original[area]-specimen).max(axis=2)<40
+        if before.any():
+            found+=1
+            remaining+=bool((np.abs(repaired[area]-specimen).max(axis=2)<40).any())
+    return remaining/found if found>=.98*len(path) and found else 1.
+
+
 def clean(original, group, plate, grades):
     reading = plate["reading"]
     lines = {line["label"]:line for line in reading["lines"]}
@@ -251,6 +280,10 @@ def clean(original, group, plate, grades):
         raise ValueError("The decoded photo changed outside the source markings")
     residual = verify_clean(rgb,decoded,mask,reading) if panorama else {
         n:ink_coverage(decoded,line["points"],line["colour"]) for n,line in lines.items()}
+    if solid and not panorama:
+        for n in residual:
+            if residual[n]>.16:
+                residual[n]=specimen_residual(rgb,decoded,reading,lines[n])
     if not panorama and any(v>.16 for v in residual.values()):
         raise ValueError("Coloured ink remains on a measured source route")
     if solid and not panorama:

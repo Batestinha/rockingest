@@ -280,6 +280,7 @@ def held_pitch_exits(rgb, reading):
 
 def refine_plates(plates, original_rgb, *, version=None):
     """A gallery can repeat one catalogue roster across several different views."""
+    from website_station_contact import held_station_groups, recover_contacts
     rosters={slot:tuple((r["label"],r["name"],r["grade"]) for r in caption_rows(p["gallery"]["caption"]))
              for slot,p in plates.items()}
     counts=Counter(rosters.values())
@@ -287,7 +288,7 @@ def refine_plates(plates, original_rgb, *, version=None):
         from rockingest_engine.db import digest
         from rockingest_engine.source_imports import module_revision
         from website_photo_sources import stored_reading, retain_reading
-        revision=module_revision(("website_plate_evidence","website_ascending_stations","website_single_pitch","website_station_forks","website_pitch_topo",
+        revision=module_revision(("website_plate_evidence","website_station_contact","website_ascending_stations","website_single_pitch","website_station_forks","website_pitch_topo",
                                   "website_printed_grades","numbered_web_photo","climbing_ingest_worker.numbered_topo"))
     for slot,plate in plates.items():
         reading=plate["reading"]
@@ -300,7 +301,7 @@ def refine_plates(plates, original_rgb, *, version=None):
         mixed=any(r[2]=="?" for r in roster) and any(r[2]!="?" for r in roster)
         unread=any(not w["recognized"] for w in reading.get("printing",[]))
         stations=bool(reading.get("singlePitchCheck") and reading.get("sourceHolds"))
-        if not (repeated or mixed or unread or stations or traverse):
+        if not (repeated or mixed or unread or stations or traverse or held_station_groups(reading)):
             continue
         if version:
             basis=dict(reader=revision,source=reading["originalSha256"],observation=digest(reading),repeated=repeated)
@@ -308,7 +309,7 @@ def refine_plates(plates, original_rgb, *, version=None):
             if cached is not None:
                 reading.update(cached)
                 continue
-            watched=("visibleRoster","printing","locatedGrades","lines","held","sourceHolds")
+            watched=("visibleRoster","printing","locatedGrades","lines","held","sourceHolds","stationContactReadings")
             before={k:digest(reading.get(k)) for k in watched}
         rgb=original_rgb(slot)
         if traverse:
@@ -316,6 +317,8 @@ def refine_plates(plates, original_rgb, *, version=None):
         if stations and not reading.get("panorama"):
             from website_ascending_stations import recover_stations
             recover_stations(rgb,reading)
+        if reading.get("sourceHolds") and not reading.get("panorama"):
+            recover_contacts(rgb,reading)
         if repeated and not reading.get("panorama") and (proof:=printed_roster(rgb,reading)):
             reading["visibleRoster"]=proof
         if (unread or mixed) and not reading.get("panorama"):
