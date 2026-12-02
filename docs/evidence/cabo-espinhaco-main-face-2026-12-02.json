@@ -1,0 +1,555 @@
+{
+  "observedOn": "2026-12-02",
+  "environment": "Retained isolated RockSuite qualification receiver on strongsidecar",
+  "productionAutomaticImports": "retired",
+  "formalThreeGuideTrial": "not started",
+  "source": {
+    "edition": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+    "archiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "gallerySupplementSha256": "90a553271c972125bd9bcfc71772c3ac91128302ad65c2f9a3e12f9fac74f0ab",
+    "linkedMapSupplementSha256": "a0467e5741120d81079c48c154b66b0ceb283621a65e4eced4a4f902e92935dd"
+  },
+  "intake": "The normal internal /uploads and /web-sources endpoints resolved both supplements and the registered Cabo website archive.",
+  "providerAgentAttempts": 0,
+  "baseline": {
+    "receivedGuideClimbs": 51,
+    "pitchChildren": 14,
+    "storedTraces": 94
+  },
+  "initialAttempt": {
+    "receivedGuideClimbs": 53,
+    "appearancesPassingGeometryAfterRenderRepair": 4,
+    "gradeFindings": "Guantanamo lost the printed plus. The receiver lacked the catalogue estimate for Corredor 8.",
+    "otherWebsiteJobsWithSourceHolds": 18
+  },
+  "gradeCorrection": {
+    "receivedGuideClimbs": 54,
+    "additionalPartialReceipt": "Nómadas do vento retained one of its two expected drawings.",
+    "guantanamo": "Both photographs read 7c+. The receiver retained that source value with its grade system unresolved.",
+    "corredor8": "The receiver retained Proj. (8a+?) as a tentative estimate."
+  },
+  "firstWarmupReceiverScore": {
+    "received": 6,
+    "geometryPasses": 6,
+    "omissionPasses": 6,
+    "unknownGradeFailures": 5
+  },
+  "warmupSourcePhoto": [
+    {
+      "referenceSha256": "0ce09392cf11afc22a4788fd76da5b9c8cfcfbb3549a484e7a407495a41e5f26",
+      "originalSha256": "60eb2fec25fcae56ded762c94c40262ecee4f86c13d0e6fb9da0ae326b767e47",
+      "routes": [
+        {
+          "number": "14",
+          "lineError": null,
+          "numberError": 0.777,
+          "passed": false
+        },
+        {
+          "number": "15",
+          "lineError": 3.251,
+          "numberError": 0.552,
+          "passed": true
+        },
+        {
+          "number": "16",
+          "lineError": 5.765,
+          "numberError": 0.886,
+          "passed": true
+        },
+        {
+          "number": "17",
+          "lineError": 4.921,
+          "numberError": 1.042,
+          "passed": true
+        },
+        {
+          "number": "18",
+          "lineError": 4.042,
+          "numberError": 0.584,
+          "passed": true
+        },
+        {
+          "number": "19",
+          "lineError": 2.633,
+          "numberError": 1.009,
+          "passed": true
+        }
+      ],
+      "passed": 5
+    },
+    {
+      "referenceSha256": "84bbc061bd63c886bba1d802b831a280efc662c4542ef6f271f90bd73362cf28",
+      "originalSha256": "60eb2fec25fcae56ded762c94c40262ecee4f86c13d0e6fb9da0ae326b767e47",
+      "routes": [
+        {
+          "number": "14",
+          "lineError": 3.251,
+          "numberError": 0.777,
+          "passed": true
+        },
+        {
+          "number": "15",
+          "lineError": 3.251,
+          "numberError": 0.552,
+          "passed": true
+        },
+        {
+          "number": "16",
+          "lineError": 5.765,
+          "numberError": 0.886,
+          "passed": true
+        },
+        {
+          "number": "17",
+          "lineError": 4.921,
+          "numberError": 1.042,
+          "passed": true
+        },
+        {
+          "number": "18",
+          "lineError": 4.042,
+          "numberError": 0.584,
+          "passed": true
+        },
+        {
+          "number": "19",
+          "lineError": 2.633,
+          "numberError": 1.009,
+          "passed": true
+        }
+      ],
+      "passed": 6
+    }
+  ],
+  "finalEspinhaco": {
+    "reader": "a021f9e82667cf2df78cd95acb0757fb33dd06346d540cf13d645ef580e724e6",
+    "finishedAt": "2026-12-02T19:20:39.54338+00:00",
+    "state": "blocked",
+    "reason": "source_requirements_outstanding",
+    "identifiedGuideClimbs": 102,
+    "receivedGuideClimbs": 60,
+    "pitchChildren": 14,
+    "allViewsCheckedInThisReceiverLedger": 15,
+    "newTargetPasses": 8,
+    "targets": [
+      {
+        "name": "Corredor 8 (proj.)",
+        "place": "Espinhaço",
+        "number": "26",
+        "received": true,
+        "passed": true,
+        "climbId": "8b544df1-b814-553d-a2c4-7f5e4a103a21",
+        "payloadSha256": "dd328719d2d0cff6036bf9c3682f3f5babfb9e5b02627a3ae7a8888a22cbd2c1",
+        "newAtReceiver": true,
+        "grade": null,
+        "gradeFindings": [
+          {
+            "kind": "unclear",
+            "printed": "Proj. (8a+?)",
+            "page": 68,
+            "entryGrade": null
+          }
+        ],
+        "gradePassed": true,
+        "geometryPassed": true,
+        "appearances": [
+          {
+            "slot": 6,
+            "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+            "passed": true,
+            "storedLineError": 2.024,
+            "preparation": "f2da828d-2f11-52f6-863d-4e3c503aad9f",
+            "publication": {
+              "sha256": "e4dffee1d4fe54455a4d8c72933acac26592ec85936518e2800c89527369d9e9",
+              "revisionId": "98b03834-f73b-4677-a3d5-e576fe0aeeb0",
+              "ownerDisplayNumber": 12,
+              "startError": 1.848,
+              "bottomAnchorError": 1.848,
+              "inkError": 3.042
+            },
+            "nativePassed": true,
+            "recordingSha256": "10da588a329c1c45ab0f26bea621676f60ff381adff41071b396942662461758"
+          },
+          {
+            "slot": 7,
+            "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+            "passed": true,
+            "storedLineError": 2.959,
+            "preparation": "33fae469-be6a-59e9-bd9f-21ba90feca1f",
+            "publication": {
+              "sha256": "9dffd1bcdce99c4f0b739133072b2aab56b6413243c10be3407f4e74d29f16a4",
+              "revisionId": "9e276c22-5c16-466a-b020-d7fa89ad30ec",
+              "ownerDisplayNumber": 16,
+              "startError": 2.642,
+              "bottomAnchorError": 2.133,
+              "inkError": 4.761
+            },
+            "nativePassed": true,
+            "recordingSha256": "776c1ccd30d4dbc4387d3f33ccc68d011215f7040c942d6c3d4d1ea77f379b86"
+          }
+        ]
+      },
+      {
+        "name": "Guantanamo",
+        "place": "Espinhaço",
+        "number": "27",
+        "received": true,
+        "passed": true,
+        "climbId": "d24e4f40-80c4-5b0d-abd8-6f98881c365e",
+        "payloadSha256": "2e96620bebd2711c7dc6d26af8c5a8d87717ad399a3ab1d23d9ef509814ca79f",
+        "newAtReceiver": true,
+        "grade": {
+          "system": "UNSPECIFIED",
+          "value": "7c+"
+        },
+        "gradeFindings": [
+          {
+            "kind": "misread",
+            "printed": "7C",
+            "page": 448,
+            "entryGrade": "7c+"
+          }
+        ],
+        "gradePassed": true,
+        "geometryPassed": true,
+        "appearances": [
+          {
+            "slot": 6,
+            "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+            "passed": true,
+            "storedLineError": 2.024,
+            "preparation": "f2da828d-2f11-52f6-863d-4e3c503aad9f",
+            "publication": {
+              "sha256": "e4dffee1d4fe54455a4d8c72933acac26592ec85936518e2800c89527369d9e9",
+              "revisionId": "98b03834-f73b-4677-a3d5-e576fe0aeeb0",
+              "ownerDisplayNumber": 13,
+              "startError": 1.848,
+              "bottomAnchorError": 1.848,
+              "inkError": 2.564
+            },
+            "nativePassed": true,
+            "recordingSha256": "5c0ce66e585223cb16c7e9fb7282e39847cd414179890a89b6ca47fd1155120c"
+          },
+          {
+            "slot": 7,
+            "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+            "passed": true,
+            "storedLineError": 2.959,
+            "preparation": "33fae469-be6a-59e9-bd9f-21ba90feca1f",
+            "publication": {
+              "sha256": "9dffd1bcdce99c4f0b739133072b2aab56b6413243c10be3407f4e74d29f16a4",
+              "revisionId": "9e276c22-5c16-466a-b020-d7fa89ad30ec",
+              "ownerDisplayNumber": 17,
+              "startError": 2.642,
+              "bottomAnchorError": 2.133,
+              "inkError": 4.542
+            },
+            "nativePassed": true,
+            "recordingSha256": "073ca3d31c7da4a3e30cab2a0c375c774a6fe063b8bacccbc8d57da70eb567a2"
+          }
+        ]
+      },
+      {
+        "name": null,
+        "place": "Moedinhas",
+        "number": "14",
+        "received": true,
+        "passed": true,
+        "climbId": "0d84f79b-f016-5cf1-af0b-12a70591a59c",
+        "payloadSha256": "90d375c58cca3eb2cfb21170403342daba84595d2ea689b46ba03b7c5c8bb20c",
+        "newAtReceiver": true,
+        "grade": null,
+        "gradeFindings": [],
+        "gradePassed": true,
+        "geometryPassed": true,
+        "omissionsPassed": true,
+        "appearances": [
+          {
+            "slot": 15,
+            "originalSha256": "60eb2fec25fcae56ded762c94c40262ecee4f86c13d0e6fb9da0ae326b767e47",
+            "passed": true,
+            "storedLineError": 3.174,
+            "preparation": "4d1d40eb-87aa-5436-b0fd-6b3ce5c76972",
+            "publication": {
+              "sha256": "f32a5ab4b4aeb1e2ce341c32ceeba3182e61648b01b3426ddf9f8656e9fa94c9",
+              "revisionId": "ca19c7e6-7d05-49d2-b3b5-23cd0b8b41f2",
+              "ownerDisplayNumber": 1,
+              "startError": 1.177,
+              "bottomAnchorError": 1.177,
+              "inkError": 4.869
+            },
+            "nativePassed": true,
+            "recordingSha256": "800e9bd4bd37481558ab613a5ef32a9ffea71d0c0652a0dc07a2dbefa3539e59"
+          }
+        ]
+      },
+      {
+        "name": null,
+        "place": "Moedinhas",
+        "number": "15",
+        "received": true,
+        "passed": true,
+        "climbId": "ba7b582c-b543-59b0-a180-a666e68bac18",
+        "payloadSha256": "27e8a8012f3427b1c5d5d2a2d29bc20888d9da03d854d82e7ab70d822923f8e8",
+        "newAtReceiver": true,
+        "grade": null,
+        "gradeFindings": [
+          {
+            "kind": "unclear",
+            "printed": "?",
+            "page": 528,
+            "entryGrade": null
+          }
+        ],
+        "gradePassed": true,
+        "geometryPassed": true,
+        "omissionsPassed": true,
+        "appearances": [
+          {
+            "slot": 15,
+            "originalSha256": "60eb2fec25fcae56ded762c94c40262ecee4f86c13d0e6fb9da0ae326b767e47",
+            "passed": true,
+            "storedLineError": 3.174,
+            "preparation": "4d1d40eb-87aa-5436-b0fd-6b3ce5c76972",
+            "publication": {
+              "sha256": "f32a5ab4b4aeb1e2ce341c32ceeba3182e61648b01b3426ddf9f8656e9fa94c9",
+              "revisionId": "ca19c7e6-7d05-49d2-b3b5-23cd0b8b41f2",
+              "ownerDisplayNumber": 2,
+              "startError": 0.682,
+              "bottomAnchorError": 0.682,
+              "inkError": 5.27
+            },
+            "nativePassed": true,
+            "recordingSha256": "72e5dc75521d8434d49b7bfa64c4415460d5fd7d3a99c4e3a7e83d580f01b1dc"
+          }
+        ]
+      },
+      {
+        "name": null,
+        "place": "Moedinhas",
+        "number": "16",
+        "received": true,
+        "passed": true,
+        "climbId": "54557a87-e2f5-56b9-a8a7-5d68d0567626",
+        "payloadSha256": "560b326f8980673e2cacff42077863b57455ad26fbaf64b0283f649b938e4edd",
+        "newAtReceiver": true,
+        "grade": null,
+        "gradeFindings": [
+          {
+            "kind": "unclear",
+            "printed": "?",
+            "page": 528,
+            "entryGrade": null
+          }
+        ],
+        "gradePassed": true,
+        "geometryPassed": true,
+        "omissionsPassed": true,
+        "appearances": [
+          {
+            "slot": 15,
+            "originalSha256": "60eb2fec25fcae56ded762c94c40262ecee4f86c13d0e6fb9da0ae326b767e47",
+            "passed": true,
+            "storedLineError": 6.067,
+            "preparation": "4d1d40eb-87aa-5436-b0fd-6b3ce5c76972",
+            "publication": {
+              "sha256": "f32a5ab4b4aeb1e2ce341c32ceeba3182e61648b01b3426ddf9f8656e9fa94c9",
+              "revisionId": "ca19c7e6-7d05-49d2-b3b5-23cd0b8b41f2",
+              "ownerDisplayNumber": 3,
+              "startError": 4.626,
+              "bottomAnchorError": 4.222,
+              "inkError": 4.607
+            },
+            "nativePassed": true,
+            "recordingSha256": "32ffe1e8e2ceb7b02c943871f26c055bd85d4102361c6688a398fbb725bae667"
+          }
+        ]
+      },
+      {
+        "name": null,
+        "place": "Moedinhas",
+        "number": "17",
+        "received": true,
+        "passed": true,
+        "climbId": "b0d88954-e202-51e0-aa45-90a05f4f1153",
+        "payloadSha256": "354509acf968209747af91cbf6102e5c3abcb61d034467bace4dda30235ea13c",
+        "newAtReceiver": true,
+        "grade": null,
+        "gradeFindings": [
+          {
+            "kind": "unclear",
+            "printed": "?",
+            "page": 528,
+            "entryGrade": null
+          }
+        ],
+        "gradePassed": true,
+        "geometryPassed": true,
+        "omissionsPassed": true,
+        "appearances": [
+          {
+            "slot": 15,
+            "originalSha256": "60eb2fec25fcae56ded762c94c40262ecee4f86c13d0e6fb9da0ae326b767e47",
+            "passed": true,
+            "storedLineError": 4.995,
+            "preparation": "4d1d40eb-87aa-5436-b0fd-6b3ce5c76972",
+            "publication": {
+              "sha256": "f32a5ab4b4aeb1e2ce341c32ceeba3182e61648b01b3426ddf9f8656e9fa94c9",
+              "revisionId": "ca19c7e6-7d05-49d2-b3b5-23cd0b8b41f2",
+              "ownerDisplayNumber": 4,
+              "startError": 1.281,
+              "bottomAnchorError": 1.281,
+              "inkError": 6.018
+            },
+            "nativePassed": true,
+            "recordingSha256": "2c9b68be972d98cd24095239770a34900b3dc52063ac980430dc8a7162df4598"
+          }
+        ]
+      },
+      {
+        "name": null,
+        "place": "Moedinhas",
+        "number": "18",
+        "received": true,
+        "passed": true,
+        "climbId": "72e29925-d863-5403-a2f8-8a4571f1625c",
+        "payloadSha256": "0c1b3107ae4721f1eb6ac632a626780074739782fbb57dcce09a430fb5a8e097",
+        "newAtReceiver": true,
+        "grade": null,
+        "gradeFindings": [
+          {
+            "kind": "unclear",
+            "printed": "?",
+            "page": 528,
+            "entryGrade": null
+          }
+        ],
+        "gradePassed": true,
+        "geometryPassed": true,
+        "omissionsPassed": true,
+        "appearances": [
+          {
+            "slot": 15,
+            "originalSha256": "60eb2fec25fcae56ded762c94c40262ecee4f86c13d0e6fb9da0ae326b767e47",
+            "passed": true,
+            "storedLineError": 3.956,
+            "preparation": "4d1d40eb-87aa-5436-b0fd-6b3ce5c76972",
+            "publication": {
+              "sha256": "f32a5ab4b4aeb1e2ce341c32ceeba3182e61648b01b3426ddf9f8656e9fa94c9",
+              "revisionId": "ca19c7e6-7d05-49d2-b3b5-23cd0b8b41f2",
+              "ownerDisplayNumber": 5,
+              "startError": 3.368,
+              "bottomAnchorError": 3.368,
+              "inkError": 5.184
+            },
+            "nativePassed": true,
+            "recordingSha256": "6c2db4f7e0ac26bfd23227db49a1b5e958b3121b9dbe23d61da7b45ebabf2511"
+          }
+        ]
+      },
+      {
+        "name": null,
+        "place": "Moedinhas",
+        "number": "19",
+        "received": true,
+        "passed": true,
+        "climbId": "b13d8d57-15d8-5ff3-aeac-c685bce4adea",
+        "payloadSha256": "06ec436b83e0c97586976437829f253e1e7726e8eda36ef05ff6be00abf7d0ec",
+        "newAtReceiver": true,
+        "grade": null,
+        "gradeFindings": [
+          {
+            "kind": "unclear",
+            "printed": "?",
+            "page": 528,
+            "entryGrade": null
+          }
+        ],
+        "gradePassed": true,
+        "geometryPassed": true,
+        "omissionsPassed": true,
+        "appearances": [
+          {
+            "slot": 15,
+            "originalSha256": "60eb2fec25fcae56ded762c94c40262ecee4f86c13d0e6fb9da0ae326b767e47",
+            "passed": true,
+            "storedLineError": 2.862,
+            "preparation": "4d1d40eb-87aa-5436-b0fd-6b3ce5c76972",
+            "publication": {
+              "sha256": "f32a5ab4b4aeb1e2ce341c32ceeba3182e61648b01b3426ddf9f8656e9fa94c9",
+              "revisionId": "ca19c7e6-7d05-49d2-b3b5-23cd0b8b41f2",
+              "ownerDisplayNumber": 6,
+              "startError": 1.597,
+              "bottomAnchorError": 1.597,
+              "inkError": 4.46
+            },
+            "nativePassed": true,
+            "recordingSha256": "a5627fa6f182d11e35ff9c541ced474b3cc73cf9c66c8bb103f1892925b07d02"
+          }
+        ]
+      }
+    ],
+    "unchangedEarlierStoredTraces": 94,
+    "changedEarlierStoredTraces": [],
+    "earlierRefreshesPassed": 27,
+    "earlierRefreshesChecked": 27
+  },
+  "remainingCavalgarOTigre": {
+    "number": "1",
+    "name": "Cavalgar o tigre",
+    "views": [
+      {
+        "slot": 6,
+        "localNumber": "1",
+        "verifiedNumbers": 3,
+        "completeLines": 0,
+        "holds": [
+          "disconnected_numbered_markers",
+          "unresolved_pitch_sequence",
+          "unresolved_traverse_continuation",
+          "unverified_number"
+        ],
+        "numberError": 0.265,
+        "segmentErrors": [
+          2.442,
+          2.138,
+          1.866,
+          2.934
+        ],
+        "comparedSegments": 4,
+        "withinTolerance": true,
+        "sourceGradeReadings": []
+      },
+      {
+        "slot": 7,
+        "localNumber": "1",
+        "verifiedNumbers": 3,
+        "completeLines": 0,
+        "holds": [
+          "disconnected_numbered_markers",
+          "unresolved_pitch_sequence"
+        ],
+        "numberError": 0.335,
+        "segmentErrors": [],
+        "comparedSegments": 0,
+        "withinTolerance": false,
+        "sourceGradeReadings": []
+      }
+    ]
+  },
+  "operatorActions": [
+    "Replaced expired peer certificates in the isolated receiver setup.",
+    "Applied RockDev grouping migration 423 and its scoped stale render repair on Espinhaço in the first run.",
+    "Reran normal intake on updated deterministic readers.",
+    "Corrected the warm-up reference from native pixels while preserving its original score.",
+    "Recorded independent publication checks against the final receiver revision."
+  ],
+  "retainedEvidence": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-main-face-2026-12-02.tar.gz",
+    "sha256": "706b7cb63c470c34dbe63d9daa37dcf0f84d4e684a6a9e26ece92173ad989dcd",
+    "owner": "Rockingest qualification",
+    "purpose": "Receiver receipts, source readings, native recordings and the scores of the unsuccessful and final attempts",
+    "removalCondition": "Retire when the qualification record is superseded and its historical evidence is archived."
+  }
+}

@@ -38,6 +38,23 @@ records when two isolated services exited. Production imports remained
 retired and the formal three-guide trial did not start.
 [Receiver scores, failed attempts and remaining climbs](docs/evidence/cabo-espinhaco-entry-delivery-2026-12-02.json).
 
+The next isolated Espinhaço intake used the same sealed website and measured
+both panoramas against the original photographs. Corredor 8 and Guantanamo
+passed both published drawings and their source grades. Corredor 8 retained
+its tentative estimate and Guantanamo retained `7c+`. Rockingest traced
+the first four pitches of Cavalgar o tigre on one panorama and held the
+route because it could not verify the fifth pitch. Nómadas do vento reached
+Rockexplorer with one of its two expected drawings.
+
+Six Moedinhas warm-up problems then passed their stored geometry, rendered
+drawings and native recordings. Their names, grades and exact boulder
+location were unknown in the guide. The isolated receiver reached **60 of
+102 guidebook climbs**, plus 14 pitch records. All 94 earlier stored traces
+kept their geometry, and all 27 drawings on the refreshed panorama passed
+again. The first attempt required an isolated RockDev render repair. Production
+imports remained retired and the formal three-guide trial did not start.
+[Espinhaço and Moedinhas receiver evidence](docs/evidence/cabo-espinhaco-main-face-2026-12-02.json).
+
 The normal Baía upload also reached Rockexplorer. All 140 numbered climbs
 and one named variant passed, along with 142 published illustrations and
 34 boulder locations. The isolated run needed owner and gateway repairs and
