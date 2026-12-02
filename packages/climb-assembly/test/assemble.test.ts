@@ -294,12 +294,15 @@ describe('producer-owned climb assembly',()=>{
     f.input.rows=f.input.rows.filter(r=>r.fact.sourceSubjectId!==f.ids.rock||
       !['name','spatial_observation'].includes(r.fact.field));
     f.input.rows.push(f.row('rock','source_name',null),f.row('rock','location_description','Slab above the waterline'));
-    const rock=()=>assembleClimb({...f.input,climbSubjectId:f.ids.climb}).records.find(r=>r.fields.kind==='BOULDER')!.fields;
-    expect(rock().name).toBe('');
-    expect(rock().rock?.locationHint?.description).toBe('Slab above the waterline');
-    expect(rock().spatial.point).toBeNull();
+    const candidate=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    const rock=candidate.records.find(r=>r.fields.kind==='BOULDER')!.fields;
+    expect(rock.name).toBe('');
+    expect(rock.rock?.locationHint?.description).toBe('Slab above the waterline');
+    expect(rock.spatial.point).toBeNull();
+    expect(()=>validate(envelope(candidate,f.input,f.version,f.sha))).not.toThrow();
     f.input.rows.push(f.row('rock','name','Riverside slab'));
-    expect(rock().name).toBe('Riverside slab');
+    const named=assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    expect(named.records.find(r=>r.fields.kind==='BOULDER')!.fields.name).toBe('Riverside slab');
   });
   it('retains a known upper container when the intermediate sector or area is missing',()=>{
     const f=fixture();
