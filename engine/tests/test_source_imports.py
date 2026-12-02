@@ -45,6 +45,47 @@ class SourceRecoveryTests(unittest.TestCase):
             db.execute("INSERT INTO versions VALUES(%s,%s,'source',true)",(self.version,self.source))
             db.execute('INSERT INTO settings VALUES(1,false)')
 
+    def test_absence_uses_the_receivers_image_identity_and_current_proof(self):
+        from rockingest_engine import climb_publication
+        cid, inventory, absence = str(uuid4()), uuid4(), uuid4()
+        evidence={'number':'9','subjectId':'subject','originalSha256':'publisher-jpeg','receiverOriginalSha256':'receiver-jpeg'}
+        recorded={'publishedRevisionId':'render','publishedSha256':'png'}
+        views=[{'number':'9','traceRequirementId':'other','cleanPhoto':{'verificationId':'prep'}},
+               {'number':'9','originalSha256':'publisher-jpeg','visibility':'absent','visibilityRequirementId':str(absence),
+                'visibilityEvidence':evidence}]
+        item={'subjectId':'subject','climbId':cid,'appearances':views,'assemblyErrors':[]}
+        section={'section':'trial','entries':[item],'unresolved':[]}
+        rec={'id':cid,'climb':{'drawings':[{'photoSha256':'good-clean'}]},'media':[
+            {'sha256':'good-clean','imageView':{'role':'CLEANED','originalSha256':'other-original'}},
+            {'sha256':'bad-clean','imageView':{'role':'CLEANED','originalSha256':'receiver-jpeg'}},
+            {'sha256':'png','versionId':'render','publication':{'photoSha256':'good-clean','expectedClimbIds':[cid],
+             'routes':[{'climbId':cid,'labelDrawn':True}]}}]}
+        owner={'sourceId':str(self.source),'records':[{'record':rec}],'imports':[{'id':cid,'complete':True}]}
+        with self.connect() as db:
+            db.execute('''CREATE TABLE climb_outbox(version_id uuid,climb_id text,payload_sha256 text,revision int,state text,receipt jsonb);
+                CREATE TABLE climb_reconciliation(source_id uuid PRIMARY KEY,publication_observation jsonb);
+                CREATE TABLE climb_requirements(id uuid,version_id uuid,kind text,state text,input jsonb,receipt jsonb,
+                                                 resource_key text,updated_at timestamptz DEFAULT now())''')
+            db.execute("INSERT INTO units(id,version_id,input) VALUES(%s,%s,%s)",(inventory,self.version,Jsonb(section)))
+            db.execute("INSERT INTO source_import_sections(version_id,section,inventory_id) VALUES(%s,'trial',%s)",(self.version,inventory))
+            db.execute("INSERT INTO climb_outbox VALUES(%s,%s,'payload',1,'delivered',%s)",(self.version,cid,Jsonb({'payloadSha256':'payload'})))
+            db.execute("""INSERT INTO climb_requirements(id,version_id,kind,state,input,receipt,resource_key) VALUES
+                       (%s,%s,'source_appearance_publication','verified',%s,%s,'other'),
+                       (%s,%s,'source_appearance_visibility','absent',%s,%s,'absent-view')""",
+                       (uuid4(),self.version,Jsonb({'preparation':'prep','payloadSha256':'payload'}),Jsonb(recorded),
+                        absence,self.version,Jsonb(evidence),Jsonb(evidence)))
+            def grade():
+                observed=climb_publication.observation(db,{'id':self.version,'sha256':'source','source_id':self.source},owner)
+                db.execute('''INSERT INTO climb_reconciliation VALUES(%s,%s) ON CONFLICT(source_id) DO UPDATE
+                              SET publication_observation=excluded.publication_observation''',(self.source,Jsonb(observed)))
+                return source_appearances.report(db,self.source)['allViewsChecked']
+            self.assertEqual(grade(),1)
+            rec['climb']['drawings'].append({'photoSha256':'bad-clean'})
+            self.assertEqual(grade(),0)
+            rec['climb']['drawings'].pop()
+            db.execute("UPDATE climb_requirements SET state='blocked' WHERE id=%s",(absence,))
+            self.assertEqual(grade(),0)
+
     def test_same_pixels_stay_blocked_and_a_released_reader_wakes_them_once(self):
         with patch.object(source_imports,'reader_revision',return_value='old'),self.connect() as db:
             old=source_imports.submit_current(db,self.source)
