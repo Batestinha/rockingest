@@ -1,0 +1,1207 @@
+{
+  "source": "Cabo da Roca, Espinhaço",
+  "section": "https://www.cabodaroca.pt/sectores/espinhaco",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "versionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "frozenPhotoReference": "1ef32dcd951d3b14b8f5c455092203d8f3a721d22f29528fd5d2586b1ae7bc14",
+  "codeCommit": "f345e8127181a15b03896cbbf3f863e478c3b95d",
+  "compilerSha256": "3623ca39d5aa18c5e8d79889d457e62d3dc00091b72db6697d14ae78aacb28b8",
+  "qualification": "Warm isolated Rockexplorer, normal HTTP registration of the URL and both companion archives. The worker admitted Espinhaço and its publication comparison.",
+  "target": {
+    "received": 67,
+    "allViewsChecked": 19,
+    "newAtReceiverAndAllViews": 2
+  },
+  "baseline": {
+    "identified": 102,
+    "received": 65,
+    "allViewsChecked": 17
+  },
+  "result": {
+    "identified": 102,
+    "received": 69,
+    "allViewsChecked": 20
+  },
+  "pitchRecords": 14,
+  "ownerHeads": 83,
+  "newGuideIds": [
+    "599e7120-33ad-5e44-a309-89f3696c98ac",
+    "5a8e1f41-3543-5b8d-afa1-bd23c7f778bb",
+    "6462100b-6ed8-55ec-af39-fa88ad06d6a9",
+    "c89c5b3d-2732-5760-ad0c-9aad5fd625a0"
+  ],
+  "newGuideIdsWithAllViews": [
+    "5a8e1f41-3543-5b8d-afa1-bd23c7f778bb",
+    "6462100b-6ed8-55ec-af39-fa88ad06d6a9",
+    "c89c5b3d-2732-5760-ad0c-9aad5fd625a0"
+  ],
+  "priorFullPasses": 17,
+  "lostPriorPasses": [],
+  "missingPriorIds": [],
+  "priorTracesWithSameGeometry": 111,
+  "changedPriorTraces": [],
+  "changedPriorBackgrounds": [],
+  "recheckedBackgrounds": [],
+  "endpointComparisons": [
+    {
+      "place": "Sector Perdido",
+      "number": "8",
+      "name": "Canto do cisne",
+      "climbId": "3788c363-2348-50c3-a835-6e3bc47efbf2",
+      "slot": 3,
+      "sourceOriginal": "908ff51da1dda140af6e78e4535cfd8e5a9e2b23733408925c7f83bcf3b35fa1",
+      "ownerReceipt": true,
+      "allViews": false,
+      "comparisonPassed": true,
+      "ownerHead": "7b945214-8480-5f36-b00a-d403b101942d",
+      "ownerRevision": "2",
+      "oldRevision": "1",
+      "previousGrade": null,
+      "grade": "6c",
+      "payload": "2b632c101e1fdb8d6cfdf064bee1aae2addaf18221a2d5b06905e41377e2fc64",
+      "rock": {
+        "id": "d0c69453-6d36-5e92-ad0a-a8705d6cb713",
+        "kind": "CLIFF",
+        "sourceName": "Sector Perdido",
+        "whereabouts": "Espinhaço",
+        "point": {
+          "type": "Point",
+          "coordinates": [
+            -9.495017,
+            38.769765
+          ]
+        }
+      },
+      "omissions": [],
+      "gradeFindings": [],
+      "identityPassed": true,
+      "sheetPassed": true,
+      "gradePassed": true,
+      "storedLineError": 1.778,
+      "publication": {
+        "sha256": "188afedf535e81442de13ee3f50e642b705400cc5ef9f6557fc39e053a6b991a",
+        "revisionId": "3d2e3d89-d650-42f6-833c-1dc19350e549",
+        "ownerDisplayNumber": 6,
+        "startError": 1.072,
+        "bottomAnchorError": 1.072,
+        "inkError": 4.566
+      },
+      "nativeRecording": {
+        "recordingSha256": "c266a61ea17b9ab453253f7a8b4881bf6489033ef16a6524eed3d9e76e024ed0",
+        "nativeLineId": "3788c363-2348-50c3-a835-6e3bc47efbf2",
+        "semanticLayer": "bb06aaa4-d2e2-40f9-b13b-a063ebc2b142",
+        "appliedOperation": "d67bce0b-4728-4ace-8f4e-da2c35292c02",
+        "verifiedLayerPixels": 7997,
+        "nativeDabs": 176,
+        "orderedTraceError": 1.77827,
+        "maxDabCenterToGuide": 1.18286,
+        "maxGuideToAttributedBrush": 4.59056,
+        "passed": true
+      },
+      "preparation": "280a8fc6-c105-5cd9-9baa-3d914a316726",
+      "printedSheetRows": [
+        {
+          "slot": 4,
+          "originalSha256": "28a19acbe6c09c5d8b2e3a6df258816b6d0e7acd43314cc23520ff0feb78a947",
+          "number": "42",
+          "name": "Canto do Cisne",
+          "grade": "6c",
+          "catalogueNumber": "8",
+          "box": [
+            0.026091586794462194,
+            0.6277495769881557,
+            0.943024494142705,
+            0.6548223350253807
+          ]
+        }
+      ]
+    },
+    {
+      "place": "Sector Perdido",
+      "number": "10",
+      "name": "Coxos do oeste",
+      "climbId": "be2221e4-b0fb-5cd9-a823-7e382fd2e221",
+      "slot": 3,
+      "sourceOriginal": "908ff51da1dda140af6e78e4535cfd8e5a9e2b23733408925c7f83bcf3b35fa1",
+      "ownerReceipt": true,
+      "allViews": false,
+      "comparisonPassed": true,
+      "ownerHead": "033fc625-09b9-5b76-ba94-730f26588119",
+      "ownerRevision": "2",
+      "oldRevision": "1",
+      "previousGrade": null,
+      "grade": "6b",
+      "payload": "3f821fd5cdfa89934783ee184696a4b25bb3fc9e2960736b98702f0e6f22e351",
+      "rock": {
+        "id": "d0c69453-6d36-5e92-ad0a-a8705d6cb713",
+        "kind": "CLIFF",
+        "sourceName": "Sector Perdido",
+        "whereabouts": "Espinhaço",
+        "point": {
+          "type": "Point",
+          "coordinates": [
+            -9.495017,
+            38.769765
+          ]
+        }
+      },
+      "omissions": [],
+      "gradeFindings": [],
+      "identityPassed": true,
+      "sheetPassed": true,
+      "gradePassed": true,
+      "storedLineError": 1.61,
+      "publication": {
+        "sha256": "188afedf535e81442de13ee3f50e642b705400cc5ef9f6557fc39e053a6b991a",
+        "revisionId": "3d2e3d89-d650-42f6-833c-1dc19350e549",
+        "ownerDisplayNumber": 4,
+        "startError": 0.943,
+        "bottomAnchorError": 0.943,
+        "inkError": 4.619
+      },
+      "nativeRecording": {
+        "recordingSha256": "688eebaf85e03646a9582d3bb9c455ebb45314c91dd01e6e134143ff71a57444",
+        "nativeLineId": "be2221e4-b0fb-5cd9-a823-7e382fd2e221",
+        "semanticLayer": "418328ef-e92f-4025-99f6-d9032fdc7f10",
+        "appliedOperation": "ef88c50f-1514-4e42-bd5d-92d8c27e8915",
+        "verifiedLayerPixels": 7610,
+        "nativeDabs": 169,
+        "orderedTraceError": 1.61048,
+        "maxDabCenterToGuide": 1.63312,
+        "maxGuideToAttributedBrush": 4.62875,
+        "passed": true
+      },
+      "preparation": "280a8fc6-c105-5cd9-9baa-3d914a316726",
+      "printedSheetRows": [
+        {
+          "slot": 4,
+          "originalSha256": "28a19acbe6c09c5d8b2e3a6df258816b6d0e7acd43314cc23520ff0feb78a947",
+          "number": "44",
+          "name": "Coxos do Oeste",
+          "grade": "6b",
+          "catalogueNumber": "10",
+          "box": [
+            0.026091586794462194,
+            0.7081218274111675,
+            0.943024494142705,
+            0.7360406091370558
+          ]
+        }
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "12",
+      "name": "Aresta do cão",
+      "climbId": "735f0719-1a84-5077-aaa7-ff803c8d7ec7",
+      "slot": 14,
+      "sourceOriginal": "7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9",
+      "ownerReceipt": false,
+      "allViews": false,
+      "comparisonPassed": false,
+      "issue": "awaiting_owner_receipt",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "location"
+      ],
+      "holds": [
+        {
+          "slot": 14,
+          "trace": "verified",
+          "issues": []
+        }
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "13",
+      "name": null,
+      "climbId": "8d465a9b-a2d8-5b7f-a761-dbba36786ab7",
+      "slot": 14,
+      "sourceOriginal": "7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9",
+      "ownerReceipt": false,
+      "allViews": false,
+      "comparisonPassed": false,
+      "issue": "awaiting_owner_receipt",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "name",
+        "location"
+      ],
+      "holds": [
+        {
+          "slot": 14,
+          "trace": "verified",
+          "issues": []
+        }
+      ]
+    },
+    {
+      "place": "Vale de Ordes",
+      "number": "3",
+      "name": "3000 lagos",
+      "climbId": "5a8e1f41-3543-5b8d-afa1-bd23c7f778bb",
+      "slot": 16,
+      "sourceOriginal": "bd36db2c18e6ece91c08d5d5a7dc9c2498d67874b0eecae24e1c8c328279f9da",
+      "ownerReceipt": true,
+      "allViews": true,
+      "comparisonPassed": true,
+      "ownerHead": "75a460ae-d7c9-54b6-91bd-05f156de6674",
+      "ownerRevision": "2",
+      "oldRevision": null,
+      "previousGrade": null,
+      "grade": "6b",
+      "payload": "88379f29b444c3b88c96d5b51729cc7c9daae336c34eaf3497b91242d584fa88",
+      "rock": {
+        "id": "0f12ff2e-b332-56a6-a4a5-5cf9198ac1b4",
+        "kind": "CLIFF",
+        "sourceName": null,
+        "whereabouts": "Vale de Ordes — 3000 LAGOS, TURBOESCALADOR, TECTOMANIA",
+        "point": null
+      },
+      "omissions": [
+        "location"
+      ],
+      "gradeFindings": [],
+      "identityPassed": true,
+      "sheetPassed": true,
+      "gradePassed": true,
+      "storedLineError": 3.828,
+      "publication": {
+        "sha256": "e1be3825723128a3acb2bbd35bbae9ecc9368462b72b15ba29fa84c1a4f1cb1e",
+        "revisionId": "b2873d11-8413-461c-97d5-7a1f09754baa",
+        "ownerDisplayNumber": 1,
+        "startError": 1.604,
+        "bottomAnchorError": 1.604,
+        "inkError": 4.772
+      },
+      "nativeRecording": {
+        "recordingSha256": "a90ac753b9dbc924326d7801de724981b43360dbf888154ceefcdbfc315bb1a4",
+        "nativeLineId": "5a8e1f41-3543-5b8d-afa1-bd23c7f778bb",
+        "semanticLayer": "4c139094-a14f-4bb0-bcb8-927949db93dc",
+        "appliedOperation": "2640952e-342a-45ae-8bbc-13fde1a9fd73",
+        "verifiedLayerPixels": 3173,
+        "nativeDabs": 87,
+        "orderedTraceError": 3.82828,
+        "maxDabCenterToGuide": 3.45578,
+        "maxGuideToAttributedBrush": 4.78239,
+        "passed": true
+      },
+      "preparation": "31f28397-b9cf-5288-9958-3b3df933ae0f",
+      "printedSheetRows": [
+        {
+          "slot": 18,
+          "originalSha256": "e1851538bc16dd0742bd67d72c67bdc8ed17e1396af7b52ead8cb2eb1b655032",
+          "number": "3",
+          "name": "3000 LAGOS",
+          "grade": "6b",
+          "catalogueNumber": "3",
+          "box": [
+            0.04751381215469613,
+            0.6190476190476191,
+            0.8060773480662984,
+            0.6512226512226512
+          ]
+        }
+      ]
+    },
+    {
+      "place": "Vale de Ordes",
+      "number": "4",
+      "name": "Turbo escalador",
+      "climbId": "6462100b-6ed8-55ec-af39-fa88ad06d6a9",
+      "slot": 16,
+      "sourceOriginal": "bd36db2c18e6ece91c08d5d5a7dc9c2498d67874b0eecae24e1c8c328279f9da",
+      "ownerReceipt": true,
+      "allViews": true,
+      "comparisonPassed": true,
+      "ownerHead": "f561b7e7-b059-5efd-a7f7-6d317e3c48d9",
+      "ownerRevision": "1",
+      "oldRevision": null,
+      "previousGrade": null,
+      "grade": null,
+      "payload": "45ba403d95b00b5f7bd3ef020f07e34276cca918b94b151c7608825f3f4f492d",
+      "rock": {
+        "id": "0f12ff2e-b332-56a6-a4a5-5cf9198ac1b4",
+        "kind": "CLIFF",
+        "sourceName": null,
+        "whereabouts": "Vale de Ordes — 3000 LAGOS, TURBOESCALADOR, TECTOMANIA",
+        "point": null
+      },
+      "omissions": [
+        "location"
+      ],
+      "gradeFindings": [
+        {
+          "kind": "unclear",
+          "printed": "6a",
+          "page": 492,
+          "entryGrade": "V+"
+        }
+      ],
+      "identityPassed": true,
+      "sheetPassed": true,
+      "gradePassed": true,
+      "storedLineError": 3.187,
+      "publication": {
+        "sha256": "e1be3825723128a3acb2bbd35bbae9ecc9368462b72b15ba29fa84c1a4f1cb1e",
+        "revisionId": "b2873d11-8413-461c-97d5-7a1f09754baa",
+        "ownerDisplayNumber": 2,
+        "startError": 1.25,
+        "bottomAnchorError": 1.25,
+        "inkError": 5.014
+      },
+      "nativeRecording": {
+        "recordingSha256": "b21f62911d44b9e54985ea0a1a790ba286fa021b9aeb0a74cc7d9f95752d75ef",
+        "nativeLineId": "6462100b-6ed8-55ec-af39-fa88ad06d6a9",
+        "semanticLayer": "3f2f7aeb-10b4-4477-97e5-6e48b64e5164",
+        "appliedOperation": "3c754556-218a-49b4-b236-e2ff2fd3dcaa",
+        "verifiedLayerPixels": 3574,
+        "nativeDabs": 96,
+        "orderedTraceError": 3.18722,
+        "maxDabCenterToGuide": 3.35574,
+        "maxGuideToAttributedBrush": 4.82698,
+        "passed": true
+      },
+      "preparation": "31f28397-b9cf-5288-9958-3b3df933ae0f",
+      "printedSheetRows": [
+        {
+          "slot": 18,
+          "originalSha256": "e1851538bc16dd0742bd67d72c67bdc8ed17e1396af7b52ead8cb2eb1b655032",
+          "number": "4",
+          "name": "TURBOESCALADOR",
+          "grade": "6a",
+          "catalogueNumber": "4",
+          "box": [
+            0.04751381215469613,
+            0.6589446589446589,
+            0.9165745856353591,
+            0.7245817245817245
+          ]
+        }
+      ]
+    },
+    {
+      "place": "Vale de Ordes",
+      "number": "5",
+      "name": "Tecto mania",
+      "climbId": "c89c5b3d-2732-5760-ad0c-9aad5fd625a0",
+      "slot": 16,
+      "sourceOriginal": "bd36db2c18e6ece91c08d5d5a7dc9c2498d67874b0eecae24e1c8c328279f9da",
+      "ownerReceipt": true,
+      "allViews": true,
+      "comparisonPassed": true,
+      "ownerHead": "f9b59d41-33eb-556e-9b96-efa1a54fdb77",
+      "ownerRevision": "1",
+      "oldRevision": null,
+      "previousGrade": null,
+      "grade": "V+",
+      "payload": "3846825ef696d46eb24cc1b2b8fa170f3679c7f0ef8bda6b8c77d19e836872c1",
+      "rock": {
+        "id": "0f12ff2e-b332-56a6-a4a5-5cf9198ac1b4",
+        "kind": "CLIFF",
+        "sourceName": null,
+        "whereabouts": "Vale de Ordes — 3000 LAGOS, TURBOESCALADOR, TECTOMANIA",
+        "point": null
+      },
+      "omissions": [
+        "location"
+      ],
+      "gradeFindings": [],
+      "identityPassed": true,
+      "sheetPassed": true,
+      "gradePassed": true,
+      "storedLineError": 3.257,
+      "publication": {
+        "sha256": "e1be3825723128a3acb2bbd35bbae9ecc9368462b72b15ba29fa84c1a4f1cb1e",
+        "revisionId": "b2873d11-8413-461c-97d5-7a1f09754baa",
+        "ownerDisplayNumber": 3,
+        "startError": 1.611,
+        "bottomAnchorError": 1.611,
+        "inkError": 4.242
+      },
+      "nativeRecording": {
+        "recordingSha256": "39bcbb0c89cfa8d3c97586e752938de54dacbac96dcbf8ba2c6a86d107446e63",
+        "nativeLineId": "c89c5b3d-2732-5760-ad0c-9aad5fd625a0",
+        "semanticLayer": "ee5a1d2b-50d4-4f13-a725-6c90ce7dc669",
+        "appliedOperation": "8e2c5301-0f4d-47bd-96b0-a37bfe041452",
+        "verifiedLayerPixels": 3318,
+        "nativeDabs": 90,
+        "orderedTraceError": 3.25693,
+        "maxDabCenterToGuide": 2.86711,
+        "maxGuideToAttributedBrush": 4.24583,
+        "passed": true
+      },
+      "preparation": "31f28397-b9cf-5288-9958-3b3df933ae0f",
+      "printedSheetRows": [
+        {
+          "slot": 18,
+          "originalSha256": "e1851538bc16dd0742bd67d72c67bdc8ed17e1396af7b52ead8cb2eb1b655032",
+          "number": "5",
+          "name": "TECTOMANIA",
+          "grade": "V+",
+          "catalogueNumber": "5",
+          "box": [
+            0.04806629834254143,
+            0.7323037323037324,
+            0.9149171270718232,
+            0.8146718146718147
+          ]
+        }
+      ]
+    },
+    {
+      "place": "Sector Perdido",
+      "number": "11",
+      "name": "Mundo de sombras",
+      "climbId": "599e7120-33ad-5e44-a309-89f3696c98ac",
+      "slot": 3,
+      "sourceOriginal": "908ff51da1dda140af6e78e4535cfd8e5a9e2b23733408925c7f83bcf3b35fa1",
+      "ownerReceipt": true,
+      "allViews": false,
+      "comparisonPassed": true,
+      "ownerHead": "d00e2813-7043-59fc-8bc3-4dedc0819325",
+      "ownerRevision": "1",
+      "oldRevision": null,
+      "previousGrade": null,
+      "grade": "7b",
+      "payload": "2972422c24d9bea15cc415256baafdeb937b32e355ac49663dbaa03acfcc3018",
+      "rock": {
+        "id": "d0c69453-6d36-5e92-ad0a-a8705d6cb713",
+        "kind": "CLIFF",
+        "sourceName": "Sector Perdido",
+        "whereabouts": "Espinhaço",
+        "point": {
+          "type": "Point",
+          "coordinates": [
+            -9.495017,
+            38.769765
+          ]
+        }
+      },
+      "omissions": [],
+      "gradeFindings": [],
+      "identityPassed": true,
+      "sheetPassed": true,
+      "gradePassed": true,
+      "storedLineError": 5.44,
+      "publication": {
+        "sha256": "188afedf535e81442de13ee3f50e642b705400cc5ef9f6557fc39e053a6b991a",
+        "revisionId": "3d2e3d89-d650-42f6-833c-1dc19350e549",
+        "ownerDisplayNumber": 3,
+        "startError": 1.696,
+        "bottomAnchorError": 1.696,
+        "inkError": 5.514
+      },
+      "nativeRecording": {
+        "recordingSha256": "0782b950ce03e56f7f74df3368bb6e70761be4d6dd221b459971154870f3a2d7",
+        "nativeLineId": "599e7120-33ad-5e44-a309-89f3696c98ac",
+        "semanticLayer": "b15fb622-ddf1-46ec-a3bc-1e110900ff16",
+        "appliedOperation": "31803821-0aa9-44f4-bba9-821df82737e7",
+        "verifiedLayerPixels": 6813,
+        "nativeDabs": 151,
+        "orderedTraceError": 5.4399,
+        "maxDabCenterToGuide": 5.22505,
+        "maxGuideToAttributedBrush": 5.45213,
+        "passed": true
+      },
+      "preparation": "280a8fc6-c105-5cd9-9baa-3d914a316726",
+      "printedSheetRows": [
+        {
+          "slot": 4,
+          "originalSha256": "28a19acbe6c09c5d8b2e3a6df258816b6d0e7acd43314cc23520ff0feb78a947",
+          "number": "45",
+          "name": "Mundo de Sombras",
+          "grade": "7b",
+          "catalogueNumber": "11",
+          "box": [
+            0.026091586794462194,
+            0.7360406091370558,
+            0.943024494142705,
+            0.7901861252115059
+          ]
+        }
+      ]
+    }
+  ],
+  "sharedMoedinhasFace": {
+    "hold": "photographed_together_existing_rock_identity_unresolved",
+    "slot": 14,
+    "routes": [
+      "12",
+      "13"
+    ],
+    "editions": {
+      "https://www.cabodaroca.pt/sectores/espinhaco": "29",
+      "https://www.cabodaroca.pt/en/sectores/espinhaco": "29"
+    },
+    "subsection": "Moedinhas",
+    "comparisons": [
+      {
+        "name": "Moedinhas",
+        "slot": 9,
+        "overlap": null,
+        "originalSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a"
+      },
+      {
+        "name": "Moedinhas",
+        "slot": 10,
+        "overlap": null,
+        "originalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed"
+      },
+      {
+        "name": "Moedinhas",
+        "slot": 11,
+        "overlap": null,
+        "originalSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070"
+      },
+      {
+        "name": "Moedinhas - bloco de aquecimento",
+        "slot": 15,
+        "overlap": null,
+        "originalSha256": "60eb2fec25fcae56ded762c94c40262ecee4f86c13d0e6fb9da0ae326b767e47"
+      }
+    ],
+    "originalSha256": "7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9",
+    "samePhotographedFace": true
+  },
+  "sourceGradeDispute": {
+    "place": "Vale de Ordes",
+    "number": "4",
+    "catalogue": "V+",
+    "descriptionSheet": "6a"
+  },
+  "replay": {
+    "beforeRevisions": 429,
+    "afterRevisions": 429,
+    "addedRevisions": 0,
+    "lostRevisions": 0,
+    "sameReceiptHistory": true,
+    "sameReceiverHeads": true,
+    "reader": "5c8954a465b694a214ba6ad05328778c0cebe38a2637b83d2439e2899dff2830",
+    "identicalCoverage": true,
+    "providerAttemptsSinceFirstIntake": 0,
+    "selectedIntakeRan": true,
+    "unchangedGuideCount": true,
+    "activeTargetJobs": [],
+    "unrelatedWebsiteAttempts": 0,
+    "targetJobs": [
+      {
+        "step": "discover",
+        "state": "completed",
+        "attempts": 1,
+        "due_at": null,
+        "reason": null
+      },
+      {
+        "step": "website:https://www.cabodaroca.pt/sectores/espinhaco",
+        "state": "blocked",
+        "attempts": 1,
+        "due_at": null,
+        "reason": "source_requirements_outstanding"
+      }
+    ],
+    "passed": true
+  },
+  "passed": true,
+  "undeliveredCount": 33,
+  "runtimeReader": "5c8954a465b694a214ba6ad05328778c0cebe38a2637b83d2439e2899dff2830",
+  "additionalPanoramaReference": "77dbd45be42afa504c759cb69b51bbb49749694609f18e6b27745296d6025f7b",
+  "additionalPanoramaViews": [
+    {
+      "number": "8",
+      "slot": 6,
+      "accountedFor": true,
+      "publicationChecked": false
+    },
+    {
+      "number": "10",
+      "slot": 6,
+      "accountedFor": true,
+      "publicationChecked": false
+    },
+    {
+      "number": "11",
+      "slot": 6,
+      "accountedFor": true,
+      "publicationChecked": false
+    }
+  ],
+  "sourceAppearances": {
+    "before": 172,
+    "after": 185,
+    "unregisteredPanoramaRows": 13
+  },
+  "intermediate": {
+    "result": {
+      "identified": 102,
+      "received": 67,
+      "allViewsChecked": 18
+    },
+    "replay": {
+      "beforeRevisions": 424,
+      "afterRevisions": 424,
+      "addedRevisions": 0,
+      "lostRevisions": 0,
+      "sameReceiptHistory": true,
+      "sameReceiverHeads": true,
+      "reader": "923933eca29ebd93fca5ebfec2219b0fa623682155b3c446f7004acfd1f5cb0f",
+      "unchangedGuideCount": true,
+      "activeTargetJobs": [],
+      "unrelatedWebsiteAttempts": 0,
+      "targetJobs": [
+        {
+          "step": "discover",
+          "state": "completed",
+          "attempts": 1,
+          "due_at": null,
+          "reason": null
+        },
+        {
+          "step": "website:https://www.cabodaroca.pt/sectores/espinhaco",
+          "state": "blocked",
+          "attempts": 1,
+          "due_at": null,
+          "reason": "source_requirements_outstanding"
+        }
+      ],
+      "passed": true
+    },
+    "meaning": "Only 3000 lagos had newly passed every expected view at this point."
+  },
+  "receiverHistory": {
+    "before": 408,
+    "after": 429,
+    "allHistoricalReceiptsPreserved": true,
+    "existingGuideRecordsRevised": 14,
+    "revisedExistingClimbs": [
+      {
+        "climbId": "16f64c03-8e5d-571f-ac63-9e3462051107",
+        "name": "O rei do aço inox",
+        "kind": "ROUTE",
+        "previousRevision": "a4841803-6878-5201-8b8f-8378ca3783e8",
+        "currentRevision": "968589ba-d621-5d27-a11b-7547aae2876a",
+        "changedFields": [
+          "media"
+        ],
+        "mediaChangedFields": [
+          "preparation"
+        ],
+        "addedMediaIds": [],
+        "removedMediaIds": [],
+        "previousGrade": "7a",
+        "grade": "7a"
+      },
+      {
+        "climbId": "2f6243cd-cc2b-59c6-a17c-437cc767b33b",
+        "name": "Aresta Indigesta",
+        "kind": "ROUTE",
+        "previousRevision": "5f323620-cb7f-5c09-a434-67b7305c5e62",
+        "currentRevision": "dc7f007d-ee9d-5488-aa05-7a9b80d6ee5b",
+        "changedFields": [
+          "climb",
+          "media",
+          "sourceGradeFindings"
+        ],
+        "mediaChangedFields": [
+          "preparation"
+        ],
+        "addedMediaIds": [],
+        "removedMediaIds": [],
+        "previousGrade": null,
+        "grade": null
+      },
+      {
+        "climbId": "3788c363-2348-50c3-a835-6e3bc47efbf2",
+        "name": "Canto do cisne",
+        "kind": "ROUTE",
+        "previousRevision": "108322a7-9219-5ba3-b87c-ed65d7e4c829",
+        "currentRevision": "7b945214-8480-5f36-b00a-d403b101942d",
+        "changedFields": [
+          "climb",
+          "gradeConversion",
+          "media"
+        ],
+        "mediaChangedFields": [
+          "preparation"
+        ],
+        "addedMediaIds": [],
+        "removedMediaIds": [],
+        "previousGrade": null,
+        "grade": "6c"
+      },
+      {
+        "climbId": "5d9b138f-890d-5471-ae7e-097822d8ad4a",
+        "name": "Esporão dos percebes",
+        "kind": "ROUTE",
+        "previousRevision": "8ac56e87-e168-5585-8fd4-fbc856c679d9",
+        "currentRevision": "8b6e46b1-ad61-5ca0-af65-611ea4b100fe",
+        "changedFields": [
+          "media"
+        ],
+        "mediaChangedFields": [
+          "preparation"
+        ],
+        "addedMediaIds": [],
+        "removedMediaIds": [],
+        "previousGrade": "6a+",
+        "grade": "6a+"
+      },
+      {
+        "climbId": "84d56a65-9c4e-523a-a163-ea99cda9a3b9",
+        "name": "A metamorfose do animal num dia quente de Inverno",
+        "kind": "ROUTE",
+        "previousRevision": "990c2e76-4d17-5689-bc42-b39a1d8b6c22",
+        "currentRevision": "d4e84126-36b2-5906-b8c1-8e877d996f01",
+        "changedFields": [
+          "media"
+        ],
+        "mediaChangedFields": [
+          "preparation"
+        ],
+        "addedMediaIds": [],
+        "removedMediaIds": [],
+        "previousGrade": "6b",
+        "grade": "6b"
+      },
+      {
+        "climbId": "8ede460c-4d94-53c3-ae26-cae3d86926cb",
+        "name": "Alá, que é cardoso!",
+        "kind": "ROUTE",
+        "previousRevision": "710c31ec-fc3a-5320-82e9-95abcb9ee1d8",
+        "currentRevision": "595289ea-92d2-5290-8275-93e64cd275da",
+        "changedFields": [
+          "media"
+        ],
+        "mediaChangedFields": [
+          "preparation"
+        ],
+        "addedMediaIds": [],
+        "removedMediaIds": [],
+        "previousGrade": "7a",
+        "grade": "7a"
+      },
+      {
+        "climbId": "a2efa6bf-ef0f-5370-a278-066ebfe70cd1",
+        "name": "Caveira",
+        "kind": "ROUTE",
+        "previousRevision": "a9272b69-a7e0-58b5-b430-a1c1e19bbe8d",
+        "currentRevision": "b060d013-b4de-5889-beee-edf28328545a",
+        "changedFields": [
+          "climb",
+          "media",
+          "sourceGradeFindings"
+        ],
+        "mediaChangedFields": [
+          "preparation"
+        ],
+        "addedMediaIds": [],
+        "removedMediaIds": [],
+        "previousGrade": null,
+        "grade": null
+      },
+      {
+        "climbId": "b9856831-d010-5697-a5b0-8a38d26d3ec3",
+        "name": "Atração pelo grotesco",
+        "kind": "ROUTE",
+        "previousRevision": "91a07519-b83d-5e4f-8c05-54f219b7ad91",
+        "currentRevision": "c46113c6-b95b-5ba8-8679-b6c1c4d07edf",
+        "changedFields": [
+          "media"
+        ],
+        "mediaChangedFields": [
+          "preparation"
+        ],
+        "addedMediaIds": [],
+        "removedMediaIds": [],
+        "previousGrade": "V+",
+        "grade": "V+"
+      },
+      {
+        "climbId": "bc1f3fe6-48f0-5d02-a85e-a748669dd7ce",
+        "name": "O assassino do pescador",
+        "kind": "ROUTE",
+        "previousRevision": "fff5163d-e008-59de-bc87-8377d09ae635",
+        "currentRevision": "2017fcb7-1741-5e3f-972f-b0311a0febde",
+        "changedFields": [
+          "media"
+        ],
+        "mediaChangedFields": [
+          "preparation"
+        ],
+        "addedMediaIds": [],
+        "removedMediaIds": [],
+        "previousGrade": "6b",
+        "grade": "6b"
+      },
+      {
+        "climbId": "be2221e4-b0fb-5cd9-a823-7e382fd2e221",
+        "name": "Coxos do oeste",
+        "kind": "ROUTE",
+        "previousRevision": "90dcf617-b132-5e15-ada8-2a5f79287b73",
+        "currentRevision": "033fc625-09b9-5b76-ba94-730f26588119",
+        "changedFields": [
+          "climb",
+          "gradeConversion",
+          "media"
+        ],
+        "mediaChangedFields": [
+          "preparation"
+        ],
+        "addedMediaIds": [],
+        "removedMediaIds": [],
+        "previousGrade": null,
+        "grade": "6b"
+      },
+      {
+        "climbId": "df62df14-e924-543a-a7fd-25a1f79f0c85",
+        "name": "Meio grau… marca a diferença",
+        "kind": "ROUTE",
+        "previousRevision": "f81ad7b0-96cb-5773-b50a-1a71e1ad967f",
+        "currentRevision": "ce6e4350-b200-5f54-bbef-92a0d7911a96",
+        "changedFields": [
+          "media"
+        ],
+        "mediaChangedFields": [
+          "preparation"
+        ],
+        "addedMediaIds": [],
+        "removedMediaIds": [],
+        "previousGrade": "7a",
+        "grade": "7a"
+      },
+      {
+        "climbId": "f309e0fc-8415-5c5e-a7be-ace5869eda60",
+        "name": "Os três aleijadinhos",
+        "kind": "ROUTE",
+        "previousRevision": "a53ae19b-579f-51b9-941b-023a2af238b8",
+        "currentRevision": "59bcfe17-fb77-5142-849e-a68fa199f9bd",
+        "changedFields": [
+          "media"
+        ],
+        "mediaChangedFields": [
+          "preparation"
+        ],
+        "addedMediaIds": [],
+        "removedMediaIds": [],
+        "previousGrade": "6c",
+        "grade": "6c"
+      },
+      {
+        "climbId": "f4ad9d91-d82d-52f2-ab0f-827ef8191d96",
+        "name": "El brujo sangriento",
+        "kind": "ROUTE",
+        "previousRevision": "cc264449-3cd8-591e-bbc7-4b097eccd400",
+        "currentRevision": "6f094ff5-d1c9-5c2e-96f1-e15975b4401e",
+        "changedFields": [
+          "media"
+        ],
+        "mediaChangedFields": [
+          "preparation"
+        ],
+        "addedMediaIds": [],
+        "removedMediaIds": [],
+        "previousGrade": null,
+        "grade": null
+      },
+      {
+        "climbId": "fd4e19f4-475f-5c9d-a7e1-51aac22cdb7d",
+        "name": "Três tristes trintões",
+        "kind": "ROUTE",
+        "previousRevision": "1bc4b240-1854-5444-943d-e2d87a96bdd4",
+        "currentRevision": "b1a915b5-69d6-5bb4-8fcd-e74ae658f65c",
+        "changedFields": [
+          "media"
+        ],
+        "mediaChangedFields": [
+          "preparation"
+        ],
+        "addedMediaIds": [],
+        "removedMediaIds": [],
+        "previousGrade": "7a+",
+        "grade": "7a+"
+      }
+    ]
+  },
+  "offlinePublications": [
+    {
+      "place": "Sector Perdido",
+      "number": "8",
+      "sourceGallerySlot": 3,
+      "sourceOriginalSha256": "908ff51da1dda140af6e78e4535cfd8e5a9e2b23733408925c7f83bcf3b35fa1",
+      "climbId": "3788c363-2348-50c3-a835-6e3bc47efbf2",
+      "ownerRevision": "7b945214-8480-5f36-b00a-d403b101942d",
+      "publishedRevision": "3d2e3d89-d650-42f6-833c-1dc19350e549",
+      "file": "188afedf535e81442de13ee3f50e642b705400cc5ef9f6557fc39e053a6b991a.png",
+      "sha256": "188afedf535e81442de13ee3f50e642b705400cc5ef9f6557fc39e053a6b991a",
+      "bytes": 9774533,
+      "recording": "c266a61ea17b9ab453253f7a8b4881bf6489033ef16a6524eed3d9e76e024ed0",
+      "passed": true
+    },
+    {
+      "place": "Sector Perdido",
+      "number": "10",
+      "sourceGallerySlot": 3,
+      "sourceOriginalSha256": "908ff51da1dda140af6e78e4535cfd8e5a9e2b23733408925c7f83bcf3b35fa1",
+      "climbId": "be2221e4-b0fb-5cd9-a823-7e382fd2e221",
+      "ownerRevision": "033fc625-09b9-5b76-ba94-730f26588119",
+      "publishedRevision": "3d2e3d89-d650-42f6-833c-1dc19350e549",
+      "file": "188afedf535e81442de13ee3f50e642b705400cc5ef9f6557fc39e053a6b991a.png",
+      "sha256": "188afedf535e81442de13ee3f50e642b705400cc5ef9f6557fc39e053a6b991a",
+      "bytes": 9774533,
+      "recording": "688eebaf85e03646a9582d3bb9c455ebb45314c91dd01e6e134143ff71a57444",
+      "passed": true
+    },
+    {
+      "place": "Vale de Ordes",
+      "number": "3",
+      "sourceGallerySlot": 16,
+      "sourceOriginalSha256": "bd36db2c18e6ece91c08d5d5a7dc9c2498d67874b0eecae24e1c8c328279f9da",
+      "climbId": "5a8e1f41-3543-5b8d-afa1-bd23c7f778bb",
+      "ownerRevision": "75a460ae-d7c9-54b6-91bd-05f156de6674",
+      "publishedRevision": "b2873d11-8413-461c-97d5-7a1f09754baa",
+      "file": "e1be3825723128a3acb2bbd35bbae9ecc9368462b72b15ba29fa84c1a4f1cb1e.png",
+      "sha256": "e1be3825723128a3acb2bbd35bbae9ecc9368462b72b15ba29fa84c1a4f1cb1e",
+      "bytes": 11297780,
+      "recording": "a90ac753b9dbc924326d7801de724981b43360dbf888154ceefcdbfc315bb1a4",
+      "passed": true
+    },
+    {
+      "place": "Vale de Ordes",
+      "number": "4",
+      "sourceGallerySlot": 16,
+      "sourceOriginalSha256": "bd36db2c18e6ece91c08d5d5a7dc9c2498d67874b0eecae24e1c8c328279f9da",
+      "climbId": "6462100b-6ed8-55ec-af39-fa88ad06d6a9",
+      "ownerRevision": "f561b7e7-b059-5efd-a7f7-6d317e3c48d9",
+      "publishedRevision": "b2873d11-8413-461c-97d5-7a1f09754baa",
+      "file": "e1be3825723128a3acb2bbd35bbae9ecc9368462b72b15ba29fa84c1a4f1cb1e.png",
+      "sha256": "e1be3825723128a3acb2bbd35bbae9ecc9368462b72b15ba29fa84c1a4f1cb1e",
+      "bytes": 11297780,
+      "recording": "b21f62911d44b9e54985ea0a1a790ba286fa021b9aeb0a74cc7d9f95752d75ef",
+      "passed": true
+    },
+    {
+      "place": "Vale de Ordes",
+      "number": "5",
+      "sourceGallerySlot": 16,
+      "sourceOriginalSha256": "bd36db2c18e6ece91c08d5d5a7dc9c2498d67874b0eecae24e1c8c328279f9da",
+      "climbId": "c89c5b3d-2732-5760-ad0c-9aad5fd625a0",
+      "ownerRevision": "f9b59d41-33eb-556e-9b96-efa1a54fdb77",
+      "publishedRevision": "b2873d11-8413-461c-97d5-7a1f09754baa",
+      "file": "e1be3825723128a3acb2bbd35bbae9ecc9368462b72b15ba29fa84c1a4f1cb1e.png",
+      "sha256": "e1be3825723128a3acb2bbd35bbae9ecc9368462b72b15ba29fa84c1a4f1cb1e",
+      "bytes": 11297780,
+      "recording": "39bcbb0c89cfa8d3c97586e752938de54dacbac96dcbf8ba2c6a86d107446e63",
+      "passed": true
+    },
+    {
+      "place": "Sector Perdido",
+      "number": "11",
+      "sourceGallerySlot": 3,
+      "sourceOriginalSha256": "908ff51da1dda140af6e78e4535cfd8e5a9e2b23733408925c7f83bcf3b35fa1",
+      "climbId": "599e7120-33ad-5e44-a309-89f3696c98ac",
+      "ownerRevision": "d00e2813-7043-59fc-8bc3-4dedc0819325",
+      "publishedRevision": "3d2e3d89-d650-42f6-833c-1dc19350e549",
+      "file": "188afedf535e81442de13ee3f50e642b705400cc5ef9f6557fc39e053a6b991a.png",
+      "sha256": "188afedf535e81442de13ee3f50e642b705400cc5ef9f6557fc39e053a6b991a",
+      "bytes": 9774533,
+      "recording": "0782b950ce03e56f7f74df3368bb6e70761be4d6dd221b459971154870f3a2d7",
+      "passed": true
+    }
+  ],
+  "allViewChecksForNewGuideIds": [
+    {
+      "climbId": "5a8e1f41-3543-5b8d-afa1-bd23c7f778bb",
+      "place": "Vale de Ordes",
+      "number": "3",
+      "name": "3000 lagos",
+      "expectedViews": 1,
+      "verifiedViews": 1
+    },
+    {
+      "climbId": "6462100b-6ed8-55ec-af39-fa88ad06d6a9",
+      "place": "Vale de Ordes",
+      "number": "4",
+      "name": "Turbo escalador",
+      "expectedViews": 1,
+      "verifiedViews": 1
+    },
+    {
+      "climbId": "c89c5b3d-2732-5760-ad0c-9aad5fd625a0",
+      "place": "Vale de Ordes",
+      "number": "5",
+      "name": "Tecto mania",
+      "expectedViews": 1,
+      "verifiedViews": 1
+    }
+  ],
+  "moedinhasHolds": [
+    {
+      "number": "10",
+      "climbId": "c2364896-aff0-53b2-a24b-7aeb99d0e5b6",
+      "assembly": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "name",
+        "location"
+      ],
+      "ownerReceipt": false
+    },
+    {
+      "number": "11",
+      "climbId": "cdf13d8e-ddd8-5439-a943-a74ffa1a5ca8",
+      "assembly": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "name",
+        "location"
+      ],
+      "ownerReceipt": false
+    },
+    {
+      "number": "12",
+      "climbId": "735f0719-1a84-5077-aaa7-ff803c8d7ec7",
+      "assembly": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "location"
+      ],
+      "ownerReceipt": false
+    },
+    {
+      "number": "13",
+      "climbId": "8d465a9b-a2d8-5b7f-a761-dbba36786ab7",
+      "assembly": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "name",
+        "location"
+      ],
+      "ownerReceipt": false
+    }
+  ],
+  "unreceivedBySubsector": {
+    "Bloco Superior": 3,
+    "Espinhaço": 16,
+    "Moedinhas": 14
+  },
+  "tests": {
+    "python": 68,
+    "typescript": 109,
+    "previouslyReviewedTypeScriptTypecheck": true
+  },
+  "productionAutomaticImports": "retired",
+  "publishedValeProgress": {
+    "before-final-render": [
+      {
+        "number": "3",
+        "storedLineError": 3.828,
+        "published": "1b69083e-7e71-42e2-a9af-b2d7284aefc5",
+        "issue": null,
+        "nativePassed": true
+      },
+      {
+        "number": "4",
+        "storedLineError": 3.187,
+        "published": null,
+        "issue": "published drawing unavailable or ambiguous",
+        "nativePassed": false
+      },
+      {
+        "number": "5",
+        "storedLineError": 3.257,
+        "published": null,
+        "issue": "published drawing unavailable or ambiguous",
+        "nativePassed": false
+      }
+    ],
+    "after-two-strokes": [
+      {
+        "number": "3",
+        "storedLineError": 3.828,
+        "published": "f9b80837-ebc5-44a6-b26a-fabb15274ca2",
+        "issue": null,
+        "nativePassed": true
+      },
+      {
+        "number": "4",
+        "storedLineError": 3.187,
+        "published": "f9b80837-ebc5-44a6-b26a-fabb15274ca2",
+        "issue": null,
+        "nativePassed": true
+      },
+      {
+        "number": "5",
+        "storedLineError": 3.257,
+        "published": null,
+        "issue": "published drawing unavailable or ambiguous",
+        "nativePassed": false
+      }
+    ],
+    "native": [
+      {
+        "number": "3",
+        "storedLineError": 3.828,
+        "published": "b2873d11-8413-461c-97d5-7a1f09754baa",
+        "issue": null,
+        "nativePassed": true
+      },
+      {
+        "number": "4",
+        "storedLineError": 3.187,
+        "published": "b2873d11-8413-461c-97d5-7a1f09754baa",
+        "issue": null,
+        "nativePassed": true
+      },
+      {
+        "number": "5",
+        "storedLineError": 3.257,
+        "published": "b2873d11-8413-461c-97d5-7a1f09754baa",
+        "issue": null,
+        "nativePassed": true
+      }
+    ],
+    "repeat": [
+      {
+        "number": "3",
+        "storedLineError": 3.828,
+        "published": "b2873d11-8413-461c-97d5-7a1f09754baa",
+        "issue": null,
+        "nativePassed": true
+      },
+      {
+        "number": "4",
+        "storedLineError": 3.187,
+        "published": "b2873d11-8413-461c-97d5-7a1f09754baa",
+        "issue": null,
+        "nativePassed": true
+      },
+      {
+        "number": "5",
+        "storedLineError": 3.257,
+        "published": "b2873d11-8413-461c-97d5-7a1f09754baa",
+        "issue": null,
+        "nativePassed": true
+      }
+    ]
+  },
+  "retainedEvidence": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-rocks-and-sheets-2026-12-02.tar.gz",
+    "sha256": "d15d95c52c1a23e9b57c369ab72112b01d80aef083bff78628e0407c53b302a0",
+    "bytes": 38337732,
+    "owner": "Rockingest qualification",
+    "files": 137,
+    "sourceCrops": 77,
+    "uniquePublishedPngs": 2,
+    "removalCondition": "Retire after a superseding qualification archive preserves these historical originals, receipts, scores and drawings."
+  }
+}

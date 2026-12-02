@@ -72,6 +72,27 @@ hold and seven awaited identification of the physical rock. Production
 automatic imports remained retired.
 [Five receiver receipts, publication checks and evidence for each remaining climb](docs/evidence/cabo-espinhaco-receipt-recovery-2026-12-02.json).
 
+The next isolated intake raised Espinhaço from **65 to 69 of 102 guidebook
+climbs received** and from **17 to 20 checked on every expected view**.
+At Vale de Ordes, 3000 lagos, Turbo escalador and Tecto mania each passed
+against the original photograph, the published PNG and the native stroke.
+The description sheet and photograph placed all three on one unnamed slab.
+Turbo escalador kept its grade dispute. The sheet printed `6a` and the
+catalogue and photograph gave `V+`, so its published grade stayed unset.
+
+Mundo de sombras earned the fourth new receipt. Its close-up passed, and
+the receiver gained the missing grades for Canto do cisne (`6c`) and Coxos
+do oeste (`6b`). A second panorama showed uncaptioned routes on the Perdido
+face. All 13 entries still needed a match or evidence of absence on that
+photo. Moedinhas #12 and #13 stayed open because the guide showed them on
+the same face but left its identity among the existing boulders unresolved.
+
+All 65 earlier deliveries, 17 full passes and 111 stored traces survived.
+Repeating identical intake preserved all 429 receiver revisions and every
+view result. The 14 pitch records remained separate. Production automatic
+imports stayed retired.
+[Climb receipts, source comparisons and retained publication evidence](docs/evidence/cabo-espinhaco-rocks-and-sheets-2026-12-02.json).
+
 The normal Baía upload also reached Rockexplorer. All 140 numbered climbs
 and one named variant passed, along with 142 published illustrations and
 34 boulder locations. The isolated run needed owner and gateway repairs and
