@@ -21,6 +21,150 @@ from website_photo_reference import score_readings
 
 
 class ForegroundWebsiteTests(unittest.TestCase):
+    def test_failed_pitch_transfer_retains_local_evidence_and_an_already_corroborated_view(self):
+        from website_pitch_views import register_pitch_views
+        entries=[]
+        for i in range(1,4):
+            name='Route '+str(i)
+            entries.append(dict(place='Wall',label=str(i),name=name,table=[{'citation':{'language':'pt'}}],
+                legends=[dict(name=name,slot=slot,label=str(i+offset),citation={'language':'pt'}) for slot,offset in ((6,0),(8,10))]))
+        def line(number,**supplement):
+            return dict(label=str(number),points=[[.1,.9],[.3,.1]],colour='red',pitchSegments=[{'order':1}],**supplement)
+        known=line(2,registration={'supportingOriginalSha256':'another-photo'})
+        local=line(1)
+        target=dict(originalSha256='wide',marks=[],panorama=True,lines=[local,known])
+        plates={6:{'reading':target},8:{'reading':dict(originalSha256='detail',marks=[],lines=[line(i) for i in (11,12,13)])}}
+        with patch('website_pitch_views.registration',return_value=None):
+            register_pitch_views(entries,plates,lambda slot:np.zeros((20,30,3),np.uint8))
+        self.assertIn(known,target['lines'])
+        self.assertNotIn(local,target['lines'])
+        hold,=target['registrationHolds']
+        self.assertEqual((hold['code'],hold['candidate'],hold['supportingOriginalSha256']),('unregistered_pitch_photographs',local,'detail'))
+
+    def test_completed_photo_survives_an_interruption_before_the_next_photo(self):
+        import website_photo_sources as pictures
+        from rockingest_engine.db import digest
+        completed={}
+        def remember(version,kind,basis,reading):
+            completed[kind,digest(basis)]=reading
+        def restore(version,kind,basis):
+            return completed.get((kind,digest(basis)))
+        with tempfile.TemporaryDirectory() as work:
+            path=Path(work)/'source.zip'
+            originals,blocks=[],[]
+            with ZipFile(path,'w') as archive:
+                for index in range(2):
+                    raw=bytes([index])
+                    sha=hashlib.sha256(raw).hexdigest()
+                    slug='photo-'+str(index)+'.jpg'
+                    url='https://static.wixstatic.com/media/'+slug
+                    archive.writestr('sha256/'+sha,raw)
+                    originals.append(dict(url=url,original=sha,image=sha))
+                    blocks.append({'galleryItem':dict(index=index,slug=slug,assetUrl=url,title=slug,caption='')})
+            observed=[]
+            def measure(raw,sha,gallery,**kwargs):
+                observed.append(raw)
+                if observed==[bytes([0]),bytes([1])]:
+                    raise OSError('interrupted second photograph')
+                return {'pixels':[10,10],'reading':'no_numbered_text_legend'}
+            with ZipFile(path) as archive, patch.object(pictures,'retain_reading',remember), \
+                    patch.object(pictures,'stored_reading',restore), patch.object(pictures,'inspect_original',measure):
+                def check():
+                    return pictures.checked_plates(None,('manifest',{'originals':originals,'documents':[{}]}),
+                                {'url':'https://publisher.test','blocks':blocks},archive=archive,version='version')
+                with self.assertRaises(OSError):
+                    check()
+                self.assertEqual(len(check()),2)
+                self.assertEqual(observed,[bytes([0]),bytes([1]),bytes([1])])
+
+    def test_explicitly_named_boulder_is_scoped_to_its_gallery_roster(self):
+        from website_rock_faces import captioned_boulders
+        gallery=dict(title='Upper sector - bloco de aquecimento',slug='photo.jpg',caption='14\t?\t?\n15\t?\t?',index=1)
+        docs=[{'url':lang,'blocks':[{'key':'29','galleryItem':dict(gallery)}]} for lang in ('pt','en')]
+        plates={2:{'gallery':gallery,'reading':{'originalSha256':'photo-hash'}}}
+        def entry(number):
+            return dict(place='Upper sector',label=number,name=None,table=[{'fields':{'Type':'Boulder','Grade':'?'}}],
+                        legends=[{'citation':{'sourceUrl':doc['url']},'slug':'photo.jpg','slot':2,'label':number} for doc in docs])
+        rows=[entry(k) for k in ('1','14','15')]
+        def read():
+            return captioned_boulders(docs,rows,plates)
+        proof,=read()
+        self.assertEqual(proof['routes'],['14','15'])
+        self.assertEqual(set(proof['editions']),{'pt','en'})
+        rows[-1]['legends'][0]['slot']=3
+        self.assertEqual(read(),[])
+        rows[-1]=entry('15')
+        docs[1]['blocks'][0]['galleryItem']['title']='Upper sector - second boulder'
+        self.assertEqual(read(),[])
+
+    def test_grade_elimination_requires_one_assignment_for_the_whole_photo(self):
+        from website_printed_grades import remaining_labels
+        image = np.zeros((100, 100, 3), np.uint8)
+        marks = [dict(label=n, ocr=n, glyph=n, ocrConfidence=90, glyphScore=.9,
+                      radiusPixels=5) for n in ("1", "2")]
+        lines = [dict(label=n, stationProof={"number":n}, points=[[x,.8],[x,.2]])
+                 for n,x in (("1",.2),("2",.8))]
+        words = [dict(text=grade, box=[x-.04,.48,x+.04,.52], recognized=True)
+                 for grade,x in (("6b/c",.2),("6c",.8))]
+        reading = dict(pixels=[100,100], caption="1\tLeft\t6b/c\n2\tRight\t6c",
+                       marks=marks, lines=lines, printing=words)
+        result = remaining_labels(image,reading)
+        self.assertEqual({k:v["grade"] for k,v in result.items()},{"1":"6b/c","2":"6c"})
+        # Two complete lines and two legible grades still permit both assignments.
+        lines[1]["points"] = [[.24,.8],[.24,.2]]
+        words[1]["box"] = [.19,.56,.25,.60]
+        self.assertEqual(remaining_labels(image,reading),{})
+        reading["locatedGrades"] = {"1":{"grade":"6b/c","box":words[0]["box"]}}
+        self.assertEqual(remaining_labels(image,reading)["2"]["grade"],"6c")
+        words.append(dict(text="?", box=[.5,.4,.6,.5], recognized=False))
+        with patch("website_clean_photo.station_interior",return_value=False):
+            self.assertEqual(remaining_labels(image,reading),reading["locatedGrades"])
+
+    def test_interior_numeral_binds_the_whole_route_to_its_original(self):
+        image=np.zeros((100,100,3),np.uint8)
+        cv2.line(image,(40,90),(40,10),(0,190,20),6)
+        mark=dict(label="2",colour="green",x=.4,y=.55,radiusPixels=5,
+                  ocr="2",glyph="2",ocrConfidence=90,glyphScore=.9)
+        points=[[.4,.9],[.4,.55],[.4,.1]]
+        proof=dict(recipe="stations",number="2",originalSha256="a"*64,start=points[0],finish=points[-1],
+                   startKind="station",numeral=points[1])
+        line=dict(label="2",points=points,colour="green",startKind="station",stationProof=proof)
+        reading=dict(pixels=[100,100],originalSha256="a"*64,title="Test",lines=[line],
+                     singlePitchCheck={"recipe":"stations","labels":["2"]})
+        ref=dict(quote="2 Test",slot=1,citation={},label="2")
+        def values():
+            with patch("website_photo_sources.semantics.citation",return_value={"locator":{}}):
+                return visual_fields({"image_blob":"a"*64},{"reading":reading},ref,[mark],image)[1]
+        self.assertIn("topo_line",values())
+        proof["numeral"]=[.7,.55]
+        self.assertNotIn("topo_line",values())
+        proof.update(numeral=points[1],originalSha256="b"*64)
+        self.assertNotIn("topo_line",values())
+
+    def test_station_cavity_is_not_a_grade_and_open_rock_remains_unexplained(self):
+        from website_clean_photo import station_interior
+        from website_printed_grades import ANNOTATION
+        self.assertTrue(ANNOTATION.fullmatch("6b/c"))
+        self.assertFalse(ANNOTATION.fullmatch("6b/"))
+        image=np.full((100,100,3),70,np.uint8)
+        cv2.circle(image,(40,65),10,(0,170,25),-1)
+        cv2.circle(image,(40,65),6,(253,253,253),-1)
+        box={"box":[.34,.59,.47,.72]}
+        reading={"originalSha256":"a","pixels":[100,100],"marks":[{"colour":"green","radiusPixels":10}],
+                 "lines":[{"colour":"green","label":"2","stationProof":{"number":"2","originalSha256":"a",
+                           "startKind":"station","start":[.4,.65],"finishKind":"plain stroke tip"}}]}
+        self.assertTrue(station_interior(image,reading,box))
+        cv2.line(image,(40,65),(40,77),(250,250,250),2)
+        self.assertFalse(station_interior(image,reading,box))
+
+    def test_changed_photo_reading_requires_a_new_preparation(self):
+        from website_clean_photo import preparation_key
+        group={"pages":[1],"lines":[{"label":"2"}]}
+        reading={"originalSha256":"a","printing":[{"text":"6b/c","recognized":False}]}
+        old=preparation_key("asset",group,reading,{})
+        reading["printing"][0]["recognized"]=True
+        self.assertNotEqual(old,preparation_key("asset",group,reading,{}))
+
     def test_station_trims_arrow_and_rejects_an_early_finish(self):
         from website_single_pitch import trim_at_station
         path=np.array([[20.,80.],[20.,30.],[20.,18.]])

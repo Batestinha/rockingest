@@ -104,7 +104,7 @@ def published_map(args, item, sheet, obj, fetch):
 def inspect_maps(args, reference, reference_hash, records, fields, fetch):
     raw=args.map_controls.read_bytes()
     controls=json.loads(raw)
-    if (controls["guideReferenceSha256"]!=reference_hash or controls["sourceVersionId"]!=reference["sourceVersionId"]
+    if (controls["guideReferenceSha256"]!=reference_hash or controls["sourceVersionId"]!=reference.get("annotationVersionId",reference["sourceVersionId"])
             or controls["sourceSha256"]!=reference["originalSha256"]):
         raise ValueError("control sheet belongs to a different original or guide reference")
     visible=[v for v in records.values() if v.get("stage")!="ARCHIVED"]

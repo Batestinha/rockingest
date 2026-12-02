@@ -1,0 +1,204 @@
+import os
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import httpx
+import psycopg
+from psycopg.conninfo import make_conninfo
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from rockingest_engine import source_imports
+from rockingest_engine import source_appearances
+
+
+@unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL') or os.environ.get('ROCKINGEST_RECOVERY_TEST_DB_FILE'),
+                     'isolated PostgreSQL required')
+class SourceRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        test_file=os.environ.get('ROCKINGEST_RECOVERY_TEST_DB_FILE')
+        url=Path(test_file).read_text().strip() if test_file else os.environ['ENGINE_DATABASE_URL']
+        schema='test_import_'+uuid4().hex
+        admin=psycopg.connect(url,autocommit=True)
+        admin.execute('CREATE SCHEMA '+schema)
+        self.addCleanup(admin.close)
+        self.addCleanup(admin.execute,'DROP SCHEMA '+schema+' CASCADE')
+        isolated=make_conninfo(url,options='-c search_path='+schema+' -c rockingest.qualification=foreground')
+        self.connect=lambda:psycopg.connect(isolated,row_factory=dict_row)
+        for stub in (patch.dict(os.environ,ROCKINGEST_DETERMINISTIC_IMPORTS='qualification'),
+                     patch.object(source_imports,'WORKER_LOCK',schema),
+                     patch.object(source_imports,'database_url',return_value=isolated),
+                     patch.object(source_imports,'connect',self.connect)):
+            stub.start()
+            self.addCleanup(stub.stop)
+        self.source,self.version=uuid4(),uuid4()
+        with self.connect() as db:
+            db.execute('''CREATE TABLE sources(id uuid PRIMARY KEY, retired_at timestamptz);
+                CREATE TABLE versions(id uuid PRIMARY KEY,source_id uuid,sha256 text,current boolean);
+                CREATE TABLE units(id uuid PRIMARY KEY,version_id uuid,kind text,input_key text,input jsonb);
+                CREATE TABLE settings(id integer PRIMARY KEY,paused boolean);
+                CREATE TABLE engine_schema(version integer PRIMARY KEY);''')
+            db.execute(Path(source_imports.__file__).with_name('migration_076.sql').read_text())
+            db.execute('INSERT INTO sources VALUES(%s,NULL)',(self.source,))
+            db.execute("INSERT INTO versions VALUES(%s,%s,'source',true)",(self.version,self.source))
+            db.execute('INSERT INTO settings VALUES(1,false)')
+
+    def test_same_pixels_stay_blocked_and_a_released_reader_wakes_them_once(self):
+        with patch.object(source_imports,'reader_revision',return_value='old'),self.connect() as db:
+            old=source_imports.submit_current(db,self.source)
+        self.assertTrue(source_imports.once(lambda job:('blocked',{'reason':'ambiguous_junction'})))
+        with patch.object(source_imports,'reader_revision',return_value='old'),self.connect() as db:
+            self.assertEqual(source_imports.submit_current(db,self.source),old)
+            source_imports.admit_reader_update(db)
+        self.assertFalse(source_imports.once(lambda job:self.fail('unchanged reading ran again')))
+        with patch.object(source_imports,'reader_revision',return_value='new'),self.connect() as db:
+            source_imports.admit_reader_update(db)
+            source_imports.admit_reader_update(db)
+        self.assertTrue(source_imports.once(lambda job:('completed',{'reader':job['input']['reader']})))
+        self.assertFalse(source_imports.once())
+        with self.connect() as db:
+            rows=db.execute("SELECT state,attempts FROM source_import_runs ORDER BY state").fetchall()
+            self.assertEqual([(r['state'],r['attempts']) for r in rows],[('completed',1),('superseded',1)])
+
+    def test_new_url_seals_real_html_and_resumes_a_missing_original(self):
+        from collections import Counter
+        import io,json,tempfile
+        from zipfile import ZipFile
+        from PIL import Image
+        from rockingest_engine import blobs,source_web_capture as capture
+        with self.connect() as db:
+            db.execute('''ALTER TABLE units ADD COLUMN receipt jsonb, ADD COLUMN completed_at timestamptz,
+                          ADD UNIQUE(version_id,kind,input_key);
+                ALTER TABLE versions ADD COLUMN original_blob text, ADD COLUMN media_type text, ADD COLUMN capture_closed boolean''')
+            db.execute('UPDATE versions SET sha256=NULL')
+        root='https://publisher.test/'
+        photo=root+'wall.jpg'
+        urls=Counter()
+        data=io.BytesIO()
+        Image.new('RGB',(20,20),(90,100,110)).save(data,format='JPEG')
+        def fetch(url,**options):
+            urls[url]+=1
+            if url==photo:
+                return {'url':url,'skipped':'non_html_download'} if urls[url]==1 else {'url':url,'data':data.getvalue()}
+            html='<html lang="en"><body><h1>Sector</h1><a href="/wall">Wall</a><p>Printed source</p><img src="/wall.jpg" alt="Wall"></body></html>'
+            return {'url':url,'data':html.encode()}
+        row=dict(id=self.version,source_id=self.source,kind='web',url=root,scope='website')
+        with tempfile.TemporaryDirectory() as work, patch.dict(os.environ,ENGINE_EVIDENCE_DIR=work), \
+                patch.object(capture,'connect',self.connect),patch.object(capture.capture,'fetch',side_effect=fetch), \
+                patch.object(capture.web_documents,'discover',return_value={'links':[root],'discoveryRecords':[]}), \
+                patch.object(source_imports,'reader_revision',return_value='build'):
+            self.assertEqual(capture.seal(row)[0],'blocked')
+            state,out=capture.seal(row)
+            self.assertEqual(state,'completed')
+            with ZipFile(blobs.path(out['sealedOriginalSha256'])) as archive:
+                manifest=json.loads(archive.read('manifest.json'))
+                self.assertEqual({d['url'] for d in manifest['documents']},{root,root+'wall'})
+                picture,=[o for o in manifest['originals'] if o['image']]
+                self.assertEqual(archive.read('sha256/'+picture['image']),data.getvalue())
+            self.assertEqual(urls,Counter({root:1,root+'wall':1,photo:2}))
+
+    def test_variant_without_its_own_line_requires_a_current_receiver_absence(self):
+        uid=uuid4()
+        cid=str(uuid4())
+        section='numbered PDF'
+        entry={'place':'Rock A','number':'4','name':'Variant','climbId':cid,'appearances':[],'namedVariant':True}
+        with self.connect() as db:
+            db.execute('''CREATE TABLE climb_outbox(version_id uuid,climb_id text,payload_sha256 text,revision int,state text,receipt jsonb);
+                CREATE TABLE climb_requirements(version_id uuid,resource_key text,input jsonb,receipt jsonb,kind text,state text,updated_at timestamptz);
+                CREATE TABLE climb_reconciliation(source_id uuid,publication_observation jsonb)''')
+            db.execute('INSERT INTO units VALUES (%s,%s,%s,%s,%s)',(uid,self.version,'source_entry_inventory','key',
+                       Jsonb({'section':section,'entries':[entry],'unresolved':[]})))
+            db.execute('INSERT INTO source_import_sections(version_id,section,inventory_id) VALUES(%s,%s,%s)',(self.version,section,uid))
+            db.execute('INSERT INTO climb_outbox VALUES(%s,%s,%s,1,%s,%s)',(self.version,cid,'payload','delivered',Jsonb({'payloadSha256':'payload'})))
+            def progress():
+                return source_appearances.report(db,self.source)['allViewsChecked']
+            self.assertEqual(progress(),0)
+            observation={'sourceVersion':str(self.version),'verifiedOmissions':{cid:{'element':'line','reason':'source has no separate line'}}}
+            db.execute('INSERT INTO climb_reconciliation VALUES(%s,%s)',(self.source,Jsonb(observation)))
+            self.assertEqual(progress(),1)
+            db.execute('UPDATE climb_reconciliation SET publication_observation=%s',(Jsonb({**observation,'sourceVersion':str(uuid4())}),))
+            self.assertEqual(progress(),0)
+
+    def test_interruption_resumes_the_same_job_and_transient_failures_are_bounded(self):
+        with patch.object(source_imports,'reader_revision',return_value='build'),self.connect() as db:
+            job_id=source_imports.submit_current(db,self.source)
+        with self.connect() as other_worker:
+            other_worker.execute('SELECT pg_advisory_xact_lock(hashtext(%s))',(source_imports.WORKER_LOCK,))
+            self.assertFalse(source_imports.once())
+        def interrupted(job):
+            raise KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt):
+            source_imports.once(interrupted)
+        def disconnected(job):
+            self.assertEqual(str(job['id']),str(job_id))
+            raise httpx.ConnectError('receiver offline')
+        for attempt in range(2,source_imports.MAX_ATTEMPTS+1):
+            with self.assertLogs(source_imports.__name__):
+                self.assertTrue(source_imports.once(disconnected))
+            with self.connect() as db:
+                row=db.execute('SELECT state,attempts,outcome,due_at>now() AS delayed FROM source_import_runs').fetchone()
+                self.assertEqual(row['attempts'],attempt)
+                self.assertEqual(row['outcome']['retryOn'],'service_recovery')
+                if attempt<source_imports.MAX_ATTEMPTS:
+                    self.assertTrue(row['delayed'])
+                    self.assertFalse(source_imports.once(disconnected))
+                    db.execute('UPDATE source_import_runs SET due_at=now()')
+                else:
+                    self.assertTrue(row['outcome']['retryBudgetExhausted'])
+        self.assertFalse(source_imports.once(disconnected))
+
+    def test_one_large_website_does_not_run_every_sector_ahead_of_another_source(self):
+        source,edition=uuid4(),uuid4()
+        observed=[]
+        def finish(job):
+            observed.append(job['version_id'])
+            return 'completed',{}
+        with patch.object(source_imports,'reader_revision',return_value='build'),self.connect() as db:
+            source_imports.submit(db,self.version,'sector1')
+            source_imports.submit(db,self.version,'sector2')
+        self.assertTrue(source_imports.once(finish))
+        with patch.object(source_imports,'reader_revision',return_value='build'),self.connect() as db:
+            db.execute('INSERT INTO sources VALUES(%s,NULL)',(source,))
+            db.execute("INSERT INTO versions VALUES(%s,%s,'pdf',true)",(edition,source))
+            source_imports.submit(db,edition,'numbered_pdf')
+        self.assertTrue(source_imports.once(finish))
+        self.assertTrue(source_imports.once(finish))
+        self.assertEqual(observed,[self.version,edition,self.version])
+
+    def test_parked_transport_runs_only_a_probe_until_the_connection_returns(self):
+        with patch.object(source_imports,'reader_revision',return_value='build'),self.connect() as db:
+            job_id=source_imports.submit_current(db,self.source)
+            db.execute("""UPDATE source_import_runs SET state='blocked',due_at=now(),attempts=4,
+                outcome='{"reason":"connection refused","disconnectedPeer":"ROCKDB_APPROVED_DELIVERY_ORIGIN"}'
+                WHERE id=%s""",(job_id,))
+        def unexpected(job):
+            self.fail('Parked source was reread during a transport probe')
+        with patch.object(source_imports,'transport_restored',return_value=False) as probe:
+            self.assertTrue(source_imports.once(unexpected))
+            self.assertFalse(source_imports.once(unexpected))
+            probe.assert_called_once_with('ROCKDB_APPROVED_DELIVERY_ORIGIN',self.source)
+        with self.connect() as db:
+            db.execute('UPDATE source_import_runs SET due_at=now() WHERE id=%s',(job_id,))
+        with patch.object(source_imports,'transport_restored',return_value=True):
+            self.assertTrue(source_imports.once(unexpected))
+        self.assertTrue(source_imports.once(lambda job:('completed',{})))
+        self.assertFalse(source_imports.once(unexpected))
+
+    def test_gateway_internal_error_checks_the_owner_before_resuming_the_reader(self):
+        error=RuntimeError('climb_identity_unavailable')
+        error.detail='http_500'
+        state,outcome=source_imports.failure(error)
+        self.assertEqual((state,outcome['disconnectedPeer']),('waiting','ROCKDB_APPROVED_DELIVERY_ORIGIN'))
+        calls=[]
+        def responder(request):
+            calls.append((request.method,request.url.path))
+            return httpx.Response(500 if len(calls)==1 else 200)
+        real_client=httpx.Client
+        with patch.dict(os.environ,ROCKDB_APPROVED_DELIVERY_ORIGIN='https://owner.test'), \
+                patch('rockingest_engine.delivery.token',return_value='test-token'), \
+                patch.object(source_imports.httpx,'Client',side_effect=lambda **kw:real_client(transport=httpx.MockTransport(responder),**kw)):
+            self.assertFalse(source_imports.transport_restored(outcome['disconnectedPeer'],self.source))
+            self.assertTrue(source_imports.transport_restored(outcome['disconnectedPeer'],self.source))
+        self.assertEqual(calls,[('GET','/v1/climbing/sources/'+str(self.source)+'/assembly-snapshot')]*2)

@@ -105,10 +105,19 @@ def plan(db, version_id, values):
         recover_review(db, version_id, root)
 
 
-def prepared(db, version_id, values):
+def prepared(db, version_id, values, *, selections=None):
     from .climb_topo_review import keys
     result = {}
     for asset_id, group in groups(values).items():
+        if selections is not None and asset_id in selections:
+            selected = selections[asset_id]
+            if selected:
+                row = db.execute("""SELECT receipt FROM units WHERE id=%s AND version_id=%s
+                    AND kind='climb_topo_verify' AND input->>'assetId'=%s""",
+                    (selected, version_id, asset_id)).fetchone()
+                if row and display_ready(row['receipt']):
+                    result[asset_id] = row['receipt']
+            continue
         retained = reusable(db,version_id,asset_id,group['lines'])
         if retained:
             result[asset_id]=retained['receipt']

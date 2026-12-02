@@ -10,10 +10,27 @@ from PIL import Image
 from psycopg.types.json import Jsonb
 
 from rockingest_engine import blobs, semantics
-from rockingest_engine.db import stable_id
+from rockingest_engine.db import canonical, connect, digest, foreground_unit, stable_id
 from rockingest_engine.web_gallery import media_slug
 from read_website_photos import body, inspect_original, photo_holds
 from numbered_web_photo import verified_number
+
+
+def stored_reading(version,kind,basis):
+    with connect() as db:
+        row=db.execute('SELECT receipt FROM units WHERE version_id=%s AND kind=%s AND input_key=%s',
+                       (version,kind,digest(basis))).fetchone()
+    return json.loads(blobs.read(row['receipt']['sha256'])) if row and row['receipt'] else None
+
+
+def retain_reading(version,kind,basis,reading):
+    sha=blobs.put(canonical(reading))
+    with connect() as db:
+        unit=foreground_unit(db,version,kind,digest(basis),basis)
+        db.execute('UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s AND receipt IS NULL',
+                   (Jsonb({'sha256':sha}),unit))
+        if db.execute('SELECT receipt FROM units WHERE id=%s',(unit,)).fetchone()['receipt']['sha256']!=sha:
+            raise ValueError('Identical photo inputs produced different readings')
 
 
 def supplement_images(archive, source_sha, evidence_sha):
@@ -32,7 +49,7 @@ def supplement_images(archive, source_sha, evidence_sha):
 
 
 def checked_plates(directory, manifest, document, supplement=None, *, archive, supplement_sha=None, source_sha=None,
-                   audit_directory=None, entries=()):
+                   audit_directory=None, entries=(), version=None):
     manifest_sha, records = manifest
     originals = {}
     for i,o in enumerate(records["originals"],1):
@@ -48,6 +65,17 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
                 single_by_slot.setdefault(link["slot"],set()).add(link["label"])
     if audit_directory:
         (audit_directory/"crops").mkdir(parents=True,exist_ok=True)
+    cached = None
+    if version:
+        from rockingest_engine.source_imports import module_revision, reader_revision
+        basis={"reader":reader_revision(),"manifest":manifest_sha,"archive":source_sha,"supplement":supplement_sha,
+               "document":document["url"],"gallery":digest([b["galleryItem"] for b in document["blocks"] if b.get("galleryItem")]),
+               "entries":digest(entries)}
+        cached=stored_reading(version,'verified_gallery_reading',basis)
+        photo_reader=module_revision(('website_photo_sources','read_website_photos','numbered_web_photo','solid_web_lines','website_panorama',
+            'website_pitch_topo','website_single_pitch','website_station_symbols','website_printed_grades',
+            'website_rock_faces','rockingest_engine.web_sector_reading','climbing_ingest_worker.numbered_topo',
+            'climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence'))
 
     def save_crop(data):
         sha = blobs.put(data)
@@ -85,14 +113,37 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
             previous = json.loads((Path(directory) / f"slot-{slot:02d}.json").read_bytes())
             if any(previous.get(k) != v for k,v in reading.items()):
                 raise ValueError("Photo reading does not cite its source gallery placement")
-        # Read the source with the running parser. A retained reading can identify
-        # a placement, but its past route coordinates never authorize a new fact.
-        reading.update(inspect_original(raw,original["original"],g,type_specimens=type_specimens))
-        if slot in single_by_slot and not reading.get("panorama") and "lines" in reading:
-            from website_single_pitch import verify_paths
-            with Image.open(io.BytesIO(raw)) as photo:
-                verify_paths(np.asarray(photo.convert("RGB")),reading,single_by_slot[slot])
-        reading["sourceHolds"] = photo_holds(reading,raw,save_crop)
+        saved=cached[str(slot)] if cached is not None else None
+        if saved is None and version:
+            photo_basis={'reader':photo_reader,'original':original['original'],'caption':g['caption'],'slug':g['slug'],
+                         'singlePitchNumbers':sorted(single_by_slot.get(slot,()))}
+            visual=stored_reading(version,'source_photo_reading',photo_basis)
+            if visual is not None:
+                saved={**reading,**visual}
+        if saved is None:
+            metadata=set(reading)
+            reading.update(inspect_original(raw,original["original"],g,type_specimens=type_specimens))
+            if slot in single_by_slot and not reading.get("panorama") and "lines" in reading:
+                from website_single_pitch import verify_paths
+                with Image.open(io.BytesIO(raw)) as photo:
+                    verify_paths(np.asarray(photo.convert("RGB")),reading,single_by_slot[slot])
+            reading["sourceHolds"] = photo_holds(reading,raw,save_crop)
+            # Panoramas share printed-type specimens across the gallery. Their
+            # readings are reusable together, after cross-photo registration.
+            if version and not reading.get("panorama"):
+                retain_reading(version,'source_photo_reading',photo_basis,{k:v for k,v in reading.items() if k not in metadata})
+        else:
+            if any(saved.get(k)!=v for k,v in reading.items()):
+                raise ValueError("Verified reading cites another placement")
+            reading=saved
+            if audit_directory:
+                for issue in reading.get("sourceHolds",[]):
+                    if crop:=issue.get("crop"):
+                        sha=crop["sha256"]
+                        data=blobs.read(sha)
+                        if hashlib.sha256(data).hexdigest()!=sha:
+                            raise ValueError("Stored source crop differs from its receipt")
+                        (audit_directory/"crops"/(sha+".png")).write_bytes(data)
         if audit_directory:
             (audit_directory/f"slot-{slot:02d}.json").write_text(json.dumps(reading,ensure_ascii=False)+"\n")
         if source == "supplement" and reading["pixels"] != item["pixels"]:
@@ -101,7 +152,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
                         "pageNumber":len(records["documents"])+index, "supplementReceipt": provenance}
     if extra:
         raise ValueError("Photo supplement contains images outside the checked sector placements")
-    if entries:
+    if entries and cached is None:
         from website_pitch_views import register_pitch_views
         def original_rgb(slot):
             plate=result[slot]
@@ -109,9 +160,22 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
             with Image.open(io.BytesIO(body(selected,plate["original"]["original"]))) as im:
                 return np.asarray(im.convert("RGB"))
         register_pitch_views(entries,result,original_rgb)
+        for plate in result.values():
+            reading=plate["reading"]
+            proven={line["label"] for line in reading.get("lines",[]) if line.get("registration") and line.get("pitchSegments")}
+            pending=[item for item in reading.pop("registrationHolds",[]) if item["label"] not in proven]
+            if pending:
+                selected=supplement if plate["supplementReceipt"] else archive
+                photo=body(selected,plate["original"]["original"])
+                reading["sourceHolds"].extend(photo_holds({"held":pending,"originalSha256":reading["originalSha256"],
+                                                           "marks":reading["marks"]},photo,save_crop))
+            reading["sourceHolds"]=[h for h in reading["sourceHolds"] if not
+                                    (h["code"]=="unresolved_pitch_sequence" and h.get("label") in proven)]
         if audit_directory:
             for slot,plate in result.items():
                 (audit_directory/f"slot-{slot:02d}.json").write_text(json.dumps(plate["reading"],ensure_ascii=False)+"\n")
+    if version and cached is None:
+        retain_reading(version,"verified_gallery_reading",basis,{str(slot):p["reading"] for slot,p in result.items()})
     return result
 
 
@@ -198,6 +262,15 @@ def ink_coverage(rgb, points, colour):
     return coloured / max(1, samples)
 
 
+def passes_number(line, mark, frame):
+    points = np.asarray(line["points"]) * frame
+    segments = np.diff(points, axis=0)
+    target = np.array([mark["x"], mark["y"]]) * frame
+    fraction = np.clip(((target-points[:-1])*segments).sum(1) /
+                       np.maximum((segments*segments).sum(1), 1e-12), 0, 1)
+    return np.linalg.norm(points[:-1]+fraction[:,None]*segments-target, axis=1).min() <= .65*mark["radiusPixels"]
+
+
 def visual_fields(photo, plate, ref, marks, rgb):
     reading = plate["reading"]
     width, height = reading["pixels"]
@@ -234,9 +307,16 @@ def visual_fields(photo, plate, ref, marks, rgb):
                      all(any(math.dist(p,q)<.002 for q in anchors) and on_stroke(p) for p in line["sourceAnchors"]))
         if ref["label"] in reading.get("singlePitchCheck",{}).get("labels",[]):
             proof=line.get("stationProof") or {}
-            bound=(bound and proof.get("originalSha256")==reading["originalSha256"] and
+            if proof.get("startKind") in ("station","foot") and proof["startKind"]==line.get("startKind"):
+                frame=np.array([width,height])
+                owners=[m for m in marks if verified_number(m) and m["label"]==ref["label"] and m["colour"]==line["colour"]]
+                bound=(len(owners)==1 and len(proof.get("numeral",[]))==2 and
+                       np.linalg.norm((np.asarray(proof["numeral"])-[owners[0]["x"],owners[0]["y"]])*frame)
+                       <= .25*owners[0]["radiusPixels"] and passes_number(line,owners[0],frame))
+            bound=(bound and proof.get("recipe")==reading["singlePitchCheck"].get("recipe") and
+                   proof.get("originalSha256")==reading["originalSha256"] and
                    proof.get("number")==ref["label"] and proof.get("start")==start and
-                   proof.get("finish")==line["points"][-1] and any(math.dist(start,(m["x"],m["y"]))<.006 for m in marks))
+                   proof.get("finish")==line["points"][-1])
             if bound:
                 cite["locator"]["singlePitchStation"]=proof
         if bound:

@@ -29,9 +29,11 @@ from website_photo_sources import checked_plates, matched_views, register_photo,
 from website_illustrations import printed_access_map
 from website_printed_grades import grade_key, registered_grades
 from website_clean_photo import prepare as prepare_photos
-from website_rock_faces import marked_faces
+from website_rock_faces import captioned_boulders, marked_faces
 from website_unnamed import check_names, name_evidence
 from website_unlocated import check_locations, location_evidence
+from rockingest_engine import source_appearances
+from website_entry_inventory import inventory_rows, record_preparations, record_traces
 
 
 RECIPE = "website-publisher-row-v1"
@@ -130,7 +132,7 @@ def restriction_readings(archive, docs, sector_id):
     return readings
 
 
-def physical_context(db, version, page, unit, doc, counts, source_names, photographed):
+def physical_context(db, version, page, unit, doc, counts, source_names, photographed, named_boulders=()):
     headings = [b for b in doc["blocks"] if b["kind"] == "heading" and len(b["headings"]) == 1]
     if len(headings) != 1:
         return {}, None
@@ -176,10 +178,21 @@ def physical_context(db, version, page, unit, doc, counts, source_names, photogr
                      locator={"photographedFace":proof},describe="routes" not in proof)
         # A face proved by its photograph alone holds only the routes printed on it.
         places[place_name_key] = {**face,"routes":proof["routes"]} if "routes" in proof else face
-    return {"sector": sector, "mainCliff": cliff, "rocks": places, "photographedFaces":photographed}, this_sector
+    by_route={}
+    for proof in named_boulders:
+        original=blocks[proof["editions"][doc["url"]]]
+        boulder=place("boulder",original,sector,name=proof["name"],key=normalized(proof["name"]),
+                      locator={"captionedBoulder":proof},describe=False)
+        for number in proof["routes"]:
+            by_route[proof["subsection"],number]=boulder
+    return {"sector":sector,"mainCliff":cliff,"rocks":places,"photographedFaces":photographed,"captionedBoulders":by_route},this_sector
 
 
 def row_parent(context, place, views, plates, label=None):
+    if not context:
+        return None
+    if named:=context.get("captionedBoulders",{}).get((place,label)):
+        return named
     cliff = context["mainCliff"]
     if cliff and normalized(place) == normalized(cliff["name"]):
         return cliff
@@ -209,7 +222,7 @@ def row_facts(db, version, page, unit, reading, block, counts, parent, sector_id
     cite["locator"]["sourceSubsector"] = fields["Sub Sector"]
     subject = register_entities(db, {"entities": [entity]}, version)[key]
     values = {"source_label": label, "location_description": fields["Sub Sector"]}
-    if sector_id and record["sourceSectorId"] == sector_id:
+    if parent and sector_id and record["sourceSectorId"] == sector_id:
         values["subject_relation"] = parent_relation(parent)
     if entity["name"]:
         values["name"] = entity["name"]
@@ -256,7 +269,7 @@ def gallery_subject(db, version, page, unit, entry, views, parent, counts):
     return entity, subject
 
 
-def assemble(version, owner, rows, evidence, settled, photos, pending, subjects=None):
+def assemble(version, owner, rows, evidence, settled, photos, pending, subjects=None, *, section_subjects=None):
     edition, source = str(version["id"]), str(version["source_id"])
     data = {"sourceId": source, "rows": evidence, "snapshot": owner, "settledSubjectIds": settled,
             "pendingMediaSubjects": pending, "photos": photos}
@@ -264,6 +277,8 @@ def assemble(version, owner, rows, evidence, settled, photos, pending, subjects=
                   [climb_assembly.compiler("assembleClimb", {**data, "climbSubjectId": subject})
                    for subject in sorted(subjects)])
     current = {}
+    if section_subjects is not None:
+        candidates = [item for item in candidates if item["subjectId"] in section_subjects]
     with connect() as db:
         for item in candidates:
             item["_foreground"] = True
@@ -318,6 +333,10 @@ def main():
     args = p.parse_args()
     if bool(args.gallery_supplement) != bool(args.gallery_supplement_sha256):
         p.error("A gallery supplement requires its exact digest")
+    return run(args)
+
+
+def run(args):
     target = urlsplit(args.sector_url)
     base = f"{target.scheme}://{target.netloc.removeprefix('www.')}/"
     receipt = json.loads(args.copy_receipt.read_bytes())
@@ -336,8 +355,19 @@ def main():
     if not docs:
         raise ValueError("No sector pages found")
     readings = read_sector([d for _, d in docs], [d for _, d in overviews])
+    inventory=inventory_rows(readings,args.sector_url)
+    identities,geometry,source_rocks={},{},{}
+    from rockingest_engine.source_imports import reader_revision
+    with args.linked_map.open("rb") if args.linked_map else nullcontext() as linked:
+        inventory_basis=digest([args.sha256,args.gallery_supplement_sha256,
+                                hashlib.file_digest(linked,"sha256").hexdigest() if linked else None,reader_revision()])
+    def save_inventory(db, stage):
+        source_appearances.inventory(db,args.version_id,args.sector_url,inventory,readings["unresolvedLegends"],
+                                     basis=inventory_basis,stage=stage)
+    with connect() as db:
+        save_inventory(db,0)
     # Both renderings and the source table's own structured record must agree.
-    checked = [e for e in readings["tableClimbs"] if len(e["table"]) == len(docs) and
+    checked = [e for e in readings["tableClimbs"] if not e.get("identityHold") and len(e["table"]) == len(docs) and
                all(r.get("publisherRecord") for r in e["table"]) and
                len({(r["publisherRecord"]["sourceRowId"], digest(r["fields"])) for r in e["table"]}) == 1]
     counts, subjects, gallery_subjects = Counter(), [], []
@@ -355,7 +385,7 @@ def main():
             ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as supplement:
         plates = checked_plates(args.gallery_readings, (hashlib.sha256(manifest_bytes).hexdigest(), manifest),
                                 primary[1], supplement, archive=archive, supplement_sha=args.gallery_supplement_sha256,
-                                source_sha=args.sha256,audit_directory=args.photo_audit_dir,entries=checked)
+                                source_sha=args.sha256,audit_directory=args.photo_audit_dir,entries=checked,version=args.version_id)
     with connect() as db, ZipFile(blobs.path(args.sha256)) as archive, (
             ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as supplement:
         archive_pages = {d["url"]:(*register_page(db, version, d, index), {b["key"]:b for b in d["blocks"]})
@@ -375,8 +405,9 @@ def main():
         photographed = marked_faces(args.linked_map, photo_archive, args.sha256, primary[1], checked, plates)
         unnamed = name_evidence(archive, docs, checked, photographed, plates, args.linked_map)
         unlocated = location_evidence(docs, photographed, args.linked_map)
+        named_boulders=captioned_boulders([d for _,d in docs],checked,plates)
         context, sector_id = physical_context(db, version, page, unit, primary[1], counts,
-                                              {entry["place"] for entry in readings["tableClimbs"]},photographed)
+                                              {entry["place"] for entry in readings["tableClimbs"]},photographed,named_boulders)
         restrictions = restriction_readings(archive, docs, sector_id)
         if restrictions:
             original = restrictions[args.sector_url]
@@ -398,6 +429,9 @@ def main():
             e, subject = row_facts(db, version, page, unit, reading, blocks[reading["citation"]["block"]],
                                    counts, parent, sector_id)
             subjects.append(subject)
+            if parent and parent["kind"] in ("cliff","boulder"):
+                source_rocks[subject]={"sourceSubjectId":parent["sourceSubjectId"],"name":parent["name"],
+                                       "kind":parent["kind"],"citation":parent["citation"]}
             for ref in entry["legends"]:
                 plate=plates.get(ref["slot"])
                 if not plate or ref["label"] not in plate["reading"].get("singlePitchCheck",{}).get("labels",[]):
@@ -410,6 +444,7 @@ def main():
             if proof := unnamed.get((entry["place"], entry["label"])):
                 unnamed_by_subject[subject] = proof
             table_grades[subject] = reading["fields"]["Grade"]
+            identities[(entry["place"],entry["label"],entry["name"])]=subject
             listings = []
             for source_row in [*entry["table"],*entry["overview"]]:
                 locator = source_row["citation"]
@@ -429,10 +464,16 @@ def main():
             if len({plates[s]["original"]["original"] for s, _, _ in views}) < 2:
                 continue
             parent = row_parent(context, entry["place"], views, plates, entry["label"])
+            if parent is None:
+                continue
             staged = gallery_subject(db, version, page, unit, entry, views, parent, counts)
             if staged:
                 e, subject = staged
+                identities[(entry["place"],entry["label"],entry["name"])]=subject
                 gallery_subjects.append(subject)
+                if parent["kind"] in ("cliff","boulder"):
+                    source_rocks[subject]={"sourceSubjectId":parent["sourceSubjectId"],"name":parent["name"],
+                                           "kind":parent["kind"],"citation":parent["citation"]}
                 for slot, ref, marks in views:
                     evidence_by_slot.setdefault(slot, []).append((e, subject, ref, marks))
         for slot, by_subject in evidence_by_slot.items():
@@ -447,6 +488,8 @@ def main():
                 rgb = np.asarray(im.convert("RGB"))
             for e, subject, ref, marks in by_subject:
                 cite, values = visual_fields(photo, plate, ref, marks, rgb)
+                if "topo_line" in values:
+                    geometry[(subject,slot,ref["label"])]=values["topo_line"]["geometry"]
                 fields_for(db, version, image_unit, e, subject, cite, values, counts, placement=photo["sha256"])
                 if subject in multipitch and "topo_line" in values:
                     line=next((x for x in plate["reading"]["lines"] if x["label"]==ref["label"] and x.get("pitchSegments")),None)
@@ -468,6 +511,11 @@ def main():
                     source_grades.append({"slot":slot,"subject":subject,"label":ref["label"],"photoGrade":grade["grade"],
                                           "legendGrade":ref["grade"],"originalSha256":photo["sha256"],"box":grade["box"]})
         from website_pitch_records import stage as stage_pitches
+        record_traces(db,args.version_id,inventory,plates,geometry,identities)
+        for entry in inventory:
+            if rock:=source_rocks.get(entry["subjectId"]):
+                entry["rock"]=rock
+        save_inventory(db,1)
         pitch_parents,pitch_names=stage_pitches(db,version,unit,multipitch,pitch_views,counts,fields_for)
         unnamed_by_subject.update(pitch_names)
         for slot, plate in plates.items():
@@ -475,7 +523,7 @@ def main():
             if guide_map:
                 photo, _ = register_photo(db, version, photo_archive(plate), plate)
                 printed_maps.append({**guide_map, "pageNumber":photo["number"]})
-        if args.linked_map:
+        if args.linked_map and context:
             from website_linked_map import read_map
             facts, map_audit = read_map(args.linked_map, version, archive, docs, page, context,
                                         readings["tableClimbs"], db)
@@ -483,7 +531,7 @@ def main():
                 fields_for(db, version, unit, entity, entity["sourceSubjectId"], cite, {field:value}, counts,
                            placement=origin)
     approval = approve(version, counts)
-    if printed_maps:
+    if printed_maps and context:
         with connect() as db:
             sector = context["sector"]
             source_maps.build(db, version, {sector["key"]:{"kind":"sector", "subject":sector["sourceSubjectId"],
@@ -494,7 +542,9 @@ def main():
         with connect() as db:
             assets = climb_assets.attachments(db, args.version_id, plan=True)
         preparations = prepare_photos(args.version_id, assets, complete_plates)
+        record_preparations(inventory,preparations)
         with connect() as db:
+            save_inventory(db,2)
             unstaged = db.execute("SELECT * FROM climb_media_assets WHERE version_id=%s AND receipt IS NULL",
                                   (args.version_id,)).fetchall()
         for asset in unstaged:
@@ -503,7 +553,8 @@ def main():
     with connect() as db:
         rows = climb_assembly.approved_rows(db, args.version_id)
         settled = sorted(settled_subjects(db, args.version_id))
-        photos, pending = climb_assets.photos(db, args.version_id)
+        selections={p["originalAsset"]:p.get("verificationId") for group in preparations.values() for p in group}
+        photos, pending = climb_assets.photos(db, args.version_id, selections=selections)
     if checked_drawings:
         from website_single_pitch import unchecked_subjects
         clean_by_page={plates[p["slot"]]["pageNumber"]:p["cleanedAsset"] for p in preparations["prepared"]}
@@ -520,8 +571,10 @@ def main():
                  "approval": {"kind": "system_derivation" if r["automatic"] else "fact_decision"}}}
                 for i, r in enumerate(rows, 1)]
     routing, name_checks, location_checks = {}, {}, {}
+    section_subjects = set(subjects) | set(gallery_subjects) | set(pitch_parents)
     while True:
-        candidates, current = assemble(version, owner, rows, evidence, settled, photos, pending)
+        candidates, current = assemble(version, owner, rows, evidence, settled, photos, pending,
+                                       section_subjects=section_subjects)
         new_routes = check_approaches(args.version_id, routing)
         new_names = check_names(args.version_id, candidates, unnamed_by_subject, name_checks)
         new_locations = check_locations(args.version_id, candidates, unlocated, location_checks)
@@ -572,6 +625,16 @@ def main():
     candidates = list(by_id.values())
     after = climb_assembly.snapshot(args.source_id)
     with connect() as db:
+        by_subject={c["subjectId"]:c for c in candidates}
+        for entry in inventory:
+            candidate=by_subject.get(entry.get("subjectId"))
+            if candidate:
+                entry.update(climbId=candidate["id"],assemblyErrors=candidate["errors"],missing=candidate["missing"])
+                own=next((r for r in candidate["records"] if r["id"]==candidate["id"]),None)
+                if entry.get("rock") and own:
+                    entry["rock"]={**entry["rock"],"recordId":own["fields"].get("parentId")}
+        save_inventory(db,3)
+        climb_assembly.reconcile_inventory(db,version,after)
         provider = db.execute("""SELECT (SELECT count(*) FROM agent_attempts a JOIN units u ON u.id=a.unit_id
             WHERE u.version_id=%s) AS attempts, count(*) AS entries, coalesce(sum(e.settled_microusd),0)::bigint AS "settledMicroUsd",
             count(*) FILTER(WHERE e.settled_microusd IS NULL) AS unsettled FROM provider_spend_entries e
@@ -606,6 +669,7 @@ def main():
                       "nativeAssemblies": len(candidates), "assemblyErrors": dict(Counter(
                           err.split(":")[0] for c in candidates for err in c["errors"])),
                       "missing": dict(Counter(err for c in candidates for err in c["missing"]))}))
+    return result
 
 
 if __name__ == "__main__":

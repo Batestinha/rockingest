@@ -66,7 +66,7 @@ const id = '[0-9a-fA-F-]{36}';
 export function nativeModuleRoute(method:string, path:string) {
   const routes:Record<string,RegExp[]> = {
     GET:[/^\/(access|sources|settings|settings\/providers|source-defaults|source-categories|automation-control|notification-preferences\/ai-agent-unavailable)$/,
-      new RegExp('^/sources/'+id+'/editions/'+id+'/original$'),new RegExp('^/sources/'+id+'/(climb-ledger|climb-proposals|processing-history|monitoring|categories|bibliography|editions|captured)$'),
+      new RegExp('^/sources/'+id+'/editions/'+id+'/original$'),new RegExp('^/sources/'+id+'/(climb-ledger|import-progress|climb-proposals|processing-history|monitoring|categories|bibliography|editions|captured)$'),
       new RegExp('^/climb-proposals/'+id+'(/media/'+id+')?$'),new RegExp('^/pages/'+id+'/(image|text|original)$'),
       new RegExp('^/agent-connections/'+id+'/(login|notifications|tests/'+id+')$'),new RegExp('^/uploads/'+id+'$')],
     POST:[/^\/(uploads|web-sources|automation-control|agent-connections)$/,new RegExp('^/uploads/'+id+'/complete$'),

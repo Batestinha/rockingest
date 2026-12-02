@@ -16,7 +16,7 @@ from scipy.spatial import cKDTree
 from verify_foreground_maps import inspect_maps
 
 from compare_foreground_guide import (
-    compare_drawings, distance, norm, published_route, published_anchor_errors, read_reference,
+    compare_drawings, distance, norm, published_route, published_anchor_errors, registered_reference,
     reference_photos, verified_unnamed,
 )
 
@@ -136,12 +136,14 @@ def published_image(args, by_id, rec, cleaned, frame, hand, ref, expected_size, 
 
 
 def inspect(args):
-    ref=read_reference(args.gold)
+    ref=registered_reference(args.gold,args.pdf,getattr(args,'copy_receipt',None))
     raw=read(args.owner,"/v1/climbing/sources/"+args.source+"/assembly-snapshot",args.owner_token,args.owner_ca,32*1024**2)
     if args.snapshot_output:
         with args.snapshot_output.open("xb") as target:
             target.write(raw)
     source=json.loads(raw)
+    if source['sourceId']!=args.source:
+        raise ValueError('receiver returned a different source')
     by_id={r["record"]["id"]:r["record"] for r in source["records"]}
     expected=reference_photos(ref,args.pdf)
     media={m["id"]:m for owner in by_id.values() for m in owner["media"]}
@@ -270,6 +272,7 @@ if __name__=="__main__":
     p.add_argument("--rockdev-token",type=Path)
     p.add_argument("--rockdev-ca",type=Path)
     p.add_argument("--map-controls",type=Path)
+    p.add_argument("--copy-receipt",type=Path,help="RockDB archive receipt for a new registration of the frozen PDF")
     p.add_argument("--snapshot-output",type=Path,help="Keep the exact owner response for independent field and map comparisons")
     p.add_argument("--received-assets",type=Path,help="New directory for the checksum-verified media used in the comparison")
     args=p.parse_args()

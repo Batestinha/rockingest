@@ -9,11 +9,29 @@ from pathlib import Path
 import re
 import ssl
 import urllib.request
+from uuid import UUID
 
 import numpy as np
 import pypdfium2 as pdfium
 
 CURRENT_BAIA_REFERENCE=Path(__file__).resolve().parent/"gold"/"baia-photo-measurements-20261129.json"
+
+
+def registered_reference(path, pdf, archive_receipt=None):
+    """Keep the original annotation edition while checking a new intake of identical bytes."""
+    ref=read_reference(path)
+    if not archive_receipt:
+        return ref
+    receipt=json.loads(archive_receipt.read_bytes())
+    with pdf.open('rb') as stream:
+        from hashlib import file_digest
+        sha=file_digest(stream,'sha256').hexdigest()
+    unsigned={key:value for key,value in receipt.items() if key!='receiptSha256'}
+    canonical=json.dumps(unsigned,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
+    if (sha!=ref['originalSha256'] or receipt['sha256']!=sha or receipt['sizeBytes']!=pdf.stat().st_size
+            or receipt['objectKey']!='source-copies/objects/'+sha or sha256(canonical).hexdigest()!=receipt['receiptSha256']):
+        raise ValueError('archive receipt or registered bytes differ from the annotated original')
+    return {**ref,'annotationVersionId':ref['sourceVersionId'],'sourceVersionId':str(UUID(receipt['sourceDocumentId']))}
 
 
 def read_reference(path):

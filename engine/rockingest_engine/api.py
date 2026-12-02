@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import OrderedDict
 import hmac
 import os
+import re
 from pathlib import Path
 from uuid import UUID
 
@@ -57,7 +58,15 @@ async def private_boundary(request: Request, call_next):
     if request.method not in ('GET', 'HEAD', 'OPTIONS') and not (
         request.method == 'POST' and request.url.path in ('/approval-seal', '/climb-seal', '/automation-control')
     ):
-        return scheduler_retired()
+        from . import source_imports
+        path=request.url.path
+        intake_route=(request.method=='POST' and path in ('/web-sources','/uploads') or
+                      request.method=='POST' and re.fullmatch(r'/uploads/[0-9a-fA-F-]{36}/complete',path) or
+                      request.method=='PUT' and re.fullmatch(r'/uploads/[0-9a-fA-F-]{36}/chunks/[0-9]+',path))
+        if not source_imports.enabled() or not intake_route:
+            return scheduler_retired()
+        with connect() as db:
+            source_imports.check_lane(db)
     return await call_next(request)
 
 
@@ -73,8 +82,15 @@ async def known_error(request, error):
 
 @app.get('/health')
 def health():
+    from . import source_imports
     with connect() as db:
         db.execute('SELECT 1')
+        if source_imports.enabled():
+            source_imports.check_lane(db)
+            worker = getattr(app.state,'source_worker',None)
+            if worker is None or not worker.is_alive():
+                return JSONResponse({'ok':False,'engine':'qualification','scheduler':'worker_unavailable'},503)
+            return {'ok':True,'engine':'qualification','workspace':'active','scheduler':'deterministic'}
     return {'ok': True, 'engine': 'read-only', 'workspace': 'active', 'scheduler': 'retired'}
 
 
@@ -202,6 +218,19 @@ def climb_ledger(source_id: UUID, documentId: UUID | None = None, sector: UUID |
             raise HTTPException(404, str(error)) from error
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
+
+
+@app.get('/sources/{source_id}/import-progress')
+def import_progress(source_id: UUID, documentId: UUID | None = None, offset: int = 0, limit: int = 50):
+    from .source_appearances import report
+    if offset < 0 or not 1 <= limit <= 100:
+        raise HTTPException(400, 'invalid_progress_page')
+    with connect() as db:
+        db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        try:
+            return report(db,source_id,documentId,offset=offset,limit=limit)
+        except LookupError as error:
+            raise HTTPException(404,str(error)) from error
 
 
 @app.get('/facility-work')

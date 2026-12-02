@@ -339,9 +339,17 @@ def register_pitch_views(entries,plates,read_rgb):
                     continue
                 if slot not in featured and (not line.get("registration") or live.get(label,{}).get("registration")):
                     continue
-                if label in live and live[label].get("pitchSegments"):
+                previous=live.get(label,{})
+                candidate=previous.get("pitchSegments") and not previous.get("registration")
+                if candidate:
+                    # Preserve the measured local candidate while its cross-view
+                    # check is outstanding. A failed transfer cannot replace a
+                    # trace already corroborated on this original.
                     del live[label]
                 if not match:
+                    if candidate:
+                        dest.setdefault("registrationHolds",[]).append({"label":label,"code":"unregistered_pitch_photographs",
+                            "point":previous["points"][0],"candidate":previous,"supportingOriginalSha256":source["originalSha256"]})
                     continue
                 colour=line["colour"]; cache=(target,colour)
                 if corroborate_foot(source,dest,line,label,match[0],src_size,size,read_rgb,target,slot):
@@ -355,4 +363,7 @@ def register_pitch_views(entries,plates,read_rgb):
                 if nets[cache] and (found:=transfer(line,dest,nets[cache],*match,src_size,size,label,source,departure)):
                     live[label]=found
                     registered.append(target)
+                elif candidate:
+                    dest.setdefault("registrationHolds",[]).append({"label":label,"code":"no_unique_pitch_path_on_target_ink",
+                        "point":previous["points"][0],"candidate":previous,"supportingOriginalSha256":source["originalSha256"]})
             dest["lines"]=list(live.values())

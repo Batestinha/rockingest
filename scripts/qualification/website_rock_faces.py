@@ -191,6 +191,44 @@ def agrees(row, table_row):
     return text(*row[1:]) == text(*table_row[1:])
 
 
+def captioned_boulders(docs, entries, plates):
+    """A gallery can explicitly name a second boulder within one catalogue subsection."""
+    catalog=defaultdict(list)
+    for entry in entries:
+        catalog[normalized(entry["place"]),entry["label"]].append(entry)
+    galleries=[{b["galleryItem"]["index"]+1:b for b in doc["blocks"] if b.get("galleryItem")} for doc in docs]
+    urls={doc["url"] for doc in docs}
+    proofs=[]
+    for slot,plate in plates.items():
+        gallery=plate["gallery"]
+        parts=re.split(r"\s+[–—-]\s+",gallery["title"].strip(),maxsplit=1)
+        if (len(parts)!=2 or not re.fullmatch(r"(?:bloco|boulder)\s+[\wÀ-ÿ]+(?:[ '-][\wÀ-ÿ]+)*",parts[1],re.I)
+                or re.search(r"\b(?:e|ou|and|or)\b",parts[1],re.I)):
+            continue
+        caption=tupled(gallery["caption"])
+        labels=[number for number,_,_ in caption]
+        if (not labels or len(set(labels))!=len(labels) or not galleries or
+                any(slot not in pages or any(pages[slot]["galleryItem"][key]!=gallery[key] for key in ("slug","title","caption"))
+                    for pages in galleries)):
+            continue
+        for text in caption:
+            number=text[0]
+            rows=catalog[normalized(parts[0]),number]
+            if len(rows)!=1:
+                break
+            row,=rows
+            if ({ref["citation"]["sourceUrl"] for ref in row["legends"]}!=urls or
+                    any((ref["slot"],ref["slug"],ref["label"])!=(slot,gallery["slug"],number) for ref in row["legends"]) or
+                    any(r["fields"]["Type"].casefold()!="boulder" or
+                        not agrees(text,(number,normalized(row["name"] or ""),r["fields"]["Grade"])) for r in row["table"])):
+                break
+        else:
+            proofs.append({"name":gallery["title"],"subsection":row["place"],"routes":labels,"slot":slot,
+                           "slug":gallery["slug"],"originalSha256":plate["reading"]["originalSha256"],
+                           "editions":{doc["url"]:pages[slot]["key"] for doc,pages in zip(docs,galleries,strict=True)}})
+    return proofs
+
+
 def photographed_faces(doc, grouped, pins, map_sha, plates, photo_archive):
     """Cliffs shown on a titled photograph of one subsector, with or without a map pin.
 

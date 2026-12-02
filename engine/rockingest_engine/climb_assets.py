@@ -470,11 +470,11 @@ def maintain_drawn_wake(db, *, clock=None):
     return len(rows)
 
 
-def photos(db,version_id, *, subjects=None):
+def photos(db,version_id, *, subjects=None, selections=None):
     result=[];pending=set()
     values=attachments(db,version_id,subjects=subjects)
     from .climb_topos import prepared
-    topoes=prepared(db,version_id,values)
+    topoes=prepared(db,version_id,values) if selections is None else prepared(db,version_id,values,selections=selections)
     def append(value, kind, asset_id, *, preparation=None, drawings=None, original=None, processing='PENDING'):
         asset=db.execute('SELECT receipt FROM climb_media_assets WHERE asset_id=%s',(asset_id,)).fetchone()
         if not asset or not asset['receipt']:

@@ -1,0 +1,114 @@
+"""Seal the normal web intake in the same archive format the deterministic reader consumes."""
+from collections import deque
+from io import BytesIO
+
+from PIL import Image
+from psycopg.types.json import Jsonb
+
+from . import blobs, capture, web_documents
+from .db import canonical, connect, foreground_unit, stable_id
+from .source_imports import submit_current
+from .web_inventory import RECIPE
+from urllib.parse import urlsplit
+
+
+def captured(version,kind,url,read):
+    key=stable_id(version,'deterministic-capture-v1',kind,url)
+    with connect() as db:
+        row=db.execute('SELECT receipt FROM units WHERE id=%s',(stable_id(version,kind,key),)).fetchone()
+    existing=(row or {}).get('receipt')
+    if existing is not None and not existing.get('skipped') and (
+            'document' not in existing or existing['document']['coverage']['complete']):
+        return existing
+    receipt=read(url)
+    if receipt.get('skipped') or ('document' in receipt and not receipt['document']['coverage']['complete']):
+        return receipt
+    with connect() as db:
+        identifier=foreground_unit(db,version,kind,key,{'url':url})
+        db.execute("""UPDATE units SET receipt=%s,completed_at=now() WHERE id=%s AND
+                      (receipt IS NULL OR receipt ? 'skipped' OR receipt#>>'{document,coverage,complete}'='false')""",
+                   (Jsonb(receipt),identifier))
+        return db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt']
+
+
+def document(url):
+    response=capture.fetch(url)
+    if 'data' not in response:
+        return {'url':url,'skipped':response.get('skipped','linked_pdf')}
+    original=blobs.put(response['data'])
+    result=web_documents.capture_page({'url':response['url'],'blob':original})
+    page=result['inventory']
+    browser=page['coverage']['browser']
+    hashes={original,result['inventoryBlob'],*[r['blob'] for k in ('states','datasets') for r in browser.get(k,[])]}
+    if page.get('assembledHtmlSha256'):
+        hashes.add(page['assembledHtmlSha256'])
+    return {'document':{'url':page['url'],'language':page['language'],'inventory':result['inventoryBlob'],
+                        'coverage':page['coverage']},'hashes':sorted(hashes),'links':result['links'],
+            'assets':sorted(set(page['assets'])|{b['galleryItem']['assetUrl'] for b in page['blocks'] if b.get('galleryItem')}),
+            'original':{'url':page['url'],'sha256':original,'original':original,'image':None}}
+
+
+def picture(url):
+    result=capture.inline_image(url) if url.startswith('data:') else capture.fetch(url,image_only=True)
+    if not result or 'data' not in result:
+        return {'skipped':'source_image_unavailable','url':url}
+    with Image.open(BytesIO(result['data'])) as image:
+        image.verify()
+    sha=blobs.put(result['data'])
+    return {'url':result['url'],'sha256':sha,'original':sha,'image':sha}
+
+
+def seal(version):
+    url=version['url']
+    if version['kind']!='web' or not url:
+        return 'blocked',{'reason':'immutable_original_required','retryOn':'source_capture'}
+    vid=str(version['id'])
+    discovery=(captured(vid,'deterministic_discovery',url,web_documents.discover)
+               if version['scope']=='website' else {'links':[url],'discoveryRecords':[]})
+    pending=deque([url,*discovery['links']])
+    seen=set()
+    docs,originals={},{}
+    assets=set()
+    hashes={r['blob'] for r in discovery['discoveryRecords']}
+    while pending:
+        target=pending.popleft()
+        if (target in seen or urlsplit(target).scheme not in ('http','https') or not urlsplit(target).hostname
+                or capture.pdf_url(target) or not capture.in_scope(target,url,version['scope'])):
+            continue
+        if len(seen)>=capture.UPLOAD_ARCHIVE_LIMITS['entries']:
+            return 'blocked',{'reason':'source_page_limit','nextUrl':target,'retryOn':'source_or_reader_change'}
+        seen.add(target)
+        item=captured(vid,'deterministic_document',target,document)
+        if 'document' not in item:
+            continue
+        page=item['document']
+        if not page['coverage']['complete']:
+            return 'blocked',{'reason':'incomplete_source_capture','url':target,'retryOn':'source_capture'}
+        docs[page['url']]=page
+        originals[page['url']]=item['original']
+        hashes.update(item['hashes'])
+        assets.update(item['assets'])
+        pending.extend(item['links'])
+    if not docs:
+        return 'blocked',{'reason':'no_captured_documents','url':url,'retryOn':'source_capture'}
+    if len(assets)+len(hashes)>capture.UPLOAD_ARCHIVE_LIMITS['entries']:
+        return 'blocked',{'reason':'source_asset_limit','retryOn':'source_or_reader_change'}
+    total=sum(blobs.path(sha).stat().st_size for sha in hashes)
+    for target in sorted(assets):
+        image=captured(vid,'deterministic_image',target,picture)
+        if image.get('skipped'):
+            return 'blocked',{'reason':image['skipped'],'url':target,'retryOn':'source_capture'}
+        originals[target]=image
+        if image['original'] not in hashes:
+            total+=blobs.path(image['original']).stat().st_size
+        if total>capture.UPLOAD_ARCHIVE_LIMITS['bytes']:
+            return 'blocked',{'reason':'source_capture_byte_limit','retryOn':'source_or_reader_change'}
+        hashes.add(image['original'])
+    manifest={'recipe':RECIPE,'documents':sorted(docs.values(),key=lambda d:(d['language'],d['url'])),
+              'originals':sorted(originals.values(),key=lambda o:(o['url'],o['sha256'])),'discovery':discovery['discoveryRecords']}
+    sha=blobs.bundle(canonical(manifest),hashes)
+    with connect() as db:
+        db.execute("""UPDATE versions SET sha256=%s,original_blob=%s,media_type='application/zip',capture_closed=true
+            WHERE id=%s AND current AND original_blob IS NULL""",(sha,sha,vid))
+        submit_current(db,version['source_id'])
+    return 'completed',{'sealedOriginalSha256':sha}

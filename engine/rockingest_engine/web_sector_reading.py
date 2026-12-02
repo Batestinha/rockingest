@@ -169,31 +169,51 @@ def name_variant(entry, item):
 
 def read_sector(documents, overviews=()):
     entries, groups = {}, defaultdict(dict)
+    duplicates=set()
+    seen=set()
+    unresolved=[]
+    # A repeated number on one wall cannot identify a climb by itself. Keep
+    # each printed row so that other numbers on the page can still be imported.
+    table=[]
     for doc in documents:
         for block in doc["blocks"]:
             if block["kind"] != "row" or not {"#", "Sub Sector", "Route Name", "Grade"} <= set(block["headers"]):
                 continue
             fields = table_fields(block)
             place, label = fields["Sub Sector"], fields["#"]
-            if not place or not label:
-                raise ValueError("Source table has an unscoped climb")
-            key = (normalized(place), label)
-            name = fields["Route Name"]
-            entry = entries.setdefault(key, {"place": place, "label": label,
-                    "name": None if not name or semantics.placeholder(name) else name,
-                    "table": [], "legends": [], "overview": []})
-            if any(r["citation"]["language"] == doc["language"] for r in entry["table"]):
-                raise ValueError("Repeated printed number within one subsector")
-            source_rows = doc.get("datasetRows", {}).get((place, label), [])
-            matched = [origin for values, origin in source_rows if all(
-                fields[h] == values[h].strip() for h in CATALOGUE_FIELDS)]
-            reading = {"fields": fields, "citation": cited(block, doc)}
-            if len(matched) == 1:
-                reading["publisherRecord"] = matched[0]
-            entry["table"].append(reading)
+            identity=(normalized(place),label)
+            key=(*identity,doc["language"])
+            if key in seen:
+                duplicates.add(identity)
+            seen.add(key)
+            table.append((doc,block,fields))
+    for doc,block,fields in table:
+        place, label = fields["Sub Sector"], fields["#"]
+        if not place or not label:
+            unresolved.append({"code":"unscoped_source_row","fields":fields,"citation":cited(block,doc)})
+            continue
+        key = (normalized(place), label)
+        name = fields["Route Name"]
+        source_rows = doc.get("datasetRows", {}).get((place, label), [])
+        matched = [origin for values, origin in source_rows if all(
+            fields[h] == values[h].strip() for h in CATALOGUE_FIELDS)]
+        repeated=key in duplicates
+        if repeated:
+            evidence=matched[0]["sourceRowId"] if len(matched)==1 else (doc["language"],block["key"])
+            key=(*key,evidence)
+        entry = entries.setdefault(key, {"place": place, "label": label,
+                "name": None if not name or semantics.placeholder(name) else name,
+                "table": [], "legends": [], "overview": []})
+        reading = {"fields": fields, "citation": cited(block, doc)}
+        if len(matched) == 1:
+            reading["publisherRecord"] = matched[0]
+        entry["table"].append(reading)
+        if repeated:
+            entry["identityHold"]="repeated_number_within_subsector"
+        else:
             groups[key[0]][label] = entry
 
-    missing, unresolved = {}, []
+    missing = {}
     for doc in documents:
         for block in doc["blocks"]:
             g = block.get("galleryItem")
@@ -213,7 +233,11 @@ def read_sector(documents, overviews=()):
             # bind its numbered line in that case. Never assign by number alone.
             for item in caption_rows(g["caption"]):
                 evidence = {"slot": g["index"] + 1, "slug": g["slug"], **item, "citation": cited(block, doc)}
-                allowed = [entry for entry in entries.values() if not places or normalized(entry["place"]) in places]
+                if any(number==item["label"] and (not places or place in places) for place,number in duplicates):
+                    unresolved.append({**evidence,"code":"repeated_number_within_subsector"})
+                    continue
+                allowed = [entry for entry in entries.values() if not entry.get("identityHold") and
+                           (not places or normalized(entry["place"]) in places)]
                 by_name = [e for e in allowed if item["name"] and e["name"] and
                            normalized(e["name"]) == normalized(item["name"])]
                 if len(by_name) == 1:
@@ -236,9 +260,12 @@ def read_sector(documents, overviews=()):
 
     for doc in overviews:
         for block in doc["blocks"]:
-            if block["kind"] != "row" or not {"#", "Name", "Grade", "Opened by"} <= set(block["headers"]):
+            if block["kind"] != "row" or not {"#", "Grade", "Opened by"} <= set(block["headers"]):
                 continue
             fields = table_fields(block)
+            name_field=next((key for key in ("Name","Route Name") if key in fields),None)
+            if not name_field or "Sub Sector" in fields:
+                continue
             heading = place_name(block["headings"][-1]) if block["headings"] else ""
             matches = []
             for key, group in groups.items():
@@ -249,7 +276,7 @@ def read_sector(documents, overviews=()):
                     continue
                 own = next((r["fields"] for r in entry["table"] if r["citation"]["language"] == doc["language"]), None)
                 if own and all(semantics.identity(own[a]) == semantics.identity(fields[b]) for a, b in (
-                        ("Route Name", "Name"), ("Grade", "Grade"), ("Opened by", "Opened by"))):
+                        ("Route Name", name_field), ("Grade", "Grade"), ("Opened by", "Opened by"))):
                     matches.append(entry)
             if len(matches) == 1:
                 matches[0]["overview"].append({"fields": fields, "heading": block["headings"][-1],

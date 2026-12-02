@@ -95,6 +95,8 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None):
                     result["posts"]+=1
                     response=climb_assembly.send_contribution(client,origin,headers,row["payload"],row["payload_sha256"])
                     if response.is_error:
+                        if response.status_code in (408,425,429,500,502,503,504):
+                            response.raise_for_status()
                         try:
                             detail=climb_assembly.refusal_code(response.json())
                         except (ValueError, AttributeError):
@@ -114,6 +116,11 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None):
             except (ValueError,RuntimeError,httpx.HTTPError) as exc:
                 code=str(exc)[:180]
                 refusal={"id":key,"climbId":row["climb_id"],"code":code}
+                if isinstance(exc,httpx.TransportError) or (isinstance(exc,httpx.HTTPStatusError) and
+                        exc.response.status_code in (408,425,429,500,502,503,504)) or code=="delivery_service_unavailable":
+                    refusal["retryOn"]="service_recovery"
+                    if isinstance(exc,httpx.ConnectError):
+                        refusal["disconnectedPeer"]="ROCKDB_APPROVED_DELIVERY_ORIGIN"
                 if code in ("climb_owner_changed","climb_evidence_changed"):
                     refusal.update(detail=str(getattr(exc,"check",getattr(exc,"detail","")))[:2048],
                                    payloadSha256=row["payload_sha256"],recordIds=sorted({r["id"] for r in row["payload"]["records"]}))

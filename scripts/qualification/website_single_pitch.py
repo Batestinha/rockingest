@@ -176,10 +176,15 @@ def verify_paths(rgb, reading, labels):
                 hold(line,"unresolved_route_branch",points[-1])
                 continue
             fixed=(points/frame).round(7).tolist()
-            result.append({**line,"points":fixed,"stationProof":{"recipe":RECIPE,
-                           "originalSha256":reading["originalSha256"],"number":line["label"],
-                           "start":fixed[0],"finish":fixed[-1],"finishKind":kind}})
+            proof={"recipe":RECIPE, "originalSha256":reading["originalSha256"], "number":line["label"],
+                   "start":fixed[0], "finish":fixed[-1], "finishKind":kind}
+            if below:
+                proof.update(startKind=line["startKind"], numeral=(starts[0]/frame).round(7).tolist())
+            result.append({**line,"points":fixed,"stationProof":proof})
     reading["lines"]=result
+    if reading.get("printing") and "caption" in reading and len(reading.get("locatedGrades",{}))<len(numbered):
+        from website_printed_grades import remaining_labels
+        reading["locatedGrades"]=remaining_labels(rgb,reading)
 
 
 def unchecked_subjects(photos, expected, prepared):

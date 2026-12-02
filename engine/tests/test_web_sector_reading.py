@@ -18,6 +18,27 @@ def reading(*blocks):
 
 
 class WebsiteSectorTests(unittest.TestCase):
+    def test_sport_overview_needs_the_same_wall_number_name_grade_and_author(self):
+        route=row("North","1","Crack")
+        route["headers"].append("Opened by")
+        route["cellValues"].append("Author")
+        overview={**route,"headers":["#","Route Name","Grade","Opened by"],
+                  "cellValues":["1","Crack","V","Author"],"headings":["North"],"key":"overview"}
+        def links():
+            return read_sector([{"language":"pt","blocks":[route]}],[{"language":"pt","blocks":[overview]}])["tableClimbs"][0]["overview"]
+        self.assertEqual(links()[0]["citation"]["block"],"overview")
+        overview["cellValues"][-1]="Another author"
+        self.assertEqual(links(),[])
+
+    def test_conflicting_numbers_leave_unrelated_climbs_readable(self):
+        first=row("North","1","Crack")
+        second={**row("North","1","Slab"),"key":"other-row"}
+        result=reading(first,second,row("North","2","Corner"),photo(1,"North","1\tSlab\tV\n2\tCorner\tV"))
+        a,b,clear=result["tableClimbs"]
+        self.assertEqual([a["identityHold"],b["identityHold"]],["repeated_number_within_subsector"]*2)
+        self.assertEqual(clear["legends"][0]["label"],"2")
+        self.assertEqual(result["unresolvedLegends"][0]["code"],"repeated_number_within_subsector")
+
     def test_scoped_restrictions_must_match_the_displayed_section(self):
         record = {"notes": "Restrictions\nMain wall closed in May.\nOther sectors\nGroups of four.\nOther comments\nBolts."}
         document = {"language": "en", "blocks": [{"kind": "text", "key": "access",

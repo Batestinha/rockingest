@@ -62,6 +62,16 @@ def observation(db, version, owner):
     records = sorted((s["record"] for s in owner["records"]), key=lambda r: r["id"])
     if not {v["id"] for v in imports} <= {r["id"] for r in records}:
         return None
+    publications = {}
+    for record in records:
+        for item in record.get("media",()):
+            info = item.get("publication")
+            if not info or not item.get("versionId") or not item.get("sha256"):
+                continue
+            for route in info["routes"]:
+                if route["labelDrawn"] and route["climbId"] in info["expectedClimbIds"]:
+                    publications.setdefault(route["climbId"],set()).add((item["versionId"],item["sha256"]))
     return {"sourceVersion": str(version["id"]), "sourceSha256": version["sha256"],
             "ownerContentSha256": digest({"sourceId": owner["sourceId"], "imports": imports, "records": records}),
+            "publishedDrawings":{cid:sorted(drawings) for cid,drawings in publications.items()},
             "verifiedOmissions": verified_omissions(db, owner, version["id"], version["sha256"])}

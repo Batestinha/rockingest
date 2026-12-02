@@ -31,6 +31,9 @@ from foreground_verified_text import assess_name, table_cells, verify
 from foreground_delivery import deliver, reconcile_deliveries
 from foreground_media import assess_variant_line, read_ink, prepare_assets
 from foreground_context import prepare as prepare_context
+from foreground_pdf_inventory import register_inventory
+
+MAX_PDF_BYTES = 256 * 1024 * 1024
 
 
 def utc():
@@ -66,11 +69,14 @@ def register(source, version, original):
 
 
 def capture_source(original, version, row):
-    with original.open("rb") as stream:
-        stored = blobs.put_stream(stream, limit=64*1024*1024)
-    if stored != row["original_blob"]:
-        raise ValueError("immutable source copy mismatch")
-    receipt = source_copy(row)
+    sealed=blobs.path(row["original_blob"])
+    if not sealed.exists() or not original.samefile(sealed):
+        with original.open("rb") as stream:
+            if blobs.put_stream(stream,limit=MAX_PDF_BYTES)!=row["original_blob"]:
+                raise ValueError("immutable source copy mismatch")
+    with connect() as db:
+        retained=db.execute("SELECT receipt FROM source_copy_receipts WHERE version_id=%s",(version,)).fetchone()
+    receipt=retained["receipt"] if retained else source_copy(row)
     if receipt is None:
         raise RuntimeError("source archival has not finished")
     with connect() as db:
@@ -389,13 +395,17 @@ def main():
     args = parser.parse_args()
     if not 0<=args.publication_timeout<=48*3600:
         parser.error("publication timeout must be between zero and 48 hours")
+    return 0 if run(args)["status"] == "delivered" else 1
+
+
+def run(args):
     started = time.monotonic()
     args.output.mkdir(parents=True,exist_ok=False)
     report = {"startedAt":utc(), "sourceId":args.source_id, "versionId":args.version_id,
               "originalSha256":args.sha256, "status":"incomplete"}
     phase = "bind original"
     try:
-        if args.pdf.stat().st_size > 64*1024*1024:
+        if args.pdf.stat().st_size > MAX_PDF_BYTES:
             raise ValueError("source exceeds the foreground input bound")
         with args.pdf.open("rb") as stream:
             if hashlib.file_digest(stream,"sha256").hexdigest()!=args.sha256:
@@ -409,6 +419,9 @@ def main():
         report["archiveReceipt"] = receipt
         phase = "read original"
         observations = read_source(args)
+        register_inventory(version,observations)
+        if not observations['problems']:
+            raise ValueError("unsupported_numbered_pdf_layout")
         save(args.output/"source-reading.json",observations)
         report["sharedRouteChecks"]=observations["sharedRouteChecks"]
         report["sourceReading"] = {"pages":observations["pages"], "maps":len(observations["maps"]),
@@ -420,6 +433,7 @@ def main():
         save(args.output/"checked-fields.json",checked)
         phase = "verify photographic route appearances"
         media_checks,report["photoChecks"]=read_ink(args.pdf,version,observations,checked)
+        register_inventory(version,observations,checked,media_checks,stage=1)
         save(args.output/"checked-appearances.json",media_checks)
         phase = "verify guide context"
         report["context"]=prepare_context(args.pdf,version,observations)
@@ -432,15 +446,18 @@ def main():
         def prepare(owner, only_climbs=None):
             return verified_assemblies(args,owner,checked,observations,media_checks,report,cells,attempted,only_climbs)
         report["assembly"],holds=prepare(before)
+        register_inventory(version,observations,checked,media_checks,holds,stage=2)
         phase = "deliver sealed climbs and reconcile receipts"
         save(args.output/"assembly-holds.json",holds)
         report["delivery"] = deliver_source(args.source_id,args.version_id,checked,observations,media_checks,
                                             report["context"],holds,args.deliver_climb,prepare)
+        register_inventory(version,observations,checked,media_checks,holds,stage=3)
         save(args.output/"assembly-holds.json",holds)
         report["assembly"]["assemblyErrors"]=dict(Counter(err.split(":")[0] for h in holds for err in h["errors"]))
         report["assembly"]["missingElements"]=dict(Counter(field for h in holds for field in h["missing"]))
     except Exception as error:
-        report["error"] = {"phase":phase,"type":type(error).__name__,"reason":str(error)[:350]}
+        report["error"] = {"phase":phase,"type":type(error).__name__,"reason":str(error)[:350],
+                           "detail":getattr(error,"detail",None)}
     finally:
         try:
             census = report.get("sourceReading", {})
@@ -460,17 +477,19 @@ def main():
                     count(*) FILTER(WHERE e.settled_microusd IS NULL) AS unsettled
                     FROM provider_spend_entries e JOIN agent_attempts a ON a.id=e.attempt_id JOIN units u ON u.id=a.unit_id
                     WHERE u.version_id=%s""",(args.version_id,args.version_id)).fetchone()
+            if expected_ids and {v["id"] for v in after["imports"]}==expected_ids and outcome["awaitingVerification"]:
+                report["awaitingPublicationIds"]=sorted(expected_ids)
             if (expected_ids and report["owner"]["after"]==expected and not report["owner"]["awaitingVerification"]
                     and {v["id"] for v in after["imports"]}==expected_ids):
                 report["status"] = "delivered"
         except Exception as error:
-            report["readbackError"] = {"type":type(error).__name__,"reason":str(error)[:350]}
+            report["readbackError"] = {"type":type(error).__name__,"reason":str(error)[:350],"detail":getattr(error,"detail",None)}
         finally:
             report.update(finishedAt=utc(),elapsedSeconds=round(time.monotonic()-started,2))
             save(args.output/"run.json",report)
             print(json.dumps(report,ensure_ascii=False))
     # Only the independent reference comparison can award a qualification pass.
-    return 0 if report["status"] == "delivered" else 1
+    return report
 
 
 if __name__=="__main__":

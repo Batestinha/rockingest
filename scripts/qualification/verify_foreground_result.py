@@ -8,7 +8,7 @@ from pathlib import Path
 
 from compare_foreground_guide import (
     CURRENT_BAIA_REFERENCE, compare_owner, compare_photos, norm,
-    read_reference, reference_photos, reference_text_discrepancies,
+    registered_reference, reference_photos, reference_text_discrepancies,
 )
 
 
@@ -21,7 +21,7 @@ def digest(path):
 
 
 def score(args):
-    reference = read_reference(args.gold)
+    reference = registered_reference(args.gold,args.pdf,getattr(args,'copy_receipt',None))
     field_path = args.gold.with_name(reference["fieldReference"]["file"])
     fields = [json.loads(line) for line in field_path.read_bytes().splitlines()]
     run = load_json(args.run / "run.json")
@@ -36,7 +36,7 @@ def score(args):
             photos["ownerSnapshotSha256"] != tapes["ownerSnapshotSha256"] or
             digest(args.photos) != tapes["photoAuditSha256"]):
         raise ValueError("the field, map, photo and native recording evidence belongs to different inputs")
-    if (run["originalSha256"] != reference["originalSha256"] or
+    if (run["originalSha256"] != reference["originalSha256"] or photos['sourceVersion']!=run['versionId'] or
             run["versionId"] != reference["sourceVersionId"] or owner["sourceId"] != run["sourceId"]):
         raise ValueError("the source edition or receiver differs from the foreground run")
     before = load_json(args.run / "owner-before.json")
@@ -91,8 +91,10 @@ def score(args):
     receipts = admitted.get("receipts", [])
     baseline_matches = args.baseline == "existing" or (not before_ids and
         len(receipts) == len(after_ids) and {row["climbId"] for row in receipts} == after_ids)
+    publication_finished_later=bool(getattr(args,'copy_receipt',None) and after_ids and
+        set(run.get('awaitingPublicationIds',()))==after_ids and not run.get('error') and not run.get('readbackError'))
     passed = all((
-        baseline_matches, run["status"] == "delivered", not admitted.get("refusals"),
+        baseline_matches, run["status"] == "delivered" or publication_finished_later, not admitted.get("refusals"),
         after_ids == run_after_ids, len(after_ids) == len(expected) + len(reference["inlineVariants"]),
         not text_errors, source_inventory_matches, not source_lines["discrepancies"],
         source_lines["counts"].get("matched") == count, not source_lines["counts"].get("extra"),
@@ -103,7 +105,8 @@ def score(args):
         all(v["passed"] for e in entries for v in e["appearances"]),
     ))
     return {
-        "observedAt": datetime.now(timezone.utc).isoformat(), "scope": "isolated Baía foreground import",
+        "observedAt": datetime.now(timezone.utc).isoformat(),
+        "scope": "isolated Baía registered PDF import" if getattr(args,'copy_receipt',None) else "isolated Baía foreground import",
         "baseline": args.baseline, "importsAtStart": len(before_ids), "engineeringSourceChecksPassed": passed,
         "sourceId": run["sourceId"], "sourceVersion": run["versionId"], "originalSha256": run["originalSha256"],
         "photoReferenceSha256": photos["referenceSha256"], "fieldsSha256": digest(field_path),
@@ -129,10 +132,30 @@ if __name__ == "__main__":
     for name in ("pdf", "run", "snapshot", "photos", "recordings", "output"):
         parser.add_argument("--"+name, type=Path, required=True)
     parser.add_argument("--baseline", choices=("empty", "existing"), required=True)
+    parser.add_argument("--copy-receipt",type=Path,help="RockDB archive receipt for a new registration of the frozen PDF")
+    parser.add_argument("--record-version",help="Record passing appearances against the current published owner revisions")
     args = parser.parse_args()
     result = score(args)
     with args.output.open("x", encoding="utf-8") as out:
         json.dump(result, out, ensure_ascii=False, indent=2)
         out.write("\n")
+    if args.record_version:
+        from record_publication_checks import record_views
+        if args.record_version!=result['sourceVersion']:
+            raise ValueError('Selected version differs from the scored PDF')
+        owner=load_json(args.snapshot)
+        records={s['record']['id']:s['record'] for s in owner['records']}
+        rows=[]
+        for entry in result['entries']:
+            cid=entry['climbId']
+            for view in entry['appearances']:
+                if not view['passed']:
+                    continue
+                prep,={m['preparation']['verificationId'] for m in records[cid]['media'] if m.get('preparation')
+                       and m['sha256']==view['cleaned'] and m['preparation']['originalSha256']==view['original']}
+                rows.append(dict(climbId=cid,number=entry['number'],passed=True,preparation=prep,originalSha256=view['original'],
+                                 publication={'revisionId':view['nativeRevision'],'sha256':view['publishedPngSha256']},
+                                 nativeRecording={'recordingSha256':view['ownRecordingSha256']}))
+        record_views(args.record_version,result['photoReferenceSha256'],rows,owner)
     print(json.dumps({k: result[k] for k in ("engineeringSourceChecksPassed", "importsAtStart", "owner", "runner")}))
     raise SystemExit(0 if result["engineeringSourceChecksPassed"] else 1)

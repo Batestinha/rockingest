@@ -14,11 +14,48 @@ from website_photo_sources import ink_coverage
 from website_single_pitch import RECIPE as STATION_RECIPE
 
 
+def station_interior(rgb, reading, word):
+    """Separate white cavities inside a verified painted station from adjacent type."""
+    h,w=rgb.shape[:2]
+    x0,y0,x1,y1=np.rint(np.asarray(word["box"])*[w,h,w,h]).astype(int)
+    if not (0<=x0<x1<=w and 0<=y0<y1<=h):
+        return False
+    for line in reading["lines"]:
+        proof=line.get("stationProof",{})
+        if proof.get("originalSha256")!=reading["originalSha256"] or proof.get("number")!=line["label"]:
+            continue
+        centers=[]
+        if proof.get("startKind")=="station":
+            centers.append(proof["start"])
+        if proof.get("finishKind")=="printed station ring":
+            centers.append(proof["finish"])
+        radii=[m["radiusPixels"]*w/reading["pixels"][0] for m in reading["marks"] if m["colour"]==line["colour"]]
+        if not radii:
+            continue
+        radius=float(np.median(radii))
+        for center in centers:
+            x,y=np.asarray(center)*[w,h]
+            if max(np.hypot(u-x,v-y) for u in (x0,x1) for v in (y0,y1))>1.65*radius:
+                continue
+            pad=round(2.4*radius)
+            a,b=max(0,round(x)-pad),max(0,round(y)-pad)
+            tile=rgb[b:round(y)+pad+1,a:round(x)+pad+1]
+            ink=colour_mask(cv2.cvtColor(tile,cv2.COLOR_RGB2HSV),line["colour"])
+            _,ids=cv2.connectedComponents((ink==0).astype(np.uint8))
+            outside=np.unique(np.concatenate([ids[0],ids[-1],ids[:,0],ids[:,-1],[0]]))
+            white=(rgb[y0:y1,x0:x1].min(axis=2)>=218)
+            holes=ids[y0-b:y1-b,x0-a:x1-a][white]
+            if len(holes) and not np.isin(holes,outside).any():
+                return True
+    return False
+
+
 def solid_plate_mask(rgb, reading, grades, group):
     """Account for the whole printed overlay even when a neighboring fork is held."""
     from rockingest_engine.web_sector_reading import caption_rows
     from website_printed_grades import grade_key
-    words = reading.get("printing",[])
+    printing = reading.get("printing",[])
+    words = [word for word in printing if word["recognized"] or not station_interior(rgb,reading,word)]
     if not words or not all(word["recognized"] for word in words):
         raise ValueError("Unresolved printed caption on numbered photograph")
     marks = reading["marks"]
@@ -49,7 +86,7 @@ def solid_plate_mask(rgb, reading, grades, group):
         raise ValueError("Published path lacks an independently located number and grade")
     h,w = rgb.shape[:2]
     mask = np.zeros((h,w),np.uint8)
-    boxes = [tuple(round(c*n) for c,n in zip(word["box"],(w,h,w,h),strict=True)) for word in words]
+    boxes = [tuple(round(c*n) for c,n in zip(word["box"],(w,h,w,h),strict=True)) for word in printing]
     radius = max(3,round(np.median([m["radiusPixels"] for m in marks])*w/reading["pixels"][0]))
     for colour in sorted({m["colour"] for m in marks}):
         hsv = cv2.cvtColor(rgb,cv2.COLOR_RGB2HSV)
@@ -237,35 +274,63 @@ def clean(original, group, plate, grades):
     return result,verdict,residual
 
 
+def preparation_key(asset, group, reading, grades):
+    basis={key:reading.get(key) for key in ("originalSha256","pixels","marks","printing","lines","held",
+                                            "singlePitchCheck","caption","panorama","detectorRecipe")}
+    return climb_topos.wire_digest(["website-clean-photo-v2",asset,group["pages"],group["lines"],basis,grades])
+
+
 def prepare(version, associations, plates_by_page):
     finished,held=[],[]
     for asset,group in climb_topos.groups(associations).items():
         if len(group["pages"])!=1 or group["pages"][0] not in plates_by_page:
             continue
         plate,grades=plates_by_page[group["pages"][0]]
+        key=preparation_key(asset,group,plate["reading"],grades)
         with connect() as db:
-            previous=climb_topos.reusable(db,version,asset,group["lines"])
-            station_check=plate["reading"].get("singlePitchCheck")
-            if previous and (not station_check or
-                             previous["input"].get("result",{}).get("pixelCleanupRecipe")==STATION_RECIPE):
-                finished.append({"slot":plate["reading"]["slot"],"cleanedAsset":previous["receipt"]["assetId"],"reused":True})
+            match=db.execute("""SELECT receipt->>'verificationId' verification FROM units WHERE version_id=%s
+                AND kind='website_photo_equivalence' AND input_key=%s""",(version,key)).fetchone()
+            previous=db.execute("""SELECT id,receipt FROM units WHERE version_id=%s
+                AND kind='climb_topo_verify' AND (input_key=%s OR id=%s)""",(version,key,match["verification"] if match else None)).fetchone()
+            if previous and climb_topos.display_ready(previous["receipt"]):
+                finished.append({"slot":plate["reading"]["slot"],"originalAsset":asset,
+                                 "cleanedAsset":previous["receipt"]["assetId"],
+                                 "verificationId":str(previous["id"]),"reused":True})
+                continue
+            blocked=db.execute("""SELECT receipt->>'reason' AS reason FROM units WHERE version_id=%s
+                AND kind='website_photo_hold' AND input_key=%s AND receipt IS NOT NULL""",(version,key)).fetchone()
+            if blocked:
+                held.append({"slot":plate["reading"]["slot"],"originalAsset":asset,"basis":key,"reason":blocked["reason"]})
                 continue
             original=db.execute("SELECT * FROM climb_media_assets WHERE asset_id=%s",(asset,)).fetchone()
         try:
             result,verdict,residual=clean(original,group,plate,grades)
         except ValueError as exc:
-            held.append({"slot":plate["reading"]["slot"],"reason":str(exc)})
+            with connect() as db:
+                proof_unit(db,version,"website_photo_hold",key,{"assetId":asset,"originalSha256":original["sha256"],
+                           "pages":group["pages"],"inputSha256":key},{"reason":str(exc)})
+            held.append({"slot":plate["reading"]["slot"],"originalAsset":asset,"basis":key,"reason":str(exc)})
             continue
-        key=climb_topos.key(asset,group["lines"])
-        if station_check:
-            key=climb_topos.wire_digest([key,STATION_RECIPE])
         data={"assetId":asset,"originalSha256":original["sha256"],"imageBlob":original["image_blob"],
               "sourcePages":group["pages"],"subjectIds":group["subjects"],"lines":group["lines"]}
         with connect() as db:
+            # A new reading can prove the exact same published bytes and line set.
+            # Keep its new proof basis while preserving the original native binding.
+            prior=climb_topos.reusable(db,version,asset,group["lines"])
+            if (prior and prior["receipt"]["preparation"]["outputSha256"]==result["imageSha256"] and
+                    prior["receipt"]["preparation"]["sourcePages"]==group["pages"] and
+                    prior["receipt"]["lines"]==result["lines"] and
+                    prior["receipt"]["preparation"]["outcome"]==verdict["outcome"]):
+                verification=str(prior["id"])
+                proof_unit(db,version,"website_photo_equivalence",key,{"originalAsset":asset,"basis":key},
+                           {"verificationId":verification})
+                finished.append({"slot":plate["reading"]["slot"],"originalAsset":asset,
+                                 "cleanedAsset":prior["receipt"]["assetId"],"verificationId":verification,"reused":True})
+                continue
             cleanup=proof_unit(db,version,"climb_topo_cleanup",key,data,result)
             check={**data,"cleanupId":cleanup,"result":result}
             identifier=proof_unit(db,version,"climb_topo_verify",key,check)
             receipt=climb_topos.commit(db,{"id":identifier,"version_id":version,"input":check},verdict,dispatch=False)
         finished.append({"slot":plate["reading"]["slot"],"cleanedAsset":receipt["assetId"],"originalAsset":asset,
-                         "lines":len(group["lines"]),"remainingColourFractions":residual,"reused":False})
+                         "verificationId":identifier,"lines":len(group["lines"]),"remainingColourFractions":residual,"reused":False})
     return {"prepared":finished,"held":held}

@@ -15,6 +15,31 @@ from shared_route_sections import POLICY, bound_proof, join, line_digest
 
 
 class PrintedGuideTests(unittest.TestCase):
+    def test_new_registration_must_archive_the_exact_independently_annotated_pdf(self):
+        import hashlib
+        import json
+        from pathlib import Path
+        import tempfile
+        from uuid import uuid4
+        from compare_foreground_guide import registered_reference
+        with tempfile.TemporaryDirectory() as work:
+            root=Path(work)
+            pdf=root/'guide.pdf'
+            pdf.write_bytes(b'original edition')
+            original=hashlib.sha256(pdf.read_bytes()).hexdigest()
+            old,new=str(uuid4()),str(uuid4())
+            gold=root/'gold.json'
+            gold.write_text(json.dumps({'originalSha256':original,'sourceVersionId':old}))
+            receipt=dict(sourceDocumentId=new,sha256=original,sizeBytes=pdf.stat().st_size,objectKey='source-copies/objects/'+original)
+            signature=hashlib.sha256(json.dumps(receipt,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+            copy=root/'copy.json'
+            copy.write_text(json.dumps({**receipt,'receiptSha256':signature}))
+            registered=registered_reference(gold,pdf,copy)
+            self.assertEqual((registered['annotationVersionId'],registered['sourceVersionId']),(old,new))
+            pdf.write_bytes(b'different bytes')
+            with self.assertRaises(ValueError):
+                registered_reference(gold,pdf,copy)
+
     def test_named_and_numbered_shared_sections_are_scoped_to_the_printed_rock(self):
         data=[dict(rock="A",number=n,name=name,description=text) for n,name,text in [
             ("9","Traverse","Same start as 7 and exit the same as “Corner”"),

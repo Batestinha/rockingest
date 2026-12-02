@@ -16,7 +16,7 @@ import {createHash} from 'node:crypto';
 const UUID='[0-9a-fA-F-]{36}';
 const paths:ReadonlyArray<[string, RegExp, WorkspacePermission]> = [
   ['GET', /^\/(workspace-state|sources-overview\/v2|source-defaults|processing-activity)$/, 'read'],
-  ['GET', new RegExp(`^/sources/${UUID}/(facts|captured|pdf-links|processing-history|review-document|climb-ledger|bibliography|editions)$`), 'read'],
+  ['GET', new RegExp(`^/sources/${UUID}/(facts|captured|pdf-links|processing-history|review-document|climb-ledger|import-progress|bibliography|editions)$`), 'read'],
   ['GET', new RegExp(`^/sources/${UUID}/processing-history/${UUID}$`), 'read'],
   ['GET', new RegExp(`^/sources/${UUID}/editions/${UUID}/original$`), 'read'],
   ['GET', new RegExp(`^/pages/${UUID}/(image|text|original)$`), 'read'],

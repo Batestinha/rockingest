@@ -11,7 +11,7 @@ import numpy as np
 GRADE = re.compile(r"(?:[1-9][a-cA-C][+-]?|[IVX]+[+-]?)")
 ARABIC = r"[1-9][a-c][+-]?"
 ROMAN = r"(?:VIII|VII|VI|IV|IX|III|II|I|V|X)[+-]?"
-ANNOTATION = re.compile(rf"(?i:{ARABIC}(?:/{ARABIC})?(?:\(dropoff\))?|proj\.?)|{ROMAN}")
+ANNOTATION = re.compile(rf"(?i:{ARABIC}(?:/(?:{ARABIC}|[a-c][+-]?))?(?:\(dropoff\))?|proj\.?)|{ROMAN}")
 
 
 def near_printed_colour(rgb, marks, box, radius):
@@ -208,6 +208,58 @@ def grade_words(rgb, mark):
             grade,confidence=next(iter(readings.items()))
             results.append({"grade":grade,"confidence":round(confidence,2),"box":box})
     return results
+
+
+def remaining_labels(rgb, reading):
+    """Resolve long grade words by elimination on a fully numbered single-pitch plate."""
+    from numbered_web_photo import verified_number
+    from rockingest_engine.web_sector_reading import caption_rows
+    from website_clean_photo import station_interior
+    known=reading.get("locatedGrades",{})
+    marks=reading["marks"]
+    labels={m["label"] for m in marks if verified_number(m)}
+    lines={line["label"]:line for line in reading["lines"] if line.get("stationProof")}
+    printed=[v["label"] for v in caption_rows(reading["caption"])]
+    if not labels or len(labels)!=len(marks) or labels!=lines.keys() or sorted(labels)!=sorted(printed):
+        return known
+    words=[w for w in reading["printing"] if w["recognized"]]
+    if (len(words)!=len(labels) or not set(known)<=labels or
+            any(not station_interior(rgb,reading,w) for w in reading["printing"] if not w["recognized"])):
+        return known
+    owners={tuple(v["box"]) for v in known.values()}
+    word_boxes={tuple(word["box"]) for word in words}
+    if len(owners)!=len(known) or len(word_boxes)!=len(words) or not owners<=word_boxes:
+        return known
+    frame=np.asarray(reading["pixels"])
+    radius=float(np.median([m["radiusPixels"] for m in marks]))
+    unbound=[word for word in words if tuple(word["box"]) not in owners]
+    possible={}
+    for label in sorted(labels-known.keys()):
+        p=np.asarray(lines[label]["points"])*frame
+        vector=np.diff(p,axis=0)
+        choices=set()
+        for i,word in enumerate(unbound):
+            low,high=np.asarray(word["box"]).reshape(2,2)*frame
+            center=(low+high)/2
+            t=np.clip(((center-p[:-1])*vector).sum(1)/np.maximum((vector*vector).sum(1),1e-10),0,1)
+            nearest=p[:-1]+t[:,None]*vector
+            gap=np.linalg.norm(np.maximum(0,np.maximum(low-nearest,nearest-high)),axis=1).min()
+            if gap<=1.05*radius:
+                choices.add(i)
+        possible[label]=choices
+    # Only a one-to-one assignment forced by the photograph may fill a gap.
+    # Leave ambiguous cycles and any over-subscribed inventory unresolved.
+    resolved={}
+    while possible:
+        singles={label:next(iter(words)) for label,words in possible.items() if len(words)==1}
+        if not singles or any(not v for v in possible.values()) or len(set(singles.values()))!=len(singles):
+            return known
+        for label,i in singles.items():
+            del possible[label]
+            resolved[label]={"grade":unbound[i]["text"],"box":unbound[i]["box"]}
+        for choices in possible.values():
+            choices.difference_update(singles.values())
+    return {**known,**resolved}
 
 
 def registered_grades(raw, plate):

@@ -1,0 +1,223 @@
+"""Drive the deterministic readers from normal intake in the isolated qualification lane."""
+from contextlib import closing
+import logging
+import os
+import time
+from urllib.parse import urlsplit
+from functools import lru_cache
+from importlib.util import find_spec
+from pathlib import Path
+
+import httpx
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from .db import connect, database_url, digest, stable_id
+
+
+READER = 'numbered-guide-readers-v1'
+MAX_ATTEMPTS = 4
+WORKER_LOCK = 'rockingest-deterministic-reader'
+PEER_ORIGINS = ('ROCKINGEST_SYSTEM_SUBMITTER_ORIGIN','ROCKDB_APPROVED_DELIVERY_ORIGIN','ROCKDB_SOURCE_COPY_ORIGIN')
+
+
+@lru_cache(maxsize=1)
+def reader_revision():
+    # Development trials can bind source into a pinned runtime. Name both the
+    # installed code and the deployed runtime when identifying reusable work.
+    modules=('read_website_photos','numbered_web_photo','solid_web_lines','website_photo_sources',
+             'website_pitch_topo','website_pitch_views','website_single_pitch','website_panorama','website_station_symbols',
+             'website_printed_grades','website_clean_photo','website_rock_faces','foreground_website_rows',
+             'foreground_boulder_guide','numbered_boulder_pdf','foreground_media','shared_route_sections',
+             'numbered_photo_lines','numbered_guide_map','dashed_line_graph','foreground_verified_text',
+             'foreground_delivery','foreground_context','foreground_pdf_inventory','source_route_graph','read_sector_website',
+             'website_entry_inventory','website_illustrations','website_linked_map','website_pitch_records',
+             'website_unlocated','website_unnamed','rockingest_engine.web_sector_reading',
+             'rockingest_engine.source_readers','rockingest_engine.source_web_capture',
+             'rockingest_engine.source_appearances','rockingest_engine.climb_assets','rockingest_engine.climb_topos',
+             'climbing_ingest_worker.numbered_topo','climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence')
+    return module_revision(modules)
+
+
+@lru_cache(maxsize=8)
+def module_revision(modules):
+    from hashlib import sha256
+    return digest([READER,os.environ.get('ROCKINGEST_ENGINE_REVISION'),[
+        (module,sha256(Path(find_spec(module).origin).read_bytes()).hexdigest()) for module in modules]])
+
+
+def enabled():
+    return os.environ.get('ROCKINGEST_DETERMINISTIC_IMPORTS') == 'qualification'
+
+
+def check_lane(db):
+    if not enabled() or db.execute("SELECT current_setting('rockingest.qualification',true) lane").fetchone()['lane'] != 'foreground':
+        raise RuntimeError('deterministic_imports_require_qualification_database')
+
+
+def submit(db, version, step='discover', **inputs):
+    row=db.execute('SELECT id,sha256,source_id FROM versions WHERE id=%s AND current FOR SHARE',(version,)).fetchone()
+    if not row:
+        raise ValueError('current_source_version_required')
+    data={'step':step,'reader':reader_revision(),'sha256':row['sha256'],**inputs}
+    basis=digest(data)
+    key=stable_id(version,'source-import',basis)
+    # Serialize changed captures and reader versions with other intake events.
+    db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))',(str(version)+step,))
+    db.execute("""UPDATE source_import_runs SET state='superseded',due_at=NULL,updated_at=now()
+        WHERE version_id=%s AND input->>'step'=%s AND basis<>%s AND state<>'superseded'""",(version,step,basis))
+    db.execute("""INSERT INTO source_import_runs(id,version_id,basis,state,input,due_at)
+        VALUES(%s,%s,%s,'ready',%s,now()) ON CONFLICT(id) DO UPDATE SET state='ready',due_at=now(),attempts=0,
+          updated_at=now() WHERE source_import_runs.state='superseded'""",(key,version,basis,Jsonb(data)))
+    db.execute("SELECT pg_notify('rockingest_source_import','') WHERE EXISTS (SELECT 1 FROM source_import_runs WHERE id=%s AND state='ready')",(key,))
+    return key
+
+
+def submit_current(db, source_id):
+    check_lane(db)
+    row=db.execute('SELECT id FROM versions WHERE source_id=%s AND current',(source_id,)).fetchone()
+    if row:
+        companions=db.execute("""SELECT input FROM units WHERE version_id=%s AND kind='source_capture_companion'
+            ORDER BY input_key""",(row['id'],)).fetchall()
+        return submit(db,row['id'],companions=[c['input'] for c in companions])
+
+
+def admit_reader_update(db):
+    """Only revisit editions already admitted to this lane whose reader has changed."""
+    revision=reader_revision()
+    for row in db.execute("""SELECT DISTINCT v.source_id,v.id FROM source_import_runs j
+            JOIN versions v ON v.id=j.version_id JOIN sources s ON s.id=v.source_id
+            WHERE v.current AND s.retired_at IS NULL AND j.input->>'step'='discover'
+            AND j.state<>'superseded' AND j.input->>'reader'<>%s""",(revision,)).fetchall():
+        db.execute("""UPDATE source_import_runs SET state='superseded',due_at=NULL,updated_at=now()
+            WHERE version_id=%s AND input->>'reader'<>%s AND state<>'superseded'""",(row['id'],revision))
+        submit_current(db,row['source_id'])
+
+
+def failure(error):
+    from .capture import CaptureError
+    from .climb_assembly import OwnerUnavailable
+    if isinstance(error,CaptureError):
+        transient=error.code in ('website_rate_limited','website_unavailable') or error.code.startswith('website_http_5')
+        return ('waiting' if transient else 'blocked'),{'reason':error.code,
+            'retryOn':'service_recovery' if transient else 'source_capture','retryAfterSeconds':error.retry_after}
+    if str(error)=='climb_identity_unavailable' and str(getattr(error,'detail','')).startswith('http_5'):
+        return 'waiting',{'reason':str(error),'detail':error.detail,'retryOn':'service_recovery',
+                          'disconnectedPeer':'ROCKDB_APPROVED_DELIVERY_ORIGIN'}
+    if isinstance(error,(OwnerUnavailable,httpx.TransportError,psycopg.OperationalError,TimeoutError)) or (
+            isinstance(error,RuntimeError) and str(error) in ('delivery_service_unavailable','source archival has not finished')):
+        result={'reason':str(error)[:350] or type(error).__name__,'retryOn':'service_recovery'}
+        if isinstance(error,OwnerUnavailable):
+            result['detail']=getattr(error,'detail',None)
+            result['disconnectedPeer']='ROCKDB_APPROVED_DELIVERY_ORIGIN'
+        if isinstance(error,httpx.ConnectError) and getattr(error,'_request',None) is not None:
+            peer=urlsplit(str(error.request.url))
+            for name in PEER_ORIGINS:
+                configured=urlsplit(os.environ.get(name,''))
+                if (peer.scheme,peer.netloc)==(configured.scheme,configured.netloc):
+                    result['disconnectedPeer']=name
+                    break
+        return 'waiting',result
+    return 'blocked',{'reason':str(error)[:350],'retryOn':'source_or_reader_change'}
+
+
+def transport_restored(peer,source_id):
+    """An authenticated TLS connection can recover while its original reader job stays parked."""
+    origin=os.environ.get(peer) if peer in PEER_ORIGINS else None
+    if not origin:
+        return False
+    verify=os.environ.get('ROCKINGEST_SYSTEM_SUBMITTER_CA_FILE',True) if peer=='ROCKINGEST_SYSTEM_SUBMITTER_ORIGIN' else True
+    try:
+        with httpx.Client(timeout=5,verify=verify,follow_redirects=False) as client:
+            if peer=='ROCKDB_APPROVED_DELIVERY_ORIGIN':
+                from .delivery import token
+                headers={'authorization':'Bearer '+token('ROCKDB_APPROVED_DELIVERY_TOKEN_FILE')}
+                with client.stream('GET',origin.rstrip('/')+'/v1/climbing/sources/'+str(source_id)+'/assembly-snapshot',
+                                   headers=headers) as reply:
+                    return reply.is_success
+            return client.head(origin.rstrip('/')+'/health').status_code<500
+    except httpx.TransportError:
+        return False
+
+
+def once(execute=None):
+    from .source_readers import run as read
+    with closing(psycopg.connect(database_url(),autocommit=True,row_factory=dict_row)) as guard:
+        check_lane(guard)
+        # A session lock dies with the worker. Other workers can never post concurrently
+        # for a crashed worker's row, even when its HTTP result was already committed.
+        if not guard.execute("SELECT pg_try_advisory_lock(hashtext(%s)) owned",(WORKER_LOCK,)).fetchone()['owned']:
+            return False
+        with connect() as db:
+            row=db.execute("""SELECT j.*,v.source_id FROM source_import_runs j JOIN versions v ON v.id=j.version_id
+                JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
+                AND NOT (SELECT paused FROM settings WHERE id=1) AND
+                (j.state='running' OR (j.state IN ('ready','waiting') AND j.due_at<=now()) OR
+                 (j.state='blocked' AND j.outcome ? 'disconnectedPeer' AND j.due_at<=now()))
+                ORDER BY (j.state='running') DESC,(j.input->>'step'='discover') DESC,
+                (SELECT max(previous.updated_at) FROM source_import_runs previous
+                 WHERE previous.version_id=j.version_id AND previous.attempts>0 AND previous.state<>'superseded'
+                 AND previous.input->>'step'<>'discover') ASC NULLS FIRST,
+                (j.input ? 'gallery' OR j.input ? 'linkedMap') DESC,j.due_at,j.id
+                LIMIT 1 FOR UPDATE OF j SKIP LOCKED""").fetchone()
+            if not row:
+                return False
+            if row['state']=='blocked':
+                restored=transport_restored(row['outcome']['disconnectedPeer'],row['source_id'])
+                db.execute("""UPDATE source_import_runs SET state=CASE WHEN %s THEN 'ready' ELSE 'blocked' END,
+                    due_at=CASE WHEN %s THEN now() ELSE now()+interval '5 minutes' END,
+                    attempts=CASE WHEN %s THEN 0 ELSE attempts END WHERE id=%s""",
+                    (restored,restored,restored,row['id']))
+                return True
+            if row['state']=='running' and row['attempts']>=MAX_ATTEMPTS:
+                db.execute("""UPDATE source_import_runs SET state='blocked',updated_at=now(),outcome=%s
+                    WHERE id=%s""",(Jsonb({'reason':'worker_exited_repeatedly','retryBudgetExhausted':True,
+                                           'retryOn':'source_or_reader_change'}),row['id']))
+                return True
+            db.execute("UPDATE source_import_runs SET state='running',due_at=NULL,attempts=attempts+1,updated_at=now() WHERE id=%s",(row['id'],))
+        attempts=row['attempts']+1
+        try:
+            state,outcome=(execute or read)(row)
+            if state not in ('completed','blocked','waiting'):
+                raise ValueError('invalid_import_outcome')
+        except Exception as error:
+            state,outcome=failure(error)
+            logging.getLogger(__name__).exception('Source reader %s for %s',state,row['id'])
+        publication_watch=(row['input']['step']=='pdf_publication' and outcome.get('reason')=='receiver_publication_pending')
+        if state=='waiting' and attempts>=MAX_ATTEMPTS and not outcome.get('advanced') and not publication_watch:
+            state='blocked'
+            outcome={**outcome,'retryBudgetExhausted':True}
+        probe_later=state=='blocked' and bool(outcome.get('disconnectedPeer'))
+        with connect() as db:
+            db.execute("""UPDATE source_import_runs SET state=%s,outcome=%s,
+                attempts=CASE WHEN %s THEN 0 ELSE attempts END,
+                due_at=CASE WHEN %s='waiting' THEN now()+make_interval(secs=>%s)
+                            WHEN %s THEN now()+interval '5 minutes' END,updated_at=now()
+                WHERE id=%s AND state='running'""",
+                (state,Jsonb(outcome),bool(outcome.get('advanced')),state,
+                 max(min(300,10*2**min(attempts,5)),min(86400,outcome.get('retryAfterSeconds',0))),probe_later,row['id']))
+        return True
+
+
+def serve():
+    # LISTEN wakes on intake after commit. The timeout covers scheduled retries and
+    # dropped notifications after a reconnect, without rescanning the source catalogue.
+    while True:
+        try:
+            with closing(psycopg.connect(database_url(),autocommit=True,row_factory=dict_row)) as listener:
+                check_lane(listener)
+                listener.execute('LISTEN rockingest_source_import')
+                with connect() as db:
+                    admit_reader_update(db)
+                while True:
+                    if not once():
+                        for _ in listener.notifies(timeout=30,stop_after=1):
+                            break
+        except psycopg.OperationalError:
+            logging.getLogger(__name__).exception('Source worker lost its database connection')
+            time.sleep(10)
+
+
+if __name__ == '__main__':
+    serve()

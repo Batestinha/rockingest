@@ -24,6 +24,9 @@ def accept(db, actor, identity, kind, name, *, url=None, scope='page', monitorin
         prior=db.execute('SELECT * FROM sources WHERE kind=\'web\' AND scope=%s AND (url=%s OR url_aliases ? %s) ORDER BY created_at LIMIT 1',
                          (scope,url,url)).fetchone()
     if prior:
+        from . import source_imports
+        if source_imports.enabled():
+            source_imports.submit_current(db,prior['id'])
         return prior
     source_id, version_id = uid(), uid()
     # Only the climb-requirements workflow exists (user, 2026-11-19: "retire the old pipeline"). A guidebook
@@ -40,6 +43,12 @@ def accept(db, actor, identity, kind, name, *, url=None, scope='page', monitorin
         VALUES(%s,%s,1,%s,%s,%s)''', (version_id, source_id, original, original, media))
     if web_recipe:
         db.execute('UPDATE versions SET web_recipe=%s WHERE id=%s',(web_recipe,version_id))
+    from . import source_imports
+    if source_imports.enabled():
+        source_imports.submit_current(db,source_id)
+        audit(db,actor,'source.accepted',source_id,{'kind':kind,'versionId':version_id})
+        return source
+    if web_recipe:
         if scope=='website':add_unit(db,version_id,'discover_web',url,{'url':url})
     if original:
         add_unit(db, version_id, 'file', 'original', {})
