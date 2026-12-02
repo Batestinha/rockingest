@@ -248,9 +248,13 @@ def assemble(source, version, owner, readings, observations, verified_appearance
                 item["errors"].append("printed_topo_line_verification_outstanding")
         with connect() as db:
             climb_assembly.persist_candidate(db,version_row,item,reviewed,owner,schedule_delivery=False)
-    holds = [{"subjectId":item["subjectId"], "climbId":item["id"],
-              "assemblyId":stable_id(version,item["id"],item["dependencySha256"],climb_assembly.RECIPE),
-              "errors":item["errors"], "missing":item["missing"]} for item in candidates]
+    holds = []
+    for item in candidates:
+        own=next((record for record in item["records"] if record["id"]==item["id"]),None)
+        holds.append({"subjectId":item["subjectId"], "climbId":item["id"],
+                      "assemblyId":stable_id(version,item["id"],item["dependencySha256"],climb_assembly.RECIPE),
+                      "parentRecordId":own["fields"].get("parentId") if own else None,
+                      "errors":item["errors"], "missing":item["missing"]})
     return {"approvedRevisions":len(rows), "settledSubjects":len(settled), "compiledClimbs":len(candidates),
             "assemblyErrors":dict(Counter(reason.split(":")[0] for item in holds for reason in item["errors"])),
             "missingElements":dict(Counter(reason for item in holds for reason in item["missing"]))}, holds

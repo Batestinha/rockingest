@@ -68,7 +68,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
     cached = None
     if version:
         from rockingest_engine.source_imports import module_revision, reader_revision
-        basis={"reader":reader_revision(),"manifest":manifest_sha,"archive":source_sha,"supplement":supplement_sha,
+        basis={"reader":reader_revision('application/zip'),"manifest":manifest_sha,"archive":source_sha,"supplement":supplement_sha,
                "document":document["url"],"gallery":digest([b["galleryItem"] for b in document["blocks"] if b.get("galleryItem")]),
                "entries":digest(entries)}
         cached=stored_reading(version,'verified_gallery_reading',basis)

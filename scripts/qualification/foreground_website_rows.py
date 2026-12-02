@@ -360,7 +360,7 @@ def run(args):
     from rockingest_engine.source_imports import reader_revision
     with args.linked_map.open("rb") if args.linked_map else nullcontext() as linked:
         inventory_basis=digest([args.sha256,args.gallery_supplement_sha256,
-                                hashlib.file_digest(linked,"sha256").hexdigest() if linked else None,reader_revision()])
+                                hashlib.file_digest(linked,"sha256").hexdigest() if linked else None,reader_revision('application/zip')])
     def save_inventory(db, stage):
         source_appearances.inventory(db,args.version_id,args.sector_url,inventory,readings["unresolvedLegends"],
                                      basis=inventory_basis,stage=stage)

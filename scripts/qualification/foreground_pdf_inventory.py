@@ -5,8 +5,22 @@ from rockingest_engine.source_imports import reader_revision
 from numbered_boulder_pdf import PRIMES
 
 
+def verified_rocks(fields):
+    boulders,parents={},{}
+    for cell in fields:
+        subject=cell['subjectId']
+        if cell['number'] is None and not cell.get('mainNumber') and cell['field']=='name':
+            boulders.setdefault(subject,dict(sourceSubjectId=subject,name=cell['value'],kind='boulder',
+                                            citation={'page':cell['page'],'printedLabel':cell['rock']}))
+        elif cell['field']=='subject_relation' and cell['value']['relation']=='parent':
+            parents.setdefault(subject,set()).add(cell['value']['targetSourceSubjectId'])
+    return {subject:boulders[parent] for subject,targets in parents.items() if len(targets)==1
+            for parent in targets if parent in boulders}
+
+
 def register_inventory(version, source, fields=(), verified=(), holds=(), stage=0):
     entries,panels,subjects,variants={},{},{},{}
+    rocks=verified_rocks(fields)
     for cell in fields:
         rock=cell['rock'].translate(PRIMES)
         if cell['field']=='source_label' and cell['number']:
@@ -36,6 +50,10 @@ def register_inventory(version, source, fields=(), verified=(), holds=(), stage=
         media=climb_assets.photos(db,version['id'])[0] if stage>=2 else []
         for row in entries.values():
             native=assemblies.get(row['subjectId'])
+            if rock:=rocks.get(row['subjectId']):
+                row['rock']=dict(rock)
+                if native and native.get('parentRecordId'):
+                    row['rock']['recordId']=native['parentRecordId']
             if native:
                 row.update(climbId=native['climbId'],assemblyErrors=native['errors'],missing=native['missing'])
             views=[]
@@ -47,7 +65,7 @@ def register_inventory(version, source, fields=(), verified=(), holds=(), stage=
                     accepted=line and (row['subjectId'],page,index,row['number']) in valid
                     issues=[] if accepted else [{'code':'numbered_panel_trace_unverified','page':page,'panel':index}]
                     evidence=dict(originalSha256=sha,page=page,panel=index,frame=photo.get('frame'),
-                                  subjectId=row['subjectId'],number=row['number'],reader=reader_revision())
+                                  subjectId=row['subjectId'],number=row['number'],reader=reader_revision('application/pdf'))
                     requirement=source_appearances.trace(db,version['id'],digest([row['place'],row['number'],page,index]),
                         evidence,line['points'] if accepted else None,issues)
                     view.update(trace='verified' if accepted else 'blocked',traceRequirementId=requirement,issues=issues)
@@ -60,4 +78,4 @@ def register_inventory(version, source, fields=(), verified=(), holds=(), stage=
                 views.append(view)
             row['appearances']=views
         source_appearances.inventory(db,version['id'],'numbered PDF',list(entries.values()),source['issues'],
-                                     basis=digest([version['sha256'],reader_revision()]),stage=stage)
+                                     basis=digest([version['sha256'],reader_revision('application/pdf')]),stage=stage)

@@ -22,29 +22,55 @@ WORKER_LOCK = 'rockingest-deterministic-reader'
 PEER_ORIGINS = ('ROCKINGEST_SYSTEM_SUBMITTER_ORIGIN','ROCKDB_APPROVED_DELIVERY_ORIGIN','ROCKDB_SOURCE_COPY_ORIGIN')
 
 
-@lru_cache(maxsize=1)
-def reader_revision():
-    # Development trials can bind source into a pinned runtime. Name both the
-    # installed code and the deployed runtime when identifying reusable work.
-    modules=('read_website_photos','numbered_web_photo','solid_web_lines','website_photo_sources',
-             'website_pitch_topo','website_pitch_views','website_single_pitch','website_panorama','website_station_symbols',
-             'website_printed_grades','website_clean_photo','website_rock_faces','foreground_website_rows',
-             'foreground_boulder_guide','numbered_boulder_pdf','foreground_media','shared_route_sections',
-             'numbered_photo_lines','numbered_guide_map','dashed_line_graph','foreground_verified_text',
-             'foreground_delivery','foreground_context','foreground_pdf_inventory','source_route_graph','read_sector_website',
-             'website_entry_inventory','website_illustrations','website_linked_map','website_pitch_records',
-             'website_unlocated','website_unnamed','rockingest_engine.web_sector_reading',
-             'rockingest_engine.source_readers','rockingest_engine.source_web_capture',
-             'rockingest_engine.source_appearances','rockingest_engine.climb_assets','rockingest_engine.climb_topos',
-             'climbing_ingest_worker.numbered_topo','climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence')
-    return module_revision(modules)
+SHARED_MODULES=('rockingest_engine.source_readers','rockingest_engine.source_appearances',
+    'rockingest_engine.climb_assembly','rockingest_engine.climb_assets','rockingest_engine.climb_topos','foreground_delivery')
+PDF_MODULES=('rockingest_engine.source_pdf_reader','foreground_boulder_guide','numbered_boulder_pdf',
+    'foreground_media','shared_route_sections','numbered_photo_lines','numbered_guide_map','dashed_line_graph',
+    'foreground_verified_text','foreground_context','foreground_pdf_inventory','source_route_graph')
+WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','website_photo_sources',
+    'website_pitch_topo','website_pitch_views','website_single_pitch','website_panorama','website_station_symbols',
+    'website_printed_grades','website_clean_photo','website_rock_faces','foreground_website_rows','read_sector_website',
+    'website_entry_inventory','website_illustrations','website_linked_map','website_pitch_records','website_unlocated',
+    'website_unnamed','rockingest_engine.web_sector_reading','rockingest_engine.source_web_capture',
+    'climbing_ingest_worker.numbered_topo','climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence')
+
+
+@lru_cache(maxsize=2)
+def reader_revision(media_type):
+    from .climb_assembly import BUNDLE
+    from hashlib import file_digest
+    with BUNDLE.open('rb') as stream:
+        compiler=file_digest(stream,'sha256').hexdigest()
+    specific=PDF_MODULES if media_type=='application/pdf' else WEB_MODULES
+    return digest([compiler,module_revision(SHARED_MODULES+specific)])
 
 
 @lru_cache(maxsize=8)
 def module_revision(modules):
     from hashlib import sha256
-    return digest([READER,os.environ.get('ROCKINGEST_ENGINE_REVISION'),[
-        (module,sha256(Path(find_spec(module).origin).read_bytes()).hexdigest()) for module in modules]])
+    from importlib.metadata import PackageNotFoundError, version
+    from shutil import which
+    import subprocess
+    import sys
+    # A release commit can change only the other reader or the UI. Bind the
+    # installed libraries, recipe and actual code that can change this result.
+    packages=['numpy','scipy','Pillow','opencv-python-headless','opencv-python']
+    commands=[('tesseract','--version')]
+    if 'foreground_boulder_guide' in modules:
+        packages.extend(['pypdfium2','PyMuPDF'])
+        commands.append(('pdftotext','-v'))
+    libraries={}
+    for package in packages:
+        try:
+            libraries[package]=version(package)
+        except PackageNotFoundError:
+            continue
+    for executable,flag in commands:
+        if which(executable):
+            output=subprocess.run([executable,flag],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=5,check=True)
+            libraries[executable]=sha256(output.stdout).hexdigest()
+    return digest([READER,sys.version,libraries,[(module,sha256(Path(find_spec(module).origin).read_bytes()).hexdigest())
+                                                for module in modules]])
 
 
 def enabled():
@@ -57,10 +83,10 @@ def check_lane(db):
 
 
 def submit(db, version, step='discover', **inputs):
-    row=db.execute('SELECT id,sha256,source_id FROM versions WHERE id=%s AND current FOR SHARE',(version,)).fetchone()
+    row=db.execute('SELECT id,sha256,source_id,media_type FROM versions WHERE id=%s AND current FOR SHARE',(version,)).fetchone()
     if not row:
         raise ValueError('current_source_version_required')
-    data={'step':step,'reader':reader_revision(),'sha256':row['sha256'],**inputs}
+    data={'step':step,'reader':reader_revision(row['media_type']),'sha256':row['sha256'],**inputs}
     basis=digest(data)
     key=stable_id(version,'source-import',basis)
     # Serialize changed captures and reader versions with other intake events.
@@ -85,11 +111,13 @@ def submit_current(db, source_id):
 
 def admit_reader_update(db):
     """Only revisit editions already admitted to this lane whose reader has changed."""
-    revision=reader_revision()
-    for row in db.execute("""SELECT DISTINCT v.source_id,v.id FROM source_import_runs j
-            JOIN versions v ON v.id=j.version_id JOIN sources s ON s.id=v.source_id
+    for row in db.execute("""SELECT v.source_id,v.id,v.media_type,j.input->>'reader' AS previous
+            FROM source_import_runs j JOIN versions v ON v.id=j.version_id JOIN sources s ON s.id=v.source_id
             WHERE v.current AND s.retired_at IS NULL AND j.input->>'step'='discover'
-            AND j.state<>'superseded' AND j.input->>'reader'<>%s""",(revision,)).fetchall():
+            AND j.state<>'superseded'""").fetchall():
+        revision=reader_revision(row['media_type'])
+        if row['previous']==revision:
+            continue
         db.execute("""UPDATE source_import_runs SET state='superseded',due_at=NULL,updated_at=now()
             WHERE version_id=%s AND input->>'reader'<>%s AND state<>'superseded'""",(row['id'],revision))
         submit_current(db,row['source_id'])

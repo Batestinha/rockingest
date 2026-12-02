@@ -15,6 +15,21 @@ from shared_route_sections import POLICY, bound_proof, join, line_digest
 
 
 class PrintedGuideTests(unittest.TestCase):
+    def test_inventory_links_a_variant_and_its_main_climb_to_the_verified_boulder(self):
+        from foreground_pdf_inventory import verified_rocks
+        boulder=dict(rock='A',page=3,number=None,field='name',value='Boulder A',subjectId='rock-a')
+        variant={**boulder,'mainNumber':'2','value':'Low start','subjectId':'variant'}
+        def relation(subject,parent):
+            return dict(subjectId=subject,number='2',field='subject_relation',
+                        value={'relation':'parent','targetSourceSubjectId':parent})
+        fields=[boulder,variant,relation('main','rock-a'),relation('variant','rock-a'),
+                relation('unknown','unread-heading'),relation('ambiguous','rock-a'),relation('ambiguous','rock-b')]
+        rocks=verified_rocks(fields)
+        self.assertEqual(set(rocks),{'main','variant'})
+        self.assertEqual(rocks['main'],rocks['variant'])
+        self.assertEqual(rocks['main']['citation'],{'page':3,'printedLabel':'A'})
+        self.assertEqual(rocks['main']['sourceSubjectId'],'rock-a')
+
     def test_new_registration_must_archive_the_exact_independently_annotated_pdf(self):
         import hashlib
         import json

@@ -36,7 +36,7 @@ class SourceRecoveryTests(unittest.TestCase):
         self.source,self.version=uuid4(),uuid4()
         with self.connect() as db:
             db.execute('''CREATE TABLE sources(id uuid PRIMARY KEY, retired_at timestamptz);
-                CREATE TABLE versions(id uuid PRIMARY KEY,source_id uuid,sha256 text,current boolean);
+                CREATE TABLE versions(id uuid PRIMARY KEY,source_id uuid,sha256 text,current boolean,media_type text default 'application/pdf');
                 CREATE TABLE units(id uuid PRIMARY KEY,version_id uuid,kind text,input_key text,input jsonb);
                 CREATE TABLE settings(id integer PRIMARY KEY,paused boolean);
                 CREATE TABLE engine_schema(version integer PRIMARY KEY);''')
@@ -62,6 +62,25 @@ class SourceRecoveryTests(unittest.TestCase):
             rows=db.execute("SELECT state,attempts FROM source_import_runs ORDER BY state").fetchall()
             self.assertEqual([(r['state'],r['attempts']) for r in rows],[('completed',1),('superseded',1)])
 
+    def test_pdf_reader_release_leaves_blocked_website_sectors_parked(self):
+        website,version=uuid4(),uuid4()
+        revisions={'application/pdf':'pdf-old','application/zip':'unchanged-web'}
+        with patch.object(source_imports,'reader_revision',side_effect=revisions.__getitem__),self.connect() as db:
+            db.execute('INSERT INTO sources VALUES(%s,NULL)',(website,))
+            db.execute("INSERT INTO versions VALUES(%s,%s,'web',true,'application/zip')",(version,website))
+            source_imports.submit_current(db,self.source)
+            source_imports.submit_current(db,website)
+            sector=source_imports.submit(db,version,'website:sector')
+            db.execute("UPDATE source_import_runs SET state='blocked',due_at=NULL,attempts=1")
+            revisions['application/pdf']='pdf-new'
+            source_imports.admit_reader_update(db)
+            source_imports.admit_reader_update(db)
+            self.assertEqual(db.execute("SELECT version_id FROM source_import_runs WHERE state='ready'").fetchall(),
+                             [{'version_id':self.version}])
+            self.assertEqual(db.execute("SELECT state,attempts FROM source_import_runs WHERE id=%s",(sector,)).fetchone(),
+                             {'state':'blocked','attempts':1})
+            self.assertEqual(db.execute('SELECT count(*) n FROM source_import_runs WHERE version_id=%s',(version,)).fetchone()['n'],2)
+
     def test_new_url_seals_real_html_and_resumes_a_missing_original(self):
         from collections import Counter
         import io,json,tempfile
@@ -71,7 +90,7 @@ class SourceRecoveryTests(unittest.TestCase):
         with self.connect() as db:
             db.execute('''ALTER TABLE units ADD COLUMN receipt jsonb, ADD COLUMN completed_at timestamptz,
                           ADD UNIQUE(version_id,kind,input_key);
-                ALTER TABLE versions ADD COLUMN original_blob text, ADD COLUMN media_type text, ADD COLUMN capture_closed boolean''')
+                ALTER TABLE versions ADD COLUMN original_blob text, ADD COLUMN capture_closed boolean''')
             db.execute('UPDATE versions SET sha256=NULL')
         root='https://publisher.test/'
         photo=root+'wall.jpg'
