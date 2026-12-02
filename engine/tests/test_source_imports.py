@@ -181,6 +181,29 @@ class SourceRecoveryTests(unittest.TestCase):
             db.execute('UPDATE climb_reconciliation SET publication_observation=%s',(Jsonb({**observation,'sourceVersion':str(uuid4())}),))
             self.assertEqual(progress(),0)
 
+    def test_qualifying_one_section_leaves_other_readers_pending(self):
+        chosen='https://publisher.test/walls/first'
+        other='https://publisher.test/walls/second'
+        with patch.object(source_imports,'reader_revision',return_value='build'),self.connect() as db:
+            source_imports.submit_current(db,self.source)
+            held=source_imports.submit(db,self.version,'website:'+other,section=other)
+            source_imports.submit(db,self.version,'website:'+chosen,section=chosen)
+            source_imports.submit(db,self.version,'publication:'+chosen,section=chosen)
+        seen=[]
+        def finish(job):
+            seen.append(job['input']['step'])
+            return 'completed',{}
+        with patch.dict(os.environ,ROCKINGEST_QUALIFICATION_SECTION=chosen):
+            while source_imports.once(finish):
+                pass
+        self.assertEqual(seen[0],'discover')
+        self.assertEqual(set(seen),{'discover','website:'+chosen,'publication:'+chosen})
+        with self.connect() as db:
+            row=db.execute('SELECT state,attempts FROM source_import_runs WHERE id=%s',(held,)).fetchone()
+            self.assertEqual((row['state'],row['attempts']),('ready',0))
+        self.assertTrue(source_imports.once(finish))
+        self.assertEqual(seen[-1],'website:'+other)
+
     def test_interruption_resumes_the_same_job_and_transient_failures_are_bounded(self):
         with patch.object(source_imports,'reader_revision',return_value='build'),self.connect() as db:
             job_id=source_imports.submit_current(db,self.source)

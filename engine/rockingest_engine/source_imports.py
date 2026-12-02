@@ -179,9 +179,13 @@ def once(execute=None):
         if not guard.execute("SELECT pg_try_advisory_lock(hashtext(%s)) owned",(WORKER_LOCK,)).fetchone()['owned']:
             return False
         with connect() as db:
+            # A qualification of one sector still uses normal URL and companion
+            # intake. Leave other sections available for an unscoped worker.
+            section=os.environ.get('ROCKINGEST_QUALIFICATION_SECTION')
             row=db.execute("""SELECT j.*,v.source_id FROM source_import_runs j JOIN versions v ON v.id=j.version_id
                 JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL
-                AND NOT (SELECT paused FROM settings WHERE id=1) AND
+                AND NOT (SELECT paused FROM settings WHERE id=1)
+                AND (%s::text IS NULL OR j.input->>'step'='discover' OR j.input->>'section'=%s) AND
                 (j.state='running' OR (j.state IN ('ready','waiting') AND j.due_at<=now()) OR
                  (j.state='blocked' AND j.outcome ? 'disconnectedPeer' AND j.due_at<=now()))
                 ORDER BY (j.state='running') DESC,(j.input->>'step'='discover') DESC,
@@ -189,7 +193,7 @@ def once(execute=None):
                  WHERE previous.version_id=j.version_id AND previous.attempts>0 AND previous.state<>'superseded'
                  AND previous.input->>'step'<>'discover') ASC NULLS FIRST,
                 (j.input ? 'gallery' OR j.input ? 'linkedMap') DESC,j.due_at,j.id
-                LIMIT 1 FOR UPDATE OF j SKIP LOCKED""").fetchone()
+                LIMIT 1 FOR UPDATE OF j SKIP LOCKED""",(section,section)).fetchone()
             if not row:
                 return False
             if row['state']=='blocked':
