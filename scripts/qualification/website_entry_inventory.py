@@ -1,6 +1,10 @@
 """Carry each numbered entry and its distinct gallery placements through assembly."""
+import re
+from collections import defaultdict
+
 from rockingest_engine import source_appearances
 from rockingest_engine.db import digest
+from rockingest_engine.web_sector_reading import cited, place_name
 from numbered_web_photo import verified_number
 
 
@@ -22,6 +26,47 @@ def inventory_rows(readings, primary):
     return rows
 
 
+def inventory_uncaptioned_panoramas(rows, plates, documents, primary):
+    """Keep the other named face on a panorama pending until its numbering can be registered."""
+    by_place=defaultdict(list)
+    for row in rows:
+        by_place[row["place"]].append(row)
+    documents_by_url={d["url"]:d for d in documents}
+    for slot,plate in plates.items():
+        photo=plate["reading"]
+        gallery=plate["gallery"]
+        if not photo.get("panorama") or "&" not in gallery["title"]:
+            continue
+        headings={place_name(s) for s in gallery["title"].split("&")}
+        captioned={m[1] for line in gallery["caption"].splitlines() if (m:=re.match(r"^\s*(\d+)\s",line))}
+        outside={m["label"] for m in photo["marks"] if verified_number(m) and m["label"] not in captioned}
+        if len(headings)<2 or not captioned or len(outside)<3:
+            continue
+        blocks={}
+        for doc in documents:
+            matches=[b for b in doc["blocks"] if (item:=b.get("galleryItem")) and
+                     all(item.get(k)==gallery.get(k) for k in ("index","title","slug","caption"))]
+            if len(matches)==1:
+                blocks[doc["url"]]=matches[0]
+        if primary not in blocks or len(blocks)!=len(documents) or {d["language"] for d in documents}!={"pt","en"}:
+            continue
+        for place,entries in by_place.items():
+            if place_name(place) not in headings or any(v["slot"]==slot for e in entries for v in e["appearances"]):
+                continue
+            sheets=defaultdict(set)
+            for entry in entries:
+                for sheet in entry.get("descriptionSheets",[]):
+                    sheets[sheet["originalSha256"]].add(sheet["number"])
+            witnesses=[(sha,sorted(outside & numbers,key=int)) for sha,numbers in sheets.items() if len(outside & numbers)>=3]
+            if len(witnesses)!=1:
+                continue
+            sha,observed=witnesses[0]
+            for entry in entries:
+                entry["appearances"].append(dict(slot=slot,number=None,quote=gallery["title"].strip(),
+                        source=cited(blocks[primary],documents_by_url[primary]),trace="awaiting_reader",
+                        unregisteredPanorama=dict(sheetSha256=sha,uncaptionedNumbers=observed)))
+
+
 def record_traces(db, version, rows, plates, bindings, subjects):
     for row in rows:
         key=(row["place"],row["number"],row["name"])
@@ -31,6 +76,14 @@ def record_traces(db, version, rows, plates, bindings, subjects):
         for view in row["appearances"]:
             slot,number=view["slot"],view["number"]
             photo=plates.get(slot,{}).get("reading",{})
+            if evidence:=view.get("unregisteredPanorama"):
+                issue={"code":"panorama_numbering_not_registered",**evidence}
+                basis=dict(originalSha256=photo["originalSha256"],source=view["source"],slot=slot,
+                           subjectId=row["subjectId"],number=None,reader=photo["detectorRecipe"])
+                proof=source_appearances.trace(db,version,digest([key,slot,None]),basis,None,[issue])
+                view.update(originalSha256=basis["originalSha256"],trace="blocked",visibility="unresolved",
+                            traceRequirementId=proof,issues=[issue])
+                continue
             geometry=bindings.get((row["subjectId"],slot,number))
             issues=[issue for issue in photo.get("sourceHolds",[]) if issue.get("label")==number]
             roster=photo.get("visibleRoster")

@@ -7,11 +7,48 @@ import numpy as np
 
 from website_ascending_stations import printed_coverage
 from website_description_sheets import bind_sheets
+from website_entry_inventory import inventory_uncaptioned_panoramas, record_traces
+from website_hardware_routes import hardware_stroke
 from website_observed_rocks import neighbouring_slab
 from website_unlocated import matches_photo_identity
 
 
 class DescriptionSheetTests(unittest.TestCase):
+    def test_uncaptioned_second_face_does_not_inherit_the_main_faces_number(self):
+        gallery=dict(index=2,title="South & North",slug="wide",caption="1 Main line")
+        blocks=[dict(key="1",galleryItem=gallery)]
+        docs=[dict(url=lang,language=lang,blocks=blocks) for lang in ("pt","en")]
+        marks=[dict(label=n,ocr=n,glyph=n,ocrConfidence=98,glyphScore=.95) for n in ("1","41","42","43")]
+        photo=dict(originalSha256="photo",detectorRecipe="reader",marks=marks,panorama={"recipe":"wide"})
+        plates={3:dict(reading=photo,gallery=gallery)}
+        rows=[dict(place="South",number="1",name="A",appearances=[],descriptionSheets=[
+              dict(number=n,originalSha256="sheet") for n in ("41","42","43")])]
+        inventory_uncaptioned_panoramas(rows,plates,docs,"pt")
+        view,=rows[0]["appearances"]
+        self.assertIsNone(view["number"])
+        with patch("website_entry_inventory.source_appearances.trace",return_value="held") as trace:
+            record_traces(None,"edition",rows,plates,{("subject",3,"1"):[1,2]}, {("South","1","A"):"subject"})
+            self.assertIsNone(trace.call_args.args[-2])
+        self.assertEqual((view["trace"],view["visibility"]),("blocked","unresolved"))
+        docs[1]=dict(url="en",language="en",blocks=[dict(key="1",galleryItem=dict(gallery,slug="different"))])
+        rows[0]["appearances"]=[]
+        inventory_uncaptioned_panoramas(rows,plates,docs,"pt")
+        self.assertEqual(rows[0]["appearances"],[])
+
+    def test_hardware_crossing_requires_pigment_at_the_interruption(self):
+        mask=np.zeros((120,100),np.uint8)
+        cv2.circle(mask,(50,100),8,255,-1)
+        cv2.line(mask,(50,98),(50,20),255,1)
+        mask[54:60,:]=0
+        hardware=np.zeros_like(mask)
+        top=np.array([50,18])
+        self.assertIsNone(hardware_stroke(mask,hardware,(50,100),8,[],[top]))
+        hardware[54:60,49:52]=1
+        points,gaps=hardware_stroke(mask,hardware,(50,100),8,[],[top])
+        self.assertEqual(points[-1].tolist(),top.tolist())
+        self.assertEqual(len(gaps),1)
+        self.assertIsNone(hardware_stroke(mask,hardware,(50,100),8,[],[top,top+[1,0]]))
+
     def test_regular_dashes_require_paint_on_the_stroke_and_blank_intervals(self):
         size=200
         image=np.full((size,size,3),90,np.uint8)

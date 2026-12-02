@@ -34,11 +34,12 @@ from website_ascending_stations import add_dashed_drawing
 from website_description_sheets import bind_sheets
 from website_sheet_annotations import apply_sheet_evidence
 from website_observed_rocks import observed_rocks
+from website_hardware_routes import recover_hardware_face
 from website_plate_evidence import refine_plates, standalone_boulders
 from website_unnamed import check_names, name_evidence
 from website_unlocated import check_locations, location_evidence
 from rockingest_engine import source_appearances
-from website_entry_inventory import inventory_rows, record_preparations, record_traces
+from website_entry_inventory import inventory_rows, inventory_uncaptioned_panoramas, record_preparations, record_traces
 
 
 RECIPE = "website-publisher-row-v1"
@@ -453,6 +454,7 @@ def run(args):
         for item in inventory:
             if refs:=sheets.get((item["place"],item["number"])):
                 item["descriptionSheets"]=refs
+        inventory_uncaptioned_panoramas(inventory,plates,[d for _,d in docs],args.sector_url)
         if args.photo_audit_dir:
             for slot,plate in plates.items():
                 (args.photo_audit_dir/f"slot-{slot:02d}.json").write_text(json.dumps(plate["reading"],ensure_ascii=False)+"\n")
@@ -476,6 +478,8 @@ def run(args):
         named_boulders=captioned_boulders([d for _,d in docs],checked,plates)
         named_boulders.extend(standalone_boulders([d for _,d in docs],checked,plates))
         observed,shared=observed_rocks([d for _,d in docs],checked,plates,sheets,named_boulders,photographed,original_rgb)
+        for face in observed:
+            recover_hardware_face(plates[face["slot"]],face,original_rgb)
         for item in inventory:
             for observation in shared:
                 if item["place"]==observation["subsection"] and item["number"] in observation["routes"]:

@@ -18,6 +18,7 @@ from website_photo_reference import ordered_line_error
 
 GUIDE="b1606d163219c6a517797a97d3d0c020951018b7ea54407ffb31e4d8bf336488"
 ROCKS="1ef32dcd951d3b14b8f5c455092203d8f3a721d22f29528fd5d2586b1ae7bc14"
+PERDIDO_PANORAMA="77dbd45be42afa504c759cb69b51bbb49749694609f18e6b27745296d6025f7b"
 BAIETA="41a1d69a26baca2231548fea80032554dd3675ad33d0769e23cfd9e70ba5df44"
 MOEDINHAS="22ee52e6503691c8361046137a4f15b40217207f544056769e091df9cf1333c4"
 TARGETS={("Moedinhas","9"),("Moedinhas","4")}
@@ -271,9 +272,24 @@ def audit(args):
     passed={k for k in TARGETS if any((v["place"],v["number"])==k and v["passed"] and v["newAtReceiver"] for v in rows)}
     milestone=passed==TARGETS and ledger["received"]>=62
     if batch=="rocks-and-sheets":
+        panorama=sealed(Path(__file__).with_name("gold")/"cabo-perdido-panorama-v1.json",PERDIDO_PANORAMA)
+        if panorama["sourceArchiveSha256"]!=archive:
+            raise ValueError("Panorama reference belongs to a different edition")
+        additional=[]
+        for number in panorama["holding"]:
+            entry=source["Sector Perdido",number]
+            views=[v for v in entry["appearances"] if v["slot"]==panorama["slot"] and
+                   v.get("originalSha256")==panorama["originalSha256"]]
+            recorded=len(views)==1 and (bool(views[0].get("publicationCheck") or views[0].get("absenceChecked")) or
+                  (not entry["allViewsChecked"] and views[0].get("trace")=="blocked" and
+                   (views[0].get("unregisteredPanorama") or {}).get("sheetSha256")==panorama["descriptionSheetSha256"]))
+            additional.append(dict(number=number,slot=panorama["slot"],accountedFor=recorded,
+                                   publicationChecked=bool(len(views)==1 and views[0].get("publicationCheck"))))
         fresh={v["climbId"] for v in rows if v["passed"] and v["newAtReceiver"] and live[v["climbId"]]["allViewsChecked"]}
-        milestone=(ledger["received"]>=67 and ledger["allViewsChecked"]>=19 and len(fresh)>=2)
+        milestone=(ledger["received"]>=67 and ledger["allViewsChecked"]>=19 and len(fresh)>=2 and
+                   all(v["accountedFor"] for v in additional))
     return {"reference":ROCKS if batch=="rocks-and-sheets" else GUIDE,"sourceArchiveSha256":archive,"checked":rows,"received":ledger["received"],
+            **({"additionalPanoramaReference":PERDIDO_PANORAMA,"additionalPanoramaViews":additional} if batch=="rocks-and-sheets" else {}),
             "allViewsChecked":ledger["allViewsChecked"],"pitchChildren":sum(records[c]["kind"]=="PITCH" for c in heads),
             "newGuideIds":sorted(c for c in heads.keys()-prior_ids if records[c]["kind"]!="PITCH"),
             "missingPriorIds":sorted(prior_ids-heads.keys()),"priorFullPasses":len(prior_full),"lostPriorPasses":lost_full,
