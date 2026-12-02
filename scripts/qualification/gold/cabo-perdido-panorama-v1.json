@@ -1,0 +1,29 @@
+{
+  "sourceArchiveSha256": "fdec98d2e7fcede74ac6931d334acab321a6f25defe4f4dadbad018e4f492919",
+  "section": "Espinhaço",
+  "slot": 6,
+  "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+  "title": "Sector Perdido & Espinhaço",
+  "descriptionSheetSlot": 4,
+  "descriptionSheetSha256": "28a19acbe6c09c5d8b2e3a6df258816b6d0e7acd43314cc23520ff0feb78a947",
+  "otherPhotoSlot": 3,
+  "visibleUncaptionedNumbers": [
+    "37",
+    "38",
+    "39",
+    "40",
+    "41",
+    "42",
+    "43",
+    "44",
+    "45",
+    "46"
+  ],
+  "holding": [
+    "8",
+    "10",
+    "11"
+  ],
+  "observation": "Green printed routes extend beyond the 1–34 caption on the left of the original. The solid traces starting at 45 and 46 converge. The row labelled 45 in the description sheet names Mundo de Sombras, whose verified close photograph shows a dashed route. Each appearance on this panorama needs an identity from the photograph, or independently demonstrated absence.",
+  "scope": "The close photograph and the printed table alone are insufficient to establish the full set of verified views."
+}
