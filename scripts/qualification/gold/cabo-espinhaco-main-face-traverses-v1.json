@@ -1,0 +1,80 @@
+{
+  "schema": "rockingest.original-photo-route-measurements.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "place": "Espinhaço",
+  "measurementWidth": 940,
+  "toleranceAtWidth1000": 9,
+  "method": "Read both original JPEGs at native resolution with coordinate ticks outside the crop. Both axes are in pixels after scaling the width to 940 and preserving aspect ratio. Each segment starts and ends at the observed centre of a numeral or station. A number printed along the route is recorded separately from its start.",
+  "routes": {
+    "1": {
+      "name": "Cavalgar o tigre",
+      "catalogueGrades": ["6c", "6b", "7c", "III", "V"],
+      "observedGrades": ["6b", "6b", "7c+", "III"],
+      "scope": "The lowest 1 and the first four consecutive pitches, including the traverse. At its far station the photos show a V exit and a further leftward traverse. The overview puts another 1 on that traverse. The endpoint of pitch five remains unresolved. A four-pitch prefix cannot pass as a complete climb."
+    },
+    "26": {
+      "name": "Corredor 8 (proj.)",
+      "catalogueGrade": "Proj. (8a+?)",
+      "photoGrade": "?",
+      "scope": "Complete red line from the shared green-ring station, through the common stem and the upper left branch to the red-ring station. The 26 is on the upper branch."
+    },
+    "27": {
+      "name": "Guantanamo",
+      "catalogueGrade": "7c+",
+      "photoGrade": "7c+",
+      "scope": "Complete red line from the shared green-ring station to the right red-ring station. The 27 is on the common stem below the fork."
+    }
+  },
+  "plates": [
+    {
+      "slot": 6,
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "pixels": [6587, 4392],
+      "routes": {
+        "1": {
+          "number": [476.1, 393.7],
+          "segments": [
+            [[476.1,393.7],[475.4,381.4],[475.7,366],[478.3,359.4],[483.8,349.3],[488,342.5],[490.1,336.4],[490.4,327.5]],
+            [[490.4,327.5],[492.6,320.8],[495.8,311.5],[496.9,308.9],[504.9,303],[506,300],[506.5,289.7],[509.8,279.3]],
+            [[509.8,279.3],[499.4,275.8],[495.8,268.2],[489.8,253.4],[482.6,240.2]],
+            [[482.6,240.2],[475.8,238.4],[468.4,238.4],[464.7,235],[460,235.2],[451.1,235.6],[436.6,235.5],[429.8,228.9]]
+          ],
+          "continuationsAtLastStation": [[423.6,157.5],[376.3,245.5]]
+        },
+        "26": {
+          "number": [651.4,180.7],
+          "segments": [[[679.4,225.1],[676.7,222.4],[673.4,215.4],[667.8,209.2],[665.5,202],[665.4,197.5],[661.8,194.6],[658,191.9],[656.2,189],[653.7,184.1],[651.4,180.7],[649.6,172.0]]]
+        },
+        "27": {
+          "number": [667.8,209.2],
+          "segments": [[[679.4,225.1],[676.7,222.4],[673.4,215.4],[667.8,209.2],[665.5,202],[665.4,197.5],[665,191.7],[665.2,182.5],[665.5,173.3]]]
+        }
+      }
+    },
+    {
+      "slot": 7,
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "pixels": [4798, 3845],
+      "routes": {
+        "1": {
+          "number": [132.7,521.9],
+          "segments": [
+            [[132.7,521.9],[133,503],[136.4,487],[137.1,472],[138,462],[143.3,451],[146.2,444.5],[149,427.7]],
+            [[149,427.7],[154.4,421.8],[160.3,414],[162.3,405.8],[163,392],[163.8,366],[170.1,354.7]],
+            [[170.1,354.7],[160.8,351.3],[148.9,349.2],[139.7,338.7],[129.4,325.7],[117.8,312],[101.7,294.5]],
+            [[101.7,294.5],[92.4,290.9],[81.3,290.5],[72,292.5],[65.1,296.5],[59,299.3]]
+          ],
+          "continuationsAtLastStation": [[99,171.9],[23.1,303.4]]
+        },
+        "26": {
+          "number": [501.6,101.4],
+          "segments": [[[568.8,184.4],[560.7,178.2],[552.6,172.8],[544.2,156.3],[535.4,138.9],[531.5,128.8],[525.3,126.6],[517.5,122.4],[513.9,115.9],[510.4,110.5],[501.6,101.4],[483.3,91.3]]]
+        },
+        "27": {
+          "number": [552.6,172.8],
+          "segments": [[[568.8,184.4],[560.7,178.2],[552.6,172.8],[544.2,156.3],[535.4,138.9],[531.5,128.8],[530.2,121.3],[529.5,111.7],[529.5,102.2],[531.7,89.0]]]
+        }
+      }
+    }
+  ]
+}
