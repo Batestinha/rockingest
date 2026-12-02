@@ -23,10 +23,10 @@ PEER_ORIGINS = ('ROCKINGEST_SYSTEM_SUBMITTER_ORIGIN','ROCKDB_APPROVED_DELIVERY_O
 
 
 SHARED_MODULES=('rockingest_engine.source_readers','rockingest_engine.source_appearances',
-    'rockingest_engine.climb_assembly','rockingest_engine.climb_assets','rockingest_engine.climb_topos','foreground_delivery')
+    'rockingest_engine.climb_assembly','rockingest_engine.climb_assets','rockingest_engine.climb_topos',
+    'foreground_delivery','foreground_verified_text','foreground_media','numbered_photo_lines','dashed_line_graph')
 PDF_MODULES=('rockingest_engine.source_pdf_reader','foreground_boulder_guide','numbered_boulder_pdf',
-    'foreground_media','shared_route_sections','numbered_photo_lines','numbered_guide_map','dashed_line_graph',
-    'foreground_verified_text','foreground_context','foreground_pdf_inventory','source_route_graph')
+    'shared_route_sections','numbered_guide_map','foreground_context','foreground_pdf_inventory','source_route_graph')
 WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','website_photo_sources',
     'website_pitch_topo','website_pitch_views','website_single_pitch','website_panorama','website_station_symbols',
     'website_printed_grades','website_clean_photo','website_rock_faces','foreground_website_rows','read_sector_website',
