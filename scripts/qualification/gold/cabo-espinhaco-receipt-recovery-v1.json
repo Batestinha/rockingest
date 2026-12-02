@@ -1,0 +1,38 @@
+{
+  "schema": "rockingest.original-photo-route-measurements.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "measurementWidth": 1000,
+  "toleranceAtWidth1000": 9,
+  "method": "Read the archived original photographs at native resolution and on a 1000-pixel-wide coordinate grid. The paths run from the printed foot to the printed finish. Interior numerals are recorded separately. Compare the receiver against these measurements only after import.",
+  "plates": [
+    {
+      "slot": 10, "place": "Moedinhas", "originalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+      "number": "9", "name": null, "grade": "7C", "printedNumber": [925,401],
+      "path": [[881,484],[887,465],[898,443],[914,415],[925,401],[936,372],[936,360],[930,334],[927,305],[923,275],[920,245],[919,215],[920,200],[923,185],[928,177]]
+    },
+    {
+      "slot": 11, "place": "Moedinhas", "originalSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+      "number": "9", "name": null, "grade": "7C", "printedNumber": [745,385],
+      "path": [[724,523],[712,495],[702,472],[699,458],[702,442],[713,420],[729,398],[745,385],[761,353],[770,328],[770,311],[764,292],[747,263],[740,239],[731,199],[724,158],[717,93]]
+    },
+    {
+      "slot": 9, "place": "Moedinhas", "originalSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+      "number": "4", "name": "Shanideom", "grade": "7B", "printedNumber": [416,580],
+      "pathReference": {"file":"cabo-moedinhas-originals-v1.json","slot":9,"number":"4"},
+      "whitePrinting": [[577,215,765,239],[536,558,708,579]],
+      "naturalSamples": [[610,179],[774,231],[500,610],[580,265]]
+    },
+    {
+      "slot": 3, "place": "Sector Perdido", "originalSha256": "908ff51da1dda140af6e78e4535cfd8e5a9e2b23733408925c7f83bcf3b35fa1",
+      "number": "8", "name": "Canto do cisne", "printedNumber": [209,753],
+      "path": [[209,753],[209,720],[206,690],[200,650],[194,620],[193,600],[189,570],[185,540],[180,500],[179,470],[173,440],[172,410],[170,380],[171,370],[175,360],[180,350],[188,340],[196,330],[203,320],[216,306]]
+    },
+    {
+      "slot": 3, "place": "Sector Perdido", "originalSha256": "908ff51da1dda140af6e78e4535cfd8e5a9e2b23733408925c7f83bcf3b35fa1",
+      "number": "10", "name": "Coxos do oeste", "printedNumber": [143,715],
+      "path": [[143,715],[136,700],[135,680],[131,660],[132,640],[135,620],[136,600],[134,580],[130,558],[131,540],[132,520],[135,500],[138,480],[141,460],[146,440],[148,420],[148,410],[151,400],[156,390],[162,380],[171,370],[175,360],[180,350],[188,340],[196,330],[203,320],[216,306]]
+    }
+  ],
+  "visibilityReference": "cabo-moedinhas-originals-v1.json",
+  "map": {"marker":"Boulder Moedinhas","originalSha256":"746d18f44dea592f9abc5f4a7b7b714d7e9d7fa61215b8f5340263361a262cd8","row":"9 ? 7C"}
+}
