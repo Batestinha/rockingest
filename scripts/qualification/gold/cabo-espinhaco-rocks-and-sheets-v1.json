@@ -1,0 +1,34 @@
+{
+  "schema": "rockingest.original-photo-route-measurements.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "measurementWidth": 1000, "toleranceAtWidth1000": 9,
+  "method": "Read the archived photographs and description sheets on a 1000-pixel-wide grid before running the new reader. Each path starts at the physical or printed foot and follows the painted trace to its station. Intermediate numbered circles are separate observations.",
+  "plates": [
+    {"slot":14,"place":"Moedinhas","number":"12","name":"Aresta do cão","grade":"6C",
+      "originalSha256":"7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9","printedNumber":[389,422],
+      "path":[[389,540],[393,520],[396,497],[397,477],[397,459],[395,443],[389,422],[384,399],[379,374],[376,350],[372,326],[371,310],[371,298],[374,289],[380,279],[389,268],[400,256],[412,244],[426,232],[442,217],[458,201],[473,186],[487,174],[503,160],[517,147],[530,134],[532,128],[532,119],[530,113]]},
+    {"slot":14,"place":"Moedinhas","number":"13","name":null,"printedUnknownGrade":"?",
+      "originalSha256":"7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9","printedNumber":[656,375],
+      "path":[[636,548],[643,530],[650,510],[655,490],[661,468],[665,447],[667,428],[667,416],[664,402],[659,389],[656,375],[649,360],[641,344],[634,331],[628,319],[625,307],[624,284],[625,255],[624,234],[620,213],[616,191],[611,166],[607,145],[602,116]]},
+    {"slot":16,"place":"Vale de Ordes","number":"3","name":"3000 lagos","grade":"6b",
+      "originalSha256":"bd36db2c18e6ece91c08d5d5a7dc9c2498d67874b0eecae24e1c8c328279f9da","printedNumber":[502,404],
+      "path":[[502,404],[499,389],[496,382],[490,375],[483,374],[478,373],[473,367],[469,359],[466,351],[461,342],[456,330],[451,320],[446,310],[444,300],[442,283],[440,268],[438,252],[433,241],[427,233]]},
+    {"slot":16,"place":"Vale de Ordes","number":"4","name":"Turbo escalador","catalogueGrade":"V+","descriptionGrade":"6a",
+      "originalSha256":"bd36db2c18e6ece91c08d5d5a7dc9c2498d67874b0eecae24e1c8c328279f9da","printedNumber":[523,398],
+      "path":[[523,398],[518,387],[512,380],[505,372],[497,363],[491,354],[486,344],[482,331],[478,320],[474,307],[470,295],[465,286],[459,275],[452,264],[454,258],[455,250],[455,242],[453,225],[450,216],[445,203]]},
+    {"slot":16,"place":"Vale de Ordes","number":"5","name":"Tecto mania","grade":"V+",
+      "originalSha256":"bd36db2c18e6ece91c08d5d5a7dc9c2498d67874b0eecae24e1c8c328279f9da","printedNumber":[526,383],
+      "path":[[526,383],[520,375],[513,365],[506,357],[499,348],[496,338],[494,324],[491,318],[492,311],[497,302],[496,296],[493,289],[494,283],[492,277],[487,271],[479,262],[469,251],[462,243],[455,229],[449,214],[445,203]]},
+    {"slot":3,"place":"Sector Perdido","number":"11","name":"Mundo de sombras","grade":"7b","descriptionNumber":"45",
+      "originalSha256":"908ff51da1dda140af6e78e4535cfd8e5a9e2b23733408925c7f83bcf3b35fa1","printedNumber":[124,718],
+      "path":[[124,718],[124,700],[124,680],[122,660],[121,640],[120,619],[119,602],[119,587],[118,568],[114,545],[112,524],[111,506],[111,486],[111,466],[111,449],[112,431],[113,414],[118,394],[124,376],[131,356],[136,341]]}
+  ],
+  "rockEvidence": [
+    {"slot":14,"numbers":["12","13"],"sourceHeading":"Moedinhas - aresta de cão","whereabouts":"Moedinhas","printedRockName":null,"relationship":"Both strokes occupy the same granite face between the basal seam and the broken skyline. The word aresta names an edge. A fresh crop or an unsuccessful registration cannot establish a second physical boulder."},
+    {"slot":16,"numbers":["3","4","5"],"whereabouts":"Vale de Ordes","printedRockName":null,"otherCluster":["1","2"],"relationship":"The original shows both groups simultaneously. Numbers 1 and 2 sit separately below and to the left of the slab carrying 3–5. The Vale de Ordes description sheet locates 3 left of 4 and 5 immediately right of 4."}
+  ],
+  "descriptionSheets":[
+    {"slot":4,"originalSha256":"28a19acbe6c09c5d8b2e3a6df258816b6d0e7acd43314cc23520ff0feb78a947","title":"Sector Perdido - descrição das vias","rows":[["42","Canto do Cisne","6c","8"],["44","Coxos do Oeste","6b","10"],["45","Mundo de Sombras","7b","11"]]},
+    {"slot":18,"originalSha256":"e1851538bc16dd0742bd67d72c67bdc8ed17e1396af7b52ead8cb2eb1b655032","title":"Vale de Ordes - descrição das vias","rows":[["3","3000 LAGOS","6b","3"],["4","TURBOESCALADOR","6a","4"],["5","TECTOMANIA","V+","5"]]}
+  ]
+}
