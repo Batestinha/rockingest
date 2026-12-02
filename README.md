@@ -55,6 +55,23 @@ again. The first attempt required an isolated RockDev render repair. Production
 imports remained retired and the formal three-guide trial did not start.
 [Espinhaço and Moedinhas receiver evidence](docs/evidence/cabo-espinhaco-main-face-2026-12-02.json).
 
+The next isolated import raised Espinhaço from **60 to 65 of 102 guidebook
+climbs received** and from **15 to 17 checked on every expected view**.
+The unnamed Moedinhas #9 kept its printed grade of `7C` and passed on both
+visible photos. Boulder da Baieta (#6) also passed. Its record preserved the
+disagreement between the catalogue’s `6b` and the photograph’s `V`.
+Shanideom reached Rockexplorer and passed on the left photo. The other two
+photos still had unresolved forks. Canto do cisne and Coxos do oeste
+received their first receipts and passed the published PNG and native stroke
+checks. Their receiver records still lacked their source grades.
+
+All 105 earlier stored traces kept their geometry. An identical HTTP replay
+added zero delivery revisions. The 14 pitch records remained separate.
+Of the 37 guidebook climbs still without receipts, 30 had an explicit line
+hold and seven awaited identification of the physical rock. Production
+automatic imports remained retired.
+[Five receiver receipts, publication checks and evidence for each remaining climb](docs/evidence/cabo-espinhaco-receipt-recovery-2026-12-02.json).
+
 The normal Baía upload also reached Rockexplorer. All 140 numbered climbs
 and one named variant passed, along with 142 published illustrations and
 34 boulder locations. The isolated run needed owner and gateway repairs and

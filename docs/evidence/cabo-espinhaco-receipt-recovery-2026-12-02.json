@@ -1,0 +1,1918 @@
+{
+  "title": "Espinhaço delivery recovery, 2 December 2026",
+  "scope": "Isolated receiver with earlier deliveries and preparations, normal HTTP intake of the frozen Cabo website, gallery supplement and linked map.",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "versionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "section": "https://www.cabodaroca.pt/sectores/espinhaco",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "gallerySha256": "90a553271c972125bd9bcfc71772c3ac91128302ad65c2f9a3e12f9fac74f0ab",
+  "linkedMapSha256": "a0467e5741120d81079c48c154b66b0ceb283621a65e4eced4a4f902e92935dd",
+  "readerCodeCommit": "4e1f75fc70a2eb5bf4b0cfdcf432a7d877e8bccd",
+  "scorerCodeCommit": "446398527fdc272e46557a682cf0c209f832dbb8",
+  "finalReaderFingerprint": "e923afbde5e131ba08ef6caaba517673eadbfbe2e748da3c2bdf02b1b0c2326b",
+  "qualification": {
+    "sourceEntries": 102,
+    "previouslyReceived": 60,
+    "firstReceiverSnapshot": 64,
+    "finalReceived": 65,
+    "withoutDeliveryReceipt": 37,
+    "previouslyQualifiedOnAllViews": 15,
+    "qualifiedOnAllViews": 17,
+    "receivedWithOutstandingChecks": 48,
+    "newFullPasses": [
+      {
+        "subsector": "Moedinhas",
+        "sourceNumber": "9"
+      },
+      {
+        "subsector": "Sector Baieta",
+        "sourceNumber": "6"
+      }
+    ],
+    "separatePitchChildren": 14,
+    "firstMilestonePassed": true,
+    "firstMilestone": "New receipts and at least one original-matched publication each for Moedinhas #9 and Shanideom, at least 62 source entries received and all baseline checks retained.",
+    "priorOwnerHeads": 74,
+    "priorReceiptIdsLost": [],
+    "lostPriorAllViewPasses": [],
+    "previousStoredTracesCompared": 105,
+    "changedPreviousGeometry": [],
+    "changedPreviousBackgrounds": [],
+    "providerAdmissionsDuringRun": 0,
+    "automatedTests": {
+      "websiteAndPhoto": 44,
+      "database": 9
+    },
+    "geometryToleranceAt1000PixelWidth": 9
+  },
+  "newReceipts": [
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "9",
+      "name": "",
+      "climbId": "2eba61d8-5de8-554b-ae2a-1351ce1783d9",
+      "receiverRevision": 1,
+      "revisionId": "1505b01f-8f62-5013-9d3d-7591d26bf87c",
+      "payloadSha256": "92d565356e4971bcd3064143b78488cbcd19021837105a1491c9534ced07d8c6",
+      "receivedAt": "2026-12-02T20:42:53.213211+00:00",
+      "everyExpectedViewQualified": true,
+      "sourceTableGrade": "7C",
+      "receiverGrade": {
+        "system": "Font",
+        "value": "7C"
+      },
+      "views": [
+        {
+          "slot": 9,
+          "originalSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+          "sourceVisibility": "absent",
+          "absenceCheckedAgainstReceiver": true
+        },
+        {
+          "slot": 10,
+          "originalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+          "sourceVisibility": "visible",
+          "identityPassed": true,
+          "gradePassed": true,
+          "sourceAndPublicationChecksPassed": true,
+          "storedPathError": 2.336,
+          "publishedPng": {
+            "sha256": "2af677d258988bd6e6b0a3247ad5c843f1f1ef1672bbc0922afe814883263276",
+            "revisionId": "8836a763-3830-4b44-8250-f57da17b78b2",
+            "ownerDisplayNumber": 2,
+            "startError": 0.588,
+            "bottomAnchorError": 0.588,
+            "inkError": 4.346
+          },
+          "nativeRecording": {
+            "recordingSha256": "c33a4bf5b2db6174a195207621bfc420c4c65097efff7a8679fd60256e97bd29",
+            "nativeLineId": "b1b5775c-f2bd-4676-8303-066f6d3da1f7",
+            "semanticLayer": "b81d5a1f-5328-4f2c-be96-833356b22cda",
+            "appliedOperation": "76acc10f-762e-4d8a-ba23-091187303a12",
+            "verifiedLayerPixels": 4974,
+            "nativeDabs": 140,
+            "orderedTraceError": 2.33566,
+            "maxDabCenterToGuide": 2.41797,
+            "maxGuideToAttributedBrush": 4.21988,
+            "passed": true
+          }
+        },
+        {
+          "slot": 11,
+          "originalSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+          "sourceVisibility": "visible",
+          "identityPassed": true,
+          "gradePassed": true,
+          "sourceAndPublicationChecksPassed": true,
+          "storedPathError": 4.996,
+          "publishedPng": {
+            "sha256": "3e2c7130772f6c51e429dda04ed2fd9c410edf72847897505876a835e0eb5af0",
+            "revisionId": "e4571ea5-de61-4ad4-b6c7-191d5c93d2f8",
+            "ownerDisplayNumber": 1,
+            "startError": 1.632,
+            "bottomAnchorError": 1.632,
+            "inkError": 5.392
+          },
+          "nativeRecording": {
+            "recordingSha256": "a6bf7bdc77a3841f716010b329f9ea066d72e5a90e056053dac14087538c784e",
+            "nativeLineId": "2eba61d8-5de8-554b-ae2a-1351ce1783d9",
+            "semanticLayer": "9714a20a-602a-4af5-9c7a-43e3a5ee1d7f",
+            "appliedOperation": "7cf92168-faa6-407e-8c00-f9d52a934bd9",
+            "verifiedLayerPixels": 7711,
+            "nativeDabs": 185,
+            "orderedTraceError": 4.996,
+            "maxDabCenterToGuide": 4.10257,
+            "maxGuideToAttributedBrush": 5.22455,
+            "passed": true
+          }
+        }
+      ],
+      "verifiedSourceOmissions": [
+        "name"
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "4",
+      "name": "Shanideom",
+      "climbId": "73f17a23-1131-56fb-add2-493ea6d95071",
+      "receiverRevision": 1,
+      "revisionId": "aea74615-86e6-5432-b416-93cac9fdab85",
+      "payloadSha256": "d3b5b00e7561a8acc64e6d4eccd04017be5053aa9c07253b2cba23d16e4a7f84",
+      "receivedAt": "2026-12-02T20:43:28.294219+00:00",
+      "everyExpectedViewQualified": false,
+      "sourceTableGrade": "7B",
+      "receiverGrade": {
+        "system": "Font",
+        "value": "7B"
+      },
+      "views": [
+        {
+          "slot": 9,
+          "originalSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+          "sourceVisibility": "visible",
+          "identityPassed": true,
+          "gradePassed": true,
+          "sourceAndPublicationChecksPassed": true,
+          "storedPathError": 3.503,
+          "publishedPng": {
+            "sha256": "a445e7cfc07fe5ce4d06c1dc5ae5a55f36cc7f061915b7cfd43d63069da81a64",
+            "revisionId": "66fc42a3-efd4-442f-a945-ee52b149cb27",
+            "ownerDisplayNumber": 1,
+            "startError": 1.948,
+            "bottomAnchorError": 1.708,
+            "inkError": 4.903
+          },
+          "nativeRecording": {
+            "recordingSha256": "2483a88a22c1a47c8fbd3a3cb7b1376ca66f73660cb3beeb5eb5d9e617d87370",
+            "nativeLineId": "73f17a23-1131-56fb-add2-493ea6d95071",
+            "semanticLayer": "e371120d-3998-429a-8fe4-c69514f858c3",
+            "appliedOperation": "72c67631-74ed-48fd-9247-d888b8a71bb5",
+            "verifiedLayerPixels": 7734,
+            "nativeDabs": 178,
+            "orderedTraceError": 3.50262,
+            "maxDabCenterToGuide": 3.94858,
+            "maxGuideToAttributedBrush": 4.87956,
+            "passed": true
+          },
+          "cleanedCaptionAndRock": {
+            "whiteInkRemaining": [
+              0.0,
+              0.0
+            ],
+            "rockPatchMeanErrors": [
+              0.4193,
+              0.3926,
+              0.3037,
+              0.52
+            ],
+            "passed": true
+          }
+        },
+        {
+          "slot": 10,
+          "originalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+          "sourceVisibility": "visible",
+          "knownExtent": "partial",
+          "outstandingSourceChecks": [
+            "ambiguous_junction"
+          ]
+        },
+        {
+          "slot": 11,
+          "originalSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+          "sourceVisibility": "visible",
+          "knownExtent": "partial",
+          "outstandingSourceChecks": [
+            "ambiguous_junction"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Sector Perdido",
+      "sourceNumber": "8",
+      "name": "Canto do cisne",
+      "climbId": "3788c363-2348-50c3-a835-6e3bc47efbf2",
+      "receiverRevision": 1,
+      "revisionId": "108322a7-9219-5ba3-b87c-ed65d7e4c829",
+      "payloadSha256": "a9a9927215abc627bdf6aa6a0a59b8f55c2eaf49d65792e58f268d0492df6480",
+      "receivedAt": "2026-12-02T20:43:08.049136+00:00",
+      "everyExpectedViewQualified": false,
+      "sourceTableGrade": "6c",
+      "receiverGrade": null,
+      "views": [
+        {
+          "slot": 3,
+          "originalSha256": "908ff51da1dda140af6e78e4535cfd8e5a9e2b23733408925c7f83bcf3b35fa1",
+          "sourceVisibility": "visible",
+          "identityPassed": true,
+          "gradePassed": false,
+          "sourceAndPublicationChecksPassed": false,
+          "storedPathError": 1.778,
+          "publishedPng": {
+            "sha256": "212b61d73a8f22be197ce91893e50aec8dfa88d5b5636d625a6df4f1fa1ea9bc",
+            "revisionId": "561628b3-7aa9-4af9-b8db-0e904f8fd50d",
+            "ownerDisplayNumber": 5,
+            "startError": 1.072,
+            "bottomAnchorError": 1.072,
+            "inkError": 4.566
+          },
+          "nativeRecording": {
+            "recordingSha256": "c266a61ea17b9ab453253f7a8b4881bf6489033ef16a6524eed3d9e76e024ed0",
+            "nativeLineId": "3788c363-2348-50c3-a835-6e3bc47efbf2",
+            "semanticLayer": "bb06aaa4-d2e2-40f9-b13b-a063ebc2b142",
+            "appliedOperation": "d67bce0b-4728-4ace-8f4e-da2c35292c02",
+            "verifiedLayerPixels": 7997,
+            "nativeDabs": 176,
+            "orderedTraceError": 1.77827,
+            "maxDabCenterToGuide": 1.18286,
+            "maxGuideToAttributedBrush": 4.59056,
+            "passed": true
+          }
+        }
+      ]
+    },
+    {
+      "subsector": "Sector Perdido",
+      "sourceNumber": "10",
+      "name": "Coxos do oeste",
+      "climbId": "be2221e4-b0fb-5cd9-a823-7e382fd2e221",
+      "receiverRevision": 1,
+      "revisionId": "90dcf617-b132-5e15-ada8-2a5f79287b73",
+      "payloadSha256": "22354c81f0a816924bb2b42d38ab62ccc11721b3b8e780dd850f9cc7c3d64d5b",
+      "receivedAt": "2026-12-02T20:44:02.087997+00:00",
+      "everyExpectedViewQualified": false,
+      "sourceTableGrade": "6b",
+      "receiverGrade": null,
+      "views": [
+        {
+          "slot": 3,
+          "originalSha256": "908ff51da1dda140af6e78e4535cfd8e5a9e2b23733408925c7f83bcf3b35fa1",
+          "sourceVisibility": "visible",
+          "identityPassed": true,
+          "gradePassed": false,
+          "sourceAndPublicationChecksPassed": false,
+          "storedPathError": 1.61,
+          "publishedPng": {
+            "sha256": "212b61d73a8f22be197ce91893e50aec8dfa88d5b5636d625a6df4f1fa1ea9bc",
+            "revisionId": "561628b3-7aa9-4af9-b8db-0e904f8fd50d",
+            "ownerDisplayNumber": 3,
+            "startError": 0.943,
+            "bottomAnchorError": 0.943,
+            "inkError": 4.619
+          },
+          "nativeRecording": {
+            "recordingSha256": "688eebaf85e03646a9582d3bb9c455ebb45314c91dd01e6e134143ff71a57444",
+            "nativeLineId": "be2221e4-b0fb-5cd9-a823-7e382fd2e221",
+            "semanticLayer": "418328ef-e92f-4025-99f6-d9032fdc7f10",
+            "appliedOperation": "ef88c50f-1514-4e42-bd5d-92d8c27e8915",
+            "verifiedLayerPixels": 7610,
+            "nativeDabs": 169,
+            "orderedTraceError": 1.61048,
+            "maxDabCenterToGuide": 1.63312,
+            "maxGuideToAttributedBrush": 4.62875,
+            "passed": true
+          }
+        }
+      ]
+    },
+    {
+      "subsector": "Sector Baieta",
+      "sourceNumber": "6",
+      "name": "Boulder da Baieta",
+      "climbId": "cc8f1c74-df7b-5841-a375-c9ccebc1629a",
+      "receiverRevision": 1,
+      "revisionId": "8721193b-50b5-5ecf-8b15-8d46744f55ea",
+      "payloadSha256": "114fe95f7af6ba9f87aa34e51d7e2c0a0e77447f6b127c4f594762aeed1dace9",
+      "receivedAt": "2026-12-02T20:50:22.327899+00:00",
+      "everyExpectedViewQualified": true,
+      "sourceTableGrade": "6b",
+      "receiverGrade": null,
+      "views": [
+        {
+          "slot": 23,
+          "originalSha256": "7a4551ae74957da7980141969eb02687079b8191ddbb00bec39674b0736a713b",
+          "sourceVisibility": "visible",
+          "identityPassed": true,
+          "gradePassed": true,
+          "sourceAndPublicationChecksPassed": true,
+          "storedPathError": 3.362,
+          "publishedPng": {
+            "sha256": "ccca09742790262acd911a5c6f199f42ae07555fe5a6786349cac7fedf34232e",
+            "revisionId": "4fa7a8df-f7d0-406a-8b73-3775b5ccb667",
+            "ownerDisplayNumber": 1,
+            "startError": 2.319,
+            "bottomAnchorError": 2.319,
+            "inkError": 6.499
+          },
+          "nativeRecording": {
+            "recordingSha256": "9a3108df89942c288aff1e9114f6ce72d595265b0fa8dac538b3f35f58d40efe",
+            "nativeLineId": "cc8f1c74-df7b-5841-a375-c9ccebc1629a",
+            "semanticLayer": "58910e1e-7f68-45c1-9f43-d3f2d049cb28",
+            "appliedOperation": "1622b2c1-f59a-4bee-8d46-3ca422f01d05",
+            "verifiedLayerPixels": 2158,
+            "nativeDabs": 56,
+            "orderedTraceError": 3.36177,
+            "maxDabCenterToGuide": 3.40249,
+            "maxGuideToAttributedBrush": 6.31295,
+            "passed": true
+          }
+        }
+      ],
+      "receiverGradeFindings": [
+        {
+          "kind": "unclear",
+          "printed": "V",
+          "page": 380,
+          "entryGrade": "6b"
+        }
+      ],
+      "verifiedSourceOmissions": [
+        "location"
+      ]
+    }
+  ],
+  "identicalHttpReplay": {
+    "baselineHistoricalRevisions": 390,
+    "previousReceiptCount": 408,
+    "replayedReceiptCount": 408,
+    "addedRevisions": 0,
+    "lostRevisions": 0,
+    "identicalReceiptHistory": true,
+    "identicalOwnerHeads": true,
+    "ownerHeads": 79
+  },
+  "operatorActions": [
+    "Reissued expired isolated peer certificates. The isolated renderer also received a temporary authoring process using those endpoints.",
+    "The first snapshot had four new owner receipts before any of their drawings was available to the scorer. It failed the milestone at that time.",
+    "Reran normal intake with the reader that also recognizes verified overview name cells and the separate Baieta rock.",
+    "Corrected the scorer to compare the photo grade V and the catalogue grade 6b with their respective fields. The original measurements and receiver data stayed the same.",
+    "Recorded each passing publication check against its current receipt, PNG and native drawing. Collected the resulting 17 all-view passes after the identical replay.",
+    "Removed the six task-owned trial services. Production automatic imports stayed retired."
+  ],
+  "sourceNameChecks": {
+    "printedUnknownOnAllEleven": [
+      "2",
+      "2.1",
+      "3.2",
+      "4.1",
+      "5",
+      "6",
+      "8",
+      "9",
+      "10",
+      "11",
+      "13"
+    ],
+    "confirmedByAssembly": [
+      "2",
+      "2.1",
+      "3.2",
+      "4.1",
+      "5",
+      "6",
+      "8",
+      "9"
+    ],
+    "blockedBeforeAssemblyNameCheck": [
+      "10",
+      "11",
+      "13"
+    ],
+    "galleryOnly": "4.1",
+    "evidence": "Both sector languages, the exact numbered photo-caption rows, the linked map and any linked overview rows.",
+    "assemblyReporting": "The raw inventory still includes the missing name field on climbs with an open line even after both name assessments returned ABSENT. The individual receipts are in name-checks.json in the archive."
+  },
+  "cleanedPreviouslyTracedClimbs": [
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "4",
+      "verifiedTraceAndPreparationOnSlots": [
+        9
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "12",
+      "verifiedTraceAndPreparationOnSlots": [
+        14
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "13",
+      "verifiedTraceAndPreparationOnSlots": [
+        14
+      ]
+    },
+    {
+      "subsector": "Vale de Ordes",
+      "sourceNumber": "3",
+      "verifiedTraceAndPreparationOnSlots": [
+        16
+      ]
+    }
+  ],
+  "repeatedMoedinhasRightPhoto": {
+    "1": {
+      "visibility": "absent",
+      "trace": "absent"
+    },
+    "3": {
+      "visibility": "absent",
+      "trace": "absent"
+    },
+    "4": {
+      "visibility": "visible",
+      "extent": "partial",
+      "trace": "blocked"
+    }
+  },
+  "remainingLineOnlyCohort": {
+    "atBaseline": 13,
+    "newReceipts": [
+      {
+        "subsector": "Sector Perdido",
+        "sourceNumber": "8"
+      },
+      {
+        "subsector": "Sector Perdido",
+        "sourceNumber": "10"
+      }
+    ],
+    "awaitingLine": [
+      {
+        "subsector": "Espinhaço",
+        "sourceNumber": "1"
+      },
+      {
+        "subsector": "Espinhaço",
+        "sourceNumber": "2"
+      },
+      {
+        "subsector": "Espinhaço",
+        "sourceNumber": "3"
+      },
+      {
+        "subsector": "Espinhaço",
+        "sourceNumber": "4"
+      },
+      {
+        "subsector": "Espinhaço",
+        "sourceNumber": "5"
+      },
+      {
+        "subsector": "Espinhaço",
+        "sourceNumber": "6"
+      },
+      {
+        "subsector": "Espinhaço",
+        "sourceNumber": "8"
+      },
+      {
+        "subsector": "Espinhaço",
+        "sourceNumber": "12"
+      },
+      {
+        "subsector": "Moedinhas",
+        "sourceNumber": "3"
+      },
+      {
+        "subsector": "Moedinhas",
+        "sourceNumber": "3.1"
+      },
+      {
+        "subsector": "Moedinhas",
+        "sourceNumber": "7"
+      }
+    ],
+    "cavalgarOTigre": {
+      "sourceSlot": 6,
+      "targetSlot": 7,
+      "matchedNumberLabels": 21,
+      "registrationAvailable": false,
+      "prefixLength": 4,
+      "unselectedContinuationCount": 2,
+      "sourceEndErrorsAtControlWidth": [
+        0.81,
+        0.487
+      ]
+    },
+    "moedinhasPhotoRegistration": [
+      {
+        "sourceSlot": 9,
+        "targetSlot": 10,
+        "sharedNumerals": 10,
+        "registration": false,
+        "projectedEndpoints": []
+      },
+      {
+        "sourceSlot": 9,
+        "targetSlot": 11,
+        "sharedNumerals": 4,
+        "registration": false,
+        "projectedEndpoints": []
+      },
+      {
+        "sourceSlot": 12,
+        "targetSlot": 11,
+        "sharedNumerals": 0,
+        "registration": true,
+        "projectedEndpoints": [
+          {
+            "number": "10",
+            "points": [
+              [
+                0.761,
+                0.771
+              ],
+              [
+                0.913,
+                0.185
+              ]
+            ],
+            "entireLineInside": true
+          }
+        ],
+        "strong": true
+      },
+      {
+        "sourceSlot": 13,
+        "targetSlot": 11,
+        "sharedNumerals": 0,
+        "registration": false,
+        "projectedEndpoints": []
+      },
+      {
+        "sourceSlot": 14,
+        "targetSlot": 11,
+        "sharedNumerals": 0,
+        "registration": false,
+        "projectedEndpoints": []
+      }
+    ]
+  },
+  "remainingBySubsector": {
+    "Bloco Superior": 3,
+    "Espinhaço": 16,
+    "Moedinhas": 14,
+    "Sector Perdido": 1,
+    "Vale de Ordes": 3
+  },
+  "remainingFirstBlocker": {
+    "unresolvedLine": 30,
+    "unresolvedPhysicalRock": 7
+  },
+  "sourceOriginalSha256ByGallerySlot": {
+    "1": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+    "2": "4caa49ed8847e523ddb9299e40c39193b9706eede50ba27dbb9c46705317a2f3",
+    "3": "908ff51da1dda140af6e78e4535cfd8e5a9e2b23733408925c7f83bcf3b35fa1",
+    "6": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+    "7": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+    "8": "2c6722be29461da9c5cd279d6292b6dbf478146a9ec4c8b7709d5945ed7b07bf",
+    "9": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+    "10": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+    "11": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+    "12": "2f808ba5b3d8799464bd3b0109989f9c52c179167fbdaa35eeb655a3bec35423",
+    "13": "c6a2e08c41d64b40dedf6cf4f0b448534a1420659091d77dc0c775bc27a6ac24",
+    "14": "7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9",
+    "15": "60eb2fec25fcae56ded762c94c40262ecee4f86c13d0e6fb9da0ae326b767e47",
+    "16": "bd36db2c18e6ece91c08d5d5a7dc9c2498d67874b0eecae24e1c8c328279f9da",
+    "17": "f5616f30bf99d48838713beaf9a3afb30fbce59f628a4ffe81258112067b7827",
+    "19": "a39bd62f0ac2e60fabbdbe7007bc2a691dacf538cbf0d9a79e4c8f49b7885195",
+    "20": "7fc3f04e9500bc0a9bcd9569125f8695d1a4f554093a42ddf802ac061e286945",
+    "22": "af733182e55607d748024d8997ae41c1c8c63089f2ed367593acc1e56285acc8",
+    "23": "7a4551ae74957da7980141969eb02687079b8191ddbb00bec39674b0736a713b"
+  },
+  "remainingClimbs": [
+    {
+      "subsector": "Bloco Superior",
+      "sourceNumber": "1",
+      "name": "Aresta sem nome",
+      "candidateId": "f51ddb50-6f73-5e49-ae2d-4ed3fedd4b6b",
+      "needs": [
+        "Establish the physical location or verify that the guide omits it.",
+        "Identify which printed station ends the numbered route."
+      ],
+      "views": [
+        {
+          "slot": 2,
+          "localNumber": "1",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "no_unique_printed_finish"
+          ],
+          "sourceCropSha256": [
+            "22cc66bd1db359aae75655ec79a7f49a3234661be58053548b1b31203d9d0ef8"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Bloco Superior",
+      "sourceNumber": "4",
+      "name": "Palacete",
+      "candidateId": "3613c957-7198-5ea6-afdf-c01ae3123d3e",
+      "needs": [
+        "Establish the physical location or verify that the guide omits it.",
+        "Attribute the continuation after the marked fork to this climb."
+      ],
+      "views": [
+        {
+          "slot": 2,
+          "localNumber": "4",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "f0343cf157244989b824d4c2a379302e7265db493236ed989c2b3db45f949856"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Bloco Superior",
+      "sourceNumber": "5",
+      "name": "Palácio da lua",
+      "candidateId": "2604e2a7-de45-557d-ab81-46fe54c7e375",
+      "needs": [
+        "Establish the physical location or verify that the guide omits it.",
+        "Attribute the continuation after the marked fork to this climb."
+      ],
+      "views": [
+        {
+          "slot": 2,
+          "localNumber": "5",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "f0343cf157244989b824d4c2a379302e7265db493236ed989c2b3db45f949856"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Sector Perdido",
+      "sourceNumber": "11",
+      "name": "Mundo de sombras",
+      "candidateId": "599e7120-33ad-5e44-a309-89f3696c98ac",
+      "needs": [
+        "Bind a photograph of the rock to the numbered climb.",
+        "Match the listed climb to a numbered stroke on this original."
+      ],
+      "views": [
+        {
+          "slot": 3,
+          "localNumber": "11",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "1",
+      "name": "Cavalgar o tigre",
+      "candidateId": "344471b3-c8e5-5a50-aa56-2bb6c8e117b1",
+      "needs": [
+        "Connect the measured markers in route order.",
+        "Establish the remaining ordered pitch endpoints.",
+        "Determine which continuation belongs to the route.",
+        "Verify the printed numeral at the recorded source crop."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "1",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "disconnected_numbered_markers",
+            "unresolved_pitch_sequence",
+            "unresolved_traverse_continuation",
+            "unverified_number"
+          ],
+          "sourceCropSha256": [
+            "2bc344275c3f1e335113ba8abae1cf565c803839c711c5ac68d969c1e09fc538",
+            "40bed018913829ccb1121559969788b5f83dab1ee6870e301c3655ae24ab3939",
+            "78b27a17e45f33a66cbf46c60dd2cc9425677b1113edc8b525e5d6a08c9e5212",
+            "8fb9585416b355c7f572f70b6b2108cc7ab3397e7540237fde44d5dd4cd0df07",
+            "b645f8594c1f628d46e409941b7eddc0548999bf4460b4dbbe994bbd35f83ff4",
+            "c6f281d6fa8988b2ecd1de8cfe538b106787df25870ae57b5e495091ab6d3950"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "1",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "disconnected_numbered_markers",
+            "unresolved_pitch_sequence"
+          ],
+          "sourceCropSha256": [
+            "7867b206419ecc80fe35affd1a0fdfccfdaef1da62383a9cca356eb03c61814d",
+            "98558ef6389f44699c8c20e23ea8b7b90b90fc4ffac42ea54b35533eb6d2c70c",
+            "be0b04d40a57b5758cd5fc82f78bc66ea0c1fcb19e0ee120f40037c8b30de377"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "2",
+      "name": "Já não há heróis",
+      "candidateId": "52b9772c-955b-5438-a11a-d6b9ae1c2598",
+      "needs": [
+        "Connect the measured markers in route order."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "2",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "disconnected_numbered_markers"
+          ],
+          "sourceCropSha256": [
+            "40acd5509e1add8afcf5e64c18dbccab24ce12b4757dbf6300e3e87f16011740",
+            "85ece1fb96c97b52cf171ea499aab46803ce54528042ebbb7577d7cbc35924dc",
+            "a7ae318f74f6ac1a384165abdaa461211a3710a2e98d9b88a6edc9253e942752"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "2",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "disconnected_numbered_markers"
+          ],
+          "sourceCropSha256": [
+            "769b7b9a0d189a43a317460a13e27901f87667c70774d5ede76eb01aa0a4c790",
+            "97f0a76238b0677ff68038a74f361220b2dabe89577b872e15cec42abb9cda76",
+            "b1ae0610eb2fbe9eb6823a36e0888ec87e8d3de69ad0368b72657e6603d337e2"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "3",
+      "name": "Kamikaze",
+      "candidateId": "a5b919a6-b3c0-554d-abef-293d359c8513",
+      "needs": [
+        "Connect the measured markers in route order.",
+        "Establish the remaining ordered pitch endpoints.",
+        "Verify the printed numeral at the recorded source crop."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "3",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "disconnected_numbered_markers",
+            "unresolved_pitch_sequence",
+            "unverified_number"
+          ],
+          "sourceCropSha256": [
+            "7547760ec5fbb46f02464cc5b5387ae1667f397642424d7f2536f2202a0aad6c",
+            "8f75a5c349e981955aa18f556d3b444cdb662444c2c4d8914f8e11eb504ec4fa",
+            "ab2c30442a14ade7e6d1263f9a8d4f54f6792b627f9540dc0ceb93c875f7e6ce",
+            "ad02db4841ad69ecf514ccac280642389925dd71977f1ee59afae4e1bb834980",
+            "b231f703402c9af2b9d6a7de46447443fafa1c8c34732cf4d3a318e5c2d182d7",
+            "e05b424fba7fc896f124dbb82a99f5fe3aeae14ebad8c3ed96fae457f036ab54"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "3",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "disconnected_numbered_markers",
+            "unresolved_pitch_sequence"
+          ],
+          "sourceCropSha256": [
+            "11d849281134cd9ecd9cf0b2f741ccba4fc1744546ba25c93bec07281ac6181a",
+            "32fc0c5a01dd885ca9521021e69b8dd47c7c96e49bc6619561a8585dc72ea487",
+            "3807161e95c378f29babae2275b48b0342b9dc4980fa45d95dab832123706c08",
+            "935398544a5cfc70239ae85f2e1569067b7d54f550b774c3b878a6ab4e5ec94c",
+            "d0689592613855072cbf3756995ff266f0d6d95ef2e8532183602e80e5decb72"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "4",
+      "name": "Transatlântica",
+      "candidateId": "93142acf-42a1-5aa6-a2d0-10f05e7d5b3d",
+      "needs": [
+        "Connect the measured markers in route order.",
+        "Match the listed climb to a numbered stroke on this original."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "4",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "disconnected_numbered_markers"
+          ],
+          "sourceCropSha256": [
+            "11127e7bc0254e1b128b7b57449cf83e92c8fc305421af87719160479410bc5c",
+            "857564ad993c0d9fbc854cf3c0e909bbd28ba7a87b96bc5b43fa22a149debdea",
+            "95982997d64a4ccad00a6905da9f8cb79781dcba7ae11a590bbd79d05cf1c82b",
+            "a5aec27a8d669e6089fc883e385f4b26d7b7ef3d649e8dd268862be1a5673b7a",
+            "fc914ee59d4e5bbceffe1dc1c66b1dad778eda8da15e43e1062024c2d060aad1"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "4",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "disconnected_numbered_markers"
+          ],
+          "sourceCropSha256": [
+            "b3cecaf9e64ca0fdd30e01b6d182b0c3accc95b099d023866121ad6f8fa70183",
+            "f06028173d7a54a34333583bd50dad1435cf254b2740b30b08c7624cb6def062"
+          ]
+        },
+        {
+          "slot": 8,
+          "localNumber": "7",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "5",
+      "name": "Tomatada",
+      "candidateId": "5062796d-70d5-57d6-a717-bbb88e522f77",
+      "needs": [
+        "Connect the measured markers in route order.",
+        "Establish the remaining ordered pitch endpoints."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "5",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "disconnected_numbered_markers",
+            "unresolved_pitch_sequence"
+          ],
+          "sourceCropSha256": [
+            "0c5f8ed60c03e95163fb64e944f0a52bddedcbbd07f4902924689cc34a193434",
+            "85413741911ffdab95288fe864332f7d8a16ac14c7d0365f3f3275926a8ed05e",
+            "f1d1fa03c2e8152508cb7eb6edfa6741d447c38a984a531fbb0e8849c2ac93bf"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "5",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "disconnected_numbered_markers",
+            "unresolved_pitch_sequence"
+          ],
+          "sourceCropSha256": [
+            "1aba1ff8ae8ed388b139f6f834befc15a8ef66053c17a884be87e7c7621412e5",
+            "3383997b86f03d5959bb6c284d70e7464adc812e7c0deba56cc33d78f61e97d2",
+            "7fd13a975393a471a9dc8a7f10f6caa48dcce89cbc5c90dad65bc188529f4b29"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "6",
+      "name": "Tás-me cegando",
+      "candidateId": "9559c3d7-a200-5e1a-aaec-6daa80d2e528",
+      "needs": [
+        "Connect the measured markers in route order.",
+        "Establish the remaining ordered pitch endpoints.",
+        "Verify the printed numeral at the recorded source crop."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "6",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "disconnected_numbered_markers",
+            "unresolved_pitch_sequence"
+          ],
+          "sourceCropSha256": [
+            "12c75b699487f6b2a8c15914d566f17ae14ca93c3a945ee95f8b53ff71a00234",
+            "19a3b1ba02e7a0c5f85efc1d8cfe61de64cbcbb07cb61623b48e455878e765ff",
+            "cfc3830ec59be8aaa346f42adacc775bbe351509e7f4010986dbb492dec84314",
+            "fbfe57a189c4a7e35dc57400b751db89b2afb2227bd85f0fd1601fe78481530b"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "6",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "disconnected_numbered_markers",
+            "unresolved_pitch_sequence",
+            "unverified_number"
+          ],
+          "sourceCropSha256": [
+            "012d44f4d38a78fc4e9940a512e37952adcbc46f2cfa3819670edc7281b2b07c",
+            "0cf530dbd89af7b8e60b4f628326eee65dc2256b2f9b47bb2b877478dac6a81e",
+            "350d72fce720b02fb24071f887f6920ac72930c32e8a5028ac995e1a0d674260",
+            "ad2a799106be3550fa0380305b3932481e31ab5834d1419b6045e5b6b28140f3",
+            "cf7d7618a8e5d5716769014005bdb74d718ad7e06aedc0599b022db0b66dcae2"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "8",
+      "name": "Mancha branca",
+      "candidateId": "3f8b2ab1-5082-59d5-a2ec-501e929eb047",
+      "needs": [
+        "Connect the measured markers in route order.",
+        "Establish the remaining ordered pitch endpoints."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "8",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "disconnected_numbered_markers"
+          ],
+          "sourceCropSha256": [
+            "022a52cf339b30efbd05d35162d6d5c4f1d36f0dcfec176298ea3af1f0bdd1f4",
+            "a078ae4a941b1ecc44d8cbe79f2d3c3d617749f0c6cba3570853fb4f69ad3bd4",
+            "aab6d89a5cb3fb21d5444d6f1d7e13731105053977bb3b7f6e65ded112fc8b53",
+            "d0d2845c42ec534409fbb5960dc79159317879a9dba1c36eaee7dd9ca2ffc595"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "8",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "disconnected_numbered_markers"
+          ],
+          "sourceCropSha256": [
+            "0aeb9f4ba50c2ca73e48187938e45213efa9e11defe5c205230ba698188dee89",
+            "b0612182ba1da61e85f36557402cd2b5243f6aa08fe425e0bfcc78c3000a5d4f",
+            "c9f04c6e93f4c5fe31dd06759633e9d7b0e032b0576d7f9658971d8b458d01e3"
+          ]
+        },
+        {
+          "slot": 8,
+          "localNumber": "6",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "unresolved_pitch_sequence"
+          ],
+          "sourceCropSha256": [
+            "3a6606796f28bc0a52b1eb26fab2832e1306c4c63176611fe804859d22a6af37"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "12",
+      "name": "Em busca dos radicais Livres",
+      "candidateId": "95d94b5d-723c-5fd8-a79e-de90599640f2",
+      "needs": [
+        "Match the listed climb to a numbered stroke on this original.",
+        "Connect the measured markers in route order.",
+        "Establish the remaining ordered pitch endpoints."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "12",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "12",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "disconnected_numbered_markers",
+            "unresolved_pitch_sequence"
+          ],
+          "sourceCropSha256": [
+            "9d7bbfc978232e769756bc293b5be7e0dd96da72f47d96a315a18d4ae9049578",
+            "b1d87c3723afd5771e8d14ce4302203b4d42ccceef5de757dac9d0b846619e74"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "15",
+      "name": "Cuba livre",
+      "candidateId": "09d68769-2e27-5188-a15e-14674ad8e9c8",
+      "needs": [
+        "Bind a photograph of the rock to the numbered climb.",
+        "Match the listed climb to a numbered stroke on this original."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "15",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "15",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "15.a",
+      "name": "Cuba livre (variante)",
+      "candidateId": "864a018e-e2d3-57d4-afe1-0f8bd2654d7b",
+      "needs": [
+        "Bind a photograph of the rock to the numbered climb.",
+        "Match the listed climb to a numbered stroke on this original."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "15.a",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "15.a",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "20",
+      "name": "Pregador",
+      "candidateId": "ee51bc54-aa7e-55d7-a43d-731e002175ac",
+      "needs": [
+        "Bind a photograph of the rock to the numbered climb.",
+        "Match the listed climb to a numbered stroke on this original."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "20",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "20",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "23",
+      "name": "Esta via não é para velhos",
+      "candidateId": "fde44bf6-99e9-5025-ad90-f88e28e20f46",
+      "needs": [
+        "Bind a photograph of the rock to the numbered climb.",
+        "Match the listed climb to a numbered stroke on this original."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "23",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "23",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "24",
+      "name": "Heróis da BD",
+      "candidateId": "49bed1da-f9f8-5dd8-aaf9-79f4b47704e5",
+      "needs": [
+        "Bind a photograph of the rock to the numbered climb.",
+        "Match the listed climb to a numbered stroke on this original."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "24",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "24",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "25",
+      "name": "Paralelismos",
+      "candidateId": "b321ef58-45d5-54ce-ad8e-693171637395",
+      "needs": [
+        "Bind a photograph of the rock to the numbered climb.",
+        "Match the listed climb to a numbered stroke on this original."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "25",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "25",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "28",
+      "name": "Telefuncken",
+      "candidateId": "497799fd-ed04-59d7-a890-84ddddf2d289",
+      "needs": [
+        "Bind a photograph of the rock to the numbered climb.",
+        "Match the listed climb to a numbered stroke on this original."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "28",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "28",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Espinhaço",
+      "sourceNumber": "29",
+      "name": "Espuma branca",
+      "candidateId": "6c4b0d25-e7a6-58c9-aa5f-c131b2eee2c5",
+      "needs": [
+        "Bind a photograph of the rock to the numbered climb.",
+        "Match the listed climb to a numbered stroke on this original."
+      ],
+      "views": [
+        {
+          "slot": 6,
+          "localNumber": "29",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        },
+        {
+          "slot": 7,
+          "localNumber": "29",
+          "trace": "blocked",
+          "visibility": "unresolved",
+          "unresolved": [
+            "numbered_trace_unbound"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "2",
+      "name": null,
+      "candidateId": "fc937472-06ae-5b6f-aca2-a02cc2a3cca1",
+      "needs": [
+        "Connect the numbered spans through the shared section.",
+        "Attribute the continuation after the marked fork to this climb."
+      ],
+      "nameEvidence": "The publisher printed ?. Both assembly name checks recorded ABSENT. The incomplete assembly also reported pending_work:name while its line was open.",
+      "views": [
+        {
+          "slot": 9,
+          "localNumber": "2",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "numbered_span_disconnected_or_ambiguous"
+          ],
+          "sourceCropSha256": [
+            "1c5c22abc4efedd2182e087da175c1fb4ebd582dc4aa3295e31f420a44349ba7"
+          ]
+        },
+        {
+          "slot": 10,
+          "localNumber": "2",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "c25baa7a3e83e739efbbe3b446ea80c11515c566edd9c6b739dcb9a7880deb46"
+          ]
+        },
+        {
+          "slot": 11,
+          "localNumber": "2",
+          "trace": "absent",
+          "visibility": "absent"
+        }
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "2.1",
+      "name": null,
+      "candidateId": "c3fb4885-1270-503d-a550-c9661eab9a3b",
+      "needs": [
+        "Attribute the continuation after the marked fork to this climb."
+      ],
+      "nameEvidence": "The publisher printed ?. Both assembly name checks recorded ABSENT. The incomplete assembly also reported pending_work:name while its line was open.",
+      "views": [
+        {
+          "slot": 9,
+          "localNumber": "2.1",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "e67b3d584fda91e3b34b4b323f0737bcd099665c28add18fb213098c9e3a1721"
+          ]
+        },
+        {
+          "slot": 10,
+          "localNumber": "2.1",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "f737f5f86f1ae2abc20a47d67e375d9dee7b2dc7303eed7d5a3e663a0d319725"
+          ]
+        },
+        {
+          "slot": 11,
+          "localNumber": "2.1",
+          "trace": "absent",
+          "visibility": "absent"
+        }
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "3",
+      "name": "Relâmpago",
+      "candidateId": "349f69c4-e508-5993-a167-36135047b669",
+      "needs": [
+        "Connect the numbered spans through the shared section.",
+        "Establish the finish of this climb where the visible stroke reaches another number."
+      ],
+      "views": [
+        {
+          "slot": 9,
+          "localNumber": "3",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "numbered_span_disconnected_or_ambiguous"
+          ],
+          "sourceCropSha256": [
+            "1fa234defa7ee55410d50b1e107fffc7f7b995fb982e78ad9cfd7800cbfae388"
+          ]
+        },
+        {
+          "slot": 10,
+          "localNumber": "3",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "different_number_at_terminal"
+          ],
+          "sourceCropSha256": [
+            "71a16b67af156332481526c183daf569e1769798a163ddaa46138457bcb01cb4"
+          ]
+        },
+        {
+          "slot": 11,
+          "localNumber": "3",
+          "trace": "absent",
+          "visibility": "absent"
+        }
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "3.1",
+      "name": "Tornado",
+      "candidateId": "e42b09e8-8c58-5faf-a350-46e9aa3b5a57",
+      "needs": [
+        "Attribute the continuation after the marked fork to this climb."
+      ],
+      "views": [
+        {
+          "slot": 9,
+          "localNumber": "3.1",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "780f298597d3fe38c6e2b5c63d10e06918b8e901cb51f62fab8298b33ddcecb3"
+          ]
+        },
+        {
+          "slot": 10,
+          "localNumber": "3.1",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "c25baa7a3e83e739efbbe3b446ea80c11515c566edd9c6b739dcb9a7880deb46"
+          ]
+        },
+        {
+          "slot": 11,
+          "localNumber": "3.1",
+          "trace": "absent",
+          "visibility": "absent"
+        }
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "3.2",
+      "name": null,
+      "candidateId": "33dc5e69-bae2-531e-abbd-88c5fe68d760",
+      "needs": [
+        "Attribute the continuation after the marked fork to this climb."
+      ],
+      "nameEvidence": "The publisher printed ?. Both assembly name checks recorded ABSENT. The incomplete assembly also reported pending_work:name while its line was open.",
+      "views": [
+        {
+          "slot": 9,
+          "localNumber": "3.2",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "e67b3d584fda91e3b34b4b323f0737bcd099665c28add18fb213098c9e3a1721"
+          ]
+        },
+        {
+          "slot": 10,
+          "localNumber": "3.2",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "f737f5f86f1ae2abc20a47d67e375d9dee7b2dc7303eed7d5a3e663a0d319725"
+          ]
+        },
+        {
+          "slot": 11,
+          "localNumber": "3.2",
+          "trace": "absent",
+          "visibility": "absent"
+        }
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "5",
+      "name": null,
+      "candidateId": "abc9fdc1-62af-53fd-aec2-ad70653a7a07",
+      "needs": [
+        "Attribute the continuation after the marked fork to this climb."
+      ],
+      "nameEvidence": "The publisher printed ?. Both assembly name checks recorded ABSENT. The incomplete assembly also reported pending_work:name while its line was open.",
+      "views": [
+        {
+          "slot": 9,
+          "localNumber": "5",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "780f298597d3fe38c6e2b5c63d10e06918b8e901cb51f62fab8298b33ddcecb3"
+          ]
+        },
+        {
+          "slot": 10,
+          "localNumber": "5",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "c25baa7a3e83e739efbbe3b446ea80c11515c566edd9c6b739dcb9a7880deb46"
+          ]
+        },
+        {
+          "slot": 11,
+          "localNumber": "5",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "30da9a901a90103a4a49a3fd45e994b3e459deb0149e78bed41b27f6f975305a"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "6",
+      "name": null,
+      "candidateId": "4c2b871d-50c0-51d6-a3eb-06e6459dd6a1",
+      "needs": [
+        "Identify the numeral attached to this stroke.",
+        "Attribute the continuation after the marked fork to this climb."
+      ],
+      "nameEvidence": "The publisher printed ?. Both assembly name checks recorded ABSENT. The incomplete assembly also reported pending_work:name while its line was open.",
+      "views": [
+        {
+          "slot": 9,
+          "localNumber": "6",
+          "trace": "blocked",
+          "visibility": "visible",
+          "unresolved": [
+            "ambiguous_numbered_marker"
+          ],
+          "sourceCropSha256": [
+            "4c66aba8676f66d68f9644ec0fa5203f154a295207715978f651d53fd41a482b"
+          ]
+        },
+        {
+          "slot": 10,
+          "localNumber": "6",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "7bc1f215ca18fbe8b09047b2f0c2bb06611885b9f5eaf56df2c7e957aaa65c74"
+          ]
+        },
+        {
+          "slot": 11,
+          "localNumber": "6",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "5186cb7c9b35df97aa45f18dffb55e2bbac35db27380c1ed35c735996ed9ad0f"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "7",
+      "name": "Dança dos ventos",
+      "candidateId": "f0586b6a-7b9b-51d4-a58f-0ec7ae134cff",
+      "needs": [
+        "Attribute the continuation after the marked fork to this climb."
+      ],
+      "views": [
+        {
+          "slot": 9,
+          "localNumber": "7",
+          "trace": "absent",
+          "visibility": "absent"
+        },
+        {
+          "slot": 10,
+          "localNumber": "7",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "f8cebc2c189914956172791cc6007dd141a57375d57a48a2f47f308cad8f3ba7"
+          ]
+        },
+        {
+          "slot": 11,
+          "localNumber": "7",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "30da9a901a90103a4a49a3fd45e994b3e459deb0149e78bed41b27f6f975305a"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "8",
+      "name": null,
+      "candidateId": "5270bd76-7f92-59bc-a220-f25acb794a92",
+      "needs": [
+        "Attribute the continuation after the marked fork to this climb."
+      ],
+      "nameEvidence": "The publisher printed ?. Both assembly name checks recorded ABSENT. The incomplete assembly also reported pending_work:name while its line was open.",
+      "views": [
+        {
+          "slot": 9,
+          "localNumber": "8",
+          "trace": "absent",
+          "visibility": "absent"
+        },
+        {
+          "slot": 10,
+          "localNumber": "8",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "035dc97d811cf873df9b4d78fb01c1f7e45b81a41ca4abca670a3e61272f2dcc"
+          ]
+        },
+        {
+          "slot": 11,
+          "localNumber": "8",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "50a29d3043ce76b91e4302a0d84012ca96a62f0c8cbebbe1dff5997cd453b4eb"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "10",
+      "name": null,
+      "candidateId": "c2364896-aff0-53b2-a24b-7aeb99d0e5b6",
+      "needs": [
+        "The photographs overlap, but the overlap does not assign the separately pictured traverse to the named boulder."
+      ],
+      "nameEvidence": "The publisher printed ?. The physical parent must be established before assembly can verify the omission.",
+      "views": [
+        {
+          "slot": 12,
+          "localNumber": "10",
+          "trace": "verified",
+          "visibility": "visible",
+          "cleanBackgroundVerification": "1297fc10-eb6d-5922-9603-37dfdcbacdb6"
+        }
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "11",
+      "name": null,
+      "candidateId": "cdf13d8e-ddd8-5439-a943-a74ffa1a5ca8",
+      "needs": [
+        "The highball photograph has no verified terrain match to the identified Moedinhas boulder."
+      ],
+      "nameEvidence": "The publisher printed ?. The physical parent must be established before assembly can verify the omission.",
+      "views": [
+        {
+          "slot": 13,
+          "localNumber": "11",
+          "trace": "verified",
+          "visibility": "visible",
+          "cleanBackgroundVerification": "6c7cd509-7f6e-5f0b-aa2a-cba637c484fb"
+        }
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "12",
+      "name": "Aresta do cão",
+      "candidateId": "735f0719-1a84-5077-aaa7-ff803c8d7ec7",
+      "needs": [
+        "The named arête is a climb. Its photograph does not establish a named physical parent."
+      ],
+      "views": [
+        {
+          "slot": 14,
+          "localNumber": "12",
+          "trace": "verified",
+          "visibility": "visible",
+          "cleanBackgroundVerification": "9b0f2ba5-e359-5c5e-ad4f-ddda3277553c"
+        }
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "13",
+      "name": null,
+      "candidateId": "8d465a9b-a2d8-5b7f-a761-dbba36786ab7",
+      "needs": [
+        "The shared arête photograph does not establish which physical boulder owns the problem."
+      ],
+      "nameEvidence": "The publisher printed ?. The physical parent must be established before assembly can verify the omission.",
+      "views": [
+        {
+          "slot": 14,
+          "localNumber": "13",
+          "trace": "verified",
+          "visibility": "visible",
+          "cleanBackgroundVerification": "9b0f2ba5-e359-5c5e-ad4f-ddda3277553c"
+        }
+      ]
+    },
+    {
+      "subsector": "Vale de Ordes",
+      "sourceNumber": "3",
+      "name": "3000 lagos",
+      "candidateId": "5a8e1f41-3543-5b8d-afa1-bd23c7f778bb",
+      "needs": [
+        "Identify the physical cliff carrying this climb within Vale de Ordes."
+      ],
+      "views": [
+        {
+          "slot": 16,
+          "localNumber": "3",
+          "trace": "verified",
+          "visibility": "visible",
+          "cleanBackgroundVerification": "3ba20ba8-54d0-5695-8c52-88cec69f5f44"
+        }
+      ]
+    },
+    {
+      "subsector": "Vale de Ordes",
+      "sourceNumber": "4",
+      "name": "Turbo escalador",
+      "candidateId": "6462100b-6ed8-55ec-af39-fa88ad06d6a9",
+      "needs": [
+        "Identify the physical cliff carrying this climb within Vale de Ordes.",
+        "Attribute the continuation after the marked fork to this climb."
+      ],
+      "views": [
+        {
+          "slot": 16,
+          "localNumber": "4",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "528a8b26b31ac5e06b61f1c165bbd47da82c02940c613774755b15d3fbd72993"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Vale de Ordes",
+      "sourceNumber": "5",
+      "name": "Tecto mania",
+      "candidateId": "c89c5b3d-2732-5760-ad0c-9aad5fd625a0",
+      "needs": [
+        "Identify the physical cliff carrying this climb within Vale de Ordes.",
+        "Attribute the continuation after the marked fork to this climb."
+      ],
+      "views": [
+        {
+          "slot": 16,
+          "localNumber": "5",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "528a8b26b31ac5e06b61f1c165bbd47da82c02940c613774755b15d3fbd72993"
+          ]
+        }
+      ]
+    },
+    {
+      "subsector": "Moedinhas",
+      "sourceNumber": "4.1",
+      "name": null,
+      "candidateId": "d55970f9-68c7-5e90-a254-8b29cf2657fd",
+      "needs": [
+        "Attribute the continuation after the marked fork to this climb."
+      ],
+      "nameEvidence": "The publisher printed ?. Both assembly name checks recorded ABSENT. The incomplete assembly also reported pending_work:name while its line was open.",
+      "views": [
+        {
+          "slot": 9,
+          "localNumber": "4.1",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "f6dfa81d3ada344ec5ed0deed37694ea1e312fedd169d1b3e75f962982562615"
+          ]
+        },
+        {
+          "slot": 10,
+          "localNumber": "4.1",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "c796384e2c571c0f59c89c815a187a3e2cf152533510e56330fabbac425f7a83"
+          ]
+        },
+        {
+          "slot": 11,
+          "localNumber": "4.1",
+          "trace": "blocked",
+          "visibility": "visible",
+          "knownExtent": "partial",
+          "unresolved": [
+            "ambiguous_junction"
+          ],
+          "sourceCropSha256": [
+            "b14c13e94a270da991f8639a9d7a9b04b99bd49f8fa5e07c8cad67fd42c07b11"
+          ]
+        }
+      ]
+    }
+  ],
+  "retainedEvidence": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-receipt-recovery-2026-12-02.tar.gz",
+    "sha256": "fdec98d2e7fcede74ac6931d334acab321a6f25defe4f4dadbad018e4f492919",
+    "bytes": 3410537,
+    "owner": "Rockingest qualification",
+    "contents": "Original and subsequent owner inventories, actual receipt histories, native stroke exports, receiver scores, source observations, all 78 referenced image crops, test logs and checksums.",
+    "removalCondition": "Retire after a superseding qualification record preserves this historical evidence."
+  }
+}
