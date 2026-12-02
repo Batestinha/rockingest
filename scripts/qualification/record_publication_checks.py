@@ -29,7 +29,7 @@ def record_views(version,reference,rows,snapshot):
                 raise ValueError('Target drawing changed after collection; collect its current revision')
             view,=[v for s in sections for e in s['input']['entries'] if e.get('climbId')==row['climbId']
                    for v in e['appearances'] if v['number']==row['number'] and v.get('originalSha256')==row['originalSha256']
-                   and v.get('cleanPhoto',{}).get('verificationId')==row['preparation']]
+                   and v.get('trace')=='verified' and v.get('cleanPhoto',{}).get('verificationId')==row['preparation']]
             ack=db.execute("""SELECT payload_sha256 FROM climb_outbox WHERE version_id=%s AND climb_id=%s AND state='delivered'
                 AND receipt->>'payloadSha256'=payload_sha256 AND receipt->>'revisionId'=%s""",(version,cid,previous[cid])).fetchone()
             if not ack or row.get('payloadSha256',ack['payload_sha256'])!=ack['payload_sha256']:

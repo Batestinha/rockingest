@@ -18,7 +18,8 @@ class DescriptionSheetTests(unittest.TestCase):
         gallery=dict(index=2,title="South & North",slug="wide",caption="1 Main line")
         blocks=[dict(key="1",galleryItem=gallery)]
         docs=[dict(url=lang,language=lang,blocks=blocks) for lang in ("pt","en")]
-        marks=[dict(label=n,ocr=n,glyph=n,ocrConfidence=98,glyphScore=.95) for n in ("1","41","42","43")]
+        marks=[dict(label=n,ocr=n,glyph=n,ocrConfidence=98,glyphScore=.95,colour="green",x=.2,y=.3)
+               for n in ("1","41","42","43")]
         photo=dict(originalSha256="photo",detectorRecipe="reader",marks=marks,panorama={"recipe":"wide"})
         plates={3:dict(reading=photo,gallery=gallery)}
         rows=[dict(place="South",number="1",name="A",appearances=[],descriptionSheets=[
@@ -39,6 +40,7 @@ class DescriptionSheetTests(unittest.TestCase):
         mask=np.zeros((120,100),np.uint8)
         cv2.circle(mask,(50,100),8,255,-1)
         cv2.line(mask,(50,98),(50,20),255,1)
+        cv2.circle(mask,(50,18),3,255,-1)
         mask[54:60,:]=0
         hardware=np.zeros_like(mask)
         top=np.array([50,18])

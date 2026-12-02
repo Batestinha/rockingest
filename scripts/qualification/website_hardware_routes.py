@@ -1,12 +1,13 @@
 """Read solid routes interrupted by printed protection symbols on a registered single-pitch face."""
 import math
+from collections import defaultdict
 
 import cv2
 import numpy as np
 
 from climbing_ingest_worker.numbered_topo import disc_ink
 from numbered_web_photo import HUES, colour_mask, verified_number
-from website_ascending_stations import spans
+from website_ascending_stations import spans, upward_fork
 from website_photo_sources import ink_coverage
 from website_printed_grades import grade_key, paired_annotations
 from website_sheet_annotations import stroke_distances
@@ -25,9 +26,15 @@ def hardware_stations(pigment, route_ink, radius, known):
         glyph = cv2.resize(shape * 255, (16, 16), interpolation=cv2.INTER_AREA) > 110
         signs.append((center, glyph))
 
+    reach = 1.31 * radius
+    cells = defaultdict(list)
+    for i, (center, _) in enumerate(signs):
+        cells[tuple(np.floor(center / reach).astype(int))].append(i)
+
     def neighbours(center):
-        return [i for i, (other, _) in enumerate(signs)
-                if .52 * radius < np.linalg.norm(center - other) < 1.31 * radius]
+        col, row = np.floor(center / reach).astype(int)
+        return [i for x in range(col-1, col+2) for y in range(row-1, row+2)
+                for i in cells.get((x,y), ()) if .52 * radius < np.linalg.norm(center - signs[i][0]) < reach]
 
     pairs = []
     for i, (left, first) in enumerate(signs):
@@ -94,8 +101,14 @@ def hardware_stroke(mask, hardware, center, radius, others, stations):
         if near:
             if len(near)!=1 or center[1]-y < 5*radius:
                 return None
-            points = np.array([center, *samples, near[0]], np.float32)
-            return cv2.approxPolyDP(points, .65, False).reshape(-1, 2), crossings
+            station, = near
+            tail = np.linspace([x,y],station,math.ceil(math.dist([x,y],station))+1).round().astype(int)
+            if all(mask[max(0,Y-1):Y+2,max(0,X-1):X+2].any() or
+                   hardware[max(0,Y-1):Y+2,max(0,X-1):X+2].any() for X,Y in tail):
+                points = np.array([center, *samples, station], np.float32)
+                return cv2.approxPolyDP(points, .65, False).reshape(-1, 2), crossings
+        if len(samples) % max(2,round(.5*radius)) == 1 and upward_fork(mask,x,y,radius):
+            return None
         landing = None
         for dy in range(1, round(.93*radius)+1):
             yy = y-dy

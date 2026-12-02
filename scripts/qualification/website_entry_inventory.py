@@ -35,12 +35,15 @@ def inventory_uncaptioned_panoramas(rows, plates, documents, primary):
     for slot,plate in plates.items():
         photo=plate["reading"]
         gallery=plate["gallery"]
-        if not photo.get("panorama") or "&" not in gallery["title"]:
+        if not photo.get("panorama") or "&" not in (gallery.get("title") or ""):
             continue
         headings={place_name(s) for s in gallery["title"].split("&")}
-        captioned={m[1] for line in gallery["caption"].splitlines() if (m:=re.match(r"^\s*(\d+)\s",line))}
-        outside={m["label"] for m in photo["marks"] if verified_number(m) and m["label"] not in captioned}
-        if len(headings)<2 or not captioned or len(outside)<3:
+        captioned={m[1] for line in (gallery.get("caption") or "").splitlines() if (m:=re.match(r"^\s*(\d+)\s",line))}
+        outside=defaultdict(list)
+        for mark in photo["marks"]:
+            if verified_number(mark) and mark["label"] not in captioned:
+                outside[mark["colour"]].append(mark)
+        if len(headings)<2 or not captioned or not outside:
             continue
         blocks={}
         for doc in documents:
@@ -51,20 +54,30 @@ def inventory_uncaptioned_panoramas(rows, plates, documents, primary):
         if primary not in blocks or len(blocks)!=len(documents) or {d["language"] for d in documents}!={"pt","en"}:
             continue
         for place,entries in by_place.items():
-            if place_name(place) not in headings or any(v["slot"]==slot for e in entries for v in e["appearances"]):
+            if place_name(place) not in headings:
                 continue
             sheets=defaultdict(set)
             for entry in entries:
                 for sheet in entry.get("descriptionSheets",[]):
                     sheets[sheet["originalSha256"]].add(sheet["number"])
-            witnesses=[(sha,sorted(outside & numbers,key=int)) for sha,numbers in sheets.items() if len(outside & numbers)>=3]
+            witnesses=[]
+            for sha,numbers in sheets.items():
+                for colour,marks in outside.items():
+                    observed=[m for m in marks if m["label"] in numbers]
+                    labels={m["label"] for m in observed}
+                    if len(labels)>=3 and len(labels)==len(observed):
+                        witnesses.append((sha,colour,sorted(observed,key=lambda m:int(m["label"]))))
             if len(witnesses)!=1:
                 continue
-            sha,observed=witnesses[0]
+            sha,colour,observed=witnesses[0]
             for entry in entries:
+                if any(v["slot"]==slot for v in entry["appearances"]):
+                    continue
                 entry["appearances"].append(dict(slot=slot,number=None,quote=gallery["title"].strip(),
                         source=cited(blocks[primary],documents_by_url[primary]),trace="awaiting_reader",
-                        unregisteredPanorama=dict(sheetSha256=sha,uncaptionedNumbers=observed)))
+                        unregisteredPanorama=dict(sheetSha256=sha,colour=colour,
+                            uncaptionedNumbers=[m["label"] for m in observed],
+                            printedCentres=[[m["x"],m["y"]] for m in observed])))
 
 
 def record_traces(db, version, rows, plates, bindings, subjects):

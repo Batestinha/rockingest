@@ -312,6 +312,8 @@ if __name__=="__main__":
     result=audit(args)
     args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
     if args.record_version:
+        if any(not v["accountedFor"] for v in result.get("additionalPanoramaViews",[])):
+            raise ValueError("Current inventory is missing a source panorama comparison")
         from record_publication_checks import record_views
         record_views(args.record_version,result["reference"],result["checked"],json.loads(args.snapshot.read_bytes()))
     print(json.dumps({k:v for k,v in result.items() if k not in ("checked","changedPriorBackgrounds","refreshedBackgroundChecks","undelivered")}))
