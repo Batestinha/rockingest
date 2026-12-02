@@ -137,6 +137,8 @@ def hardware_stroke(mask, hardware, center, radius, others, stations):
 
 
 def recover_hardware_face(plate, face, original_rgb):
+    if face.get("kind")!="cliff" or not face.get("descriptionRows"):
+        return
     reading = plate["reading"]
     check = reading.get("singlePitchCheck", {})
     routes = set(face["routes"])

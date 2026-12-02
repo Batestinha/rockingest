@@ -8,12 +8,16 @@ import numpy as np
 from website_ascending_stations import printed_coverage
 from website_description_sheets import bind_sheets
 from website_entry_inventory import inventory_uncaptioned_panoramas, record_traces
-from website_hardware_routes import hardware_stroke
+from website_hardware_routes import hardware_stroke, recover_hardware_face
 from website_observed_rocks import neighbouring_slab
 from website_unlocated import matches_photo_identity
 
 
 class DescriptionSheetTests(unittest.TestCase):
+    def test_matched_boulder_does_not_enter_the_single_pitch_hardware_reader(self):
+        face=dict(reuseName="Existing boulder",routes=["1","2"],slot=4)
+        recover_hardware_face({},face,lambda slot:self.fail("unexpected photo read"))
+
     def test_uncaptioned_second_face_does_not_inherit_the_main_faces_number(self):
         gallery=dict(index=2,title="South & North",slug="wide",caption="1 Main line")
         blocks=[dict(key="1",galleryItem=gallery)]
