@@ -246,6 +246,38 @@ def grade_instances_accounted(rgb, grade, words):
     return True
 
 
+def held_pitch_exits(rgb, reading):
+    """Keep the possible continuations at the last measured belay as source evidence."""
+    from website_pitch_topo import ink_graph, segment_options, simplified
+    oh,ow=rgb.shape[:2]
+    w=min(1560,ow)
+    h=round(oh*w/ow)
+    image=cv2.resize(rgb,(w,h),interpolation=cv2.INTER_AREA)
+    frame=np.array([w,h])
+    for hold in reading.get("sourceHolds",[]):
+        prefix=hold.get("pitchSegments")
+        if not prefix or hold.get("sequenceComplete") or hold.get("code")!="unresolved_traverse_continuation":
+            continue
+        colour=hold["colour"]
+        marks=[(round(m["x"]*w),round(m["y"]*h),max(2,round(m["radiusPixels"]*w/ow)),m["label"])
+               for m in reading["marks"] if m["colour"]==colour and verified_number(m)]
+        if not marks or not (net:=ink_graph(image,colour,marks,printing=reading.get("printing",[]))):
+            continue
+        nodes=net[0]
+        end=np.asarray(prefix[-1][-1])*frame
+        starts=[i for i,(x,y,r) in enumerate(nodes) if np.linalg.norm(end-[x,y])<=.6*r]
+        if len(starts)!=1:
+            continue
+        visits=np.asarray([part[0] for part in prefix])*frame
+        alternatives=[]
+        for i,path in segment_options(net,starts[0],h,traverses=True):
+            x,y,r=nodes[i]
+            if np.linalg.norm(visits-[x,y],axis=1).min()>1.1*r:
+                alternatives.append(simplified(path,frame))
+        if alternatives:
+            hold["possibleContinuations"]=alternatives
+
+
 def refine_plates(plates, original_rgb, *, version=None):
     """A gallery can repeat one catalogue roster across several different views."""
     rosters={slot:tuple((r["label"],r["name"],r["grade"]) for r in caption_rows(p["gallery"]["caption"]))
@@ -255,18 +287,20 @@ def refine_plates(plates, original_rgb, *, version=None):
         from rockingest_engine.db import digest
         from rockingest_engine.source_imports import module_revision
         from website_photo_sources import stored_reading, retain_reading
-        revision=module_revision(("website_plate_evidence","website_ascending_stations","website_single_pitch","website_station_forks",
+        revision=module_revision(("website_plate_evidence","website_ascending_stations","website_single_pitch","website_station_forks","website_pitch_topo",
                                   "website_printed_grades","numbered_web_photo","climbing_ingest_worker.numbered_topo"))
     for slot,plate in plates.items():
         reading=plate["reading"]
         roster=rosters[slot]
-        if not roster or reading.get("panorama") or not reading.get("marks"):
+        traverse=any(i.get("code")=="unresolved_traverse_continuation" and i.get("pitchSegments")
+                     for i in reading.get("sourceHolds",[]))
+        if not roster or (reading.get("panorama") and not traverse) or not reading.get("marks"):
             continue
         repeated=len(roster)>=3 and counts[roster]>1
         mixed=any(r[2]=="?" for r in roster) and any(r[2]!="?" for r in roster)
         unread=any(not w["recognized"] for w in reading.get("printing",[]))
         stations=bool(reading.get("singlePitchCheck") and reading.get("sourceHolds"))
-        if not (repeated or mixed or unread or stations):
+        if not (repeated or mixed or unread or stations or traverse):
             continue
         if version:
             basis=dict(reader=revision,source=reading["originalSha256"],observation=digest(reading),repeated=repeated)
@@ -277,12 +311,14 @@ def refine_plates(plates, original_rgb, *, version=None):
             watched=("visibleRoster","printing","locatedGrades","lines","held","sourceHolds")
             before={k:digest(reading.get(k)) for k in watched}
         rgb=original_rgb(slot)
-        if stations:
+        if traverse:
+            held_pitch_exits(rgb,reading)
+        if stations and not reading.get("panorama"):
             from website_ascending_stations import recover_stations
             recover_stations(rgb,reading)
-        if repeated and (proof:=printed_roster(rgb,reading)):
+        if repeated and not reading.get("panorama") and (proof:=printed_roster(rgb,reading)):
             reading["visibleRoster"]=proof
-        if unread or mixed:
+        if (unread or mixed) and not reading.get("panorama"):
             refine_printing(rgb,reading,list(caption_rows(plate["gallery"]["caption"])))
         if version:
             changes={k:reading[k] for k in watched if k in reading and digest(reading[k])!=before[k]}

@@ -81,6 +81,8 @@ def undelivered(entry):
             hold={k:issue[k] for k in ("code","point","gradeWitnesses","sequenceComplete") if k in issue}
             if segments:=issue.get("pitchSegments"):
                 hold["measuredPitchEnds"]=[segment[-1] for segment in segments]
+            if options:=issue.get("possibleContinuations"):
+                hold["possibleNextPitchEnds"]=[segment[-1] for segment in options]
             if crop:=issue.get("crop"):
                 hold["sourceCropSha256"]=crop["sha256"]
             issues.append(hold)
