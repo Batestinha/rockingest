@@ -307,6 +307,14 @@ def visual_fields(photo, plate, ref, marks, rgb):
             bound = (line.get("originalSha256") == reading["originalSha256"] and
                      len(anchors) == len(line["sourceAnchors"]) and
                      all(any(math.dist(p,q)<.002 for q in anchors) and on_stroke(p) for p in line["sourceAnchors"]))
+        join = line.get("ascendingJoin")
+        if join:
+            from website_graded_joins import RECIPE
+            from website_printed_grades import grade_key
+            bound = (bound and line.get("recipe")==join.get("recipe")==RECIPE and
+                     join.get("number")==ref["label"] and join.get("originalSha256")==photo["sha256"] and
+                     join.get("start")==start and join.get("finish")==line["points"][-1] and
+                     grade_key(join["grade"]["grade"]).casefold()==grade_key(ref["grade"]).casefold())
         if ref["label"] in reading.get("singlePitchCheck",{}).get("labels",[]):
             proof=line.get("stationProof") or {}
             if proof.get("startKind") in ("station","foot") and proof["startKind"]==line.get("startKind"):
@@ -327,5 +335,7 @@ def visual_fields(photo, plate, ref, marks, rgb):
                 cite["locator"]["originalInkCoverage"] = round(coverage, 5)
                 if line.get("sourceAnchors"):
                     cite["locator"].update(parserRecipe=line["recipe"],sourceAnchors=line["sourceAnchors"])
+                if join:
+                    cite["locator"]["gradedAscendingJoin"] = join
                 fields["topo_line"] = {**value, "geometry": {"type":"polyline", "points":[{"x":x,"y":y} for x,y in line["points"]]}}
     return cite, fields
