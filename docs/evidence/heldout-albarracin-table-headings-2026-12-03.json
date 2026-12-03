@@ -1,0 +1,85 @@
+{
+  "source": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+  "parentReference": "heldout-albarracin-scan-reference-2026-12-03.json",
+  "independentlyReadHeaders": 192,
+  "sectors": {
+    "Cabrerizo": 7,
+    "La Senda": 24,
+    "Parking": 22,
+    "Entreaguas": 34,
+    "La Fuente": 42,
+    "La Fuente Este": 16,
+    "Arrastradero": 47
+  },
+  "examples": [
+    {
+      "printedPages": [
+        175,
+        176
+      ],
+      "sector": "La Fuente Este",
+      "boulder": "13",
+      "letter": "A",
+      "name": "Cáscara de huevo",
+      "printedGrade": "7b",
+      "attributedTo": "J. Muñoz",
+      "comment": "crouch start underneath the roof",
+      "distinctClimbs": 1,
+      "observations": 2
+    },
+    {
+      "printedPages": [
+        101
+      ],
+      "sector": "Cabrerizo",
+      "boulder": "13",
+      "printedNotice": "¡Prohibido escalar! Forbidden boulders!",
+      "letteredClimbs": 0
+    },
+    {
+      "printedPages": [
+        133
+      ],
+      "sector": "Entreaguas",
+      "boulder": "3",
+      "printedPhotoOmission": "(no foto)",
+      "numberedEntries": [
+        {
+          "letter": "A",
+          "nameAsPrinted": "Project",
+          "gradeAsPrinted": null
+        }
+      ]
+    },
+    {
+      "printedPages": [
+        107
+      ],
+      "sector": "La Senda",
+      "combinedTableHeading": "Boulder 2/3"
+    }
+  ],
+  "qualification": "Whole-source reference incomplete.",
+  "evidence": {
+    "owner": "Rockingest qualification",
+    "retainUntil": "Keep with the independent frozen guide measurements.",
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-heldout-table-headings-2026-12-03.tar.gz",
+    "sha256": "cd5b9662ee5630564e6e36518ee57e0f108bfa09449c2719084a4c0fa32e7d05",
+    "bytes": 881080,
+    "members": {
+      "reviewed-headers.json": "d6766774534c54f0f11ad32bb027f745727736db7a6252b30cd31f59c3ab7d11",
+      "inspect-table-bars.py": "2ab6da05abb8825c964494e0c04516c73db644f8bd29344372efa7c111e11615",
+      "read-table-inventory.py": "5793b65893db8b17fbea608746f2375d60b633f4c84bf339bfc9faf7ff13d455",
+      "heldout-table-bar-candidates.json": "91d124f84e13689da9e92e55f98a22698854ebc10ced617c4f08436bc318c97a",
+      "heldout-table-inventory.json": "44399f162d38a7acf1f2536ec8d4871996d98481d4b704da3ad0bf41808a46b9",
+      "headers-1.jpg": "2f5f6d5cb0974585bb3ec4f039624be713e4800d5d022c0d95d4da50947e09a9",
+      "headers-2.jpg": "982ccbd362206bb599be8b9a7a4800d7642af5f5a4cce235b6202f5dbe63e0bf",
+      "headers-3.jpg": "1dfcc7869779d29da74d561ec8bdc714ca8322f25986c874853da89addee155f",
+      "table-full-101-13.jpg": "b9dadf175f869e375aba2cbe8ebf31838b8dfb8ca5040a1c79c4c9437d930b39",
+      "table-full-133-3.jpg": "4cb002b999df8a57b7368514a9d2d997c19c93f67d0a0df796424f78bdbc9ba1",
+      "table-full-175-13.jpg": "26c768648c5233da528c3209ba4ffde412d22b161b3d12a475f8020d9b526c47",
+      "table-full-176-13.jpg": "cd95964c67a23ca40a1f22605fb133cd95516a4a9532e5bea737cab63d539bb7",
+      "table-full-200-45.jpg": "4b03ca54e5237caba829f359bedb518b9a5a7acb5a623291254139f5b63026ec"
+    }
+  }
+}
