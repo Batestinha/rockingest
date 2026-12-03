@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from rockingest_engine import source_appearances
 from rockingest_engine.db import digest
-from rockingest_engine.web_sector_reading import cited, place_name
+from rockingest_engine.web_sector_reading import cited, normalized, place_name
 from numbered_web_photo import verified_number
 
 
@@ -82,6 +82,129 @@ def inventory_uncaptioned_panoramas(rows, plates, documents, primary):
                             printedCentres=[[m["x"],m["y"]] for m in observed])))
 
 
+def inventory_composite_panels(rows, entries, plates, documents, primary):
+    """Keep local keys separate and corroborate a shared number within the published gallery."""
+    targets = defaultdict(list)
+    for row in rows:
+        targets[row["place"], row["number"], row["name"]].append(row)
+    gallery = defaultdict(list)
+    for doc in documents:
+        for block in doc["blocks"]:
+            if item := block.get("galleryItem"):
+                gallery[doc["url"], item["index"]+1].append(item)
+    docs_by_url = {doc["url"]: doc for doc in documents}
+    urls = set(docs_by_url)
+
+    def hold_row(row, issue):
+        row.setdefault("appearanceHolds", []).append(issue)
+        unresolved.append(issue)
+
+    unresolved = []
+    for slot, plate in plates.items():
+        published = plate["gallery"]
+        sheet = plate["reading"]["compositePanels"]
+        source = cited(plate["block"], docs_by_url[primary])
+        placements = {}
+        for doc in documents:
+            matches = [block for block in doc["blocks"] if (item := block.get("galleryItem")) and
+                       all(item.get(k) == published.get(k) for k in ("index", "slug", "assetUrl"))]
+            if len(matches) == 1:
+                placements[doc["url"]] = matches[0]
+        base = {"slot": slot, "source": source, "originalSha256": sheet["originalSha256"], "reader": sheet["recipe"],
+                "pixels": sheet["pixels"], "galleryCitations": [cited(block, docs_by_url[url])
+                                                               for url, block in placements.items()],
+                **{k: plate["reading"][k] for k in ("imageUrl", "frozenManifestSha256") if k in plate["reading"]},
+                **(plate.get("supplementReceipt") or {})}
+        unresolved.extend({**base, **issue} for issue in sheet["holds"])
+        whole_slot = []
+        for row in rows:
+            for view in row["appearances"]:
+                if view["slot"] == slot:
+                    whole_slot.append((row, view))
+            row["appearances"] = [view for view in row["appearances"] if view["slot"] != slot]
+        placed = set(placements) == urls
+        if not placed:
+            unresolved.append({**base, "code": "composite_gallery_placement_unverified"})
+        panels = sheet.get("panels", ()) if placed else ()
+        shared = sheet.get("sharedLegend")
+        repeated = defaultdict(set)
+        accepted = set()
+        for panel in panels:
+            for mark in panel["numerals"]:
+                repeated[mark["number"]].add(panel["id"])
+        for panel in panels:
+            legend = shared or panel["legend"]
+            heading = legend["heading"]
+            panel_basis = {**base, "panelId": panel["id"], "panelBox": panel["box"]}
+            unresolved.extend({**panel_basis, **issue} for issue in panel["holds"])
+            if not heading:
+                unresolved.append({**panel_basis, "code": "composite_panel_heading_unreadable", "legendBox": legend["box"]})
+            by_number = defaultdict(list)
+            for mark in panel["numerals"]:
+                by_number[mark["number"]].append(mark)
+            bound_numbers = set()
+            for number, marks in by_number.items():
+                printed = [v for v in legend["rows"] if v["number"] == number]
+                matched = [(entry, {"printedLegendRow": line}, line["text"])
+                           for entry in entries if entry["label"] == number and entry["name"]
+                           for line in printed if normalized(line["name"]) == normalized(entry["name"])]
+                if not matched and not printed and shared and heading and len(repeated[number]) == 2:
+                    for entry in entries:
+                        if entry["label"] != number or not entry["name"]:
+                            continue
+                        references = []
+                        for ref in entry["legends"]:
+                            url = ref["citation"]["sourceUrl"]
+                            peers = gallery[url, ref["slot"]]
+                            page_gallery = placements.get(url, {}).get("galleryItem") or {}
+                            if (ref["slot"] != slot and len(peers) == 1 and ref["label"] == number and
+                                    page_gallery.get("binding") and page_gallery.get("componentId") and
+                                    all(peers[0].get(k) == page_gallery[k] for k in ("binding", "componentId")) and
+                                    normalized(ref.get("name") or "") == normalized(entry["name"]) and
+                                    normalized(peers[0].get("title") or "") == normalized(heading["text"])):
+                                references.append(ref)
+                        if len(references) == len(urls) and {r["citation"]["sourceUrl"] for r in references} == urls:
+                            ref = next(r for r in references if r["citation"]["sourceUrl"] == primary)
+                            matched.append((entry, {"companionCaptions": references}, ref["quote"]))
+                if len(marks) != 1 or len(matched) != 1:
+                    unresolved.append({**panel_basis, "code": "composite_panel_number_unbound", "number": number,
+                                       "numerals": marks, "legendBox": legend["box"]})
+                    continue
+                entry, binding, quote = matched[0]
+                target = targets[entry["place"], entry["label"], entry["name"]]
+                if len(target) != 1:
+                    unresolved.append({**panel_basis, "code": "composite_panel_climb_identity_ambiguous",
+                                       "number": number, "numeral": marks[0]})
+                    continue
+                accepted.add(((entry["place"], entry["label"], entry["name"]), number))
+                bound_numbers.add(number)
+                target[0]["appearances"].append({"slot": slot, "number": number, "quote": quote,
+                    "source": source, "trace": "awaiting_reader", "panel": {**panel_basis, "numeral": marks[0],
+                    "legendBox": legend["box"], "heading": heading, **binding}})
+            unresolved.append({**panel_basis, "code": "composite_panel_number_inventory_incomplete",
+                               "locatedNumbers": sorted(bound_numbers), "legendBox": legend["box"]})
+            if not shared:
+                for line in legend["rows"]:
+                    if line["number"] in bound_numbers:
+                        continue
+                    issue = {**panel_basis, "code": "composite_legend_number_unlocated", "printedLegendRow": line}
+                    matches = [row for row in rows if row["number"] == line["number"] and row["name"] and
+                               normalized(row["name"]) == normalized(line["name"])]
+                    if len(matches) == 1:
+                        hold_row(matches[0], issue)
+                    else:
+                        unresolved.append(issue)
+        if shared:
+            unresolved.append({**base, "code": "composite_shared_legend_transcription_incomplete",
+                               "legendBox": shared["box"], "heading": shared["heading"],
+                               "observedRows": shared["rows"]})
+        for row, view in whole_slot:
+            if ((row["place"], row["number"], row["name"]), view["number"]) not in accepted:
+                hold_row(row, {**base, "code": "composite_caption_photo_location_unverified",
+                               "number": view["number"], "captionSource": view["source"]})
+    return unresolved
+
+
 def record_traces(db, version, rows, plates, bindings, subjects):
     for row in rows:
         key=(row["place"],row["number"],row["name"])
@@ -90,6 +213,15 @@ def record_traces(db, version, rows, plates, bindings, subjects):
             row["assemblyErrors"]=["source_row_identity_unverified"]
         for view in row["appearances"]:
             slot,number=view["slot"],view["number"]
+            if panel := view.get("panel"):
+                issue = {"code": "composite_panel_trace_unverified", "panelId": panel["panelId"],
+                         "panelBox": panel["panelBox"], "numeralBox": panel["numeral"]["box"]}
+                basis = {**panel, "source": view["source"], "subjectId": row["subjectId"], "number": number}
+                proof = source_appearances.trace(db, version, digest([key, slot, panel["panelId"], number]),
+                                                basis, None, [issue])
+                view.update(originalSha256=panel["originalSha256"], trace="blocked", visibility="visible",
+                            traceRequirementId=proof, issues=[issue])
+                continue
             photo=plates.get(slot,{}).get("reading",{})
             if evidence:=view.get("unregisteredPanorama"):
                 issue={"code":"panorama_numbering_not_registered",**evidence}
@@ -148,6 +280,8 @@ def record_preparations(rows, preparations):
     held={p["slot"]:p for p in preparations.get("held",[])}
     for row in rows:
         for view in row["appearances"]:
+            if view.get("panel"):
+                continue
             slot=view["slot"]
             if slot in ready:
                 view["cleanPhoto"]={"verificationId":ready[slot]["verificationId"],"assetId":ready[slot]["cleanedAsset"]}

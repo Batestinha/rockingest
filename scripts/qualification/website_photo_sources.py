@@ -72,7 +72,8 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
                "document":document["url"],"gallery":digest([b["galleryItem"] for b in document["blocks"] if b.get("galleryItem")]),
                "entries":digest(entries)}
         cached=stored_reading(version,'verified_gallery_reading',basis)
-        photo_reader=module_revision(('website_photo_sources','read_website_photos','numbered_web_photo','numbered_photo_lines',
+        photo_reader=module_revision(('website_photo_sources','read_website_photos','website_composite_panels',
+            'website_description_sheets','numbered_web_photo','numbered_photo_lines',
             'dashed_line_graph','solid_web_lines','website_panorama',
             'website_pitch_topo','website_single_pitch','website_station_symbols','website_station_forks','website_printed_grades',
             'website_rock_faces','rockingest_engine.web_sector_reading','climbing_ingest_worker.numbered_topo',
@@ -117,6 +118,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
         saved=cached[str(slot)] if cached is not None else None
         if saved is None and version:
             photo_basis={'reader':photo_reader,'original':original['original'],'caption':g['caption'],'slug':g['slug'],
+                         'title':g['title'],
                          'singlePitchNumbers':sorted(single_by_slot.get(slot,()))}
             visual=stored_reading(version,'source_photo_reading',photo_basis)
             if visual is not None:
@@ -161,7 +163,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
             selected=supplement if plate["supplementReceipt"] else archive
             with Image.open(io.BytesIO(body(selected,plate["original"]["original"]))) as im:
                 return np.asarray(im.convert("RGB"))
-        register_pitch_views(entries,result,original_rgb)
+        register_pitch_views(entries,{s:p for s,p in result.items() if not p["reading"].get("compositePanels")},original_rgb)
         for plate in result.values():
             reading=plate["reading"]
             proven={line["label"] for line in reading.get("lines",[]) if line.get("registration") and line.get("pitchSegments")}

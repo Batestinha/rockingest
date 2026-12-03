@@ -25,6 +25,10 @@ def body(archive, sha):
 
 
 def inspect_original(raw, original_sha, gallery, *, type_specimens=None, single_pitch_labels=()):
+    from website_composite_panels import read_sheet
+
+    if composite := read_sheet(raw, original_sha, gallery.get("title")):
+        return {"pixels": composite["pixels"], "reading": "composite_photo_sheet", "compositePanels": composite}
     with Image.open(io.BytesIO(raw)) as photo:
         out = {"pixels":list(photo.size)}
         if not (legend := list(caption_rows(gallery["caption"]))):
