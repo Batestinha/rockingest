@@ -63,6 +63,15 @@ The campaign proceeds through these acceptance checks.
    engineering interventions. A changed candidate starts a new attempt.
    Production activation is a separate release decision.
 
+On 3 December the first Baía control identified all 141 climbs and received
+zero owner receipts. One parking evidence request succeeded, two approach
+requests failed, and the isolated owner process exited. The reader exhausted
+four attempts and parked for receiver recovery. An isolated diagnostic then
+replayed each of the three requests successfully at the original limits.
+The owner's recorded peak was 327.7 MiB. Its process output had expired
+with its container, leaving the exit cause undetermined.
+[Ordinary upload, receiver observations and diagnostic replay](evidence/baia-control-receiver-exit-2026-12-03.json).
+
 ### Isolated intake and publication milestone on 2 December
 
 The replacement worker ran behind the qualification environment setting

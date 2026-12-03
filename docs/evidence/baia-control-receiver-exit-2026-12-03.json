@@ -1,0 +1,98 @@
+{
+  "scope": "First unattended Baía control in the iterative engineering campaign. Empty isolated normal upload.",
+  "attemptPassed": false,
+  "formalQualificationStarted": false,
+  "productionAutomaticImports": "retired",
+  "importer": "69e9dfde",
+  "reader": "b5b7517ba654f8545f45c3bfda28dd6dbd9363e2ffd7c2027305e615648574de",
+  "inputSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+  "photoReferenceSha256": "c560def8cd07c02499c14a7587e552136d468bc586e9d3f94f9f10322ddbfa08",
+  "sourceId": "96698cf1-5899-402e-9074-7e1cf45d8834",
+  "versionId": "30f0fa9e-fe4b-4327-bf5c-d77cb1843b65",
+  "intakeUtc": "2026-12-03T14:30:12.886087+00:00",
+  "httpStatuses": [
+    200,
+    200,
+    200
+  ],
+  "receiverStart": {
+    "engine": [
+      0,
+      0,
+      0
+    ],
+    "climbing": [
+      0,
+      0
+    ],
+    "rockdev": [
+      0,
+      0
+    ]
+  },
+  "readerInventory": {
+    "pages": 20,
+    "maps": 2,
+    "numberedEntries": 140,
+    "rocks": 34,
+    "namedInlineVariants": 1,
+    "photos": 64,
+    "lineCandidates": 142
+  },
+  "compiled": 141,
+  "ownerReceipts": 0,
+  "verifiedNativeRevisions": 0,
+  "providerAttempts": 0,
+  "firstReaderError": {
+    "phase": "deliver sealed climbs and reconcile receipts",
+    "type": "RuntimeError",
+    "reason": "climb_identity_unavailable",
+    "detail": "http_500"
+  },
+  "routing": [
+    {
+      "operation": "parking_check",
+      "resultSha256": "9f72bda07fcee4ca04d5e49a0f7952e094580f8e87cd7d2d7483cd2a21ca2f78"
+    },
+    {
+      "operation": "route",
+      "error": "approach_evidence_unavailable"
+    },
+    {
+      "operation": "route",
+      "error": "approach_evidence_unavailable"
+    }
+  ],
+  "receiverExitedUtc": "2026-12-03T14:33:27Z",
+  "receiverPeakMiBReportedBySystemd": 327.7,
+  "readerAttempts": 4,
+  "heldUtc": "2026-12-03T14:37:11.959385+00:00",
+  "workerOutcome": {
+    "reason": {
+      "type": "RuntimeError",
+      "phase": "receiver baseline",
+      "detail": "http_500",
+      "reason": "climb_identity_unavailable"
+    },
+    "retryOn": "service_recovery",
+    "artifacts": {
+      "run.json": "7d733fb81915ef0d6ee22a77356c2214eb19df8b41375583eff18cf681fea626"
+    },
+    "disconnectedPeer": "ROCKDB_APPROVED_DELIVERY_ORIGIN",
+    "retryBudgetExhausted": true
+  },
+  "postIntakeEngineeringInterventionsBeforeObservation": 0,
+  "diagnosticsAfterTheFailedRun": {
+    "observation": "The owner container exited. Its process output was unavailable after automatic container removal. The kernel reported no OOM kill for that interval. The test did not establish the exit cause.",
+    "configuration": "The fixture capped both containers at 768 MiB. Its V8 heaps were 192 MiB (owner) and 180 MiB (gateway). The running service configurations allowed 2 GiB and 1.5 GiB respectively and set both V8 heaps to 1 GiB.",
+    "coldProcessIndependentReplay": "After the failed attempt was sealed, an owner using the original fixture limits returned HTTP 200 on the same parking request and both route requests. Each response was about 17.48 MB.",
+    "nextControl": "Use the deployed memory and heap settings before intake, retain bounded process exit diagnostics, and run from empty databases."
+  },
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-baia-control-receiver-exit-2026-12-03.tar.gz",
+    "sha256": "52364c507f0ef052545ffc73cab731d17853f1be97b1f9eb0e98b455bc4fec74",
+    "bytes": 24468,
+    "owner": "Rockingest qualification",
+    "retention": "Until superseding qualification evidence preserves the frozen inputs, receiver exit, and diagnostic observations."
+  }
+}
