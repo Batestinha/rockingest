@@ -12,6 +12,7 @@ import httpx
 from rockingest_engine import blobs, capture, source_imports, source_readers, source_web_capture, web_documents, website_map_capture
 from rockingest_engine.db import canonical
 from rockingest_engine.web_inventory import RECIPE
+from rockingest_engine.web_sector_reading import read_sector
 import foreground_website_rows
 from website_linked_map import MapEvidenceError, check_map, read_map
 
@@ -28,11 +29,12 @@ PARKING = '<Placemark><name>Parking</name><Point><coordinates>-9.50,38.78,0</coo
 PATH = '<Placemark><name>Acesso</name><LineString><coordinates>-9.50,38.78 -9.49,38.78</coordinates></LineString></Placemark>'
 
 
-def kml(*rocks):
+def kml(*rocks, sector_title="Ravina do Abrigo"):
     pins = ''.join(f'<Placemark><name>{rock}</name><Point><coordinates>-9.48,38.78,0</coordinates></Point></Placemark>'
                    for rock in rocks)
-    return (f'<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>sector Ravina do Abrigo </name>'
-            f'{CENTER}{PARKING}{PATH}{pins}</Document></kml>').encode()
+    center = CENTER.replace('Ravina do Abrigo',sector_title)
+    return (f'<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>sector {sector_title} </name>'
+            f'{center}{PARKING}{PATH}{pins}</Document></kml>').encode()
 
 
 def link(mid=MAP_ID, label='Mapa do setor'):
@@ -45,14 +47,16 @@ class FrozenWebsiteMapTests(unittest.TestCase):
         self.enterContext(patch.dict('os.environ',{'ENGINE_EVIDENCE_DIR':evidence}))
         self.receipts = {}
 
-    def documents(self, pt=None, en=None):
+    def documents(self, pt=None, en=None, *, title='Ravina do Abrigo', places=('Face A',)):
         pages, hashes, originals = [], set(), []
+        rows = ''.join(f'<tr><td>{number}</td><td>{place}</td><td>Traverse</td><td>6a</td></tr>'
+                       for number,place in enumerate(places,1))
         for url, locale, anchors in ((PRIMARY,'pt',link()+EARTH if pt is None else pt),
                                      (ENGLISH,'en',link(label='Sector map')+EARTH if en is None else en)):
             html = f"""<html lang="{locale}"><head><link rel="alternate" hreflang="x-default" href="{PRIMARY}">
-                <link rel="alternate" hreflang="en" href="{ENGLISH}"></head><body><h1>Ravina do Abrigo</h1>{anchors}
+                <link rel="alternate" hreflang="en" href="{ENGLISH}"></head><body><h1>{title}</h1>{anchors}
                 <table><thead><tr><th>#</th><th>Sub Sector</th><th>Route Name</th><th>Grade</th></tr></thead>
-                <tbody><tr><td>1</td><td>Face A</td><td>Traverse</td><td>6a</td></tr></tbody></table></body></html>"""
+                <tbody>{rows}</tbody></table></body></html>"""
             html_sha = blobs.put(html.encode())
             captured = web_documents.capture_page({'url':url,'blob':html_sha})
             inv_sha = captured['inventoryBlob']
@@ -248,6 +252,51 @@ class FrozenWebsiteMapTests(unittest.TestCase):
         self.assertEqual(hold['sha256'],hashlib.sha256(kml()).hexdigest())
         self.assertEqual({page['url'] for page in hold['pages']},{PRIMARY,ENGLISH})
         self.assertEqual(save.call_args.kwargs['stage'],0)
+
+    def test_publisher_subsectors_corroborate_the_map_without_locating_rocks(self):
+        title = 'Espinhaço'
+        places = (title,'Perdido','Baieta','Força na Verga','Boulder Moedinhas','Perdido')
+        cases = (
+            (('Sector Perdido','Setor Baieta','Força na Verga','Boulder Moedinhas',
+              'Baieta (Sector)','Unknown 1','Unknown 2','Unknown 3'),True),
+            (('Sector Perdido','Perdido (Setor)','Força na Verga'),False),
+        )
+        for markers, accepted in cases:
+            with self.subTest(accepted=accepted):
+                self.receipts.clear()
+                captured = self.documents(title=title,places=places)
+                payload = kml(*markers,sector_title=title)
+                with patch.object(capture,'fetch',return_value={'url':FINAL,'data':payload}):
+                    records,_ = website_map_capture.freeze(captured[0],VERSION,self.cached)
+                source_sha,manifest = self.source_archive(captured,records)
+                bundle = blobs.path(self.companions(source_sha,manifest)[PRIMARY]['linkedMap'])
+                version = {'id':VERSION,'sha256':source_sha}
+                with ZipFile(blobs.path(source_sha)) as archive:
+                    docs = [(i,json.loads(archive.read('sha256/'+page['inventory']))) for i,page in enumerate(captured[0],1)]
+                    entries = read_sector([doc for _,doc in docs])['tableClimbs']
+                    if not accepted:
+                        with self.assertRaises(MapEvidenceError) as error:
+                            check_map(bundle,version,archive,docs,PRIMARY,title,entries)
+                        self.assertEqual(error.exception.code,'linked_map_places_uncorroborated')
+                        continue
+                    checked = check_map(bundle,version,archive,docs,PRIMARY,title,entries)
+                    self.assertEqual(checked[2],['Sector Perdido','Setor Baieta','Força na Verga','Boulder Moedinhas'])
+                    sector = {'key':'sector','kind':'sector','name':title,'sourceSubjectId':'sector','parent_key':None}
+                    rocks = {name:{'key':str(i),'kind':'cliff','name':name,'sourceSubjectId':str(i),'parent_key':'sector'}
+                             for i,name in enumerate(places[1:5],1)}
+                    context = {'sector':sector,'mainCliff':None,'rocks':rocks,'photographedFaces':{
+                        'Perdido':{'mapSha256':records[0]['sha256'],'markerName':'Sector Perdido','mapPoint':[-9.48,38.78]},
+                    }}
+                    page = {'id':'page','number':1,'url':PRIMARY}
+                    linked_maps = website_map_capture.linked_maps
+                    names = {linked_maps.climb_name(place['name']):{place['kind']:{place['key']:place}}
+                             for place in rocks.values()}
+                    with patch.object(linked_maps,'subjects_by_name',return_value=names):
+                        _,audit = read_map(bundle,version,archive,docs,page,context,entries,Mock(),checked=checked)
+                    self.assertEqual({(point['place'],point['kind']):point['point'] for point in audit['positions']},
+                                     {(title,'sector'):[-9.49,38.78],
+                                      ('Força na Verga','cliff'):[-9.48,38.78],
+                                      ('Boulder Moedinhas','cliff'):[-9.48,38.78]})
 
     def test_sparse_ravina_shape_holds_and_sector_center_cannot_position_a_rock(self):
         entries = [{'place':name} for name in ('Ravina do Abrigo','Face A','Face B','Face C')]

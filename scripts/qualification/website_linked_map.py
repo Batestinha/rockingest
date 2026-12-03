@@ -66,9 +66,15 @@ def check_map(bundle, version, archive, docs, sector_url, sector_name, table_ent
         raise MapEvidenceError("linked_map_sector_mismatch", "The map's own title does not identify this sector")
     source_names = {place_name(e["place"]) for e in table_entries}
     nonparking = [m for m in found["markers"] if m["kind"] != "parking"]
+    if proofs is not None:
+        # Named subsectors corroborate map scope. The primary sector already corroborates the title.
+        source_names.difference_update(("",place_name(sector_name)))
     agreements = [m["name"] for m in nonparking if place_name(m["name"]) in source_names]
     if proofs is not None:
-        agreements = list({place_name(name):name for name in agreements if not sector_marker(name, sector_name)}.values())
+        unique_agreements = {}
+        for name in agreements:
+            unique_agreements.setdefault(place_name(name),name)
+        agreements = list(unique_agreements.values())
     if (len(agreements) < linked_maps.MINIMUM_MATCHES or len(agreements)/max(1,len(nonparking)) < linked_maps.MINIMUM_SHARE):
         raise MapEvidenceError("linked_map_places_uncorroborated", "Too few distinct places named in the guide corroborate this map")
     for point in [m["point"] for m in found["markers"]] + [p for line in found["lines"] for p in line["points"]]:
@@ -95,12 +101,15 @@ def read_map(bundle, version, archive, docs, page, context, table_entries, db, *
     names = linked_maps.subjects_by_name(db, version["id"])
     scopes = linked_maps.sector_scopes(found["markers"], names)
     positions = defaultdict(list)
+    physical_markers = []
     automatic = "capturedSourceVersionId" in capture
+    sector_name = context["sector"]["name"]
     for marker in nonparking:
-        if automatic and sector_marker(marker["name"],context["sector"]["name"]):
-            if linked_maps.climb_name(marker["name"]) == linked_maps.climb_name(context["sector"]["name"]):
+        if automatic and sector_marker(marker["name"],sector_name):
+            if linked_maps.climb_name(marker["name"]) == linked_maps.climb_name(sector_name):
                 positions[context["sector"]["key"]].append(marker)
             continue
+        physical_markers.append(marker)
         key = linked_maps.resolve(marker, names, scopes)
         if key in by_key:
             positions[key].append(marker)
@@ -108,7 +117,7 @@ def read_map(bundle, version, archive, docs, page, context, table_entries, db, *
         rock = context["rocks"].get(name)
         if not rock or rock["kind"]!="cliff" or proof["mapSha256"]!=capture["sha256"]:
             continue
-        matches = [m for m in nonparking if m["name"]==proof["markerName"] and m["point"]==proof["mapPoint"]]
+        matches = [m for m in physical_markers if m["name"]==proof["markerName"] and m["point"]==proof["mapPoint"]]
         if len(matches)==1 and matches[0] not in positions[rock["key"]]:
             positions[rock["key"]].append(matches[0])
     matched = []
