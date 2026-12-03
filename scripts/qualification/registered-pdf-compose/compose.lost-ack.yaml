@@ -1,0 +1,24 @@
+services:
+  worker:
+    command:
+      - python
+      - -B
+      - /qualification/fault-readers/run_engine_lost_ack.py
+      - --supervised-attempt
+      - ${QUALIFICATION_FAULT_ATTEMPT_ID:?Set a new UUID for this fault attempt}
+      - --source-sha256
+      - ${QUALIFICATION_FAULT_SOURCE_SHA256:?Set the frozen original PDF SHA-256}
+      - --marker
+      - /qualification/fault/fault.jsonl
+      - --after-acknowledgements
+      - ${QUALIFICATION_FAULT_AFTER_ACKNOWLEDGEMENTS:-70}
+      - --fault-timeout-seconds
+      - ${QUALIFICATION_FAULT_TIMEOUT_SECONDS:-2400}
+    volumes:
+      - ${QUALIFICATION_READER_DIR:?Set the candidate scripts/qualification directory}/run_engine_lost_ack.py:/qualification/fault-readers/run_engine_lost_ack.py:ro,z
+      - ${QUALIFICATION_READER_DIR:?Set the candidate scripts/qualification directory}/managed_lost_ack.py:/qualification/fault-readers/managed_lost_ack.py:ro,z
+      - ${QUALIFICATION_FAULT_STATE:?Set this attempt's new private durable fault directory}:/qualification/fault:rw,z
+
+  verifier:
+    volumes:
+      - ${QUALIFICATION_FAULT_STATE:?Set this attempt's new private durable fault directory}:/qualification/fault:ro,z

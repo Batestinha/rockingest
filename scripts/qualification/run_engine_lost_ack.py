@@ -9,6 +9,8 @@ start before upload. --source-version-id and --climb-id can narrow the match.
 """
 import argparse
 from datetime import datetime, timezone
+import fcntl
+from functools import partial
 from hashlib import sha256
 import json
 import math
@@ -22,6 +24,8 @@ import sys
 import threading
 import time
 from uuid import UUID
+
+import managed_lost_ack as managed
 
 
 DEFAULT_FAULT_TIMEOUT_SECONDS = 7200
@@ -135,6 +139,23 @@ def fault_worker(args):
         engine_main()
 
 
+def outbox_identity(row):
+    return {
+        "idempotencyKey": str(row["id"]), "climbId": row["climb_id"], "revisionId": row["revision_id"],
+        "revision": row["revision"], "operation": row["operation"], "payloadSha256": row["payload_sha256"],
+        "sourceId": str(row["source_id"]), "sourceVersionId": str(row["version_id"]), "sourceSha256": row["sha256"],
+    }
+
+
+def read_outbox(db, key):
+    return db.execute("""SELECT o.id,o.climb_id,o.revision,o.payload_sha256,o.source_id,o.version_id,
+                   o.state,o.receipt,o.delivered_at,o.payload->>'revisionId' AS revision_id,
+                   o.payload->>'operation' AS operation,v.sha256,
+                   v.current AND s.retired_at IS NULL AS current_edition
+            FROM climb_outbox o JOIN versions v ON v.id=o.version_id AND v.source_id=o.source_id
+            JOIN sources s ON s.id=v.source_id WHERE o.id=%s""", (key,)).fetchone()
+
+
 def validate_identity(event, owner_receipt, row):
     delivery = event["delivery"]
     if owner_receipt != event["receipt"] or not receipt_matches(owner_receipt, delivery):
@@ -142,12 +163,7 @@ def validate_identity(event, owner_receipt, row):
     if (row is None or row["state"] not in ("pending", "waiting") or row["receipt"] is not None
             or row["delivered_at"] is not None):
         raise RuntimeError("producer outbox row is missing or no longer awaits acknowledgement")
-    local = {
-        "idempotencyKey": str(row["id"]), "climbId": row["climb_id"], "revisionId": row["revision_id"],
-        "revision": row["revision"], "operation": row["operation"], "payloadSha256": row["payload_sha256"],
-        "sourceId": str(row["source_id"]), "sourceVersionId": str(row["version_id"]), "sourceSha256": row["sha256"],
-    }
-    if local != delivery:
+    if outbox_identity(row) != delivery:
         raise RuntimeError("unacknowledged producer outbox row differs from the successful contribution")
 
 
@@ -183,10 +199,7 @@ def verify_boundary(event, target=0):
     with connect(5000) as db:
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         source_imports.check_lane(db)
-        row = db.execute("""SELECT o.id,o.climb_id,o.revision,o.payload_sha256,o.source_id,o.version_id,
-                   o.state,o.receipt,o.delivered_at,o.payload->>'revisionId' AS revision_id,
-                   o.payload->>'operation' AS operation,v.sha256
-            FROM climb_outbox o JOIN versions v ON v.id=o.version_id WHERE o.id=%s""", (key,)).fetchone()
+        row = read_outbox(db, key)
         validate_identity(event, saved, row)
         prior = db.execute("""SELECT id::text AS "idempotencyKey", climb_id AS "climbId",
                    payload->>'revisionId' AS "revisionId", revision, payload->>'operation' AS operation,
@@ -227,11 +240,11 @@ def read_fault_event(fd, deadline):
                 return json.loads(buffer[:end])
 
 
-def await_fault_event(pipe, worker, marker, timeout, deadline):
+def await_fault_event(pipe, worker, timeout, deadline, emit):
     try:
         return read_fault_event(pipe.fileno(), deadline)
     except TimeoutError as error:
-        append_event(marker, "fault_timeout", workerPid=worker.pid, timeoutSeconds=timeout, reason=str(error))
+        emit("fault_timeout", workerPid=worker.pid, timeoutSeconds=timeout, reason=str(error))
         raise RuntimeError(f"engine {worker.pid}: {error} ({timeout:g}s)") from None
     except EOFError as error:
         # A normal child exit can close the pipe just before its process status becomes available.
@@ -241,7 +254,7 @@ def await_fault_event(pipe, worker, marker, timeout, deadline):
             reason = f"engine {worker.pid} closed the fault witness pipe while still running"
         else:
             reason = f"engine {worker.pid} exited before the fault (status {status})"
-        append_event(marker, "fault_observation_failed", workerPid=worker.pid, reason=f"{reason}: {error}")
+        emit("fault_observation_failed", workerPid=worker.pid, reason=f"{reason}: {error}")
         raise RuntimeError(reason) from None
 
 
@@ -255,41 +268,141 @@ def stop_worker(worker):
             worker.wait()
 
 
-def supervise(args, marker):
-    env = os.environ.copy()
+def arm_binding(args):
+    return {"sourceSha256": args.source_sha256, "sourceVersionId": args.source_version_id,
+            "climbId": args.climb_id, "timeoutSeconds": args.fault_timeout_seconds,
+            "afterAcknowledgements": args.after_acknowledgements}
+
+
+def interrupt_once(args, emit, incarnation=None):
     worker = None
-    target = getattr(args, "after_acknowledgements", 0)
     read_fd, write_fd = os.pipe()
     command = [sys.executable, "-B", str(Path(__file__).resolve()), *sys.argv[1:], "--worker-fd", str(write_fd)]
     try:
         with os.fdopen(read_fd, "rb") as pipe:
             try:
-                worker = subprocess.Popen(command, env=env, pass_fds=(write_fd,))
+                worker = subprocess.Popen(command, env=os.environ.copy(), pass_fds=(write_fd,))
             finally:
                 os.close(write_fd)
             timeout = args.fault_timeout_seconds
             deadline = time.monotonic() + timeout
-            append_event(marker, "armed", workerPid=worker.pid, sourceSha256=args.source_sha256,
-                         sourceVersionId=args.source_version_id, climbId=args.climb_id, timeoutSeconds=timeout,
-                         afterAcknowledgements=target)
-            event = await_fault_event(pipe, worker, marker, timeout, deadline)
+            service = {"incarnation": incarnation} if incarnation else {}
+            emit("armed", workerPid=worker.pid, **arm_binding(args), **service)
+            event = await_fault_event(pipe, worker, timeout, deadline, emit)
         if event["workerPid"] != worker.pid or worker.poll() is not None:
             raise RuntimeError(f"engine {worker.pid} was unavailable at the reported fault (status {worker.poll()})")
-        producer = verify_boundary(event, target)
+        producer = verify_boundary(event, args.after_acknowledgements)
         if worker.poll() is not None:
             raise RuntimeError(f"engine {worker.pid} exited before deliberate interruption (status {worker.returncode})")
-        append_event(marker, "owner_accepted_before_producer_ack", **event, producer=producer)
+        emit("owner_accepted_before_producer_ack", **event, producer=producer)
         killed_at = now()
         worker.kill()
         status = worker.wait()
         if status != -signal.SIGKILL:
             raise RuntimeError(f"engine {worker.pid} exited unexpectedly (status {status})")
-        append_event(marker, "worker_killed", workerPid=worker.pid, faultAt=killed_at, returnCode=status)
-        worker = subprocess.Popen([sys.executable, "-B", "-m", "rockingest_engine.main"], env=env)
+        if incarnation:
+            service["plannedExitCode"] = managed.EXIT_AFTER_KILL
+        emit("worker_killed", workerPid=worker.pid, faultAt=killed_at, returnCode=status, **service)
+    finally:
+        stop_worker(worker)
+
+
+def ordinary_command():
+    return [sys.executable, "-B", "-m", "rockingest_engine.main"]
+
+
+def supervise(args, marker):
+    interrupt_once(args, partial(append_event, marker))
+    worker = None
+    try:
+        worker = subprocess.Popen(ordinary_command(), env=os.environ.copy())
         append_event(marker, "worker_restarted", workerPid=worker.pid)
         raise RuntimeError(f"restarted engine {worker.pid} exited (status {worker.wait()})")
     finally:
         stop_worker(worker)
+
+
+def verify_reentry_source(witness):
+    from rockingest_engine import source_imports
+    from rockingest_engine.db import connect
+
+    delivery = witness["delivery"]
+    with connect(5000) as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        source_imports.check_lane(db)
+        row = read_outbox(db, delivery["idempotencyKey"])
+    if row is None or not row["current_edition"] or outbox_identity(row) != delivery:
+        raise ValueError("the managed attempt's exact interrupted envelope or current edition differs")
+    if not ((row["state"] in ("pending", "waiting") and row["receipt"] is None and row["delivered_at"] is None)
+            or (row["state"] == "delivered" and row["receipt"] == witness["receipt"] and row["delivered_at"] is not None)):
+        raise ValueError("the managed attempt no longer has the exact pending or acknowledged contribution")
+
+
+def managed_reentry(args, incarnation, marker, journal):
+    _, events = managed.read_marker(marker, len(managed.PHASES))
+    managed.validate_managed_phases(events, args.supervised_attempt)
+    armed, witness, killed = events[:3]
+    delivery = witness["delivery"]
+    producer = witness["producer"]
+    if (any(armed[key] != value for key, value in arm_binding(args).items())
+            or delivery["sourceSha256"] != args.source_sha256
+            or args.source_version_id not in (None, delivery["sourceVersionId"])
+            or args.climb_id not in (None, delivery["climbId"])
+            or incarnation == armed["incarnation"] or incarnation["hostname"] != armed["incarnation"]["hostname"]
+            or not receipt_matches(witness["receipt"], delivery) or producer["state"] not in ("pending", "waiting")
+            or producer["receipt"] is not None or producer["deliveredAt"] is not None
+            or producer["acknowledgedPrefix"]["count"] != args.after_acknowledgements):
+        raise ValueError("the armed source selection or replacement service incarnation differs")
+    verify_reentry_source(witness)
+
+    if len(events) == 3:
+        if journal.exists():
+            raise ValueError("later service incarnations precede the first restart")
+        current = verify_boundary(witness, args.after_acknowledgements)
+        if current["acknowledgedPrefix"] != producer["acknowledgedPrefix"]:
+            raise ValueError("the pending boundary no longer has the exact acknowledged prefix")
+        write = managed.EventWriter(marker, args.supervised_attempt, now, killed["eventSha256"])
+        write("worker_restarted", workerPid=incarnation["processPid"], incarnation=incarnation)
+        return
+
+    reentries = managed.read_marker(journal, managed.MAX_REENTRIES)[1] if journal.exists() else []
+    seen = managed.validate_reentries(events, reentries)
+    if incarnation == seen[-1]:
+        return
+    if incarnation in seen or len(reentries) >= managed.MAX_REENTRIES:
+        raise ValueError("managed lost-ack service incarnation is repeated or exceeds its bound")
+    previous = (reentries[-1] if reentries else events[-1])["eventSha256"]
+    write = managed.EventWriter(journal, args.supervised_attempt, now, previous)
+    write("ordinary_reentry", ordinal=len(seen), incarnation=incarnation)
+
+
+def run_managed(args):
+    marker = args.marker
+    journal = managed.journal_path(marker)
+    lock_path = marker.with_name(marker.name + ".lock")
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_RDWR, 0o600)
+        new_attempt = True
+    except FileExistsError:
+        fd = os.open(lock_path, os.O_RDWR)
+        new_attempt = False
+    with os.fdopen(fd, "rb") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        incarnation = managed.process_incarnation()
+        if not marker.exists():
+            if not new_attempt or journal.exists():
+                raise ValueError("the reserved managed lost-ack attempt is missing its marker")
+            # Reserve the attempt before a child can run. A crash before arming fails closed.
+            with os.fdopen(os.open(marker, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
+                os.fsync(stream.fileno())
+            managed.sync_parent(marker)
+            write = managed.EventWriter(marker, args.supervised_attempt, now)
+            interrupt_once(args, write, incarnation)
+            return managed.EXIT_AFTER_KILL
+        managed_reentry(args, incarnation, marker, journal)
+        os.set_inheritable(lock.fileno(), True)
+        command = ordinary_command()
+        os.execv(command[0], command)
 
 
 def main():
@@ -297,7 +410,9 @@ def main():
     parser.add_argument("--source-sha256", required=True, help="SHA-256 of the uploaded original")
     parser.add_argument("--source-version-id", type=UUID, help="narrow the fault to a registered edition")
     parser.add_argument("--climb-id", help="narrow the fault to one climb")
-    parser.add_argument("--marker", type=Path, required=True, help="new JSONL witness file")
+    parser.add_argument("--marker", type=Path, required=True, help="private durable JSONL witness file")
+    parser.add_argument("--supervised-attempt", type=UUID,
+                        help="leave replacement to the service manager with this durable attempt ID")
     parser.add_argument("--after-acknowledgements", type=int, default=0,
                         help="number of distinct climbs already acknowledged in this edition (default 0)")
     parser.add_argument("--fault-timeout-seconds", type=float, default=DEFAULT_FAULT_TIMEOUT_SECONDS,
@@ -318,6 +433,13 @@ def main():
     guarded_database()
     signal.signal(signal.SIGTERM, lambda _signum, _frame: sys.exit(128 + signal.SIGTERM))
     signal.signal(signal.SIGINT, lambda _signum, _frame: sys.exit(128 + signal.SIGINT))
+    if args.supervised_attempt is not None:
+        args.supervised_attempt = str(args.supervised_attempt)
+        try:
+            raise SystemExit(run_managed(args))
+        except (ValueError, KeyError, TypeError, OSError, RuntimeError) as error:
+            print(f"managed lost-ack worker: {error}", file=sys.stderr)
+            raise SystemExit(2) from None
     with open(args.marker, "x", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as marker:
         supervise(args, marker)
 

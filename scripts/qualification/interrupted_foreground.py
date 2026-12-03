@@ -7,6 +7,7 @@ import re
 import signal
 from uuid import UUID
 
+import managed_lost_ack as managed
 from run_engine_lost_ack import MAX_ACKNOWLEDGEMENTS, RECEIPT_IDENTITY, acknowledgement_prefix
 
 
@@ -66,11 +67,20 @@ def verify_heads(snapshot, source_id, receipts, label):
             raise ValueError(f"{label} revision differs from the owner receipt for {climb}")
 
 
-def verify_marker(events, binding, upload_completed, restarted_run):
-    if [event["event"] for event in events] != [
-            "armed", "owner_accepted_before_producer_ack", "worker_killed", "worker_restarted"]:
+def verify_marker(events, binding, upload_completed, restarted_run, supervisor=None, reentries=()):
+    if tuple(event["event"] for event in events) != managed.PHASES:
         raise ValueError("expected exactly four ordered lost-ack marker events")
     armed, witness, killed, restarted = events
+    supervised = armed.get("contract") == managed.MARKER_CONTRACT
+    if supervised:
+        managed.validate_managed_phases(events, armed["attemptId"], complete=True)
+        managed.verify_docker(events, supervisor, restarted_run.isoformat())
+        if reentries:
+            managed.validate_reentries(events, reentries)
+            if managed.instant_ns(reentries[0]["at"]) <= managed.instant_ns(restarted_run.isoformat()):
+                raise ValueError("the selected reader run began in a later service replacement")
+    elif supervisor is not None or reentries or any("contract" in event for event in events):
+        raise ValueError("Docker supervision evidence requires a managed lost-ack marker")
     delivery = witness["delivery"]
     receipt = witness["receipt"]
     if ({key: delivery[key] for key in binding} != binding or armed["sourceSha256"] != binding["sourceSha256"]
@@ -94,7 +104,8 @@ def verify_marker(events, binding, upload_completed, restarted_run):
                 or not isinstance(prefix.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", prefix["sha256"])):
             raise ValueError("lost-ack marker does not bind the requested acknowledged prefix")
     old_pid, new_pid = armed["workerPid"], restarted["workerPid"]
-    if (any(type(event["workerPid"]) is not int or event["workerPid"] <= 0 for event in events) or new_pid == old_pid
+    if (any(type(event["workerPid"]) is not int or event["workerPid"] <= 0 for event in events)
+            or new_pid == old_pid and not supervised
             or old_pid != witness["workerPid"] or old_pid != killed["workerPid"] or killed["returnCode"] != -signal.SIGKILL):
         raise ValueError("lost-ack marker does not show a deliberate kill and a distinct restarted worker")
     accepted = timestamp(receipt["receivedAt"])
@@ -107,7 +118,7 @@ def verify_marker(events, binding, upload_completed, restarted_run):
     return receipt, prefix
 
 
-def verify_interrupted_empty(run, before, run_after, owner, archive, pdf_size, events, evidence):
+def verify_interrupted_empty(run, before, run_after, owner, archive, pdf_size, events, evidence, reentries=()):
     """Bind the zero census and normal upload through one owner commit to final acknowledgements."""
     pre_intake = evidence["preIntake"]
     census = (
@@ -132,7 +143,8 @@ def verify_interrupted_empty(run, before, run_after, owner, archive, pdf_size, e
         raise ValueError("the completed normal upload and source archive do not match this edition and pre-intake census")
 
     restarted_run = timestamp(run["startedAt"])
-    interrupted, witnessed_prefix = verify_marker(events, binding, completed, restarted_run)
+    interrupted, witnessed_prefix = verify_marker(
+        events, binding, completed, restarted_run, evidence.get("supervisor"), reentries)
     lost_climb = interrupted["climbId"]
     interrupted_at = timestamp(interrupted["receivedAt"])
 
@@ -190,14 +202,15 @@ def verify_interrupted_empty(run, before, run_after, owner, archive, pdf_size, e
 
 
 def score_interrupted_empty(args, run, before, run_after, owner):
-    marker = args.fault_marker.read_bytes()
-    if not marker.endswith(b"\n"):
-        raise ValueError("the lost-ack JSONL marker is incomplete")
+    marker, events = managed.read_marker(args.fault_marker, len(managed.PHASES))
+    sibling = managed.journal_path(args.fault_marker)
+    journal, reentries = managed.read_marker(sibling, managed.MAX_REENTRIES) if sibling.exists() else (None, ())
     evidence = args.interrupted_evidence.read_bytes()
     archive = json.loads(args.copy_receipt.read_bytes())
     return {
         **verify_interrupted_empty(run, before, run_after, owner, archive, args.pdf.stat().st_size,
-                                   [json.loads(line) for line in marker.splitlines()], json.loads(evidence)),
+                                   events, json.loads(evidence), reentries),
         "faultMarkerSha256": sha256(marker).hexdigest(),
         "independentEvidenceSha256": sha256(evidence).hexdigest(),
+        **({"faultIncarnationsSha256": sha256(journal).hexdigest()} if journal is not None else {}),
     }
