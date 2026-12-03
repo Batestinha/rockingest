@@ -81,6 +81,16 @@ class RetryableResponse(ValueError):
         self.retry_after = response.headers.get('retry-after', '')
 
 
+class NativeEvidenceUnavailable(ValueError):
+    """The bounded batch retries exhausted on a transient transport or response."""
+
+
+class NativeEvidenceRefused(ValueError):
+    def __init__(self, status):
+        self.status = status
+        super().__init__(f'RockDev native evidence request failed with HTTP {status}')
+
+
 def remaining_time(deadline):
     remaining = deadline-time.monotonic()
     if remaining <= 0:
@@ -119,7 +129,7 @@ def request_batch_once(client, cuts, deadline):
         if response.status_code in RETRYABLE_STATUSES:
             raise RetryableResponse(response)
         if response.status_code != 200:
-            raise ValueError(f'RockDev native evidence request failed with HTTP {response.status_code}')
+            raise NativeEvidenceRefused(response.status_code)
         if response.headers.get('content-type', '').split(';', 1)[0].strip().lower() != 'application/json':
             raise ValueError('RockDev returned an unexpected native evidence media type')
         if response.headers.get('content-encoding', 'identity').lower() != 'identity':
@@ -144,7 +154,7 @@ def request_batch(client, cuts, deadline):
             provider_error = isinstance(error, RetryableResponse)
             detail = str(error) if provider_error else type(error).__name__
             if attempt == MAX_ATTEMPTS:
-                raise ValueError(f'Native evidence batch failed after {attempt} attempts ({detail})') from error
+                raise NativeEvidenceUnavailable(f'Native evidence batch failed after {attempt} attempts ({detail})') from error
             delay = retry_after_seconds(error.retry_after) if provider_error else 0
             if delay > MAX_RETRY_AFTER:
                 raise ValueError(f'RockDev {detail} Retry-After exceeds {MAX_RETRY_AFTER} seconds') from error
@@ -154,7 +164,7 @@ def request_batch(client, cuts, deadline):
             time.sleep(delay)
 
 
-def collect(client, cuts, destination, deadline):
+def collect(client, cuts, destination, deadline, *, staging=None):
     if not 0 < len(cuts) <= MAX_CUTS:
         raise ValueError(f'Expected between 1 and {MAX_CUTS} published cuts')
     for cut in cuts:
@@ -166,21 +176,34 @@ def collect(client, cuts, destination, deadline):
     if destination.exists():
         raise FileExistsError(destination)
     size = 0
-    with tempfile.NamedTemporaryFile(dir=destination.parent, prefix='.native-recordings-') as staged:
-        for offset in range(0, len(cuts), BATCH_SIZE):
-            for row in request_batch(client, cuts[offset:offset+BATCH_SIZE], deadline):
-                line = json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode() + b'\n'
-                size += len(line)
-                if size > MAX_EXPORT:
-                    raise ValueError('RockDev native evidence export exceeds its byte limit')
-                staged.write(line)
-        staged.flush()
-        os.fsync(staged.fileno())
-        remaining_time(deadline)
-        os.link(staged.name, destination)
+    if staging is not None and (staging.parent!=destination.parent or staging==destination):
+        raise ValueError('Native evidence staging must share its destination directory')
+    stream=(tempfile.NamedTemporaryFile(dir=destination.parent,prefix='.native-recordings-')
+            if staging is None else staging.open('xb'))
+    try:
+        with stream as staged:
+            for offset in range(0, len(cuts), BATCH_SIZE):
+                for row in request_batch(client, cuts[offset:offset+BATCH_SIZE], deadline):
+                    line = json.dumps(row, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode() + b'\n'
+                    size += len(line)
+                    if size > MAX_EXPORT:
+                        raise ValueError('RockDev native evidence export exceeds its byte limit')
+                    staged.write(line)
+            staged.flush()
+            os.fsync(staged.fileno())
+            remaining_time(deadline)
+            os.link(staged.name, destination)
+            directory=os.open(destination.parent,os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+    finally:
+        if staging is not None:
+            staging.unlink(missing_ok=True)
 
 
-def fetch_native_evidence(origin, token, ca, cuts, destination, deadline):
+def fetch_native_evidence(origin, token, ca, cuts, destination, deadline, *, staging=None):
     peer = urlsplit(origin)
     if (peer.scheme != 'https' or not peer.hostname or peer.path.rstrip('/') not in ('', '/api') or
             peer.username or peer.password or peer.query or peer.fragment):
@@ -188,4 +211,4 @@ def fetch_native_evidence(origin, token, ca, cuts, destination, deadline):
     with httpx.Client(base_url=origin.rstrip('/'), verify=ssl.create_default_context(cafile=ca),
                       headers={'authorization': 'Bearer '+token.read_text().strip()},
                       follow_redirects=False, trust_env=False) as client:
-        collect(client, cuts, destination, deadline)
+        collect(client, cuts, destination, deadline, staging=staging)

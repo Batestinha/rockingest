@@ -134,6 +134,23 @@ def score(args):
     }
 
 
+def publication_rows(result, owner):
+    records={s['record']['id']:s['record'] for s in owner['records']}
+    rows=[]
+    for entry in result['entries']:
+        cid=entry['climbId']
+        for view in entry['appearances']:
+            if not view['passed']:
+                continue
+            prep,={m['preparation']['verificationId'] for m in records[cid]['media'] if m.get('preparation')
+                   and m['sha256']==view['cleaned'] and m['preparation']['originalSha256']==view['original']}
+            rows.append(dict(climbId=cid,number=entry['number'],passed=True,preparation=prep,originalSha256=view['original'],
+                             cleanedSha256=view['cleaned'],
+                             publication={'revisionId':view['nativeRevision'],'sha256':view['publishedPngSha256']},
+                             nativeRecording={'recordingSha256':view['ownRecordingSha256']}))
+    return rows
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--gold", type=Path, default=CURRENT_BAIA_REFERENCE)
@@ -155,19 +172,6 @@ if __name__ == "__main__":
         if args.record_version!=result['sourceVersion']:
             raise ValueError('Selected version differs from the scored PDF')
         owner=load_json(args.snapshot)
-        records={s['record']['id']:s['record'] for s in owner['records']}
-        rows=[]
-        for entry in result['entries']:
-            cid=entry['climbId']
-            for view in entry['appearances']:
-                if not view['passed']:
-                    continue
-                prep,={m['preparation']['verificationId'] for m in records[cid]['media'] if m.get('preparation')
-                       and m['sha256']==view['cleaned'] and m['preparation']['originalSha256']==view['original']}
-                rows.append(dict(climbId=cid,number=entry['number'],passed=True,preparation=prep,originalSha256=view['original'],
-                                 cleanedSha256=view['cleaned'],
-                                 publication={'revisionId':view['nativeRevision'],'sha256':view['publishedPngSha256']},
-                                 nativeRecording={'recordingSha256':view['ownRecordingSha256']}))
-        record_views(args.record_version,result['photoReferenceSha256'],rows,owner)
+        record_views(args.record_version,result['photoReferenceSha256'],publication_rows(result,owner),owner)
     print(json.dumps({k: result[k] for k in ("engineeringSourceChecksPassed", "importsAtStart", "owner", "runner")}))
     raise SystemExit(0 if result["engineeringSourceChecksPassed"] else 1)
