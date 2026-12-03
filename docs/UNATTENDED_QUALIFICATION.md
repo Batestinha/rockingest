@@ -111,6 +111,22 @@ awaited verification. The database retained 206 verified drawing revisions
 and four queued drawing jobs. This trial ended during publication.
 [Recovered database and retained evidence](evidence/baia-control-host-observation-2026-12-03.json).
 
+The first halfway crash trial delivered a correct Baía guide and failed
+the recovery gate. The worker died after Rockexplorer accepted climb 71.
+Its replacement found the 71 owner heads and recovered the interrupted
+receipt under its original key. It also sent second revisions for 65
+previously accepted climbs. The receiver committed 206 deliveries for
+141 distinct climbs. Each repeated climb had the same fields, approvals
+and source. Reassembly changed the way it sent the shared region and
+parking records.
+
+The final receiver content passed all 797 field comparisons, the 34 mapped
+boulders, the named variant, and all 142 photo appearances and attributable
+native drawings. Twenty-two climbs had verified name omissions and the
+variant had a verified line omission. The strict crash scorer rejected
+the duplicate receipts. The 48-hour gate remained open.
+[Independent receiver audit, rejection and retained originals](evidence/baia-halfway-crash-base-2026-12-03.json).
+
 Three ordinary PDF upload cases exercised unfamiliar route panels. The
 original reader missed all three required holds. The first fix passed two
 and still attributed an entry from an unfamiliar block to the preceding

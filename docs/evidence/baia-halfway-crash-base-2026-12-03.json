@@ -1,0 +1,167 @@
+{
+  "engineeringTrial": "Ordinary Baía upload on an empty isolated receiver. The injector killed the Rockingest worker after the 71st actual HTTP contribution and before its producer acknowledgement. The supervisor launched the replacement without an engineer.",
+  "build": {
+    "rockingest": "69e9dfde",
+    "numberedPdfReader": "b5b7517ba654f8545f45c3bfda28dd6dbd9363e2ffd7c2027305e615648574de",
+    "assemblerSha256": "3623ca39d5aa18c5e8d79889d457e62d3dc00091b72db6697d14ae78aacb28b8",
+    "rockdevRenderCorrection": "cd6e6224"
+  },
+  "preIntake": {
+    "producer": {
+      "sources": 0,
+      "versions": 0,
+      "climbOutbox": 0
+    },
+    "owner": {
+      "records": 0,
+      "climbDeliveries": 0
+    },
+    "drawings": {
+      "topoLines": 0,
+      "drawingRevisions": 0
+    },
+    "observedAt": "2026-12-03T16:21:20.653536+00:00"
+  },
+  "delivery": {
+    "candidateSource": "69e9dfde",
+    "sourceId": "98093573-7bac-4d46-b9c6-a659a72f33d5",
+    "versionId": "e290a0c3-6ed0-42f4-8823-41c6a99f6a2a",
+    "sourceSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "ordinaryUploadHttpStatuses": [
+      200,
+      200,
+      200
+    ],
+    "uploadCompletedAt": "2026-12-03T16:21:21.19292+00:00",
+    "acceptedBeforeFault": {
+      "count": 70,
+      "sha256": "c72c821792c57367f748438eca13ac460b54b9cded39069cddd0f2d1b5f5cc21"
+    },
+    "lostCommit": {
+      "idempotencyKey": "5c0c1d79-f3dc-58e0-8984-6e8f702ed966",
+      "climbId": "3d5fb8e5-2962-5ec2-a9d5-a8c1e81c9d2f",
+      "revisionId": "221ea8d4-1f75-5bd7-b04b-0df95a344f34",
+      "revision": 1,
+      "operation": "UPSERT",
+      "payloadSha256": "2934247a6a9be4e6f3098bdfd946877a3e0a971858d7f03b26cd5e82644e877e"
+    },
+    "lostOwnerReceivedAt": "2026-12-03T16:30:54.864Z",
+    "lostOwnerRespondedAt": "2026-12-03T16:30:54.871605+00:00",
+    "processKilledAt": "2026-12-03T16:30:55.577210+00:00",
+    "replacementStartedAt": "2026-12-03T16:30:55.596690+00:00",
+    "exactLostReceiptDurablyAcknowledgedAt": "2026-12-03T16:34:43.418354+00:00",
+    "lostClimbTotalOwnerCommits": 1,
+    "ownerHeadsAtRestart": 71,
+    "finalDistinctClimbs": 141,
+    "finalOwnerCommits": 206,
+    "lastOwnerCommitAt": "2026-12-03T16:44:04.040Z",
+    "durableAcknowledgements": 206,
+    "supersededUnacceptedEnvelopes": 376,
+    "climbsWithSecondRevision": 65,
+    "secondRevisionsOnOriginal71": 65,
+    "repeatedPayloadsWithChangedTargetClimbRecord": 0,
+    "repeatedPayloadsWithChangedApprovals": 0,
+    "repeatedPayloadsWithChangedSources": 0,
+    "repeatedPayloadsWithChangedReleaseContext": 0,
+    "changedRecordsByKind": {
+      "REGION": 65,
+      "PARKING": 65
+    },
+    "changedFieldCounts": {
+      "REGION.sources": 7,
+      "PARKING.sectorIds": 60
+    },
+    "changedRecordPropertyCounts": {
+      "REGION.fields": 7,
+      "REGION.evidenceIds": 7,
+      "REGION.referenceRevision": 65,
+      "REGION.revision": 65,
+      "PARKING.fields": 60,
+      "PARKING.revision": 65
+    },
+    "provider": {
+      "attempts": 0,
+      "entries": 0,
+      "settledMicroUsd": 0,
+      "unsettled": 0
+    },
+    "completeAtCommit": 26,
+    "strictRecoveryPassed": false,
+    "strictRecoveryFailure": "duplicate climbId in owner commit receipts"
+  },
+  "publication": {
+    "checkedAt": "2026-12-03T17:05:11.792193+00:00",
+    "complete": 118,
+    "verifiedSourceNameOmissions": 22,
+    "verifiedVariantLineOmissions": 1,
+    "awaitingVerification": 0
+  },
+  "contentAudit": {
+    "mode": "After strict crash verification failed on duplicate commits, the existing receiver content comparator scored the published fields, lines, photos and native recordings independently. Its input snapshot started with 71 accepted climbs.",
+    "numberedClimbsCorrect": 140,
+    "numberedClimbsExpected": 140,
+    "fieldReferenceRows": 797,
+    "extraClimbs": 0,
+    "boulders": 34,
+    "mapsPassed": true,
+    "photoAppearances": 142,
+    "nativeDrawingAppearances": 142,
+    "contentPassed": true,
+    "namedVariant": "Americanóide",
+    "snapshotSha256": "6aaee76c0021f4eb7a152b921a2b2b7631f6de14731e7145be7c4ef7b42524a4",
+    "photosSha256": "57e895d0f8953ae71d073e92f11c5cddaa7f501e5546e4b99d6f02f174c49a0c"
+  },
+  "strictScore": {
+    "exitCode": 1,
+    "at": "2026-12-03T17:05:51.143417+00:00",
+    "nativeExported": true
+  },
+  "qualificationPassed": false,
+  "identicalReplay": "Skipped after the strict interrupted test failed.",
+  "resourceUse": {
+    "ownerRevisions": 206,
+    "finalVerifiedDrawingRevisions": 342,
+    "distinctGuidePhotoAppearances": 142,
+    "providerCalls": 0
+  },
+  "correctiveWork": {
+    "candidate": "513f2dc8b162f6dd3c85f21700507cb8fc09c473",
+    "baseUploadRegression": {
+      "climbs": 3,
+      "ownerCommits": 4,
+      "firstReplacementOperation": "assemble"
+    },
+    "candidateUploadRegression": {
+      "climbs": 3,
+      "ownerCommits": 3,
+      "firstReplacementOperation": "lookup exact pending key"
+    },
+    "otherFocusedTests": 21,
+    "capturedPairChallenge": {
+      "actualPairs": 65,
+      "basis": "simulated for legacy rows in this component challenge",
+      "checks": {
+        "stale later region reference on earlier snapshot": 65,
+        "reassembled region reference and captured sibling projection": 65,
+        "new source edition": 65,
+        "changed approvals": 65,
+        "changed reader or evidence": 65,
+        "missing legacy basis": 65,
+        "release or retire": 65,
+        "different head": 65,
+        "different receipt payload": 65,
+        "changed physical rock": 65,
+        "new parking sibling without owner agreement": 65,
+        "owner withdrew climb": 65
+      }
+    },
+    "handlingOldRows": "A writer without the new reader and source-evidence marker follows the original assembly path."
+  },
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-baia-halfway-crash-base-2026-12-03.tar.gz",
+    "sha256": "f6fe4cda3d6f470e257068e31668eeaec065b61a52c05e131d2fdaa491067166",
+    "bytes": 42145749,
+    "owner": "Rockingest qualification",
+    "retention": "Until a superseding qualification bundle preserves this failed recovery, the receipt identities, both source and owner snapshots, media, native recordings and independent measurements."
+  }
+}
