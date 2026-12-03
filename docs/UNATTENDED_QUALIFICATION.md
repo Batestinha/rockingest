@@ -89,6 +89,15 @@ including F and G shown on two views. The reference retained each reading
 and its page. Per-route geometry and locations still needed independent checks.
 [La Senda reference and archive](evidence/heldout-albarracin-senda-reference-2026-12-03.json).
 
+On the held-out Parking pages, the guide printed 107 in the sector header.
+The tables listed 100 lettered climbs, including an ungraded project, plus
+two named traverses and six alternate starts or finishes. Boulder 21 A had
+a map pin and a description. The other 99 lettered climbs appeared in
+annotated panels. Several photo grades differed from the table, including
+Aerolines in the action photograph on page 125. The reference preserved
+both readings for later comparison.
+[Parking table, map and photograph reference](evidence/heldout-albarracin-parking-reference-2026-12-03.json).
+
 The campaign proceeds through these acceptance checks.
 
 1. **Baía recovery control.** Run the known guide from an empty receiver.

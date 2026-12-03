@@ -1,0 +1,44 @@
+{
+  "sourceSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+  "scope": "Independent transcription and visual inventory of the Parking chapter on printed pages 118–129 of the frozen Albarracín excerpt.",
+  "counts": {
+    "printedSectorTotal": 107,
+    "printedHistogramInOrder": [
+      24,
+      46,
+      36,
+      1
+    ],
+    "numberedMapBoulders": 22,
+    "tableHeadings": 22,
+    "letteredTableClimbs": 100,
+    "ungradedLetteredProjects": 1,
+    "namedUnletteredVariations": 2,
+    "unletteredAlternateStartsOrFinishes": 6,
+    "gradedTableRowsIncludingVariants": 107,
+    "yellowCircuitLetterRows": 19,
+    "markedTopoPanels": 23,
+    "visibleRouteLetterOccurrences": 100,
+    "uniquePhotographedLetterKeys": 99,
+    "offFaceDirectionsAmongOccurrences": 8,
+    "routeQrBadges": 39,
+    "actionPhotographsWithNamedClimb": 2
+  },
+  "observations": [
+    "The chapter prints 107 and four histogram numbers. The tables have 100 lettered rows, including one ungraded project, two additional named traverses and six alternate starts or finishes. All eight additional rows have grades.",
+    "There are 99 distinct boulder/letter keys on the panels, including Boulder 12 A on its main face and as a direction on 12b. Boulder 21 A has a table row and a map pin, with no annotated panel in the chapter.",
+    "Boulder 11 E reads 7c in the table and 7C+ on the line. Boulder 16 C reads 6a+ in the table and 6B on the line. Aerolines is 7b in the table and 7B on the topo, with 7b+ in the p125 action caption.",
+    "Boulder 13 C and D have different letter-to-grade associations in the table and the drawing. On Boulder 20 the opposite traverses both read 7b in the table, and the drawing prints one 7B+ on the traverse strokes.",
+    "There are unlettered drawings including grade 4 on the left of Boulder 3 and a green no hands line on Boulder 7. Both have separate lettered lines elsewhere on the panel."
+  ],
+  "coverage": "Every table row, panel, route letter, printed grade token, route QR badge, map number and named action photograph in the chapter. Full-resolution route geometry, map georeferencing, and the complete held-out source still require independent checks. No import trial.",
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-heldout-parking-reference-2026-12-03.tar.gz",
+    "sha256": "899d6bc0531ed47fb00bfa991334ad07211920e9f773e06425a14ad4fd93f195",
+    "bytes": 8414591,
+    "members": 40,
+    "owner": "Rockingest independent qualification reference",
+    "retention": "Retain with this frozen Albarracín edition and future scores against it.",
+    "referenceSha256": "de5e631b10b761aeadf2ca85ed6814aef2095a2fbbd4cd38f1aa8a2d66d90132"
+  }
+}
