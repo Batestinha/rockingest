@@ -1,0 +1,123 @@
+{
+  "scope": "Em busca dos radicais Livres, Espinhaço number 12. Independent reader and source-side PostgreSQL comparisons before another ordinary URL run.",
+  "frozenReference": {
+    "path": "scripts/qualification/gold/cabo-espinhaco-two-pitch-12-v1.json",
+    "commit": "d0c9db982d513f5bd97df00892705d034d94ffe0",
+    "sha256": "013114a4457eb0d016323645770944a663ea9434c61a5e007e75776fbb8b81fd",
+    "toleranceAtWidth1000": 7
+  },
+  "readerBase": "6f42a338315c0e0b36033b9e1968ee5d9cf8a357",
+  "readerCandidate": "a18e091b5497ddaf272d03d0e06d5d2af71a4f69",
+  "campaignIntegration": "f75042d515841d298295be683ed3402d999deea9",
+  "scopeOfInputs": "Both byte-verified original photos, their captured captions in Portuguese and English and the normalized table row. The database test registered an ordinary section, represented the selected table as one excerpt and supplied both original photos as the image frames. It exercised the ordinary row, trace, pitch and source fact writers.",
+  "photoChecks": [
+    {
+      "slot": 6,
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "oldTargetLines": 0,
+      "newTargetLines": 1,
+      "identicalOtherLines": 10,
+      "worstDeviationAtWidth1000": 0.95,
+      "junctionAndTerminalErrorAtWidth1000": [
+        0.95,
+        0.376
+      ],
+      "allManualPointsInOrder": true,
+      "neighbouringBranchesExcluded": true,
+      "originalInkCoverage": 1.0,
+      "captionGrades": [
+        "6b+",
+        "6c+"
+      ],
+      "photographedGrades": [
+        "6b",
+        "6c+"
+      ]
+    },
+    {
+      "slot": 7,
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "oldTargetLines": 0,
+      "newTargetLines": 1,
+      "identicalOtherLines": 15,
+      "worstDeviationAtWidth1000": 3.157,
+      "junctionAndTerminalErrorAtWidth1000": [
+        3.157,
+        0.199
+      ],
+      "allManualPointsInOrder": true,
+      "neighbouringBranchesExcluded": true,
+      "originalInkCoverage": 1.0,
+      "captionGrades": [
+        "6b+",
+        "6c+"
+      ],
+      "photographedGrades": [
+        "6b",
+        "6c+"
+      ]
+    }
+  ],
+  "sourceDatabase": {
+    "before": {
+      "facts": 14,
+      "revisions": 14
+    },
+    "after": {
+      "facts": 41,
+      "revisions": 41
+    },
+    "beforeTraceStates": [
+      "blocked",
+      "blocked"
+    ],
+    "afterTraceStates": [
+      "verified",
+      "verified"
+    ],
+    "orderedPitchChildren": 2,
+    "pitchFactTypes": {
+      "source_grade_finding": 2,
+      "topo_line": 4,
+      "grade": 2,
+      "rock_photo": 4,
+      "pitch_order": 2,
+      "location_description": 2,
+      "grade_system": 2,
+      "subject_relation": 2,
+      "source_photo_grade": 4
+    },
+    "pitchGrades": [
+      "6b+",
+      "6c+"
+    ],
+    "photoGradeReadingsPerView": [
+      "6b",
+      "6c+"
+    ],
+    "twoIdenticalPasses": true,
+    "counts": {
+      "identified": 1,
+      "ownerReceipts": 0,
+      "allViewsChecked": 0
+    }
+  },
+  "initialTestSetup": "First database process exited before source registration because the checkout lacked the generated assembler. Both arms reran with the SHA-256 verified assembly bundle from the previous ordinary receiver.",
+  "assemblerSha256": "9095b46cbe5b04ceac3021b3a8f58738bcc3bb505644d7e61c89280889b2b9c3",
+  "lastOrdinaryEspinhaco": {
+    "guideReceipts": 77,
+    "expected": 102,
+    "targetReceipt": false,
+    "targetLastHold": "pending_work:line",
+    "number12SourceSubject": "0c26be1b-6296-546c-bc52-c28f17facc36"
+  },
+  "formalGateEligible": false,
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-repeated-two-pitch-12-2026-12-03.tar.gz",
+    "bytes": 8086416,
+    "sha256": "4d3d93d93be92b23dd497e85d24b14469b7699c870b6b5a8121e14ce9ef290da",
+    "members": 21,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with the versioned source reference and receiver acceptance for the repeated two-pitch reader."
+  }
+}

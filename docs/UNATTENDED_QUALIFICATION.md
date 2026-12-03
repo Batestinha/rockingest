@@ -276,6 +276,16 @@ evidence. The combined reader also preserved Ravina’s historical-panel holds
 when its modern views alone were made to pass.
 [Original measurements, trace accounting and Ravina regression](evidence/cabo-espinhaco-panorama-numerals-2026-12-03.json).
 
+On both original panoramas, the new reader followed the two pitches of
+Espinhaço 12, Em busca dos radicais Livres, through the intermediate station
+to the printed finish. The worst deviations were 0.950 and 3.157 pixels at
+a width of 1,000. The other 25 lines matched the previous reader byte for
+byte. In PostgreSQL the two blocked views acquired verified source traces.
+The pitch records preserved the table grades 6b+ and 6c+ and the photo grades
+6b and 6c+ on each original. Repeating the writes preserved every revision.
+The last ordinary intake still showed this climb awaiting a delivery receipt.
+[Originals, both reader results and PostgreSQL measurements](evidence/cabo-espinhaco-repeated-two-pitch-12-2026-12-03.json).
+
 The preceding Espinhaço station trial provided a starting order. Of 26 climbs
 without a receipt, ten were held solely for a line, seven for a line and
 name, five for a line and photograph, and four for the physical rock. The
