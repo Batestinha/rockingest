@@ -1,0 +1,606 @@
+{
+  "schema": "rockingest.original-photo-multipitch-station-trace.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "sector": "Espinhaço",
+  "sourceNumber": "12",
+  "name": "Em busca dos radicais Livres",
+  "tableType": "Multipitch",
+  "printedTableAndCaptionGrades": [
+    "6b+",
+    "6c+"
+  ],
+  "sourceNote": "Both bilingual tables and the four captions give 6b+, 6c+. On each numbered drawing the lower stroke reads 6b and the upper stroke reads 6c+. Retain each reading with its source.",
+  "measurement": "Hand-traced on each archived photograph. Coordinates are XY pixels at original resolution. The common pitch boundary is the intermediate slashed station. The second green 12 lies on the upper stroke before its terminal ring.",
+  "toleranceAtWidth1000": 7,
+  "languageRows": [
+    {
+      "language": "en",
+      "url": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+      "sha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+      "fields": {
+        "#": "12",
+        "Sub Sector": "Espinhaço",
+        "Route Name": "Em busca dos radicais Livres",
+        "Grade": "6b+, 6c+",
+        "Quality": "5",
+        "Style": "Adventure",
+        "Type": "Multipitch",
+        "Rock Type": "Granite",
+        "Opened by": "Carlos Pereira, José Carlos Sousa",
+        "Date": "6/25/05",
+        "Bolt Conditions": "Good",
+        "Rebolted": "Yes (Titanium 2022 LF)"
+      }
+    },
+    {
+      "language": "pt",
+      "url": "https://www.cabodaroca.pt/sectores/espinhaco",
+      "sha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+      "fields": {
+        "#": "12",
+        "Sub Sector": "Espinhaço",
+        "Route Name": "Em busca dos radicais Livres",
+        "Grade": "6b+, 6c+",
+        "Quality": "5",
+        "Style": "Adventure",
+        "Type": "Multipitch",
+        "Rock Type": "Granite",
+        "Opened by": "Carlos Pereira, José Carlos Sousa",
+        "Date": "6/25/05",
+        "Bolt Conditions": "Good",
+        "Rebolted": "Yes (Titanium 2022 LF)"
+      }
+    }
+  ],
+  "plates": [
+    {
+      "slot": 6,
+      "pixels": [
+        6587,
+        4392
+      ],
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "captions": [
+        {
+          "slug": "d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg",
+          "quote": "12\tEm busca dos radicais Livres\t6b+, 6c+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(6) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "21",
+            "language": "en"
+          }
+        },
+        {
+          "slug": "d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg",
+          "quote": "12\tEm busca dos radicais Livres\t6b+, 6c+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(6) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "21",
+            "language": "pt"
+          }
+        }
+      ],
+      "lowerNumber": [
+        5072,
+        2879
+      ],
+      "intermediateStation": [
+        4874,
+        2399
+      ],
+      "upperNumber": [
+        4630,
+        1857
+      ],
+      "terminalStation": [
+        4607,
+        1591
+      ],
+      "gradeOnStroke": [
+        {
+          "printedGrade": "6b",
+          "approximateTextCentre": [
+            4994,
+            2635
+          ]
+        },
+        {
+          "printedGrade": "6c+",
+          "approximateTextCentre": [
+            4870,
+            2324
+          ]
+        }
+      ],
+      "lowerPitchFromFoot": [
+        [
+          5072,
+          2879
+        ],
+        [
+          5069,
+          2840
+        ],
+        [
+          5060,
+          2810
+        ],
+        [
+          5048,
+          2780
+        ],
+        [
+          5038,
+          2745
+        ],
+        [
+          5033,
+          2709
+        ],
+        [
+          5018,
+          2674
+        ],
+        [
+          5002,
+          2642
+        ],
+        [
+          4979,
+          2598
+        ],
+        [
+          4961,
+          2566
+        ],
+        [
+          4941,
+          2532
+        ],
+        [
+          4918,
+          2496
+        ],
+        [
+          4902,
+          2462
+        ],
+        [
+          4889,
+          2430
+        ],
+        [
+          4874,
+          2399
+        ]
+      ],
+      "upperPitchFromIntermediateStation": [
+        [
+          4874,
+          2399
+        ],
+        [
+          4870,
+          2377
+        ],
+        [
+          4856,
+          2345
+        ],
+        [
+          4848,
+          2320
+        ],
+        [
+          4832,
+          2284
+        ],
+        [
+          4807,
+          2252
+        ],
+        [
+          4784,
+          2223
+        ],
+        [
+          4762,
+          2196
+        ],
+        [
+          4730,
+          2175
+        ],
+        [
+          4708,
+          2161
+        ],
+        [
+          4693,
+          2147
+        ],
+        [
+          4679,
+          2123
+        ],
+        [
+          4665,
+          2085
+        ],
+        [
+          4665,
+          2051
+        ],
+        [
+          4654,
+          2014
+        ],
+        [
+          4642,
+          1979
+        ],
+        [
+          4633,
+          1945
+        ],
+        [
+          4627,
+          1898
+        ],
+        [
+          4630,
+          1857
+        ],
+        [
+          4617,
+          1822
+        ],
+        [
+          4614,
+          1790
+        ],
+        [
+          4613,
+          1750
+        ],
+        [
+          4608,
+          1719
+        ],
+        [
+          4606,
+          1698
+        ],
+        [
+          4606,
+          1658
+        ],
+        [
+          4611,
+          1624
+        ],
+        [
+          4607,
+          1591
+        ]
+      ],
+      "excludedBranchPoints": [
+        [
+          4693,
+          1971
+        ],
+        [
+          4792,
+          2379
+        ],
+        [
+          4817,
+          1995
+        ],
+        [
+          4762,
+          1580
+        ]
+      ],
+      "nearbyDifferentStation": [
+        4693,
+        2082
+      ]
+    },
+    {
+      "slot": 7,
+      "pixels": [
+        4798,
+        3845
+      ],
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "captions": [
+        {
+          "slug": "d3d205_bd82928fe6cf46689178291d7fe71138~mv2.jpg",
+          "quote": "12\tEm busca dos radicais Livres\t6b+, 6c+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(7) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "22",
+            "language": "en"
+          }
+        },
+        {
+          "slug": "d3d205_bd82928fe6cf46689178291d7fe71138~mv2.jpg",
+          "quote": "12\tEm busca dos radicais Livres\t6b+, 6c+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(7) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "22",
+            "language": "pt"
+          }
+        }
+      ],
+      "lowerNumber": [
+        2988,
+        3237
+      ],
+      "intermediateStation": [
+        2709,
+        2279
+      ],
+      "upperNumber": [
+        2457,
+        1129
+      ],
+      "terminalStation": [
+        2512,
+        1042
+      ],
+      "gradeOnStroke": [
+        {
+          "printedGrade": "6b",
+          "approximateTextCentre": [
+            2921,
+            2737
+          ]
+        },
+        {
+          "printedGrade": "6c+",
+          "approximateTextCentre": [
+            2479,
+            1467
+          ]
+        }
+      ],
+      "lowerPitchFromFoot": [
+        [
+          2988,
+          3237
+        ],
+        [
+          2972,
+          3169
+        ],
+        [
+          2968,
+          3124
+        ],
+        [
+          2959,
+          3069
+        ],
+        [
+          2957,
+          3018
+        ],
+        [
+          2952,
+          2970
+        ],
+        [
+          2948,
+          2925
+        ],
+        [
+          2939,
+          2881
+        ],
+        [
+          2935,
+          2837
+        ],
+        [
+          2928,
+          2781
+        ],
+        [
+          2910,
+          2726
+        ],
+        [
+          2886,
+          2682
+        ],
+        [
+          2862,
+          2627
+        ],
+        [
+          2842,
+          2573
+        ],
+        [
+          2824,
+          2525
+        ],
+        [
+          2806,
+          2476
+        ],
+        [
+          2780,
+          2425
+        ],
+        [
+          2749,
+          2370
+        ],
+        [
+          2724,
+          2317
+        ],
+        [
+          2709,
+          2279
+        ]
+      ],
+      "upperPitchFromIntermediateStation": [
+        [
+          2709,
+          2279
+        ],
+        [
+          2687,
+          2215
+        ],
+        [
+          2678,
+          2164
+        ],
+        [
+          2676,
+          2113
+        ],
+        [
+          2673,
+          2056
+        ],
+        [
+          2660,
+          2011
+        ],
+        [
+          2629,
+          1961
+        ],
+        [
+          2596,
+          1907
+        ],
+        [
+          2563,
+          1852
+        ],
+        [
+          2541,
+          1812
+        ],
+        [
+          2514,
+          1764
+        ],
+        [
+          2492,
+          1717
+        ],
+        [
+          2470,
+          1668
+        ],
+        [
+          2452,
+          1615
+        ],
+        [
+          2448,
+          1564
+        ],
+        [
+          2450,
+          1509
+        ],
+        [
+          2452,
+          1456
+        ],
+        [
+          2457,
+          1401
+        ],
+        [
+          2466,
+          1348
+        ],
+        [
+          2474,
+          1297
+        ],
+        [
+          2470,
+          1266
+        ],
+        [
+          2461,
+          1235
+        ],
+        [
+          2457,
+          1199
+        ],
+        [
+          2457,
+          1168
+        ],
+        [
+          2457,
+          1129
+        ],
+        [
+          2474,
+          1078
+        ],
+        [
+          2512,
+          1042
+        ]
+      ],
+      "excludedBranchPoints": [
+        [
+          2607,
+          1764
+        ],
+        [
+          2627,
+          1454
+        ],
+        [
+          2558,
+          2144
+        ],
+        [
+          2957,
+          1637
+        ]
+      ],
+      "nearbyDifferentStation": [
+        2607,
+        1764
+      ],
+      "overprintedJunction": {
+        "widthBracket": [
+          [
+            2448,
+            1235
+          ],
+          [
+            2463,
+            1235
+          ]
+        ],
+        "meaning": "Two neighbouring green strokes meet beneath red bolt symbols. The ink separates above and below this short interval. Both edges are inside the reference tolerance."
+      }
+    }
+  ]
+}
