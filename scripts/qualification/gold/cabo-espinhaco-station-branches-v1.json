@@ -1,0 +1,44 @@
+{
+  "schema": "rockingest.original-photo-station-branches.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "toleranceAtWidth1000": 9,
+  "coordinates": "Native original JPEG pixels, origin top left. The path follows the green centre line from lower ring to upper ring. The numeral and the white grade are separate observations. Measured from the original photos before changing the reader.",
+  "place": "Espinhaço",
+  "routes": {
+    "28": {"name": "Telefuncken", "grade": "7b"},
+    "29": {"name": "Espuma branca", "grade": "6a"}
+  },
+  "plates": [
+    {
+      "slot": 7,
+      "pixels": [4798,3845],
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "routes": {
+        "28": {
+          "number": [2923,791], "gradeCentre": [2912,603],
+          "path": [[2904,941],[2912,911],[2914,878],[2921,850],[2932,833],[2930,812],[2923,791],[2903,771],[2874,718],[2855,680],[2849,661],[2851,647],[2867,612],[2871,590],[2869,579],[2860,562],[2845,522],[2834,480],[2828,449],[2817,423],[2794,379],[2775,331]]
+        },
+        "29": {
+          "number": [3007,878], "gradeCentre": [3166,733],
+          "path": [[2904,941],[2930,930],[2962,915],[2978,893],[3007,878],[3037,875],[3065,880],[3080,880],[3085,875],[3093,855],[3104,838],[3122,823],[3161,797],[3196,759],[3227,728],[3236,704],[3246,687],[3267,666],[3290,619],[3308,587],[3330,563]]
+        }
+      }
+    },
+    {
+      "slot": 6,
+      "pixels": [6587,4392],
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "routes": {
+        "28": {
+          "number": [4777,1421], "gradeCentre": [4788,1336],
+          "path": [[4761,1579],[4765,1553],[4768,1527],[4777,1501],[4777,1486],[4771,1459],[4777,1421],[4762,1393],[4763,1379],[4771,1355],[4768,1330],[4754,1301],[4736,1266],[4713,1225],[4699,1182]]
+        },
+        "29": {
+          "number": [4839,1520], "gradeCentre": [4959,1444],
+          "path": [[4761,1579],[4782,1559],[4813,1534],[4839,1520],[4869,1515],[4886,1497],[4911,1480],[4950,1454],[4983,1431],[4993,1407],[5004,1390],[5016,1396],[5033,1369]]
+        }
+      }
+    }
+  ],
+  "junctions": "The two green lines depart at the lower station alongside green 16, red and orange routes. The upper station of 29 also receives the red line numbered 30. The green 28 and red 26/27 finish at different stations."
+}

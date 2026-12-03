@@ -26,7 +26,7 @@ COPY engine/requirements.txt /app/requirements.txt
 RUN python -m pip install --no-cache-dir -r requirements.txt
 COPY engine /app/engine
 COPY scripts/qualification/foreground_*.py scripts/qualification/numbered_*.py scripts/qualification/dashed_line_graph.py scripts/qualification/shared_route_sections.py scripts/qualification/source_route_graph.py scripts/qualification/solid_web_lines.py scripts/qualification/read_sector_website.py scripts/qualification/read_website_photos.py /app/readers/
-COPY scripts/qualification/website_clean_photo.py scripts/qualification/website_entry_inventory.py scripts/qualification/website_illustrations.py scripts/qualification/website_linked_map.py scripts/qualification/website_panorama.py scripts/qualification/website_photo_sources.py scripts/qualification/website_pitch_records.py scripts/qualification/website_pitch_topo.py scripts/qualification/website_pitch_views.py scripts/qualification/website_printed_grades.py scripts/qualification/website_rock_faces.py scripts/qualification/website_single_pitch.py scripts/qualification/website_station_symbols.py scripts/qualification/website_unlocated.py scripts/qualification/website_unnamed.py /app/readers/
+COPY scripts/qualification/website_*.py /app/readers/
 COPY --from=climb-assembly /assembly-input/packages/climb-assembly/dist/assembler.mjs /app/engine/rockingest_engine/assembly/assembler.mjs
 COPY workers/ingestion/src/climbing_ingest_worker /app/adapters/climbing_ingest_worker
 COPY workers/web_capture/src/climbing_web_capture /app/adapters/climbing_web_capture

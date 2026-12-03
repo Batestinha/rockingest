@@ -24,6 +24,40 @@ BAIETA="41a1d69a26baca2231548fea80032554dd3675ad33d0769e23cfd9e70ba5df44"
 MOEDINHAS="22ee52e6503691c8361046137a4f15b40217207f544056769e091df9cf1333c4"
 TARGETS={("Moedinhas","9"),("Moedinhas","4")}
 STATION_LINES="33503e14af6b7183793d35592b5d7a0df4507a1b66103e2325eb2ef917dad867"
+STATION_BRANCHES="b705858cc5572e267205df2d3852e165405a27ece93c9a63354fcc926d402c32"
+
+
+def branch_source_check(version, subject, spec):
+    """Compare the approved numeral and grade citations to their native source positions."""
+    from numbered_web_photo import verified_number
+    from rockingest_engine import climb_assembly
+    from rockingest_engine.db import connect
+    with connect() as db:
+        rows=climb_assembly.approved_rows(db,version,subjects=[subject],revision_ids=True)
+        facts=db.execute("""SELECT id,payload FROM source_fact_revisions WHERE id=ANY(%s::uuid[])
+            AND payload->>'field' IN ('rock_photo','source_photo_grade')""",([r["revision_id"] for r in rows],)).fetchall()
+    errors={}
+    for row in facts:
+        fact=row["payload"]
+        locator=fact["citation"]["locator"]
+        if (locator.get("sourceOriginalSha256"),locator.get("printedLabel"))!=(spec["originalSha256"],spec["number"]):
+            continue
+        if fact["field"]=="rock_photo":
+            marks=[m for m in locator.get("numeralEvidence",[]) if m["label"]==spec["number"] and
+                   m["colour"]=="green" and verified_number(m)]
+            if len(marks)!=1:
+                continue
+            point=[marks[0]["x"],marks[0]["y"]]
+            key="numberCentre"
+        else:
+            if fact["value"]!=spec["grade"]:
+                continue
+            region=locator["region"]
+            point=[region["x"]+region["width"]/2,region["y"]+region["height"]/2]
+            key="gradeCentre"
+        error=np.linalg.norm(np.asarray(point)*spec["pixels"]-spec[key])*1000/spec["pixels"][0]
+        errors[key]=dict(errorAtWidth1000=round(float(error),3),acceptedRevision=str(row["id"]))
+    return dict(observed=errors,passed=len(errors)==2 and all(r["errorAtWidth1000"]<=9 for r in errors.values()))
 
 
 def complete_station_publication(rows):
@@ -124,6 +158,19 @@ def controls(batch="receipt-recovery"):
     html=sealed(root/"cabo-frozen-html-20261129.json","7af88814ea9e35e312596de723b04deefda7512b6caa47205a1079a124e261e5")
     if batch=="station-contact":
         return guide["sourceArchiveSha256"],station_controls(root,html,guide["sourceArchiveSha256"])
+    if batch=="station-branches":
+        frozen=sealed(root/"cabo-espinhaco-station-branches-v1.json",STATION_BRANCHES)
+        if frozen["sourceArchiveSha256"]!=guide["sourceArchiveSha256"]:
+            raise ValueError("Station measurements belong to a different edition")
+        specs=[{**s,"comparisonReference":s.get("comparisonReference",PHOTO_KEY)}
+               for s in embedded_controls(html,continuous=True) if s["number"] in ("8","26","27")]
+        for plate in frozen["plates"]:
+            for number,route in plate["routes"].items():
+                specs.append(dict(place=frozen["place"],slot=plate["slot"],number=number,localNumber=number,
+                            originalSha256=plate["originalSha256"],pixels=plate["pixels"],numberCentre=route["number"],
+                            gradeCentre=route["gradeCentre"],points=(np.array(route["path"])*1000/plate["pixels"][0]).tolist(),
+                            comparisonReference=STATION_BRANCHES,**frozen["routes"][number]))
+        return frozen["sourceArchiveSha256"],specs
     if batch in ("embedded-legend","embedded-pigment"):
         specs=embedded_controls(html,continuous=batch=="embedded-pigment")
         if batch=="embedded-pigment":
@@ -306,7 +353,7 @@ def audit(args):
         local_number=spec.get("localNumber",number)
         row={"place":place,"number":local_number,"slot":spec["slot"],"originalSha256":spec["originalSha256"],
              "climbId":cid,"received":cid in latest,"passed":False}
-        if batch in ("embedded-legend","embedded-pigment"):
+        if batch in ("embedded-legend","embedded-pigment","station-branches"):
             row["catalogueNumber"]=number
             row["comparisonReference"]=spec.get("comparisonReference",PHOTO_KEY)
         rows.append(row)
@@ -316,6 +363,12 @@ def audit(args):
         row.update(payloadSha256=latest[cid]["payloadSha256"],revisionId=heads[cid]["revision_id"],newAtReceiver=cid not in prior)
         try:
             rec=records[cid]
+            if spec.get("comparisonReference")==STATION_BRANCHES:
+                row["sourceCheck"]=branch_source_check(ledger["versionId"],e["subjectId"],spec)
+                row["sourceCheck"]["pitchCount"]=rec["route"]["statedPitchCount"]
+                if not row["sourceCheck"]["passed"] or rec["route"]["statedPitchCount"] is not None:
+                    row["issue"]="unverified_source_markings_or_pitch_count"
+                    continue
             parent=records[rec["parentId"]]
             omitted={o["element"] for o in rec["climb"]["omissions"] if o.get("assessmentId") and o["sourceSha256"]==archive}
             expected_name=spec["name"]
@@ -383,7 +436,7 @@ def audit(args):
                     row["photographicCleanup"]=compare_clean(printed,repaired,spec)
             frame=np.array([1000,round(1000*size[1]/size[0])])
             path=np.asarray([[p["x"],p["y"]] for p in draw["points"]])*frame
-            if batch in ("embedded-legend","embedded-pigment"):
+            if batch in ("embedded-legend","embedded-pigment","station-branches"):
                 candidates=measured_paths(spec,original)
                 if not candidates:
                     row["issue"]="independent_reference_partial"
@@ -434,8 +487,7 @@ def audit(args):
         milestone=(ledger["received"]>=72 and ledger["allViewsChecked"]>=23 and fresh==required and
                    complete_station_publication(rows) and
                    sum(records[c]["kind"]=="PITCH" for c in heads)==14 and station["passed"])
-    if batch in ("embedded-legend","embedded-pigment"):
-        keys=source_checks(ledger)
+    if batch in ("embedded-legend","embedded-pigment","station-branches"):
         prior_pitches={cid for cid in prior_ids if old[cid]["kind"]=="PITCH"}
         current_pitches={cid for cid in heads if records[cid]["kind"]=="PITCH"}
         if not args.baseline_receipts:
@@ -447,13 +499,23 @@ def audit(args):
         lineage=dict(priorReceiptCount=len(earlier),preservedPriorReceipts=len(earlier & current),
                      priorPitchChildren=len(prior_pitches),preservedPriorPitchIds=len(prior_pitches & current_pitches))
         fresh={v["climbId"] for v in ledger["entries"] if v["ownerReceipt"] and v["climbId"] not in prior}
-        milestone=(len(fresh)>=2 and ledger["received"]>=74 and ledger["allViewsChecked"]>=25 and
-                   any(v["climbId"] in fresh and v["allViewsChecked"] for v in ledger["entries"]) and
-                   unchanged>=118 and keys["passed"] and len(earlier)==435 and earlier<=current
-                   and len(prior_pitches)==14 and prior_pitches<=current_pitches)
-    reference={"station-contact":STATION_LINES,"rocks-and-sheets":ROCKS,"receipt-recovery":GUIDE,"embedded-legend":PHOTO_KEY,"embedded-pigment":PHOTO_KEY}[batch]
+        if batch=="station-branches":
+            claimed=[r for r in rows if r.get("comparisonReference")==STATION_BRANCHES]
+            milestone=(len(claimed)==4 and all(r["passed"] and r["climbId"] in fresh and live[r["climbId"]]["allViewsChecked"]
+                       for r in claimed) and all(r["passed"] for r in rows) and ledger["identified"]==102
+                       and ledger["received"]>=76 and ledger["allViewsChecked"]>=27 and len(prior)==74
+                       and len(prior_full)==25 and unchanged>=123 and len(earlier)==500 and earlier<=current
+                       and len(prior_pitches)==14 and prior_pitches<=current_pitches)
+        else:
+            keys=source_checks(ledger)
+            milestone=(len(fresh)>=2 and ledger["received"]>=74 and ledger["allViewsChecked"]>=25 and
+                       any(v["climbId"] in fresh and v["allViewsChecked"] for v in ledger["entries"]) and
+                       unchanged>=118 and keys["passed"] and len(earlier)==435 and earlier<=current
+                       and len(prior_pitches)==14 and prior_pitches<=current_pitches)
+    reference={"station-contact":STATION_LINES,"station-branches":STATION_BRANCHES,"rocks-and-sheets":ROCKS,"receipt-recovery":GUIDE,"embedded-legend":PHOTO_KEY,"embedded-pigment":PHOTO_KEY}[batch]
     return {"reference":reference,"sourceArchiveSha256":archive,"checked":rows,"received":ledger["received"],
             **({"embeddedPhotoKey":keys,"lineage":lineage} if batch in ("embedded-legend","embedded-pigment") else {}),
+            **({"lineage":lineage} if batch=="station-branches" else {}),
             **({"continuousPigmentReference":PIGMENT} if batch=="embedded-pigment" else {}),
             **({"captionAndLocationReference":CAPTION_FACES,"stationReadings":station} if batch=="station-contact" else {}),
             **({"additionalPanoramaReference":PERDIDO_PANORAMA,"additionalPanoramaViews":additional} if batch=="rocks-and-sheets" else {}),
@@ -475,7 +537,7 @@ if __name__=="__main__":
         p.add_argument("--"+key,required=True)
     p.add_argument("--baseline-receipts",type=Path)
     p.add_argument("--record-version")
-    p.add_argument("--batch",choices=("receipt-recovery","rocks-and-sheets","station-contact","embedded-legend","embedded-pigment"),default="receipt-recovery")
+    p.add_argument("--batch",choices=("receipt-recovery","rocks-and-sheets","station-contact","station-branches","embedded-legend","embedded-pigment"),default="receipt-recovery")
     args=p.parse_args()
     result=audit(args)
     args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
