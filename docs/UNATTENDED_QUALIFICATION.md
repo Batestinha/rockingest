@@ -43,6 +43,11 @@ moving, inspect the pending operation, dependency and retry deadline. End
 an attempt at a terminal hold or its declared observation limit and record
 the evidence before changing the implementation.
 
+Keep the reference independent of the importer. When the original shows a
+reference error, preserve the old score, explain the correction with a page
+or photo citation, and version the new reference. Score a new candidate on
+the same frozen inputs as its predecessor so the change can be attributed.
+
 The campaign proceeds through these acceptance checks.
 
 1. **Baía recovery control.** Run the known guide from an empty receiver.
@@ -56,6 +61,10 @@ The campaign proceeds through these acceptance checks.
    and 102 climbs verified on every expected view. Use Ravina's recorded
    first pass to test whether shared defects recur. Run the exact passing
    revision on the reserved Ponta Atlântica sector before tuning on it.
+   Exercise URL acquisition from an empty source registry and archive as
+   well. Submit the publisher URL and verify discovery, fetched documents
+   and images, the sealed edition, and its resulting climbs. An archive
+   replay measures the processing stages after acquisition.
 3. **Formal qualification.** Finish independent whole-source references for
    Cabo da Roca and the held-out Albarracín PDF. Freeze the references and
    candidate before intake. Start the 48-hour clock at the first ordinary
