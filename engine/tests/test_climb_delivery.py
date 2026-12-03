@@ -22,7 +22,7 @@ from rockingest_engine import climb_readiness as readiness, fact_revisions, blob
 from rockingest_engine import climb_reporting
 from rockingest_engine import climb_topos
 from rockingest_engine import knowledge
-from rockingest_engine.db import connect, uid, digest, add_unit
+from rockingest_engine.db import connect, uid, digest, add_unit, foreground_unit
 import test_engine as fixtures
 import test_reviewed_delivery as reviewed
 
@@ -963,17 +963,17 @@ class ClimbDeliveryTests(unittest.TestCase):
                            (f['version'],recovery.repair_key(root,'review'))).fetchall()
             self.assertEqual(len(new),1);self.assertEqual(new[0]['input']['cleanupRootKey'],root)
 
-    def candidate(self,f):
+    def candidate(self,f,photos=()):
         with connect() as db:
             rows=assembly.approved_rows(db,f['version'])
             version=db.execute('SELECT * FROM versions WHERE id=%s',(f['version'],)).fetchone()
         owner={'sourceId':f['source'],'records':[],'boundaryRecords':[],'aliases':[],'heads':[],'imports':[]}
         raw=[{'sequence':i+1,'receivedAt':r['created_at'].isoformat(),'fact':{**r['payload'],'approval':{'kind':'fact_decision'}}} for i,r in enumerate(rows)]
         candidates=assembly.compiler('assemble',{'sourceId':f['source'],'rows':raw,'snapshot':owner,
-            'settledSubjectIds':sorted({r['payload']['sourceSubjectId'] for r in rows}),'pendingMediaSubjects':[],'photos':[]})
+            'settledSubjectIds':sorted({r['payload']['sourceSubjectId'] for r in rows}),'pendingMediaSubjects':[],'photos':list(photos)})
         candidate=next(c for c in candidates if c['subjectId']==f['subject'])
         candidate['evidenceRevisionIds']=sorted(str(r['revision_id']) for r in rows)
-        candidate['mediaSha256']=fact_revisions.wire_digest([])
+        candidate['mediaSha256']=fact_revisions.wire_digest(list(photos))
         return version,rows,owner,candidate
 
     def receive_pending_partial(self, db, version_id, owner):
@@ -1495,21 +1495,27 @@ class ClimbDeliveryTests(unittest.TestCase):
         self.assertEqual(assets.associated_photo(line,[photo],{'climb':'rock'},{'rock':'sector'}),photo)
 
     def test_absence_requires_closed_capture_and_every_independent_verification(self):
-        f=self.fixture();version,rows,owner,candidate=self.candidate(f);identifier=uid()
+        with patch.object(reviewed, 'add_unit', foreground_unit):
+            f = self.fixture()
+        version, _, _, candidate = self.candidate(f)
+        candidate['_foreground'] = True
+        identifier = uid()
         with connect() as db:
             self.assertIsNone(assessment.omissions(db,{**version,'capture_closed':False},candidate,identifier))
             self.assertIsNone(db.execute("SELECT 1 FROM units WHERE version_id=%s AND kind='climb_assess'",(f['version'],)).fetchone())
-            self.assertIsNone(assessment.omissions(db,version,candidate,identifier))
+            outstanding = {}
+            self.assertIsNone(assessment.omissions(db,version,candidate,identifier,outstanding=outstanding))
+            self.assertEqual(outstanding['line'], 'Line assessment is waiting for its photograph')
             units=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess' ORDER BY id",(f['version'],)).fetchall()
             # A line is never asked while its photograph is missing: it follows from that verdict.
             asked=[e for e in candidate['missing'] if not (e=='line' and 'photograph' in candidate['missing'])]
             self.assertEqual(sorted(u['input']['elements'][0] for u in units),sorted(asked))
             for unit in units:
                 result={'assessments':[{'element':element,'status':'ABSENT','reason':'Synthetic original does not supply this element','pageIds':[f['page']]} for element in unit['input']['elements']]}
-                assessment.commit(db,unit,result)
+                assessment.commit(db,unit,result,dispatch=False)
                 self.assertIsNone(assessment.omissions(db,version,candidate,identifier))
                 verify=db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",(f['version'],unit['input_key'])).fetchone()
-                assessment.commit(db,verify,result)
+                assessment.commit(db,verify,result,dispatch=False)
             settled={item['element']:item for item in assessment.omissions(db,version,candidate,identifier)}
             self.assertEqual(set(settled),{'photograph','line'})
             self.assertTrue(settled['line']['reason'].startswith('Derived'),'a derived line is never shown as its own verdict')
@@ -1573,6 +1579,158 @@ class ClimbDeliveryTests(unittest.TestCase):
                 self.assertEqual(requirement_state(), {'state': 'absent', 'reason': None, 'receipt': {
                     'verificationId': str(verify['id']), 'evidenceSha256': receipt['evidenceSha256'],
                     'assessment': receipt['assessments'][0]}})
+
+    def test_partial_omission_proofs_clear_only_verified_work_in_status_and_never_partially_seal(self):
+        with patch.object(reviewed, 'add_unit', foreground_unit):
+            f = self.fixture(named=False)
+        photo = uid()
+        photos = [{'subjectId': f['subject'], 'drawing': None, 'media': {
+            'id': photo, 'assetId': photo, 'kind': 'PHOTO', 'status': 'READY', 'provider': 'CATALOG',
+            'sha256': f['sha'], 'byteSize': 100, 'mimeType': 'image/jpeg', 'revision': 1, 'problemIds': [],
+            'preparation': {'schemaVersion': 1, 'owner': 'ROCKINGEST', 'recipe': 'topo-cleanup-v1',
+                'sourceId': f['source'], 'sourceDocumentId': f['version'], 'sourcePages': [1],
+                'originalSha256': f['sha'], 'outputSha256': f['sha'], 'lineMatchingSha256': f['sha'],
+                'cleanupId': uid(), 'verificationId': uid(), 'outcome': 'ALREADY_CLEAN',
+                'reason': 'Fixture photograph has no drawn lines'}}}]
+        version, rows, owner, original = self.candidate(f, photos)
+        original['_foreground'] = True
+        self.assertEqual(set(original['missing']), {'name', 'line'})
+
+        map_ids = {r['id'] for r in original['records'] if r['fields']['kind'] in ('SECTOR', 'AREA', 'REGION')
+                   and not r['fields']['generated']}
+        self.assertTrue(map_ids)
+        map_errors = ['container_map_assessment_pending:' + identifier for identifier in map_ids]
+        with connect() as db:
+            def outbox():
+                return db.execute('SELECT * FROM climb_outbox WHERE version_id=%s', (f['version'],)).fetchall()
+
+            def stage(*expected, source_version=version, maps_pending=False):
+                candidate = copy.deepcopy(original)
+                assembly.persist_candidate(db, source_version, candidate, rows, owner, schedule_delivery=False)
+                wanted = sorted([*('pending_work:' + element for element in expected), *(map_errors if maps_pending else [])])
+                self.assertEqual(candidate['errors'], wanted, candidate.get('assemblyFailure'))
+                if expected:
+                    self.assertEqual(candidate['records'][0]['fields']['climb']['omissions'], [])
+                    self.assertEqual(outbox(), [])
+                    issue, = climb_reporting.summary(db, f['source'], f['version'])['issues']
+                    self.assertEqual(issue['reasons'], wanted)
+                    self.assertEqual({r['element'] for r in candidate['pendingWork']}, set(expected))
+                return candidate
+
+            def unit(kind, element):
+                return db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s AND input->\'elements\'=%s',
+                                  (f['version'], kind, Jsonb([element]))).fetchone()
+
+            def absent(element):
+                return {'assessments': [{'element': element, 'status': 'ABSENT',
+                        'reason': 'The complete synthetic original does not supply this element', 'pageIds': [f['page']]}]}
+
+            first = stage('name', 'line', maps_pending=True)
+            map_assess = db.execute("""SELECT * FROM units WHERE version_id=%s AND kind='climb_assess'
+                AND input->'elements'='["guidebook_map"]'::jsonb""",(f['version'],)).fetchall()
+            self.assertEqual({u['input']['climb']['id'] for u in map_assess}, map_ids)
+            for u in map_assess:
+                assessment.commit(db, u, absent('guidebook_map'), dispatch=False)
+                check = db.execute("""SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence'
+                    AND input_key=%s""",(f['version'],u['input_key'])).fetchone()
+                assessment.commit(db, check, absent('guidebook_map'), dispatch=False)
+            name = absent('name')
+            assessment.commit(db, unit('climb_assess', 'name'), name, dispatch=False)
+            proposal = stage('name', 'line')
+            verify = unit('climb_verify_absence', 'name')
+            assessment.commit(db, verify, name, dispatch=False)
+            receipt = unit('climb_verify_absence', 'name')['receipt']
+            stage('line')
+            self.assertEqual({r['reason'] for r in first['pendingWork']}, {'Source absence assessment is pending'})
+            self.assertIn('Independent source absence verification is pending',
+                          [r['reason'] for r in proposal['pendingWork'] if r['element'] == 'name'])
+            opened = stage('name', 'line', source_version={**version, 'capture_closed': False}, maps_pending=True)
+            self.assertEqual({r['reason'] for r in opened['pendingWork']}, {'Source capture is still open'})
+            with db.transaction(force_rollback=True):
+                db.execute('UPDATE units SET receipt=%s WHERE id=%s',
+                           (Jsonb({**receipt, 'evidenceSha256': 'f' * 64}), verify['id']))
+                stale = stage('name', 'line')
+                self.assertIn('Independent verification does not match the current originals',
+                              [r['reason'] for r in stale['pendingWork'] if r['element'] == 'name'])
+            stage('line')
+            line = absent('line')
+            assessment.commit(db, unit('climb_assess', 'line'), line, dispatch=False)
+            assessment.commit(db, unit('climb_verify_absence', 'line'), line, dispatch=False)
+            stage()
+            stage()
+            envelope, = outbox()
+            self.assertEqual(envelope['state'], 'pending')
+            omissions = envelope['payload']['records'][0]['fields']['climb']['omissions']
+            self.assertEqual({r['element'] for r in omissions}, {'name', 'line'})
+            self.assertIn(str(verify['id']), {r['assessmentId'] for r in omissions})
+            with patch.object(assets, 'photos', return_value=(photos, [])):
+                self.receive_pending_partial(db, f['version'], owner)
+            accepted, = outbox()
+            self.assertEqual(accepted['state'], 'delivered')
+
+    def test_foreground_shared_photo_creates_and_verifies_only_durable_units(self):
+        from rockingest_engine import climb_omission_evidence
+
+        with patch.object(reviewed, 'add_unit', foreground_unit):
+            f = self.fixture()
+        version, _, _, candidate = self.candidate(f)
+        candidate['_foreground'] = True
+        member = f['subject']
+        elements = list(climb_omission_evidence.SHARED_PHOTO_ELEMENTS)
+        with connect() as db:
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (f['page'],)).fetchone()
+            group = {'shared': {'id': uid(), 'climbId': member, 'name': 'Fixture sector',
+                      'climbs': [{'id': member}], 'subjects': {member: [member]}},
+                     'subjectIds': [member], 'pages': [page], 'own': [f['page']]}
+
+            def settle():
+                return assessment.shared_photo_omissions(db, version, candidate, group, elements)
+
+            self.assertEqual(settle(), ([], set(elements), set()))
+            answer = {'assessments': [{'climbId': member, 'element': element, 'status': 'ABSENT',
+                      'reason': 'No matching photograph or line is present', 'where': '',
+                      'pageIds': [f['page']]} for element in elements]}
+            identifiers = {}
+            for kind in ('climb_assess', 'climb_verify_absence'):
+                u, = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s',
+                                (f['version'], kind)).fetchall()
+                identifiers[kind] = str(u['id'])
+                assessment.commit(db, u, answer, dispatch=False)
+            for _ in range(2):
+                proofs, waiting, fallback = settle()
+                self.assertEqual((waiting, fallback), (set(), set()))
+                self.assertEqual({p['element'] for p in proofs}, set(elements))
+                self.assertEqual({p['assessmentId'] for p in proofs}, {identifiers['climb_verify_absence']})
+            observed = {'assessments': [
+                ({**a, 'status': 'PRESENT', 'where': 'Numbered image on original page'} if a['element']=='line' else a)
+                for a in answer['assessments']]}
+            with db.transaction(force_rollback=True), patch.object(assessment, 'recover_missing') as recovery:
+                assessment.commit(db, u, observed, dispatch=False)
+                _, waiting, _ = settle()
+                self.assertIn('line', waiting)
+                recovery.assert_not_called()
+
+    def test_unbound_name_originals_do_not_erase_the_independent_line_question(self):
+        from rockingest_engine import climb_omission_evidence
+
+        with patch.object(reviewed, 'add_unit', foreground_unit):
+            f = self.fixture(named=False)
+        version, _, _, candidate = self.candidate(f)
+        # Only an ancestor's context is available. It can scope a line
+        # assessment but does not attribute a name reading to this climb.
+        self.add_fact({**f, 'subject': f['sector'], 'subject_kind': 'sector'},
+                      'source_description', 'The original describes climbing lines in this sector')
+        candidate.update(missing=['name', 'line'], dependencies=[f['sector']], _foreground=True)
+        with connect() as db:
+            questions = climb_omission_evidence.questions(db, version, candidate)
+            self.assertEqual(len(questions), 1)
+            question, = questions
+            self.assertEqual(question['elements'], ['line'])
+            self.assertEqual(question['subjectIds'], [f['sector']])
+            outstanding = {}
+            self.assertIsNone(assessment.omissions(db, version, candidate, outstanding=outstanding))
+            self.assertEqual(outstanding, {'name': 'Source originals are not bound to this element',
+                                          'line': 'Source absence assessment is pending'})
 
     def test_present_or_unresolved_evidence_never_becomes_an_omission(self):
         f=self.fixture();version,rows,owner,candidate=self.candidate(f);identifier=uid()

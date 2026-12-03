@@ -259,7 +259,8 @@ def assemble(source, version, owner, readings, observations, verified_appearance
         holds.append({"subjectId":item["subjectId"], "climbId":item["id"],
                       "assemblyId":stable_id(version,item["id"],item["dependencySha256"],climb_assembly.RECIPE),
                       "parentRecordId":own["fields"].get("parentId") if own else None,
-                      "errors":item["errors"], "missing":item["missing"]})
+                      "errors":item["errors"], "missing":item["missing"],
+                      **({"pendingWork":item["pendingWork"]} if item.get("pendingWork") else {})})
     return {"approvedRevisions":len(rows), "settledSubjects":len(settled), "compiledClimbs":len(candidates),
             "assemblyErrors":dict(Counter(reason.split(":")[0] for item in holds for reason in item["errors"])),
             "missingElements":dict(Counter(reason for item in holds for reason in item["missing"]))}, holds

@@ -862,6 +862,8 @@ def run(args):
             candidate=by_subject.get(entry.get("subjectId"))
             if candidate:
                 entry.update(climbId=candidate["id"],assemblyErrors=candidate["errors"],missing=candidate["missing"])
+                if candidate.get("pendingWork"):
+                    entry["pendingWork"]=candidate["pendingWork"]
                 own=next((r for r in candidate["records"] if r["id"]==candidate["id"]),None)
                 if entry.get("rock") and own:
                     entry["rock"]={**entry["rock"],"recordId":own["fields"].get("parentId")}

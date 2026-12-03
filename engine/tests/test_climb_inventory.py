@@ -567,6 +567,24 @@ def _answer(climb, page, **statuses):
 
 
 class SharedPhotoRulesTests(unittest.TestCase):
+    def test_outstanding_group_line_still_holds_a_climb_with_verified_name_and_photo_absence(self):
+        elements = ['name', 'photograph', 'line']
+        questions = [{'elements': [element], 'pages': []} for element in elements]
+        photograph = {'element': 'photograph', 'assessmentId': 'verified-photo', 'reason': 'No photograph',
+                      'evidenceSha256': 'photo-evidence'}
+        version = {'id': 'edition', 'capture_closed': True, 'sha256': 'source-sha'}
+        holds = {}
+        with (patch.object(original, 'questions', return_value=questions),
+              patch('rockingest_engine.climb_work.outline_structure', return_value={'present': True}),
+              patch.object(original, 'shared_photo', return_value={'present': True}),
+              patch.object(assessment, 'shared_photo_omissions', return_value=([photograph], {'line'}, set())),
+              patch.object(assessment, 'ask', return_value={'element': 'name'}) as ask):
+            proof = assessment.omissions(None, version, {'missing': elements}, plan=False, outstanding=holds)
+        self.assertIsNone(proof)
+        self.assertEqual(holds, {'line': 'Shared source absence verification is pending'})
+        self.assertEqual(ask.call_count, 1)
+        self.assertEqual(ask.call_args.args[3]['elements'], ['name'])
+
     def test_groups_partition_every_inventory_climb_and_ignore_completion(self):
         climbs = {f'c{i:02d}': _climb(f'c{i:02d}', None) for i in range(45)}
         readings = {f's{i}': _reading(f's{i}', 'SAME_CLIMB', f'c{i:02d}', 'MATCH') for i in range(45)}
