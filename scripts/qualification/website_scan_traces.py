@@ -3,7 +3,8 @@ from collections import Counter, defaultdict
 
 import cv2
 import numpy as np
-from skimage.graph import MCP_Geometric
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import dijkstra
 
 from numbered_web_photo import ocr_discs, read_disc, topology_digit
 
@@ -101,6 +102,36 @@ def adjacent_stroke(red, mark, position):
     return (x+dx,y)
 
 
+def pigment_path(cost, reachable, start, end):
+    """Shortest eight-connected pigment path within the measured gap limit."""
+    yy,xx=np.nonzero(reachable)
+    if not reachable[start] or not reachable[end] or not len(xx):
+        return None
+    ids=np.full(cost.shape,-1,dtype=np.int32)
+    ids[yy,xx]=np.arange(len(xx),dtype=np.int32)
+    a=[];b=[];weights=[]
+    for dy,dx in ((0,1),(1,-1),(1,0),(1,1)):
+        y=yy+dy;x=xx+dx
+        inside=(y<cost.shape[0])&(x>=0)&(x<cost.shape[1])
+        before=np.flatnonzero(inside)
+        after=ids[y[inside],x[inside]]
+        keep=after>=0
+        left=before[keep];right=after[keep]
+        a.append(left);b.append(right)
+        weights.append(.5*np.hypot(dy,dx)*(cost[yy[left],xx[left]]+cost[yy[right],xx[right]]))
+    graph=coo_matrix((np.concatenate(weights),(np.concatenate(a),np.concatenate(b))),
+                     shape=(len(xx),len(xx))).tocsr()
+    _,previous=dijkstra(graph,directed=False,indices=ids[start],return_predecessors=True)
+    chain=[ids[end]]
+    while chain[-1]!=ids[start]:
+        predecessor=previous[chain[-1]]
+        if predecessor<0:
+            return None
+        chain.append(predecessor)
+    chain.reverse()
+    return np.stack((xx[chain],yy[chain]),axis=1)
+
+
 def route_path(red, marks, all_centres, footer, rival_strokes):
     """Follow pigment through successive independently read numerals. Competing strokes remain pending."""
     if len(marks)<3:
@@ -132,12 +163,11 @@ def route_path(red, marks, all_centres, footer, rival_strokes):
         if b[1]>=a[1] or (x1-x0)*(y1-y0)>1_500_000:
             return None,"ambiguous_number_order"
         region=costs[y0:y1,x0:x1]
-        solver=MCP_Geometric(region)
         start=(a[1]-y0,a[0]-x0);end=(b[1]-y0,b[0]-x0)
-        solver.find_costs([start],[end])
-        curve=np.asarray(solver.traceback(end))[:,::-1]+[x0,y0]
-        if len(curve)<6:
+        curve=pigment_path(region,distance[y0:y1,x0:x1]<=w*.006,start,end)
+        if curve is None or len(curve)<6:
             return None,"insufficient_route_ink"
+        curve=curve+[x0,y0]
         gap=distance[curve[:,1],curve[:,0]]
         if np.percentile(gap,98)>2.8 or gap.max()>w*.006:
             return None,"discontinuous_scanned_route_ink"
