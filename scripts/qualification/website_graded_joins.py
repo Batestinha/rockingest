@@ -15,6 +15,7 @@ from website_station_branches import numeral_disc
 
 RECIPE = 'numbered-graded-ascending-join-v1'
 GRADE = re.compile(r'(?:[1-9][abc][+-]?|[ivx]+[+-]?)',re.I)
+ROPED_TYPES = {'single','multipitch'}
 
 
 def touching_disc(rgb, word, radius, marks):
@@ -133,18 +134,24 @@ def landing_tip(image, path, start, radius, discs, colour):
     return np.vstack([segment[:-1]+offset,path[attach:]])
 
 
-def read_join(rgb, reading, mark, grade, neighbours):
+def read_join(rgb, reading, mark, grade, neighbours, *, holds=None):
+    def unresolved(code, **details):
+        if holds is not None:
+            holds.append({'code':code,'label':mark['label'],'point':[mark['x'],mark['y']],
+                          'originalSha256':reading['originalSha256'],'expectedGrade':grade,'numeralEvidence':mark,**details})
+        return None
+
     h,w=rgb.shape[:2]
     radius=mark['radiusPixels']
     if not 6<=radius<=90:
-        return None
+        return unresolved('graded_join_frame_unresolved')
     x,y=np.rint(np.array([mark['x'],mark['y']])*[w,h]).astype(int)
     left,top=max(0,round(x-23*radius)),max(0,round(y-28*radius))
     right,bottom=min(w,round(x+23*radius)),min(h,round(y+16*radius))
     scale=min(1.,10/radius)
     width,height=round((right-left)*scale),round((bottom-top)*scale)
     if min(width,height)<8*radius*scale:
-        return None
+        return unresolved('graded_join_frame_unresolved')
     image=cv2.resize(rgb[top:bottom,left:right],(width,height),interpolation=cv2.INTER_AREA)
     frame=np.array([width,height]); full=np.array([w,h]); offset=np.array([left,top])
     scale=frame/[right-left,bottom-top]
@@ -162,14 +169,14 @@ def read_join(rgb, reading, mark, grade, neighbours):
         a,b,c,d=word['box']; lo,hi=local(a,b),local(c,d)
         if np.all(lo>=0) and np.all(hi<frame):
             printing.append({**word,'centre':(lo+hi)/2,'localBox':(np.r_[lo,hi]/np.tile(frame,2)).tolist()})
+    if not any(w['recognized'] and grade_key(w['text']).casefold()==grade for w in printing):
+        return unresolved('graded_join_printed_grade_unverified')
     if not (net:=ink_graph(image,colour,discs,printing=[{'box':word['localBox']} for word in printing])):
-        return None
+        return unresolved('graded_join_numbered_ink_unresolved')
     nodes,starts=net[:2]
     if number not in starts:
-        return None
+        return unresolved('graded_join_numbered_ink_unresolved')
     other_starts=[n for label,group in starts.items() if label!=number for n in group]
-    if not any(w['recognized'] and grade_key(w['text']).casefold()==grade for w in printing):
-        return None
     paths=[]
     for finish,path in segment_options(net,starts[number][0],height):
         if any(np.linalg.norm(path-nodes[n][:2],axis=1).min()<.67*nodes[n][2] and
@@ -177,8 +184,11 @@ def read_join(rgb, reading, mark, grade, neighbours):
             continue
         if witness:=grade_witness(path,printing,grade,number,r):
             paths.append((finish,path,witness))
-    if len(paths)!=1:
-        return None
+    if not paths:
+        return unresolved('graded_join_terminal_unresolved')
+    if len(paths)>1:
+        stations=[{'point':original(path[-1]),'gradeBox':word['box']} for _,path,(_,word) in paths[:4]]
+        return unresolved('graded_join_ambiguous_finish',candidateStationCount=len(paths),candidateStations=stations)
     [(finish,path,(at,word))]=paths
     joins=[]
     printed={grade_key(word['text']).casefold() for word in printing if word['recognized']}
@@ -195,13 +205,17 @@ def read_join(rgb, reading, mark, grade, neighbours):
                     continue
                 if (join:=confluence(path,other,at,witness[0],r)) is not None:
                     joins.append((label,seed,join,witness[1]))
-    if len(joins)!=1:
-        return None
+    if not joins:
+        return unresolved('graded_join_neighbour_unverified',candidateStation=original(path[-1]),gradeBox=word['box'])
+    if len(joins)>1:
+        arms=[{'number':label,'junction':original(path[join]),'gradeBox':other_word['box']}
+              for label,_,join,other_word in joins[:4]]
+        return unresolved('graded_join_ambiguous_neighbour',candidateNeighbourCount=len(joins),candidateNeighbours=arms)
     [(label,seed,join,other_word)]=joins
     junction=original(path[join])
     path=landing_tip(image,path,mark,r,discs,colour)
     if path is None:
-        return None
+        return unresolved('graded_join_foot_unresolved',junction=junction,gradeBox=word['box'])
     points=[original(p) for p in (np.array(simplified(path,frame))*frame)]
     def wording(witness):
         return {'grade':witness['text'],'box':witness['box']}
@@ -242,21 +256,34 @@ def recover_graded_joins(entries, plates, original_rgb):
         counts=Counter(row['label'] for row in rows)
         listed={row['label']:(grade_key(row['grade']),normalized(row['name'] or '')) for row in rows if counts[row['label']]==1}
         grades={number:row for number,row in grades.items() if listed.get(number)==(grade_key(row[0]),row[2])}
-        first={number:grade_key(row[0].split(',')[0]).casefold() for number,row in grades.items()}
-        neighbours={number:grade for number,grade in first.items() if GRADE.fullmatch(grade)}
+        first={number:grade_key(re.split(r'[,;]',row[0],maxsplit=1)[0]).casefold() for number,row in grades.items()}
+        neighbours={number:grade for number,grade in first.items() if grades[number][1] in ROPED_TYPES and GRADE.fullmatch(grade)}
         existing={line['label'] for line in reading['lines']}
         wanted={number:first[number] for number,(grade,kind,_) in grades.items()
-                if kind=='multipitch' and GRADE.fullmatch(grade_key(grade)) and number not in existing}
+                if kind in ROPED_TYPES and GRADE.fullmatch(grade_key(grade)) and number not in existing}
         identifiable={m['label'] for m in reading['marks'] if verified_number(m)}|{w['text'] for w in reading['printing']}
-        if not wanted.keys() & identifiable or len(neighbours)<2:
+        if not wanted.keys() & identifiable:
             continue
         rgb=original_rgb(slot)
         for number in sorted(wanted.keys() & identifiable):
             grade=wanted[number]
             prior=reading.get('locatedGrades',{}).get(number)
+            identity={'label':number,'originalSha256':reading['originalSha256'],'expectedGrade':grade}
             if prior and grade_key(prior['grade']).casefold()!=grade:
+                reading.setdefault('sourceHolds',[]).append({**identity,'code':'graded_join_grade_conflict','locatedGrade':prior})
                 continue
-            if not (mark:=foot_mark(rgb,reading,number)) or not (line:=read_join(rgb,reading,mark,grade,neighbours)):
+            mark=foot_mark(rgb,reading,number)
+            if mark is None:
+                boxes=[w['box'] for w in reading['printing'] if w['text']==number]
+                existing_marks=[[m['x'],m['y']] for m in reading['marks'] if m['label']==number and verified_number(m)]
+                code='graded_join_ambiguous_number' if max(len(boxes),len(existing_marks))>1 else 'graded_join_number_unverified'
+                reading.setdefault('sourceHolds',[]).append({**identity,'code':code,
+                    'candidateNumberBoxes':boxes[:4],'candidateNumerals':existing_marks[:4]})
+                continue
+            holds=[]
+            line=read_join(rgb,reading,mark,grade,neighbours,holds=holds)
+            if line is None:
+                reading.setdefault('sourceHolds',[]).extend(holds)
                 continue
             if mark not in reading['marks']:
                 reading['marks'].append(mark)

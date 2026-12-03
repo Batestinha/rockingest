@@ -110,6 +110,9 @@ def record_traces(db, version, rows, plates, bindings, subjects):
             roster=photo.get("visibleRoster")
             visible=any(m.get("label")==number and (verified_number(m) or
                         (view.get("embeddedKey") and m.get("scanNumeral"))) for m in photo.get("marks",[]))
+            visible=visible or any(issue.get("code","").startswith("graded_join_") and
+                                   issue.get("originalSha256")==photo.get("originalSha256") and
+                                   verified_number(issue.get("numeralEvidence",{})) for issue in issues)
             sibling=next((other for other in row["appearances"] if other["slot"]!=slot and
                           (peer:=plates.get(other["slot"],{}).get("reading",{})).get("caption")==photo.get("caption") and
                           peer.get("originalSha256")!=photo.get("originalSha256") and
