@@ -25,6 +25,14 @@ TARGETS={("Moedinhas","9"),("Moedinhas","4")}
 STATION_LINES="33503e14af6b7183793d35592b5d7a0df4507a1b66103e2325eb2ef917dad867"
 
 
+def complete_station_publication(rows):
+    if len(rows)!=6 or not all(v["passed"] for v in rows):
+        return False
+    return (len({(v["publication"]["sha256"],v["publication"]["revisionId"]) for v in rows})==1 and
+            len({v["nativeRecording"]["nativeLineId"] for v in rows})==6 and
+            len({v["publication"]["ownerDisplayNumber"] for v in rows})==6)
+
+
 def station_controls(root, html, archive):
     plate=sealed(root/"cabo-espinhaco-lines-v2.json",STATION_LINES)["2"]
     faces=sealed(root/"cabo-espinhaco-caption-faces-v1.json",CAPTION_FACES)
@@ -398,10 +406,8 @@ def audit(args):
         station=station_observations(ledger,frozen)
         required={"1","4","5"}
         fresh={v["number"] for v in rows if v["passed"] and v["newAtReceiver"] and live[v["climbId"]]["allViewsChecked"]}
-        shared_png={v["publication"]["sha256"] for v in rows if v["passed"]}
-        display_numbers={v["publication"]["ownerDisplayNumber"] for v in rows if v["passed"]}
         milestone=(ledger["received"]>=72 and ledger["allViewsChecked"]>=23 and fresh==required and
-                   len(shared_png)==1 and len(display_numbers)==len(rows)==6 and
+                   complete_station_publication(rows) and
                    sum(records[c]["kind"]=="PITCH" for c in heads)==14 and station["passed"])
     reference={"station-contact":STATION_LINES,"rocks-and-sheets":ROCKS,"receipt-recovery":GUIDE}[batch]
     return {"reference":reference,"sourceArchiveSha256":archive,"checked":rows,"received":ledger["received"],
@@ -429,6 +435,8 @@ if __name__=="__main__":
     result=audit(args)
     args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
     if args.record_version:
+        if args.batch=="station-contact" and not complete_station_publication(result["checked"]):
+            raise ValueError("Current publication does not yet contain all six checked routes")
         if any(not v["accountedFor"] for v in result.get("additionalPanoramaViews",[])):
             raise ValueError("Current inventory is missing a source panorama comparison")
         from record_publication_checks import record_views

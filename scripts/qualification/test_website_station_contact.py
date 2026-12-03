@@ -5,10 +5,18 @@ import numpy as np
 
 from website_clean_photo import specimen_residual
 from website_station_contact import pigment_contact, station_tree
-from verify_website_receipt_recovery import controls
+from verify_website_receipt_recovery import complete_station_publication, controls
 
 
 class StationContactTests(unittest.TestCase):
+    def test_partial_or_mixed_native_publication_cannot_refresh_the_views(self):
+        rows=[dict(passed=True,publication=dict(sha256="image",revisionId="revision",ownerDisplayNumber=i),
+                   nativeRecording=dict(nativeLineId=str(i))) for i in range(1,7)]
+        self.assertFalse(complete_station_publication(rows[:3]))
+        self.assertTrue(complete_station_publication(rows))
+        rows[-1]["publication"]["revisionId"]="previous"
+        self.assertFalse(complete_station_publication(rows))
+
     def test_reference_covers_all_six_and_keeps_both_source_grade_disagreements(self):
         _,specs=controls("station-contact")
         self.assertEqual({s["number"] for s in specs},set("123456"))
