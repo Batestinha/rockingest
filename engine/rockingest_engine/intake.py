@@ -16,12 +16,16 @@ def fail(code, status=409):
 
 
 def accept(db, actor, identity, kind, name, *, url=None, scope='page', monitoring=None,
-           original=None, media=None, parent=None, origin=None, web_recipe=None):
+           original=None, media=None, parent=None, origin=None, web_recipe=None, reuse_page_pdf=False):
     # Serialize duplicate concurrent intake before publishing any workflow.
     db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', (identity,))
     prior = db.execute('SELECT * FROM sources WHERE identity=%s', (identity,)).fetchone()
+    if not prior and reuse_page_pdf:
+        prior=db.execute("""SELECT s.* FROM sources s JOIN versions v ON v.source_id=s.id AND v.current
+            WHERE s.identity=%s AND s.retired_at IS NULL AND v.media_type='application/pdf' AND v.sha256 IS NOT NULL""",
+            (f'web:{url}:page',)).fetchone()
     if not prior and kind=='web' and web_recipe:
-        prior=db.execute('SELECT * FROM sources WHERE kind=\'web\' AND scope=%s AND (url=%s OR url_aliases ? %s) ORDER BY created_at LIMIT 1',
+        prior=db.execute('SELECT * FROM sources WHERE kind=\'web\' AND retired_at IS NULL AND scope=%s AND (url=%s OR url_aliases ? %s) ORDER BY created_at LIMIT 1',
                          (scope,url,url)).fetchone()
     if prior:
         from . import source_imports
@@ -64,6 +68,15 @@ def accept(db, actor, identity, kind, name, *, url=None, scope='page', monitorin
                    (monitoring, f'monitor:{source_id}:2', source_id))
     audit(db, actor, 'source.accepted', source_id, {'kind': kind, 'versionId': version_id})
     return source
+
+
+WEBSITE_ALIAS = 'deterministic_website_alias'
+
+
+def website_alias(db, source_id):
+    return db.execute("""SELECT u.version_id,u.input->>'canonicalSourceId' canonical_source_id
+        FROM versions v JOIN units u ON u.version_id=v.id AND u.kind=%s
+        WHERE v.source_id=%s AND v.current LIMIT 1""",(WEBSITE_ALIAS,source_id)).fetchone()
 
 
 def choose_pdf(db, actor, pdf_id, decision, monitoring=None, scope='page'):

@@ -146,6 +146,11 @@ def inventory(data, url, *, original_sha, browser=None):
             'assets':list(dict.fromkeys(images)), 'imageSelections':image_selections}
 
 
+def submitted_path(url):
+    parsed=urlsplit(url)
+    return parsed.path not in ('','/') or bool(parsed.query)
+
+
 def website_root(url):
     parsed=urlsplit(url)
     return f'{parsed.scheme}://{parsed.netloc.removeprefix("www.")}/'
