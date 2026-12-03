@@ -1,7 +1,9 @@
 """Drive the deterministic readers from normal intake in the isolated qualification lane."""
 from contextlib import closing
+from datetime import datetime, timezone
 import logging
 import os
+import re
 import time
 from urllib.parse import urlsplit
 from functools import lru_cache
@@ -20,6 +22,7 @@ READER = 'numbered-guide-readers-v1'
 MAX_ATTEMPTS = 4
 WORKER_LOCK = 'rockingest-deterministic-reader'
 PEER_ORIGINS = ('ROCKINGEST_SYSTEM_SUBMITTER_ORIGIN','ROCKDB_APPROVED_DELIVERY_ORIGIN','ROCKDB_SOURCE_COPY_ORIGIN')
+FAILURE_FIELDS = ('firstFailure', 'latestFailure')
 
 
 SHARED_MODULES=('rockingest_engine.source_readers','rockingest_engine.source_appearances','rockingest_engine.climb_publication',
@@ -97,7 +100,8 @@ def submit(db, version, step='discover', **inputs):
         WHERE version_id=%s AND input->>'step'=%s AND basis<>%s AND state<>'superseded'""",(version,step,basis))
     db.execute("""INSERT INTO source_import_runs(id,version_id,basis,state,input,due_at)
         VALUES(%s,%s,%s,'ready',%s,now()) ON CONFLICT(id) DO UPDATE SET state='ready',due_at=now(),attempts=0,
-          updated_at=now() WHERE source_import_runs.state='superseded'""",(key,version,basis,Jsonb(data)))
+          outcome=source_import_runs.outcome - %s::text[],
+          updated_at=now() WHERE source_import_runs.state='superseded'""",(key,version,basis,Jsonb(data),list(FAILURE_FIELDS)))
     db.execute("SELECT pg_notify('rockingest_source_import','') WHERE EXISTS (SELECT 1 FROM source_import_runs WHERE id=%s AND state='ready')",(key,))
     return key
 
@@ -152,6 +156,42 @@ def failure(error):
     return 'blocked',{'reason':str(error)[:350],'retryOn':'source_or_reader_change'}
 
 
+def failure_observation(outcome, attempt, exception_type=None):
+    """Keep only short labels and the address of the already sealed run artifact."""
+    reason = outcome.get('reason')
+    error = reason if isinstance(reason, dict) else outcome.get('errors')
+    if not isinstance(error, dict):
+        error = {}
+    artifacts = outcome.get('artifacts')
+    observation = {'attempt':attempt, 'observedAt':datetime.now(timezone.utc).isoformat()}
+    for candidate in (error.get('reason'), reason):
+        if isinstance(candidate, str) and (re.fullmatch(r'[a-z][a-z0-9_]{0,119}', candidate)
+                or candidate == 'source archival has not finished'):
+            observation['reason'] = candidate
+            break
+    observation.setdefault('reason', 'source_import_failed')
+    for key, candidate, pattern in (
+            ('phase', error.get('phase') or outcome.get('phase'), r'[a-zA-Z0-9_ -]{1,96}'),
+            ('type', error.get('type') or exception_type, r'[A-Za-z_][A-Za-z0-9_]{0,79}'),
+            ('detail', error.get('detail') or outcome.get('detail'), r'http_[1-5][0-9]{2}'),
+            ('runArtifactSha256', artifacts.get('run.json') if isinstance(artifacts, dict) else None, r'[a-f0-9]{64}')):
+        if isinstance(candidate, str) and re.fullmatch(pattern, candidate):
+            observation[key] = candidate
+    if outcome.get('disconnectedPeer') in PEER_ORIGINS:
+        observation['disconnectedPeer'] = outcome['disconnectedPeer']
+    return observation
+
+
+def keep_failures(previous, outcome, observed=None, *, resolved=False):
+    result = {key:value for key,value in outcome.items() if key not in FAILURE_FIELDS}
+    if not resolved:
+        result.update({key:previous[key] for key in FAILURE_FIELDS if key in previous})
+        if observed is not None:
+            result.setdefault('firstFailure', observed)
+            result['latestFailure'] = observed
+    return result
+
+
 def transport_restored(peer,source_id):
     """An authenticated TLS connection can recover while its original reader job stays parked."""
     origin=os.environ.get(peer) if peer in PEER_ORIGINS else None
@@ -204,20 +244,36 @@ def once(execute=None):
                     attempts=CASE WHEN %s THEN 0 ELSE attempts END WHERE id=%s""",
                     (restored,restored,restored,row['id']))
                 return True
-            if row['state']=='running' and row['attempts']>=MAX_ATTEMPTS:
-                db.execute("""UPDATE source_import_runs SET state='blocked',updated_at=now(),outcome=%s
-                    WHERE id=%s""",(Jsonb({'reason':'worker_exited_repeatedly','retryBudgetExhausted':True,
-                                           'retryOn':'source_or_reader_change'}),row['id']))
-                return True
-            db.execute("UPDATE source_import_runs SET state='running',due_at=NULL,attempts=attempts+1,updated_at=now() WHERE id=%s",(row['id'],))
+            previous=row['outcome'] or {}
+            if row['state']=='running':
+                exhausted=row['attempts']>=MAX_ATTEMPTS
+                reason={'reason':'worker_exited_repeatedly' if exhausted else 'worker_exited'}
+                observed=failure_observation(reason,row['attempts'])
+                if exhausted:
+                    outcome=keep_failures(previous,{**reason,'retryBudgetExhausted':True,
+                                                    'retryOn':'source_or_reader_change'},observed)
+                    db.execute("""UPDATE source_import_runs SET state='blocked',updated_at=now(),outcome=%s
+                        WHERE id=%s""",(Jsonb(outcome),row['id']))
+                    return True
+                previous=keep_failures(previous,previous,observed)
+            db.execute("""UPDATE source_import_runs SET state='running',due_at=NULL,attempts=attempts+1,
+                updated_at=now(),outcome=coalesce(%s,outcome) WHERE id=%s""",
+                (Jsonb(previous) if row['state']=='running' else None,row['id']))
         attempts=row['attempts']+1
+        exception_type=None
         try:
             state,outcome=(execute or read)(row)
             if state not in ('completed','blocked','waiting'):
                 raise ValueError('invalid_import_outcome')
         except Exception as error:
             state,outcome=failure(error)
+            exception_type=type(error).__name__
             logging.getLogger(__name__).exception('Source reader %s for %s',state,row['id'])
+        retry_on=outcome.get('retryOn')
+        failed=(state=='waiting' and retry_on=='service_recovery' and not outcome.get('advanced')
+                or state=='blocked' and retry_on not in ('publication_comparison','operation_mode_change','new_edition'))
+        observed=failure_observation(outcome,attempts,exception_type) if failed else None
+        outcome=keep_failures(previous,outcome,observed,resolved=state=='completed')
         publication_watch=(row['input']['step']=='pdf_publication' and outcome.get('reason')=='receiver_publication_pending')
         if state=='waiting' and attempts>=MAX_ATTEMPTS and not outcome.get('advanced') and not publication_watch:
             state='blocked'

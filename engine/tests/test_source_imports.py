@@ -1,5 +1,7 @@
+from datetime import datetime
 import os
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -231,6 +233,134 @@ class SourceRecoveryTests(unittest.TestCase):
                 else:
                     self.assertTrue(row['outcome']['retryBudgetExhausted'])
         self.assertFalse(source_imports.once(disconnected))
+
+    def test_first_failure_survives_later_failures_in_import_progress(self):
+        from rockingest_engine import blobs
+
+        with patch.object(source_imports,'reader_revision',return_value='build'),self.connect() as db:
+            job_id=source_imports.submit(db,self.version,'numbered_pdf')
+            db.execute('''CREATE TABLE climb_outbox(version_id uuid,climb_id text,payload_sha256 text,revision int,state text,receipt jsonb);
+                CREATE TABLE climb_reconciliation(source_id uuid PRIMARY KEY,publication_observation jsonb);
+                CREATE TABLE climb_requirements(version_id uuid,kind text,state text,input jsonb,receipt jsonb,
+                                                 resource_key text,updated_at timestamptz);''')
+        with TemporaryDirectory() as evidence,patch.dict(os.environ,ENGINE_EVIDENCE_DIR=evidence):
+            reports=[b'{"phase":"deliver sealed climbs and reconcile receipts"}',b'{"phase":"receiver baseline"}']
+            first_sha,last_sha=[blobs.put(report) for report in reports]
+            early={'reason':{'phase':'deliver sealed climbs and reconcile receipts','type':'RuntimeError',
+                             'reason':'climb_identity_unavailable','detail':'http_500','responseBody':'private source data'},
+                   'retryOn':'service_recovery','disconnectedPeer':'ROCKDB_APPROVED_DELIVERY_ORIGIN',
+                   'artifacts':{'run.json':first_sha,'source-reading.json':'a'*64}}
+            late={'reason':{'phase':'receiver baseline','type':'OwnerUnavailable',
+                            'reason':'owner_snapshot_unavailable','detail':'http_503'},
+                  'retryOn':'service_recovery','disconnectedPeer':'ROCKDB_APPROVED_DELIVERY_ORIGIN',
+                  'artifacts':{'run.json':last_sha}}
+            for attempt in range(1,source_imports.MAX_ATTEMPTS+1):
+                current=early if attempt==1 else late
+                self.assertTrue(source_imports.once(lambda job:('waiting',current)))
+                if attempt<source_imports.MAX_ATTEMPTS:
+                    self.assertFalse(source_imports.once(lambda job:self.fail('retry ran before its backoff')))
+                    with self.connect() as db:
+                        db.execute('UPDATE source_import_runs SET due_at=now() WHERE id=%s',(job_id,))
+            with self.connect() as db:
+                status,=source_appearances.report(db,self.source,self.version,limit=0)['runs']
+            outcome=status['outcome']
+            self.assertEqual((status['state'],status['attempts']),('blocked',source_imports.MAX_ATTEMPTS))
+            self.assertTrue(outcome['retryBudgetExhausted'])
+            self.assertEqual(outcome['reason'],late['reason'])
+            self.assertEqual(outcome['artifacts'],{'run.json':last_sha})
+            self.assertIsInstance(outcome.get('firstFailure'),dict)
+            first,last=outcome['firstFailure'],outcome['latestFailure']
+            first_observed_at=datetime.fromisoformat(first.pop('observedAt'))
+            last_observed_at=datetime.fromisoformat(last.pop('observedAt'))
+            self.assertLessEqual(first_observed_at,last_observed_at)
+            self.assertEqual(first,{'attempt':1,'phase':'deliver sealed climbs and reconcile receipts',
+                'type':'RuntimeError','reason':'climb_identity_unavailable','detail':'http_500','runArtifactSha256':first_sha,
+                'disconnectedPeer':'ROCKDB_APPROVED_DELIVERY_ORIGIN'})
+            self.assertEqual(last,{'attempt':source_imports.MAX_ATTEMPTS,'phase':'receiver baseline',
+                'type':'OwnerUnavailable','reason':'owner_snapshot_unavailable','detail':'http_503','runArtifactSha256':last_sha,
+                'disconnectedPeer':'ROCKDB_APPROVED_DELIVERY_ORIGIN'})
+            self.assertEqual(blobs.read(first['runArtifactSha256']),reports[0])
+
+    def test_publication_and_progressing_waits_are_not_failures(self):
+        with patch.object(source_imports,'reader_revision',return_value='build'),self.connect() as db:
+            job_id=source_imports.submit(db,self.version,'pdf_publication')
+        polling={'reason':'receiver_publication_pending','retryOn':'publication_change','advanced':False,
+                 'etag':'W/"123"','deadlineUnix':1000}
+        for _ in range(source_imports.MAX_ATTEMPTS+1):
+            self.assertTrue(source_imports.once(lambda job:('waiting',polling)))
+            with self.connect() as db:
+                row=db.execute('SELECT state,outcome FROM source_import_runs WHERE id=%s',(job_id,)).fetchone()
+                self.assertEqual(row,{'state':'waiting','outcome':polling})
+                db.execute('UPDATE source_import_runs SET due_at=now() WHERE id=%s',(job_id,))
+        advancing={'reason':'archive_copy_advancing','retryOn':'service_recovery','advanced':True}
+        self.assertTrue(source_imports.once(lambda job:('waiting',advancing)))
+        with self.connect() as db:
+            row=db.execute('SELECT state,attempts,outcome FROM source_import_runs WHERE id=%s',(job_id,)).fetchone()
+            self.assertEqual(row,{'state':'waiting','attempts':0,'outcome':advancing})
+            db.execute('UPDATE source_import_runs SET due_at=now() WHERE id=%s',(job_id,))
+        comparison={'reason':'publication_comparison_required','retryOn':'publication_comparison'}
+        self.assertTrue(source_imports.once(lambda job:('blocked',comparison)))
+        with self.connect() as db:
+            row=db.execute('SELECT state,outcome FROM source_import_runs WHERE id=%s',(job_id,)).fetchone()
+        self.assertEqual(row,{'state':'blocked','outcome':comparison})
+
+    def test_recovered_import_clears_failure_and_reopened_basis_starts_clean(self):
+        with patch.object(source_imports,'reader_revision',return_value='old'),self.connect() as db:
+            recovered=source_imports.submit(db,self.version,'numbered_pdf')
+        outage={'reason':'owner_snapshot_unavailable','retryOn':'service_recovery',
+                'disconnectedPeer':'ROCKDB_APPROVED_DELIVERY_ORIGIN'}
+        self.assertTrue(source_imports.once(lambda job:('blocked',outage)))
+        with self.connect() as db:
+            db.execute('UPDATE source_import_runs SET due_at=now() WHERE id=%s',(recovered,))
+        with patch.object(source_imports,'transport_restored',return_value=True):
+            self.assertTrue(source_imports.once(lambda job:self.fail('transport probe invoked the reader')))
+        self.assertTrue(source_imports.once(lambda job:('waiting',{'reason':'archive_copy_advancing','advanced':True})))
+        with self.connect() as db:
+            db.execute('UPDATE source_import_runs SET due_at=now() WHERE id=%s',(recovered,))
+
+        def finish(job):
+            self.assertEqual(job['outcome']['reason'],'archive_copy_advancing')
+            self.assertEqual(job['outcome']['firstFailure']['reason'],'owner_snapshot_unavailable')
+            self.assertEqual(job['outcome']['firstFailure'],job['outcome']['latestFailure'])
+            return 'completed',{'readerStatus':'delivered','artifacts':{'run.json':'b'*64}}
+
+        self.assertTrue(source_imports.once(finish))
+        with patch.object(source_imports,'reader_revision',return_value='old'),self.connect() as db:
+            row=db.execute('SELECT state,outcome FROM source_import_runs WHERE id=%s',(recovered,)).fetchone()
+            self.assertEqual(row,{'state':'completed','outcome':{'readerStatus':'delivered','artifacts':{'run.json':'b'*64}}})
+            first_basis=source_imports.submit(db,self.version,'website:sector')
+        self.assertTrue(source_imports.once(lambda job:('blocked',{'reason':'missing_first_input'})))
+        with patch.object(source_imports,'reader_revision',return_value='new'),self.connect() as db:
+            other_basis=source_imports.submit(db,self.version,'website:sector')
+            self.assertNotEqual(first_basis,other_basis)
+            self.assertIsNone(db.execute('SELECT outcome FROM source_import_runs WHERE id=%s',(other_basis,)).fetchone()['outcome'])
+        with patch.object(source_imports,'reader_revision',return_value='old'),self.connect() as db:
+            self.assertEqual(source_imports.submit(db,self.version,'website:sector'),first_basis)
+        self.assertTrue(source_imports.once(lambda job:('blocked',{'reason':'new_failure_episode'})))
+        with self.connect() as db:
+            row=db.execute('SELECT outcome FROM source_import_runs WHERE id=%s',(first_basis,)).fetchone()
+        self.assertEqual(row['outcome']['firstFailure']['reason'],'new_failure_episode')
+        self.assertEqual(row['outcome']['firstFailure'],row['outcome']['latestFailure'])
+
+    def test_worker_exits_preserve_first_failure(self):
+        with patch.object(source_imports,'reader_revision',return_value='build'),self.connect() as db:
+            job_id=source_imports.submit(db,self.version,'numbered_pdf')
+        def interrupted(job):
+            raise KeyboardInterrupt
+        for _ in range(source_imports.MAX_ATTEMPTS):
+            with self.assertRaises(KeyboardInterrupt):
+                source_imports.once(interrupted)
+        self.assertTrue(source_imports.once(lambda job:self.fail('worker retried beyond its exit budget')))
+        with self.connect() as db:
+            row=db.execute('SELECT state,attempts,due_at,outcome FROM source_import_runs WHERE id=%s',(job_id,)).fetchone()
+        self.assertEqual((row['state'],row['attempts'],row['due_at']),('blocked',source_imports.MAX_ATTEMPTS,None))
+        self.assertEqual(row['outcome']['reason'],'worker_exited_repeatedly')
+        self.assertTrue(row['outcome']['retryBudgetExhausted'])
+        first,last=row['outcome']['firstFailure'],row['outcome']['latestFailure']
+        self.assertEqual((first['attempt'],first['reason']),(1,'worker_exited'))
+        self.assertEqual((last['attempt'],last['reason']),(source_imports.MAX_ATTEMPTS,'worker_exited_repeatedly'))
+        self.assertNotIn('runArtifactSha256',first)
+        self.assertFalse(source_imports.once(interrupted))
 
     def test_one_large_website_does_not_run_every_sector_ahead_of_another_source(self):
         source,edition=uuid4(),uuid4()
