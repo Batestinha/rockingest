@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Run the isolated engine, lose one climb acknowledgement, and restart the engine.
+
+Run inside the foreground qualification environment with its ordinary engine
+configuration. --source-sha256 selects the original bytes, so the engine can
+start before upload. --source-version-id and --climb-id can narrow the match.
+--marker names a new JSONL file in a writable evidence directory.
+"""
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import threading
+from uuid import UUID
+
+
+IDENTITY = ("idempotencyKey", "climbId", "revisionId", "revision", "operation")
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def guarded_database():
+    from rockingest_engine import source_imports
+    from rockingest_engine.db import connect
+
+    with connect(5000) as db:
+        source_imports.check_lane(db)
+
+
+def receipt_matches(receipt, delivery):
+    return isinstance(receipt, dict) and all(
+        receipt.get(key) == delivery[key] for key in (*IDENTITY, "payloadSha256")
+    )
+
+
+def intercept(send, checked_json, args, report):
+    def send_and_interrupt(client, origin, headers, payload, payload_sha256):
+        response = send(client, origin, headers, payload, payload_sha256)
+        if (not response.is_success or payload.get("operation") != "UPSERT"
+                or payload.get("sourceSha256") != args.source_sha256
+                or args.source_version_id and payload.get("sourceDocumentId") != args.source_version_id
+                or args.climb_id and payload.get("climbId") != args.climb_id):
+            return response
+        response_at = now()
+        try:
+            receipt = checked_json(response)
+        except (ValueError, RuntimeError):
+            return response
+        delivery = {
+            **{key: payload[key] for key in IDENTITY},
+            "sourceId": payload["sourceId"],
+            "sourceVersionId": payload["sourceDocumentId"],
+            "sourceSha256": payload["sourceSha256"],
+            "payloadSha256": payload_sha256,
+        }
+        if not receipt_matches(receipt, delivery):
+            return response
+        report({
+            "workerPid": os.getpid(),
+            "responseAt": response_at,
+            "responseStatus": response.status_code,
+            "responsePath": response.request.url.path,
+            "delivery": delivery,
+            "receipt": receipt,
+        })
+        raise RuntimeError("qualification report unexpectedly returned")
+
+    return send_and_interrupt
+
+
+def fault_worker(args):
+    guarded_database()
+    from rockingest_engine import climb_assembly
+    from rockingest_engine.delivery import checked_json
+    from rockingest_engine.main import main as engine_main
+
+    os.set_inheritable(args.worker_fd, False)
+    with os.fdopen(args.worker_fd, "w", encoding="utf-8") as events:
+        lock = threading.Lock()
+
+        def park_at_response(event):
+            # Keep the caller inside send_contribution until the parent verifies the loss and kills us.
+            with lock:
+                events.write(json.dumps(event) + "\n")
+                events.flush()
+                threading.Event().wait()
+
+        climb_assembly.send_contribution = intercept(climb_assembly.send_contribution, checked_json, args, park_at_response)
+        sys.argv[1:] = []
+        engine_main()
+
+
+def validate_identity(event, owner_receipt, row):
+    delivery = event["delivery"]
+    if owner_receipt != event["receipt"] or not receipt_matches(owner_receipt, delivery):
+        raise RuntimeError("saved owner receipt differs from the successful contribution")
+    if (row is None or row["state"] not in ("pending", "waiting") or row["receipt"] is not None
+            or row["delivered_at"] is not None):
+        raise RuntimeError("producer outbox row is missing or no longer awaits acknowledgement")
+    local = {
+        "idempotencyKey": str(row["id"]), "climbId": row["climb_id"], "revisionId": row["revision_id"],
+        "revision": row["revision"], "operation": row["operation"], "payloadSha256": row["payload_sha256"],
+        "sourceId": str(row["source_id"]), "sourceVersionId": str(row["version_id"]), "sourceSha256": row["sha256"],
+    }
+    if local != delivery:
+        raise RuntimeError("unacknowledged producer outbox row differs from the successful contribution")
+
+
+def verify_boundary(event):
+    import httpx
+
+    from rockingest_engine import climb_assembly, source_imports
+    from rockingest_engine.db import connect
+    from rockingest_engine.delivery import checked_json, token
+
+    if not 200 <= event["responseStatus"] < 300 or not event["responsePath"].endswith((
+            "/v1/climbing/climb-deliveries", "/v1/climbing/climb-delivery-commit")):
+        raise RuntimeError("fault witness did not come from a successful contribution or paged commit")
+    delivery = event["delivery"]
+    key = delivery["idempotencyKey"]
+    origin = os.environ["ROCKDB_APPROVED_DELIVERY_ORIGIN"]
+    with httpx.Client(timeout=15, follow_redirects=False) as client:
+        saved = checked_json(client.get(
+            f"{origin}/v1/climbing/climb-deliveries/{key}/receipt",
+            params={"payloadSha256": delivery["payloadSha256"]},
+            headers={"authorization": "Bearer " + token("ROCKDB_APPROVED_DELIVERY_TOKEN_FILE")},
+        ))
+    climb_assembly.compiler("receipt", saved)
+    with connect(5000) as db:
+        source_imports.check_lane(db)
+        row = db.execute("""SELECT o.id,o.climb_id,o.revision,o.payload_sha256,o.source_id,o.version_id,
+                   o.state,o.receipt,o.delivered_at,o.payload->>'revisionId' AS revision_id,
+                   o.payload->>'operation' AS operation,v.sha256
+            FROM climb_outbox o JOIN versions v ON v.id=o.version_id WHERE o.id=%s""", (key,)).fetchone()
+    validate_identity(event, saved, row)
+    return {"verifiedAt": now(), "state": row["state"], "receipt": None, "deliveredAt": None}
+
+
+def append_event(marker, name, **details):
+    marker.write(json.dumps({"event": name, "at": now(), **details}) + "\n")
+    marker.flush()
+    os.fsync(marker.fileno())
+
+
+def stop_worker(worker):
+    if worker is not None and worker.poll() is None:
+        worker.terminate()
+        try:
+            worker.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            worker.kill()
+            worker.wait()
+
+
+def supervise(args, marker):
+    env = os.environ.copy()
+    worker = None
+    read_fd, write_fd = os.pipe()
+    command = [sys.executable, "-B", str(Path(__file__).resolve()), *sys.argv[1:], "--worker-fd", str(write_fd)]
+    try:
+        with os.fdopen(read_fd, encoding="utf-8") as pipe:
+            try:
+                worker = subprocess.Popen(command, env=env, pass_fds=(write_fd,))
+            finally:
+                os.close(write_fd)
+            append_event(marker, "armed", workerPid=worker.pid, sourceSha256=args.source_sha256,
+                         sourceVersionId=args.source_version_id, climbId=args.climb_id)
+            line = pipe.readline(131073)
+        if not line:
+            raise RuntimeError(f"engine {worker.pid} exited before the fault (status {worker.wait()})")
+        event = json.loads(line)
+        if event["workerPid"] != worker.pid or worker.poll() is not None:
+            raise RuntimeError(f"engine {worker.pid} was unavailable at the reported fault (status {worker.poll()})")
+        producer = verify_boundary(event)
+        if worker.poll() is not None:
+            raise RuntimeError(f"engine {worker.pid} exited before deliberate interruption (status {worker.returncode})")
+        append_event(marker, "owner_accepted_before_producer_ack", **event, producer=producer)
+        killed_at = now()
+        worker.kill()
+        status = worker.wait()
+        if status != -signal.SIGKILL:
+            raise RuntimeError(f"engine {worker.pid} exited unexpectedly (status {status})")
+        append_event(marker, "worker_killed", workerPid=worker.pid, faultAt=killed_at, returnCode=status)
+        worker = subprocess.Popen([sys.executable, "-B", "-m", "rockingest_engine.main"], env=env)
+        append_event(marker, "worker_restarted", workerPid=worker.pid)
+        raise RuntimeError(f"restarted engine {worker.pid} exited (status {worker.wait()})")
+    finally:
+        stop_worker(worker)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source-sha256", required=True, help="SHA-256 of the uploaded original")
+    parser.add_argument("--source-version-id", type=UUID, help="narrow the fault to a registered edition")
+    parser.add_argument("--climb-id", help="narrow the fault to one climb")
+    parser.add_argument("--marker", type=Path, required=True, help="new JSONL witness file")
+    parser.add_argument("--worker-fd", type=int, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if not re.fullmatch(r"[a-f0-9]{64}", args.source_sha256):
+        parser.error("--source-sha256 requires 64 lowercase hexadecimal characters")
+    if args.source_version_id is not None:
+        args.source_version_id = str(args.source_version_id)
+    if args.worker_fd is not None:
+        fault_worker(args)
+        return
+    guarded_database()
+    signal.signal(signal.SIGTERM, lambda _signum, _frame: sys.exit(128 + signal.SIGTERM))
+    signal.signal(signal.SIGINT, lambda _signum, _frame: sys.exit(128 + signal.SIGINT))
+    with open(args.marker, "x", encoding="utf-8", opener=lambda path, flags: os.open(path, flags, 0o600)) as marker:
+        supervise(args, marker)
+
+
+if __name__ == "__main__":
+    main()

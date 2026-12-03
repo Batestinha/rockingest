@@ -1,0 +1,214 @@
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+import run_engine_lost_ack as qualification
+
+
+SOURCE_SHA = "1" * 64
+PAYLOAD_SHA = "2" * 64
+SOURCE_ID = "088ea634-a043-453a-8d66-a5301032690d"
+EDITION_ID = "017a51da-1f30-4e16-9486-7ccdf3463c0e"
+IDENTITY = {
+    "idempotencyKey": "5963dfb2-ef1f-4379-8c14-93e6aefb1426",
+    "climbId": "climb-a",
+    "revisionId": "2e0d3156-fc44-4f34-9296-c7d2366a1695",
+    "revision": 3,
+    "operation": "UPSERT",
+}
+PAYLOAD = {**IDENTITY, "sourceId": SOURCE_ID, "sourceDocumentId": EDITION_ID, "sourceSha256": SOURCE_SHA}
+RECEIPT = {**IDENTITY, "payloadSha256": PAYLOAD_SHA, "complete": True}
+DELIVERY = {**IDENTITY, "sourceId": SOURCE_ID, "sourceVersionId": EDITION_ID, "sourceSha256": SOURCE_SHA,
+            "payloadSha256": PAYLOAD_SHA}
+OUTBOX = {
+    "id": IDENTITY["idempotencyKey"], "climb_id": IDENTITY["climbId"], "revision_id": IDENTITY["revisionId"],
+    "revision": 3, "operation": "UPSERT", "payload_sha256": PAYLOAD_SHA, "source_id": SOURCE_ID,
+    "version_id": EDITION_ID, "sha256": SOURCE_SHA, "state": "pending", "receipt": None, "delivered_at": None,
+}
+
+
+def selection(**overrides):
+    return SimpleNamespace(**({"source_sha256": SOURCE_SHA, "source_version_id": None, "climb_id": None} | overrides))
+
+
+def response(status=201, path="/v1/climbing/climb-deliveries"):
+    return SimpleNamespace(status_code=status, is_success=200 <= status < 300,
+                           request=SimpleNamespace(url=SimpleNamespace(path=path)))
+
+
+class ObservationStarted(BaseException):
+    pass
+
+
+class BoundaryTest(unittest.TestCase):
+    def test_normal_post_and_paged_commit_use_the_real_send_result_before_return(self):
+        for endpoint in ("/v1/climbing/climb-deliveries", "/v1/climbing/climb-delivery-commit"):
+            with self.subTest(path=endpoint):
+                reply = response(path=endpoint)
+                send = Mock(return_value=reply)
+                checked_json = Mock(return_value=RECEIPT)
+                report = Mock(side_effect=ObservationStarted)
+                wrapped = qualification.intercept(send, checked_json, selection(), report)
+
+                with self.assertRaises(ObservationStarted):
+                    wrapped("client", "origin", {}, PAYLOAD, PAYLOAD_SHA)
+
+                send.assert_called_once_with("client", "origin", {}, PAYLOAD, PAYLOAD_SHA)
+                checked_json.assert_called_once_with(reply)
+                event, = report.call_args.args
+                self.assertEqual(event["responsePath"], endpoint)
+                self.assertEqual(event["workerPid"], os.getpid())
+                self.assertEqual(event["delivery"], DELIVERY)
+                self.assertEqual(event["receipt"], RECEIPT)
+
+    def test_refusals_and_other_guides_or_operations_pass_through(self):
+        for args, payload, status in (
+                (selection(), PAYLOAD, 409),
+                (selection(), PAYLOAD, 503),
+                (selection(), {**PAYLOAD, "sourceSha256": "f" * 64}, 201),
+                (selection(), {**PAYLOAD, "operation": "WITHDRAW"}, 201),
+                (selection(climb_id="climb-b"), PAYLOAD, 201),
+                (selection(source_version_id="elsewhere"), PAYLOAD, 201)):
+            with self.subTest(args=args, status=status):
+                reply = response(status)
+                checked_json = Mock()
+                report = Mock()
+                send = qualification.intercept(Mock(return_value=reply), checked_json, args, report)
+                self.assertIs(send(None, None, None, payload, PAYLOAD_SHA), reply)
+                checked_json.assert_not_called()
+                report.assert_not_called()
+
+    def test_send_errors_and_malformed_success_never_report_a_fault(self):
+        report = Mock()
+        wrapped = qualification.intercept(Mock(side_effect=TimeoutError), Mock(), selection(), report)
+        with self.assertRaises(TimeoutError):
+            wrapped(None, None, None, PAYLOAD, PAYLOAD_SHA)
+        reply = response()
+        for checked in (Mock(side_effect=ValueError), Mock(return_value={"error": "refused"}),
+                        Mock(return_value={**RECEIPT, "revision": 4})):
+            wrapped = qualification.intercept(Mock(return_value=reply), checked, selection(), report)
+            self.assertIs(wrapped(None, None, None, PAYLOAD, PAYLOAD_SHA), reply)
+        report.assert_not_called()
+
+    def test_requires_exact_saved_receipt_and_pending_outbox_identity(self):
+        event = {"receipt": RECEIPT, "delivery": DELIVERY}
+        qualification.validate_identity(event, RECEIPT, OUTBOX)
+        qualification.validate_identity(event, RECEIPT, {**OUTBOX, "state": "waiting"})
+        for key in (*IDENTITY, "payloadSha256"):
+            with self.subTest(receipt_key=key):
+                wrong = {**RECEIPT, key: "wrong"}
+                with self.assertRaisesRegex(RuntimeError, "saved owner receipt"):
+                    qualification.validate_identity(event, wrong, OUTBOX)
+                with self.assertRaisesRegex(RuntimeError, "saved owner receipt"):
+                    qualification.validate_identity({**event, "receipt": wrong}, wrong, OUTBOX)
+        for row in (None, {**OUTBOX, "receipt": RECEIPT}, {**OUTBOX, "delivered_at": "yesterday"},
+                    {**OUTBOX, "state": "delivered"}, {**OUTBOX, "version_id": "wrong"}):
+            with self.subTest(row=row), self.assertRaisesRegex(RuntimeError, "outbox row"):
+                qualification.validate_identity(event, RECEIPT, row)
+
+
+class SupervisorTest(unittest.TestCase):
+    worker_script = r"""
+import json, os, signal, sys
+with os.fdopen(int(sys.argv[1]), "w") as pipe:
+    pipe.write(json.dumps({"workerPid": os.getpid()}) + "\n")
+signal.pause()
+"""
+
+    def test_verified_fault_kills_worker_once_and_restarts_plain_engine(self):
+        real_popen = subprocess.Popen
+        workers = []
+
+        def launch(command, **kwargs):
+            child = [sys.executable, "-c", self.worker_script, command[-1]] if not workers else [
+                sys.executable, "-c", "raise SystemExit(23)"]
+            worker = real_popen(child, **kwargs)
+            workers.append(worker)
+            self.addCleanup(qualification.stop_worker, worker)
+            return worker
+
+        def verify(event):
+            self.assertEqual(event["workerPid"], workers[0].pid)
+            self.assertIsNone(workers[0].poll())
+            self.assertEqual([row["event"] for row in read_events()], ["armed"])
+            return {"state": "pending", "receipt": None}
+
+        with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as marker:
+            def read_events():
+                position = marker.tell()
+                marker.seek(0)
+                result = [json.loads(line) for line in marker]
+                marker.seek(position)
+                return result
+
+            with (patch.object(qualification.subprocess, "Popen", side_effect=launch) as popen,
+                  patch.object(qualification, "verify_boundary", side_effect=verify)):
+                with self.assertRaisesRegex(RuntimeError, r"restarted engine .* exited \(status 23\)"):
+                    qualification.supervise(selection(), marker)
+                self.assertEqual(popen.call_count, 2)
+                first, second = popen.call_args_list
+                self.assertEqual(first.kwargs["env"], second.kwargs["env"])
+                self.assertEqual(second.args[0], [sys.executable, "-B", "-m", "rockingest_engine.main"])
+                self.assertNotIn("pass_fds", second.kwargs)
+
+            armed, witness, killed, restarted = read_events()
+            self.assertEqual(armed["workerPid"], workers[0].pid)
+            self.assertEqual(witness["producer"], {"state": "pending", "receipt": None})
+            self.assertEqual(killed["returnCode"], -signal.SIGKILL)
+            self.assertEqual(restarted["workerPid"], workers[1].pid)
+
+    def test_failed_boundary_proof_does_not_count_as_the_fault_or_restart(self):
+        real_popen = subprocess.Popen
+
+        def launch(command, **kwargs):
+            worker = real_popen([sys.executable, "-c", self.worker_script, command[-1]], **kwargs)
+            self.addCleanup(qualification.stop_worker, worker)
+            return worker
+
+        with (tempfile.TemporaryFile(mode="w+", encoding="utf-8") as marker,
+              patch.object(qualification.subprocess, "Popen", side_effect=launch) as popen,
+              patch.object(qualification, "verify_boundary", side_effect=RuntimeError("receipt mismatch"))):
+            with self.assertRaisesRegex(RuntimeError, "receipt mismatch"):
+                qualification.supervise(selection(), marker)
+            popen.assert_called_once()
+            marker.seek(0)
+            self.assertEqual([json.loads(line)["event"] for line in marker], ["armed"])
+
+    def test_unexpected_first_exit_does_not_restart(self):
+        real_popen = subprocess.Popen
+
+        def launch(_command, **kwargs):
+            return real_popen([sys.executable, "-c", "raise SystemExit(17)"], **kwargs)
+
+        with (tempfile.TemporaryFile(mode="w+", encoding="utf-8") as marker,
+              patch.object(qualification.subprocess, "Popen", side_effect=launch) as popen):
+            with self.assertRaisesRegex(RuntimeError, "exited before the fault .*status 17"):
+                qualification.supervise(selection(), marker)
+            popen.assert_called_once()
+            marker.seek(0)
+            self.assertEqual([json.loads(line)["event"] for line in marker], ["armed"])
+
+    def test_main_preserves_existing_marker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / "lost-ack.jsonl"
+            marker.write_text("prior evidence\n")
+            with (patch.object(sys, "argv", ["agent", "--source-sha256", SOURCE_SHA, "--marker", str(marker)]),
+                  patch.object(qualification, "guarded_database") as guard,
+                  patch.object(qualification.signal, "signal"),
+                  patch.object(qualification, "supervise") as supervise):
+                with self.assertRaises(FileExistsError):
+                    qualification.main()
+                guard.assert_called_once()
+                supervise.assert_not_called()
+            self.assertEqual(marker.read_text(), "prior evidence\n")
+
+
+if __name__ == "__main__":
+    unittest.main()
