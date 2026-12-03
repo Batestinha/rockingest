@@ -33,6 +33,8 @@ and fully verified climbs. Count each guidebook climb once. Keep pitch
 children, delivery revisions and photo appearances as separate counts.
 For each remaining hold, record the affected climb, the source page or
 image, the last successful step, and what evidence would release it.
+Count an omitted detail as correct only when the independent reference
+supports the omission and the received climb carries the corresponding evidence.
 Preserve the first run, including failed fixture starts. A manual repair
 after intake ends that run's claim to unattended completion.
 
