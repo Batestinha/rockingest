@@ -50,6 +50,27 @@ reference error, preserve the old score, explain the correction with a page
 or photo citation, and version the new reference. Score a new candidate on
 the same frozen inputs as its predecessor so the change can be attributed.
 
+The managed Baía trial on December 3 recovered the unacknowledged 71st
+Rockexplorer delivery. The service manager replaced the killed worker. Its
+new process acknowledged the same owner revision 2.03 seconds after reentry.
+A later WABP priority request suspended the trial for 34 minutes 28 seconds.
+The handoff checked database writers and drawing commands and missed the local
+assembler subprocess. On thaw its 90-second timeout expired. Rockingest
+marked the job blocked pending a source or reader change and scheduled no
+retry. The final readback matched 111 owner receipts to 111 producer
+acknowledgements. All 111 climbs had exactly one revision. Thirty climbs,
+the full photo comparison, the verifier restart and duplicate replay remained
+unverified. The host pause counted as an intervention.
+[Original attempt and receiver evidence](evidence/baia-managed-crash-and-host-pause-2026-12-03.json).
+
+Independent review of the held-out La Senda sector covered printed pages
+104–117, including 24 table headings and 32 annotated panels. The sector
+summary printed 101. The tables contained 99 letter occurrences, including
+a duplicated C. The panels contained 101 visible letter occurrences,
+including F and G shown on two views. The reference retained each reading
+and its page. Per-route geometry and locations still needed independent checks.
+[La Senda reference and archive](evidence/heldout-albarracin-senda-reference-2026-12-03.json).
+
 The campaign proceeds through these acceptance checks.
 
 1. **Baía recovery control.** Run the known guide from an empty receiver.

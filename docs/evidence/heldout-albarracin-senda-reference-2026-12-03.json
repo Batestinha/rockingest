@@ -1,0 +1,42 @@
+{
+  "sourceSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+  "scope": "Independent transcription and visual inventory of printed pages 104–117 of the frozen Albarracín excerpt.",
+  "counts": {
+    "headingCount": 24,
+    "mapNumbers": 25,
+    "printedSectorTotal": 101,
+    "histogram": [
+      9,
+      26,
+      54,
+      12
+    ],
+    "letteredTableRows": 94,
+    "expandedTableLetterOccurrences": 99,
+    "uniqueHeadingLetterPairs": 98,
+    "ungradedProjectLetters": 20,
+    "namedGradedRows": 79,
+    "unletteredAdditionalStartRows": 10,
+    "markedPhotoPanels": 32,
+    "photoLetterOccurrences": 101,
+    "offFaceDirectionsAmongOccurrences": 11,
+    "routeQrBadges": 14
+  },
+  "observations": [
+    "The p104 chapter count and four grade-band totals give 101. The tables have 99 letter occurrences, including the repeated C under the Boulder 2/3 heading. The drawings have 101 appearances, including repeated F and G on 13b and 13c. These units are recorded separately.",
+    "Boulder 2/3 on p107 has an A/B/C Projects row, then a second C named Davilorentzat graded 7a and described as starting as B. The photograph prints black A, B and C and a red D with 7A and a D QR badge. The map has distinct rock numbers 2 and 3.",
+    "Boulder 5 F on p108 reads 7c+ and same start as D in the table. On 5b the F branch is labelled 7B+ and it joins the line rooted at E.",
+    "Boulder 9 F on p111 reads 8a. Its p110 line reads 8A+. The p111 table describes E as starting as C. On p110 the branch carrying E joins D’s lower stroke.",
+    "Boulder 13 C on p112 has 6b+ for the low start and 5 for the alternative. The two printed grades on that line on 13b read 6B and 5."
+  ],
+  "coverage": "Full table fields and visible letters for this sector. Per-route geometry and locations remain open. No qualification run.",
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-heldout-senda-reference-2026-12-03.tar.gz",
+    "sha256": "d708f3f41fdafbb83ee03846bd53b8b643abfe51df2c4754eb5590fbe4ff5d2f",
+    "bytes": 10957249,
+    "members": 32,
+    "referenceSha256": "404e9a886cee4bd99cfde1dfab2c6124d6912c09048a4aac5623e296a1c729a5",
+    "owner": "Rockingest independent qualification reference",
+    "retention": "Keep with this held-out edition and the trials that score it."
+  }
+}
