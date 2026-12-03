@@ -1,0 +1,394 @@
+{
+  "schema": "rockingest.ravina-transfer-inventory.v1",
+  "frozenAt": "2026-12-03T12:33:40.701046+00:00",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "candidate": "69e9dfde",
+  "section": "https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+  "methods": [
+    "Match both archived catalogue tables and the publisher gallery metadata independently of the importer.",
+    "Inspect the three archived gallery images for local labels and the embedded keys. The first gallery photo gets all sixteen entries from its published caption.",
+    "The unnumbered cover photo is sector context. Gallery slots 2 and 3 are historical composites. Their printed labels refer to catalogue climbs, and grades may differ between editions.",
+    "Slot 1 caption lists #16, Via normal. Visual inspection did not establish its complete line. Treat this as an outstanding expected view.",
+    "Capture no additional inputs during the first pass."
+  ],
+  "catalogueCounts": {
+    "Single": 10,
+    "Multipitch": 6
+  },
+  "photoOnlyClimbs": [],
+  "gallery": [
+    {
+      "slot": 1,
+      "slug": "d3d205_baadbd0bce2f4395bf4fc3dc44ec3f2d~mv2.jpg",
+      "title": "Ravina do Abrigo",
+      "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+      "capturedUrl": "https://static.wixstatic.com/media/d3d205_baadbd0bce2f4395bf4fc3dc44ec3f2d~mv2.jpg/v1/fit/w_3711,h_2752,q_90,enc_avif,quality_auto/d3d205_baadbd0bce2f4395bf4fc3dc44ec3f2d~mv2.jpg",
+      "pixels": [
+        3711,
+        2750
+      ],
+      "bytes": 1809692,
+      "caption": "1\tLinha de tiro\t6a, IV;\n2\t A justa luta do bicho da fruta\t6c+?\n3\t Rimas de um antigo escalador\t6c\n4\tMar de sonhos\t6c+?\n5\t Dilema do prisioneiro\t6c?\n6\tCiclone\t6c?\n7\tPfeiffer syndrome\tV+, 6c+?/A0, 6a?\n8\tO noivo da noiva\t 7a/A1, 6c?/III\n9\tAmbiente de parapente\t A1/7++?\n10\t Dourada\t A1/7++?\n11\tAçucar Refinado\tA0/7a+\n12\tNoite das cordas longas\tA1/7a+?, A0/7a+, 6b, Vº\n13\tSultão do swing\t6c+?, [pêndulo 35m], 6b+\n14\tRevelação\t6c\n15\tGendarme\t6b, V+.\n16\tVia normal\tIV, III, V+",
+      "expectedClimbs": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16
+      ]
+    },
+    {
+      "slot": 2,
+      "slug": "d3d205_00068b66ce6e4d0ea4eb705859498861~mv2.jpg",
+      "title": "Ravina do Abrigo",
+      "sourceOriginalSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+      "capturedUrl": "https://static.wixstatic.com/media/d3d205_00068b66ce6e4d0ea4eb705859498861~mv2.jpg/v1/fit/w_720,h_540,q_90,enc_avif,quality_auto/d3d205_00068b66ce6e4d0ea4eb705859498861~mv2.jpg",
+      "pixels": [
+        720,
+        540
+      ],
+      "bytes": 107011,
+      "caption": "Croqui de Fernando Pereira da Ravina do Abrigo",
+      "expectedClimbs": [
+        1,
+        5,
+        7,
+        13,
+        14,
+        15
+      ]
+    },
+    {
+      "slot": 3,
+      "slug": "d3d205_dea9f68abb064ee2933cb7b1b968705b~mv2.jpg",
+      "title": "Ravina do Abrigo",
+      "sourceOriginalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+      "capturedUrl": "https://static.wixstatic.com/media/d3d205_dea9f68abb064ee2933cb7b1b968705b~mv2.jpg/v1/fit/w_959,h_720,q_90,enc_avif,quality_auto/d3d205_dea9f68abb064ee2933cb7b1b968705b~mv2.jpg",
+      "pixels": [
+        959,
+        719
+      ],
+      "bytes": 216598,
+      "caption": "Croqui de Fernando Pereira da Ravina do Abrigo",
+      "expectedClimbs": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13
+      ]
+    }
+  ],
+  "rows": [
+    {
+      "#": "1",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "Linha de tiro",
+      "Grade": "6a, IV;",
+      "Quality": "3",
+      "Style": "?",
+      "Type": "Single",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "#": "2",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "A justa luta do bicho da fruta",
+      "Grade": "6c+?",
+      "Quality": "3",
+      "Style": "?",
+      "Type": "Single",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1,
+        3
+      ]
+    },
+    {
+      "#": "3",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "Rimas de um antigo escalador",
+      "Grade": "6c",
+      "Quality": "3",
+      "Style": "?",
+      "Type": "Single",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1,
+        3
+      ]
+    },
+    {
+      "#": "4",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "Mar de sonhos",
+      "Grade": "6c+?",
+      "Quality": "3",
+      "Style": "?",
+      "Type": "Single",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1,
+        3
+      ]
+    },
+    {
+      "#": "5",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "Dilema do prisioneiro",
+      "Grade": "6c?",
+      "Quality": "3",
+      "Style": "?",
+      "Type": "Single",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "#": "6",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "Ciclone",
+      "Grade": "6c?",
+      "Quality": "3",
+      "Style": "?",
+      "Type": "Single",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1,
+        3
+      ]
+    },
+    {
+      "#": "7",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "Pfeiffer syndrome",
+      "Grade": "V+V+, 6c+?/A0, 6a?",
+      "Quality": "3",
+      "Style": "?",
+      "Type": "Multipitch",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "#": "8",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "O noivo da noiva",
+      "Grade": "7a/A1, 6c?/III",
+      "Quality": "3",
+      "Style": "?",
+      "Type": "Multipitch",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1,
+        3
+      ]
+    },
+    {
+      "#": "9",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "Ambiente de parapente",
+      "Grade": "A1/7++?",
+      "Quality": "3",
+      "Style": "?",
+      "Type": "Single",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1,
+        3
+      ]
+    },
+    {
+      "#": "10",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "Dourada",
+      "Grade": "A1/7++?",
+      "Quality": "3",
+      "Style": "?",
+      "Type": "Single",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1,
+        3
+      ]
+    },
+    {
+      "#": "11",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "Açucar Refinado",
+      "Grade": "A0/7a+",
+      "Quality": "3",
+      "Style": "?",
+      "Type": "Single",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1,
+        3
+      ]
+    },
+    {
+      "#": "12",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "Noite das cordas longas",
+      "Grade": "A1/7a+?, A0/7a+, 6b, Vº",
+      "Quality": "3",
+      "Style": "?",
+      "Type": "Multipitch",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1,
+        3
+      ]
+    },
+    {
+      "#": "13",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "Sultão do swing",
+      "Grade": "6c+?, [pêndulo 35m], 6b+",
+      "Quality": "3",
+      "Style": "?",
+      "Type": "Multipitch",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1,
+        2,
+        3
+      ]
+    },
+    {
+      "#": "14",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "Revelação",
+      "Grade": "6c",
+      "Quality": "3",
+      "Style": "?",
+      "Type": "Single",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1,
+        2
+      ]
+    },
+    {
+      "#": "15",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "Gendarme",
+      "Grade": "6b, V+.",
+      "Quality": "3",
+      "Style": "?",
+      "Type": "Multipitch",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1,
+        2
+      ]
+    },
+    {
+      "#": "16",
+      "Sub Sector": "Ravina do Abrigo",
+      "Route Name": "Via normal",
+      "Grade": "IV, III, V+",
+      "Quality": "1",
+      "Style": "?",
+      "Type": "Multipitch",
+      "Rock Type": "Limestone",
+      "Opened by": "Fernando Pereira",
+      "Date": "?",
+      "Bolt Conditions": "Good",
+      "Rebolted": "No",
+      "expectedGallerySlots": [
+        1
+      ]
+    }
+  ]
+}
