@@ -34,7 +34,7 @@ WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','websi
     'website_pitch_topo','website_repeated_pitches','website_pitch_views','website_single_pitch','website_panorama','website_swatch_numbers','website_station_symbols','website_station_forks',
     'website_printed_grades','website_clean_photo','website_rock_faces','foreground_website_rows','read_sector_website',
     'website_entry_inventory','website_illustrations','website_linked_map','website_pitch_records','website_unlocated',
-    'website_unnamed','website_plate_evidence','website_ascending_stations','website_station_contact','website_station_branches','website_graded_joins','website_description_sheets',
+    'website_unnamed','website_plate_evidence','website_ascending_stations','website_station_contact','website_station_branches','website_station_spans','website_graded_joins','website_description_sheets',
     'website_embedded_legend','website_scan_traces','website_pitch_variants','website_arrow_stations',
     'website_sheet_annotations','website_observed_rocks','website_hardware_routes','rockingest_engine.web_sector_reading','rockingest_engine.source_web_capture',
     'rockingest_engine.website_map_capture','rockingest_engine.website_map_topo','rockingest_engine.source_map_links',

@@ -232,12 +232,15 @@ def registered_original(reading, owner_sha, load_original):
         return native
 
     def supports(line, pigment):
-        if not line.get("stationBranch") or line.get("originalSha256") != reading["originalSha256"]:
+        span = line.get("stationSpanProof")
+        if not (line.get("stationBranch") or span) or line.get("originalSha256") != reading["originalSha256"]:
             return False
         native = frame()
         if native is None:
             return False
         marks = [m for m in reading["marks"] if m.get("label") == line["label"] and m["colour"] == line["colour"]]
+        if span:
+            marks = [m for m in reading.get("swatchNumerals",()) if m == span["numeral"]]
         if not marks:
             return False
         radius = float(np.median([m["radiusPixels"] for m in marks]))
@@ -304,10 +307,11 @@ def clean(original, group, plate, grades):
             else:
                 if number in requested:
                     raise ValueError("Repeated drawing for a source route")
-                if measured.get("stationBranch"):
+                if measured.get("stationBranch") or measured.get("stationSpanProof"):
                     points = [[p["x"],p["y"]] for p in drawing["points"]]
                     if len(points)!=len(measured["points"]) or not np.allclose(points,measured["points"],rtol=0,atol=.00001):
-                        raise ValueError("Station branch differs from its measured source path")
+                        kind = "span" if measured.get("stationSpanProof") else "branch"
+                        raise ValueError(f"Station {kind} differs from its measured source path")
             requested.append(number)
         mask = panorama_mask(rgb,reading,list(dict.fromkeys(requested)),
                              original_support=registered_original(reading,original["sha256"],blobs.read))

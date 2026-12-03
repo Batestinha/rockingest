@@ -41,6 +41,7 @@ from website_hardware_routes import recover_hardware_face
 from website_plate_evidence import refine_plates, standalone_boulders
 from website_station_branches import recover_branches
 from website_graded_joins import recover_graded_joins
+from website_station_spans import register_station_spans
 from website_unnamed import check_names, name_evidence
 from website_unlocated import check_locations, location_evidence
 from rockingest_engine import source_appearances
@@ -560,6 +561,11 @@ def run(args):
         observed,shared=observed_rocks([d for _,d in docs],checked,plates,sheets,named_boulders,photographed,original_rgb)
         for face in observed:
             recover_hardware_face(plates[face["slot"]],face,original_rgb)
+        span_slots=register_station_spans(checked,plates)
+        if args.photo_audit_dir:
+            for slot in span_slots:
+                reading=plates[slot]["reading"]
+                (args.photo_audit_dir/f"slot-{slot:02d}.json").write_text(json.dumps(reading,ensure_ascii=False)+"\n")
         for item in inventory:
             for observation in shared:
                 if item["place"]==observation["subsection"] and item["number"] in observation["routes"]:
@@ -705,7 +711,8 @@ def run(args):
                     line=next((x for x in plate["reading"]["lines"] if x["label"]==ref["label"] and x.get("pitchSegments")),None)
                     if line:
                         pitch_views.setdefault(subject,[]).append((image_unit,cite,values,line))
-                grade = grades.get(ref["label"])
+                span_grade = cite["locator"].get("stationSpanProof",{}).get("photographedGrade")
+                grade = span_grade or grades.get(ref["label"])
                 if grade:
                     left, top, right, bottom = grade["box"]
                     reading = semantics.citation(photo, grade["grade"], {"x":left,"y":top,"width":right-left,"height":bottom-top})
@@ -713,7 +720,11 @@ def run(args):
                     if grade.get("descriptionSheet"):
                         reading["locator"].update(descriptionSheet=grade["descriptionSheet"],sheetNumber=grade["sheetNumber"])
                     fields_for(db,version,image_unit,e,subject,reading,{"source_photo_grade":grade["grade"]},counts,placement=photo["sha256"])
-                    if grade_key(grade["grade"]) == grade_key(ref["grade"]) == grade_key(table_grades.get(subject) or ""):
+                    keys = [grade_key(value) for value in (grade["grade"],ref["grade"],table_grades.get(subject) or "")]
+                    # The verified printed span can have an uppercase OCR glyph
+                    # for the same letter. Keep its literal photographic citation.
+                    photo_key,caption_key,table_key = [key.casefold() for key in keys] if span_grade else keys
+                    if photo_key==caption_key==table_key:
                         if semantics.placeholder_grade(table_grades[subject]):
                             finding = {"kind":"unclear","printed":grade["grade"],"page":photo["number"]}
                             fields_for(db,version,image_unit,e,subject,reading,
@@ -724,7 +735,7 @@ def run(args):
                             if corrected:
                                 fields_for(db,version,image_unit,e,subject,reading,
                                            {"source_grade_finding":corrected},counts,placement=photo["sha256"])
-                    elif table_grades.get(subject) and grade_key(grade["grade"]) != grade_key(table_grades[subject]):
+                    elif table_grades.get(subject) and photo_key!=table_key:
                         finding = {"kind": "unclear", "printed": grade["grade"], "entryGrade": table_grades[subject],
                                    "page": photo["number"]}
                         fields_for(db, version, image_unit, e, subject, reading,

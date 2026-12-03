@@ -70,8 +70,8 @@ def clean_ascent(path, radius):
             path[:,1].max()<=path[0,1]+.65*radius and path[:,1].min()>=path[-1,1]-.65*radius)
 
 
-def leg_to_number(net, start, finish):
-    """Remove every other station/disc before tracing the upper number."""
+def direct_leg(net, start, finish, *, minimum_check_span=7):
+    """Trace one leg while excluding every other station and disc."""
     nodes, _, centres, xs, ys, zones, graph = net
     points = np.column_stack((xs,ys))
     radius = nodes[start][2]
@@ -97,7 +97,7 @@ def leg_to_number(net, start, finish):
     if path is None:
         return None,False
     length = arc(path)
-    if length[-1]<7*radius:
+    if length[-1]<minimum_check_span*radius:
         return path,False
     near = cKDTree(path)
     # Check that significantly different ink cannot join the same two
@@ -130,7 +130,7 @@ def choose_itinerary(net, label, height, shared_stations):
     if len(lower)>MAX_INTERMEDIATE_STATIONS:
         return None,"repeated_pitch_intermediate_station_ambiguous",[path for _,path in lower[:4]],[]
     through = [(path,head,ambiguous) for station,path in lower
-               for head,ambiguous in [leg_to_number(net,station,upper)] if head is not None]
+               for head,ambiguous in [direct_leg(net,station,upper)] if head is not None]
     if len(through)!=1:
         return None,("repeated_pitch_intermediate_station_ambiguous" if through else
                      "repeated_pitch_upper_number_disconnected"),[path for _,path in lower[:4]],[]
