@@ -103,6 +103,13 @@
             "format": "uuid"
           },
           "maxItems": 4096
+        },
+        "humanReview": {
+          "type": "string",
+          "enum": [
+            "REQUIRED",
+            "SETTLED"
+          ]
         }
       },
       "required": [
@@ -2869,6 +2876,61 @@
                       "required": [
                         "text",
                         "id"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 64
+                  },
+                  "classifications": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 240
+                        },
+                        "sourceId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "evidenceIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512
+                          },
+                          "maxItems": 64
+                        },
+                        "observedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "sourceDate": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 240
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "STYLE",
+                            "TYPE"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "text",
+                        "id",
+                        "kind"
                       ],
                       "additionalProperties": false
                     },
@@ -7654,6 +7716,13 @@
                 ],
                 "additionalProperties": false
               },
+              "review": {
+                "type": "string",
+                "enum": [
+                  "PENDING",
+                  "ACCEPTED"
+                ]
+              },
               "approachMetrics": {
                 "anyOf": [
                   {
@@ -8681,6 +8750,7 @@
                 "approachPreference",
                 "obsolete",
                 "verification",
+                "review",
                 "approachMetrics",
                 "approachPassages",
                 "computedApproach",

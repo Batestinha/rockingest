@@ -16,12 +16,12 @@
     "source_variant_of": "rockexplorer.source_variant_of.schema.json"
   },
   "files": {
-    "rockexplorer.rocksuite_source_contribution_v2.schema.json": "a858896d4f5f9868fdc0fd1e2b4b7f73046de912fcd9915f793a5df55224e932",
-    "rockexplorer.rocksuite_facility_contribution_v1.schema.json": "fa2e1cfa299bf2e50b30d5deaa7fb30339d3cc3458eea4c61ceefb2c0035ebf9",
+    "rockexplorer.rocksuite_source_contribution_v2.schema.json": "0d0fa4ef6213b0efb153097998980f9e807f3deed0e6d08bd493e6fe702b675c",
+    "rockexplorer.rocksuite_facility_contribution_v1.schema.json": "dd69535c7d394f9a51850f0cdae4250371b4ec1dcdcb9d7281ac6d0a0614d230",
     "rockexplorer.rocksuite_facility_receipt_v1.schema.json": "737ce8cc5357d824e79de8666e99e79c23b07f85c736362f17d5e8cc315adb1b",
     "rockexplorer.rocksuite_facility_seal_v1.schema.json": "43f1612763686ea944fd236ea6817700b3045f4226a60445178735a5ff0b5357",
-    "rockexplorer.rocksuite_record_view_v2.schema.json": "e4ff80fcbec22a04e88f7ea8c796db3b3ddd62d83998837d7627f987f384b62f",
-    "rockexplorer.rocksuite_editor_command_v2.schema.json": "2b6e6798208a1344a7bd5d5ddff1543382cf2c681b2339b501233571cece7020",
+    "rockexplorer.rocksuite_record_view_v2.schema.json": "760f67db34859724d2b5abaf00c48419757b9d4add634e72659b342077ac3e5b",
+    "rockexplorer.rocksuite_editor_command_v2.schema.json": "d44ec029cafdcf90bda4466eda0a87c7b1a054067e6e24c5026615ff9aa6d825",
     "rockexplorer.rocksuite_community_vote_v1.schema.json": "d241facebb327e55b4c161f47dd03e4bbbd730e01eceb85dab954f3ab9a3a022",
     "rockexplorer.rocksuite_consensus_history_v1.schema.json": "9741e7a2ba0f2e0ac4499955a5ede46fc06e4386da325384dbde9e405b02ef9c",
     "rockexplorer.rocksuite_topo_publication_v2.schema.json": "fd6dceb5461b252fb5374c4ca4696b098a31fa25079b8a134eb2cedd30bd1b32",
@@ -30,7 +30,7 @@
     "rockexplorer.opportunity_scope.schema.json": "180e448d076f9f910977fb7ceafdbe973e586549070ab07cad7b00ed876e29cb",
     "rockexplorer.search_area_details.schema.json": "9f91fd30ec0308e6010af5437cb0e78a9ebc1186b99c50997304b39608f0f412",
     "rockexplorer.discovery_origin.schema.json": "6fd66a79af54190f37a731d6a056da164bac745fcca226cc5db66fd24a9777bf",
-    "rockexplorer.climb_delivery.schema.json": "300aad965b86ea698d0ba79558d31764b907bf2e1a0066afeb1dc29afd33f25a",
+    "rockexplorer.climb_delivery.schema.json": "87bb1348b82b2a87e1a99e3310f422403da61fe090917ab675ead81fdb90e2d5",
     "rockexplorer.climb_receipt.schema.json": "2dac94be5f9d2b8b10e3638beb7bbf3d8d16d242c8242a0412eea330f398a1a7",
     "rockexplorer.climbing_facility.schema.json": "34f10dfb5c05b9a23f9c346e27cd50266ff29c74311c2b6a728b9bc093b7895d",
     "rockexplorer.roped_climb.schema.json": "165d0339530d5033813ba057f840d97d4d0cfdf1ab6cd3cacf1717779762adf7",
@@ -39,7 +39,7 @@
     "rockexplorer.served_by_parking.schema.json": "22e0c259c614e3703d21b0443f2f09a8a41ac59b7df1a2ab78483dcf85194987",
     "rockexplorer.approach_route.schema.json": "8ad725b01de7a94ab5741d561a59b865e25aa9a88564c7afe378a1ca1b3786c6",
     "rockexplorer.characteristic.schema.json": "270666c87fa1333882642cc562f29851d97baaa69d60d94b1d05e14e9a88158a",
-    "rockexplorer.record_information.schema.json": "070d85b8a04a445a6643d958997440a50d5b5a496f46d0d61dbc9c71d6616e6d",
+    "rockexplorer.record_information.schema.json": "e0080e9f4df2e2ebf371c27cf979a5c64c0b92914bce8ec895d772200be76b44",
     "rockexplorer.development_stage.schema.json": "3a02cab8899148fbda89f44418f4441499f0bc6b097ad092b2269102a0952b42",
     "source.spatial-observation.v1.schema.json": "4e553357ef7ec6d925b37b4d0e22a11485fac430b1a154928e72f7bb95db67d1",
     "source.subject-relation.v1.schema.json": "6c82c04d217dcf0f7d13834123b67176a3b0905b970da9806858d3b94a510a87",
@@ -47,7 +47,7 @@
     "rockexplorer.source_variant_of.schema.json": "c0c60ce18d113ac4ffabca6799115f65e22ae380c304438f196003bdcc16687c",
     "rockexplorer.characteristics.json": "41eb8005b0b31dd076da0afcb6394301f809d18cc6098903cdc55e890a549b35",
     "rockexplorer.hierarchy.json": "a188ce4934a7e16c87f492876491250531d035b96c5acf512c3c572173b702a5",
-    "rockexplorer.information.json": "b5f5b2a8af7950287021302424475ac17d34ddfa3da0895ed018822d0216e461",
-    "rockexplorer.information-fixtures.json": "ef9d5bfe8a727aa17786fded8b80635c5edcaf04878bc6226cd4c68d7d40a968"
+    "rockexplorer.information.json": "0e675d68f14afbc3654817467eb4754b2c72f9609a9d8c97dec61c864e087b72",
+    "rockexplorer.information-fixtures.json": "ee2b9fb3154f29905181f6404bec205c315a85cca4151733f42c405f3a9ffdd8"
   }
 }

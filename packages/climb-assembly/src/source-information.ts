@@ -37,7 +37,8 @@ export function sourceRecordInformation(kind:string,rows:readonly CurrentSourceF
       const value=RecordInformationSchema.parse(fact.value);assertRecordInformation(kind,value);
       for(const field of INFORMATION_FIELDS)for(const entry of value[field]??[]){
         const id=entryId(sourceId,row,field,entry.id);
-        entries[field].set(id,{...bindSourceObservation(entry,row,sourceId),id});
+        const bound=field==='classifications'?{...entry,sourceId,evidenceIds:[fact.revisionId]}:bindSourceObservation(entry,row,sourceId);
+        entries[field].set(id,{...bound,id});
       }
       continue;
     }

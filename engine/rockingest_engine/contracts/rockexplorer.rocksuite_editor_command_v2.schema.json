@@ -2780,6 +2780,61 @@
                               "additionalProperties": false
                             },
                             "maxItems": 64
+                          },
+                          "classifications": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "text": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 240
+                                },
+                                "sourceId": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 512
+                                },
+                                "evidenceIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "maxLength": 512
+                                  },
+                                  "maxItems": 64
+                                },
+                                "observedAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "sourceDate": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 240
+                                },
+                                "id": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 512
+                                },
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "STYLE",
+                                    "TYPE"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "text",
+                                "id",
+                                "kind"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "maxItems": 64
                           }
                         },
                         "required": [
@@ -7561,6 +7616,13 @@
                         ],
                         "additionalProperties": false
                       },
+                      "review": {
+                        "type": "string",
+                        "enum": [
+                          "PENDING",
+                          "ACCEPTED"
+                        ]
+                      },
                       "approachMetrics": {
                         "anyOf": [
                           {
@@ -11267,6 +11329,61 @@
                                   "required": [
                                     "text",
                                     "id"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "maxItems": 64
+                              },
+                              "classifications": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "text": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 240
+                                    },
+                                    "sourceId": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 512
+                                    },
+                                    "evidenceIds": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "maxLength": 512
+                                      },
+                                      "maxItems": 64
+                                    },
+                                    "observedAt": {
+                                      "type": "string",
+                                      "format": "date-time"
+                                    },
+                                    "sourceDate": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 240
+                                    },
+                                    "id": {
+                                      "type": "string",
+                                      "minLength": 1,
+                                      "maxLength": 512
+                                    },
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "STYLE",
+                                        "TYPE"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "text",
+                                    "id",
+                                    "kind"
                                   ],
                                   "additionalProperties": false
                                 },
@@ -16961,6 +17078,32 @@
                   "id",
                   "expectedRevision",
                   "paths"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "operation": {
+                    "type": "string",
+                    "const": "ACCEPT_REVIEW"
+                  },
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512,
+                    "pattern": "^[^\\s\\x00-\\x1f\\x7f]+$"
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "operation",
+                  "id",
+                  "expectedRevision"
                 ],
                 "additionalProperties": false
               },
