@@ -24,7 +24,7 @@ from rockingest_engine.climb_publication import verified_omissions
 from rockingest_engine.db import canonical, connect, digest, stable_id
 from rockingest_engine.delivery import owner_deliveries_paused, source_copy
 from rockingest_engine.source_topos import _image_bytes
-from numbered_boulder_pdf import PRIMES, UNPANELLED_ROUTE, entries, entity, lines, shared_sections, structure, unpanelled_route
+from numbered_boulder_pdf import PRIMES, UNPANELLED_ROUTE, entity, lines, read_panels, shared_sections, structure
 from numbered_photo_lines import trace
 from shared_route_sections import POLICY, extend
 from foreground_verified_text import assess_name, table_cells, verify
@@ -152,23 +152,25 @@ def read_source(args):
                 row = next((line for line in content if line.startswith("AREA ")), None)
                 if row:
                     area = entity("area", "area", "", row[5:].strip(), None, n, row)
-            orphan = unpanelled_route(content)
-            if orphan:
-                issues.append({**orphan, "page": n, "pageId": str(page["id"]), "textSha256": page["blob"]})
-            panels = entries(text)
+            panels, panel_hold, panel_slots = read_panels(content)
+            if panel_hold:
+                issues.append({**panel_hold, "page": n, "pageId": str(page["id"]), "textSha256": page["blob"]})
             if not panels:
-                if not orphan and len(content)==1:
+                if not panel_hold and len(content)==1:
                     sector = entity("map:"+str(n), "sector", "", content[0], area["ref"] if area else None, n, content[0])
                     maps.append(dict(page=n,title=content[0]))
                 continue
-            if not area or not sector:
-                raise ValueError(f"page {n} lacks its source context")
-            graph = structure(n, panels, area, sector)
-            result = semantics.compile_graph(graph, page, stable_id(args.version_id, "printed", n), context=pages)
-            compiled.append(result)
-            photos.extend(topo_photos(document, n, panels))
-            for i,panel in enumerate(panels,1):
-                problems.extend(dict(page=n,panel=i,rock=panel["rock"],sector=sector["name"],**e) for e in panel["entries"])
+            if not panel_hold:
+                if not area or not sector:
+                    raise ValueError(f"page {n} lacks its source context")
+                graph = structure(n, panels, area, sector)
+                result = semantics.compile_graph(graph, page, stable_id(args.version_id, "printed", n), context=pages)
+                compiled.append(result)
+                photos.extend(topo_photos(document, n, panels))
+            # A held page gives us printed identities without a complete panel/image ordering.
+            sector_name = sector["name"] if sector else None
+            for slot,panel in zip(panel_slots,panels,strict=True):
+                problems.extend(dict(page=n,panel=slot,rock=panel["rock"],sector=sector_name,**e) for e in panel["entries"])
     shared_sections(problems)
     source=dict(pages=len(pages),maps=maps,observations=compiled,problems=problems,photos=photos,issues=issues)
     source["sharedRouteChecks"]={"policy":POLICY,**extend(args.pdf,source)}

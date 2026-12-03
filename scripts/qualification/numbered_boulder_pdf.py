@@ -10,6 +10,7 @@ from rockingest_engine import semantics
 
 PRIMES = str.maketrans({"’": "'", "‘": "'", "′": "'"})
 HEADING = re.compile(r"^Boulder\s+([A-Z]+['’′]?)(?:\s+[-–—]\s+(.+))?$")
+UNSUPPORTED_HEADING = re.compile(r"(?:Boulder\s+[0-9]{1,8}[A-Z]?|(?:North|South|East|West)\s+(?:face|wall)):?", re.I)
 ENTRY = re.compile(r"^(\d+['’′]?)\.\s+(.+)$")
 GRADE = r"(?:[1-9][abc]?[+−-]?|[IVX]+[+-]?)"
 GRADE_CELL = re.compile(rf"^(?:{GRADE}|\?+|Proj\.?)$", re.I)
@@ -26,17 +27,39 @@ def lines(text):
     return [s.strip() for s in text.splitlines() if s.strip() and not FOOTER.match(s.strip())]
 
 
-def unpanelled_route(content):
-    """Keep one bounded example of a numbered, explicitly graded row before a recognized panel."""
-    for line in content:
-        if HEADING.fullmatch(line):
-            break
-        entry = ENTRY.fullmatch(line) if len(line) <= 512 else None
-        if (entry and len(entry[1]) <= 12 and (grade := EXPLICIT_ROUTE_GRADE.search(entry[2]))
-                and entry[2][:grade.start()].strip()):
-            return {"code": UNPANELLED_ROUTE, "number": entry[1], "grade": grade[1], "quote": line[:200],
-                    "missingReaderCapability": "numbered_route_panel_context"}
+def unpanelled_route(line):
+    entry = ENTRY.fullmatch(line) if len(line) <= 512 else None
+    if (entry and len(entry[1]) <= 12 and (grade := EXPLICIT_ROUTE_GRADE.search(entry[2]))
+            and entry[2][:grade.start()].strip()):
+        return {"code": UNPANELLED_ROUTE, "number": entry[1], "grade": grade[1], "quote": line[:200],
+                "missingReaderCapability": "numbered_route_panel_context"}
     return None
+
+
+def read_panels(content):
+    """Split off unsupported blocks before parsing entries under a known Boulder heading."""
+    recognized = []
+    panel_slots = []
+    slot = 0
+    in_panel = False
+    hold = None
+    for index, line in enumerate(content):
+        if HEADING.fullmatch(line):
+            slot += 1
+            panel_slots.append(slot)
+            in_panel = True
+        elif UNSUPPORTED_HEADING.fullmatch(line) and index + 1 < len(content):
+            # A physical heading and an adjacent graded row distinguish a new block from route prose.
+            if example := unpanelled_route(content[index + 1]):
+                slot += 1
+                in_panel = False
+                if hold is None:
+                    hold = {**example, "heading": line[:200]}
+        if in_panel:
+            recognized.append(line)
+        elif hold is None:
+            hold = unpanelled_route(line)
+    return _panel_entries(recognized), hold, panel_slots
 
 
 def placeholder_description(text):
@@ -61,14 +84,16 @@ def shared_sections(problems):
 
 
 def entries(text):
+    return read_panels(lines(text))[0]
+
+
+def _panel_entries(content):
     panels = []
-    for line in lines(text):
+    for line in content:
         header = HEADING.fullmatch(line)
         if header:
             panels.append({"rock": header[1].translate(PRIMES), "printedRock": header[1], "rockName": header[2],
                            "heading": line, "entries": []})
-            continue
-        if not panels:
             continue
         match = ENTRY.fullmatch(line)
         if not match:

@@ -23,6 +23,8 @@ KNOWN = "Boulder A\n1. Example - 6a\nShort traverse.\nDRAFT / NOT FOR DISTRIBUTI
 FRENCH = "North face\n1. Windfall - 6b\n2. High tide - 7a"
 V_SCALE = "South wall\n3. First light - V4\n4. Grey corner - V5"
 DIRECTIONS = "Approach\n1. Take the path.\n2. Turn uphill."
+LATER_PANEL = "Boulder B\n5. Return - 7a\nUse the high edge."
+MIXED_V_SCALE = KNOWN + "\n" + V_SCALE + "\n" + LATER_PANEL
 
 
 def page(number, text):
@@ -72,6 +74,43 @@ class PDFRouteLayoutTest(unittest.TestCase):
         issue, = reading["issues"]
         self.assertEqual((issue["code"], issue["page"], issue["quote"]), (HOLD_CODE, 3, "1. Windfall - 6b"))
 
+    def test_explicit_unsupported_headings_do_not_take_rows_into_the_previous_panel(self):
+        for heading in ("Boulder 2", "South wall"):
+            with self.subTest(heading=heading):
+                text = f"{KNOWN}\n{heading}\n2. Windfall - 6b"
+                pages = [page(1, COVER), page(2, MAP), page(3, text)]
+                with captured(pages) as photos:
+                    reading = guide.read_source(arguments(Path("test-guide.pdf")))
+                self.assertEqual([(row["rock"], row["name"], row["description"]) for row in reading["problems"]],
+                                 [("A", "Example", "Short traverse.")])
+                self.assertEqual(len(reading["issues"]), 1)
+                issue, = reading["issues"]
+                self.assertEqual((issue["code"], issue["heading"], issue["quote"]), (HOLD_CODE, heading, "2. Windfall - 6b"))
+                self.assertEqual((issue["pageId"], issue["textSha256"]), (str(pages[2]["id"]), pages[2]["blob"]))
+                photos.assert_not_called()
+
+    def test_later_known_panel_is_identified_after_an_unreadable_v_scale_block(self):
+        with captured([page(1, MIXED_V_SCALE)]) as photos:
+            reading = guide.read_source(arguments(Path("test-guide.pdf")))
+        self.assertEqual([(row["panel"], row["rock"], row["name"], row["description"]) for row in reading["problems"]],
+                         [(1, "A", "Example", "Short traverse."), (3, "B", "Return", "Use the high edge.")])
+        self.assertEqual(len(reading["issues"]), 1)
+        issue, = reading["issues"]
+        self.assertEqual((issue["heading"], issue["quote"], issue["grade"]), ("South wall", "3. First light - V4", "V4"))
+        photos.assert_not_called()
+
+    def test_ordinary_description_before_a_graded_row_is_not_a_heading(self):
+        for description in ("South wall provides the easiest start.", "South wall"):
+            with self.subTest(description=description):
+                text = f"{KNOWN}\n{description}\nTake the path and turn uphill.\n2. Windfall - 6b"
+                with captured([page(1, COVER), page(2, MAP), page(3, text)]) as photos:
+                    reading = guide.read_source(arguments(Path("test-guide.pdf")))
+                self.assertEqual(reading["issues"], [])
+                self.assertEqual([row["name"] for row in reading["problems"]], ["Example", "Windfall"])
+                self.assertEqual(reading["problems"][0]["description"],
+                                 f"Short traverse. {description} Take the path and turn uphill.")
+                photos.assert_called_once()
+
     def test_single_graded_line_is_a_bounded_hold_and_not_a_map(self):
         long_route = "7. " + "Long route name " * 18 + "- V4"
         pages = [page(1, COVER), page(2, MAP), page(3, long_route), page(4, KNOWN)]
@@ -84,7 +123,7 @@ class PDFRouteLayoutTest(unittest.TestCase):
         self.assertEqual(reading["problems"][0]["sector"], MAP)
 
     def test_job_persists_holds_and_identified_rows_without_publication(self):
-        for source_texts, known_count in (((COVER, MAP, KNOWN, FRENCH), 1), ((V_SCALE,), 0)):
+        for source_texts, known_count in (((COVER, MAP, KNOWN, FRENCH), 1), ((V_SCALE,), 0), ((MIXED_V_SCALE,), 2)):
             with self.subTest(known_count=known_count), TemporaryDirectory() as directory:
                 root = Path(directory)
                 pdf = root / "guide.pdf"
