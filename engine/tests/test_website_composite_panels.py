@@ -15,7 +15,7 @@ from PIL import Image
 from read_website_photos import inspect_original
 from rockingest_engine import source_appearances
 from rockingest_engine.web_sector_reading import caption_rows, cited, normalized
-from website_composite_panels import layout, read_sheet
+from website_composite_panels import layout, legend_text, read_sheet
 from website_entry_inventory import inventory_composite_panels, inventory_rows, record_preparations, record_traces
 
 
@@ -131,6 +131,17 @@ class CompositeLayoutTests(unittest.TestCase):
         self.assertEqual(len(issue["candidateBoxes"]), 1)
         self.assertAlmostEqual(issue["candidateBoxes"][0][0], 418, delta=2)
 
+    def test_partial_legend_line_retains_delimited_number_and_exact_printed_text(self):
+        frame = textured_frame()
+        line = {"x": 20, "y": 30, "w": 16, "h": 12, "confidence": 80, "line": (1, 1, 1)}
+        words = [{**line, "text": "14"}, {**line, "text": "—", "x": 42}]
+        with patch("website_description_sheets.source_languages", return_value="eng"), patch(
+                "website_description_sheets.words", return_value=words):
+            output = legend_text(frame, [5, 270, 180, 400], None, float("inf"))
+        row, = output["rows"]
+        self.assertEqual((row["number"], row["name"], row["text"]), ("14", None, "14 —"))
+        self.assertGreaterEqual(row["box"][1], 270)
+
 
 class CompositeInventoryTests(unittest.TestCase):
     def setUp(self):
@@ -214,6 +225,82 @@ class CompositeInventoryTests(unittest.TestCase):
         self.assertEqual(report["entries"][0]["appearances"][0]["publicationCheck"], published)
         self.assertEqual(report["allViewsChecked"], 0)
 
+    def test_uncertain_local_key_leaves_all_three_cited_rows_held_in_progress(self):
+        names = [("13", "Sultão do Swing"), ("14", "Revelação"), ("15", "Gendarme")]
+        entries = entries_for(self.docs, names) + entries_for(self.docs, [("14", "Rovalação")], "Unrelated wall")
+        rows = inventory_rows({"tableClimbs": entries, "legendOnlyReadings": []}, PRIMARY)
+        sheet = local_sheet()
+        printed = {"number": "14", "name": "Rovalação", "text": "14 - Rovalação, 25m, 6c+7;",
+                   "box": [163, 322, 267, 330], "ocrConfidence": 60}
+        sheet["panels"][1]["legend"]["rows"] = [
+            {"number": "13", "name": "Sultão do Swing", "text": "13 - Sultão do Swing", "box": [163, 314, 267, 321]},
+            printed,
+            {"number": "15", "name": "Gendarme", "text": "15 - Gendarme", "box": [163, 331, 267, 337]},
+        ]
+        holds = inventory_composite_panels(rows, entries, {2: plate(self.docs[0], 2, sheet)}, self.docs, PRIMARY)
+        for i, row in enumerate(rows):
+            row["climbId"] = f"climb{i}"
+            row["appearances"] = [{"traceRequirementId": f"trace{i}", "cleanPhoto": {"verificationId": "prep"}}]
+        cut = {"publishedRevisionId": "drawing", "publishedSha256": "png"}
+        sections = [{"input": {"entries": rows, "section": PRIMARY, "unresolved": holds}, "updated_at": None}]
+        db = Mock()
+        db.execute.side_effect = [
+            Mock(fetchone=Mock(return_value={"id": "edition"})),
+            Mock(fetchall=Mock(return_value=sections)),
+            [{"climb_id": row["climbId"], "payload_sha256": "payload", "revision": 1} for row in rows],
+            [{"resource_key": f"trace{i}", "input": {"preparation": "prep", "payloadSha256": "payload"},
+              "receipt": cut} for i in range(len(rows))],
+            Mock(fetchone=Mock(return_value={"publication_observation": {
+                "sourceVersion": "edition", "publishedDrawings": {row["climbId"]: [["drawing", "png"]] for row in rows}}})),
+            Mock(fetchall=Mock(return_value=[])),
+        ]
+        report = source_appearances.report(db, "source")
+        self.assertEqual([row["allViewsChecked"] for row in report["entries"]], [False, False, False, True])
+        unresolved = rows[1]["appearanceHolds"][0]
+        self.assertEqual(unresolved["printedLegendRow"], printed)
+        self.assertEqual(unresolved["possibleSourceRow"], rows[1]["source"])
+        self.assertEqual(unresolved["panelId"], "right")
+        self.assertEqual(unresolved["originalSha256"], sheet["originalSha256"])
+        self.assertEqual(len(unresolved["galleryCitations"]), 2)
+
+    def test_duplicate_numbers_follow_explicit_place_scope_and_conflicting_headings_remain_unbound(self):
+        for title, heading, supposed in (("North wall & South wall", "South wall", [False, True]),
+                                         ("North wall & South wall", "Old face", [True, True]),
+                                         ("North wall", "South wall", [False, False])):
+            with self.subTest(title=title, heading=heading):
+                docs = deepcopy(self.docs)
+                for doc in docs:
+                    doc["blocks"][1]["galleryItem"]["title"] = title
+                entries = entries_for(docs, [("13", "One")], "North wall")+entries_for(docs, [("13", "Two")], "South wall")
+                rows = inventory_rows({"tableClimbs": entries, "legendOnlyReadings": []}, PRIMARY)
+                sheet = local_sheet()
+                left, right = sheet["panels"]
+                left["legend"]["rows"] = []
+                right["legend"]["heading"]["text"] = heading
+                right["legend"]["rows"][0]["name"] = "Two" if title == "North wall" else "Misread"
+                right["numerals"] = [mark("13", 172)]
+                holds = inventory_composite_panels(rows, entries, {2: plate(docs[0], 2, sheet)}, docs, PRIMARY)
+                self.assertEqual([bool(row.get("appearanceHolds")) for row in rows], supposed)
+                self.assertFalse(any(v["slot"] == 2 for row in rows for v in row["appearances"]))
+                self.assertIn("composite_legend_number_unlocated", {h["code"] for h in holds})
+
+    def test_partial_shared_key_holds_the_scoped_row_and_keeps_repeated_appearances(self):
+        sheet = shared_sheet()
+        printed = {"number": "5", "name": "Corter", "text": "5 - Corter, V+", "box": [160, 62, 200, 74]}
+        partial = {"number": "13", "name": None, "text": "13 -", "box": [160, 76, 182, 87]}
+        sheet["sharedLegend"]["rows"] = [printed, partial]
+        entries = self.entries + entries_for(self.docs, [("5", "Corter")], "Unrelated wall")
+        rows = inventory_rows({"tableClimbs": entries, "legendOnlyReadings": []}, PRIMARY)
+        inventory_composite_panels(rows, entries, {3: plate(self.docs[0], 3, sheet)}, self.docs, PRIMARY)
+        self.assertEqual([v["slot"] for v in rows[0]["appearances"]], [1, 3, 3])
+        proposed, = rows[1]["appearanceHolds"]
+        self.assertEqual(proposed["printedLegendRow"], printed)
+        self.assertEqual(proposed["legendBox"], sheet["sharedLegend"]["box"])
+        self.assertEqual([p["panelId"] for p in proposed["panels"]], ["left", "right"])
+        self.assertEqual(rows[2]["appearanceHolds"][0]["printedLegendRow"], partial)
+        self.assertFalse(rows[-1].get("appearanceHolds"))
+        self.assertFalse(any(v["slot"] == 3 for v in rows[1]["appearances"]))
+
 
 @unittest.skipUnless(os.environ.get("ROCKINGEST_COMPOSITE_PANEL_FIXTURES"), "frozen publisher originals unavailable")
 class FrozenOriginalTests(unittest.TestCase):
@@ -256,6 +343,10 @@ class FrozenOriginalTests(unittest.TestCase):
         self.assertEqual(len({v["panel"]["panelId"] for v in line["appearances"] if v.get("panel")}), 3)
         self.assertIn("composite_legend_number_unlocated", {h["code"] for h in holds})
         self.assertNotIn(2, [v["slot"] for r in inventory if r["number"] == "5" for v in r["appearances"]])
+        for number in ("13", "14", "15"):
+            row = next(r for r in inventory if r["number"] == number)
+            self.assertTrue(any(h["slot"] == 2 and h["printedLegendRow"]["number"] == number
+                                and h["coverageScope"]["places"] == [title] for h in row.get("appearanceHolds", [])))
         modern = (fixtures/"ravina-gallery-1.jpg").read_bytes()
         gallery = {**doc["blocks"][0]["galleryItem"], "caption": ""}
         self.assertEqual(inspect_original(modern, sha256(modern).hexdigest(), gallery)["reading"],
