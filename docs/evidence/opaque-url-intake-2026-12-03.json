@@ -1,0 +1,504 @@
+{
+  "scope": "Ordinary POST /web-sources, real HTTP redirects and original downloads, isolated PostgreSQL 16, exact source editions and ready readers. The remote publisher was a controlled network fixture. These measurements end at reader admission.",
+  "candidate": "fb760619",
+  "implementation": "b5f3c6b4",
+  "baiaOriginalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+  "base": [
+    {
+      "case": "direct",
+      "passed": true,
+      "getPaths": [
+        "/guide.pdf"
+      ]
+    },
+    {
+      "case": "query",
+      "passed": true,
+      "getPaths": [
+        "/download?format=pdf"
+      ]
+    },
+    {
+      "case": "opaque",
+      "passed": true,
+      "getPaths": [
+        "/download?id=climbing",
+        "/frozen/edition"
+      ]
+    },
+    {
+      "case": "opaqdefault",
+      "passed": false,
+      "getPaths": [
+        "/robots.txt",
+        "/sitemap.xml",
+        "/"
+      ]
+    },
+    {
+      "case": "notpdf",
+      "passed": true,
+      "getPaths": [
+        "/broken.pdf"
+      ]
+    },
+    {
+      "case": "oversize",
+      "passed": true,
+      "getPaths": [
+        "/too-large.pdf"
+      ]
+    },
+    {
+      "case": "html",
+      "passed": true,
+      "getPaths": [
+        "/guide/sector"
+      ]
+    },
+    {
+      "case": "two_guides_same_host",
+      "passed": false,
+      "getPaths": [
+        "/robots.txt",
+        "/sitemap.xml",
+        "/"
+      ]
+    },
+    {
+      "case": "new_html_page_after_sealed_home",
+      "passed": false,
+      "getPaths": []
+    }
+  ],
+  "firstImplementation": [
+    {
+      "case": "two_guides_same_host",
+      "passed": true,
+      "requests": [
+        "/guide/north",
+        "/frozen/north",
+        "/guide/south",
+        "/frozen/south"
+      ]
+    },
+    {
+      "case": "new_html_page_after_sealed_home",
+      "passed": false,
+      "requests": [
+        "/guide/sector"
+      ]
+    }
+  ],
+  "final": [
+    {
+      "case": "direct",
+      "requested": "http://93.184.216.34/guide.pdf",
+      "finalExpected": "http://93.184.216.34/guide.pdf",
+      "stored": "http://93.184.216.34/guide.pdf",
+      "sourceId": "038dc26b-a9f0-46db-89d2-cbf1357a4bc7",
+      "sourceVersionId": "2160d637-d4de-4d1f-8a7d-7c1948f6efc7",
+      "sourceMediaType": "application/pdf",
+      "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+      "getPaths": [
+        "/guide.pdf"
+      ],
+      "normalPost": 200,
+      "repeatPost": 200,
+      "progressGet": 200,
+      "stableRepeat": true,
+      "pdfCapture": [
+        {
+          "pages": 20,
+          "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+          "finalUrl": "http://93.184.216.34/guide.pdf",
+          "sizeBytes": 3903375,
+          "requestedUrl": "http://93.184.216.34/guide.pdf"
+        }
+      ],
+      "originalDownload": {
+        "status": 200,
+        "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+        "bytes": 3903375
+      },
+      "discoveredPdfs": [],
+      "reportedLimitBytes": null,
+      "pendingNumberedReaders": 1,
+      "ownerOutbox": 0,
+      "reasons": [],
+      "passed": true
+    },
+    {
+      "case": "query",
+      "requested": "http://93.184.216.34/download?format=pdf",
+      "finalExpected": "http://93.184.216.34/download?format=pdf",
+      "stored": "http://93.184.216.34/download?format=pdf",
+      "sourceId": "4f596a22-2915-4470-8a90-c4667fc9e7b9",
+      "sourceVersionId": "a1a354ff-2f1e-426c-b188-20a4bc4981eb",
+      "sourceMediaType": "application/pdf",
+      "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+      "getPaths": [
+        "/download?format=pdf"
+      ],
+      "normalPost": 200,
+      "repeatPost": 200,
+      "progressGet": 200,
+      "stableRepeat": true,
+      "pdfCapture": [
+        {
+          "pages": 20,
+          "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+          "finalUrl": "http://93.184.216.34/download?format=pdf",
+          "sizeBytes": 3903375,
+          "requestedUrl": "http://93.184.216.34/download?format=pdf"
+        }
+      ],
+      "originalDownload": {
+        "status": 200,
+        "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+        "bytes": 3903375
+      },
+      "discoveredPdfs": [],
+      "reportedLimitBytes": null,
+      "pendingNumberedReaders": 1,
+      "ownerOutbox": 0,
+      "reasons": [],
+      "passed": true
+    },
+    {
+      "case": "opaque",
+      "requested": "http://93.184.216.34/download?id=climbing",
+      "finalExpected": "http://93.184.216.34/frozen/edition",
+      "stored": "http://93.184.216.34/download?id=climbing",
+      "sourceId": "70b2cf48-d62d-444d-aa50-1b0e5e81aa0e",
+      "sourceVersionId": "744b073b-f3c4-4118-99a4-2ddee60e0409",
+      "sourceMediaType": "application/pdf",
+      "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+      "getPaths": [
+        "/download?id=climbing",
+        "/frozen/edition"
+      ],
+      "normalPost": 200,
+      "repeatPost": 200,
+      "progressGet": 200,
+      "stableRepeat": true,
+      "pdfCapture": [
+        {
+          "pages": 20,
+          "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+          "finalUrl": "http://93.184.216.34/frozen/edition",
+          "sizeBytes": 3903375,
+          "requestedUrl": "http://93.184.216.34/download?id=climbing"
+        }
+      ],
+      "originalDownload": {
+        "status": 200,
+        "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+        "bytes": 3903375
+      },
+      "discoveredPdfs": [],
+      "reportedLimitBytes": null,
+      "pendingNumberedReaders": 1,
+      "ownerOutbox": 0,
+      "reasons": [],
+      "passed": true
+    },
+    {
+      "case": "opaqdefault",
+      "requested": "http://93.184.216.34/download?id=climbing",
+      "finalExpected": "http://93.184.216.34/frozen/edition",
+      "stored": "http://93.184.216.34/download?id=climbing",
+      "sourceId": "8add3901-490e-4044-a326-1219c986ea64",
+      "sourceVersionId": "7d6966c6-7fd1-482c-94dd-74832c5ac02f",
+      "sourceMediaType": "application/pdf",
+      "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+      "getPaths": [
+        "/download?id=climbing",
+        "/frozen/edition"
+      ],
+      "normalPost": 200,
+      "repeatPost": 200,
+      "progressGet": 200,
+      "stableRepeat": true,
+      "pdfCapture": [
+        {
+          "pages": 20,
+          "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+          "finalUrl": "http://93.184.216.34/frozen/edition",
+          "sizeBytes": 3903375,
+          "requestedUrl": "http://93.184.216.34/download?id=climbing"
+        }
+      ],
+      "originalDownload": {
+        "status": 200,
+        "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+        "bytes": 3903375
+      },
+      "discoveredPdfs": [],
+      "reportedLimitBytes": null,
+      "pendingNumberedReaders": 1,
+      "ownerOutbox": 0,
+      "reasons": [],
+      "passed": true
+    },
+    {
+      "case": "notpdf",
+      "requested": "http://93.184.216.34/broken.pdf",
+      "finalExpected": "http://93.184.216.34/broken.pdf",
+      "stored": "http://93.184.216.34/broken.pdf",
+      "sourceId": "62a39510-5c81-4fdd-9b97-b53a76bb9550",
+      "sourceVersionId": "36615657-25f2-44e4-a3dc-185ee210f985",
+      "sourceMediaType": null,
+      "sha256": null,
+      "getPaths": [
+        "/broken.pdf"
+      ],
+      "normalPost": 200,
+      "repeatPost": 200,
+      "progressGet": 200,
+      "stableRepeat": true,
+      "pdfCapture": [],
+      "originalDownload": null,
+      "discoveredPdfs": [],
+      "reportedLimitBytes": null,
+      "pendingNumberedReaders": 0,
+      "ownerOutbox": 0,
+      "reasons": [
+        "selected_pdf_changed_type"
+      ],
+      "passed": true
+    },
+    {
+      "case": "oversize",
+      "requested": "http://93.184.216.34/too-large.pdf",
+      "finalExpected": "http://93.184.216.34/too-large.pdf",
+      "stored": "http://93.184.216.34/too-large.pdf",
+      "sourceId": "c28d2b1f-b70f-4c7f-9a75-ed067c6c85da",
+      "sourceVersionId": "85ea30b8-979b-4f82-951d-86acd56eb48c",
+      "sourceMediaType": null,
+      "sha256": null,
+      "getPaths": [
+        "/too-large.pdf"
+      ],
+      "normalPost": 200,
+      "repeatPost": 200,
+      "progressGet": 200,
+      "stableRepeat": true,
+      "pdfCapture": [],
+      "originalDownload": null,
+      "discoveredPdfs": [],
+      "reportedLimitBytes": 134217728,
+      "pendingNumberedReaders": 0,
+      "ownerOutbox": 0,
+      "reasons": [
+        "source_response_too_large"
+      ],
+      "passed": true
+    },
+    {
+      "case": "html",
+      "requested": "http://93.184.216.34/guide/sector",
+      "finalExpected": "http://93.184.216.34/guide/sector",
+      "stored": "http://93.184.216.34/guide/sector",
+      "sourceId": "a7a00d65-5d9f-46e4-91b8-7197904909c5",
+      "sourceVersionId": "b53817d2-b16b-450b-8d3d-115f6fe7c016",
+      "sourceMediaType": "application/zip",
+      "sha256": "9f0ba30ae5e620bfbad161d6ca3fd56f5dea58fb7559ec51b877e60b3850ed6e",
+      "getPaths": [
+        "/guide/sector"
+      ],
+      "normalPost": 200,
+      "repeatPost": 200,
+      "progressGet": 200,
+      "stableRepeat": true,
+      "pdfCapture": [],
+      "originalDownload": null,
+      "discoveredPdfs": [
+        {
+          "url": "http://93.184.216.34/linked.pdf",
+          "decision": "pending"
+        }
+      ],
+      "reportedLimitBytes": null,
+      "pendingNumberedReaders": 0,
+      "ownerOutbox": 0,
+      "reasons": [],
+      "passed": true
+    },
+    {
+      "case": "two_guides_same_host",
+      "ids": [
+        "3687725c-6179-46af-a7a8-07c5f948c89f",
+        "5fe3feff-10f2-48f8-9c11-74b74914ddd1"
+      ],
+      "versions": [
+        {
+          "id": "3687725c-6179-46af-a7a8-07c5f948c89f",
+          "retired": false,
+          "edition": "407434d3-2c9d-429b-9abb-1d49a7bfe414",
+          "original_blob": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+          "media_type": "application/pdf"
+        },
+        {
+          "id": "5fe3feff-10f2-48f8-9c11-74b74914ddd1",
+          "retired": false,
+          "edition": "1904ba24-3297-4dda-82d2-eb7d4b8897b0",
+          "original_blob": "21a540c21888c2ed403ffec450f438ec4e39a4fb9ed2ac0c34047840bf8fd9bd",
+          "media_type": "application/pdf"
+        }
+      ],
+      "requests": [
+        "/guide/north",
+        "/frozen/north",
+        "/guide/south",
+        "/frozen/south"
+      ],
+      "passed": true
+    },
+    {
+      "case": "new_html_page_after_sealed_home",
+      "submitted": "9c3f0cd3-60f0-4401-98f3-14aceeb39435",
+      "root": "27f53e14-aa8a-4631-a67f-9bbf73b839dd",
+      "repeated": "9c3f0cd3-60f0-4401-98f3-14aceeb39435",
+      "versions": [
+        {
+          "id": "27f53e14-aa8a-4631-a67f-9bbf73b839dd",
+          "retired": false,
+          "edition": "fc6724e7-2e51-4208-aca3-ff0c69279e08",
+          "original_blob": "2c86945570af0d1979dd9de9185abc84ac70855a6e24e1b47aec82a3da1e15fb",
+          "media_type": "application/zip"
+        },
+        {
+          "id": "9c3f0cd3-60f0-4401-98f3-14aceeb39435",
+          "retired": false,
+          "edition": "3830a1ce-4cf2-4b95-a11e-590fea707fa4",
+          "original_blob": "cbe7e2cce1e3610e64a06ab8e30c246ef60efa51564d358a073faca1de7d8e6c",
+          "media_type": "application/zip"
+        }
+      ],
+      "progressVersion": "3830a1ce-4cf2-4b95-a11e-590fea707fa4",
+      "canonical": null,
+      "before": [
+        [
+          "27f53e14-aa8a-4631-a67f-9bbf73b839dd",
+          "http://93.184.216.34/"
+        ]
+      ],
+      "after": [
+        [
+          "27f53e14-aa8a-4631-a67f-9bbf73b839dd",
+          "http://93.184.216.34/"
+        ],
+        [
+          "9c3f0cd3-60f0-4401-98f3-14aceeb39435",
+          "http://93.184.216.34/guide/sector"
+        ]
+      ],
+      "requests": [
+        "/guide/sector"
+      ],
+      "passed": true
+    },
+    {
+      "case": "represented_html_identical",
+      "submitted": "4b2c7c01-48ec-48e3-a23d-ce0f8583f564",
+      "root": "8777fd81-d0f4-49dd-8cad-48e2c6504d54",
+      "repeated": "8777fd81-d0f4-49dd-8cad-48e2c6504d54",
+      "parent": null,
+      "requests": [
+        "/guide/sector"
+      ],
+      "oldShaUnchanged": true,
+      "passed": true
+    },
+    {
+      "case": "represented_html_changed",
+      "submitted": "1149d3df-bc33-470e-a2ab-7e3f973b70f6",
+      "root": "7e3a3626-ad11-4d06-a0b5-38ee362eab27",
+      "repeated": "1149d3df-bc33-470e-a2ab-7e3f973b70f6",
+      "parent": "7e3a3626-ad11-4d06-a0b5-38ee362eab27",
+      "requests": [
+        "/guide/sector"
+      ],
+      "oldShaUnchanged": true,
+      "passed": true
+    },
+    {
+      "case": "temporary_opaque",
+      "requests": [
+        "/temporary",
+        "/temporary"
+      ],
+      "state": "waiting",
+      "outcome": {
+        "phase": "classify_submitted_url",
+        "reason": "website_http_503",
+        "retryOn": "service_recovery",
+        "firstFailure": {
+          "phase": "classify_submitted_url",
+          "reason": "website_http_503",
+          "attempt": 1,
+          "observedAt": "2026-12-03T18:14:11.734055+00:00"
+        },
+        "latestFailure": {
+          "phase": "classify_submitted_url",
+          "reason": "website_http_503",
+          "attempt": 1,
+          "observedAt": "2026-12-03T18:14:11.734055+00:00"
+        },
+        "submittedCapture": {
+          "requestedUrl": "http://93.184.216.34/temporary"
+        },
+        "retryAfterSeconds": 300
+      },
+      "media": "application/pdf",
+      "passed": true
+    }
+  ],
+  "caboRegression": [
+    {
+      "case": "cold",
+      "routes": 16,
+      "passed": true,
+      "publisherGets": 5,
+      "kmlRequests": 2
+    },
+    {
+      "case": "multiple",
+      "reason": "linked_map_topo_multiple_images",
+      "passed": true,
+      "publisherGets": 5,
+      "kmlRequests": 2
+    },
+    {
+      "case": "conflict-caption",
+      "reason": "linked_map_topo_gallery_unresolved",
+      "passed": true,
+      "publisherGets": 5,
+      "kmlRequests": 2
+    },
+    {
+      "case": "temporary-image",
+      "routes": 16,
+      "passed": true,
+      "publisherGets": 5,
+      "kmlRequests": 2
+    },
+    {
+      "case": "offline",
+      "routes": 16,
+      "passed": true,
+      "publisherGets": 0,
+      "kmlRequests": 0
+    }
+  ],
+  "retryClock": "The transient case advanced the waiting test job to its scheduled deadline before retry. The ordinary worker performed both HTTP requests.",
+  "remaining": "The HTTP PDF limit was 128 MiB. Sources beyond that limit have a size hold. Field verification, downstream delivery and full-source comparison are separate milestones.",
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-opaque-url-intake-2026-12-03.tar.gz",
+    "sha256": "3ab51f1f0a293832237344e25c650f370013c689b901f154f20f9c87096aa9d1",
+    "bytes": 11968,
+    "owner": "Rockingest qualification",
+    "retention": "Keep while this intake behavior or a qualification run relying on it is under review."
+  }
+}

@@ -142,6 +142,16 @@ Repeating registration reused the edition. An extensionless URL submitted
 under website scope still goes through website-root discovery.
 [Independent upload and HTTP intake tests](evidence/ordinary-pdf-intake-engineering-2026-12-03.json).
 
+A later candidate retained an extensionless submitted URL through its
+redirect under default website scope. The original Baía PDF downloaded
+once and queued the numbered reader. Two such URLs on the same host
+produced distinct editions. A first implementation still discarded a newly
+submitted HTML guide if it had already archived the site's home page.
+The corrected intake preserved the new guide and left its linked PDF
+pending consent. Repeats reused the edition. Changed HTML remained
+addressable alongside the earlier frozen page. Twelve intake checks passed.
+[HTTP requests, edition identities, retry and admission checks](evidence/opaque-url-intake-2026-12-03.json).
+
 The Espinhaço ledger gives the website work a starting order. Of 26 climbs
 without a receipt, ten were held solely for a line, seven for a line and
 name, five for a line and photograph, and four for the physical rock. The
