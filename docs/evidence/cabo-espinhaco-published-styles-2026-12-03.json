@@ -1,0 +1,218 @@
+{
+  "scope": "Independent check of the publisher classification, quality and rock material in the last retained 76 Espinhaço guidebook deliveries.",
+  "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "frozenBilingualHtml": {
+    "en": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+    "pt": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2"
+  },
+  "sourceArchive": "cabo-sector-gallery-reference-2026-12-03.json",
+  "receiverArchive": "cabo-espinhaco-station-branches-2026-12-03.json",
+  "ownerSnapshotSha256": "9d560f864a592a331742b569eb50dbccf1fd6567d0e571fd4eaa936767bcc0b3",
+  "ledgerSha256": "0379f196ad75e8436327211276cff412f2b3a31c26bdc250e7a25694624b60ee",
+  "sourceCount": 102,
+  "identicalTableRowsPerLanguage": 101,
+  "receivedTableRowsChecked": 76,
+  "allExpectedViewsPreviouslyChecked": 27,
+  "publisherStyleCountsAllTableRows": {
+    "Traditional": 41,
+    "Sport": 8,
+    "Adventure": 27,
+    "Aid": 3,
+    "Boulder": 22
+  },
+  "publisherStyleCountsReceived": {
+    "Traditional": 39,
+    "Sport": 8,
+    "Adventure": 20,
+    "Boulder": 9
+  },
+  "receivedProtectionStyleMappings": [
+    {
+      "sourceStyle": "Traditional",
+      "ownerProtectionStyle": "TRAD",
+      "count": 39
+    },
+    {
+      "sourceStyle": "Sport",
+      "ownerProtectionStyle": "SPORT",
+      "count": 8
+    },
+    {
+      "sourceStyle": "Adventure",
+      "ownerProtectionStyle": "UNKNOWN",
+      "count": 20
+    }
+  ],
+  "publishedSourceStyleMissing": [
+    {
+      "subsector": "Sector Perdido",
+      "number": "2",
+      "name": "Os três aleijadinhos",
+      "climbId": "f309e0fc-8415-5c5e-a7be-ace5869eda60",
+      "ownerRevisionId": "59bcfe17-fb77-5142-849e-a68fa199f9bd",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Sector Perdido",
+      "number": "6",
+      "name": "Meio grau… marca a diferença",
+      "climbId": "df62df14-e924-543a-a7fd-25a1f79f0c85",
+      "ownerRevisionId": "ce6e4350-b200-5f54-bbef-92a0d7911a96",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Sector Perdido",
+      "number": "7",
+      "name": "Três tristes trintões",
+      "climbId": "fd4e19f4-475f-5c9d-a7e1-51aac22cdb7d",
+      "ownerRevisionId": "b1a915b5-69d6-5bb4-8fcd-e74ae658f65c",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Sector Perdido",
+      "number": "9",
+      "name": "O rei do aço inox",
+      "climbId": "16f64c03-8e5d-571f-ac63-9e3462051107",
+      "ownerRevisionId": "968589ba-d621-5d27-a11b-7547aae2876a",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Sector Perdido",
+      "number": "11",
+      "name": "Mundo de sombras",
+      "climbId": "599e7120-33ad-5e44-a309-89f3696c98ac",
+      "ownerRevisionId": "d00e2813-7043-59fc-8bc3-4dedc0819325",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Sector Perdido",
+      "number": "12",
+      "name": "A metamorfose do animal num dia quente de Inverno",
+      "climbId": "84d56a65-9c4e-523a-a163-ea99cda9a3b9",
+      "ownerRevisionId": "d4e84126-36b2-5906-b8c1-8e877d996f01",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "4",
+      "name": "Transatlântica",
+      "climbId": "93142acf-42a1-5aa6-a2d0-10f05e7d5b3d",
+      "ownerRevisionId": "1e64d37a-5748-5b8c-af1d-2377da5f500c",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "7",
+      "name": "Olhos tristes",
+      "climbId": "b017dd4c-fced-5f5d-a484-b7f0a50e6e53",
+      "ownerRevisionId": "1baf654f-a84c-5475-831a-f3ec561477b5",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "8",
+      "name": "Mancha branca",
+      "climbId": "3f8b2ab1-5082-59d5-a2ec-501e929eb047",
+      "ownerRevisionId": "7ec5523a-5911-55f2-bd3f-eb613cf8c66e",
+      "allExpectedViewsChecked": true
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "9",
+      "name": "Nómadas do vento",
+      "climbId": "443162dd-6e11-547f-af8f-4c083dd00c4b",
+      "ownerRevisionId": "0d935f84-d394-5fc3-8ae7-4b7f003ca5eb",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "10",
+      "name": "Normal",
+      "climbId": "c84dc52d-91c4-5c85-a744-acab6503a749",
+      "ownerRevisionId": "dbb46e4d-5e84-520a-a9f1-2129fe1e5201",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "11",
+      "name": "Lunática",
+      "climbId": "a389760a-9087-5b17-afdc-5088951d4b1d",
+      "ownerRevisionId": "759d1a76-e3f7-537b-9e98-83d39f09073f",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "13",
+      "name": "Imaginária",
+      "climbId": "28752fa3-3def-5638-a9ad-24728735b44f",
+      "ownerRevisionId": "aa299705-3855-5b72-b0aa-971464bbf6e5",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "14",
+      "name": "Via da direita",
+      "climbId": "c6a73c37-c4d6-568a-a954-a10de9989208",
+      "ownerRevisionId": "d5929798-0c3f-5835-bb27-dc1810244f21",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "16",
+      "name": "Miradouro",
+      "climbId": "5d409715-392c-5a05-af73-7bd60e24f5fe",
+      "ownerRevisionId": "b42dce99-1cf0-54c3-9451-308267aef1ed",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "17",
+      "name": "Le vagabound",
+      "climbId": "0f54c050-1c18-59bb-a6f8-7e8de7404247",
+      "ownerRevisionId": "8189f43b-e3be-5cc7-b964-935b7d950c85",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "18",
+      "name": "Herói cornudo",
+      "climbId": "b9affd8d-835f-5c36-ae64-7cfb29586947",
+      "ownerRevisionId": "d1e82d78-d0e4-59e8-ac06-c4b48c733828",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "29",
+      "name": "Espuma branca",
+      "climbId": "6c4b0d25-e7a6-58c9-aa5f-c131b2eee2c5",
+      "ownerRevisionId": "6640a49d-c12e-56f0-8326-e3654f2c0ee5",
+      "allExpectedViewsChecked": true
+    },
+    {
+      "subsector": "Espinhaço",
+      "number": "34",
+      "name": "Notícia cómica",
+      "climbId": "6d211d6e-9007-56f4-adde-069bdf542f05",
+      "ownerRevisionId": "8d53ac6b-9690-5e77-b5f4-dbf13faa8773",
+      "allExpectedViewsChecked": false
+    },
+    {
+      "subsector": "Sérgio Bruno 1",
+      "number": "4",
+      "name": null,
+      "climbId": "ea0d236b-7856-5f31-a2f9-185d7396823e",
+      "ownerRevisionId": "8b477fb6-d0ee-5e95-81c3-95ddd8994599",
+      "allExpectedViewsChecked": false
+    }
+  ],
+  "scopeOfMismatch": "The guide uses Adventure and Traditional as separate style values. The listed records carried UNKNOWN for protection style. The published climb record retained no text containing the word Adventure. Keeping protection unknown can be correct while preserving the original publisher classification separately.",
+  "otherChecks": {
+    "qualityPreserved": 76,
+    "printedRockTypePreserved": 76,
+    "printedSingleWithOneStatedPitch": 49,
+    "receivedMultipitchRows": 18,
+    "multipitchWithCompleteChildren": 4,
+    "multipitchWithUnspecifiedCountAndNoChildren": 14
+  },
+  "acceptance": "A receipt and a pass on all expected visual appearances do not establish that all guide fields were retained. Compare each supported printed category to its published representation, including original text for unmapped categories. The 48-hour source score remains open."
+}

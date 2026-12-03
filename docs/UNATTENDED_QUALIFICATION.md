@@ -177,6 +177,17 @@ wrong branch must stay unresolved. Another 49 climbs already had receipts
 and still needed verification on all expected views.
 [Station trial and retained per-climb ledger](evidence/cabo-espinhaco-station-branches-2026-12-03.json).
 
+An independent field audit compared those 76 deliveries to the bilingual
+source tables. All 76 retained the printed quality and granite rock type.
+Twenty had the source style Adventure. Rockexplorer reported unknown
+protection and omitted the printed style from all 20 climb records. Two
+of those climbs, Mancha branca and Espuma branca, had already passed all
+their photo checks. Four of the 18 delivered multipitch routes had complete
+pitch sequences. The other 14 had no stated pitch count or pitch children.
+The source's multipitch classification can be preserved even when the
+guide does not establish a count.
+[Per-climb published style and pitch audit](evidence/cabo-espinhaco-published-styles-2026-12-03.json).
+
 The independent Cabo census read 40 frozen sector pages. The two languages
 agreed on 596 table rows and the order of 383 gallery placements across 20
 sectors. Sixteen rows repeated a number within the same subsector. Names,
