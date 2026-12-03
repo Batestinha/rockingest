@@ -41,6 +41,7 @@ from website_hardware_routes import recover_hardware_face
 from website_plate_evidence import refine_plates, standalone_boulders
 from website_station_branches import recover_branches
 from website_graded_joins import recover_graded_joins
+from website_grade_intervals import register_grade_intervals, stage_interval_grades
 from website_station_spans import register_station_spans
 from website_unnamed import check_names, name_evidence
 from website_unlocated import check_locations, location_evidence
@@ -561,9 +562,9 @@ def run(args):
         observed,shared=observed_rocks([d for _,d in docs],checked,plates,sheets,named_boulders,photographed,original_rgb)
         for face in observed:
             recover_hardware_face(plates[face["slot"]],face,original_rgb)
-        span_slots=register_station_spans(checked,plates)
+        station_slots=set(register_station_spans(checked,plates))|set(register_grade_intervals(checked,plates))
         if args.photo_audit_dir:
-            for slot in span_slots:
+            for slot in sorted(station_slots):
                 reading=plates[slot]["reading"]
                 (args.photo_audit_dir/f"slot-{slot:02d}.json").write_text(json.dumps(reading,ensure_ascii=False)+"\n")
         for item in inventory:
@@ -711,6 +712,10 @@ def run(args):
                     line=next((x for x in plate["reading"]["lines"] if x["label"]==ref["label"] and x.get("pitchSegments")),None)
                     if line:
                         pitch_views.setdefault(subject,[]).append((image_unit,cite,values,line))
+                if proof := cite["locator"].get("gradeIntervalProof"):
+                    source_grades.append(stage_interval_grades(
+                        db,version,image_unit,e,subject,photo,ref,proof,counts,fields_for))
+                    continue
                 span_grade = cite["locator"].get("stationSpanProof",{}).get("photographedGrade")
                 grade = span_grade or grades.get(ref["label"])
                 if grade:

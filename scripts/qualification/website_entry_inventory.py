@@ -337,6 +337,8 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                         view["repeatedPitchProof"]=line["repeatedPitchProof"]
                     if line["label"]==number and line.get("stationSpanProof"):
                         view["stationSpanProof"]=line["stationSpanProof"]
+                    if line["label"]==number and line.get("gradeIntervalProof"):
+                        view["gradeIntervalProof"]=line["gradeIntervalProof"]
             swatch = view.get("swatchNumerals") if not geometry else None
             issues=[issue for issue in photo.get("sourceHolds",[]) if issue.get("label")==number and
                     (swatch or not issue.get("code","").startswith("panorama_swatch_"))]
@@ -373,13 +375,15 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                 basis["repeatedPitchProof"]=repeated
             if span:=view.get("stationSpanProof"):
                 basis["stationSpanProof"]=span
+            if intervals:=view.get("gradeIntervalProof"):
+                basis["gradeIntervalProof"]=intervals
             proof=source_appearances.trace(db,version,digest([key,slot,number]),basis,geometry,issues)
             view.update(originalSha256=basis["originalSha256"],trace="verified" if geometry else "blocked",
                         visibility="visible" if geometry or visible else "unresolved",
                         traceRequirementId=proof,issues=issues)
             if visible and not geometry and any(issue.get("originalSha256")==basis["originalSha256"] and
                     (issue.get("code") in ("ambiguous_junction","panorama_swatch_trace_unverified") or
-                     issue.get("code","").startswith("station_span_")) and issue.get("point")
+                     issue.get("code","").startswith(("station_span_","grade_intervals_"))) and issue.get("point")
                     for issue in issues):
                 view["extent"]="partial"
 
