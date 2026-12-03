@@ -93,6 +93,28 @@ view result. The 14 pitch records remained separate. Production automatic
 imports stayed retired.
 [Climb receipts, source comparisons and retained publication evidence](docs/evidence/cabo-espinhaco-rocks-and-sheets-2026-12-02.json).
 
+On 3 December the isolated receiver reached **72 of 102 Espinhaço guidebook
+climbs delivered** and **24 checked on every expected view**. At Bloco Superior,
+Palacete (#4) and Palácio da lua (#5) each kept their own numbered start and
+the entire green finish they shared. The red line for Aresta sem nome (#1)
+met the green station used by Fendinha and Diedro. Its record kept the grade
+unset and cited both the table’s `6a+` and the photo’s `6a`. The named cliff
+kept its documented location omission.
+
+All six Bloco routes passed on the same published PNG and on their individual
+native brush recordings. É balente! (#6) already had a receipt and earned
+its first full pass. The run preserved all 115 earlier drawing geometries.
+Repeating the URL registration and both uploads preserved all 435 delivery
+revisions and every view result. The run made zero model-provider calls.
+
+Thirty guidebook climbs still lacked receipts, 16 in the main Espinhaço
+subsector and 14 in Moedinhas. For Moedinhas #2.1 and #3.2, the reader measured
+a four-way crossing in one photo. In the next, the three-way junction belonged
+to a network containing 15 numbered markers. Neither view established a
+unique finish. The third photo’s printed-number inventory placed both routes
+outside that view. Production automatic imports stayed retired.
+[Bloco route receipts, published drawing measurements and Moedinhas source checks](docs/evidence/cabo-espinhaco-station-contact-2026-12-03.json).
+
 The normal Baía upload also reached Rockexplorer. All 140 numbered climbs
 and one named variant passed, along with 142 published illustrations and
 34 boulder locations. The isolated run needed owner and gateway repairs and

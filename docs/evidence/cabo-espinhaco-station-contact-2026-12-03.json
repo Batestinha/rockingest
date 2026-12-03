@@ -1,0 +1,714 @@
+{
+  "schema": "rockingest.espinhaco-station-contact-qualification.v1",
+  "completedUtc": "2026-12-03",
+  "qualification": "Normal HTTP URL registration and upload of both companion archives against the existing isolated Rockexplorer receiver.",
+  "productionAutomaticImports": "retired",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "versionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "runtimeCommit": "9553f8f12ca6585c784eac33e34580362177536b",
+  "qualificationCommit": "903c6e35c02f1dd262a0fa30b154b7b1d978ec62",
+  "readerRevision": "3b62c760f8efa5790ef1ac5b8fc81306c210bbc0407d54d0c510898fd1665cdd",
+  "compilerSha256": "3623ca39d5aa18c5e8d79889d457e62d3dc00091b72db6697d14ae78aacb28b8",
+  "reference": {
+    "paths": "33503e14af6b7183793d35592b5d7a0df4507a1b66103e2325eb2ef917dad867",
+    "captions": "87728bee170865dd5e226a2964c30958adb9b947a22c8482f43d4dc1f8735e97",
+    "widthPixels": 1000,
+    "tolerancePixels": 9
+  },
+  "target": {
+    "received": 72,
+    "allViewsChecked": 23,
+    "newClimbsFullyChecked": 3
+  },
+  "baseline": {
+    "identified": 102,
+    "received": 69,
+    "allViewsChecked": 20
+  },
+  "result": {
+    "identified": 102,
+    "received": 72,
+    "allViewsChecked": 24
+  },
+  "newGuideIds": [
+    "2604e2a7-de45-557d-ab81-46fe54c7e375",
+    "3613c957-7198-5ea6-afdf-c01ae3123d3e",
+    "f51ddb50-6f73-5e49-ae2d-4ed3fedd4b6b"
+  ],
+  "newFullPasses": [
+    "16a815f8-356a-5b8c-a85c-61047e99493a",
+    "2604e2a7-de45-557d-ab81-46fe54c7e375",
+    "3613c957-7198-5ea6-afdf-c01ae3123d3e",
+    "f51ddb50-6f73-5e49-ae2d-4ed3fedd4b6b"
+  ],
+  "preservedPriorGuideReceipts": 69,
+  "preservedPriorFullPasses": 20,
+  "preservedPriorGeometries": 115,
+  "oldGeometryChanges": [],
+  "pitchRecords": 14,
+  "ownerHeads": 86,
+  "remainingGuideClimbs": 30,
+  "remainingBySubsector": {
+    "Espinhaço": 16,
+    "Moedinhas": 14
+  },
+  "remainingWithBlockedPhoto": 26,
+  "sourceStationAndTransferChecks": {
+    "plates": {
+      "10": {
+        "originalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+        "reader": "13f89412249371c3dc99d0bdb0635ff75c588bba8e59976f541ea440962cd869",
+        "readingSha256": "dce65ed73cd6e77d20835166caa76ab0b583aaf158868934dacc675d7292a5bf",
+        "observations": [
+          {
+            "junctionArms": 3,
+            "labels": [
+              "2.1",
+              "3.2"
+            ],
+            "numberedStarts": 15,
+            "point": [
+              0.3621429,
+              0.5971429
+            ],
+            "reason": "other_number_or_unexplained_arm"
+          }
+        ]
+      },
+      "9": {
+        "originalSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+        "reader": "13f89412249371c3dc99d0bdb0635ff75c588bba8e59976f541ea440962cd869",
+        "readingSha256": "fa1f5020e6dc9ebbf4b99a6b76873d3d0368c8150827a2b6cae759fce77b0f8e",
+        "observations": [
+          {
+            "junctionArms": 3,
+            "labels": [
+              "3.1",
+              "5"
+            ],
+            "numberedStarts": 14,
+            "point": [
+              0.2435714,
+              0.4841193
+            ],
+            "reason": "other_number_or_unexplained_arm"
+          },
+          {
+            "junctionArms": 4,
+            "labels": [
+              "2.1",
+              "3.2"
+            ],
+            "numberedStarts": 14,
+            "point": [
+              0.4764286,
+              0.6130895
+            ],
+            "reason": "junction_has_no_unique_three_arms"
+          }
+        ]
+      },
+      "11": {
+        "originalSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+        "reader": "13f89412249371c3dc99d0bdb0635ff75c588bba8e59976f541ea440962cd869",
+        "readingSha256": "af563d91718ea737a1e0d890230e9a65b059ab2d9d3e3954a338c5717e5bdf24",
+        "observations": [
+          {
+            "junctionArms": 3,
+            "labels": [
+              "4",
+              "4.1"
+            ],
+            "numberedStarts": 6,
+            "point": [
+              0.3721429,
+              0.7395437
+            ],
+            "reason": "other_number_or_unexplained_arm"
+          },
+          {
+            "junctionArms": 3,
+            "labels": [
+              "5",
+              "7"
+            ],
+            "numberedStarts": 6,
+            "point": [
+              0.4328571,
+              0.595057
+            ],
+            "reason": "other_number_or_unexplained_arm"
+          }
+        ]
+      },
+      "2": {
+        "originalSha256": "4caa49ed8847e523ddb9299e40c39193b9706eede50ba27dbb9c46705317a2f3",
+        "reader": "13f89412249371c3dc99d0bdb0635ff75c588bba8e59976f541ea440962cd869",
+        "readingSha256": "b6a952c12d1d78b3bfbeba9997ff378b674aee204c1bb42989a819ffadd2ad6e",
+        "observations": [
+          {
+            "contact": [
+              0.4104651,
+              0.2729496
+            ],
+            "junctionArms": 3,
+            "labels": [
+              "4",
+              "5"
+            ],
+            "numberedStarts": 2,
+            "point": [
+              0.5142857,
+              0.4274973
+            ],
+            "reason": "verified",
+            "station": [
+              0.4028571,
+              0.2663802
+            ],
+            "stationColour": "green"
+          },
+          {
+            "contact": [
+              0.3577448,
+              0.3612022
+            ],
+            "junctionArms": 0,
+            "labels": [
+              "1"
+            ],
+            "numberedStarts": 1,
+            "point": [
+              0.3564286,
+              0.3609023
+            ],
+            "reason": "verified",
+            "sharedWith": [
+              "2",
+              "3"
+            ],
+            "station": [
+              0.3664286,
+              0.349087
+            ],
+            "stationColour": "green"
+          }
+        ]
+      }
+    },
+    "transfer": [
+      {
+        "number": "2.1",
+        "slot": 9,
+        "trace": "blocked",
+        "visibility": "visible",
+        "observation": {
+          "junctionArms": 4,
+          "labels": [
+            "2.1",
+            "3.2"
+          ],
+          "numberedStarts": 14,
+          "point": [
+            0.4764286,
+            0.6130895
+          ],
+          "reason": "junction_has_no_unique_three_arms"
+        },
+        "crop": "e67b3d584fda91e3b34b4b323f0737bcd099665c28add18fb213098c9e3a1721",
+        "passed": true
+      },
+      {
+        "number": "2.1",
+        "slot": 10,
+        "trace": "blocked",
+        "visibility": "visible",
+        "observation": {
+          "junctionArms": 3,
+          "labels": [
+            "2.1",
+            "3.2"
+          ],
+          "numberedStarts": 15,
+          "point": [
+            0.3621429,
+            0.5971429
+          ],
+          "reason": "other_number_or_unexplained_arm"
+        },
+        "crop": "f737f5f86f1ae2abc20a47d67e375d9dee7b2dc7303eed7d5a3e663a0d319725",
+        "passed": true
+      },
+      {
+        "number": "2.1",
+        "slot": 11,
+        "trace": "absent",
+        "visibility": "absent",
+        "passed": true,
+        "visibleNumbers": [
+          "4",
+          "4.1",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9"
+        ]
+      },
+      {
+        "number": "3.2",
+        "slot": 9,
+        "trace": "blocked",
+        "visibility": "visible",
+        "observation": {
+          "junctionArms": 4,
+          "labels": [
+            "2.1",
+            "3.2"
+          ],
+          "numberedStarts": 14,
+          "point": [
+            0.4764286,
+            0.6130895
+          ],
+          "reason": "junction_has_no_unique_three_arms"
+        },
+        "crop": "e67b3d584fda91e3b34b4b323f0737bcd099665c28add18fb213098c9e3a1721",
+        "passed": true
+      },
+      {
+        "number": "3.2",
+        "slot": 10,
+        "trace": "blocked",
+        "visibility": "visible",
+        "observation": {
+          "junctionArms": 3,
+          "labels": [
+            "2.1",
+            "3.2"
+          ],
+          "numberedStarts": 15,
+          "point": [
+            0.3621429,
+            0.5971429
+          ],
+          "reason": "other_number_or_unexplained_arm"
+        },
+        "crop": "f737f5f86f1ae2abc20a47d67e375d9dee7b2dc7303eed7d5a3e663a0d319725",
+        "passed": true
+      },
+      {
+        "number": "3.2",
+        "slot": 11,
+        "trace": "absent",
+        "visibility": "absent",
+        "passed": true,
+        "visibleNumbers": [
+          "4",
+          "4.1",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9"
+        ]
+      }
+    ],
+    "passed": true
+  },
+  "nativePhoto": {
+    "originalFrameSha256": "0d6719b26834ea72cb024c89b6a5e28f57de341af1e8d312aceadb53bd6749c6",
+    "cleanedSha256": "31b4d1260285159d9d9b6f3080c8f96e0348fa9c69f5dfa9637d8d2045e7fc4c",
+    "publishedPngSha256": "8c780014cbeeed4ceb85bb12046db0ca119c2ab746b691e399bc5a1dd778d32c",
+    "publishedRevision": "c4bf3c9e-442d-46f1-b6a2-7b3352a1ed48"
+  },
+  "guideRoutes": [
+    {
+      "number": "1",
+      "name": "Aresta sem nome",
+      "climbId": "f51ddb50-6f73-5e49-ae2d-4ed3fedd4b6b",
+      "firstReceipt": true,
+      "firstAllViewsCheck": true,
+      "verifiedOnCurrentHead": true,
+      "payloadSha256": "01038c451399ffa6d0fb70d870697df9fbd094cdcc12597e6dff7c065ef26a2f",
+      "ownerRevision": "ea8d0f8b-0218-58da-90dc-b27c38c04984",
+      "ownerGrade": null,
+      "sourceGradeFindings": [
+        {
+          "kind": "unclear",
+          "printed": "6a",
+          "page": 93,
+          "entryGrade": "6a+"
+        }
+      ],
+      "namedCliff": "a3214e54-2f28-58ba-ae22-81cb83f11a55",
+      "locationOmissionEvidence": "062275810ea7e29c882e62abf2705ab0010a72f706318e67bb4e22c53523ed65",
+      "preparationId": "4c31f595-3ef5-55e3-aa0c-195b212e359c",
+      "storedPathError": 3.64,
+      "renderedInkError": 4.028,
+      "nativeStroke": {
+        "recordingSha256": "e00a18c9fd753c3d08d37f3229707a51d86a70bbaa0cc0063832c79c140183d2",
+        "nativeLineId": "f51ddb50-6f73-5e49-ae2d-4ed3fedd4b6b",
+        "semanticLayer": "a3d66654-c065-4d08-82a1-de4225eb9c22",
+        "appliedOperation": "4323870d-79de-4b35-8bca-36f9cdb61ddd",
+        "verifiedLayerPixels": 7317,
+        "nativeDabs": 227,
+        "orderedTraceError": 3.64006,
+        "maxDabCenterToGuide": 3.32414,
+        "maxGuideToAttributedBrush": 3.99591,
+        "passed": true
+      },
+      "publication": {
+        "sha256": "8c780014cbeeed4ceb85bb12046db0ca119c2ab746b691e399bc5a1dd778d32c",
+        "revisionId": "c4bf3c9e-442d-46f1-b6a2-7b3352a1ed48",
+        "ownerDisplayNumber": 1,
+        "startError": 1.94,
+        "bottomAnchorError": 1.94,
+        "inkError": 4.028
+      },
+      "photoCleanup": {
+        "whiteInkRemaining": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rockPatchMeanErrors": [
+          0.363,
+          0.6015,
+          0.5674
+        ],
+        "passed": true,
+        "sourceInkPixels": 4509,
+        "remainingRouteInk": 0.0
+      }
+    },
+    {
+      "number": "2",
+      "name": "Fendinha",
+      "climbId": "2424c19a-32d1-5c7a-a2c2-fddeac792027",
+      "firstReceipt": false,
+      "firstAllViewsCheck": false,
+      "verifiedOnCurrentHead": true,
+      "payloadSha256": "0f3f188a1468287892a3693ea0e89a3e140b03a74e64c8d621954aefddb4df6b",
+      "ownerRevision": "a38e31fa-3e56-5a63-afbe-5d13a1c7028f",
+      "ownerGrade": "V+",
+      "sourceGradeFindings": [],
+      "namedCliff": "a3214e54-2f28-58ba-ae22-81cb83f11a55",
+      "locationOmissionEvidence": "721f1668ffab3e591f782776f81be014c2f0d43df56a8904d19f068ef29d91b2",
+      "preparationId": "4c31f595-3ef5-55e3-aa0c-195b212e359c",
+      "storedPathError": 7.653,
+      "renderedInkError": 5.679,
+      "nativeStroke": {
+        "recordingSha256": "6a08507221a3b789a404ff97848b0229b8076e08c3f55bc2270929450bb15974",
+        "nativeLineId": "2424c19a-32d1-5c7a-a2c2-fddeac792027",
+        "semanticLayer": "3cc2d1ad-9a80-4ff6-b864-79368fb3ef5b",
+        "appliedOperation": "7dc4bb9c-2361-4f73-8db1-481b27b80468",
+        "verifiedLayerPixels": 7078,
+        "nativeDabs": 191,
+        "orderedTraceError": 7.6526,
+        "maxDabCenterToGuide": 1.21282,
+        "maxGuideToAttributedBrush": 5.45643,
+        "passed": true
+      },
+      "publication": {
+        "sha256": "8c780014cbeeed4ceb85bb12046db0ca119c2ab746b691e399bc5a1dd778d32c",
+        "revisionId": "c4bf3c9e-442d-46f1-b6a2-7b3352a1ed48",
+        "ownerDisplayNumber": 3,
+        "startError": 2.152,
+        "bottomAnchorError": 2.152,
+        "inkError": 5.679
+      },
+      "photoCleanup": {
+        "whiteInkRemaining": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rockPatchMeanErrors": [
+          0.363,
+          0.6015,
+          0.5674
+        ],
+        "passed": true,
+        "sourceInkPixels": 5434,
+        "remainingRouteInk": 0.0
+      }
+    },
+    {
+      "number": "3",
+      "name": "Diedro",
+      "climbId": "c15d0140-75c4-5fc7-a72c-5ff4e59fb4b2",
+      "firstReceipt": false,
+      "firstAllViewsCheck": false,
+      "verifiedOnCurrentHead": true,
+      "payloadSha256": "68fb99895f3a9f6623c87f2dfc9dd244cbca7fea5498c7ec9e0d6c323468014e",
+      "ownerRevision": "ca657875-930b-5dc1-9b50-28e82b1db95d",
+      "ownerGrade": "V",
+      "sourceGradeFindings": [],
+      "namedCliff": "a3214e54-2f28-58ba-ae22-81cb83f11a55",
+      "locationOmissionEvidence": "5065b5214fae95f214e96e83930a2ff4f9235364d8cbf4cc625898c86867e0c2",
+      "preparationId": "4c31f595-3ef5-55e3-aa0c-195b212e359c",
+      "storedPathError": 6.315,
+      "renderedInkError": 4.074,
+      "nativeStroke": {
+        "recordingSha256": "b1d324e7db27b71e29702d088df5ce9a45e28bfe045ab84df1afcd786afa8d10",
+        "nativeLineId": "c15d0140-75c4-5fc7-a72c-5ff4e59fb4b2",
+        "semanticLayer": "b2daac3e-3847-4095-afa5-1f88aa00a6b2",
+        "appliedOperation": "121fffeb-9ca4-4450-b75a-98055d8d0b4c",
+        "verifiedLayerPixels": 6884,
+        "nativeDabs": 186,
+        "orderedTraceError": 6.31543,
+        "maxDabCenterToGuide": 3.70707,
+        "maxGuideToAttributedBrush": 4.11495,
+        "passed": true
+      },
+      "publication": {
+        "sha256": "8c780014cbeeed4ceb85bb12046db0ca119c2ab746b691e399bc5a1dd778d32c",
+        "revisionId": "c4bf3c9e-442d-46f1-b6a2-7b3352a1ed48",
+        "ownerDisplayNumber": 2,
+        "startError": 2.152,
+        "bottomAnchorError": 2.152,
+        "inkError": 4.074
+      },
+      "photoCleanup": {
+        "whiteInkRemaining": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rockPatchMeanErrors": [
+          0.363,
+          0.6015,
+          0.5674
+        ],
+        "passed": true,
+        "sourceInkPixels": 5128,
+        "remainingRouteInk": 0.0
+      }
+    },
+    {
+      "number": "4",
+      "name": "Palacete",
+      "climbId": "3613c957-7198-5ea6-afdf-c01ae3123d3e",
+      "firstReceipt": true,
+      "firstAllViewsCheck": true,
+      "verifiedOnCurrentHead": true,
+      "payloadSha256": "91f14d46094f665233d90625c39e111885223fa0a9d24b261388ac350cbb67ae",
+      "ownerRevision": "9a984b7b-0e20-5971-a92a-f4c1db522a9c",
+      "ownerGrade": "7b+",
+      "sourceGradeFindings": [],
+      "namedCliff": "a3214e54-2f28-58ba-ae22-81cb83f11a55",
+      "locationOmissionEvidence": "056b778172a590c29fedea09c0fa1d3d0c06d28f43ca8ec802b4463b52837b1b",
+      "preparationId": "4c31f595-3ef5-55e3-aa0c-195b212e359c",
+      "storedPathError": 3.992,
+      "renderedInkError": 3.598,
+      "nativeStroke": {
+        "recordingSha256": "bb5db93a062b25522282391504f4b0686d9bd243dc1ef5556a85ca1385d468de",
+        "nativeLineId": "3613c957-7198-5ea6-afdf-c01ae3123d3e",
+        "semanticLayer": "a3f4c906-4a20-4919-8846-046a9eb1591e",
+        "appliedOperation": "fd093a9c-685c-48f2-8ab0-1d950fa3cdc7",
+        "verifiedLayerPixels": 5092,
+        "nativeDabs": 148,
+        "orderedTraceError": 3.99213,
+        "maxDabCenterToGuide": 3.23452,
+        "maxGuideToAttributedBrush": 3.86973,
+        "passed": true
+      },
+      "publication": {
+        "sha256": "8c780014cbeeed4ceb85bb12046db0ca119c2ab746b691e399bc5a1dd778d32c",
+        "revisionId": "c4bf3c9e-442d-46f1-b6a2-7b3352a1ed48",
+        "ownerDisplayNumber": 4,
+        "startError": 1.803,
+        "bottomAnchorError": 1.803,
+        "inkError": 3.598
+      },
+      "photoCleanup": {
+        "whiteInkRemaining": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rockPatchMeanErrors": [
+          0.363,
+          0.6015,
+          0.5674
+        ],
+        "passed": true,
+        "sourceInkPixels": 3790,
+        "remainingRouteInk": 0.0
+      }
+    },
+    {
+      "number": "5",
+      "name": "Palácio da lua",
+      "climbId": "2604e2a7-de45-557d-ab81-46fe54c7e375",
+      "firstReceipt": true,
+      "firstAllViewsCheck": true,
+      "verifiedOnCurrentHead": true,
+      "payloadSha256": "c15138b15c736fe5c71643820c5adb51d31f5c72a1f7e9cae8139d28271b2718",
+      "ownerRevision": "5cbdbd30-bf91-55a7-ba5c-2a6957357adc",
+      "ownerGrade": "7b",
+      "sourceGradeFindings": [],
+      "namedCliff": "a3214e54-2f28-58ba-ae22-81cb83f11a55",
+      "locationOmissionEvidence": "8553eb762b837845ea8998e2827d61fd46e7ece9507478d51ccd9a8001d7c590",
+      "preparationId": "4c31f595-3ef5-55e3-aa0c-195b212e359c",
+      "storedPathError": 3.866,
+      "renderedInkError": 4.015,
+      "nativeStroke": {
+        "recordingSha256": "35c5d86b02310255b1cd96e54c926897adce0d921feb3915e1d00a7fead09516",
+        "nativeLineId": "2604e2a7-de45-557d-ab81-46fe54c7e375",
+        "semanticLayer": "efb2df89-f264-4bde-858f-56554de19311",
+        "appliedOperation": "3ea32bfb-1de7-4f84-b9c9-02873442dc12",
+        "verifiedLayerPixels": 4918,
+        "nativeDabs": 132,
+        "orderedTraceError": 3.86575,
+        "maxDabCenterToGuide": 3.21585,
+        "maxGuideToAttributedBrush": 4.00497,
+        "passed": true
+      },
+      "publication": {
+        "sha256": "8c780014cbeeed4ceb85bb12046db0ca119c2ab746b691e399bc5a1dd778d32c",
+        "revisionId": "c4bf3c9e-442d-46f1-b6a2-7b3352a1ed48",
+        "ownerDisplayNumber": 5,
+        "startError": 1.586,
+        "bottomAnchorError": 0.17,
+        "inkError": 4.015
+      },
+      "photoCleanup": {
+        "whiteInkRemaining": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rockPatchMeanErrors": [
+          0.363,
+          0.6015,
+          0.5674
+        ],
+        "passed": true,
+        "sourceInkPixels": 3804,
+        "remainingRouteInk": 0.0
+      }
+    },
+    {
+      "number": "6",
+      "name": "É balente!",
+      "climbId": "16a815f8-356a-5b8c-a85c-61047e99493a",
+      "firstReceipt": false,
+      "firstAllViewsCheck": true,
+      "verifiedOnCurrentHead": true,
+      "payloadSha256": "195433b8595124789b955d2898fd94706a32761ae8d954542f74dc707cf57470",
+      "ownerRevision": "10fb88a6-c0b8-5136-a5a1-583fb8fcdf91",
+      "ownerGrade": null,
+      "sourceGradeFindings": [
+        {
+          "kind": "unclear",
+          "printed": "6c",
+          "page": 93,
+          "entryGrade": "6c+"
+        }
+      ],
+      "namedCliff": "a3214e54-2f28-58ba-ae22-81cb83f11a55",
+      "locationOmissionEvidence": "175597a4479ff513035496189dbad27517b59de5ef4cd1958a7e0b5fa0fd892c",
+      "preparationId": "4c31f595-3ef5-55e3-aa0c-195b212e359c",
+      "storedPathError": 4.914,
+      "renderedInkError": 4.134,
+      "nativeStroke": {
+        "recordingSha256": "e8e118247e3f385693d4e28b6b78cdfaeca0ee3a092a644e00e8eb7c529547c2",
+        "nativeLineId": "16a815f8-356a-5b8c-a85c-61047e99493a",
+        "semanticLayer": "a7483ddc-d0ad-4d02-95dd-e2cebb98477a",
+        "appliedOperation": "f1998618-bd19-49f6-af1f-a56c46f0171b",
+        "verifiedLayerPixels": 5397,
+        "nativeDabs": 144,
+        "orderedTraceError": 4.91394,
+        "maxDabCenterToGuide": 3.99495,
+        "maxGuideToAttributedBrush": 3.99446,
+        "passed": true
+      },
+      "publication": {
+        "sha256": "8c780014cbeeed4ceb85bb12046db0ca119c2ab746b691e399bc5a1dd778d32c",
+        "revisionId": "c4bf3c9e-442d-46f1-b6a2-7b3352a1ed48",
+        "ownerDisplayNumber": 6,
+        "startError": 1.523,
+        "bottomAnchorError": 1.523,
+        "inkError": 4.134
+      },
+      "photoCleanup": {
+        "whiteInkRemaining": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "rockPatchMeanErrors": [
+          0.363,
+          0.6015,
+          0.5674
+        ],
+        "passed": true,
+        "sourceInkPixels": 3501,
+        "remainingRouteInk": 0.0
+      }
+    }
+  ],
+  "firstSnapshot": {
+    "received": 72,
+    "allViewsChecked": 18,
+    "routesOnPreviousPublication": [
+      "2",
+      "3",
+      "6"
+    ]
+  },
+  "replay": {
+    "beforeRevisions": 435,
+    "afterRevisions": 435,
+    "addedRevisions": 0,
+    "lostRevisions": 0,
+    "sameReceiptHistory": true,
+    "sameReceiverHeads": true,
+    "reader": "3b62c760f8efa5790ef1ac5b8fc81306c210bbc0407d54d0c510898fd1665cdd",
+    "identicalCoverage": true,
+    "providerAttemptsSinceFirstIntake": 0,
+    "selectedIntakeRan": true,
+    "unchangedGuideCount": true,
+    "activeTargetJobs": [],
+    "unrelatedWebsiteAttempts": 0,
+    "targetJobs": [
+      {
+        "step": "discover",
+        "state": "completed",
+        "attempts": 1,
+        "due_at": null,
+        "reason": null
+      },
+      {
+        "step": "website:https://www.cabodaroca.pt/sectores/espinhaco",
+        "state": "blocked",
+        "attempts": 1,
+        "due_at": null,
+        "reason": "source_requirements_outstanding"
+      }
+    ],
+    "baselineHistoricalRevisions": 429,
+    "missingBaselineHistoricalRevisions": 0,
+    "passed": true
+  },
+  "regressionTests": {
+    "passed": 57,
+    "suites": [
+      "test_website_station_contact",
+      "test_website_foreground",
+      "test_website_receipt_recovery",
+      "test_website_description_sheets"
+    ]
+  },
+  "retainedEvidence": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-station-contact-2026-12-03.tar.gz",
+    "sha256": "2bb2e01c98d2155881b1608e7b74f7e3d0376c10f48567a44b9af38470d2a324",
+    "bytes": 19378004,
+    "files": 51,
+    "owner": "Rockingest qualification",
+    "removalCondition": "Retire after a superseding qualification archive preserves the original photographs, receiver receipts, scored drawings and native recordings."
+  }
+}
