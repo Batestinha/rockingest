@@ -1,0 +1,230 @@
+{
+  "route": "Espinhaço 5, Tomatada",
+  "claim": "Independent source-image, PostgreSQL staging, and signed assembler checks against two original photographs and both language listings.",
+  "frozenReference": {
+    "path": "scripts/qualification/gold/cabo-espinhaco-numbered-grade-intervals-5-v1.json",
+    "commit": "6329f49e24b9666394389c02e21e4f64122bc89b",
+    "sha256": "1d1f823cfc62516fb939743cf0ca15e1b2e05fd1b77c4fd8c49138800bb899f7",
+    "toleranceAtWidth1000": 7
+  },
+  "archiveOfOriginals": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-repeated-two-pitch-12-2026-12-03.tar.gz",
+    "sha256": "4d3d93d93be92b23dd497e85d24b14469b7699c870b6b5a8121e14ce9ef290da",
+    "members": [
+      "source/main-6.jpg",
+      "source/main-7.jpg"
+    ]
+  },
+  "websiteArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "databaseBaseline": "d40a6f5726115bc1360a263bec6e8db7df30f322",
+  "readerCandidate": "aaac92cefc45aa36ebcd9abbfb237acc46e2da77",
+  "campaignIntegration": "faca5e0557362dc5764c6d8224eff9bfa8440b82",
+  "photographs": [
+    {
+      "slot": 6,
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "beforeTargetLines": 0,
+      "afterTargetLines": 1,
+      "unchangedPriorLines": 15,
+      "parentMaximumDistanceAtWidth1000": 2.353,
+      "intervals": [
+        {
+          "interval": 1,
+          "photoGrade": "7b",
+          "sourceBox": [
+            0.5680886594807955,
+            0.5157103825136612,
+            0.5755275542735692,
+            0.5245901639344263
+          ],
+          "gradeTextCentreErrorAt1000": 0.782,
+          "geometryAt1000": 2.353,
+          "endpointErrorsAt1000": [
+            0.577,
+            0.475
+          ],
+          "ordered": true
+        },
+        {
+          "interval": 2,
+          "photoGrade": "8a+",
+          "sourceBox": [
+            0.5354486109002581,
+            0.39640255009107467,
+            0.5471383027174738,
+            0.4045992714025501
+          ],
+          "gradeTextCentreErrorAt1000": 0.849,
+          "geometryAt1000": 1.734,
+          "endpointErrorsAt1000": [
+            0.475,
+            1.734
+          ],
+          "ordered": true
+        },
+        {
+          "interval": 3,
+          "photoGrade": "6b",
+          "sourceBox": [
+            0.512221041445271,
+            0.2597905282331512,
+            0.5199635645969334,
+            0.2688979963570127
+          ],
+          "gradeTextCentreErrorAt1000": 1.139,
+          "geometryAt1000": 1.734,
+          "endpointErrorsAt1000": [
+            1.734,
+            0.894
+          ],
+          "ordered": true
+        }
+      ],
+      "rejectedIncorrectLines": 11
+    },
+    {
+      "slot": 7,
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "beforeTargetLines": 0,
+      "afterTargetLines": 1,
+      "unchangedPriorLines": 20,
+      "parentMaximumDistanceAtWidth1000": 5.962,
+      "intervals": [
+        {
+          "interval": 1,
+          "photoGrade": "7b",
+          "sourceBox": [
+            0.21446436015006254,
+            0.576332899869961,
+            0.22884535223009586,
+            0.5908972691807542
+          ],
+          "gradeTextCentreErrorAt1000": 1.289,
+          "geometryAt1000": 5.962,
+          "endpointErrorsAt1000": [
+            3.092,
+            0.595
+          ],
+          "ordered": true
+        },
+        {
+          "interval": 2,
+          "photoGrade": "8a+",
+          "sourceBox": [
+            0.13255523134639433,
+            0.38049414824447336,
+            0.15443934972905377,
+            0.39375812743823146
+          ],
+          "gradeTextCentreErrorAt1000": 0.33,
+          "geometryAt1000": 3.55,
+          "endpointErrorsAt1000": [
+            0.595,
+            3.55
+          ],
+          "ordered": true
+        },
+        {
+          "interval": 3,
+          "photoGrade": "6b",
+          "sourceBox": [
+            0.11546477699041267,
+            0.2806241872561768,
+            0.13026260942059192,
+            0.2949284785435631
+          ],
+          "gradeTextCentreErrorAt1000": 1.073,
+          "geometryAt1000": 3.659,
+          "endpointErrorsAt1000": [
+            3.55,
+            3.659
+          ],
+          "ordered": true
+        }
+      ],
+      "rejectedIncorrectLines": 11
+    }
+  ],
+  "sourceDatabase": {
+    "before": {
+      "facts": 20,
+      "revisions": 20
+    },
+    "after": {
+      "facts": 30,
+      "revisions": 30
+    },
+    "newFacts": {
+      "source_grade_finding": 2,
+      "topo_line": 2,
+      "source_photo_grade": 6
+    },
+    "beforeTraces": [
+      "blocked",
+      "blocked"
+    ],
+    "afterTraces": [
+      "verified",
+      "verified"
+    ],
+    "repeatUnchanged": true,
+    "scope": "Ordinary PostgreSQL writers and source progress with captured table/caption excerpts and two byte-verified originals.",
+    "probeCorrection": "The initial one-block database fixture excluded the caption text. The check used each captured caption from its own language page before running both arms."
+  },
+  "compiled": {
+    "sha256": "9095b46cbe5b04ceac3021b3a8f58738bcc3bb505644d7e61c89280889b2b9c3",
+    "context": "Captured source revisions. Controlled parent links, media IDs, and review flags only for this offline projection. No delivery.",
+    "drawings": 2,
+    "route": {
+      "pitchIds": [],
+      "statedPitchCount": null,
+      "pitchSequenceComplete": false,
+      "startSegmentIds": []
+    },
+    "literalReadings": [
+      {
+        "kind": "TABLE",
+        "text": "8a+, 6b",
+        "evidenceCount": 2
+      },
+      {
+        "kind": "PHOTO_CAPTION",
+        "text": "8a+, 6b",
+        "evidenceCount": 4
+      }
+    ],
+    "sourceGradeFindings": [
+      {
+        "kind": "unclear",
+        "printed": "7b, 8a+, 6b",
+        "page": 6,
+        "entryGrade": "8a+, 6b"
+      },
+      {
+        "kind": "unclear",
+        "printed": "7b, 8a+, 6b",
+        "page": 7,
+        "entryGrade": "8a+, 6b"
+      }
+    ]
+  },
+  "otherControls": [
+    "With only one photograph the route stays held.",
+    "When the two language listings disagree the route stays held."
+  ],
+  "integratedTestsPassed": 6,
+  "lastOrdinaryEspinhaco": {
+    "guideReceipts": 77,
+    "expected": 102,
+    "targetReceipt": false
+  },
+  "formalGateEligible": false,
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-numbered-grade-intervals-5-2026-12-03.tar.gz",
+    "sha256": "bdcf185516361ea4cef4a081ff61a7498704a0dc8c563d37f60cd5e759e8bddb",
+    "bytes": 868323,
+    "members": 24,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Retain with the original photographs and subsequent delivery comparisons."
+  }
+}
