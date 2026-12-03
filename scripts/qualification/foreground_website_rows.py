@@ -403,11 +403,15 @@ def run(args):
     receipt = json.loads(args.copy_receipt.read_bytes())
     settings = json.loads(args.source_settings.read_bytes()) if args.source_settings else None
     version = version_record(args.source_id, args.version_id, args.sha256, base, receipt, settings)
+    map_hold = getattr(args,"linked_map_hold",None)
+    map_capture = getattr(args,"linked_map_capture",None)
+    pinned_pages = {page["url"] for page in (map_capture or map_hold or {}).get("pages", [])}
     with ZipFile(blobs.path(args.sha256)) as archive:
         manifest_bytes = archive.read("manifest.json")
         manifest = json.loads(manifest_bytes)
         records = [(i, r) for i, r in enumerate(manifest["documents"], 1) if not r.get("alias") and
-                   urlsplit(r["url"]).netloc == target.netloc and urlsplit(r["url"]).path in (target.path, "/en"+target.path)]
+                   (r["url"] in pinned_pages if pinned_pages else
+                    urlsplit(r["url"]).netloc == target.netloc and urlsplit(r["url"]).path in (target.path, "/en"+target.path))]
         docs = [(i, captured(archive, r)) for i, r in records]
         overview_paths = {v for path in args.overview_path for v in (path,"/en"+path)}
         overviews = [(i,captured(archive,r)) for i,r in enumerate(manifest["documents"],1)
@@ -416,6 +420,23 @@ def run(args):
     if not docs:
         raise ValueError("No sector pages found")
     readings = read_sector([d for _, d in docs], [d for _, d in overviews])
+    primary = next((pair for pair in docs if pair[1]["url"] == args.sector_url), None)
+    if not primary:
+        raise ValueError("Missing primary-language page")
+    linked_map = args.linked_map
+    checked_map = None
+    if linked_map and map_capture:
+        from website_linked_map import MapEvidenceError, check_map
+        headings = [b["text"] for b in primary[1]["blocks"] if b["kind"]=="heading" and len(b["headings"])==1]
+        with ZipFile(blobs.path(args.sha256)) as archive:
+            try:
+                checked_map = check_map(linked_map,version,archive,docs,args.sector_url,
+                                        headings[0] if len(headings)==1 else None,readings["tableClimbs"])
+            except MapEvidenceError as error:
+                map_hold = {**map_capture,"code":error.code,"reason":str(error)}
+                linked_map = None
+    if map_hold:
+        readings["unresolvedLegends"].append(map_hold)
     inventory=inventory_rows(readings,args.sector_url)
     identities,geometry,source_rocks={},{},{}
     from rockingest_engine.source_imports import reader_revision
@@ -437,9 +458,6 @@ def run(args):
     supplemental_pages, unnamed_by_subject = [], {}
     multipitch, pitch_views = {}, {}
     checked_drawings = {}
-    primary = next((pair for pair in docs if pair[1]["url"] == args.sector_url), None)
-    if not primary:
-        raise ValueError("Missing primary-language page")
     # Image/OCR work can take minutes. Finish it before opening the native
     # proposal transaction, including on a replay with retained readings.
     with ZipFile(blobs.path(args.sha256)) as archive, (
@@ -484,7 +502,7 @@ def run(args):
             staged, _ = register_photo(db, version, supplement, plate)
             supplemental_pages.append({"slot":slot, "pageId":str(staged["id"]), "sha256":staged["sha256"],
                                        "sourceUrl":staged["url"], **plate["supplementReceipt"]})
-        photographed = marked_faces(args.linked_map, photo_archive, args.sha256, primary[1], checked, plates)
+        photographed = marked_faces(linked_map, photo_archive, args.sha256, primary[1], checked, plates)
         named_boulders=captioned_boulders([d for _,d in docs],checked,plates)
         named_boulders.extend(standalone_boulders([d for _,d in docs],checked,plates))
         observed,shared=observed_rocks([d for _,d in docs],checked,plates,sheets,named_boulders,photographed,original_rgb)
@@ -495,11 +513,11 @@ def run(args):
                 if item["place"]==observation["subsection"] and item["number"] in observation["routes"]:
                     item["sharedRockObservation"]=observation
         unnamed = name_evidence(archive, docs, [*checked,*readings["legendOnlyReadings"]], photographed, plates,
-                                args.linked_map,boulders=named_boulders,overviews=overviews)
+                                linked_map,boulders=named_boulders,overviews=overviews)
         for row in inventory:
             if proof:=unnamed.get((row["place"],row["number"])):
                 row["sourceNameOmission"]=proof
-        unlocated = location_evidence(docs, photographed, args.linked_map,boulders=named_boulders,names=unnamed,observed=observed)
+        unlocated = location_evidence(docs, photographed, linked_map,boulders=named_boulders,names=unnamed,observed=observed)
         context, sector_id = physical_context(db, version, page, unit, primary[1], counts,
                                               {entry["place"] for entry in readings["tableClimbs"]},photographed,named_boulders,observed)
         restrictions = restriction_readings(archive, docs, sector_id)
@@ -670,10 +688,10 @@ def run(args):
             if guide_map:
                 photo, _ = register_photo(db, version, photo_archive(plate), plate)
                 printed_maps.append({**guide_map, "pageNumber":photo["number"]})
-        if args.linked_map and context:
+        if linked_map and context:
             from website_linked_map import read_map
-            facts, map_audit = read_map(args.linked_map, version, archive, docs, page, context,
-                                        readings["tableClimbs"], db)
+            facts, map_audit = read_map(linked_map, version, archive, docs, page, context,
+                                        readings["tableClimbs"], db, checked=checked_map)
             for entity, field, origin, value, cite in facts:
                 fields_for(db, version, unit, entity, entity["sourceSubjectId"], cite, {field:value}, counts,
                            placement=origin)
@@ -800,6 +818,7 @@ def run(args):
               "stagedGalleryOnlySubjects": gallery_subjects, "stagedPhotoRevisions": counts["rock_photo"],
               "stagedLineRevisions": counts["topo_line"], "newAssetReceipts": asset_receipts,
               "linkedMap": map_audit,
+              **({"linkedMapHold":map_hold} if map_hold else {}),
               "printedAccessMaps": printed_maps,
               "printedGradeReadings":source_grades,
               "crossPageListings":cross_listings,

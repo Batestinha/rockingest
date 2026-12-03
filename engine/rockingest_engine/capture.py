@@ -273,7 +273,8 @@ def submitted_page_body(response, url, expected_pdf, deadline):
     return {'url':url, 'pdfBlob':blob, 'sizeBytes':size, 'pages':pages, 'media':'application/pdf'}
 
 
-def fetch(url, *, pdf_consent=False, image_only=False, submitted_page=False, client=None, validate=public_url):
+def fetch(url, *, pdf_consent=False, image_only=False, submitted_page=False, kml_limit=None,
+          client=None, validate=public_url):
     """Inspect each response's headers before reading its body, including redirects.
 
     A crawl never consumes a labelled PDF body. It inspects at most 1 KiB to
@@ -317,6 +318,12 @@ def fetch(url, *, pdf_consent=False, image_only=False, submitted_page=False, cli
                                        EXTERNAL_RETRY_SECONDS if response.status_code in REFUSED_STATUSES else 300)
                 if submitted_page:
                     return submitted_page_body(response, url, expected_pdf, deadline)
+                if kml_limit is not None:
+                    if response.status_code == 206 or 'content-range' in response.headers:
+                        raise CaptureError('incomplete_source_response', 3600)
+                    response_limit(response.headers.get('content-length', ''), kml_limit)
+                    return {'url':url, 'data':b''.join(bounded_parts(
+                        response.iter_bytes(chunk_size=64 * 1024), deadline, kml_limit))}
                 media = response.headers.get('content-type', '').split(';')[0].strip().lower()
                 disposition = response.headers.get('content-disposition', '').lower()
                 is_pdf = media == 'application/pdf' or '.pdf' in disposition

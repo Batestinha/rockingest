@@ -92,6 +92,14 @@ def table_fields(block):
     return dict(zip(headings, values, strict=True))
 
 
+def sector_identity(doc):
+    """The publisher's default edition of a page with the sector route table."""
+    required = {'#', 'Sub Sector', 'Route Name', 'Grade'}
+    if any(block['kind']=='row' and required <= set(block['headers']) for block in doc['blocks']):
+        return next((entry['url'] for entry in doc['alternates'] if entry['language']=='x-default'),doc['url'])
+    return None
+
+
 def published_rows(items):
     result = defaultdict(list)
     for sha, body in items:

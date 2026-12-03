@@ -10,6 +10,8 @@ import numpy as np
 from bs4 import BeautifulSoup
 from PIL import Image
 
+from rockingest_engine import map_access
+from rockingest_engine.website_map_capture import sector_marker
 from rockingest_engine.web_sector_reading import caption_rows, described_rocks, normalized, place_name
 from numbered_web_photo import verified_number
 from read_website_photos import body
@@ -107,11 +109,13 @@ def marked_faces(bundle, photo_archive, source_sha, doc, entries, plates):
             raise ValueError("Map refers to a different source")
         raw=body(z,meta["sha256"])
     root=ElementTree.fromstring(raw)
+    automatic="capturedSourceVersionId" in meta
+    _, sector_name=map_access.map_kind(root.findtext(".//{*}Document/{*}name", ""))
     pins=defaultdict(list)
     for item in root.findall(".//{*}Placemark"):
         name=item.findtext("{*}name","")
         pos=item.findtext("{*}Point/{*}coordinates","")
-        if not name or not pos:
+        if not name or not pos or (automatic and sector_marker(name,sector_name)):
             continue
         legend=BeautifulSoup(item.findtext("{*}description",""),"html.parser")
         for br in legend.find_all("br"):

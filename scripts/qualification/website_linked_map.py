@@ -3,43 +3,87 @@ import hashlib
 import json
 import math
 from collections import defaultdict
+from xml.etree import ElementTree
 from zipfile import ZipFile
 
 from rockingest_engine import blobs, linked_maps, map_access, source_map_links
 from rockingest_engine.web_sector_reading import normalized, place_name
+from rockingest_engine.website_map_capture import download_url, kml_root, my_maps, sector_marker
 from read_website_photos import body
 
 
-def read_map(bundle, version, archive, docs, page, context, table_entries, db):
+class MapEvidenceError(ValueError):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+
+
+def check_map(bundle, version, archive, docs, sector_url, sector_name, table_entries):
+    """Verify edition, links and title/place evidence before using map measurements."""
     with ZipFile(bundle) as supplement:
         capture = json.loads(supplement.read("manifest.json"))
+        member = supplement.getinfo("sha256/" + capture["sha256"])
+        if member.file_size != capture["bytes"] or not 0 < member.file_size < linked_maps.MOST_BYTES:
+            raise MapEvidenceError("linked_map_invalid_member", "Map bytes differ from the capture receipt")
         data = body(supplement, capture["sha256"])
     identifier = capture["mapId"]
-    if (not source_map_links.MY_MAP_ID.fullmatch(identifier) or capture["sourceArchiveSha256"] != version["sha256"] or
-            capture["sectorPage"] != page["url"] or len(data) != capture["bytes"] or len(data) >= linked_maps.MOST_BYTES or
-            capture["downloadUrl"] != "https://www.google.com/maps/d/kml?mid="+identifier+"&forcekml=1"):
-        raise ValueError("Map supplement is not bound to this website edition")
-    pages = []
+    if (not identifier.isascii() or not source_map_links.MY_MAP_ID.fullmatch(identifier) or capture["sourceArchiveSha256"] != version["sha256"] or
+            capture["sectorPage"] != sector_url or capture["downloadUrl"] != download_url(identifier)):
+        raise MapEvidenceError("linked_map_edition_mismatch", "Map supplement is not bound to this website edition")
+    proofs = {e["url"]:e for e in capture["pages"]} if "capturedSourceVersionId" in capture else None
+    if proofs is not None and (len(proofs) != len(capture["pages"]) or set(proofs) != {doc["url"] for _,doc in docs}):
+        raise MapEvidenceError("linked_map_link_mismatch", "The captured source pages differ from the linked map receipt")
+    inventories = {e["url"]:e["inventory"] for e in json.loads(archive.read("manifest.json"))["documents"]
+                   if not e.get("alias")} if proofs is not None else {}
+    primary_link = None
     for _, doc in docs:
-        source = body(archive, doc["assembledHtmlSha256"]).decode()
-        links = [v for v in source_map_links.links_in(source,doc["url"]) if v.get("mapId") == identifier]
-        if len(links) != 1:
-            raise ValueError("The pinned map must be uniquely linked by each source page")
-        if doc["url"] == page["url"]:
-            pages.append({"pageId":str(page["id"]), "number":page["number"], "url":page["url"],
-                          "title":context["sector"]["name"], "links":links})
-    found = {"id":identifier, **linked_maps.parse_map(data)}
+        html_sha = doc.get("assembledHtmlSha256") or doc["originalSha256"]
+        html = body(archive, html_sha).decode("utf-8","replace")
+        links = my_maps(html, doc["url"])
+        if proofs is not None:
+            proof = proofs[doc["url"]]
+            if (proof["htmlSha256"] != html_sha or proof["inventorySha256"] != inventories.get(doc["url"])
+                    or {link["mapId"] for link in links} != {identifier}
+                    or len(proof["links"]) != 1 or proof["links"][0] not in links):
+                raise MapEvidenceError("linked_map_link_mismatch", "The pinned map must be linked by each captured source page")
+            links = proof["links"]
+        else:
+            links = [link for link in links if link["mapId"] == identifier]
+            if len(links) != 1:
+                raise MapEvidenceError("linked_map_link_mismatch", "The pinned map must be uniquely linked by each source page")
+        if doc["url"] == sector_url:
+            primary_link = links[0]
+    if primary_link is None:
+        raise MapEvidenceError("linked_map_link_mismatch", "The primary sector page does not link the pinned map")
+    try:
+        if proofs is not None:
+            kml_root(data)
+        found = {"id":identifier, **linked_maps.parse_map(data)}
+    except (ElementTree.ParseError, ValueError, IndexError) as error:
+        raise MapEvidenceError("linked_map_invalid_features", "Invalid features in source map") from error
     kind, name = map_access.map_kind(found["name"])
-    if kind != "SECTOR" or normalized(name) != normalized(context["sector"]["name"]):
-        raise ValueError("The map's own title does not identify this sector")
+    if kind != "SECTOR" or not sector_name or normalized(name) != normalized(sector_name):
+        raise MapEvidenceError("linked_map_sector_mismatch", "The map's own title does not identify this sector")
     source_names = {place_name(e["place"]) for e in table_entries}
     nonparking = [m for m in found["markers"] if m["kind"] != "parking"]
     agreements = [m["name"] for m in nonparking if place_name(m["name"]) in source_names]
+    if proofs is not None:
+        agreements = list({place_name(name):name for name in agreements if not sector_marker(name, sector_name)}.values())
     if (len(agreements) < linked_maps.MINIMUM_MATCHES or len(agreements)/max(1,len(nonparking)) < linked_maps.MINIMUM_SHARE):
-        raise ValueError("Too few source places corroborate this map")
+        raise MapEvidenceError("linked_map_places_uncorroborated", "Too few distinct places named in the guide corroborate this map")
     for point in [m["point"] for m in found["markers"]] + [p for line in found["lines"] for p in line["points"]]:
-        if not all(math.isfinite(n) for n in point) or abs(point[0]) > 180 or abs(point[1]) > 90:
-            raise ValueError("Invalid WGS84 feature in source map")
+        if len(point) != 2 or not all(math.isfinite(n) for n in point) or abs(point[0]) > 180 or abs(point[1]) > 90:
+            raise MapEvidenceError("linked_map_invalid_features", "Invalid WGS84 feature in source map")
+    return capture, found, agreements, primary_link, data
+
+
+def read_map(bundle, version, archive, docs, page, context, table_entries, db, *, checked=None):
+    capture, found, agreements, primary_link, data = checked or check_map(
+        bundle,version,archive,docs,page["url"],context["sector"]["name"],table_entries)
+    identifier = capture["mapId"]
+    pages = [{"pageId":str(page["id"]),"number":page["number"],"url":page["url"],
+              "title":context["sector"]["name"],"links":[primary_link]}]
+    nonparking = [m for m in found["markers"] if m["kind"] != "parking"]
     places = [context["sector"], *([context["mainCliff"]] if context["mainCliff"] else []), *context["rocks"].values()]
     by_key = {p["key"]:p for p in places}
     plan = map_access.plan([found], pages, {p["key"]:{"name":p["name"], "kind":p["kind"].upper(),
@@ -51,7 +95,12 @@ def read_map(bundle, version, archive, docs, page, context, table_entries, db):
     names = linked_maps.subjects_by_name(db, version["id"])
     scopes = linked_maps.sector_scopes(found["markers"], names)
     positions = defaultdict(list)
+    automatic = "capturedSourceVersionId" in capture
     for marker in nonparking:
+        if automatic and sector_marker(marker["name"],context["sector"]["name"]):
+            if linked_maps.climb_name(marker["name"]) == linked_maps.climb_name(context["sector"]["name"]):
+                positions[context["sector"]["key"]].append(marker)
+            continue
         key = linked_maps.resolve(marker, names, scopes)
         if key in by_key:
             positions[key].append(marker)
@@ -87,4 +136,6 @@ def read_map(bundle, version, archive, docs, page, context, table_entries, db):
              "capturedAt":capture["capturedAt"],"name":found["name"], "matchedTablePlaceNames":agreements,
              "parkings":[p["parking"]["name"] for p in plan["parkings"]], "approaches":[t["name"] for t in plan["approaches"]],
              "positions":matched, "skippedTrails":plan["skipped"]}
+    if "capturedSourceVersionId" in capture:
+        audit["capture"] = {key:capture[key] for key in ("downloadUrl","finalUrl","capturedSourceVersionId","pages")}
     return facts, audit

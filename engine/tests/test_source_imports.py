@@ -389,6 +389,70 @@ class SourceRecoveryTests(unittest.TestCase):
             self.assertNotEqual(website['id'],reply.json()['webSource']['id'])
         self.assertEqual(requests,[requested])
 
+    def test_cold_website_seals_a_publisher_map_after_a_transient_fault_and_schedules_once(self):
+        from collections import Counter
+        from zipfile import ZipFile
+        from rockingest_engine import blobs, source_web_capture, website_map_capture
+        from test_website_map_capture import kml, link, EARTH, MAP_ID
+        root='https://publisher.test/'
+        primary=root+'ravina-do-abrigo'
+        english=root+'en/shelter-ravine'
+        requested=website_map_capture.download_url(MAP_ID)
+        final='https://download.example.test/sector.kml'
+        payload=kml()
+        requests=Counter()
+        def publisher(request):
+            url=str(request.url)
+            requests[url]+=1
+            if url==requested:
+                return (httpx.Response(503) if requests[url]==1 else httpx.Response(302,headers={'Location':final}))
+            if url==final:
+                return httpx.Response(200,headers={'content-type':'application/vnd.google-earth.kml+xml'},content=payload)
+            if url==root:
+                return httpx.Response(200,headers={'content-type':'text/html'},text=f'<html><a href="{primary}">Ravina do Abrigo</a></html>')
+            locale='pt' if url==primary else 'en'
+            return httpx.Response(200,headers={'content-type':'text/html'},text=f'''<html lang="{locale}"><head>
+                <link rel="alternate" hreflang="x-default" href="{primary}">
+                <link rel="alternate" hreflang="en" href="{english}">
+                </head><body><h1>Ravina do Abrigo</h1>{link()}{EARTH}
+                <table><thead><tr><th>#</th><th>Sub Sector</th><th>Route Name</th><th>Grade</th></tr></thead>
+                <tbody><tr><td>1</td><td>Face A</td><td>Traverse</td><td>6a</td></tr></tbody></table>
+                </body></html>''')
+        with (self.web_intake(publisher) as client,
+              patch.object(source_web_capture.web_documents,'discover',return_value={'links':[root],'discoveryRecords':[]})):
+            reply=client.post('/web-sources',json={'startUrl':root})
+            self.assertEqual(reply.status_code,200)
+            source=reply.json()['webSource']
+            self.assertTrue(source_imports.once())
+            with self.connect() as db:
+                self.assertIsNone(db.execute('SELECT original_blob FROM versions').fetchone()['original_blob'])
+                job=db.execute("SELECT id,state,outcome FROM source_import_runs").fetchone()
+                self.assertEqual(job['state'],'waiting',job['outcome'])
+                self.assertEqual(job['outcome']['linkedMapHold']['reason'],'website_http_503')
+                self.assertEqual(job['outcome']['linkedMapHold']['sectorPage'],primary)
+                db.execute("UPDATE source_import_runs SET due_at=now() WHERE id=%s",(job['id'],))
+            self.assertTrue(source_imports.once())
+            self.assertTrue(source_imports.once())
+            with self.connect() as db:
+                version=db.execute('SELECT id,original_blob FROM versions').fetchone()
+                [sector]=db.execute("SELECT input FROM source_import_runs WHERE input->>'step' LIKE 'website:%%'").fetchall()
+                [unit]=db.execute("SELECT receipt FROM units WHERE kind='deterministic_linked_map'").fetchall()
+            self.assertEqual(sector['input']['section'],primary)
+            proof=sector['input']['linkedMapCapture']
+            raw_sha=hashlib.sha256(payload).hexdigest()
+            self.assertEqual((proof['sha256'],proof['capturedSourceVersionId']),(raw_sha,str(version['id'])))
+            self.assertEqual((unit['receipt']['downloadUrl'],unit['receipt']['finalUrl']),(requested,final))
+            with ZipFile(blobs.path(version['original_blob'])) as archive:
+                self.assertEqual(archive.read('sha256/'+raw_sha),payload)
+            with ZipFile(blobs.path(sector['input']['linkedMap'])) as archive:
+                self.assertEqual(archive.read('sha256/'+raw_sha),payload)
+                self.assertEqual(json.loads(archive.read('manifest.json'))['sourceArchiveSha256'],version['original_blob'])
+            posted_again=client.post('/web-sources',json={'startUrl':root}).json()['webSource']
+            self.assertEqual(posted_again['id'],source['id'])
+            with self.connect() as db:
+                self.assertEqual(db.execute("SELECT count(*) AS n FROM source_import_runs WHERE input->>'step' LIKE 'website:%%'").fetchone()['n'],1)
+        self.assertEqual(requests,Counter({root:1,primary:1,english:1,requested:2,final:1}))
+
     def test_variant_without_its_own_line_requires_a_current_receiver_absence(self):
         uid=uuid4()
         cid=str(uuid4())

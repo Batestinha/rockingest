@@ -5,7 +5,7 @@ from io import BytesIO
 from PIL import Image
 from psycopg.types.json import Jsonb
 
-from . import blobs, capture, web_documents
+from . import blobs, capture, web_documents, website_map_capture
 from .db import canonical, connect, foreground_unit, stable_id
 from .source_imports import submit_current
 from .web_inventory import RECIPE
@@ -138,6 +138,17 @@ def seal(version):
         hashes.add(image['original'])
     manifest={'recipe':RECIPE,'documents':sorted(docs.values(),key=lambda d:(d['language'],d['url'])),
               'originals':sorted(originals.values(),key=lambda o:(o['url'],o['sha256'])),'discovery':discovery['discoveryRecords']}
+    linked, waiting = website_map_capture.freeze(manifest['documents'],vid,captured)
+    if waiting:
+        return 'waiting',waiting
+    if linked:
+        manifest['linkedMaps'] = linked
+        maps = {entry['sha256'] for entry in linked if 'sha256' in entry} - hashes
+        if total+sum(blobs.path(sha).stat().st_size for sha in maps)>capture.UPLOAD_ARCHIVE_LIMITS['bytes']:
+            return 'blocked',{'reason':'source_capture_byte_limit','retryOn':'source_or_reader_change'}
+        hashes.update(maps)
+        if len(hashes)>capture.UPLOAD_ARCHIVE_LIMITS['entries']:
+            return 'blocked',{'reason':'source_asset_limit','retryOn':'source_or_reader_change'}
     sha=blobs.bundle(canonical(manifest),hashes)
     with connect() as db:
         db.execute("""UPDATE versions SET sha256=%s,original_blob=%s,media_type='application/zip',capture_closed=true

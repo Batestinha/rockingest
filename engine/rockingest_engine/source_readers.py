@@ -25,7 +25,7 @@ def json_member(archive, name, limit=capture.MAX_HTML):
 
 
 def sections(archive, manifest):
-    from .web_sector_reading import cited, table_fields
+    from .web_sector_reading import cited, sector_identity, table_fields
     sectors,overviews={},set()
     catalogue=[]
     for doc in manifest['documents']:
@@ -35,11 +35,12 @@ def sections(archive, manifest):
         if page['url']!=doc['url'] or page['language']!=doc['language']:
             raise ValueError('capture_inventory_identity_mismatch')
         # The default-language edition and translations describe the same placement.
-        primary=next((v['url'] for v in page['alternates'] if v['language']=='x-default'),doc['url'])
+        if section:=sector_identity(page):
+            sectors.setdefault(section,[]).append(doc['url'])
+            continue
         types=[set(b['headers']) for b in page['blocks'] if b['kind']=='row']
-        if any({'#','Sub Sector','Route Name','Grade'}<=cells for cells in types):
-            sectors.setdefault(primary,[]).append(doc['url'])
-        elif any({'#','Grade','Opened by'}<=cells and ('Name' in cells or 'Route Name' in cells) for cells in types):
+        if any({'#','Grade','Opened by'}<=cells and ('Name' in cells or 'Route Name' in cells) for cells in types):
+            primary=next((v['url'] for v in page['alternates'] if v['language']=='x-default'),doc['url'])
             overviews.add(urlsplit(primary).path)
             if doc['url']==primary:
                 for block in page['blocks']:
@@ -48,7 +49,7 @@ def sections(archive, manifest):
                         catalogue.append({'code':'overview_identity_unverified','source':cited(block,page),
                             'name':cells.get('Route Name',cells.get('Name')),'number':cells.get('#'),
                             'headings':block.get('headings',[])})
-    return sorted(sectors),sorted(overviews),catalogue
+    return sectors,sorted(overviews),catalogue
 
 
 def companion(db, sha, manifest):
@@ -135,6 +136,7 @@ def run(job):
             return 'completed',{'reader':'numbered_pdf'}
         if row['media_type']!='application/zip':
             return 'blocked',{'reason':'unsupported_source_format','mediaType':row['media_type'],'retryOn':'reader_change'}
+        from .website_map_capture import frozen_companions
         with ZipFile(path) as archive:
             manifest=json_member(archive,'manifest.json')
             if manifest.get('schema') in ('rockingest.linked-map-capture.v1','rockingest.cabo-gallery-supplement.v1'):
@@ -142,8 +144,15 @@ def run(job):
                     return companion(db,sha,manifest)
             if manifest.get('recipe')!=WEBSITE:
                 return 'blocked',{'reason':'unsupported_archive_layout','retryOn':'reader_change'}
-            urls,overviews,catalogue=sections(archive,manifest)
+            sectors,overviews,catalogue=sections(archive,manifest)
+            urls=sorted(sectors)
             companions=section_companions(archive,manifest,urls,data.get('companions',[]))
+            for section, frozen in frozen_companions(archive,manifest,sha,sectors).items():
+                hold = frozen.get('linkedMapHold')
+                if hold and hold['code']=='linked_map_acquisition_failed' and 'linkedMap' in companions[section]:
+                    continue
+                companions[section].pop('linkedMap',None)
+                companions[section].update(frozen)
         with connect() as db:
             if catalogue:
                 source_appearances.inventory(db,row['id'],'Catalogue overview',[],catalogue,basis=job['basis'],stage=0)
@@ -156,6 +165,9 @@ def run(job):
                 submit(db,row['id'],'website:'+url,section=url,overviews=overviews,**companions[url])
         return ('completed' if urls else 'blocked'),{'sections':urls,'overviews':overviews,
                 **({} if urls else {'reason':'unsupported_website_layout','retryOn':'reader_change'})}
+    map_hold=data.get('linkedMapHold')
+    if map_hold and not any(page['url']==data['section'] for page in map_hold['pages']):
+        return 'blocked',{'reason':map_hold['code'],'linkedMapHold':map_hold,'retryOn':'source_or_reader_change'}
     staging=blobs.root()/'staging'
     staging.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(dir=staging,prefix='reader-') as directory:
@@ -178,6 +190,8 @@ def run(job):
         args.gallery_supplement_sha256=data.get('gallery')
         args.gallery_supplement=blobs.path(data['gallery']) if data.get('gallery') else None
         args.linked_map=blobs.path(data['linkedMap']) if data.get('linkedMap') else None
+        args.linked_map_capture=data.get('linkedMapCapture')
+        args.linked_map_hold=data.get('linkedMapHold')
         args.source_settings=args.gallery_readings=args.photo_audit_dir=None
         result=website_reader(args)
         holds=[item for item in result['nativeAssemblies'] if item['errors']]
@@ -190,8 +204,11 @@ def run(job):
                 submit(db,row['id'],'publication:'+data['section'],section=data['section'],assemblyBasis=job['basis'])
                 return 'completed',{'received':progress['received'],'publication':'awaiting_comparison'}
         disconnected=next((f['disconnectedPeer'] for f in refusals if f.get('disconnectedPeer')),None)
+        map_hold=result.get('linkedMapHold')
         return ('waiting' if transient else 'blocked'),{'reason':'delivery_service_unavailable' if transient else
-                'source_requirements_outstanding','identified':progress['identified'],'received':progress['received'],
+                (map_hold['code'] if map_hold else 'source_requirements_outstanding'),
+                'identified':progress['identified'],'received':progress['received'],
                 'heldAssemblies':len(holds),'refusals':refusals,
+                **({'linkedMapHold':map_hold} if map_hold else {}),
                 **({'disconnectedPeer':disconnected} if disconnected else {}),
                 'retryOn':'service_recovery' if transient else 'source_or_reader_change'}
