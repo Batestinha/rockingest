@@ -15,7 +15,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from .db import connect, database_url, digest, stable_id
+from .db import audit, connect, database_url, digest, stable_id
 
 
 READER = 'numbered-guide-readers-v1'
@@ -216,6 +216,7 @@ def transport_restored(peer,source_id):
 
 
 def once(execute=None):
+    from .climb_assembly import AssemblerTimeout
     from .source_readers import run as read
     with closing(psycopg.connect(database_url(),autocommit=True,row_factory=dict_row)) as guard:
         check_lane(guard)
@@ -274,23 +275,35 @@ def once(execute=None):
             exception_type=type(error).__name__
             logging.getLogger(__name__).exception('Source reader %s for %s',state,row['id'])
         retry_on=outcome.get('retryOn')
+        errors=outcome.get('errors')
+        assembler_timeout=(row['input']['step']=='numbered_pdf' and state=='waiting' and retry_on=='service_recovery'
+                           and not outcome.get('advanced') and isinstance(errors,dict) and errors.get('code')==AssemblerTimeout.code)
         failed=(state=='waiting' and retry_on=='service_recovery' and not outcome.get('advanced')
                 or state=='blocked' and retry_on not in ('publication_comparison','operation_mode_change','new_edition'))
         observed=failure_observation(outcome,attempts,exception_type) if failed else None
+        if assembler_timeout:
+            observed.update(operation=errors['operation'],timeoutSeconds=errors['timeoutSeconds'])
         outcome=keep_failures(previous,outcome,observed,resolved=state=='completed')
         publication_watch=(row['input']['step']=='pdf_publication' and outcome.get('reason')=='receiver_publication_pending')
         if state=='waiting' and attempts>=MAX_ATTEMPTS and not outcome.get('advanced') and not publication_watch:
             state='blocked'
             outcome={**outcome,'retryBudgetExhausted':True}
+            if assembler_timeout:
+                outcome['retryOn']='source_or_reader_change'
         probe_later=state=='blocked' and bool(outcome.get('disconnectedPeer'))
         with connect() as db:
-            db.execute("""UPDATE source_import_runs SET state=%s,outcome=%s,
+            saved=db.execute("""UPDATE source_import_runs SET state=%s,outcome=%s,
                 attempts=CASE WHEN %s THEN 0 ELSE attempts END,
                 due_at=CASE WHEN %s='waiting' THEN now()+make_interval(secs=>%s)
                             WHEN %s THEN now()+interval '5 minutes' END,updated_at=now()
                 WHERE id=%s AND state='running'""",
                 (state,Jsonb(outcome),bool(outcome.get('advanced')),state,
                  max(min(300,10*2**min(attempts,5)),min(86400,outcome.get('retryAfterSeconds',0))),probe_later,row['id']))
+            if assembler_timeout and saved.rowcount:
+                # The current outcome is replaced when the retry succeeds.
+                # Keep the timed-out attempt and its sealed report address.
+                audit(db,None,'source_import.assembler_timeout',row['id'],{
+                    **observed,'state':state,'retryOn':outcome['retryOn'],'versionId':str(row['version_id'])})
         return True
 
 

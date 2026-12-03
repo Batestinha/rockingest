@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import socket
+from shutil import which
 from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
@@ -960,6 +961,20 @@ class SourceRecoveryTests(unittest.TestCase):
     def test_numbered_pdf_upload_resumes_one_lost_ack_without_revising_the_prefix(self):
         from test_climb_pdf_resume import uploaded_restart_case
         uploaded_restart_case(self)
+
+    @unittest.skipUnless(which('node'),'local Node assembler fixture required')
+    def test_numbered_pdf_assembler_timeout_retries_after_receipt_lookup_is_certain(self):
+        from test_climb_pdf_resume import uploaded_restart_case
+        uploaded_restart_case(self,fault='assembler_timeout')
+
+    @unittest.skipUnless(which('node'),'local Node assembler fixture required')
+    def test_numbered_pdf_assembler_timeout_exhausts_with_a_durable_hold(self):
+        from test_climb_pdf_resume import uploaded_restart_case
+        uploaded_restart_case(self,fault='exhausted_timeout')
+
+    def test_numbered_pdf_reader_update_preserves_the_previous_terminal_timeout(self):
+        from test_climb_pdf_resume import uploaded_restart_case
+        uploaded_restart_case(self,fault='legacy_terminal')
 
     def test_interruption_resumes_the_same_job_and_transient_failures_are_bounded(self):
         with patch.object(source_imports,'reader_revision',return_value='build'),self.connect() as db:

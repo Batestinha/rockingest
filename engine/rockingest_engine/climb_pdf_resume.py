@@ -1,4 +1,19 @@
 """Recognize already committed numbered-PDF deliveries against a fresh owner snapshot."""
+from typing import NamedTuple
+
+
+class LegacyTimeoutBasis(NamedTuple):
+    current: str
+    previous: str
+
+
+def evidence_bases(reader, candidate):
+    from .fact_revisions import wire_digest
+    proof = [candidate['evidenceRevisionIds'],candidate['mediaSha256'],
+             candidate.get('requirementProofs'),candidate.get('humanReview')]
+    if isinstance(reader,LegacyTimeoutBasis):
+        return wire_digest([reader.current,*proof]),wire_digest([reader.previous,*proof])
+    return wire_digest([reader,*proof]),None
 
 
 def record_content(record):
@@ -68,10 +83,12 @@ def support_is_current(after, before, state, source):
     return False
 
 
-def already_committed(version, candidate, owner, head, last, approvals, sources, assessments):
+def already_committed(version, candidate, owner, head, last, approvals, sources, assessments, *, previous_basis=None):
     """Only reuse the same source edition, evidence, and exact accepted owner head."""
-    if (not last or not head or not candidate.get('numberedPdfBasis') or
-            candidate['numberedPdfBasis']!=last.get('numbered_pdf_basis') or candidate['retireLegacyContext']):
+    if not last or not head or not candidate.get('numberedPdfBasis') or candidate['retireLegacyContext']:
+        return False
+    retained_basis = last.get('numbered_pdf_basis')
+    if not retained_basis or retained_basis not in (candidate['numberedPdfBasis'],previous_basis):
         return False
     from .fact_revisions import wire_digest
     payload, receipt = last['payload'],last['receipt'] or {}
