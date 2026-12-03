@@ -161,6 +161,17 @@ the climbs, physical rocks and lines on those images remains part of the
 whole-source reference work.
 [Sector counts, repeated numbers and retained publisher originals](evidence/cabo-sector-gallery-reference-2026-12-03.json).
 
+On both Espinhaço panoramas, the new reader followed Pregador from number
+20, past the printed 6c+ grade and onto the section it shared with number 3
+up to the ring. It preserved the 31 earlier traces across those photos.
+The maximum distance from the frozen source measurements was 3.74 pixels
+at a width of 1000. An initial branch-exclusion check also rejected the
+hand-measured original on the closer panorama. Checking both branches at
+each measured height distinguished them on both photos and rejected all
+four deliberate branch substitutions. This source result left the receiver
+ledger at 76 receipts and 27 climbs checked on all their views.
+[Both source traces, observer correction and controls](evidence/cabo-espinhaco-pregador-source-2026-12-03.json).
+
 Ravina's two frozen language pages linked the same public map. On 3
 December its KML contained a sector point, a parking point and an approach
 trail. The separately linked Google Earth view provided a camera position.
