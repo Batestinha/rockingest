@@ -5,9 +5,17 @@ import numpy as np
 
 from website_clean_photo import specimen_residual
 from website_station_contact import pigment_contact, station_tree
+from verify_website_receipt_recovery import controls
 
 
 class StationContactTests(unittest.TestCase):
+    def test_reference_covers_all_six_and_keeps_both_source_grade_disagreements(self):
+        _,specs=controls("station-contact")
+        self.assertEqual({s["number"] for s in specs},set("123456"))
+        self.assertEqual({s["number"]:(s["catalogueGrade"],s["photoGrade"]) for s in specs if "photoGrade" in s},
+                         {"1":("6a+","6a"),"6":("6c+","6c")})
+        self.assertEqual(len({s["originalSha256"] for s in specs}),1)
+
     def tree(self, *, extra=False, duplicate_station=False):
         frame=np.array([140,140])
         mask=np.zeros(tuple(frame),np.uint8)

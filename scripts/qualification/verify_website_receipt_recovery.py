@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image
 
 from verify_foreground_photo import read
-from verify_website_caption_faces import sealed
+from verify_website_caption_faces import REFERENCE as CAPTION_FACES, sealed
 from verify_website_main_face import drawings
 from verify_website_receiver import publication_check
 from website_photo_reference import ordered_line_error
@@ -22,6 +22,89 @@ PERDIDO_PANORAMA="77dbd45be42afa504c759cb69b51bbb49749694609f18e6b27745296d6025f
 BAIETA="41a1d69a26baca2231548fea80032554dd3675ad33d0769e23cfd9e70ba5df44"
 MOEDINHAS="22ee52e6503691c8361046137a4f15b40217207f544056769e091df9cf1333c4"
 TARGETS={("Moedinhas","9"),("Moedinhas","4")}
+STATION_LINES="33503e14af6b7183793d35592b5d7a0df4507a1b66103e2325eb2ef917dad867"
+
+
+def station_controls(root, html, archive):
+    plate=sealed(root/"cabo-espinhaco-lines-v2.json",STATION_LINES)["2"]
+    faces=sealed(root/"cabo-espinhaco-caption-faces-v1.json",CAPTION_FACES)
+    face,=[p for p in faces["plates"] if p["slot"]==plate["slot"]]
+    if (faces["sourceArchiveSha256"]!=archive or face["originalSha256"]!=plate["originalSha256"]
+            or face["frame"]!=plate["frame"] or face["location"]["point"] is not None):
+        raise ValueError("Station reference photographs or location controls differ")
+    specs=[]
+    for number,line in plate["routes"].items():
+        names={(row["fields"]["Route Name"],row["fields"]["Grade"]) for page in html["pages"]
+               if page["url"].endswith("/sectores/espinhaco") for table in page["tables"] for row in table["rows"]
+               if row["fields"].get("Sub Sector")==face["place"] and row["fields"].get("#")==number}
+        if len(names)!=1 or line["extent"]!="full":
+            raise ValueError("Station control lacks a complete stroke or a unique table row")
+        (name,grade),=names
+        printed=face["routes"].get(number)
+        if printed and (printed["name"],printed["tableGrade"])!=(name,grade):
+            raise ValueError("Printed and catalogue references differ in identity")
+        spec=dict(slot=face["slot"],place=face["place"],number=number,name=name,grade=grade,
+                  originalSha256=plate["originalSha256"],path=line["points"],inkLab=line["inkLab"],
+                  whitePrinting=[r["gradeBox"] for r in face["routes"].values()],naturalSamples=face["naturalRock"])
+        if printed and printed["photoGrade"]!=grade:
+            spec.update(catalogueGrade=spec.pop("grade"),photoGrade=printed["photoGrade"])
+        specs.append(spec)
+    return specs
+
+
+def station_observations(ledger, frozen):
+    """Read the completed plate refinements and compare them to the live appearance ledger."""
+    from rockingest_engine import blobs
+    from rockingest_engine.db import connect, digest
+    by_slot={p["slot"]:p["originalSha256"] for p in frozen["plates"] if p["slot"] in (9,10,11)}
+    by_slot[2],={v["originalSha256"] for e in ledger["entries"] if e["place"]=="Bloco Superior"
+                 for v in e["appearances"] if v["slot"]==2}
+    readings={}
+    with connect() as db:
+        for slot,sha in by_slot.items():
+            saved=db.execute("""SELECT input_key,input,receipt FROM units WHERE version_id=%s AND
+                  kind='source_plate_refinement' AND input->>'source'=%s AND receipt IS NOT NULL
+                  ORDER BY completed_at DESC,id DESC LIMIT 1""",(ledger["versionId"],sha)).fetchone()
+            if not saved or digest(saved["input"])!=saved["input_key"]:
+                raise ValueError("Gallery refinement lacks its source-bound receipt")
+            address=saved["receipt"]["sha256"]
+            raw=blobs.read(address)
+            if hashlib.sha256(raw).hexdigest()!=address:
+                raise ValueError("Gallery refinement hash differs from its receipt")
+            data=json.loads(raw)
+            readings[slot]=dict(originalSha256=sha,reader=saved["input"]["reader"],readingSha256=address,
+                                observations=data.get("stationContactReadings",[]))
+    if len({r["reader"] for r in readings.values()})!=1:
+        raise ValueError("Gallery plates were measured by different reader versions")
+    positive=readings[2]["observations"]
+    pair,=[v for v in positive if v["labels"]==["4","5"] and v["reason"]=="verified"]
+    contact,=[v for v in positive if v["labels"]==["1"] and v["reason"]=="verified"]
+    verified=(pair["junctionArms"]==3 and pair["numberedStarts"]==2 and bool(pair["contact"]) and
+              contact["sharedWith"]==["2","3"] and bool(contact["contact"]))
+    checks=[]
+    for entry in ledger["entries"]:
+        if entry["place"]!="Moedinhas" or entry["number"] not in ("2.1","3.2"):
+            continue
+        for view in entry["appearances"]:
+            slot=view["slot"]
+            if slot not in (9,10,11) or view.get("originalSha256")!=by_slot[slot]:
+                raise ValueError("Transfer appearance uses a different original")
+            row=dict(number=entry["number"],slot=slot,trace=view["trace"],visibility=view["visibility"])
+            if slot==11:
+                census=view.get("visibilityEvidence",{})
+                row["passed"]=(view["trace"]==view["visibility"]=="absent" and
+                               census.get("originalSha256")==by_slot[slot] and census.get("labels") and
+                               row["number"] not in census["labels"])
+                row["visibleNumbers"]=census.get("labels")
+            else:
+                obs,=[v for v in readings[slot]["observations"] if v["labels"]==["2.1","3.2"]]
+                hold,=[v for v in view["issues"] if v["code"]=="ambiguous_junction"]
+                row.update(observation=obs,crop=hold["crop"]["sha256"])
+                row["passed"]=(view["visibility"]=="visible" and view["trace"]=="blocked" and
+                               hold["point"]==obs["point"] and hold["crop"]["sourceOriginalSha256"]==by_slot[slot] and
+                               obs["junctionArms"]=={9:4,10:3}[slot] and obs["reason"]!="verified")
+            checks.append(row)
+    return dict(plates=readings,transfer=checks,passed=bool(verified and len(checks)==6 and all(v["passed"] for v in checks)))
 
 
 def controls(batch="receipt-recovery"):
@@ -30,6 +113,8 @@ def controls(batch="receipt-recovery"):
     boulder=sealed(root/"cabo-baieta-boulder-v1.json",BAIETA)
     earlier=sealed(root/"cabo-moedinhas-originals-v1.json",MOEDINHAS)
     html=sealed(root/"cabo-frozen-html-20261129.json","7af88814ea9e35e312596de723b04deefda7512b6caa47205a1079a124e261e5")
+    if batch=="station-contact":
+        return guide["sourceArchiveSha256"],station_controls(root,html,guide["sourceArchiveSha256"])
     specs=[]
     for plate in guide["plates"]+boulder["plates"]:
         plate=dict(plate)
@@ -85,7 +170,22 @@ def compare_clean(source, cleaned, spec):
         rad=max(2,round(.003*w))
         region=np.s_[y-rad:y+rad+1,x-rad:x+rad+1]
         rock.append(round(float(np.abs(changed[region]-image[region]).mean()),4))
-    return dict(whiteInkRemaining=residual,rockPatchMeanErrors=rock,passed=max(residual)<=.08 and max(rock)<=5)
+    result=dict(whiteInkRemaining=residual,rockPatchMeanErrors=rock,passed=max(residual)<=.08 and max(rock)<=5)
+    if "inkLab" in spec:
+        import cv2
+        # Use the independent colour swatch frozen with the hand trace.
+        # This measures the painted red line even on naturally warm rock.
+        route=np.zeros((h,w),np.uint8)
+        points=np.rint(np.asarray(spec["path"])*w/1000).astype(np.int32)
+        cv2.polylines(route,[points],False,1,max(2,round(4*w/1000)))
+        def pigment(rgb):
+            lab=cv2.cvtColor(rgb.astype(np.uint8),cv2.COLOR_RGB2LAB)
+            return np.linalg.norm(lab[route!=0]-np.asarray(spec["inkLab"]),axis=1)<34
+        old_ink=pigment(image)
+        fraction=float(pigment(changed)[old_ink].mean()) if old_ink.any() else None
+        result.update(sourceInkPixels=int(old_ink.sum()),remainingRouteInk=fraction)
+        result["passed"] &= fraction is not None and fraction<=.15
+    return result
 
 
 def undelivered(entry):
@@ -197,6 +297,11 @@ def audit(args):
             expected_name=spec["name"]
             numbered=(rec.get("printedLabel")==number or rec["kind"]=="ROUTE" and rec.get("printedLabel") is None and expected_name)
             rock_ok=parent["name"]==spec.get("rock",place)
+            if batch=="station-contact":
+                previous_faces={old[v["climbId"]]["parentId"] for v in prior.values() if v["place"]==place}
+                rock_ok=(rock_ok and previous_faces=={parent["id"]} and parent["kind"]=="CLIFF" and
+                         parent["spatial"]["point"] is None and "location" in omitted and
+                         rec["kind"]=="ROUTE" and rec["route"]["statedPitchCount"]==1)
             if control:=spec.get("rockControl"):
                 if control.get("otherCluster"):
                     known={records[source[place,n]["climbId"]]["parentId"] for n in control["otherCluster"]}
@@ -288,7 +393,19 @@ def audit(args):
         fresh={v["climbId"] for v in rows if v["passed"] and v["newAtReceiver"] and live[v["climbId"]]["allViewsChecked"]}
         milestone=(ledger["received"]>=67 and ledger["allViewsChecked"]>=19 and len(fresh)>=2 and
                    all(v["accountedFor"] for v in additional))
-    return {"reference":ROCKS if batch=="rocks-and-sheets" else GUIDE,"sourceArchiveSha256":archive,"checked":rows,"received":ledger["received"],
+    if batch=="station-contact":
+        frozen=sealed(Path(__file__).with_name("gold")/"cabo-moedinhas-originals-v1.json",MOEDINHAS)
+        station=station_observations(ledger,frozen)
+        required={"1","4","5"}
+        fresh={v["number"] for v in rows if v["passed"] and v["newAtReceiver"] and live[v["climbId"]]["allViewsChecked"]}
+        shared_png={v["publication"]["sha256"] for v in rows if v["passed"]}
+        display_numbers={v["publication"]["ownerDisplayNumber"] for v in rows if v["passed"]}
+        milestone=(ledger["received"]>=72 and ledger["allViewsChecked"]>=23 and fresh==required and
+                   len(shared_png)==1 and len(display_numbers)==len(rows)==6 and
+                   sum(records[c]["kind"]=="PITCH" for c in heads)==14 and station["passed"])
+    reference={"station-contact":STATION_LINES,"rocks-and-sheets":ROCKS,"receipt-recovery":GUIDE}[batch]
+    return {"reference":reference,"sourceArchiveSha256":archive,"checked":rows,"received":ledger["received"],
+            **({"captionAndLocationReference":CAPTION_FACES,"stationReadings":station} if batch=="station-contact" else {}),
             **({"additionalPanoramaReference":PERDIDO_PANORAMA,"additionalPanoramaViews":additional} if batch=="rocks-and-sheets" else {}),
             "allViewsChecked":ledger["allViewsChecked"],"pitchChildren":sum(records[c]["kind"]=="PITCH" for c in heads),
             "newGuideIds":sorted(c for c in heads.keys()-prior_ids if records[c]["kind"]!="PITCH"),
@@ -307,7 +424,7 @@ if __name__=="__main__":
     for key in ("catalog","rockdev"):
         p.add_argument("--"+key,required=True)
     p.add_argument("--record-version")
-    p.add_argument("--batch",choices=("receipt-recovery","rocks-and-sheets"),default="receipt-recovery")
+    p.add_argument("--batch",choices=("receipt-recovery","rocks-and-sheets","station-contact"),default="receipt-recovery")
     args=p.parse_args()
     result=audit(args)
     args.output.write_text(json.dumps(result,ensure_ascii=False,indent=2)+"\n")
@@ -316,6 +433,6 @@ if __name__=="__main__":
             raise ValueError("Current inventory is missing a source panorama comparison")
         from record_publication_checks import record_views
         record_views(args.record_version,result["reference"],result["checked"],json.loads(args.snapshot.read_bytes()))
-    print(json.dumps({k:v for k,v in result.items() if k not in ("checked","changedPriorBackgrounds","refreshedBackgroundChecks","undelivered")}))
+    print(json.dumps({k:v for k,v in result.items() if k not in ("checked","changedPriorBackgrounds","refreshedBackgroundChecks","undelivered","stationReadings")}))
     raise SystemExit(0 if result["firstMilestonePassed"] else 1)
 
