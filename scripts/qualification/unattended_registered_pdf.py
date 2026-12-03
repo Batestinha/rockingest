@@ -24,6 +24,7 @@ from compare_foreground_guide import read_reference, registered_reference
 from fetch_native_evidence import (NativeEvidenceRefused, NativeEvidenceUnavailable, RETRYABLE_STATUSES,
                                    fetch_native_evidence, valid_sha)
 from interrupted_foreground import INTERRUPTED_EMPTY
+from managed_lost_ack import journal_path
 from record_publication_checks import PublicationChanged, assert_current_publications, record_views
 from score_registered_boulder_guide import publication_keys, reader_status
 from verify_foreground_photo import inspect as inspect_photos, read as read_photo_peer
@@ -340,12 +341,19 @@ class Verifier:
         save(args.recordings,inspect_recordings(args.gold,args.pdf,args.photos,recordings))
         optional=()
         if self.fault:
-            optional=('fault-marker.jsonl','interrupted-evidence.json')
-            for name,source in zip(optional,(self.fault,self.interrupted),strict=True):
+            args.fault_marker=out/'fault-marker.jsonl'
+            args.interrupted_evidence=out/'interrupted-evidence.json'
+            evidence={args.fault_marker:self.fault,args.interrupted_evidence:self.interrupted}
+            sibling=journal_path(self.fault)
+            if sibling.exists():
+                evidence[journal_path(args.fault_marker)]=sibling
+            else:
+                journal_path(args.fault_marker).unlink(missing_ok=True)
+            for path,source in evidence.items():
                 if source.stat().st_size>MAX_ARTIFACT_BYTES:
                     raise ValueError('Interrupted-import evidence exceeds its verifier bound')
-                write(out/name,source.read_bytes())
-            args.fault_marker,args.interrupted_evidence=(out/name for name in optional)
+                write(path,source.read_bytes())
+            optional=tuple(path.name for path in evidence)
         result=score(args)
         save(out/'full-comparison.json',result)
         if not result['engineeringSourceChecksPassed']:
