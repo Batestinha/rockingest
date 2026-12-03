@@ -2,6 +2,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+import ssl
 from tempfile import TemporaryDirectory
 import time
 import unittest
@@ -28,6 +29,23 @@ def reply(rows):
     return httpx.Response(200,json={'schemaVersion':1,'recordings':rows})
 
 
+class CollectionClock:
+    def __init__(self):
+        self.started = time.monotonic()
+        self.elapsed = 0
+        self.waits = []
+
+    def monotonic(self):
+        return self.started + self.elapsed
+
+    def time(self):
+        return 1_767_225_600 + self.elapsed
+
+    def sleep(self, seconds):
+        self.waits.append(seconds)
+        self.elapsed += seconds
+
+
 class NativeEvidenceTests(unittest.TestCase):
     def collect(self, cuts, handler, output):
         with httpx.Client(base_url='https://provider.test',follow_redirects=False,
@@ -50,6 +68,144 @@ class NativeEvidenceTests(unittest.TestCase):
             self.assertEqual([json.loads(line) for line in output.read_bytes().splitlines()],[proof(c) for c in cuts])
             self.assertEqual(list(Path(work).iterdir()),[output])
         self.assertEqual(requests,[cuts[:BATCH_SIZE],cuts[BATCH_SIZE:]])
+
+    def test_busy_later_batch_retries_the_same_post_and_retains_the_first_batch(self):
+        cuts=[cut(i) for i in range(1,BATCH_SIZE+2)]
+        requests=[]
+        clock=CollectionClock()
+
+        def publisher(request):
+            self.assertEqual((request.method,request.url.path),('POST',NATIVE_PATH))
+            submitted=json.loads(request.content)['publications']
+            requests.append(submitted)
+            self.assertFalse(output.exists())
+            if len(requests)==2:
+                return httpx.Response(429,headers={'Retry-After':'0'})
+            return reply(list(map(proof,submitted)))
+
+        with TemporaryDirectory() as work, patch('fetch_native_evidence.time',clock):
+            output=Path(work)/'native-recordings.jsonl'
+            self.collect(cuts,publisher,output)
+            self.assertEqual([json.loads(line) for line in output.read_bytes().splitlines()],[proof(c) for c in cuts])
+            self.assertEqual(list(Path(work).iterdir()),[output])
+        self.assertEqual(requests,[cuts[:BATCH_SIZE],cuts[BATCH_SIZE:],cuts[BATCH_SIZE:]])
+        self.assertGreater(clock.waits[0],0)
+        self.assertEqual(len(clock.waits),1)
+
+    def test_initial_service_error_and_interrupted_body_retry_with_date_and_backoff(self):
+        requests=[]
+        publication=cut(1)
+        clock=CollectionClock()
+
+        class InterruptedBody(httpx.SyncByteStream):
+            def __iter__(self):
+                yield b'{"incomplete":'
+                raise httpx.ReadError('connection reset during response')
+
+        def publisher(request):
+            requests.append(request.content)
+            if len(requests)==1:
+                return httpx.Response(503,headers={'Retry-After':'Thu, 01 Jan 2026 00:00:03 GMT'})
+            if len(requests)==2:
+                return httpx.Response(200,headers={'Content-Type':'application/json'},stream=InterruptedBody())
+            return reply([proof(publication)])
+
+        with TemporaryDirectory() as work, patch('fetch_native_evidence.time',clock):
+            output=Path(work)/'recordings.jsonl'
+            self.collect([publication],publisher,output)
+            self.assertEqual(json.loads(output.read_text()),proof(publication))
+        self.assertEqual(len(requests),3)
+        self.assertEqual(len(set(requests)),1)
+        self.assertEqual(clock.waits,[3,2])
+
+    def test_exhausted_later_batch_leaves_no_export_or_staging_file(self):
+        cuts=[cut(i) for i in range(1,BATCH_SIZE+2)]
+        requests=[]
+        clock=CollectionClock()
+
+        def publisher(request):
+            submitted=json.loads(request.content)['publications']
+            requests.append(submitted)
+            if len(submitted)==BATCH_SIZE:
+                return reply(list(map(proof,submitted)))
+            return httpx.Response(502,headers={'Retry-After':'invalid'})
+
+        with TemporaryDirectory() as work, patch('fetch_native_evidence.time',clock):
+            root=Path(work)
+            with self.assertRaisesRegex(ValueError,'after 4 attempts.*HTTP 502'):
+                self.collect(cuts,publisher,root/'recordings.jsonl')
+            self.assertEqual(list(root.iterdir()),[])
+        self.assertEqual(requests,[cuts[:BATCH_SIZE],*[cuts[BATCH_SIZE:]]*4])
+        self.assertEqual(clock.waits,[1,2,4])
+
+    def test_retry_after_above_limit_or_deadline_never_retries_early(self):
+        cases=(('120',300,ValueError,'Retry-After.*60'),('9'*5000,300,ValueError,'Retry-After.*60'),
+               ('8',3,TimeoutError,'observer deadline'))
+        for header,deadline,error,reason in cases:
+            with self.subTest(reason=reason),TemporaryDirectory() as work:
+                root=Path(work)
+                requests=[]
+                clock=CollectionClock()
+
+                def publisher(request):
+                    requests.append(request.content)
+                    return httpx.Response(429,headers={'Retry-After':header})
+
+                with (patch('fetch_native_evidence.time',clock),
+                      httpx.Client(base_url='https://provider.test',transport=httpx.MockTransport(publisher)) as client,
+                      self.assertRaisesRegex(error,reason)):
+                    collect(client,[cut(1)],root/'recordings.jsonl',clock.started+deadline)
+                self.assertEqual(len(requests),1)
+                self.assertEqual(clock.waits,[])
+                self.assertEqual(list(root.iterdir()),[])
+
+    def test_later_batch_uses_remaining_time_from_the_original_deadline(self):
+        cuts=[cut(i) for i in range(1,BATCH_SIZE+2)]
+        requests=[]
+        clock=CollectionClock()
+
+        def publisher(request):
+            submitted=json.loads(request.content)['publications']
+            requests.append(submitted)
+            if len(submitted)==BATCH_SIZE:
+                clock.elapsed+=14.5
+                return reply(list(map(proof,submitted)))
+            return httpx.Response(503)
+
+        with TemporaryDirectory() as work, patch('fetch_native_evidence.time',clock):
+            root=Path(work)
+            with self.assertRaisesRegex(TimeoutError,'observer deadline'):
+                self.collect(cuts,publisher,root/'recordings.jsonl')
+            self.assertEqual(list(root.iterdir()),[])
+        self.assertEqual(requests,[cuts[:BATCH_SIZE],cuts[BATCH_SIZE:]])
+        self.assertEqual(clock.waits,[])
+
+    def test_transport_timeout_retries_but_protocol_and_tls_failures_are_terminal(self):
+        publication=cut(1)
+        for failure,expected in ((httpx.ConnectTimeout('busy'),2),(httpx.RemoteProtocolError('bad HTTP'),1),
+                                 (httpx.ConnectError('certificate rejected'),1)):
+            if isinstance(failure,httpx.ConnectError):
+                failure.__cause__=ssl.SSLCertVerificationError('bad certificate')
+            with self.subTest(error=type(failure).__name__),TemporaryDirectory() as work:
+                requests=[]
+                clock=CollectionClock()
+
+                def publisher(request):
+                    requests.append(request.content)
+                    if len(requests)==1:
+                        raise failure
+                    return reply([proof(publication)])
+
+                with patch('fetch_native_evidence.time',clock):
+                    output=Path(work)/'recordings.jsonl'
+                    if expected==1:
+                        with self.assertRaises(type(failure)):
+                            self.collect([publication],publisher,output)
+                    else:
+                        self.collect([publication],publisher,output)
+                    self.assertEqual(output.exists(),expected==2)
+                self.assertEqual(len(requests),expected)
+                self.assertEqual(clock.waits,[1] if expected==2 else [])
 
     def test_stale_foreign_missing_and_duplicate_cut_replies_are_atomic_failures(self):
         cuts=[cut(i) for i in range(1,3)]
@@ -89,9 +245,9 @@ class NativeEvidenceTests(unittest.TestCase):
                     self.collect([publication],lambda _:reply([value]),Path(work)/'recordings.jsonl')
 
     def test_http_failure_redirect_and_oversized_reply_leave_no_export(self):
-        cases=((httpx.Response(404),'HTTP 404'),
-               (httpx.Response(307,headers={'Location':'https://different.test/borrow'}),'HTTP 307'),
-               (reply([proof(cut(1))]),'byte limit'))
+        cases=[(httpx.Response(status),f'HTTP {status}') for status in (401,403,404,409,501)]
+        cases.extend(((httpx.Response(307,headers={'Location':'https://different.test/borrow'}),'HTTP 307'),
+                      (reply([proof(cut(1))]),'byte limit')))
         for response,reason in cases:
             with self.subTest(reason=reason), TemporaryDirectory() as work, patch('fetch_native_evidence.MAX_RESPONSE',32):
                 requests=[]

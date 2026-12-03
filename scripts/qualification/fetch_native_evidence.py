@@ -1,5 +1,7 @@
 """Collect only the native recordings for the verifier's exact published cuts."""
 import base64
+from datetime import timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 import json
 import os
@@ -19,6 +21,9 @@ MAX_CUTS = 512
 MAX_RESPONSE = 32 * 1024**2
 MAX_EXPORT = 256 * 1024**2
 MAX_RECORDING = 200_000 * 26 + 128
+MAX_ATTEMPTS = 4
+MAX_RETRY_AFTER = 60
+RETRYABLE_STATUSES = frozenset((429, 500, 502, 503, 504))
 CUT_FIELDS = ('climb', 'revision', 'png', 'background')
 ROW_FIELDS = set(CUT_FIELDS) | {'line', 'semanticLayer', 'operation', 'recording', 'layerPixels', 'bytes', 'markup'}
 SHA256 = re.compile(r'[a-f0-9]{64}')
@@ -70,12 +75,49 @@ def validate_rows(payload, cuts):
     return [rows[cut_identity(cut)] for cut in cuts]
 
 
-def request_batch(client, cuts, deadline):
+class RetryableResponse(ValueError):
+    def __init__(self, response):
+        super().__init__(f'HTTP {response.status_code}')
+        self.retry_after = response.headers.get('retry-after', '')
+
+
+def remaining_time(deadline):
     remaining = deadline-time.monotonic()
     if remaining <= 0:
         raise TimeoutError('Native evidence collection exceeded the observer deadline')
+    return remaining
+
+
+def retry_after_seconds(header):
+    value = header.strip()
+    if value.isascii() and value.isdecimal():
+        digits = value.lstrip('0')
+        return MAX_RETRY_AFTER+1 if len(digits) > len(str(MAX_RETRY_AFTER)) else int(digits or '0')
+    try:
+        scheduled = parsedate_to_datetime(value)
+        if scheduled.tzinfo is None:
+            scheduled = scheduled.replace(tzinfo=timezone.utc)
+        return max(0, scheduled.timestamp()-time.time())
+    except (ValueError, OverflowError):
+        return 0
+
+
+def tls_failure(error):
+    for _ in range(5):
+        if isinstance(error, ssl.SSLError):
+            return True
+        if error is None:
+            break
+        error = error.__cause__ or error.__context__
+    return False
+
+
+def request_batch_once(client, cuts, deadline):
+    remaining = remaining_time(deadline)
     with client.stream('POST', NATIVE_PATH, json={'publications': cuts}, headers={'accept-encoding': 'identity'},
                        timeout=min(25, remaining)) as response:
+        if response.status_code in RETRYABLE_STATUSES:
+            raise RetryableResponse(response)
         if response.status_code != 200:
             raise ValueError(f'RockDev native evidence request failed with HTTP {response.status_code}')
         if response.headers.get('content-type', '').split(';', 1)[0].strip().lower() != 'application/json':
@@ -84,12 +126,32 @@ def request_batch(client, cuts, deadline):
             raise ValueError('RockDev returned unexpectedly compressed native evidence')
         body = bytearray()
         for chunk in response.iter_bytes(chunk_size=64*1024):
-            if time.monotonic() >= deadline:
-                raise TimeoutError('Native evidence collection exceeded the observer deadline')
+            remaining_time(deadline)
             if len(body)+len(chunk) > MAX_RESPONSE:
                 raise ValueError('RockDev native evidence response exceeds its byte limit')
             body.extend(chunk)
+    remaining_time(deadline)
     return validate_rows(json.loads(body), cuts)
+
+
+def request_batch(client, cuts, deadline):
+    for attempt in range(1, MAX_ATTEMPTS+1):
+        try:
+            return request_batch_once(client, cuts, deadline)
+        except (RetryableResponse, httpx.TimeoutException, httpx.NetworkError) as error:
+            if tls_failure(error):
+                raise
+            provider_error = isinstance(error, RetryableResponse)
+            detail = str(error) if provider_error else type(error).__name__
+            if attempt == MAX_ATTEMPTS:
+                raise ValueError(f'Native evidence batch failed after {attempt} attempts ({detail})') from error
+            delay = retry_after_seconds(error.retry_after) if provider_error else 0
+            if delay > MAX_RETRY_AFTER:
+                raise ValueError(f'RockDev {detail} Retry-After exceeds {MAX_RETRY_AFTER} seconds') from error
+            delay = max(2**(attempt-1), delay)
+            if delay >= remaining_time(deadline):
+                raise TimeoutError(f'RockDev {detail} retry would exceed the observer deadline') from error
+            time.sleep(delay)
 
 
 def collect(client, cuts, destination, deadline):
@@ -114,6 +176,7 @@ def collect(client, cuts, destination, deadline):
                 staged.write(line)
         staged.flush()
         os.fsync(staged.fileno())
+        remaining_time(deadline)
         os.link(staged.name, destination)
 
 
