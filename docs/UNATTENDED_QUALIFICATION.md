@@ -53,8 +53,11 @@ the same frozen inputs as its predecessor so the change can be attributed.
 The campaign proceeds through these acceptance checks.
 
 1. **Baía recovery control.** Run the known guide from an empty receiver.
-   On a second empty receiver interrupt the producer after a real delivery
-   commits at Rockexplorer and before Rockingest records its acknowledgement.
+   On a second empty receiver interrupt the producer on its 71st successful
+   delivery, after 70 distinct durable acknowledgements for the same edition.
+   Read the 71st receipt back from Rockexplorer while its producer row still
+   awaits acknowledgement. After the automatic restart require those exact
+   71 owner heads, one commit for the interrupted climb and 141 final receipts.
    Require automatic resumption, 140 numbered climbs and the named variant,
    797 field comparisons, 142 photo appearances and native recordings, and
    34 mapped boulders. Repeat ordinary upload and verify that the source
@@ -82,6 +85,15 @@ replayed each of the three requests successfully at the original limits.
 The owner's recorded peak was 327.7 MiB. Its process output had expired
 with its container, leaving the exit cause undetermined.
 [Ordinary upload, receiver observations and diagnostic replay](evidence/baia-control-receiver-exit-2026-12-03.json).
+
+The second empty receiver used the production resource limits for its isolated
+owner and catalog. The normal Baía upload received all 141 unique owner
+receipts in 18 minutes 17 seconds. The owner had accepted 140 numbered climbs
+and one named variant. The last monitor output showed 203 verified drawing
+revisions and three drawing jobs pending when strongsidecar became unreachable
+around 15:22 UTC. At that checkpoint the independent comparison, identical
+repeat and deliberate worker-crash trial were outstanding.
+[Timestamped control observations](evidence/baia-control-host-observation-2026-12-03.json).
 
 The Espinhaço ledger gives the website work a starting order. Of 26 climbs
 without a receipt, ten were held solely for a line, seven for a line and

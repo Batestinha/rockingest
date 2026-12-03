@@ -1,0 +1,49 @@
+{
+  "observedDateUtc": "2026-12-03",
+  "scope": "Interim evidence from the ordinary PDF upload to the second empty isolated receiver. The shared host became unreachable during rendering.",
+  "sourceId": "5c800373-bafc-4b54-85bd-b8a5eb28bf7f",
+  "versionId": "51bb1c18-5c7a-4d9e-8eaa-545b591fb7e9",
+  "candidate": "69e9dfde",
+  "numberedPdfReader": "b5b7517ba654f8545f45c3bfda28dd6dbd9363e2ffd7c2027305e615648574de",
+  "originalBytes": 3903375,
+  "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+  "qualificationReceiver": "rk-baia-l8rxta9w-control",
+  "ordinaryUploadAcceptedUtc": "2026-12-03T14:52:10Z",
+  "lastOwnerReceiptUtc": "2026-12-03T15:10:27.616Z",
+  "ownerDeliveryRows": 141,
+  "distinctOwnerClimbs": 141,
+  "numberedClimbs": 140,
+  "namedInlineVariants": 1,
+  "producerAcknowledged": 141,
+  "engineeringInterventionsThroughLastObservation": 0,
+  "receiverProfiles": {
+    "owner": {"memoryMiB": 2048, "nodeHeapMiB": 1024, "cpus": 2},
+    "catalog": {"memoryMiB": 1536, "nodeHeapMiB": 1024, "cpus": 1}
+  },
+  "lastTimestampedHostSample": {
+    "at": "2026-12-03T15:20:24.702186+00:00",
+    "publicationJob": "waiting",
+    "publicationReason": "receiver_publication_pending",
+    "outboxEnvelopes": 393,
+    "acknowledgedEnvelopes": 141,
+    "ownerDeliveryRows": 141,
+    "ownerDistinctClimbs": 141,
+    "verifiedDrawingRevisions": 199,
+    "pendingDrawingReconciliation": 7,
+    "sourceFactRevisions": 1299,
+    "hostIoFullAvg10": 0,
+    "rockingestIoFullAvg10": 0
+  },
+  "lastAdditionalMonitorOutput": {"verifiedDrawingRevisions": 203, "pendingDrawingReconciliation": 3},
+  "outage": {
+    "approximateOnsetUtc": "2026-12-03T15:22:00Z",
+    "observations": ["Local SSH name stopped resolving", "Known LAN and Tailscale addresses unreachable", "Independent sessions reported the same outage"],
+    "cause": "unknown"
+  },
+  "independentPhotoAndNativeScore": null,
+  "identicalRepeat": null,
+  "deliberateWorkerFaultInjected": false,
+  "completeSourcePassAwarded": false,
+  "formalQualificationStarted": false,
+  "productionAutomaticImports": "retired"
+}
