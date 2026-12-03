@@ -13,6 +13,56 @@ inventories and the held-out source still needed independent annotation. The
 November 28 observation recorded engineering results. Its manifest retained
 its original `not_started` status.
 
+## Engineering campaign
+
+GPT-6.2-Astra at max reasoning owns testing, source and receiver audits,
+planning, and acceptance. GPT-6.2-Sol at high reasoning implements one
+bounded change at a time in a separate checkout. The importer runs without
+either agent. The two agents work between qualification attempts.
+
+| Bout | Owner | Deliverable |
+| --- | --- | --- |
+| Reproduce and audit | Astra | Freeze the source bytes, candidate revision, independent reference, and starting receiver state. Submit through ordinary upload or URL intake. Follow one failed climb from its original evidence to its last durable step and check the receiver directly. |
+| Plan one change | Astra | Give Sol the failing example, the affected code boundary, a second source example to test transfer, an ambiguous or negative example, and the observable result required for acceptance. For recovery work, specify the exact failure boundary and the durable state on each side. |
+| Implement | Sol | Return a reviewable diff, regression tests that expose the original defect, and the commands and results from the implementation checkout. Changes to a reader must express a general source rule. Source-specific answers and reference data belong in the tests. |
+| Verify and decide | Astra | Inspect the diff and independently run the regression on the base and candidate. Exercise ordinary intake against the isolated receiver. Compare source evidence, owner receipts, published views and replay against the frozen baseline. Accept the measured scope, return a failing example to Sol, or record the unresolved blocker and test the next hypothesis. |
+
+Each iteration records the source and build identities, elapsed time,
+engineering interventions, and the counts of expected, identified, received
+and fully verified climbs. Count each guidebook climb once. Keep pitch
+children, delivery revisions and photo appearances as separate counts.
+For each remaining hold, record the affected climb, the source page or
+image, the last successful step, and what evidence would release it.
+Preserve the first run, including failed fixture starts. A manual repair
+after intake ends that run's claim to unattended completion.
+
+Choose reader work by distinct climbs a defect blocks and by evidence that
+the rule transfers. Prefer a second photograph or sector with different
+markings. Retain the prior passing climbs as controls. If counters stop
+moving, inspect the pending operation, dependency and retry deadline. End
+an attempt at a terminal hold or its declared observation limit and record
+the evidence before changing the implementation.
+
+The campaign proceeds through these acceptance checks.
+
+1. **Baía recovery control.** Run the known guide from an empty receiver.
+   On a second empty receiver interrupt the producer after a real delivery
+   commits at Rockexplorer and before Rockingest records its acknowledgement.
+   Require automatic resumption, 140 numbered climbs and the named variant,
+   797 field comparisons, 142 photo appearances and native recordings, and
+   34 mapped boulders. Repeat ordinary upload and verify that the source
+   edition, owner delivery revisions and published drawing revisions are stable.
+2. **Espinhaço and website transfer.** Reach 102 distinct guidebook receipts
+   and 102 climbs verified on every expected view. Use Ravina's recorded
+   first pass to test whether shared defects recur. Run the exact passing
+   revision on the reserved Ponta Atlântica sector before tuning on it.
+3. **Formal qualification.** Finish independent whole-source references for
+   Cabo da Roca and the held-out Albarracín PDF. Freeze the references and
+   candidate before intake. Start the 48-hour clock at the first ordinary
+   submission. All three sources must pass in that window with zero
+   engineering interventions. A changed candidate starts a new attempt.
+   Production activation is a separate release decision.
+
 ### Isolated intake and publication milestone on 2 December
 
 The replacement worker ran behind the qualification environment setting
