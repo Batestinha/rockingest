@@ -230,6 +230,8 @@ def audit(args):
     owner=load(args.snapshot)
     before=load(args.before)
     ledger=load(args.ledger)
+    if any("climbId" not in e or "ownerReceipt" not in e for e in ledger["entries"]):
+        raise ValueError("The source intake has not attached receiver identities to its current inventory")
     baseline=load(args.baseline)
     old={s["record"]["id"]:s["record"] for s in before["records"]}
     records={s["record"]["id"]:s["record"] for s in owner["records"]}
