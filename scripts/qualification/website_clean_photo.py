@@ -263,9 +263,14 @@ def clean(original, group, plate, grades):
     marks = {m["label"]:m for m in reading["marks"]}
     for drawing in group["lines"]:
         label=drawing.get("label")
+        measured=lines.get(label,{})
+        if proof := measured.get("commonExitProof"):
+            actual=[[p["x"],p["y"]] for p in drawing["points"]]
+            if (proof["number"]!=label or proof["originalSha256"]!=reading["originalSha256"] or
+                    len(actual)!=len(measured["points"]) or not np.allclose(actual,measured["points"],rtol=0,atol=.00001)):
+                raise ValueError("Drawing differs from the checked common exit")
         if label not in reading.get("singlePitchCheck",{}).get("labels",[]):
             continue
-        measured=lines.get(label,{})
         proof=measured.get("stationProof",{})
         actual=[[p["x"],p["y"]] for p in drawing["points"]]
         if (proof.get("number")!=label or proof.get("originalSha256")!=reading["originalSha256"] or

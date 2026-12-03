@@ -326,6 +326,20 @@ def visual_fields(photo, plate, ref, marks, rgb):
         repeated = line.get("repeatedPitchProof")
         span = line.get("stationSpanProof")
         intervals = line.get("gradeIntervalProof")
+        common = line.get("commonExitProof")
+        if common:
+            from website_boulder_exits import RECIPE
+            from website_printed_grades import grade_key
+            peers = [p["commonExitProof"] for p in reading["lines"]
+                     if p["label"]==common["peerNumber"] and p.get("commonExitProof")]
+            own,shared = common["ownPoints"],common["sharedPoints"]
+            bound = (bound and line["recipe"]==common["recipe"]==RECIPE and common["number"]==ref["label"] and
+                     common["originalSha256"]==photo["sha256"] and ref["citation"] in common["captionCitations"] and
+                     len(marks)==1 and verified_number(mark) and passes_number({"points":own},mark,np.array([width,height])) and
+                     own[-1]==shared[0] and line["points"]==own+shared[1:] and len(peers)==1 and
+                     peers[0]["peerNumber"]==ref["label"] and peers[0]["originalSha256"]==photo["sha256"] and
+                     peers[0]["sharedPoints"]==shared and grade_key(ref["grade"]).casefold()==
+                     grade_key(common["photographedGrade"]["grade"]).casefold())
         if intervals:
             from website_grade_intervals import RECIPE, catalogue_grades, grade_alignment, stitch
             parts = intervals["intervals"]
@@ -403,5 +417,7 @@ def visual_fields(photo, plate, ref, marks, rgb):
                     cite["locator"]["stationSpanProof"] = span
                 if intervals:
                     cite["locator"]["gradeIntervalProof"] = intervals
+                if common:
+                    cite["locator"]["commonExitProof"] = common
                 fields["topo_line"] = {**value, "geometry": {"type":"polyline", "points":[{"x":x,"y":y} for x,y in line["points"]]}}
     return cite, fields
