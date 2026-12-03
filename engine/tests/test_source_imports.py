@@ -1,5 +1,6 @@
-from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import datetime
 import hashlib
 import io
 import json
@@ -7,10 +8,11 @@ import os
 from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
-from tempfile import TemporaryDirectory
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
+from zipfile import ZipFile
 
 import httpx
 import psycopg
@@ -263,7 +265,7 @@ class SourceRecoveryTests(unittest.TestCase):
             db.execute('''DELETE FROM versions;
                 DELETE FROM sources;
                 ALTER TABLE sources ADD COLUMN identity text UNIQUE, ADD COLUMN kind text,
-                    ADD COLUMN display_name text, ADD COLUMN url text, ADD COLUMN scope text, ADD COLUMN actor_id uuid,
+                    ADD COLUMN display_name text, ADD COLUMN url text, ADD COLUMN scope text DEFAULT 'page', ADD COLUMN actor_id uuid,
                     ADD COLUMN monitor_minutes integer, ADD COLUMN parent_id uuid, ADD COLUMN origin_url text,
                     ADD COLUMN created_at timestamptz DEFAULT now(), ADD COLUMN url_aliases jsonb DEFAULT '[]',
                     ADD COLUMN climb_workflow text, ADD COLUMN structure_policy text, ADD COLUMN next_check_at timestamptz;
@@ -316,6 +318,157 @@ class SourceRecoveryTests(unittest.TestCase):
         original=client.get(f"/sources/{source['id']}/editions/{version['id']}/original")
         self.assertEqual((original.status_code,original.content),(200,payload))
         return version['id']
+
+    def historical_website(self, db, root, *, sha, kind='web', url=None, scope='page',
+                           media='application/zip', closed=True, parent=None, origin=None, retired=False,
+                           identity=None, alias=None):
+        source, version = uuid4(), uuid4()
+        db.execute("""INSERT INTO sources(id,identity,kind,display_name,url,scope,actor_id,parent_id,origin_url,
+                                        monitor_minutes,next_check_at,retired_at,url_aliases)
+                   VALUES(%s,%s,%s,'Historical website',%s,%s,%s,%s,%s,47,
+                          '2030-01-01',CASE WHEN %s THEN now() END,%s)""",
+                   (source, identity or f'web:{root}:website', kind, url, scope, uuid4(), parent, origin, retired,
+                    Jsonb([alias] if alias else [])))
+        db.execute("""INSERT INTO versions(id,source_id,number,sha256,original_blob,media_type,capture_closed)
+                   VALUES(%s,%s,1,%s,%s,%s,%s)""", (version, source, sha, sha, media, closed))
+        return source, version
+
+    def historical_archive(self, root):
+        from rockingest_engine import blobs, web_inventory
+
+        payload = io.BytesIO()
+        html = b'<html lang="en"><title>Historical website</title><p>Archived climbing guide</p></html>'
+        original = hashlib.sha256(html).hexdigest()
+        with ZipFile(payload, 'w') as archive:
+            archive.writestr('manifest.json', json.dumps({'recipe':web_inventory.RECIPE, 'documents':[
+                {'url':root, 'language':'en', 'originalSha256':original}
+            ]}))
+            archive.writestr('sha256/'+original, html)
+        return blobs.put(payload.getvalue())
+
+    def test_exact_historical_website_root_repeat_preserves_the_sealed_edition(self):
+        from rockingest_engine import blobs
+
+        root = 'https://cabodaroca.pt/'
+        requested = 'https://www.cabodaroca.pt/'
+        with self.web_intake(lambda request: self.fail(f'unexpected capture: {request.url}'), progress=True) as client:
+            sha = self.historical_archive(root)
+            with self.connect() as db:
+                source, version = self.historical_website(db, root, sha=sha)
+                other, _ = self.historical_website(db, 'https://another-publisher.test/', sha=sha)
+                db.execute('CREATE TABLE source_copy_receipts(version_id uuid PRIMARY KEY, receipt jsonb)')
+                archive_receipt = {'sourceDocumentId':str(version), 'sha256':sha, 'sizeBytes':blobs.path(sha).stat().st_size}
+                db.execute('INSERT INTO source_copy_receipts VALUES(%s,%s)', (version,Jsonb(archive_receipt)))
+                owner_receipt = Jsonb({'id':str(uuid4()), 'climbId':'historic-climb', 'payloadSha256':'f'*64})
+                db.execute("INSERT INTO climb_outbox VALUES(%s,'historic-climb',%s,1,'delivered',%s)",
+                           (version, 'f'*64, owner_receipt))
+                before = db.execute('SELECT * FROM sources WHERE id=%s', (source,)).fetchone()
+                edition = db.execute('SELECT * FROM versions WHERE id=%s', (version,)).fetchone()
+                history = db.execute('SELECT * FROM climb_outbox').fetchone()
+                self.assertEqual((before['identity'], before['scope'], before['url']),
+                                 ('web:https://cabodaroca.pt/:website', 'page', None))
+
+            body = {'startUrl':requested,'crawlConfig':{'scope':'website'}, 'sourceRights':'Publisher permission',
+                    'checkIntervalMinutes':75, 'displayName':'Different submitted label'}
+            first = client.post('/web-sources', json=body)
+            self.assertEqual(first.status_code, 200, first.text)
+            accepted = first.json()['webSource']
+            self.assertEqual((accepted['id'], accepted['startUrl'], accepted['normalizedUrl'], accepted['crawlConfig']['scope']),
+                             (str(source), root, root, 'website'))
+            self.assertEqual(accepted['sourceRights'], body['sourceRights'])
+            with self.connect() as db:
+                initial = db.execute('SELECT * FROM source_import_runs').fetchone()
+            body['startUrl'] = root
+            self.assertEqual(client.post('/web-sources', json=body).json(), first.json())
+            with self.connect() as db:
+                self.assertEqual(db.execute('SELECT * FROM sources WHERE id=%s',(source,)).fetchone(),
+                                 {**before, 'url':root, 'scope':'website'})
+                self.assertEqual(db.execute('SELECT * FROM versions WHERE id=%s',(version,)).fetchone(), edition)
+                self.assertEqual(db.execute('SELECT receipt FROM source_copy_receipts WHERE version_id=%s',(version,)).fetchone(),
+                                 {'receipt':archive_receipt})
+                self.assertEqual(db.execute('SELECT * FROM climb_outbox').fetchone(), history)
+                self.assertEqual(db.execute('SELECT id FROM versions WHERE source_id=%s',(source,)).fetchall(), [{'id':version}])
+                self.assertEqual(db.execute('SELECT * FROM source_import_runs').fetchall(), [initial])
+                self.assertEqual((initial['version_id'],initial['input']['sha256']), (version,sha))
+                self.assertEqual(db.execute('SELECT url,scope FROM sources WHERE id=%s',(other,)).fetchone(),
+                                 {'url':None,'scope':'page'})
+                self.assertEqual(db.execute('SELECT count(*) AS n FROM audit').fetchone()['n'], 0)
+            self.assertEqual(hashlib.sha256(blobs.read(sha)).hexdigest(), sha)
+
+    def test_concurrent_historical_root_posts_converge_without_crossing_publisher_identities(self):
+        from fastapi.testclient import TestClient
+        from rockingest_engine import api
+
+        roots = ['https://first-publisher.test/', 'https://second-publisher.test/']
+        with self.web_intake(lambda request: self.fail(f'unexpected capture: {request.url}')) as client:
+            with self.connect() as db:
+                fixtures = {root:self.historical_website(db, root, sha=self.historical_archive(root)) for root in roots}
+            ready = Barrier(len(roots)*2, timeout=5)
+
+            @contextmanager
+            def overlapping_connections():
+                with self.connect() as db:
+                    ready.wait()
+                    yield db
+
+            def post(root):
+                requested = root.replace('://', '://www.')
+                reply = TestClient(api.app, headers=client.headers).post('/web-sources', json={'startUrl':requested})
+                self.assertEqual(reply.status_code, 200, reply.text)
+                source = reply.json()['webSource']
+                self.assertEqual((source['id'], source['startUrl'], source['normalizedUrl'],source['crawlConfig']['scope']),
+                                 (str(fixtures[root][0]), root,root,'website'))
+
+            with patch.object(api,'connect',overlapping_connections), ThreadPoolExecutor(max_workers=4) as threads:
+                list(threads.map(post, roots*2))
+            with self.connect() as db:
+                self.assertEqual({row['version_id'] for row in db.execute('SELECT version_id FROM source_import_runs')},
+                                 {version for _,version in fixtures.values()})
+                self.assertEqual(db.execute('SELECT count(*) AS n FROM source_import_runs').fetchone()['n'], 2)
+                self.assertEqual({row['url'] for row in db.execute("SELECT url FROM sources WHERE scope='website'")},
+                                 set(roots))
+
+    def test_historical_root_correction_declines_subpages_pdf_attachments_aliases_and_conflicts(self):
+        from rockingest_engine import intake
+
+        with self.web_intake(lambda request: self.fail(f'unexpected capture: {request.url}')) as client:
+            with self.connect() as db:
+                sha = self.historical_archive('https://fixture-publisher.test/')
+                parent,_ = self.historical_website(db,'https://parent.test/',sha=sha)
+                cases = {
+                    'conflicting-kind': {'kind':'file'},
+                    'registered-subpage': {'url':'https://registered-subpage.test/sector'},
+                    'opaque-pdf': {'media':'application/pdf'},
+                    'unclosed-archive': {'closed':False},
+                    'retired': {'retired':True},
+                    'attachment': {'scope':'attachment','parent':parent,'origin':'https://parent.test/sector'},
+                    'attached-page': {'parent':parent},
+                    'origin-bound-page': {'origin':'https://parent.test/sector'},
+                    'alias': {},
+                    'different-identity': {},
+                    'invalid-archive-digest': {},
+                    'submitted-website-path': {},
+                    'stored-alias': {'alias':'https://stored-alias.test/sector'},
+                }
+                seeded = {}
+                for name, changes in cases.items():
+                    root = f'https://{name}.test/' + ('sector' if name=='submitted-website-path' else '')
+                    source,version = self.historical_website(db,root,sha=sha,**changes)
+                    if name=='alias':
+                        db.execute("INSERT INTO units(id,version_id,kind,input_key,input) VALUES(%s,%s,%s,'alias',%s)",
+                                   (uuid4(),version,intake.WEBSITE_ALIAS,Jsonb({'canonicalSourceId':str(parent)})))
+                    if name=='different-identity':
+                        self.historical_website(db,root,sha=sha,url=root,scope='website',identity='prior-root')
+                    if name=='invalid-archive-digest':
+                        db.execute('UPDATE versions SET original_blob=%s WHERE id=%s',('d'*64,version))
+                    seeded[name] = (root,source,db.execute('SELECT * FROM sources WHERE id=%s',(source,)).fetchone())
+            for name,(root,source,before) in seeded.items():
+                with self.subTest(case=name):
+                    reply = client.post('/web-sources', json={'startUrl':root})
+                    self.assertEqual(reply.status_code, 200, reply.text)
+                    self.assertEqual(reply.json()['webSource']['id'], str(source))
+                    with self.connect() as db:
+                        self.assertEqual(db.execute('SELECT * FROM sources WHERE id=%s',(source,)).fetchone(), before)
 
     def test_explicit_pdf_url_with_default_scope_queues_a_numbered_pdf_once(self):
         from rockingest_engine import source_web_capture
