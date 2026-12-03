@@ -1,0 +1,371 @@
+{
+  "schema": "rockingest.original-photo-ascending-join.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "sector": "Espinhaço",
+  "sourceNumber": "20",
+  "name": "Pregador",
+  "tableType": "Multipitch",
+  "printedGrades": [
+    "6c+"
+  ],
+  "languageRows": [
+    {
+      "language": "en",
+      "url": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+      "sha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+      "fields": {
+        "#": "20",
+        "Sub Sector": "Espinhaço",
+        "Route Name": "Pregador",
+        "Grade": "6c+",
+        "Quality": "2",
+        "Style": "Adventure",
+        "Type": "Multipitch",
+        "Rock Type": "Granite",
+        "Opened by": "Paulo Santos",
+        "Date": "6/29/05",
+        "Bolt Conditions": "Unknown",
+        "Rebolted": "No"
+      }
+    },
+    {
+      "language": "pt",
+      "url": "https://www.cabodaroca.pt/sectores/espinhaco",
+      "sha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+      "fields": {
+        "#": "20",
+        "Sub Sector": "Espinhaço",
+        "Route Name": "Pregador",
+        "Grade": "6c+",
+        "Quality": "2",
+        "Style": "Adventure",
+        "Type": "Multipitch",
+        "Rock Type": "Granite",
+        "Opened by": "Paulo Santos",
+        "Date": "6/29/05",
+        "Bolt Conditions": "Unknown",
+        "Rebolted": "No"
+      }
+    }
+  ],
+  "measuredFrom": "Original JPEGs at native resolution. Coordinates are XY pixels from the top left. The complete route runs from the foot beside number 20 up the branch marked 6c+ and ends at the slashed ring above its junction with route 3.",
+  "toleranceAtWidth1000": 7,
+  "plates": [
+    {
+      "slot": 6,
+      "pixels": [
+        6587,
+        4392
+      ],
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "numberCentre": [
+        3543,
+        3139
+      ],
+      "gradeCentre": [
+        3784,
+        2830
+      ],
+      "start": [
+        3543,
+        3139
+      ],
+      "sameColourJunction": [
+        3935,
+        2736
+      ],
+      "terminalStation": [
+        3930,
+        2639
+      ],
+      "path": [
+        [
+          3543,
+          3139
+        ],
+        [
+          3539,
+          3107
+        ],
+        [
+          3541,
+          3084
+        ],
+        [
+          3546,
+          3070
+        ],
+        [
+          3562,
+          3045
+        ],
+        [
+          3585,
+          3022
+        ],
+        [
+          3603,
+          3008
+        ],
+        [
+          3635,
+          2990
+        ],
+        [
+          3654,
+          2975
+        ],
+        [
+          3668,
+          2958
+        ],
+        [
+          3680,
+          2944
+        ],
+        [
+          3707,
+          2926
+        ],
+        [
+          3750,
+          2898
+        ],
+        [
+          3787,
+          2873
+        ],
+        [
+          3820,
+          2848
+        ],
+        [
+          3862,
+          2815
+        ],
+        [
+          3903,
+          2784
+        ],
+        [
+          3921,
+          2768
+        ],
+        [
+          3931,
+          2753
+        ],
+        [
+          3935,
+          2736
+        ],
+        [
+          3930,
+          2714
+        ],
+        [
+          3925,
+          2690
+        ],
+        [
+          3924,
+          2671
+        ],
+        [
+          3925,
+          2656
+        ],
+        [
+          3930,
+          2639
+        ]
+      ],
+      "excludedNeighbourArms": [
+        [
+          [
+            3549,
+            3056
+          ],
+          [
+            3554,
+            2991
+          ],
+          [
+            3527,
+            2944
+          ]
+        ],
+        [
+          [
+            3945,
+            2779
+          ],
+          [
+            3967,
+            2873
+          ],
+          [
+            3986,
+            2942
+          ]
+        ]
+      ]
+    },
+    {
+      "slot": 7,
+      "pixels": [
+        4798,
+        3845
+      ],
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "numberCentre": [
+        1026,
+        3093
+      ],
+      "gradeCentre": [
+        1058,
+        2800
+      ],
+      "start": [
+        1005,
+        3138
+      ],
+      "sameColourJunction": [
+        1211,
+        2742
+      ],
+      "terminalStation": [
+        1243,
+        2619
+      ],
+      "path": [
+        [
+          1005,
+          3138
+        ],
+        [
+          999,
+          3103
+        ],
+        [
+          993,
+          3070
+        ],
+        [
+          988,
+          3035
+        ],
+        [
+          983,
+          2998
+        ],
+        [
+          977,
+          2956
+        ],
+        [
+          973,
+          2919
+        ],
+        [
+          972,
+          2896
+        ],
+        [
+          976,
+          2871
+        ],
+        [
+          988,
+          2849
+        ],
+        [
+          1009,
+          2829
+        ],
+        [
+          1034,
+          2815
+        ],
+        [
+          1058,
+          2799
+        ],
+        [
+          1083,
+          2781
+        ],
+        [
+          1103,
+          2770
+        ],
+        [
+          1125,
+          2763
+        ],
+        [
+          1149,
+          2758
+        ],
+        [
+          1179,
+          2750
+        ],
+        [
+          1211,
+          2742
+        ],
+        [
+          1216,
+          2717
+        ],
+        [
+          1222,
+          2690
+        ],
+        [
+          1228,
+          2663
+        ],
+        [
+          1235,
+          2640
+        ],
+        [
+          1243,
+          2619
+        ]
+      ],
+      "excludedNeighbourArms": [
+        [
+          [
+            981,
+            3048
+          ],
+          [
+            963,
+            3000
+          ],
+          [
+            947,
+            2942
+          ]
+        ],
+        [
+          [
+            1202,
+            2787
+          ],
+          [
+            1192,
+            2833
+          ],
+          [
+            1183,
+            2878
+          ]
+        ]
+      ]
+    }
+  ]
+}
