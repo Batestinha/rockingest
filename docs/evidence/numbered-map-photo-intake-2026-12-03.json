@@ -1,0 +1,114 @@
+{
+  "scope": "Ordinary bilingual website intake of one Ravina gallery and its publicly linked numbered map image, including a separate cold ZIP upload.",
+  "candidate": "abf1c757",
+  "verifiedCampaignRevision": "513f2dc8",
+  "controls": {
+    "base": {
+      "cold": false,
+      "multiple": false,
+      "conflict-caption": false,
+      "temporary-image": false,
+      "offline": false
+    },
+    "finalCandidate": [
+      {
+        "case": "cold",
+        "mapSha256": "c7565f95a85154367a49f063da177bbf7bb11afd3b4b36fdc8eaa43cedcd34c4",
+        "photoSha256": "791b466b099dd9d07272bb25d84cc49635bff68dd1a12171d521f082c0b3bbd4",
+        "galleryPages": 2,
+        "routes": 16,
+        "gradeSeven": {
+          "name": "pfeiffer syndrome",
+          "number": "7",
+          "printedGrade": "V+, 6c+?/A0, 6a?",
+          "tableGrades": [
+            "V+V+, 6c+?/A0, 6a?"
+          ]
+        },
+        "archiveSha256": "cb7b4ca35969ad34fd0d375e3ac51f841b51619b2e6d08ff22dfb3fafff15a4f",
+        "passed": true,
+        "publisherGets": 5,
+        "kmlRequests": 2,
+        "galleryGets": 3,
+        "markerImageGets": 1
+      },
+      {
+        "case": "multiple",
+        "reason": "linked_map_topo_multiple_images",
+        "passed": true,
+        "publisherGets": 5,
+        "kmlRequests": 2,
+        "galleryGets": 3,
+        "markerImageGets": 0
+      },
+      {
+        "case": "conflict-caption",
+        "reason": "linked_map_topo_gallery_unresolved",
+        "passed": true,
+        "publisherGets": 5,
+        "kmlRequests": 2,
+        "galleryGets": 3,
+        "markerImageGets": 0
+      },
+      {
+        "case": "temporary-image",
+        "mapSha256": "c7565f95a85154367a49f063da177bbf7bb11afd3b4b36fdc8eaa43cedcd34c4",
+        "photoSha256": "791b466b099dd9d07272bb25d84cc49635bff68dd1a12171d521f082c0b3bbd4",
+        "galleryPages": 2,
+        "routes": 16,
+        "gradeSeven": {
+          "name": "pfeiffer syndrome",
+          "number": "7",
+          "printedGrade": "V+, 6c+?/A0, 6a?",
+          "tableGrades": [
+            "V+V+, 6c+?/A0, 6a?"
+          ]
+        },
+        "archiveSha256": "25501c0a8ce06574566d290e28041f69bbd26c559439e1847c81b443d70592e6",
+        "passed": true,
+        "publisherGets": 5,
+        "kmlRequests": 2,
+        "galleryGets": 3,
+        "markerImageGets": 2
+      },
+      {
+        "case": "offline",
+        "mapSha256": "c7565f95a85154367a49f063da177bbf7bb11afd3b4b36fdc8eaa43cedcd34c4",
+        "photoSha256": "791b466b099dd9d07272bb25d84cc49635bff68dd1a12171d521f082c0b3bbd4",
+        "galleryPages": 2,
+        "routes": 16,
+        "gradeSeven": {
+          "name": "pfeiffer syndrome",
+          "number": "7",
+          "printedGrade": "V+, 6c+?/A0, 6a?",
+          "tableGrades": [
+            "V+V+, 6c+?/A0, 6a?"
+          ]
+        },
+        "archiveSha256": "cb7b4ca35969ad34fd0d375e3ac51f841b51619b2e6d08ff22dfb3fafff15a4f",
+        "passed": true,
+        "publisherGets": 0,
+        "kmlRequests": 0,
+        "galleryGets": 0,
+        "markerImageGets": 0
+      }
+    ]
+  },
+  "observerCorrections": [
+    "The first observer expected only the first pitch of route 7. Both sources print its full grade sequence.",
+    "The retry fixture then supplied a one-second HTTP Retry-After so the twenty-second scheduler retry fell within the check.",
+    "The first multi-chunk upload observer sent an ordinal where the HTTP API specifies a byte offset. The corrected test exercised the normal multi-chunk route."
+  ],
+  "input": "Two original publisher route tables and the archived bilingual Wix gallery records were served over private HTTP. The HTTPS map, gallery and linked-image responses replayed original source bytes. The separately captured public KML and photograph have an independent evidence bundle.",
+  "sourceMeaning": "The numbered map photo was bound to the gallery edition, marker, point, 16 printed routes, three gallery originals and both language pages. Conflicting captions and extra marker images stayed unresolved. This establishes sector evidence only.",
+  "expectedSourceSha256": "791b466b099dd9d07272bb25d84cc49635bff68dd1a12171d521f082c0b3bbd4",
+  "externalBytesReference": "website-linked-map-engineering-2026-12-03.json",
+  "climbReceiptsMeasured": 0,
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-numbered-map-photo-intake-engineering-2026-12-03.tar.gz",
+    "bytes": 9065,
+    "sha256": "1fbc373bc46d841f981821ff670e8cb5415c9131a5f83e928d0dff1003d48a73",
+    "owner": "Rockingest qualification",
+    "retention": "Until superseding evidence preserves the cold HTTP and offline upload controls."
+  }
+}

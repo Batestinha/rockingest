@@ -172,6 +172,14 @@ Another shows route 1 on two separate photos. An import of Ravina must
 account for those views and establish each physical parent from the source.
 [Cold intake controls and original photo comparisons](evidence/website-linked-map-engineering-2026-12-03.json).
 
+The next intake test captured the 14,035,599-byte photograph embedded in
+Ravina's map placemark. The sealed edition preserved its original pixels,
+all 16 printed route entries and the grade discrepancy on route 7. An
+empty producer recovered the same bytes from an ordinary multi-chunk ZIP
+upload with zero network requests. Multiple marker images and conflicting
+gallery captions produced separate source-specific holds.
+[Numbered map photograph intake and replay](evidence/numbered-map-photo-intake-2026-12-03.json).
+
 ### Isolated intake and publication milestone on 2 December
 
 The replacement worker ran behind the qualification environment setting
