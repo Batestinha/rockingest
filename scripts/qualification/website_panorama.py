@@ -505,7 +505,9 @@ def panorama_mask(rgb, reading, requested, *, original_support=None):
         for contour,link in zip(contours,links[0],strict=True):
             if link[3]>=0 and cv2.contourArea(contour)<=2.8*radius**2:
                 cv2.drawContours(mask,[contour],0,255,-1)
-    for word in reading["printing"]:
+    repeated = [word for line in reading.get("lines",()) if (proof := line.get("repeatedPitchProof")) and
+                proof["originalSha256"]==reading.get("originalSha256") for word in proof["photographedGrades"]]
+    for word in [*reading["printing"],*repeated]:
         region, bright = word_pixels(rgb,word["box"],radius)
         mask[region] |= cv2.dilate(bright*255,ellipse(max(2,round(.22*radius))))
     matched = {l["label"]:l for l in reading["lines"]}

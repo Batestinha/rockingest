@@ -268,7 +268,7 @@ def connected_station_candidates(rgb, reading, numerals):
     return result
 
 
-def read_swatch_numbers(rgb, reading, legend, original_sha):
+def read_swatch_numbers(rgb, reading, legend, original_sha, *, look_for_second=()):
     """Return original-pixel numeral observations. The unique legend scopes a verified reading."""
     marks,pigments = reading["marks"],reading["panorama"]["pigments"]
     if not marks or not pigments:
@@ -286,7 +286,8 @@ def read_swatch_numbers(rgb, reading, legend, original_sha):
     roster = defaultdict(list)
     for row in legend:
         roster[row["label"]].append(row)
-    existing = {m["label"] for m in marks if verified_number(m)} | {line["label"] for line in reading.get("lines",())}
+    existing = ({m["label"] for m in marks if verified_number(m)}-set(look_for_second) |
+                {line["label"] for line in reading.get("lines",())})
     by_label = defaultdict(list)
     for item in observed:
         if item["label"] not in existing and item["label"] in roster:

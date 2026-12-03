@@ -333,6 +333,8 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                         view["itineraryStations"]=line["stationEvidence"]
                     if line["label"]==number and line.get("ascendingJoin"):
                         view["gradedAscendingJoin"]=line["ascendingJoin"]
+                    if line["label"]==number and line.get("repeatedPitchProof"):
+                        view["repeatedPitchProof"]=line["repeatedPitchProof"]
             swatch = view.get("swatchNumerals") if not geometry else None
             issues=[issue for issue in photo.get("sourceHolds",[]) if issue.get("label")==number and
                     (swatch or not issue.get("code","").startswith("panorama_swatch_"))]
@@ -365,6 +367,8 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                 basis["swatchNumerals"]=swatch
             if join:=view.get("gradedAscendingJoin"):
                 basis["gradedAscendingJoin"]=join
+            if repeated:=view.get("repeatedPitchProof"):
+                basis["repeatedPitchProof"]=repeated
             proof=source_appearances.trace(db,version,digest([key,slot,number]),basis,geometry,issues)
             view.update(originalSha256=basis["originalSha256"],trace="verified" if geometry else "blocked",
                         visibility="visible" if geometry or visible else "unresolved",
