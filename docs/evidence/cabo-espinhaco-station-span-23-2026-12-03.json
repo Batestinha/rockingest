@@ -1,0 +1,111 @@
+{
+  "scope": "Esta via não é para velhos, Espinhaço 23. Optical and source-database verification against the two original gallery photographs.",
+  "frozenReference": {
+    "path": "scripts/qualification/gold/cabo-espinhaco-station-span-23-v1.json",
+    "commit": "67fdc2628ec4e1b95db617bf367f1e277feeebe1",
+    "sha256": "4fd21f68299b58428f5a5e4f200cda5ba6c1ea9cd9a9a6b53b877d4811f6f6c9",
+    "toleranceAtWidth1000": 7
+  },
+  "originals": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-repeated-two-pitch-12-2026-12-03.tar.gz",
+    "sha256": "4d3d93d93be92b23dd497e85d24b14469b7699c870b6b5a8121e14ce9ef290da",
+    "members": [
+      {
+        "name": "source/main-6.jpg",
+        "sha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c"
+      },
+      {
+        "name": "source/main-7.jpg",
+        "sha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26"
+      }
+    ]
+  },
+  "readerParent": "67fdc2628ec4e1b95db617bf367f1e277feeebe1",
+  "databaseBaseline": "d6138121fd894dc60684784f726bc0f2a76d5e03",
+  "readerCandidate": "18ff511e61efda5702c62845668c4733db721ede",
+  "campaignIntegration": "fd6114f21b45ea362a8cc634335b7b22905e68be",
+  "sourceStatement": "The uniquely attributable numbered span on the two original gallery plates. Both show a green segment from the lower green station through the printed 23 and 7c+ to the upper green station. Other routes meet both stations. The English and Portuguese tables and gallery captions print one grade. This reference establishes no additional pitch or shared approach beyond the two marked stations.",
+  "photographs": [
+    {
+      "gallerySlot": 6,
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "beforeTargetLines": 0,
+      "afterTargetLines": 1,
+      "preservedFreshOpticalLines": 11,
+      "preservedDistinctHistoricalAndFreshLines": 14,
+      "maximumSymmetricDeviationAtWidth1000": 0.857,
+      "endpointErrorsAtWidth1000": [
+        0.215,
+        0.245
+      ],
+      "lowerEndpointDistanceToNeighbouringOrangeRingAtWidth1000": 4.554,
+      "rejectedDeliberatelyWrongPaths": 8,
+      "photographedGrade": "7c+",
+      "gradeCentreInsideFrozenBox": true
+    },
+    {
+      "gallerySlot": 7,
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "beforeTargetLines": 0,
+      "afterTargetLines": 1,
+      "preservedFreshOpticalLines": 16,
+      "preservedDistinctHistoricalAndFreshLines": 19,
+      "maximumSymmetricDeviationAtWidth1000": 3.785,
+      "endpointErrorsAtWidth1000": [
+        3.785,
+        0.902
+      ],
+      "lowerEndpointDistanceToNeighbouringOrangeRingAtWidth1000": 12.07,
+      "rejectedDeliberatelyWrongPaths": 8,
+      "photographedGrade": "7C+",
+      "gradeCentreInsideFrozenBox": true
+    }
+  ],
+  "sourceDatabase": {
+    "input": "one normalized captured table row and two byte-verified photo originals; ordinary SQL writers, API registration and progress; no acquisition or receiver",
+    "before": {
+      "facts": 13,
+      "revisions": 13
+    },
+    "after": {
+      "facts": 17,
+      "revisions": 17
+    },
+    "beforeTraces": [
+      "blocked",
+      "blocked"
+    ],
+    "afterTraces": [
+      "verified",
+      "verified"
+    ],
+    "newSourceFields": {
+      "topo_line": 2,
+      "rock_photo": 2
+    },
+    "pitchChildren": 0,
+    "counts": {
+      "identified": 1,
+      "ownerReceipts": 0,
+      "allViewsChecked": 0
+    },
+    "repeatChangedRevisions": 0,
+    "initialHarnessCorrection": "The first comparison query selected the evidence hash from the fact revision. The schema stores it on the fact. The corrected probe completed both arms on fresh databases."
+  },
+  "integratedStationSpanTestsPassed": 5,
+  "historicalConflictCheck": "A fresh optical read also proposed 29 on both photos and 28 on photo 7. After loading their previously accepted lines, only 23 was new on either photo.",
+  "lastOrdinaryEspinhaco": {
+    "guideReceipts": 77,
+    "expected": 102,
+    "targetReceipt": false
+  },
+  "formalGateEligible": false,
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-station-span-23-2026-12-03.tar.gz",
+    "sha256": "04be986171eac25f31df6777cd2c4fc863f00143567456a2217a6c40911c4576",
+    "bytes": 2584120,
+    "members": 28,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Retain with the frozen source reference and receiver checks for the numbered station span."
+  }
+}

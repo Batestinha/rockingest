@@ -303,6 +303,16 @@ The pitch records preserved the table grades 6b+ and 6c+ and the photo grades
 The last ordinary intake still showed this climb awaiting a delivery receipt.
 [Originals, both reader results and PostgreSQL measurements](evidence/cabo-espinhaco-repeated-two-pitch-12-2026-12-03.json).
 
+Espinhaço 23, Esta via não é para velhos, crossed a green station beside
+an orange station on each photograph. The reader followed the green line
+between its two marked stations on both views. The worst deviations from the
+originals were 0.857 and 3.785 pixels at a width of 1,000. The table and
+photographs supported 7c+. The source database recorded two photographs,
+two lines and zero individual pitches. Repeating the reads preserved the
+revisions. The ordinary URL intake still had to deliver the climb and both
+drawings to Rockexplorer.
+[Original measurements, regression controls and database writes](evidence/cabo-espinhaco-station-span-23-2026-12-03.json).
+
 The preceding Espinhaço station trial provided a starting order. Of 26 climbs
 without a receipt, ten were held solely for a line, seven for a line and
 name, five for a line and photograph, and four for the physical rock. The
