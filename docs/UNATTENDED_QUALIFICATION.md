@@ -127,6 +127,22 @@ variant had a verified line omission. The strict crash scorer rejected
 the duplicate receipts. The 48-hour gate remained open.
 [Independent receiver audit, rejection and retained originals](evidence/baia-halfway-crash-base-2026-12-03.json).
 
+The corrected candidate passed the same halfway crash on a new empty
+receiver. Its replacement recovered climb 71's original receipt in
+2.18 seconds. Rockexplorer accepted all 141 climbs in 15 minutes 12 seconds
+from upload, with one commit each. All 797 field comparisons, 34 mapped
+boulders, the named variant, 142 published photo appearances and 142 native
+recordings passed. An ordinary repeat upload preserved all 141 delivery
+revisions and all 327 drawing revisions.
+
+At that point Rockingest reported one climb fully checked. The verifier
+had read the 142 appearances independently and had yet to register them
+with Rockingest. After retaining the trial, an engineer attached those
+results as a separate test. The normal publication job then completed and
+reported 141 climbs fully checked. The production gate still required
+an unattended verifier and a matched uninterrupted control.
+[Corrected crash, repeat and separate verifier attachment](evidence/baia-halfway-crash-corrected-2026-12-03.json).
+
 Three ordinary PDF upload cases exercised unfamiliar route panels. The
 original reader missed all three required holds. The first fix passed two
 and still attributed an entry from an unfamiliar block to the preceding

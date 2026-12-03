@@ -1,0 +1,170 @@
+{
+  "scope": "Corrected Baía control with a real worker process killed after Rockexplorer accepted climb 71, before the local acknowledgement. Empty isolated receiver, ordinary upload and repeat.",
+  "candidate": "513f2dc8b162f6dd3c85f21700507cb8fc09c473",
+  "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+  "sourceId": "aae0cabf-72d9-4329-adcc-8117f6c7ae42",
+  "sourceVersionId": "1ad68f0b-4912-4f36-ace0-1922937d5750",
+  "reader": "f3304eb6ed316aeed1a68a237da6c2144f94fd8cfc7bf1f0af44e514aa5646a0",
+  "assemblerSha256": "3623ca39d5aa18c5e8d79889d457e62d3dc00091b72db6697d14ae78aacb28b8",
+  "receiverDrawingRevision": "cd6e6224",
+  "initialCounts": {
+    "producer": {
+      "sources": 0,
+      "versions": 0,
+      "climbOutbox": 0
+    },
+    "owner": {
+      "records": 0,
+      "climbDeliveries": 0
+    },
+    "drawings": {
+      "topoLines": 0,
+      "drawingRevisions": 0
+    },
+    "observedAt": "2026-12-03T17:33:35.650429+00:00"
+  },
+  "intake": {
+    "startedAt": "2026-12-03T17:33:36.042912+00:00",
+    "finishedAt": "2026-12-03T17:33:36.466330+00:00",
+    "httpStatuses": [
+      200,
+      200,
+      200
+    ]
+  },
+  "fault": {
+    "ownerAcceptance": "2026-12-03T17:43:31.907Z",
+    "workerKilled": "2026-12-03T17:43:32.457133+00:00",
+    "replacementStarted": "2026-12-03T17:43:32.477678+00:00",
+    "replacementOwnerHeads": 71,
+    "originalAcknowledgement": "2026-12-03T17:43:34.633963+00:00",
+    "secondsFromKillToAcknowledgement": 2.177,
+    "interruptedEmpty": {
+      "importsAtReaderRestart": 71,
+      "acknowledgedBeforeFault": {
+        "count": 70,
+        "sha256": "f7147d216f8ba5be1e1a89870227a507d7cfd84238f7b9dae648aa4ff93cb326"
+      },
+      "ownerCommits": 141,
+      "producerAcknowledgements": 141,
+      "interruptedDelivery": {
+        "idempotencyKey": "fbb6a433-cf38-53f7-af59-17fa75ba7ec8",
+        "climbId": "571b8c35-b588-509c-a159-de29c547e0c4",
+        "revisionId": "d2e720dc-610a-581f-9bde-39562c28fbdd",
+        "revision": 1,
+        "operation": "UPSERT",
+        "payloadSha256": "f501a2e0c47f4d73103498acf1d1039c782e4b5b90e64fd1c7266dc4c8c67777"
+      },
+      "interruptedOwnerCommits": 1,
+      "faultMarkerSha256": "c0b0a16d1d4e83694040c074e45c8c3549a4f91570690c04bc1585f0aec3d736",
+      "independentEvidenceSha256": "450a4dd752329bca45459016da174c3a37d3a4fe3b12950684555a46b34f618e"
+    },
+    "supervisor": "The qualification fault harness started the replacement process."
+  },
+  "delivery": {
+    "revisions": 141,
+    "climbs": 141,
+    "first": "2026-12-03T17:38:27.255017+00:00",
+    "last": "2026-12-03T17:48:47.784199+00:00",
+    "duplicateRevisions": 0,
+    "rawProducerEnvelopes": 350,
+    "providerAttempts": 0,
+    "secondsFromIntakeToLastReceipt": 911.741
+  },
+  "independentScore": {
+    "passed": true,
+    "observedAt": "2026-12-03T18:15:35.200797+00:00",
+    "baseline": "interrupted-empty",
+    "numberedGuideRows": 140,
+    "numberedFieldComparisons": 797,
+    "mappedRocks": 34,
+    "owner": {
+      "expected": 140,
+      "ownerImports": 141,
+      "correct": 140,
+      "missing": 0,
+      "duplicated": 0,
+      "incorrect": 0,
+      "unexpected": 0,
+      "ownerComplete": 118,
+      "verifiedSourceNameOmissions": 22
+    },
+    "variants": [
+      {
+        "name": "Americanóide",
+        "climbId": "672eccc7-1a47-525a-aa8f-9119576c0c3e",
+        "parentName": "Portuguesóide",
+        "drawings": 0,
+        "sourceOmissions": [
+          "line"
+        ]
+      }
+    ],
+    "photos": {
+      "numberedPassed": 140,
+      "appearances": 142,
+      "issues": [],
+      "auditSha256": "2989bd43e1a07550a5c70ae91189c1530070e5c3013a19e9285b8d4d5b950842"
+    },
+    "native": {
+      "appearances": 142,
+      "issues": [],
+      "exportSha256": "0e359ba684a627c74643ff3775c899f176e6910cf184bb5e3c2ba5df9d8dfcf8"
+    },
+    "findings": []
+  },
+  "repeat": {
+    "at": "2026-12-03T18:16:47.686724+00:00",
+    "sameSource": true,
+    "sameVersion": true,
+    "stable": {
+      "owner": true,
+      "drawings": true,
+      "versions": true,
+      "jobs": true
+    },
+    "pending": 0,
+    "ownerRevisionsBefore": 141,
+    "ownerRevisionsAfter": 141,
+    "drawingRevisionsBefore": 327,
+    "drawingRevisionsAfter": 327
+  },
+  "operationalChecksBeforeVerifierAttachment": {
+    "identified": 141,
+    "received": 141,
+    "allViewsChecked": 1,
+    "unresolvedSourceReadings": 0
+  },
+  "separatePostTrialAttachment": {
+    "scope": "After retaining the strict score and repeat, the engineer explicitly invoked the existing independent verifier attachment against the same immutable score. This was an intervention outside the retained trial.",
+    "beforeAllViews": 1,
+    "verifiedAppearanceProofs": 142,
+    "afterJob": {
+      "state": "completed",
+      "outcome": {
+        "received": 141,
+        "identified": 141,
+        "allViewsChecked": 141,
+        "unresolvedSourceReadings": 0
+      }
+    },
+    "ownerRevisionsBefore": 141,
+    "ownerRevisionsAfter": 141,
+    "evidence": {
+      "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-baia-fault-verifier-attachment-2026-12-03.json.gz",
+      "sha256": "6814ef757b7f43c24ccafc224a692539716523fcba0dc27c70d1159b4b128205",
+      "bytes": 71981,
+      "owner": "Rockingest qualification",
+      "retention": "Until a superseding qualification archive preserves the crash evidence, original references, owner receipts, published media and native recordings."
+    }
+  },
+  "remaining": "Uninterrupted matched candidate control and deployment-supervisor recovery proof. Three independently referenced complete frozen sources within one 48-hour window with zero engineering interventions remain outstanding.",
+  "productionAutomaticImports": "retired",
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-baia-fixed-fault-2026-12-03.tar.gz",
+    "sha256": "e1ca762cf227acf1eda0026fb23efa5bcb3cc715adf96a157371e266e16756cc",
+    "bytes": 41077166,
+    "owner": "Rockingest qualification",
+    "retention": "Until a superseding qualification archive preserves the crash evidence, original references, owner receipts, published media and native recordings."
+  }
+}
