@@ -1,11 +1,12 @@
 import copy
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
 
 from solid_web_lines import dense_path
+from website_entry_inventory import record_traces
 from website_graded_joins import confluence, recover_graded_joins
 from website_photo_sources import visual_fields
 from website_printed_grades import registered_grades
@@ -59,12 +60,12 @@ def observations(*, competing=False, missing_grade=False):
     return rgb,plate
 
 
-def roster(*, omit=None):
+def roster(*, omit=None, target_kind='Multipitch', target_grade='6c+'):
     entries=[]
-    for number,name,grade in (('1','Branch','6c+'),('2','Left','6b, 6a'),('3','Backbone','V+, 6a')):
+    for number,name,grade in (('1','Branch',target_grade),('2','Left','6b, 6a'),('3','Backbone','V+, 6a')):
         if number==omit:
             continue
-        source = [{'fields':{'Grade':grade,'Type':'Multipitch'},'citation':{'language':lang}} for lang in ('pt','en')]
+        source = [{'fields':{'Grade':grade,'Type':target_kind if number=='1' else 'Multipitch'},'citation':{'language':lang}} for lang in ('pt','en')]
         refs = [{'slot':1,'label':number,'name':name,'grade':grade,'quote':f'{number} {name} {grade}',
                  'citation':{'language':lang,'sourceUrl':lang}} for lang in ('pt','en')]
         entries.append({'label':number,'name':name,'table':source,'legends':refs})
@@ -106,6 +107,35 @@ class GradedJoinTests(unittest.TestCase):
                 old=copy.deepcopy(plate['reading']['lines'])
                 recover_graded_joins(entries,{1:plate},lambda slot:rgb)
                 self.assertEqual(plate['reading']['lines'],old)
+
+    def test_single_pitch_uses_the_same_proof_and_other_disciplines_or_multiple_grades_do_not(self):
+        for kind,grade,accepted in (('Single','6c+',True),('Boulder','6c+',False),('Multipitch','6c+, 6a',False)):
+            with self.subTest(kind=kind,grade=grade):
+                rgb,plate=observations()
+                plate['gallery']['caption']=plate['gallery']['caption'].replace('Branch\t6c+','Branch\t'+grade)
+                recover_graded_joins(roster(target_kind=kind,target_grade=grade),{1:plate},lambda slot:rgb)
+                lines=[line for line in plate['reading']['lines'] if line['label']=='1']
+                self.assertEqual(len(lines),int(accepted))
+                if accepted:
+                    photo={'id':'photo','version_id':'edition','number':2,'sha256':ORIGINAL,'image_blob':ORIGINAL}
+                    ref=roster(target_kind=kind)[0]['legends'][0]
+                    marks=[m for m in plate['reading']['marks'] if m['label']=='1']
+                    self.assertIn('topo_line',visual_fields(photo,plate,ref,marks,rgb)[1])
+
+    def test_ambiguous_finish_keeps_both_source_cited_stations_in_inventory(self):
+        rgb,plate=observations(competing=True)
+        recover_graded_joins(roster(),{1:plate},lambda slot:rgb)
+        [hold]=plate['reading']['sourceHolds']
+        self.assertEqual((hold['code'],hold['originalSha256'],hold['candidateStationCount']),
+                         ('graded_join_ambiguous_finish',ORIGINAL,2))
+        self.assertEqual(len(hold['candidateStations']),2)
+        view={'slot':1,'number':'1','source':{'sourceUrl':'publisher','sourceSha256':'page-sha'}}
+        inventory=[{'place':'Wall','number':'1','name':'Branch','appearances':[view]}]
+        with patch('website_entry_inventory.source_appearances.trace',return_value='trace') as persist:
+            record_traces(None,'edition',inventory,{1:plate},{},{('Wall','1','Branch'):'subject'})
+        self.assertEqual((view['visibility'],view['trace'],view['issues']),('visible','blocked',[hold]))
+        self.assertEqual(persist.call_args.args[3]['source'],view['source'])
+        self.assertEqual(persist.call_args.args[5],[hold])
 
     def test_a_single_language_cannot_authorize_the_join(self):
         rgb,plate=observations()
