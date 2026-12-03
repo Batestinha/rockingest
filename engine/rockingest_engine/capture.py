@@ -14,6 +14,7 @@ import zipfile
 import mimetypes
 from xml.etree import ElementTree
 from contextlib import closing
+from itertools import chain
 from urllib.parse import urljoin, urlsplit, urlunsplit, unquote, unquote_to_bytes
 
 import hashlib
@@ -216,20 +217,79 @@ class _entered:
         return self.stream.__exit__(*exc)
 
 
-def fetch(url, *, pdf_consent=False, image_only=False, client=None, validate=public_url):
+def response_limit(length, limit):
+    length = length.lstrip('0')
+    if length.isascii() and length.isdecimal() and (len(length) > len(str(limit)) or int(length) > limit):
+        raise CaptureError('source_response_too_large', 3600, {'limitBytes':limit})
+
+
+def bounded_parts(parts, deadline, limit):
+    size = 0
+    for part in parts:
+        if time.monotonic() > deadline:
+            raise CaptureError('capture_response_deadline', 300)
+        size += len(part)
+        if size > limit:
+            raise CaptureError('source_response_too_large', 3600, {'limitBytes':limit})
+        yield part
+
+
+def submitted_page_body(response, url, expected_pdf, deadline):
+    """Read an explicitly submitted page or PDF, using one public response."""
+    media = response.headers.get('content-type', '').split(';')[0].strip().lower()
+    disposition = response.headers.get('content-disposition', '').lower()
+    expected_pdf = expected_pdf or pdf_url(url) or media == 'application/pdf' or '.pdf' in disposition
+    if response.status_code == 206 or 'content-range' in response.headers:
+        raise CaptureError('incomplete_source_response', 3600)
+    length = response.headers.get('content-length', '')
+    response_limit(length, MAX_DOWNLOAD)
+    parts = response.iter_bytes(chunk_size=64 * 1024)
+    head = next(parts, b'')
+    sniffed = sniffed_media(head[:SNIFF_BYTES])
+    if sniffed != 'application/pdf':
+        if expected_pdf:
+            raise CaptureError('selected_pdf_changed_type', 3600)
+        if media not in ('text/html', 'application/xhtml+xml', '') or 'attachment' in disposition or sniffed:
+            raise CaptureError(UNSUPPORTED_DOWNLOAD, 3600)
+        response_limit(length, MAX_HTML)
+        return {'url':url, 'data':b''.join(bounded_parts(chain((head,), parts), deadline, MAX_HTML)), 'media':media}
+
+    directory = blobs.root() / 'staging'
+    directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryFile(dir=directory) as original:
+        for part in bounded_parts(chain((head,), parts), deadline, MAX_DOWNLOAD):
+            original.write(part)
+        size = original.tell()
+        original.seek(0)
+        try:
+            with pdfium.PdfDocument(original) as pdf:
+                pages = len(pdf)
+        except pdfium.PdfiumError as error:
+            raise CaptureError('invalid_pdf_document', 3600) from error
+        if not pages:
+            raise CaptureError('invalid_pdf_document', 3600)
+        original.seek(0)
+        blob = blobs.put_stream(original, MAX_DOWNLOAD)
+    return {'url':url, 'pdfBlob':blob, 'sizeBytes':size, 'pages':pages, 'media':'application/pdf'}
+
+
+def fetch(url, *, pdf_consent=False, image_only=False, submitted_page=False, client=None, validate=public_url):
     """Inspect each response's headers before reading its body, including redirects.
 
-    No PDF response body is consumed without consent. An unlabelled response must
-    be sniffed; at most 1 KiB is inspected and discarded, never persisted.
+    A crawl never consumes a labelled PDF body. It inspects at most 1 KiB to
+    identify an unlabelled PDF. Only the submitted page may opt into direct PDF capture.
     """
     own_client = client is None
     client = client or httpx.Client(timeout=httpx.Timeout(30, connect=10), follow_redirects=False, verify=tls_context(),
                                     headers={'User-Agent': 'Rockingest/2 source-capture'})
     try:
         deadline = time.monotonic() + 60
+        expected_pdf = submitted_page and pdf_url(url)
         for _ in range(8):
+            if time.monotonic() > deadline:
+                raise CaptureError('capture_response_deadline', 300)
             url = validate(url)
-            if pdf_url(url) and not pdf_consent:
+            if pdf_url(url) and not pdf_consent and not submitted_page:
                 return {'pdf': url}
             try:
                 stream = client.stream('GET', url)
@@ -255,6 +315,8 @@ def fetch(url, *, pdf_consent=False, image_only=False, client=None, validate=pub
                         raise CaptureError('website_bot_challenge', EXTERNAL_RETRY_SECONDS)
                     raise CaptureError(f'website_http_{response.status_code}',
                                        EXTERNAL_RETRY_SECONDS if response.status_code in REFUSED_STATUSES else 300)
+                if submitted_page:
+                    return submitted_page_body(response, url, expected_pdf, deadline)
                 media = response.headers.get('content-type', '').split(';')[0].strip().lower()
                 disposition = response.headers.get('content-disposition', '').lower()
                 is_pdf = media == 'application/pdf' or '.pdf' in disposition

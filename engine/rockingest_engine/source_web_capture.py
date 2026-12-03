@@ -9,6 +9,7 @@ from . import blobs, capture, web_documents
 from .db import canonical, connect, foreground_unit, stable_id
 from .source_imports import submit_current
 from .web_inventory import RECIPE
+from .workflows import pdf_link
 from urllib.parse import urlsplit
 
 
@@ -31,10 +32,15 @@ def captured(version,kind,url,read):
         return db.execute('SELECT receipt FROM units WHERE id=%s',(identifier,)).fetchone()['receipt']
 
 
-def document(url):
-    response=capture.fetch(url)
+def document(url, *, submitted=False):
+    response=capture.fetch(url,submitted_page=True) if submitted else capture.fetch(url)
+    if 'pdfBlob' in response:
+        return {'pdfCapture':{'requestedUrl':url,'finalUrl':response['url'],'sha256':response['pdfBlob'],
+                              'sizeBytes':response['sizeBytes'],'pages':response['pages']}}
+    if 'pdf' in response:
+        return {'url':url,'skipped':'linked_pdf','linkedPdf':response['pdf']}
     if 'data' not in response:
-        return {'url':url,'skipped':response.get('skipped','linked_pdf')}
+        return {'url':url,'skipped':response['skipped']}
     original=blobs.put(response['data'])
     result=web_documents.capture_page({'url':response['url'],'blob':original})
     page=result['inventory']
@@ -43,7 +49,7 @@ def document(url):
     if page.get('assembledHtmlSha256'):
         hashes.add(page['assembledHtmlSha256'])
     return {'document':{'url':page['url'],'language':page['language'],'inventory':result['inventoryBlob'],
-                        'coverage':page['coverage']},'hashes':sorted(hashes),'links':result['links'],
+                        'coverage':page['coverage']},'hashes':sorted(hashes),'links':result['links'],'pdfs':result['pdfs'],
             'assets':sorted(set(page['assets'])|{b['galleryItem']['assetUrl'] for b in page['blocks'] if b.get('galleryItem')}),
             'original':{'url':page['url'],'sha256':original,'original':original,'image':None}}
 
@@ -58,27 +64,53 @@ def picture(url):
     return {'url':result['url'],'sha256':sha,'original':sha,'image':sha}
 
 
+def seal_pdf(version, receipt):
+    sha = receipt['sha256']
+    with connect() as db:
+        sealed = db.execute("""UPDATE versions SET sha256=%s,original_blob=%s,media_type='application/pdf',
+                    web_recipe=NULL,capture_closed=true WHERE id=%s AND current AND original_blob IS NULL
+                    RETURNING id""", (sha,sha,version['id'])).fetchone()
+        if sealed:
+            submit_current(db,version['source_id'])
+        elif not db.execute("""SELECT id FROM versions WHERE id=%s AND current AND capture_closed
+                                 AND original_blob=%s AND sha256=%s AND media_type='application/pdf'""",
+                            (version['id'],sha,sha)).fetchone():
+            return 'blocked',{'reason':'source_basis_changed','retryOn':'new_edition'}
+    return 'completed',{'sealedOriginalSha256':sha,'pdfCapture':receipt}
+
+
 def seal(version):
     url=version['url']
     if version['kind']!='web' or not url:
         return 'blocked',{'reason':'immutable_original_required','retryOn':'source_capture'}
     vid=str(version['id'])
+    submitted = version['scope']=='page' or capture.pdf_url(url)
+    original = captured(vid,'deterministic_document',url,lambda target:document(target,submitted=True)) if submitted else None
+    if original and 'pdfCapture' in original:
+        return seal_pdf(version,original['pdfCapture'])
     discovery=(captured(vid,'deterministic_discovery',url,web_documents.discover)
                if version['scope']=='website' else {'links':[url],'discoveryRecords':[]})
-    pending=deque([url,*discovery['links']])
+    pending=deque((target,url) for target in (url,*discovery['links']))
     seen=set()
     docs,originals={},{}
     assets=set()
     hashes={r['blob'] for r in discovery['discoveryRecords']}
     while pending:
-        target=pending.popleft()
+        target,referrer=pending.popleft()
         if (target in seen or urlsplit(target).scheme not in ('http','https') or not urlsplit(target).hostname
                 or capture.pdf_url(target) or not capture.in_scope(target,url,version['scope'])):
             continue
         if len(seen)>=capture.UPLOAD_ARCHIVE_LIMITS['entries']:
             return 'blocked',{'reason':'source_page_limit','nextUrl':target,'retryOn':'source_or_reader_change'}
         seen.add(target)
-        item=captured(vid,'deterministic_document',target,document)
+        item=original if submitted and target==url else captured(vid,'deterministic_document',target,document)
+        pdfs = item.get('pdfs', [])
+        if 'linkedPdf' in item:
+            pdfs = [{'url':item['linkedPdf'],'label':target,'referrer':referrer}]
+        if pdfs:
+            with connect() as db:
+                for pdf in pdfs:
+                    pdf_link(db,version['source_id'],vid,pdf['url'],pdf['label'],pdf['referrer'])
         if 'document' not in item:
             continue
         page=item['document']
@@ -88,7 +120,7 @@ def seal(version):
         originals[page['url']]=item['original']
         hashes.update(item['hashes'])
         assets.update(item['assets'])
-        pending.extend(item['links'])
+        pending.extend((link,page['url']) for link in item['links'])
     if not docs:
         return 'blocked',{'reason':'no_captured_documents','url':url,'retryOn':'source_capture'}
     if len(assets)+len(hashes)>capture.UPLOAD_ARCHIVE_LIMITS['entries']:

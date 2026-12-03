@@ -309,7 +309,8 @@ def review_document(source_id: UUID, documentId: UUID | None = None, language: s
 @app.get('/sources/{source_id}/editions')
 def source_editions(source_id: UUID, offset: int = 0, selected: UUID | None = None):
     with connect() as db:
-        columns = """SELECT v.id,v.number,v.captured_at,v.current,(s.kind='file' AND v.original_blob IS NOT NULL) AS original
+        columns = """SELECT v.id,v.number,v.captured_at,v.current,
+            ((s.kind='file' OR v.media_type='application/pdf') AND v.original_blob IS NOT NULL) AS original
             FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.source_id=%s"""
         rows = db.execute(columns + ' ORDER BY v.number DESC LIMIT 31 OFFSET %s', (source_id, max(0,offset))).fetchall()
         def present(row):
@@ -337,7 +338,8 @@ def edition_file(row):
 def source_original(source_id: UUID, version_id: UUID):
     with connect() as db:
         row = db.execute("""SELECT v.id AS edition_id,v.original_blob,v.media_type FROM versions v
-            JOIN sources s ON s.id=v.source_id WHERE s.id=%s AND s.kind='file' AND v.id=%s""",
+            JOIN sources s ON s.id=v.source_id WHERE s.id=%s AND v.id=%s
+            AND (s.kind='file' OR v.media_type='application/pdf')""",
                          (source_id,version_id)).fetchone()
     return edition_file(row)
 
@@ -434,7 +436,7 @@ def captured_original(page_id: UUID):
         row=db.execute("""SELECT p.*,v.original_blob,v.media_type,v.id AS edition_id,s.kind FROM pages p
             JOIN versions v ON v.id=p.version_id JOIN sources s ON s.id=v.source_id WHERE p.id=%s""",(page_id,)).fetchone()
         if not row:intake.fail('original_not_found',404)
-        if row['kind']=='file':
+        if row['kind']=='file' or row['media_type']=='application/pdf':
             return edition_file(row)
         refs=(row['web_evidence'] or {}).get('sourceBlocks',[])
         if refs:
@@ -508,7 +510,10 @@ async def web_source(request: Request):
     if scope not in ('page', 'section', 'website') or type(interval) is not int or not 5 <= interval <= 525600:
         intake.fail('invalid_monitoring_options', 400)
     from .web_inventory import RECIPE, website_root
-    if scope=='website':url=website_root(url)
+    if capture.pdf_url(url):
+        scope = 'page'
+    elif scope == 'website':
+        url = website_root(url)
     with connect() as db:
         source = intake.accept(db, request.headers['x-engine-actor'], f'web:{url}:{scope}', 'web', body.get('displayName') or url,
                                url=url, scope=scope, monitoring=interval, web_recipe=RECIPE)

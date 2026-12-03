@@ -1,6 +1,12 @@
 from datetime import datetime
+from contextlib import contextmanager
+import hashlib
+import io
+import json
 import os
 from pathlib import Path
+import socket
+from tempfile import TemporaryDirectory
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -14,6 +20,82 @@ from psycopg.types.json import Jsonb
 
 from rockingest_engine import source_imports
 from rockingest_engine import source_appearances
+
+
+def single_page_pdf():
+    import pypdfium2
+    content = io.BytesIO()
+    with pypdfium2.PdfDocument.new() as pdf:
+        pdf.new_page(200, 300).close()
+        pdf.save(content)
+    return content.getvalue()
+
+
+class SubmittedPDFCaptureTests(unittest.TestCase):
+    def test_bad_bytes_unsupported_redirects_and_transient_errors_are_actionable(self):
+        from rockingest_engine import capture
+        url='https://publisher.test/guide.pdf'
+        opaque='https://publisher.test/download'
+        cases=(
+            (url, lambda request:httpx.Response(200,headers={'content-type':'application/pdf'},text='<html>Error</html>'),
+             'selected_pdf_changed_type','blocked'),
+            (url, lambda request:httpx.Response(200,content=b'%PDF-1.7\ntruncated PDF'),
+             'invalid_pdf_document','blocked'),
+            (url, lambda request:httpx.Response(302,headers={'location':'file:///not-an-http-redirect'}),
+             'invalid_source_url','blocked'),
+            (opaque, lambda request:httpx.Response(302,headers={'location':'/image.png'}) if request.url.path=='/download'
+             else httpx.Response(200,headers={'content-type':'image/png'},content=b'\x89PNG\r\n\x1a\n'),
+             'download_unsupported_type','blocked'),
+            (url, lambda request:httpx.Response(206,content=b'%PDF-1.7'),
+             'incomplete_source_response','blocked'),
+            (url, lambda request:httpx.Response(503), 'website_http_503','waiting'),
+        )
+        with TemporaryDirectory() as work,patch.dict(os.environ,ENGINE_EVIDENCE_DIR=work):
+            for address,handler,reason,state in cases:
+                with (self.subTest(reason=reason),httpx.Client(transport=httpx.MockTransport(handler)) as client,
+                      self.assertRaisesRegex(capture.CaptureError,reason) as observed):
+                    capture.fetch(address,submitted_page=True,client=client,validate=capture.normalized_url)
+                self.assertEqual(source_imports.failure(observed.exception)[0],state)
+            self.assertFalse((Path(work)/'sha256').exists())
+
+    def test_submitted_pdf_revalidates_the_public_address_after_redirect(self):
+        from rockingest_engine import capture
+        requested='https://publisher.test/guide.pdf'
+        requests=[]
+        def publisher(request):
+            requests.append(str(request.url))
+            return httpx.Response(302,headers={'location':'https://internal.test/guide.pdf'})
+        def addresses(host, *_, **options):
+            address='93.184.216.34' if host=='publisher.test' else '127.0.0.1'
+            return [(socket.AF_INET,socket.SOCK_STREAM,6,'',(address,443))]
+        with (httpx.Client(transport=httpx.MockTransport(publisher)) as client,
+              patch.object(capture.socket,'getaddrinfo',side_effect=addresses),
+              self.assertRaisesRegex(capture.CaptureError,'source_address_not_public')):
+            capture.fetch(requested,submitted_page=True,client=client)
+        self.assertEqual(requests,[requested])
+
+    def test_declared_and_streamed_pdf_size_violations_report_the_public_limit(self):
+        from rockingest_engine import capture
+        data=single_page_pdf()
+        class NoBody(httpx.SyncByteStream):
+            def __iter__(self):
+                raise AssertionError('oversized declared body was read')
+
+        class PDFBytes(httpx.SyncByteStream):
+            def __iter__(self):
+                yield data
+
+        limit=len(data)-1
+        with (TemporaryDirectory() as work,patch.dict(os.environ,ENGINE_EVIDENCE_DIR=work),
+              patch.object(capture,'MAX_DOWNLOAD',limit)):
+            for stream,headers in ((NoBody(),{'content-length':str(len(data))}), (PDFBytes(),{})):
+                with (httpx.Client(transport=httpx.MockTransport(
+                      lambda request:httpx.Response(200,stream=stream,headers=headers))) as client,
+                      self.assertRaisesRegex(capture.CaptureError,'source_response_too_large') as observed):
+                    capture.fetch('https://publisher.test/guide.pdf',submitted_page=True,client=client,
+                                  validate=capture.normalized_url)
+                self.assertEqual(source_imports.failure(observed.exception)[1]['limitBytes'],limit)
+            self.assertFalse((Path(work)/'sha256').exists())
 
 
 @unittest.skipUnless(os.environ.get('ENGINE_DATABASE_URL') or os.environ.get('ROCKINGEST_RECOVERY_TEST_DB_FILE'),
@@ -134,6 +216,7 @@ class SourceRecoveryTests(unittest.TestCase):
             db.execute('''ALTER TABLE units ADD COLUMN receipt jsonb, ADD COLUMN completed_at timestamptz,
                           ADD UNIQUE(version_id,kind,input_key);
                 ALTER TABLE versions ADD COLUMN original_blob text, ADD COLUMN capture_closed boolean''')
+            self.pdf_choice_tables(db)
             db.execute('UPDATE versions SET sha256=NULL')
         root='https://publisher.test/'
         photo=root+'wall.jpg'
@@ -144,7 +227,8 @@ class SourceRecoveryTests(unittest.TestCase):
             urls[url]+=1
             if url==photo:
                 return {'url':url,'skipped':'non_html_download'} if urls[url]==1 else {'url':url,'data':data.getvalue()}
-            html='<html lang="en"><body><h1>Sector</h1><a href="/wall">Wall</a><p>Printed source</p><img src="/wall.jpg" alt="Wall"></body></html>'
+            html=('<html lang="en"><body><h1>Sector</h1><a href="/wall">Wall</a><a href="/guide.pdf">PDF guide</a>'
+                  '<p>Printed source</p><img src="/wall.jpg" alt="Wall"></body></html>')
             return {'url':url,'data':html.encode()}
         row=dict(id=self.version,source_id=self.source,kind='web',url=root,scope='website')
         with tempfile.TemporaryDirectory() as work, patch.dict(os.environ,ENGINE_EVIDENCE_DIR=work), \
@@ -160,6 +244,150 @@ class SourceRecoveryTests(unittest.TestCase):
                 picture,=[o for o in manifest['originals'] if o['image']]
                 self.assertEqual(archive.read('sha256/'+picture['image']),data.getvalue())
             self.assertEqual(urls,Counter({root:1,root+'wall':1,photo:2}))
+        with self.connect() as db:
+            row,=db.execute('SELECT url,label,decision,child_id FROM discovered_pdfs').fetchall()
+            self.assertEqual(row,{'url':root+'guide.pdf','label':'PDF guide','decision':'pending','child_id':None})
+            self.assertEqual({row['page_url'] for row in db.execute('SELECT page_url FROM pdf_referrers')},{root,root+'wall'})
+
+    def pdf_choice_tables(self, db):
+        db.execute("""CREATE TABLE discovered_pdfs(id uuid PRIMARY KEY,source_id uuid,url text,label text,
+                      decision text DEFAULT 'pending',child_id uuid,UNIQUE(source_id,url));
+            CREATE TABLE pdf_referrers(pdf_id uuid,version_id uuid,page_url text,label text,
+                                       PRIMARY KEY(pdf_id,version_id,page_url,label));""")
+
+    @contextmanager
+    def web_intake(self, handler):
+        from fastapi.testclient import TestClient
+        from rockingest_engine import api, capture, operation_modes, source_readers, source_web_capture
+        with self.connect() as db:
+            db.execute('''DELETE FROM versions;
+                DELETE FROM sources;
+                ALTER TABLE sources ADD COLUMN identity text UNIQUE, ADD COLUMN kind text,
+                    ADD COLUMN display_name text, ADD COLUMN url text, ADD COLUMN scope text, ADD COLUMN actor_id uuid,
+                    ADD COLUMN monitor_minutes integer, ADD COLUMN parent_id uuid, ADD COLUMN origin_url text,
+                    ADD COLUMN created_at timestamptz DEFAULT now(), ADD COLUMN url_aliases jsonb DEFAULT '[]',
+                    ADD COLUMN climb_workflow text, ADD COLUMN structure_policy text;
+                ALTER TABLE versions ADD COLUMN number integer, ADD COLUMN original_blob text,
+                    ADD COLUMN capture_closed boolean DEFAULT false, ADD COLUMN web_recipe text,
+                    ADD COLUMN captured_at timestamptz DEFAULT now(),
+                    ALTER COLUMN current SET DEFAULT true;
+                ALTER TABLE units ADD COLUMN receipt jsonb, ADD COLUMN completed_at timestamptz,
+                    ADD UNIQUE(version_id,kind,input_key);
+                CREATE TABLE audit(actor_id uuid,action text,resource_id uuid,details jsonb);''')
+            self.pdf_choice_tables(db)
+        fetch = capture.fetch
+        with TemporaryDirectory() as work, httpx.Client(transport=httpx.MockTransport(handler)) as publisher:
+            path = Path(work)/'engine-token'
+            path.write_text('local-test-token')
+            with (patch.dict(os.environ,ENGINE_EVIDENCE_DIR=work,ENGINE_TOKEN_FILE=str(path)),
+                  patch.object(api,'connect',self.connect),patch.object(source_readers,'connect',self.connect),
+                  patch.object(source_web_capture,'connect',self.connect),
+                  patch.object(operation_modes,'current',return_value='automatic'),
+                  patch.object(source_imports,'reader_revision',side_effect=lambda media: str(media)),
+                  patch.object(capture,'fetch',side_effect=lambda url,**flags:fetch(
+                      url,client=publisher,validate=capture.normalized_url,**flags)),
+                  TestClient(api.app,headers={'x-engine-token':'local-test-token','x-engine-actor':str(uuid4())}) as client):
+                yield client
+
+    def assert_numbered_pdf(self, client, source, requested, final, payload):
+        from rockingest_engine import blobs
+        with self.connect() as db:
+            version,=db.execute('''SELECT id,original_blob,sha256,media_type,capture_closed,web_recipe
+                FROM versions WHERE source_id=%s AND current''',(source['id'],)).fetchall()
+            unit,=db.execute('SELECT receipt FROM units WHERE version_id=%s AND kind=%s',
+                             (version['id'],'deterministic_document')).fetchall()
+            jobs=db.execute('SELECT state,input FROM source_import_runs WHERE version_id=%s',(version['id'],)).fetchall()
+        sha=hashlib.sha256(payload).hexdigest()
+        self.assertEqual((version['original_blob'],version['sha256'],version['media_type'],version['capture_closed'],
+                          version['web_recipe']),(sha,sha,'application/pdf',True,None))
+        self.assertEqual(blobs.read(sha),payload)
+        self.assertEqual(unit['receipt']['pdfCapture'],{'requestedUrl':requested,'finalUrl':final,'sha256':sha,
+                         'sizeBytes':len(payload),'pages':1})
+        numbered=[job for job in jobs if job['input']['step']=='numbered_pdf']
+        self.assertEqual([(job['state'],job['input']['sha256']) for job in numbered],[('ready',sha)])
+        editions=client.get(f"/sources/{source['id']}/editions").json()['items']
+        self.assertEqual([(item['id'],item['hasOriginal']) for item in editions],[(str(version['id']),True)])
+        original=client.get(f"/sources/{source['id']}/editions/{version['id']}/original")
+        self.assertEqual((original.status_code,original.content),(200,payload))
+        return version['id']
+
+    def test_explicit_pdf_url_with_default_scope_queues_a_numbered_pdf_once(self):
+        from rockingest_engine import source_web_capture
+        url='https://publisher.test/guide.pdf'
+        alternate='https://publisher.test/download?format=pdf'
+        payload=single_page_pdf()
+        requests=[]
+        def publisher(request):
+            requests.append(str(request.url))
+            return httpx.Response(200,headers={'content-type':'application/pdf'},content=payload)
+        with (self.web_intake(publisher) as client,
+              patch.object(source_web_capture.web_documents,'discover',side_effect=AssertionError('unexpected crawl'))):
+            sources={address:client.post('/web-sources',json={'startUrl':address}).json()['webSource']
+                     for address in (url,alternate)}
+            for address,source in sources.items():
+                self.assertEqual((source['startUrl'],source['crawlConfig']['scope']),(address,'page'))
+            for _ in range(4):
+                self.assertTrue(source_imports.once())
+            for address,source in sources.items():
+                self.assert_numbered_pdf(client,source,address,address,payload)
+            for _ in sources:
+                self.assertTrue(source_imports.once(lambda job:('completed',{})))
+            duplicate=client.post('/web-sources',json={'startUrl':url,'crawlConfig':{'scope':'page'}})
+            self.assertEqual(duplicate.json()['webSource']['id'],sources[url]['id'])
+            self.assertFalse(source_imports.once(lambda job:self.fail('same intake scheduled again')))
+        self.assertCountEqual(requests,[url,alternate])
+
+    def test_page_scoped_opaque_url_follows_pdf_redirect_without_crawling(self):
+        from rockingest_engine import source_web_capture
+        requested='https://publisher.test/issue/latest'
+        final='https://publisher.test/archive/retrieval'
+        payload=single_page_pdf()
+        requests=[]
+        def publisher(request):
+            requests.append(str(request.url))
+            if str(request.url)==requested:
+                return httpx.Response(302,headers={'location':'/archive/retrieval'})
+            return httpx.Response(200,headers={'content-type':'application/octet-stream'},content=payload)
+        with self.web_intake(publisher) as client:
+            reply=client.post('/web-sources',json={'startUrl':requested,'crawlConfig':{'scope':'page'}})
+            self.assertEqual(reply.status_code,200)
+            self.assertTrue(source_imports.once())
+            self.assertTrue(source_imports.once())
+            source=reply.json()['webSource']
+            version=self.assert_numbered_pdf(client,source,requested,final,payload)
+            replay={'id':version,'source_id':source['id'],'kind':'web','scope':'page','url':requested}
+            self.assertEqual(source_web_capture.seal(replay)[0],'completed')
+            self.assert_numbered_pdf(client,source,requested,final,payload)
+        self.assertEqual(requests,[requested,final])
+
+    def test_explicit_html_page_preserves_the_page_and_its_pending_pdf_choice(self):
+        from zipfile import ZipFile
+        from rockingest_engine import blobs
+        requested='https://publisher.test/routes'
+        choice='https://publisher.test/guide.pdf'
+        requests=[]
+        def publisher(request):
+            requests.append(str(request.url))
+            return httpx.Response(200,headers={'content-type':'text/html'},
+                                  text='<html lang="en"><h1>Routes</h1><a href="/guide.pdf">PDF guide</a></html>')
+        with self.web_intake(publisher) as client:
+            reply=client.post('/web-sources',json={'startUrl':requested,'crawlConfig':{'scope':'page'}})
+            self.assertEqual(reply.json()['webSource']['startUrl'],requested)
+            self.assertTrue(source_imports.once())
+            with self.connect() as db:
+                edition=db.execute('SELECT id,original_blob,media_type FROM versions').fetchone()
+                pending,=db.execute('SELECT url,decision FROM discovered_pdfs').fetchall()
+            self.assertEqual(edition['media_type'],'application/zip')
+            self.assertEqual(pending,{'url':choice,'decision':'pending'})
+            with ZipFile(blobs.path(edition['original_blob'])) as archive:
+                manifest=json.loads(archive.read('manifest.json'))
+                self.assertEqual([document['url'] for document in manifest['documents']],[requested])
+            self.assertEqual(client.get(
+                f"/sources/{reply.json()['webSource']['id']}/editions/{edition['id']}/original").status_code,404)
+            website=client.post('/web-sources',json={'startUrl':requested}).json()['webSource']
+            self.assertEqual((website['startUrl'],website['crawlConfig']['scope']),('https://publisher.test/','website'))
+            self.assertNotEqual(website['id'],reply.json()['webSource']['id'])
+        self.assertEqual(requests,[requested])
 
     def test_variant_without_its_own_line_requires_a_current_receiver_absence(self):
         uid=uuid4()

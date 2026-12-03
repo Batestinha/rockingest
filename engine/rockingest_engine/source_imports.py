@@ -133,9 +133,12 @@ def failure(error):
     from .capture import CaptureError
     from .climb_assembly import OwnerUnavailable
     if isinstance(error,CaptureError):
-        transient=error.code in ('website_rate_limited','website_unavailable') or error.code.startswith('website_http_5')
-        return ('waiting' if transient else 'blocked'),{'reason':error.code,
-            'retryOn':'service_recovery' if transient else 'source_capture','retryAfterSeconds':error.retry_after}
+        transient=error.code in ('website_rate_limited','website_unavailable','capture_response_deadline') or error.code.startswith('website_http_5')
+        outcome={'reason':error.code,'retryOn':'service_recovery' if transient else 'source_capture',
+                 'retryAfterSeconds':error.retry_after}
+        if error.code=='source_response_too_large' and 'limitBytes' in (error.details or {}):
+            outcome['limitBytes']=error.details['limitBytes']
+        return ('waiting' if transient else 'blocked'),outcome
     if str(error)=='climb_identity_unavailable' and str(getattr(error,'detail','')).startswith('http_5'):
         return 'waiting',{'reason':str(error),'detail':error.detail,'retryOn':'service_recovery',
                           'disconnectedPeer':'ROCKDB_APPROVED_DELIVERY_ORIGIN'}
