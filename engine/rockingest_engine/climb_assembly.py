@@ -916,12 +916,13 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
         expose_processing(candidate)
     identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
     if candidate['missing'] and only_work(candidate):
-        from .climb_assessment import omissions
-        assessed = omissions(db, version, candidate, identifier)
+        from .climb_assessment import OMISSION_PENDING, omissions
+        outstanding = {}
+        assessed = omissions(db, version, candidate, identifier, outstanding=outstanding)
         if assessed is None:
-            for element in candidate['missing']:
+            for element, reason in (outstanding or dict.fromkeys(candidate['missing'], OMISSION_PENDING)).items():
                 if 'recovery_stalled:' + element not in candidate['errors']:
-                    pending_element(candidate, element, 'Source absence has not yet been established')
+                    pending_element(candidate, element, reason)
         else:
             candidate['records'][0]['fields']['climb']['omissions'] = assessed
             state_parent_omissions(candidate, assessed)

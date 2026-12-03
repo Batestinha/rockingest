@@ -56,6 +56,8 @@ def register_inventory(version, source, fields=(), verified=(), holds=(), stage=
                     row['rock']['recordId']=native['parentRecordId']
             if native:
                 row.update(climbId=native['climbId'],assemblyErrors=native['errors'],missing=native['missing'])
+                if native.get('pendingWork'):
+                    row['pendingWork']=native['pendingWork']
             views=[]
             for (page,index),line in sorted(row['appearances'].items()):
                 photo=panels.get((page,index),{})

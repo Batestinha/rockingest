@@ -69,7 +69,8 @@ def questions(db, version, candidate):
         FROM pages WHERE id=ANY(%s::uuid[]) ORDER BY number,id''',(all_pages,)).fetchall()}
     result=[]
     for (ids,related),elements in groups.items():
-        if not ids or any(p not in pages for p in ids):return []
+        if not ids or any(p not in pages for p in ids):
+            continue
         originals=sorted((pages[p] for p in ids),key=lambda p:(p['number'],str(p['id'])))
         for element in elements:
             shown=attached_documents(db,version,element,original_links(db,version,element,originals))

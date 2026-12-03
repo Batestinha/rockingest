@@ -88,8 +88,16 @@ def shared_complete(data, assessments):
     return len(pairs) == len(set(pairs)) and set(pairs) == expected
 
 
-def omissions(db, version, candidate, assembly_id=None, *, plan=True):
-    """Read or plan independently reusable questions; a seal only reads proofs."""
+OMISSION_PENDING = 'Source absence has not yet been established'
+
+
+def omissions(db, version, candidate, assembly_id=None, *, plan=True, outstanding=None):
+    """Optionally report unfinished elements while keeping the seal all-or-nothing."""
+    missing = set(candidate['missing'])
+    if outstanding is not None:
+        reason = ('Source originals are not bound to this element' if version['capture_closed']
+                  else 'Source capture is still open')
+        outstanding.update(dict.fromkeys(sorted(missing), reason))
     if not version['capture_closed']:
         return None
     from . import climb_omission_evidence as original
@@ -100,6 +108,7 @@ def omissions(db, version, candidate, assembly_id=None, *, plan=True):
     structure = outline_structure(db, version)
     complete = []
     waiting = False
+    shared_pending = set()
     if structure:
         # A verified outline sector shares one location question among its climbs.
         questions = [original.shared_location(db, version, structure, candidate) or q
@@ -109,22 +118,21 @@ def omissions(db, version, candidate, assembly_id=None, *, plan=True):
         own = set().union(*(original.picture_pages(q['pages']) for q in photo)) if photo else set()
         group = original.shared_photo(db, version, structure, candidate, own) if photo else None
         if group:
-            done, pending, fallback = shared_photo_omissions(
+            done, shared_pending, fallback = shared_photo_omissions(
                 db, version, candidate, group, [q['elements'][0] for q in photo], plan=plan)
             complete.extend(done)
-            waiting = waiting or pending
             # Unclear, disputed or uncovered group answers re-ask this climb's own question.
             questions = [q for q in questions if q not in photo or q['elements'][0] in fallback]
-    missing = set(candidate['missing'])
     # A line must be drawn on a photograph of this climb's rock. While that photograph
     # is missing, a line question cannot be answered on its own: ask the photograph
     # first, and derive the line from its verified absence (derived_line).
     defer_line = 'photograph' in missing and 'line' in missing
+    own_holds = {} if outstanding is not None else None
     for question in questions:
         element = question['elements'][0]
         if element == 'line' and defer_line:
             continue
-        entry = ask(db, version, candidate, question, plan=plan)
+        entry = ask(db, version, candidate, question, plan=plan, outstanding=own_holds)
         if entry is None:
             waiting = True
         else:
@@ -135,7 +143,16 @@ def omissions(db, version, candidate, assembly_id=None, *, plan=True):
             complete.append(derived_line(db, version, candidate, photograph, plan=plan))
         else:
             waiting = True
-    if waiting or {r['element'] for r in complete} != missing:
+            if outstanding is not None:
+                outstanding['line'] = 'Line assessment is waiting for its photograph'
+    verified = {r['element'] for r in complete}
+    if outstanding is not None:
+        outstanding.update(own_holds)
+        # A derived line does not clear an outstanding shared question.
+        outstanding.update(dict.fromkeys(shared_pending, 'Shared source absence verification is pending'))
+        for element in verified - shared_pending:
+            outstanding.pop(element, None)
+    if waiting or shared_pending or verified != missing:
         return None
     return sorted(complete, key=lambda r: r['element'])
 
@@ -163,7 +180,7 @@ def question_dependency(db, version, subject, element, basis, container, indexes
     return wire_digest({**basis, 'climb': {'id': basis['climb']['id'], 'kind': basis['climb']['kind']}})
 
 
-def ask(db, version, candidate, question, *, plan=True):
+def ask(db, version, candidate, question, *, plan=True, outstanding=None):
     """This climb's own question for one element: its verified absence entry, or None."""
     from . import climb_omission_evidence as original
     from . import climb_requirements as requirements
@@ -215,8 +232,9 @@ def ask(db, version, candidate, question, *, plan=True):
                 'needed outside that manifest. Uninspected or unreadable evidence is UNRESOLVED, not ABSENT.'}
         # The question's digest, not its 112-page manifest: every dispatch pass reads
         # all current requirement inputs (6,490 of ~40 KB each on Cabo, 2026-11-19).
+        evidence_sha = wire_digest(evidence)
         inputs = {'question': {'policy': original.POLICY, 'element': element, 'dependencySha256': dependency},
-                  'slice': wire_digest(evidence)}
+                  'slice': evidence_sha}
         requirement = None
         previous = None
         if plan:
@@ -265,7 +283,7 @@ def ask(db, version, candidate, question, *, plan=True):
                 continue
         valid = bool(receipt and receipt.get('absenceVerified')
             and receipt.get('dependencySha256') == dependency
-            and receipt.get('evidenceSha256') == wire_digest(evidence)
+            and receipt.get('evidenceSha256') == evidence_sha
             and len(receipt.get('assessments', [])) == 1
             and receipt['assessments'][0].get('element') == element
             and receipt['assessments'][0].get('status') == 'ABSENT'
@@ -274,6 +292,21 @@ def ask(db, version, candidate, question, *, plan=True):
             candidate['errors'] = sorted({*candidate.get('errors', []), *refused})
         if not valid:
             waiting = True
+            if outstanding is not None:
+                if refused:
+                    reason = 'Original source evidence blocks an absence finding'
+                elif receipt and (receipt.get('dependencySha256') != dependency
+                                  or receipt.get('evidenceSha256') != evidence_sha):
+                    reason = 'Independent verification does not match the current originals'
+                elif receipt:
+                    reason = 'Independent verification has not established source absence'
+                elif check:
+                    reason = 'Independent source absence verification is pending'
+                elif previous:
+                    reason = 'Source absence assessment did not establish absence'
+                else:
+                    reason = 'Source absence assessment is pending'
+                outstanding.setdefault(element, reason)
             if (plan and requirement and requirement['state'] == 'pending'
                     and str(requirement.get('reason') or '').startswith('recovery_stalled:')):
                 # A retained stall describes owed recovery only until current evidence settles this slice.
@@ -286,7 +319,7 @@ def ask(db, version, candidate, question, *, plan=True):
             unreadable.extend(d for d in beside if d not in unreadable)
             if plan:
                 requirements.finish(db, requirement['id'], 'absent', receipt={
-                    'verificationId': str(check['id']), 'evidenceSha256': wire_digest(evidence),
+                    'verificationId': str(check['id']), 'evidenceSha256': evidence_sha,
                     'assessment': receipt['assessments'][0], **({'unreadableDocuments': beside} if beside else {})})
                 if beside:
                     signals.remember_unreadable(db, version, candidate['id'], element, beside)
@@ -332,7 +365,7 @@ def derived_line(db, version, candidate, photograph, *, plan=True):
 def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True):
     """This climb's photograph/line verdicts from its group's shared slices.
 
-    Returns (complete entries, still waiting, elements to re-ask per climb). A
+    Returns (complete entries, elements still waiting, elements to re-ask per climb). A
     climb counts as ABSENT for an element only when, in every slice holding any
     of its own pictures, the assessment and the independent check both answer
     ABSENT for that climb and cite only its own pages. PRESENT in either goes to
@@ -436,7 +469,7 @@ def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True
                 'assessmentId': results[element][-1]['verificationId'],
                 'evidenceSha256': wire_digest([{'climbId': climb, 'element': element, **r} for r in results[element]])})
     fallback = {e for e in elements if outcome[e] == 'fallback' or (outcome[e] == 'absent' and not results[e])}
-    waiting = any(outcome[e] == 'waiting' for e in elements)
+    waiting = {e for e in elements if outcome[e] == 'waiting'}
     return complete, waiting, fallback
 
 
