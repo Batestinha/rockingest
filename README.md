@@ -115,6 +115,29 @@ unique finish. The third photo’s printed-number inventory placed both routes
 outside that view. Production automatic imports stayed retired.
 [Bloco route receipts, published drawing measurements and Moedinhas source checks](docs/evidence/cabo-espinhaco-station-contact-2026-12-03.json).
 
+The next isolated intake reached **74 of 102 guidebook climbs delivered** and
+**25 checked on every expected view**. The historical photograph in gallery
+slot 43 contained a ten-route key. The reader matched seven names to the
+catalogue and retained the printed historical grades with their own source
+citations. Mancha branca (#8) earned its first receipt and passed on all four
+photos. Its first comparison left the full count at 24. A second reference
+followed the green ink on the three modern photos and included the wide
+photo’s filled rappel station. Both comparisons used the same nine-pixel
+tolerance per 1,000 pixels of width. Transatlântica (#4) earned its first
+receipt and passed on its featured photo. Its two panoramas and the historical view remained open. Cuba livre
+(#15) still lacked a receipt. The scan showed two possible continuations at
+a crossing, and the panoramas did not establish the full route.
+
+During that run, three RockDev drawing jobs finished one revision behind
+the requested presentation. Once those jobs finished, the render queue had
+no work scheduled for the missing revision. The repaired renderer queued
+the three drawings and Rockexplorer published the new presentation. All
+24 earlier full passes, 118 drawing geometries and 14 pitch records survived.
+Repeating the URL registration and both uploads left the owner’s 500 delivery
+revisions intact. The run made zero provider calls. Production automatic
+imports remained retired.
+[Historical key, source crops and receiver results](docs/evidence/cabo-espinhaco-embedded-legend-2026-12-03.json).
+
 The normal Baía upload also reached Rockexplorer. All 140 numbered climbs
 and one named variant passed, along with 142 published illustrations and
 34 boulder locations. The isolated run needed owner and gateway repairs and

@@ -1,0 +1,924 @@
+{
+  "date": "2026-12-03",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "scope": "Normal URL registration and both normal companion uploads against the existing isolated RockSuite receiver for the frozen Espinhaço section of the Cabo da Roca website.",
+  "productionAutomaticImports": "retired",
+  "milestonePassed": true,
+  "acceptance": {
+    "guideReceipts": 74,
+    "guideClimbsCheckedOnAllExpectedViews": 25,
+    "newClimbsCheckedOnAllExpectedViews": 1,
+    "observedUpperErrorLimitAtWidth1000": 9
+  },
+  "before": {
+    "identified": 102,
+    "received": 72,
+    "allViewsChecked": 24,
+    "pitchChildren": 14,
+    "historicalDeliveryRevisions": 435
+  },
+  "after": {
+    "identified": 102,
+    "received": 74,
+    "allViewsChecked": 25,
+    "pitchChildren": 14,
+    "receiverHeads": 88,
+    "historicalDeliveryRevisions": 500,
+    "guideReceiptsWithOpenViews": 49,
+    "missingGuideReceipts": 28,
+    "missingGuideReceiptsBySubsector": {
+      "Espinhaço": 14,
+      "Moedinhas": 14
+    }
+  },
+  "preservation": {
+    "priorReceiptCount": 435,
+    "preservedPriorReceipts": 435,
+    "priorPitchChildren": 14,
+    "preservedPriorPitchIds": 14,
+    "preservedPriorGuideIds": 72,
+    "preservedPriorFullPasses": 24,
+    "unchangedPriorDrawingGeometries": 118,
+    "missingPriorIds": [],
+    "changedPriorTraces": []
+  },
+  "intake": {
+    "sourceUrl": "https://www.cabodaroca.pt/",
+    "evaluatedSection": "https://www.cabodaroca.pt/sectores/espinhaco",
+    "archiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "gallerySupplement": {
+      "captureId": "c342cfc5-8363-4187-8e53-17df642e89c2",
+      "sha256": "90a553271c972125bd9bcfc71772c3ac91128302ad65c2f9a3e12f9fac74f0ab"
+    },
+    "linkedMap": {
+      "captureId": "4b9a2c91-5708-4adf-8d9c-be1ba866612c",
+      "sha256": "a0467e5741120d81079c48c154b66b0ceb283621a65e4eced4a4f902e92935dd"
+    },
+    "readerSha256": "a8a6184760f3bfbbd1d1fdf671fc73830576807d5462d1ecb58ab9ac71753887",
+    "storedPhotoEvidence": "Both publisher language pages placed the same original in gallery slot 43."
+  },
+  "historicalKey": {
+    "slot": 43,
+    "originalSha256": "7e8a4d01e32dcc7949b859eabcd6636bc9f27d83cc1164cd56d1bc5aec690ff6",
+    "rowsRead": 10,
+    "exactCatalogueBindings": 7,
+    "printedGradesRead": 9,
+    "rows": [
+      {
+        "printedNumber": "1",
+        "name": "Transatlântica",
+        "catalogue": [
+          "4"
+        ],
+        "printedGrade": "5c/A3",
+        "printedGradeHold": null,
+        "handwritingHold": null,
+        "box": [
+          0.0915867,
+          0.7854753,
+          0.306208,
+          0.8009817
+        ]
+      },
+      {
+        "printedNumber": "2",
+        "name": "Mancha Branca",
+        "catalogue": [
+          "8"
+        ],
+        "printedGrade": "6b/A1",
+        "printedGradeHold": null,
+        "handwritingHold": null,
+        "box": [
+          0.0926013,
+          0.8031336,
+          0.3209828,
+          0.8189032
+        ]
+      },
+      {
+        "printedNumber": "3",
+        "name": "Normal",
+        "catalogue": [
+          "10"
+        ],
+        "printedGrade": null,
+        "printedGradeHold": "unresolved_printed_grade",
+        "handwritingHold": null,
+        "box": [
+          0.0928235,
+          0.8175345,
+          0.4351221,
+          0.8387405
+        ]
+      },
+      {
+        "printedNumber": "4",
+        "name": "Lunática",
+        "catalogue": [
+          "11"
+        ],
+        "printedGrade": "6c/A1",
+        "printedGradeHold": null,
+        "handwritingHold": null,
+        "box": [
+          0.0934857,
+          0.8393567,
+          0.2604946,
+          0.853681
+        ]
+      },
+      {
+        "printedNumber": "5",
+        "name": "Imaginária",
+        "catalogue": [
+          "13"
+        ],
+        "printedGrade": "7a",
+        "printedGradeHold": null,
+        "handwritingHold": null,
+        "box": [
+          0.0941479,
+          0.8579567,
+          0.2545503,
+          0.8745978
+        ]
+      },
+      {
+        "printedNumber": "6",
+        "name": "Direita",
+        "catalogue": [],
+        "printedGrade": "1º 5c / 2º A1 / 3º 5a",
+        "printedGradeHold": null,
+        "handwritingHold": null,
+        "box": [
+          0.095182,
+          0.8744156,
+          0.360352,
+          0.8900745
+        ]
+      },
+      {
+        "printedNumber": "7",
+        "name": "Miradouro",
+        "catalogue": [
+          "16"
+        ],
+        "printedGrade": "1º 6a / 2º A1 / 3º 5a",
+        "printedGradeHold": null,
+        "handwritingHold": null,
+        "box": [
+          0.0954139,
+          0.8906459,
+          0.3931044,
+          0.9115416
+        ]
+      },
+      {
+        "printedNumber": "8",
+        "name": "Imaginária anormal",
+        "catalogue": [],
+        "printedGrade": "6c/7a",
+        "printedGradeHold": null,
+        "handwritingHold": null,
+        "box": [
+          0.0964772,
+          0.9108077,
+          0.3479942,
+          0.9291915
+        ]
+      },
+      {
+        "printedNumber": "9",
+        "name": "Cuba Livre",
+        "catalogue": [
+          "15"
+        ],
+        "printedGrade": "?",
+        "printedGradeHold": null,
+        "handwritingHold": "unresolved_handwriting",
+        "box": [
+          0.0971997,
+          0.9225218,
+          0.2476564,
+          0.9520026
+        ]
+      },
+      {
+        "printedNumber": "10",
+        "name": "Kamikase",
+        "catalogue": [],
+        "printedGrade": "1º V / 2º 6b / 3º 7b/A1",
+        "printedGradeHold": null,
+        "handwritingHold": null,
+        "box": [
+          0.0992211,
+          0.9445626,
+          0.4166416,
+          0.9663785
+        ]
+      }
+    ],
+    "separateAcceptedGradeCitations": {
+      "4": {
+        "passed": true,
+        "catalogue": [
+          {
+            "value": "V+,6a/A1 (6c), A0 (7a), V+/A1 (6c), 6b (opção 1) ou 6a/A1 (6b) (opção b), III",
+            "acceptedRevision": "9e85e2f7-ff42-592d-972a-f59c572f4da5",
+            "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+            "citedSha256": "bab08389ae554552425fa9eb16dcaae493a029dedbc5e2e4dd72d9b0b28ad0c8"
+          }
+        ],
+        "historical": [
+          {
+            "value": {
+              "#": "1",
+              "Grade": "5c/A3",
+              "Route Name": "Transatlântica",
+              "Sub Sector": "Espinhaço"
+            },
+            "acceptedRevision": "471c055b-57dc-5940-89b9-2f26d31a0b85",
+            "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+            "citedSha256": "dda20db5c43306dfd778fc241aa53ebb1cb214c963ccad37e1f46b4ebf291bda",
+            "box": [
+              0.0915867,
+              0.7854753,
+              0.306208,
+              0.8009817
+            ],
+            "printedNumber": "1"
+          }
+        ]
+      },
+      "8": {
+        "passed": true,
+        "catalogue": [
+          {
+            "value": "6a+, 6b/A1(7a), V+, V, varintr L3 e L4: 6a/A1 (6c), III",
+            "acceptedRevision": "c86dc706-cd0e-5d65-81b5-3f69156f16bf",
+            "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+            "citedSha256": "343ba3eb28f31e47172586eb5efce608c53230c76808c9b234c89c91714a96c2"
+          }
+        ],
+        "historical": [
+          {
+            "value": {
+              "#": "2",
+              "Grade": "6b/A1",
+              "Route Name": "Mancha Branca",
+              "Sub Sector": "Espinhaço"
+            },
+            "acceptedRevision": "0809d484-ddfc-57b6-82f6-5b8e156ce32f",
+            "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+            "citedSha256": "1944b3b28d62bfe174f9085260b7bebfe1187d227aea985388929e2f64f40fa6",
+            "box": [
+              0.0926013,
+              0.8031336,
+              0.3209828,
+              0.8189032
+            ],
+            "printedNumber": "2"
+          }
+        ]
+      },
+      "15": {
+        "passed": true,
+        "catalogue": [
+          {
+            "value": "6c/A2+, A3, A4",
+            "acceptedRevision": "da17c46f-c7e0-57b8-914c-b30150a80ee8",
+            "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+            "citedSha256": "cd01da7452d7ab04427760db51a881ec987d4cd3542d1f02d5403e5e1e9501dd"
+          }
+        ],
+        "historical": [
+          {
+            "value": {
+              "#": "9",
+              "Grade": "?",
+              "Route Name": "Cuba Livre",
+              "Sub Sector": "Espinhaço"
+            },
+            "acceptedRevision": "3d2751c3-99a0-5756-9bab-d28a89705ea8",
+            "sourceDocumentId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+            "citedSha256": "ecb339aa426c3cdbedb591719a115f589b267a77ce87bb03827d5547724f9ad2",
+            "box": [
+              0.0971997,
+              0.9225218,
+              0.2476564,
+              0.9520026
+            ],
+            "printedNumber": "9"
+          }
+        ]
+      }
+    },
+    "registration": [
+      {
+        "targetSlot": 7,
+        "targetOriginal": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+        "status": "terrain_registration_unverified",
+        "independentNumberedControls": 4,
+        "matchingCatalogueNumbers": [
+          "4",
+          "8",
+          "10",
+          "11"
+        ]
+      },
+      {
+        "targetSlot": 8,
+        "targetOriginal": "2c6722be29461da9c5cd279d6292b6dbf478146a9ec4c8b7709d5945ed7b07bf",
+        "status": "terrain_registration_unverified",
+        "independentNumberedControls": 4,
+        "matchingCatalogueNumbers": [
+          "4",
+          "8",
+          "10",
+          "11"
+        ]
+      },
+      {
+        "targetSlot": 6,
+        "targetOriginal": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+        "status": "terrain_registration_unverified",
+        "independentNumberedControls": 4,
+        "matchingCatalogueNumbers": [
+          "4",
+          "8",
+          "10",
+          "11"
+        ]
+      }
+    ],
+    "unresolvedHistoricTraces": 9,
+    "exactCropsAndTransferEvidence": "source-holds/manifest.json and source-holds/observation.json in the retained archive",
+    "exactNativeCropsAcrossScanAndModernNumerals": 28
+  },
+  "referenceVersions": {
+    "original": "e6c88e7e54fcbc23b48f35dc86f75a844d54a457957008f686167de658540db4",
+    "continuousPigment": "39f929171e4a5ab7c7192384aa7b115778af54ae520fd1c63de562f9824b7bbc",
+    "firstScore": {
+      "received": 74,
+      "allViewsChecked": 24,
+      "passed": false
+    },
+    "change": "On Mancha branca the first wide-photo reference covered only part of the itinerary, and straight segments between earlier observations on photo 7 crossed bare rock. The second version followed the original pigment between the fixed observations on photos 7 and 8 and added source-measured stations on photo 6. The wide photo showed a filled rappel arrow, three ring stations and the documented upper variation. Both versions used 9 pixels at a width of 1,000.",
+    "historicTrace": "The historical original and its reference were scored unchanged in both versions."
+  },
+  "targets": [
+    {
+      "catalogueNumber": "4",
+      "name": "Transatlântica",
+      "climbId": "93142acf-42a1-5aa6-a2d0-10f05e7d5b3d",
+      "ownerReceipt": {
+        "payloadSha256": "97a2b065e02f0fd96f395cb95b81de52734f7ec7b5bbbc8c0ba3a06271cf863f",
+        "revision": 2
+      },
+      "ownerClassifiedComplete": true,
+      "allExpectedViewsChecked": false,
+      "views": [
+        {
+          "slot": 6,
+          "photoNumber": "4",
+          "sourceOriginalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "trace": "blocked",
+          "passed": false,
+          "sourceComparisonReference": "e6c88e7e54fcbc23b48f35dc86f75a844d54a457957008f686167de658540db4",
+          "sourceHolds": [
+            "disconnected_numbered_markers"
+          ]
+        },
+        {
+          "slot": 7,
+          "photoNumber": "4",
+          "sourceOriginalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "trace": "blocked",
+          "passed": false,
+          "sourceComparisonReference": "e6c88e7e54fcbc23b48f35dc86f75a844d54a457957008f686167de658540db4",
+          "sourceHolds": [
+            "disconnected_numbered_markers"
+          ]
+        },
+        {
+          "slot": 8,
+          "photoNumber": "7",
+          "sourceOriginalSha256": "2c6722be29461da9c5cd279d6292b6dbf478146a9ec4c8b7709d5945ed7b07bf",
+          "trace": "verified",
+          "passed": true,
+          "sourceComparisonReference": "e6c88e7e54fcbc23b48f35dc86f75a844d54a457957008f686167de658540db4",
+          "storedLineError": 8.819,
+          "png": {
+            "sha256": "a5db2961c1f7873cbd5ac04011ceaada7e316205da4409bfd1a0340ef0b02871",
+            "revisionId": "3be1ef62-0017-42c7-b5ea-9c8edd4e07cc",
+            "ownerDisplayNumber": 1,
+            "startError": 3.177,
+            "bottomAnchorError": 3.177,
+            "inkError": 6.326
+          },
+          "nativeBrushRecording": {
+            "recordingSha256": "878de75877cf3ad2078c723e50d3ab7cc6b37609541a09180a85f0ee1dd27bb1",
+            "nativeLineId": "93142acf-42a1-5aa6-a2d0-10f05e7d5b3d",
+            "semanticLayer": "1cecb0bb-5e60-4545-88c1-88850745f620",
+            "appliedOperation": "89d6ef59-db6b-4dc0-abd4-454a5ab55bc4",
+            "verifiedLayerPixels": 19446,
+            "nativeDabs": 249,
+            "orderedTraceError": 8.81905,
+            "maxDabCenterToGuide": 6.21729,
+            "maxGuideToAttributedBrush": 6.21168,
+            "passed": true
+          }
+        },
+        {
+          "slot": 43,
+          "photoNumber": "1",
+          "sourceOriginalSha256": "7e8a4d01e32dcc7949b859eabcd6636bc9f27d83cc1164cd56d1bc5aec690ff6",
+          "trace": "blocked",
+          "passed": false,
+          "sourceComparisonReference": "e6c88e7e54fcbc23b48f35dc86f75a844d54a457957008f686167de658540db4",
+          "sourceHolds": [
+            "insufficient_repeated_numerals"
+          ]
+        }
+      ]
+    },
+    {
+      "catalogueNumber": "8",
+      "name": "Mancha branca",
+      "climbId": "3f8b2ab1-5082-59d5-a2ec-501e929eb047",
+      "ownerReceipt": {
+        "payloadSha256": "09fe4af411313bc764665c1a7f657ec657062d6b02668911aeec450df640cf96",
+        "revision": 2
+      },
+      "ownerClassifiedComplete": true,
+      "allExpectedViewsChecked": true,
+      "views": [
+        {
+          "slot": 6,
+          "photoNumber": "8",
+          "sourceOriginalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "trace": "verified",
+          "passed": true,
+          "sourceComparisonReference": "39f929171e4a5ab7c7192384aa7b115778af54ae520fd1c63de562f9824b7bbc",
+          "storedLineError": 3.317,
+          "png": {
+            "sha256": "f3c6544f199c156b32a6964c0a54d6649022cfca122f6194d8c71da2fd99ee1e",
+            "revisionId": "3750e6d3-9660-4cc1-9b27-1a1e268aca00",
+            "ownerDisplayNumber": 12,
+            "startError": 1.188,
+            "bottomAnchorError": 0.617,
+            "inkError": 4.619
+          },
+          "nativeBrushRecording": {
+            "recordingSha256": "1cfcf6334cb0ad25159de7f4d092c9a1707d4ec73c2cd40b2ce68b33da9a7a6b",
+            "nativeLineId": "52738c33-de9a-4f5b-b989-d556e7fe0d90",
+            "semanticLayer": "24a1784d-8761-4dce-a258-2d0965fbbf79",
+            "appliedOperation": "684d3f11-7477-4d50-929e-90507c508611",
+            "verifiedLayerPixels": 6517,
+            "nativeDabs": 181,
+            "orderedTraceError": 3.3173,
+            "maxDabCenterToGuide": 1.95108,
+            "maxGuideToAttributedBrush": 4.41408,
+            "passed": true
+          },
+          "sourceStations": {
+            "filledArrows": [
+              {
+                "tip": [
+                  0.6616666666666666,
+                  0.559375
+                ],
+                "centre": [
+                  0.66625,
+                  0.55
+                ],
+                "radius": 0.0024140832821528116,
+                "direction": -1,
+                "witnessCount": 14
+              }
+            ],
+            "numberedDiscs": 4,
+            "openOrSlashed": [
+              [
+                0.5993589743589743,
+                0.35673076923076924
+              ],
+              [
+                0.5442307692307692,
+                0.23173076923076924
+              ],
+              [
+                0.5108974358974359,
+                0.19230769230769232
+              ]
+            ],
+            "printedGradeCell": "6a+, 6b/A1(7a), V+, V, varintr L3 e L4: 6a/A1 (6c), III",
+            "pitchInterpretation": "native itinerary; alternative pitch grades remain separately cited"
+          }
+        },
+        {
+          "slot": 7,
+          "photoNumber": "8",
+          "sourceOriginalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "trace": "verified",
+          "passed": true,
+          "sourceComparisonReference": "39f929171e4a5ab7c7192384aa7b115778af54ae520fd1c63de562f9824b7bbc",
+          "storedLineError": 6.497,
+          "png": {
+            "sha256": "eefd1d542bdfeaa5799789e48e526a45fcea9d166a14a59aeaf9ed75bf77e870",
+            "revisionId": "0af9896b-119d-496e-acff-19e5ab516294",
+            "ownerDisplayNumber": 8,
+            "startError": 1.855,
+            "bottomAnchorError": 1.855,
+            "inkError": 5.367
+          },
+          "nativeBrushRecording": {
+            "recordingSha256": "076f0f8f88c80cf0bd051411abeb1fa2eea4c5d7de61231fbc951cd26b0a41ce",
+            "nativeLineId": "3f8b2ab1-5082-59d5-a2ec-501e929eb047",
+            "semanticLayer": "25c4cee2-6fc8-4f6d-a843-993297077aa5",
+            "appliedOperation": "dab52ebb-5467-4e8f-83ec-8fce7dcaa08e",
+            "verifiedLayerPixels": 15536,
+            "nativeDabs": 255,
+            "orderedTraceError": 6.49685,
+            "maxDabCenterToGuide": 6.58977,
+            "maxGuideToAttributedBrush": 5.18497,
+            "passed": true
+          }
+        },
+        {
+          "slot": 8,
+          "photoNumber": "6",
+          "sourceOriginalSha256": "2c6722be29461da9c5cd279d6292b6dbf478146a9ec4c8b7709d5945ed7b07bf",
+          "trace": "verified",
+          "passed": true,
+          "sourceComparisonReference": "39f929171e4a5ab7c7192384aa7b115778af54ae520fd1c63de562f9824b7bbc",
+          "storedLineError": 7.588,
+          "png": {
+            "sha256": "a5db2961c1f7873cbd5ac04011ceaada7e316205da4409bfd1a0340ef0b02871",
+            "revisionId": "3be1ef62-0017-42c7-b5ea-9c8edd4e07cc",
+            "ownerDisplayNumber": 2,
+            "startError": 3.088,
+            "bottomAnchorError": 3.088,
+            "inkError": 7.543
+          },
+          "nativeBrushRecording": {
+            "recordingSha256": "a5a4841caae36628f4d37758ec524c11b4dee4c0b439dbb3be1bcc93b7d361f1",
+            "nativeLineId": "38a86dc9-30df-4ed0-8142-05ca62ad26e0",
+            "semanticLayer": "fffa656f-aa76-4db4-89b4-4128aa647882",
+            "appliedOperation": "4dc71979-d63a-4990-8a52-d2e2ec8e0f7d",
+            "verifiedLayerPixels": 21831,
+            "nativeDabs": 279,
+            "orderedTraceError": 7.5881,
+            "maxDabCenterToGuide": 4.58386,
+            "maxGuideToAttributedBrush": 7.51534,
+            "passed": true
+          }
+        },
+        {
+          "slot": 43,
+          "photoNumber": "2",
+          "sourceOriginalSha256": "7e8a4d01e32dcc7949b859eabcd6636bc9f27d83cc1164cd56d1bc5aec690ff6",
+          "trace": "verified",
+          "passed": true,
+          "sourceComparisonReference": "e6c88e7e54fcbc23b48f35dc86f75a844d54a457957008f686167de658540db4",
+          "storedLineError": 8.13,
+          "png": {
+            "sha256": "5ad8296941363e09d84a978fbcc3424a08043f7836c0d6b58dbebb1063c1376a",
+            "revisionId": "b3ca6d55-0638-4160-8c5a-9399e081eb82",
+            "ownerDisplayNumber": 1,
+            "startError": 6.679,
+            "bottomAnchorError": 6.679,
+            "inkError": 7.545
+          },
+          "nativeBrushRecording": {
+            "recordingSha256": "e0fca8316efc88ad9d1fc33620709b12122c8722ab5400ee4d3500eb25c9ba7d",
+            "nativeLineId": "b2045ea0-eb6c-4fc9-bd73-3d150b9814f8",
+            "semanticLayer": "81eafdcb-5cf2-4b9b-8ba9-9a2710776e4d",
+            "appliedOperation": "b072710b-a31c-4900-b929-687d4e018f90",
+            "verifiedLayerPixels": 7833,
+            "nativeDabs": 229,
+            "orderedTraceError": 8.13023,
+            "maxDabCenterToGuide": 6.66895,
+            "maxGuideToAttributedBrush": 7.27069,
+            "passed": true
+          }
+        }
+      ]
+    },
+    {
+      "catalogueNumber": "15",
+      "name": "Cuba livre",
+      "climbId": "09d68769-2e27-5188-a15e-14674ad8e9c8",
+      "ownerReceipt": null,
+      "ownerClassifiedComplete": null,
+      "allExpectedViewsChecked": false,
+      "views": [
+        {
+          "slot": 6,
+          "photoNumber": "15",
+          "sourceOriginalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "trace": "blocked",
+          "passed": false,
+          "sourceComparisonReference": "e6c88e7e54fcbc23b48f35dc86f75a844d54a457957008f686167de658540db4",
+          "sourceHolds": [
+            "numbered_trace_unbound"
+          ]
+        },
+        {
+          "slot": 7,
+          "photoNumber": "15",
+          "sourceOriginalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "trace": "blocked",
+          "passed": false,
+          "sourceComparisonReference": "e6c88e7e54fcbc23b48f35dc86f75a844d54a457957008f686167de658540db4",
+          "sourceHolds": [
+            "numbered_pigment_continuation_unverified"
+          ]
+        },
+        {
+          "slot": 43,
+          "photoNumber": "9",
+          "sourceOriginalSha256": "7e8a4d01e32dcc7949b859eabcd6636bc9f27d83cc1164cd56d1bc5aec690ff6",
+          "trace": "blocked",
+          "passed": false,
+          "sourceComparisonReference": "e6c88e7e54fcbc23b48f35dc86f75a844d54a457957008f686167de658540db4",
+          "sourceHolds": [
+            "insufficient_repeated_numerals"
+          ]
+        }
+      ]
+    },
+    {
+      "catalogueNumber": "15.a",
+      "name": "Cuba livre (variante)",
+      "climbId": "864a018e-e2d3-57d4-afe1-0f8bd2654d7b",
+      "ownerReceipt": null,
+      "ownerClassifiedComplete": null,
+      "allExpectedViewsChecked": false,
+      "views": [
+        {
+          "slot": 6,
+          "photoNumber": "15.a",
+          "sourceOriginalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+          "trace": "blocked",
+          "passed": false,
+          "sourceComparisonReference": null,
+          "sourceHolds": [
+            "numbered_trace_unbound"
+          ]
+        },
+        {
+          "slot": 7,
+          "photoNumber": "15.a",
+          "sourceOriginalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+          "trace": "blocked",
+          "passed": false,
+          "sourceComparisonReference": null,
+          "sourceHolds": [
+            "numbered_trace_unbound"
+          ]
+        }
+      ]
+    }
+  ],
+  "unresolvedAlternatives": {
+    "sourceFile": "branch-crops/manifest.json",
+    "transatlanticaFeaturedItineraries": 2,
+    "cubaLivreHistoricalCrossing": {
+      "original": "7e8a4d01e32dcc7949b859eabcd6636bc9f27d83cc1164cd56d1bc5aec690ff6",
+      "sourcePixelBox": [
+        809,
+        641,
+        917,
+        773
+      ],
+      "cropSha256": "d157cb0a80070e57ca84c4162a204551564a4fa118c62654f485fa5694ab89fe",
+      "localCandidates": [
+        {
+          "points": [
+            [
+              650.2999877929688,
+              555.7999877929688
+            ],
+            [
+              650.2999877929688,
+              553.5700073242188
+            ],
+            [
+              652.530029296875,
+              551.3400268554688
+            ],
+            [
+              653.27001953125,
+              543.9000244140625
+            ],
+            [
+              654.760009765625,
+              542.4099731445312
+            ],
+            [
+              654.760009765625,
+              499.260009765625
+            ]
+          ],
+          "inkFractionWithinTwoPixels": 1.0,
+          "maxDistanceToPigment": 0.0
+        },
+        {
+          "points": [
+            [
+              650.2999877929688,
+              555.7999877929688
+            ],
+            [
+              650.2999877929688,
+              553.5700073242188
+            ],
+            [
+              652.530029296875,
+              551.3400268554688
+            ],
+            [
+              653.27001953125,
+              543.9000244140625
+            ],
+            [
+              654.760009765625,
+              542.4099731445312
+            ],
+            [
+              654.760009765625,
+              537.2000122070312
+            ],
+            [
+              652.530029296875,
+              537.2000122070312
+            ],
+            [
+              650.2999877929688,
+              534.969970703125
+            ],
+            [
+              641.3699951171875,
+              534.969970703125
+            ],
+            [
+              639.8800048828125,
+              533.47998046875
+            ],
+            [
+              634.6699829101562,
+              533.47998046875
+            ],
+            [
+              631.7000122070312,
+              531.25
+            ],
+            [
+              622.77001953125,
+              531.25
+            ],
+            [
+              617.5599975585938,
+              526.7899780273438
+            ],
+            [
+              615.3300170898438,
+              526.7899780273438
+            ]
+          ],
+          "inkFractionWithinTwoPixels": 1.0,
+          "maxDistanceToPigment": 1.0
+        }
+      ],
+      "finding": "Two local departures at the crossing below the middle red 9. Neither segment establishes the complete route from the lower 9."
+    },
+    "cubaLivreModernPhotos": [
+      {
+        "slot": 6,
+        "printedNumber": "15",
+        "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+        "crops": [
+          {
+            "sha256": "ecf26bc2dbc392dd57183114a78901b63e6610294c2e53965fda89cb0fc27ef1",
+            "sourcePixelBox": [
+              4920,
+              2147,
+              5223,
+              2450
+            ]
+          },
+          {
+            "sha256": "5b8b8f411d22b9e1ae0be8858cc88142efb29fb01bb2d41557da83aa48d8de5c",
+            "sourcePixelBox": [
+              4677,
+              1706,
+              4980,
+              2009
+            ]
+          },
+          {
+            "sha256": "7b4c079cbd00824d5e676ba2363c136696f2de8b5c4ecec4a9c6f2ec1e24d358",
+            "sourcePixelBox": [
+              4565,
+              1166,
+              4868,
+              1469
+            ]
+          }
+        ]
+      },
+      {
+        "slot": 7,
+        "printedNumber": "15",
+        "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+        "crops": [
+          {
+            "sha256": "4d199ed7a637d63c9a39d38bf7520a0ad9973a9a3217aae4e63dd034e0036cf6",
+            "sourcePixelBox": [
+              3215,
+              2217,
+              3435,
+              2437
+            ]
+          },
+          {
+            "sha256": "d510a9f12b4179622bcedee086245864e92f09b5e4b620cef2228293dc9254d9",
+            "sourcePixelBox": [
+              2778,
+              1171,
+              2999,
+              1391
+            ]
+          },
+          {
+            "sha256": "341cc0d5a6dec3553777261de44800285fed27e988b31b8e4fcce963ccbbde95",
+            "sourcePixelBox": [
+              2663,
+              451,
+              2884,
+              672
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "nativePublication": {
+    "rockdevCommit": "cd6e6224153943b84218abd5cbecf94c66b562c1",
+    "defect": "Three native drawing jobs finished at place revision 50 after the desired revision reached 51. The outstanding jobs had prevented new jobs from being queued. The visible place presentation was still revision 46.",
+    "observedRepair": "The isolated RockDev render sync queued exactly the three missing cuts. Five of five drawings later verified the same desired generation and the owner promoted the place. The owner also promoted a previously stalled Moedinhas presentation. Its two affected route comparisons used their original reference.",
+    "currentPngs": 6,
+    "scoredClimbPhotoLinks": 11
+  },
+  "repeat": {
+    "beforeRevisions": 500,
+    "afterRevisions": 500,
+    "addedRevisions": 0,
+    "lostRevisions": 0,
+    "sameReceiptHistory": true,
+    "sameReceiverHeads": true,
+    "reader": "a8a6184760f3bfbbd1d1fdf671fc73830576807d5462d1ecb58ab9ac71753887",
+    "identicalCoverage": true,
+    "providerAttemptsSinceFirstIntake": 0,
+    "selectedIntakeRan": true,
+    "unchangedGuideCount": true,
+    "activeTargetJobs": [],
+    "unrelatedWebsiteAttempts": 0,
+    "targetJobs": [
+      {
+        "step": "discover",
+        "state": "completed",
+        "attempts": 1,
+        "due_at": null,
+        "reason": null
+      },
+      {
+        "step": "website:https://www.cabodaroca.pt/sectores/espinhaco",
+        "state": "blocked",
+        "attempts": 1,
+        "due_at": null,
+        "reason": "source_requirements_outstanding"
+      }
+    ],
+    "passed": true
+  },
+  "tests": {
+    "rockingestPhotoAndQualification": 28,
+    "climbAssembler": 109,
+    "rockdevRenderUnit": 8,
+    "rockdevNativePostgreSqlIntegration": 1,
+    "climbAssemblerTypecheck": "passed",
+    "rockdevApiTypecheck": "passed"
+  },
+  "retainedEvidence": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-embedded-legend-2026-12-03.tar.gz",
+    "sha256": "5890ebd8ca92c5f92da7d468bbbbbd30e38fda29863e1f3cda6bdab101db94b3",
+    "bytes": 77082818,
+    "files": 120,
+    "owner": "Rockingest qualification",
+    "removalCondition": "Retire after a superseding qualification archive preserves the original photographs, source ambiguities, receiver history, published PNGs and native recordings."
+  }
+}
