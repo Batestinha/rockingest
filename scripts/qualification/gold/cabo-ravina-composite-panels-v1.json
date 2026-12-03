@@ -1,0 +1,197 @@
+{
+  "schema": "rockingest.independent.composite-photo-panels.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "section": "https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+  "measurement": "Manually inspected original pixels before implementation. Rectangles are left, top, right-exclusive, bottom-exclusive in original file pixels. A numeral check point is inside its photographed glyph or immediately alongside its visible centre. A printed list beside a photograph contributes text evidence. It does not by itself establish the presence or full line in every panel.",
+  "plates": [
+    {
+      "slot": 2,
+      "sha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+      "pixels": [
+        720,
+        540
+      ],
+      "panels": [
+        {
+          "image": [
+            0,
+            0,
+            388,
+            432
+          ],
+          "legend": [
+            0,
+            434,
+            388,
+            529
+          ],
+          "printedHeading": "Placa do ricochete",
+          "printedLegendRoutes": [
+            {
+              "number": "1",
+              "name": "Linha de tiro"
+            }
+          ],
+          "observedNumbers": [
+            [
+              "1",
+              257,
+              222
+            ],
+            [
+              "5",
+              305,
+              291
+            ],
+            [
+              "7",
+              351,
+              246
+            ]
+          ]
+        },
+        {
+          "image": [
+            409,
+            103,
+            720,
+            540
+          ],
+          "legend": [
+            409,
+            9,
+            720,
+            100
+          ],
+          "printedHeading": "Sultão",
+          "printedLegendRoutes": [
+            {
+              "number": "13",
+              "name": "Sultão do Swing"
+            },
+            {
+              "number": "14",
+              "name": "Revelação"
+            },
+            {
+              "number": "15",
+              "name": "Gendarme"
+            }
+          ],
+          "observedNumbers": [
+            [
+              "13",
+              508,
+              297
+            ],
+            [
+              "14",
+              548,
+              176
+            ],
+            [
+              "15",
+              566,
+              266
+            ]
+          ]
+        }
+      ],
+      "scope": "One climb is named in the left key, three in the right. The left photo also shows intermediate line markings 5 and 7. A numbered stroke alone does not establish that the left heading names the physical parent of either climb."
+    },
+    {
+      "slot": 3,
+      "sha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+      "pixels": [
+        959,
+        719
+      ],
+      "panels": [
+        {
+          "image": [
+            0,
+            0,
+            425,
+            719
+          ],
+          "observedNumbers": [
+            [
+              "1",
+              15,
+              207
+            ],
+            [
+              "3",
+              155,
+              358
+            ],
+            [
+              "5",
+              189,
+              210
+            ],
+            [
+              "7",
+              219,
+              165
+            ]
+          ]
+        },
+        {
+          "image": [
+            594,
+            0,
+            959,
+            719
+          ],
+          "observedNumbers": [
+            [
+              "1",
+              617,
+              368
+            ],
+            [
+              "3",
+              662,
+              291
+            ],
+            [
+              "9",
+              713,
+              371
+            ],
+            [
+              "13",
+              888,
+              346
+            ]
+          ]
+        }
+      ],
+      "sharedLegend": [
+        427,
+        0,
+        592,
+        719
+      ],
+      "sharedHeading": "RAVINA DO ABRIGO",
+      "printedLegendNumbers": [
+        "1",
+        "2",
+        "3",
+        "4",
+        "5",
+        "6",
+        "7",
+        "8",
+        "9",
+        "10",
+        "11",
+        "12",
+        "13"
+      ],
+      "scope": "The two photos of climb 1 are distinct source appearances in the same gallery slot. The central column is a shared numbered key and recommendations. Its coloured numbers are not photo appearances."
+    }
+  ],
+  "mapEvidence": "The linked map marks the whole sector. Neither a sector marker nor a shared sheet heading establishes a physical rock point for an individual panel."
+}
