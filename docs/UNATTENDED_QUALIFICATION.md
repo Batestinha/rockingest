@@ -152,6 +152,25 @@ reported 141 climbs fully checked. The production gate still required
 an unattended verifier and a matched uninterrupted control.
 [Corrected crash, repeat and separate verifier attachment](evidence/baia-halfway-crash-corrected-2026-12-03.json).
 
+A matched fresh control ran the same Baía worker without an injected
+fault. The last of 141 owner commits arrived 14 minutes and 4 seconds after
+upload. All 797 field comparisons, 34 mapped boulders and 142 published
+appearances and native drawings passed. Repeating the PDF preserved 141
+owner revisions and 310 drawing revisions. The comparison observer lost its
+SSH connection after delivery. An engineer reattached the preconfigured
+comparison under systemd. The importer stayed up. Rockingest then reported
+141 of 141 fully checked. This control recorded one observer intervention.
+[Control, observer interruption and repeat receipts](evidence/baia-matched-control-2026-12-03.json).
+
+On that same receiver, the new authenticated RockDev readback returned all
+142 exact published drawing recordings. Every byte, line, operation, label
+binding, pixel count and markup matched the independent export. The scorer
+checked the original source geometry and rejected changed or missing cut
+identities. The producer's known-guide verifier can now fetch this material
+without a database export. Its ordinary scheduling and the deployment service
+manager still need unattended qualification.
+[Provider admission, byte comparisons and automatic transient recovery](evidence/native-evidence-provider-2026-12-03.json).
+
 Three ordinary PDF upload cases exercised unfamiliar route panels. The
 original reader missed all three required holds. The first fix passed two
 and still attributed an entry from an unfamiliar block to the preceding

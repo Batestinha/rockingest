@@ -1,0 +1,165 @@
+{
+  "trial": "Fresh matched ordinary PDF upload. The importer ran uninterrupted. The separate comparison observer was reattached after its SSH session exited.",
+  "inputCommit": "513f2dc8b162f6dd3c85f21700507cb8fc09c473",
+  "sourceId": "f26f1445-9085-44df-9107-3a53531202a0",
+  "versionId": "4ae79dac-a61c-495f-9cf3-1724d31d53a4",
+  "readerRevision": "f3304eb6ed316aeed1a68a237da6c2144f94fd8cfc7bf1f0af44e514aa5646a0",
+  "upload": {
+    "startedAt": "2026-12-03T18:26:48.806898+00:00",
+    "finishedAt": "2026-12-03T18:26:49.523447+00:00",
+    "upload": "6e6e0e23-6e71-45cb-a9fe-e35804d12781",
+    "requestId": "504b9ef3-fcce-411f-b213-685d1b1c62ce",
+    "httpStatuses": [
+      200,
+      200,
+      200
+    ],
+    "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c"
+  },
+  "emptyBaseline": {
+    "producer": {
+      "sources": 0,
+      "versions": 0,
+      "climbOutbox": 0
+    },
+    "owner": {
+      "records": 0,
+      "climbDeliveries": 0
+    },
+    "drawings": {
+      "topoLines": 0,
+      "drawingRevisions": 0
+    },
+    "observedAt": "2026-12-03T18:26:48.420461+00:00"
+  },
+  "owner": {
+    "revisions": 141,
+    "climbs": 141,
+    "first": "2026-12-03T18:31:40.76916+00:00",
+    "last": "2026-12-03T18:40:53.249264+00:00",
+    "allRevisionOne": true,
+    "exactProducerReceiptMatches": 141,
+    "secondsToLastOwnerCommit": 844.442366
+  },
+  "independent": {
+    "baseline": "empty",
+    "passed": true,
+    "numberedClimbs": 140,
+    "namedVariant": "Americanóide",
+    "boulders": 34,
+    "fieldComparisons": 797,
+    "mapsPassed": true,
+    "photographs": {
+      "numberedPassed": 140,
+      "appearances": 142,
+      "issues": [],
+      "auditSha256": "edaf0176f9cb1aa23130046392c83fb9e9132412840621f54e826dfc3a6843da"
+    },
+    "drawings": {
+      "appearances": 142,
+      "issues": [],
+      "exportSha256": "291912fcf7fdcd906940f3037b9f83bdab1d936c8fbf3fc673bbd1b57b93ae81"
+    },
+    "sourceNameOmissions": 22,
+    "findings": [],
+    "time": "2026-12-03T19:10:55.834902+00:00"
+  },
+  "ordinaryReplay": {
+    "at": "2026-12-03T19:12:02.761505+00:00",
+    "sameSource": true,
+    "sameVersion": true,
+    "stable": {
+      "owner": true,
+      "drawings": true,
+      "versions": true,
+      "jobs": true
+    },
+    "pending": 0,
+    "ownerRevisionsBefore": 141,
+    "ownerRevisionsAfter": 141,
+    "drawingRevisionsBefore": 310,
+    "drawingRevisionsAfter": 310
+  },
+  "engineSourceProgress": {
+    "beforeIndependentAttachment": 1,
+    "afterIndependentAttachment": {
+      "received": 141,
+      "identified": 141,
+      "allViewsChecked": 141,
+      "unresolvedSourceReadings": 0
+    },
+    "verifiedSourceAppearances": 142,
+    "scope": "External qualification observer configured before upload, attached after original score and replay. Native rows came from the isolated RockDev export.",
+    "ownerAndDrawingRevisionsStable": true
+  },
+  "observationInterruption": {
+    "lastRecorded": {
+      "at": "2026-12-03T19:06:46.933928+00:00",
+      "jobs": [
+        {
+          "step": "discover",
+          "state": "completed",
+          "attempts": 1,
+          "reason": "",
+          "disconnected": false,
+          "due_at": null
+        },
+        {
+          "step": "numbered_pdf",
+          "state": "completed",
+          "attempts": 1,
+          "reason": "",
+          "disconnected": false,
+          "due_at": null
+        },
+        {
+          "step": "pdf_publication",
+          "state": "waiting",
+          "attempts": 0,
+          "reason": "receiver_publication_pending",
+          "disconnected": false,
+          "due_at": "2026-12-03T19:07:02.051369+00:00"
+        }
+      ],
+      "outbox": "324|141",
+      "owner": "141|141",
+      "native": "309|309",
+      "facts": "1299",
+      "queued": "1",
+      "hostIo": 0,
+      "rockingestIo": "0.00"
+    },
+    "restartedAt": "2026-12-03T19:10:10.770988+00:00",
+    "observerUnit": "rk-baia-l8rxta9w-control-observer.service",
+    "reason": "Original SSH command returned 255. Its observer process and flock had exited. The same 15 service containers remained running and the owner already had 141 exact receipts. No importer restart or second intake was made. Engineering reattached the same preconfigured comparison workflow.",
+    "engineeringInterventions": 1
+  },
+  "modelProviderAttempts": 0,
+  "formalStanding": "Engineering control with one observer intervention. The three-source qualification window is unopened.",
+  "matchedCrashTrial": "baia-halfway-crash-corrected-2026-12-03.json",
+  "resources": {
+    "pg": "6e53e7c4ce8987c8f2b18f816adaaffe4d887ba899f2fe2f8736e0400db363ce",
+    "archive": "391b3612a31552ee42269df23dd9801e53ea8d49757047d90d126806472a5e71",
+    "navigation": "a865e5758b482027fdaa12ef0b29612a45283a7e420dce2801f265dd3a5c7095",
+    "geography": "1ececd1b07149f8d8297440d68b980810c355f07d30d5a9ef9d1fbdbd1ef6e2b",
+    "owner": "2b78b99b40aa582c638f65c1048f2a141ca96fe3c2e436627a6e22de300229ec",
+    "catalog": "846c1aa2e0261e459709c2a638b1975ba1fa82b4074a2f036d670b4a374d6ed8",
+    "platform": "dbb4a295757a0c1b0dd72c260282dc27ec1400cee49436b31cc6540d084e418e",
+    "media-gateway": "434f345f78ba1b1fd7b1e229b3deada947b372a49c9955acc92ebe8b5fa6a357",
+    "drawpile-server": "6c92ea93be0f2abacfa7041ce3f42751a00f14760cd8fd364070ffe04ed90e70",
+    "drawpile-command-agent": "44b8eb85362effda3b7dca41db97a66ba83753f3f94d2d37415bef1c09789c14",
+    "recording-provider": "43665501989f6d3cbae349b15bc7c364cddf306f15822e1faf6864556898e4aa",
+    "drawing-revision-producer": "f24bcf3dbc9acf43112aa2c7e0d22617e3fb95139ceeff596bb1a72722626926",
+    "rockdev": "546b473aecee45652239c1c18e2d4f5c4ed24dea27840451a0faa14dcb31ab78",
+    "drawpile-outbox-worker": "a7c8e9e104525db69fdeb17fdb142fa3b18a96f5b7bc3f04a7e30e3ddd59951d",
+    "engine": "b055fac71843b4a54f6046d13e27901a449cf62f1ddbbaccbafbe6de5fe10f2f",
+    "network": "4aa793030d0e1f072ac60af3df2acb04bdd675b705c7a185d028e11af9e2696a"
+  },
+  "artifact": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-baia-fixed-control-2026-12-03.tar.gz",
+    "sha256": "0bf506909f281fb75e5662b3f669d31bbad0adfa0be09ab537b8c993aa3fee4e",
+    "bytes": 41070629,
+    "owner": "Rockingest qualification",
+    "retainUntil": "Keep with this independent trial and its superseding qualification."
+  }
+}

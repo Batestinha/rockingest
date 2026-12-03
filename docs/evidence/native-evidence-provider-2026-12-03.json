@@ -1,0 +1,247 @@
+{
+  "scope": "Post-trial provider comparison using the matched control receiver and its independently frozen media audit.",
+  "rockdevRepoCommit": "3b6dc6e6",
+  "rockingestConsumerCommits": [
+    "a2e3d1e2",
+    "7e7b919e"
+  ],
+  "originalControl": "baia-matched-control-2026-12-03.json",
+  "startedAt": "2026-12-03T19:13:54.366098+00:00",
+  "finishedAt": "2026-12-03T19:14:10.422758+00:00",
+  "currentCutBindings": 142,
+  "independentByteAndFieldMatches": 142,
+  "geometryPasses": 142,
+  "geometryIssues": [],
+  "independentRawInputsUnchanged": {
+    "archive-receipt.json": "f9e612868daf9643e38b052db75056f19593f0a077623cd40356d1edd3abf815",
+    "run.json": "f8897bbfc8ee969ff29f3447bf2390e6d0e19102ac135d9426ff85682b164783",
+    "source-reading.json": "1a8facdb398bc7681959e2f8cda4937cd97ad98b4c7728b7bfcd3f1847b11f6f",
+    "owner-before.json": "4cef7ba064100a270bdafc38698df8328fe3a042d0066bdfba19445a3f87b335",
+    "owner-after.json": "aa169030a8b47e90cefa1a56a6bb7599de7a7773f06e98f9edb3515674d11fdd",
+    "owner-published.json": "1c87446bfaf2ac596a3c14f874921e36471fa80a53318583088c6658d57117d4",
+    "photos.json": "edaf0176f9cb1aa23130046392c83fb9e9132412840621f54e826dfc3a6843da",
+    "native-keys.json": "cc785281e35e326727f26bcb9ceb169ac654304206a4b4e7938d790c7747a2a3"
+  },
+  "ownerAndDrawingRevisionCounts": {
+    "before": {
+      "owner": "141|141",
+      "drawings": "310|310"
+    },
+    "after": {
+      "owner": "141|141",
+      "drawings": "310|310"
+    }
+  },
+  "priorRoute": [
+    {
+      "case": "pinned-before",
+      "http": 404,
+      "expected": 404,
+      "records": 0,
+      "error": "Not Found",
+      "passed": true
+    }
+  ],
+  "actualProviderCases": [
+    {
+      "case": "valid",
+      "http": 200,
+      "expected": 200,
+      "records": 2,
+      "error": null,
+      "passed": true
+    },
+    {
+      "case": "missing-credential",
+      "http": 401,
+      "expected": 401,
+      "records": 0,
+      "error": "Unauthorized",
+      "passed": true
+    },
+    {
+      "case": "changed-png",
+      "http": 404,
+      "expected": 404,
+      "records": 0,
+      "error": "native_evidence_unavailable",
+      "passed": true
+    },
+    {
+      "case": "different-background",
+      "http": 404,
+      "expected": 404,
+      "records": 0,
+      "error": "native_evidence_unavailable",
+      "passed": true
+    },
+    {
+      "case": "different-climb",
+      "http": 404,
+      "expected": 404,
+      "records": 0,
+      "error": "native_evidence_unavailable",
+      "passed": true
+    },
+    {
+      "case": "different-revision",
+      "http": 404,
+      "expected": 404,
+      "records": 0,
+      "error": "native_evidence_unavailable",
+      "passed": true
+    },
+    {
+      "case": "incomplete-batch",
+      "http": 404,
+      "expected": 404,
+      "records": 0,
+      "error": "native_evidence_unavailable",
+      "passed": true
+    },
+    {
+      "case": "same-cut-twice",
+      "http": 400,
+      "expected": 400,
+      "records": 0,
+      "error": "duplicate_native_cut",
+      "passed": true
+    },
+    {
+      "case": "oversize-request",
+      "http": 400,
+      "expected": 400,
+      "records": 0,
+      "error": "invalid_native_cuts",
+      "passed": true
+    }
+  ],
+  "transientErrors": {
+    "base": {
+      "[200, 429, 200]": {
+        "calls": [
+          200,
+          429
+        ],
+        "retrySameBatch": false,
+        "seconds": 0.003,
+        "outputRows": 0,
+        "error": "ValueError: RockDev native evidence request failed with HTTP 429"
+      },
+      "[503, 200, 200]": {
+        "calls": [
+          503
+        ],
+        "retrySameBatch": false,
+        "seconds": 0.001,
+        "outputRows": 0,
+        "error": "ValueError: RockDev native evidence request failed with HTTP 503"
+      },
+      "[401]": {
+        "calls": [
+          401
+        ],
+        "retrySameBatch": false,
+        "seconds": 0.001,
+        "outputRows": 0,
+        "error": "ValueError: RockDev native evidence request failed with HTTP 401"
+      },
+      "[404]": {
+        "calls": [
+          404
+        ],
+        "retrySameBatch": false,
+        "seconds": 0.001,
+        "outputRows": 0,
+        "error": "ValueError: RockDev native evidence request failed with HTTP 404"
+      },
+      "[409]": {
+        "calls": [
+          409
+        ],
+        "retrySameBatch": false,
+        "seconds": 0.001,
+        "outputRows": 0,
+        "error": "ValueError: RockDev native evidence request failed with HTTP 409"
+      },
+      "[429, 429, 429, 429, 429, 429, 429, 429]": {
+        "calls": [
+          429
+        ],
+        "retrySameBatch": false,
+        "seconds": 0.001,
+        "outputRows": 0,
+        "error": "ValueError: RockDev native evidence request failed with HTTP 429"
+      }
+    },
+    "candidate": {
+      "[200, 429, 200]": {
+        "calls": [
+          200,
+          429,
+          200
+        ],
+        "retrySameBatch": true,
+        "seconds": 1.025,
+        "outputRows": 5,
+        "error": null
+      },
+      "[503, 200, 200]": {
+        "calls": [
+          503,
+          200,
+          200
+        ],
+        "retrySameBatch": false,
+        "seconds": 1.017,
+        "outputRows": 5,
+        "error": null
+      },
+      "[401]": {
+        "calls": [
+          401
+        ],
+        "retrySameBatch": false,
+        "seconds": 0.002,
+        "outputRows": 0,
+        "error": "ValueError: RockDev native evidence request failed with HTTP 401"
+      },
+      "[404]": {
+        "calls": [
+          404
+        ],
+        "retrySameBatch": false,
+        "seconds": 0.002,
+        "outputRows": 0,
+        "error": "ValueError: RockDev native evidence request failed with HTTP 404"
+      },
+      "[409]": {
+        "calls": [
+          409
+        ],
+        "retrySameBatch": false,
+        "seconds": 0.002,
+        "outputRows": 0,
+        "error": "ValueError: RockDev native evidence request failed with HTTP 409"
+      },
+      "[429, 429, 429, 429, 429, 429, 429, 429]": {
+        "calls": [
+          429,
+          429
+        ],
+        "retrySameBatch": true,
+        "seconds": 1.003,
+        "outputRows": 0,
+        "error": "TimeoutError: RockDev HTTP 429 retry would exceed the observer deadline"
+      }
+    }
+  },
+  "coverage": "The exact HTTPS endpoint, service authorization, provider query and readback scorer ran on the isolated receiver. The native collector was invoked after the original trial. Ordinary per-import invocation and service-manager recovery remain separate checks.",
+  "artifact": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-native-evidence-provider-2026-12-03.tar.gz",
+    "sha256": "09c0e446245afed438ee1a83f737bdbf2bc38b3f0079e100dc02dd30fedf37ba",
+    "bytes": 190250,
+    "owner": "Rockingest qualification",
+    "retainUntil": "Keep with this independent trial and its superseding qualification."
+  }
+}
