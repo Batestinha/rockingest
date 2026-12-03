@@ -81,6 +81,15 @@ The campaign proceeds through these acceptance checks.
    engineering interventions. A changed candidate starts a new attempt.
    Production activation is a separate release decision.
 
+The held-out Albarracín PDF contains 102 scanned pages, printed 99–200.
+Independent inspection found climb tables on 69 pages and annotated boulder
+photos on 76. Page 130 contains four numbered approach photos and no climb
+entries. Page 200 has twelve climbs, five annotated photographs and two
+start grades under a single letter. The source reference records all page
+identities and three sample inventories. Whole-source field and line
+annotation remains open.
+[Original-scan census and sample inventories](evidence/heldout-albarracin-scan-reference-2026-12-03.json).
+
 On 3 December the first Baía control identified all 141 climbs and received
 zero owner receipts. One parking evidence request succeeded, two approach
 requests failed, and the isolated owner process exited. The reader exhausted

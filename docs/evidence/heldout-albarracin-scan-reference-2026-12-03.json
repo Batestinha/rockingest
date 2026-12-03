@@ -1,0 +1,72 @@
+{
+  "scope": "Independent reference preparation for the held-out PDF. Three sample pages have verified climb-table inventories. The whole-source grade, field, location, original-photo and route-line reference remains open.",
+  "source": {
+    "sha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+    "bytes": 234990961,
+    "pdfPages": 102,
+    "printedPages": [
+      99,
+      200
+    ],
+    "sourceRole": "held out for transfer qualification"
+  },
+  "independentPageInspection": {
+    "singleSourceJpegs": 102,
+    "sourceScanBytes": 234151021,
+    "pagesWithEmbeddedText": 102,
+    "embeddedWordCount": 26098,
+    "visualCategories": {
+      "climb tables and annotated boulder photographs": 64,
+      "access instructions and approach photographs": 7,
+      "approach or boulder map": 7,
+      "editorial photography or advertisement": 7,
+      "annotated boulder photographs without climb tables": 12,
+      "climb tables and an editorial image or advertisement": 5
+    },
+    "pagesWithPrintedClimbTables": 69,
+    "pagesWithAnnotatedBoulderPhotographs": 76,
+    "manualSample": {
+      "99": {
+        "tables": 3,
+        "distinctLetteredEntries": 9,
+        "annotatedPhotos": 3,
+        "nonNumericGrade": "Boulder 9 C prints a crocodile silhouette"
+      },
+      "130": {
+        "numberedAccessPhotos": 4,
+        "letteredClimbs": 0
+      },
+      "200": {
+        "tables": 3,
+        "distinctLetteredEntries": 12,
+        "annotatedPhotos": 5,
+        "alternativeStart": "One D entry on Boulder 45 lists separate grades for a sit and a stand start."
+      }
+    }
+  },
+  "fullQualificationScore": null,
+  "engineeringInterventionsInAQualificationRun": null,
+  "evidence": {
+    "owner": "Rockingest qualification",
+    "retention": "Keep with this source reference and its later qualifications.",
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-heldout-scan-reference-2026-12-03.tar.gz",
+    "bytes": 3578716,
+    "sha256": "f2875123aa3bb33f539c2bdc438a916afbff22afc2cd1419989727be9ca8a09c",
+    "members": {
+      "heldout-census.json": "e71f73ae3343faed98f7b8ed9e18626e33fcc23b406f9c424136684f9fe21b15",
+      "read-heldout-scans.py": "988581857b7797f70a0c6073e96fa029ac4569873bd957ecdd39a788a2e69837",
+      "heldout-page-reference.py": "f194a2ac2cce3489153f7adfeb4e104607576d0fe7090e798ddde62b42957370",
+      "heldout-visual-reference.json": "da75e8d7f21f4132c845555efc86217c2e46824c5ec612b86bee5be8b7c7dbe0",
+      "heldout-images.txt": "a3b7abcfc450fb951d889c63e0a8a078ca5b6d8d69d525e08833aa895eb3230f",
+      "heldout-words.xhtml": "824b185a67cca5d1a86570860ca7e661b4f239adf3e73f2e47d85051a4ee18b4",
+      "heldout-contact-1.jpg": "2053ba7ad205aa56621313899b1a8b1070af25a8abdf0d40b3e6c75908d29b75",
+      "heldout-contact-2.jpg": "25fe8e6ae156655bb4388dda9facda21505f620348d8c807b18b4cc9cc3cc34a",
+      "heldout-contact-3.jpg": "dcf3e4c2c8f835b3fd8dc0df985349ba787f0458d03386b621480a43b1b2d8ba",
+      "heldout-contact-4.jpg": "9b11654c410cbd637f3cd03c57db4ff61add1753e30f5bae916d6d79bbcdbc7c",
+      "heldout-contact-5.jpg": "84f046ccc748e347cf002946baa7ca73f490d34ae08a6fb7e7134249c7a2dba6",
+      "heldout-page-1.jpg": "2db2a02f8cd45287040885edf216dcb55f1a524ae730fd3c32102418b1561075",
+      "heldout-page-32.jpg": "34b03137f3247aec3676af3e6a387d72b4db5fbfadeda2b073ab12790d0aaf83",
+      "heldout-page-102.jpg": "29878941b30111a6b52d823e74b3957b71bd8d27298033efe1f00e587c551838"
+    }
+  }
+}
