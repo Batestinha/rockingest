@@ -62,6 +62,10 @@ The campaign proceeds through these acceptance checks.
    797 field comparisons, 142 photo appearances and native recordings, and
    34 mapped boulders. Repeat ordinary upload and verify that the source
    edition, owner delivery revisions and published drawing revisions are stable.
+   Record who started the replacement process. The fault harness starts an
+   ordinary engine to test durable job recovery. Before rollout, separately
+   demonstrate that the intended service manager replaces a failed process
+   unattended under the deployment configuration.
 2. **Espinhaço and website transfer.** Reach 102 distinct guidebook receipts
    and 102 climbs verified on every expected view. Use Ravina's recorded
    first pass to test whether shared defects recur. Run the exact passing
@@ -95,6 +99,33 @@ around 15:22 UTC. At that checkpoint the independent comparison, identical
 repeat and deliberate worker-crash trial were outstanding.
 [Timestamped control observations](evidence/baia-control-host-observation-2026-12-03.json).
 
+On reboot, the second control's private database files and observations
+survived. Its process supervisor and 13 temporary containers exited. The
+host booted at 15:43:29 UTC following the power interruption. The last saved
+sample was at 15:20:45 UTC. Read-only queries after the reboot matched
+all 141 producer acknowledgements to the receiver's receipts and current
+climb revisions. Each climb had one owner commit. At the last publication
+check the receiver classified 70 as complete. Fourteen had verified
+source-name omissions, one had a verified variant-line omission and 56
+awaited verification. The database retained 206 verified drawing revisions
+and four queued drawing jobs. This trial ended during publication.
+[Recovered database and retained evidence](evidence/baia-control-host-observation-2026-12-03.json).
+
+Three ordinary PDF upload cases exercised unfamiliar route panels. The
+original reader missed all three required holds. The first fix passed two
+and still attributed an entry from an unfamiliar block to the preceding
+boulder. The accepted reader reported the source page, printed number,
+grade and quote in all three cases. On the original Baía PDF it preserved
+the 140 numbered entries and the named variant across 34 boulders.
+
+Cold URL intake had discarded even a directly submitted `.pdf` path
+under its default website scope. The accepted change sealed the original
+Baía bytes through a direct PDF link, a `format=pdf` URL and a redirect
+from an explicitly page-scoped URL. Each queued one ordinary PDF reader.
+Repeating registration reused the edition. An extensionless URL submitted
+under website scope still goes through website-root discovery.
+[Independent upload and HTTP intake tests](evidence/ordinary-pdf-intake-engineering-2026-12-03.json).
+
 The Espinhaço ledger gives the website work a starting order. Of 26 climbs
 without a receipt, ten were held solely for a line, seven for a line and
 name, five for a line and photograph, and four for the physical rock. The
@@ -103,6 +134,13 @@ a climb where the line is the last blocker and on a second photo where a
 wrong branch must stay unresolved. Another 49 climbs already had receipts
 and still needed verification on all expected views.
 [Station trial and retained per-climb ledger](evidence/cabo-espinhaco-station-branches-2026-12-03.json).
+
+Ravina's two frozen language pages linked the same public map. On 3
+December its KML contained a sector point, a parking point and an approach
+trail. The separately linked Google Earth view provided a camera position.
+The map contained no individually identified rock point. The versioned
+supplement preserves the evidence for the next cold website intake check.
+[Publisher links and independently captured map](evidence/ravina-linked-map-source-2026-12-03.json).
 
 ### Isolated intake and publication milestone on 2 December
 

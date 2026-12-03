@@ -1,6 +1,6 @@
 {
   "observedDateUtc": "2026-12-03",
-  "scope": "Interim evidence from the ordinary PDF upload to the second empty isolated receiver. The shared host became unreachable during rendering.",
+  "scope": "Interrupted ordinary Baía upload on an empty isolated receiver, with observations through the outage and read-only queries after the host restarted.",
   "sourceId": "5c800373-bafc-4b54-85bd-b8a5eb28bf7f",
   "versionId": "51bb1c18-5c7a-4d9e-8eaa-545b591fb7e9",
   "candidate": "69e9dfde",
@@ -8,7 +8,13 @@
   "originalBytes": 3903375,
   "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
   "qualificationReceiver": "rk-baia-l8rxta9w-control",
-  "ordinaryUploadAcceptedUtc": "2026-12-03T14:52:10Z",
+  "ordinaryUploadStartedUtc": "2026-12-03T14:52:10.181098Z",
+  "ordinaryUploadAcceptedUtc": "2026-12-03T14:52:10.866445Z",
+  "ordinaryUploadHttpResponses": [
+    200,
+    200,
+    200
+  ],
   "lastOwnerReceiptUtc": "2026-12-03T15:10:27.616Z",
   "ownerDeliveryRows": 141,
   "distinctOwnerClimbs": 141,
@@ -17,33 +23,91 @@
   "producerAcknowledged": 141,
   "engineeringInterventionsThroughLastObservation": 0,
   "receiverProfiles": {
-    "owner": {"memoryMiB": 2048, "nodeHeapMiB": 1024, "cpus": 2},
-    "catalog": {"memoryMiB": 1536, "nodeHeapMiB": 1024, "cpus": 1}
+    "owner": {
+      "memoryMiB": 2048,
+      "nodeHeapMiB": 1024,
+      "cpus": 2
+    },
+    "catalog": {
+      "memoryMiB": 1536,
+      "nodeHeapMiB": 1024,
+      "cpus": 1
+    }
   },
   "lastTimestampedHostSample": {
-    "at": "2026-12-03T15:20:24.702186+00:00",
+    "at": "2026-12-03T15:20:45.406354+00:00",
     "publicationJob": "waiting",
     "publicationReason": "receiver_publication_pending",
     "outboxEnvelopes": 393,
     "acknowledgedEnvelopes": 141,
     "ownerDeliveryRows": 141,
     "ownerDistinctClimbs": 141,
-    "verifiedDrawingRevisions": 199,
-    "pendingDrawingReconciliation": 7,
+    "verifiedDrawingRevisions": 203,
+    "pendingDrawingReconciliation": 3,
     "sourceFactRevisions": 1299,
-    "hostIoFullAvg10": 0,
+    "hostIoFullAvg10": 0.09,
     "rockingestIoFullAvg10": 0
   },
-  "lastAdditionalMonitorOutput": {"verifiedDrawingRevisions": 203, "pendingDrawingReconciliation": 3},
   "outage": {
-    "approximateOnsetUtc": "2026-12-03T15:22:00Z",
-    "observations": ["Local SSH name stopped resolving", "Known LAN and Tailscale addresses unreachable", "Independent sessions reported the same outage"],
-    "cause": "unknown"
+    "approximateOnsetUtc": "2026-12-03T15:21:00Z",
+    "nextHostBootUtc": "2026-12-03T15:43:29Z",
+    "observations": [
+      "Local SSH name stopped resolving",
+      "Known LAN and Tailscale addresses unreachable",
+      "Independent sessions reported the same outage"
+    ],
+    "cause": "A mains interruption was observed on the laptop, USB hub and switch. The user powered strongsidecar on. Whether the supply interruption originated at the grid or onsite is undetermined.",
+    "postBoot": "The stored pre-intake census, upload, observations and private PostgreSQL directory survived. Docker removed 13 temporary containers and retained the two stopped diagnostic receivers."
   },
   "independentPhotoAndNativeScore": null,
   "identicalRepeat": null,
   "deliberateWorkerFaultInjected": false,
   "completeSourcePassAwarded": false,
   "formalQualificationStarted": false,
-  "productionAutomaticImports": "retired"
+  "productionAutomaticImports": "retired",
+  "durableDatabaseAfterReboot": {
+    "uniqueOwnerClimbs": 141,
+    "receiptPayloadMatches": 141,
+    "matchingCurrentHeads": 141,
+    "duplicateOwnerCommits": 0,
+    "receiptCompleteAtCommit": 0,
+    "supersededEnvelopes": 252,
+    "supersededClimbs": 126,
+    "ownerPublicationObservedAt": "2026-12-03T15:20:32.309217+00:00",
+    "publicationAtLastCheck": {
+      "reason": "receiver_publication_pending",
+      "complete": 70,
+      "verifiedSourceNameOmissions": 14,
+      "verifiedVariantLineOmissions": 1,
+      "awaitingVerification": 56
+    },
+    "storedDrawingRevisions": 206,
+    "verifiedStoredDrawingRevisions": 206,
+    "sourceTopoImports": [
+      {
+        "state": "APPLIED",
+        "count": 33
+      },
+      {
+        "state": "PENDING",
+        "count": 26
+      }
+    ],
+    "pendingDrawingWork": [
+      {
+        "topic": "drawing.revision.reconcile",
+        "pending": 4
+      }
+    ],
+    "providerAttempts": 0,
+    "receiptTiming": "The owner calculated the complete flag at contribution acceptance. It reassessed publication when drawings arrived. The last publication poll and the later database census are different observations."
+  },
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-baia-control-power-interruption-2026-12-03.tar.gz",
+    "sha256": "fb3e3059436c0255ab51b976ba25adf3137b2c8507bd20ef95685fb332a8d275",
+    "bytes": 565768,
+    "files": 14,
+    "owner": "Rockingest qualification",
+    "retention": "Until superseding evidence preserves this interrupted control, its receipt identities and the last publication observations."
+  }
 }

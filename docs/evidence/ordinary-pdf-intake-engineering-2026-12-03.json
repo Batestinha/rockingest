@@ -1,0 +1,103 @@
+{
+  "measuredDateUtc": "2026-12-03",
+  "scope": "Engineering verification on a local isolated PostgreSQL 16 instance from the ordinary engine intake API.",
+  "numberedPdf": {
+    "base": "69e9dfde",
+    "firstImplementation": "41ef9fb3",
+    "candidate": "fff27915",
+    "testBoundary": "Genuine upload session, content-checked chunk and completion, PDFium reader, durable jobs, facts and import-progress endpoint. The archive and empty receiver were test doubles.",
+    "before": {
+      "unrecognized": false,
+      "mixed-after": false,
+      "pre-panel": false
+    },
+    "firstImplementationOutcomes": {
+      "unrecognized": true,
+      "mixed-after": false,
+      "pre-panel": true
+    },
+    "after": {
+      "unrecognized": true,
+      "mixed-after": true,
+      "pre-panel": true
+    },
+    "failure": "A page with an unfamiliar heading could drop a graded route or attribute it to the preceding boulder. The mixed-panel regression failed on the first implementation.",
+    "acceptedHold": "unrecognized_pdf_route_panel",
+    "evidence": [
+      "original PDF digest",
+      "page number and ID",
+      "page text digest",
+      "printed route number",
+      "grade",
+      "source quote",
+      "missing reader capability"
+    ],
+    "outboxEnvelopesInHeldCases": 0,
+    "originalBaia": {
+      "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+      "pages": 20,
+      "numberedClimbs": 140,
+      "rocks": 34,
+      "coverAndMaps": [
+        1,
+        2,
+        13
+      ],
+      "namedVariants": [
+        "Americanóide"
+      ],
+      "pageHolds": [],
+      "matchedHistoricalTextRows": 140
+    },
+    "focusedUnitTestsPassed": 19
+  },
+  "directPdfUrl": {
+    "base": "fff27915",
+    "candidate": "83e339e6",
+    "defaultScopeUi": "website",
+    "sourceSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "testBoundary": "Ordinary POST /web-sources, real HTTP publisher in a private Linux network namespace without an external route, original 3,903,375-byte Baía PDF. The application public-address validator remained active. Tests checked the queued reader and original download.",
+    "before": {
+      "direct": false,
+      "query": false,
+      "opaque": false,
+      "notpdf": false,
+      "oversize": false,
+      "html": true
+    },
+    "after": {
+      "direct": true,
+      "query": true,
+      "opaque": true,
+      "notpdf": true,
+      "oversize": true,
+      "html": true
+    },
+    "positivePaths": [
+      ".pdf under default scope",
+      "format=pdf under default scope",
+      "opaque redirect under explicit page scope"
+    ],
+    "checked": [
+      "exact immutable bytes from original-download API",
+      "requested and final URL, SHA, size and 20 pages in capture receipt",
+      "one ordinary numbered-PDF job",
+      "same edition and job with no second publisher GET on identical repeat",
+      "HTML with PDF content type held",
+      "oversize response held with 134217728-byte limit",
+      "PDF linked from HTML left pending"
+    ],
+    "limitBytes": 134217728,
+    "remaining": "An extensionless URL submitted under website scope resolves to the website root. Publication of a guide submitted by URL still needs a receiver trial."
+  },
+  "sourcePassesAwarded": 0,
+  "productionAutomaticImports": "retired",
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-ordinary-pdf-intake-engineering-2026-12-03.tar.gz",
+    "sha256": "aa75cccef0f0bcfe468a99dac55fa35571f75a172cf1788af1f85e5a0fdc8dc1",
+    "bytes": 14666,
+    "files": 17,
+    "owner": "Rockingest qualification",
+    "retention": "Until superseding engineering evidence preserves the red and green intake observations and frozen Baía controls."
+  }
+}

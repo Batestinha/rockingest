@@ -1,0 +1,58 @@
+{
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "sourcePages": [
+    {
+      "lang": "en",
+      "url": "https://www.cabodaroca.pt/en/sectores/ravina-do-abrigo",
+      "hrefs": [
+        "https://www.google.com/maps/d/edit?mid=1Gad5YsZ39QPmJhz84o-Er7rExXS2dFg&usp=sharing",
+        "https://earth.google.com/web/@38.79457427,-9.49089521,53.1487231a,241.57562167d,35y,98.90562712h,74.89238247t,0r/data=CgRCAggBOgMKATBCAggASg0I____________ARAA"
+      ],
+      "sourceSha256": "ec94e4bfd86a6d6fca41b0ed6bab02cad8344e19d5c1afcaaf79c42c52dffcc5"
+    },
+    {
+      "lang": "pt",
+      "url": "https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+      "hrefs": [
+        "https://www.google.com/maps/d/edit?mid=1Gad5YsZ39QPmJhz84o-Er7rExXS2dFg&usp=sharing",
+        "https://earth.google.com/web/@38.79457427,-9.49089521,53.1487231a,241.57562167d,35y,98.90562712h,74.89238247t,0r/data=CgRCAggBOgMKATBCAggASg0I____________ARAA"
+      ],
+      "sourceSha256": "62ae902c03b17e10604076d72643cc407a1a8c53e2f24bc6f2173601d1f1c64c"
+    }
+  ],
+  "requestedUrl": "https://www.google.com/maps/d/kml?mid=1Gad5YsZ39QPmJhz84o-Er7rExXS2dFg&forcekml=1",
+  "capturedAt": "2026-12-03T16:11:17.754654+00:00",
+  "finalUrl": "https://www.google.com/maps/d/kml?mid=1Gad5YsZ39QPmJhz84o-Er7rExXS2dFg&forcekml=1",
+  "status": 200,
+  "mediaType": "text/xml",
+  "sha256": "c7565f95a85154367a49f063da177bbf7bb11afd3b4b36fdc8eaa43cedcd34c4",
+  "bytes": 6856,
+  "title": "sector Ravina do Abrigo ",
+  "features": [
+    {
+      "name": "Ravina do Abrigo",
+      "kind": "point",
+      "longitude": -9.490703,
+      "latitude": 38.794778
+    },
+    {
+      "name": "Acesso Ravina do Abrigo",
+      "kind": "trail"
+    },
+    {
+      "name": "Parking Ravina Abrigo",
+      "kind": "parking",
+      "longitude": -9.488072,
+      "latitude": 38.797756
+    }
+  ],
+  "scope": "Independent source reading for a future cold URL trial. The first Ravina receiver score remains 0 of 16.",
+  "physicalLocationEvidence": "The publisher maps the sector, its access and parking. Both language pages describe the climbs on a wall. The map contains no separately identified physical-rock point.",
+  "supplement": {
+    "path": "/home/sidecar/work/import-controls/cabo-qualification-20261129/ravina-linked-map-v1.zip",
+    "bytes": 2822,
+    "sha256": "a4fbf1667be702d8375d053b38aac76eeb0606fa5de72f56e9a7520fa24d8815",
+    "owner": "Rockingest qualification",
+    "retention": "Keep with the versioned Ravina source evidence for repeatable comparison."
+  }
+}
