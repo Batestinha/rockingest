@@ -205,18 +205,19 @@ def ask(db, version, candidate, question, *, plan=True, outstanding=None):
     unreadable = []
     located = []
     waiting = False
+    legacy_recovery = plan and not candidate.get('_foreground')
     for index, evidence, images in slices:
         # An absence is never accepted while the original holds the information, or before its
         # links have been read: the text capture alone cannot establish it (Cabo, 2026-11-19).
         rocks = [r['fields'].get('name') for r in candidate['records'][1:] if r['fields']['kind'] in ('BOULDER', 'CLIFF')]
         mine = signals.location_identity({'name': fields.get('name'), 'printedLabel': fields.get('printedLabel')}, rocks)
         refused = signals.absence_blockers(db, version, element, evidence, identity=mine, climb=candidate['id'])
-        if plan and any(code.startswith('original_location_signal:') for code in refused):
+        if legacy_recovery and any(code.startswith('original_location_signal:') for code in refused):
             # A marker, view or coordinates of the source's own map names this climb or its rock: read it, once.
             signals.request_location_recheck(db, version, candidate, evidence, mine)
         if element in signals.LOCATION_ELEMENTS:
             located.append(evidence)
-        if plan and any(code.startswith('original_linked_document_unbound') for code in refused):
+        if legacy_recovery and any(code.startswith('original_linked_document_unbound') for code in refused):
             for feature in signals.matched_loose(db, version, evidence, mine):
                 step = signals.loose_state(db, version, feature, candidate['id'])
                 if step in ('request', 'escalate'):
@@ -254,7 +255,7 @@ def ask(db, version, candidate, question, *, plan=True, outstanding=None):
         if plan:
             previous=db.execute("SELECT * FROM units WHERE version_id=%s AND input_key=%s AND kind IN ('climb_assess','climb_verify_absence') AND receipt IS NOT NULL ORDER BY ordinal DESC LIMIT 1",
                 (version['id'],key)).fetchone()
-            if previous and any(a['status']!='ABSENT' for a in previous['receipt'].get('assessments',[])):
+            if legacy_recovery and previous and any(a['status']!='ABSENT' for a in previous['receipt'].get('assessments',[])):
                 # A prior recovery may have yielded to an active paid call.
                 # Retry the same idempotent recovery after a dependency event;
                 # never buy the unchanged question again or infer absence.
@@ -385,6 +386,7 @@ def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True
     results = {e: [] for e in elements}
     outcome = {e: 'absent' for e in elements}
     owed = {e: [] for e in elements}
+    legacy_recovery = plan and not candidate.get('_foreground')
     for index, pages in enumerate(original.batches(group['pages'])):
         mine = own & {str(p['id']) for p in pages}
         if not mine:
@@ -396,7 +398,8 @@ def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True
                 'climbSubjects': shared['subjects'], 'elements': list(original.SHARED_PHOTO_ELEMENTS),
                 'evidence': evidence, 'images': images, 'scopeManifest': basis['originals'],
                 'sourceCaptureClosed': True, 'assessmentScope': original.SHARED_PHOTO_SCOPE}
-        unit_id = add_unit(db, version['id'], 'climb_assess', key, data) if plan else None
+        create = foreground_unit if candidate.get('_foreground') else add_unit
+        unit_id = create(db, version['id'], 'climb_assess', key, data) if plan else None
         assessed = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_assess' AND input_key=%s",
                               (version['id'], key)).fetchone()
         check = db.execute("SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence' AND input_key=%s",
@@ -418,7 +421,7 @@ def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True
                     'printedLabel': candidate['records'][0]['fields'].get('printedLabel')}
             refused = signals.absence_blockers(db, version, element, evidence, identity=mine,
                                                climb=candidate['id']) if state == 'absent' else []
-            if plan and any(code.startswith('original_linked_document_unbound') for code in refused):
+            if legacy_recovery and any(code.startswith('original_linked_document_unbound') for code in refused):
                 for feature in signals.matched_loose(db, version, evidence, mine):
                     step = signals.loose_state(db, version, feature, candidate['id'])
                     if step in ('request', 'escalate'):
@@ -445,7 +448,7 @@ def shared_photo_omissions(db, version, candidate, group, elements, *, plan=True
                 outcome[element] = 'fallback'
             elif outcome[element] != 'fallback':
                 outcome[element] = 'waiting'
-            if state == 'present' and plan:
+            if state == 'present' and legacy_recovery:
                 # As for a per-climb PRESENT: retry this climb's idempotent recovery
                 # after a dependency event; never buy the unchanged question again.
                 found = check if verdict and (verdict.get((climb, element)) or {}).get('status') == 'PRESENT' else assessed
@@ -581,7 +584,7 @@ def commit(db, unit, result, *, dispatch=True):
         return
     from .climb_omission_evidence import SHARED_PHOTO_POLICY
     if data.get('questionPolicy') == SHARED_PHOTO_POLICY:
-        commit_shared(db, unit, result)
+        commit_shared(db, unit, result, dispatch=dispatch)
         return
     jsonschema.validate({'assessments': result['assessments']}, schema(data['elements'], [p['id'] for p in data['evidence']], local=True))
     if {a['element'] for a in result['assessments']} != set(data['elements']):
@@ -598,12 +601,10 @@ def commit(db, unit, result, *, dispatch=True):
                'dependencySha256': data['dependencySha256'], 'evidenceSha256': wire_digest(data['evidence']),
                **({'absenceRefused': against} if absent and against else {})}
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
-    if absent and against:
-        recover_missing(db,unit,result)
-    elif absent and unit['kind']=='climb_assess':
+    if absent and not against and unit['kind']=='climb_assess':
         create = add_unit if dispatch else foreground_unit
         create(db, unit['version_id'], 'climb_verify_absence', unit['input_key'], {**data, 'proposal': result['assessments']})
-    elif not absent:
+    elif dispatch and (against or not absent):
         # Evidence found or unresolved is technical recovery, never permission to omit it.
         recover_missing(db,unit,result)
     if unit['kind'] == 'climb_verify_absence':
@@ -615,7 +616,7 @@ def commit(db, unit, result, *, dispatch=True):
     audit(db, None, 'rocksuite.omission_assessed', unit['id'], receipt)
 
 
-def commit_shared(db, unit, result):
+def commit_shared(db, unit, result, *, dispatch=True):
     """Keep a group answer; check every ABSENT independently; recover each PRESENT climb."""
     from .climb_assembly import request
     data = unit['input']
@@ -627,13 +628,16 @@ def commit_shared(db, unit, result):
                'evidenceSha256': wire_digest(data['evidence'])}
     db.execute('UPDATE units SET receipt=%s,completed_at=now(),error_code=NULL,retry_at=NULL WHERE id=%s', (Jsonb(receipt), unit['id']))
     if unit['kind'] == 'climb_assess' and any(a['status'] == 'ABSENT' for a in result['assessments']):
-        add_unit(db, unit['version_id'], 'climb_verify_absence', unit['input_key'], {**data, 'proposal': result['assessments']})
-    recover_shared(db, unit, receipt)
+        create = add_unit if dispatch else foreground_unit
+        create(db, unit['version_id'], 'climb_verify_absence', unit['input_key'], {**data, 'proposal': result['assessments']})
+    if dispatch:
+        recover_shared(db, unit, receipt)
     if unit['kind'] == 'climb_verify_absence':
         from .omission_reassessment import remember
         remember(db, unit['id'])
-    request(db, unit['version_id'], unit_id=unit['id'])
-    enqueue(db, 'advance_source', 'climb-assessment:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])
+    if dispatch:
+        request(db, unit['version_id'], unit_id=unit['id'])
+        enqueue(db, 'advance_source', 'climb-assessment:'+str(unit['id']), [str(unit['version_id']), str(unit['id'])])
     audit(db, None, 'rocksuite.omission_assessed', unit['id'], {k: v for k, v in receipt.items() if k != 'assessments'} |
           {'policy': data['questionPolicy'], 'answers': len(result['assessments']),
            'absent': sum(a['status'] == 'ABSENT' for a in result['assessments'])})

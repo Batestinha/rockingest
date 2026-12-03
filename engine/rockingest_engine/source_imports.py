@@ -27,6 +27,7 @@ FAILURE_FIELDS = ('firstFailure', 'latestFailure')
 
 SHARED_MODULES=('rockingest_engine.source_readers','rockingest_engine.source_appearances','rockingest_engine.climb_publication',
     'rockingest_engine.climb_assembly','rockingest_engine.climb_assets','rockingest_engine.climb_topos',
+    'rockingest_engine.climb_assessment','rockingest_engine.climb_omission_evidence','rockingest_engine.climb_preparation',
     'foreground_delivery','foreground_verified_text','foreground_media','numbered_photo_lines','dashed_line_graph')
 PDF_MODULES=('rockingest_engine.source_pdf_reader','rockingest_engine.climb_pdf_resume','foreground_boulder_guide','numbered_boulder_pdf',
     'shared_route_sections','numbered_guide_map','foreground_context','foreground_pdf_inventory','source_route_graph')

@@ -1596,24 +1596,18 @@ class ClimbDeliveryTests(unittest.TestCase):
         original['_foreground'] = True
         self.assertEqual(set(original['missing']), {'name', 'line'})
 
-        read_omissions = assessment.omissions
-        map_proof = {'element': 'guidebook_map', 'reason': 'Fixture containers have no supplied guidebook map',
-                     'sourceDocumentId': f['version'], 'sourceSha256': f['sha'],
-                     'assessmentId': uid(), 'evidenceSha256': f['sha']}
-
-        def omissions(db, source_version, candidate, *args, **kwargs):
-            if candidate['missing'] == ['guidebook_map']:
-                return [map_proof]
-            return read_omissions(db, source_version, candidate, *args, **kwargs)
-
-        with connect() as db, patch.object(assessment, 'omissions', omissions):
+        map_ids = {r['id'] for r in original['records'] if r['fields']['kind'] in ('SECTOR', 'AREA', 'REGION')
+                   and not r['fields']['generated']}
+        self.assertTrue(map_ids)
+        map_errors = ['container_map_assessment_pending:' + identifier for identifier in map_ids]
+        with connect() as db:
             def outbox():
                 return db.execute('SELECT * FROM climb_outbox WHERE version_id=%s', (f['version'],)).fetchall()
 
-            def stage(*expected, source_version=version):
+            def stage(*expected, source_version=version, maps_pending=False):
                 candidate = copy.deepcopy(original)
                 assembly.persist_candidate(db, source_version, candidate, rows, owner, schedule_delivery=False)
-                wanted = sorted('pending_work:' + element for element in expected)
+                wanted = sorted([*('pending_work:' + element for element in expected), *(map_errors if maps_pending else [])])
                 self.assertEqual(candidate['errors'], wanted, candidate.get('assemblyFailure'))
                 if expected:
                     self.assertEqual(candidate['records'][0]['fields']['climb']['omissions'], [])
@@ -1631,7 +1625,15 @@ class ClimbDeliveryTests(unittest.TestCase):
                 return {'assessments': [{'element': element, 'status': 'ABSENT',
                         'reason': 'The complete synthetic original does not supply this element', 'pageIds': [f['page']]}]}
 
-            first = stage('name', 'line')
+            first = stage('name', 'line', maps_pending=True)
+            map_assess = db.execute("""SELECT * FROM units WHERE version_id=%s AND kind='climb_assess'
+                AND input->'elements'='["guidebook_map"]'::jsonb""",(f['version'],)).fetchall()
+            self.assertEqual({u['input']['climb']['id'] for u in map_assess}, map_ids)
+            for u in map_assess:
+                assessment.commit(db, u, absent('guidebook_map'), dispatch=False)
+                check = db.execute("""SELECT * FROM units WHERE version_id=%s AND kind='climb_verify_absence'
+                    AND input_key=%s""",(f['version'],u['input_key'])).fetchone()
+                assessment.commit(db, check, absent('guidebook_map'), dispatch=False)
             name = absent('name')
             assessment.commit(db, unit('climb_assess', 'name'), name, dispatch=False)
             proposal = stage('name', 'line')
@@ -1642,7 +1644,7 @@ class ClimbDeliveryTests(unittest.TestCase):
             self.assertEqual({r['reason'] for r in first['pendingWork']}, {'Source absence assessment is pending'})
             self.assertIn('Independent source absence verification is pending',
                           [r['reason'] for r in proposal['pendingWork'] if r['element'] == 'name'])
-            opened = stage('name', 'line', source_version={**version, 'capture_closed': False})
+            opened = stage('name', 'line', source_version={**version, 'capture_closed': False}, maps_pending=True)
             self.assertEqual({r['reason'] for r in opened['pendingWork']}, {'Source capture is still open'})
             with db.transaction(force_rollback=True):
                 db.execute('UPDATE units SET receipt=%s WHERE id=%s',
@@ -1665,6 +1667,48 @@ class ClimbDeliveryTests(unittest.TestCase):
                 self.receive_pending_partial(db, f['version'], owner)
             accepted, = outbox()
             self.assertEqual(accepted['state'], 'delivered')
+
+    def test_foreground_shared_photo_creates_and_verifies_only_durable_units(self):
+        from rockingest_engine import climb_omission_evidence
+
+        with patch.object(reviewed, 'add_unit', foreground_unit):
+            f = self.fixture()
+        version, _, _, candidate = self.candidate(f)
+        candidate['_foreground'] = True
+        member = f['subject']
+        elements = list(climb_omission_evidence.SHARED_PHOTO_ELEMENTS)
+        with connect() as db:
+            page = db.execute('SELECT * FROM pages WHERE id=%s', (f['page'],)).fetchone()
+            group = {'shared': {'id': uid(), 'climbId': member, 'name': 'Fixture sector',
+                      'climbs': [{'id': member}], 'subjects': {member: [member]}},
+                     'subjectIds': [member], 'pages': [page], 'own': [f['page']]}
+
+            def settle():
+                return assessment.shared_photo_omissions(db, version, candidate, group, elements)
+
+            self.assertEqual(settle(), ([], set(elements), set()))
+            answer = {'assessments': [{'climbId': member, 'element': element, 'status': 'ABSENT',
+                      'reason': 'No matching photograph or line is present', 'where': '',
+                      'pageIds': [f['page']]} for element in elements]}
+            identifiers = {}
+            for kind in ('climb_assess', 'climb_verify_absence'):
+                u, = db.execute('SELECT * FROM units WHERE version_id=%s AND kind=%s',
+                                (f['version'], kind)).fetchall()
+                identifiers[kind] = str(u['id'])
+                assessment.commit(db, u, answer, dispatch=False)
+            for _ in range(2):
+                proofs, waiting, fallback = settle()
+                self.assertEqual((waiting, fallback), (set(), set()))
+                self.assertEqual({p['element'] for p in proofs}, set(elements))
+                self.assertEqual({p['assessmentId'] for p in proofs}, {identifiers['climb_verify_absence']})
+            observed = {'assessments': [
+                ({**a, 'status': 'PRESENT', 'where': 'Numbered image on original page'} if a['element']=='line' else a)
+                for a in answer['assessments']]}
+            with db.transaction(force_rollback=True), patch.object(assessment, 'recover_missing') as recovery:
+                assessment.commit(db, u, observed, dispatch=False)
+                _, waiting, _ = settle()
+                self.assertIn('line', waiting)
+                recovery.assert_not_called()
 
     def test_unbound_name_originals_do_not_erase_the_independent_line_question(self):
         from rockingest_engine import climb_omission_evidence
