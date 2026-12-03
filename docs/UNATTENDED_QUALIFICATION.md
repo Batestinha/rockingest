@@ -81,6 +81,15 @@ The owner's recorded peak was 327.7 MiB. Its process output had expired
 with its container, leaving the exit cause undetermined.
 [Ordinary upload, receiver observations and diagnostic replay](evidence/baia-control-receiver-exit-2026-12-03.json).
 
+The Espinhaço ledger gives the website work a starting order. Of 26 climbs
+without a receipt, ten were held solely for a line, seven for a line and
+name, five for a line and photograph, and four for the physical rock. The
+four were Moedinhas 10–13. A line-reader change can therefore be tested on
+a climb where the line is the last blocker and on a second photo where a
+wrong branch must stay unresolved. Another 49 climbs already had receipts
+and still needed verification on all expected views.
+[Station trial and retained per-climb ledger](evidence/cabo-espinhaco-station-branches-2026-12-03.json).
+
 ### Isolated intake and publication milestone on 2 December
 
 The replacement worker ran behind the qualification environment setting
