@@ -125,7 +125,14 @@ def controls(batch="receipt-recovery"):
     if batch=="station-contact":
         return guide["sourceArchiveSha256"],station_controls(root,html,guide["sourceArchiveSha256"])
     if batch in ("embedded-legend","embedded-pigment"):
-        return guide["sourceArchiveSha256"],embedded_controls(html,continuous=batch=="embedded-pigment")
+        specs=embedded_controls(html,continuous=batch=="embedded-pigment")
+        if batch=="embedded-pigment":
+            # The repaired rendering queue also advanced the Moedinhas presentation.
+            # Recompare its two drawings against the same immutable measurements.
+            for plate in guide["plates"]:
+                if plate["place"]=="Moedinhas" and plate["number"]=="9":
+                    specs.append({**plate,"points":plate["path"],"comparisonReference":GUIDE})
+        return guide["sourceArchiveSha256"],specs
     specs=[]
     for plate in guide["plates"]+boulder["plates"]:
         plate=dict(plate)

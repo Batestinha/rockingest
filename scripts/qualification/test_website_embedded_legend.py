@@ -94,7 +94,9 @@ class EmbeddedPhotoKeyTests(unittest.TestCase):
         from verify_website_receipt_recovery import controls
         from verify_website_embedded_legend import PIGMENT
         _,old=controls("embedded-legend");_,current=controls("embedded-pigment")
-        by_key=lambda rows:{(v["number"],v["slot"]):v for v in rows}
+        by_key=lambda rows:{(v["number"],v["slot"]):v for v in rows if v["place"]=="Espinhaço"}
+        preserved=[v for v in current if v["place"]=="Moedinhas"]
+        self.assertEqual({(v["number"],v["slot"]) for v in preserved},{("9",10),("9",11)})
         a,b=by_key(old),by_key(current)
         self.assertEqual(a.keys(),b.keys())
         self.assertEqual({k for k in a if a[k]!=b[k]},{("8",6),("8",7),("8",8)})
