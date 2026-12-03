@@ -1,0 +1,994 @@
+{
+  "schema": "rockingest.embedded-photo-legend-reference.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "supplementSha256": "90a553271c972125bd9bcfc71772c3ac91128302ad65c2f9a3e12f9fac74f0ab",
+  "originals": {
+    "6": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+    "7": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+    "8": "2c6722be29461da9c5cd279d6292b6dbf478146a9ec4c8b7709d5945ed7b07bf",
+    "43": "7e8a4d01e32dcc7949b859eabcd6636bc9f27d83cc1164cd56d1bc5aec690ff6"
+  },
+  "measurementWidth": 1000,
+  "tolerancePixels": 9,
+  "coordinates": "Legend boxes were measured in original pixels (1344 × 1840). All other points use both axes scaled by 1000 / original width. Numerals beside a stroke and the stroke endpoints were measured separately. Controls marked partial provide no full-line credit.",
+  "plate": 43,
+  "panelCorners": [
+    [
+      22,
+      57
+    ],
+    [
+      965,
+      25
+    ],
+    [
+      994,
+      1009
+    ],
+    [
+      44,
+      1029
+    ]
+  ],
+  "legend": [
+    {
+      "number": "1",
+      "name": "Transatlântica",
+      "printedGrade": "5c/A3",
+      "catalogueNumber": "4",
+      "box": [
+        120,
+        1440,
+        420,
+        1475
+      ],
+      "numerals": [
+        [
+          460,
+          983
+        ],
+        [
+          335,
+          593
+        ],
+        [
+          225,
+          367
+        ]
+      ]
+    },
+    {
+      "number": "2",
+      "name": "Mancha Branca",
+      "printedGrade": "6b/A1",
+      "catalogueNumber": "8",
+      "box": [
+        120,
+        1474,
+        440,
+        1510
+      ],
+      "numerals": [
+        [
+          494,
+          971
+        ],
+        [
+          457,
+          558
+        ],
+        [
+          294,
+          208
+        ]
+      ]
+    },
+    {
+      "number": "3",
+      "name": "Normal",
+      "printedGrade": "1º IV+ / 2º IV / 3º A1 / 4º III+",
+      "catalogueNumber": "10",
+      "box": [
+        122,
+        1506,
+        591,
+        1544
+      ],
+      "numerals": [
+        [
+          549,
+          954
+        ],
+        [
+          503,
+          590
+        ],
+        [
+          382,
+          280
+        ]
+      ]
+    },
+    {
+      "number": "4",
+      "name": "Lunática",
+      "printedGrade": "6c/A1",
+      "catalogueNumber": "11",
+      "box": [
+        122,
+        1540,
+        358,
+        1577
+      ],
+      "numerals": [
+        [
+          601,
+          946
+        ],
+        [
+          562,
+          611
+        ],
+        [
+          421,
+          219
+        ]
+      ]
+    },
+    {
+      "number": "5",
+      "name": "Imaginária",
+      "printedGrade": "7a",
+      "catalogueNumber": "13",
+      "box": [
+        122,
+        1574,
+        350,
+        1609
+      ],
+      "numerals": [
+        [
+          579,
+          946
+        ],
+        [
+          549,
+          432
+        ],
+        [
+          457,
+          220
+        ]
+      ]
+    },
+    {
+      "number": "6",
+      "name": "Direita",
+      "printedGrade": "1º 5c / 2º A1 / 3º 5a",
+      "catalogueNumber": null,
+      "box": [
+        124,
+        1607,
+        488,
+        1644
+      ],
+      "numerals": [
+        [
+          720,
+          888
+        ],
+        [
+          539,
+          303
+        ]
+      ],
+      "identityHold": "The historical spelling alone does not establish a unique modern line."
+    },
+    {
+      "number": "7",
+      "name": "Miradouro",
+      "printedGrade": "1º 6a / 2º A1 / 3º 5a",
+      "catalogueNumber": "16",
+      "box": [
+        126,
+        1640,
+        535,
+        1678
+      ],
+      "numerals": [
+        [
+          811,
+          812
+        ],
+        [
+          548,
+          208
+        ]
+      ]
+    },
+    {
+      "number": "8",
+      "name": "Imaginária anormal",
+      "printedGrade": "6c/7a",
+      "catalogueNumber": null,
+      "box": [
+        127,
+        1672,
+        472,
+        1710
+      ],
+      "numerals": [
+        [
+          688,
+          899
+        ]
+      ],
+      "identityHold": "No exact contemporary listing."
+    },
+    {
+      "number": "9",
+      "name": "Cuba Livre",
+      "printedGrade": "?",
+      "catalogueNumber": "15",
+      "box": [
+        128,
+        1706,
+        338,
+        1744
+      ],
+      "numerals": [
+        [
+          745,
+          868
+        ],
+        [
+          664,
+          484
+        ],
+        [
+          588,
+          163
+        ]
+      ],
+      "handwrittenGrade": "unresolved",
+      "handwritingBox": [
+        340,
+        1698,
+        731,
+        1745
+      ],
+      "excludedCatalogueNumbers": [
+        "15.a"
+      ]
+    },
+    {
+      "number": "10",
+      "name": "Kamikase",
+      "printedGrade": "1º V / 2º 6b / 3º 7b/A1",
+      "catalogueNumber": null,
+      "box": [
+        129,
+        1739,
+        570,
+        1778
+      ],
+      "numerals": [
+        [
+          423,
+          989
+        ],
+        [
+          423,
+          656
+        ],
+        [
+          342,
+          354
+        ]
+      ],
+      "identityHold": "The historical spelling alone does not establish a unique modern line."
+    }
+  ],
+  "routeMeasurements": {
+    "1": {
+      "extent": "full",
+      "points": [
+        [
+          447,
+          987
+        ],
+        [
+          442,
+          966
+        ],
+        [
+          430,
+          882
+        ],
+        [
+          421,
+          840
+        ],
+        [
+          419,
+          800
+        ],
+        [
+          403,
+          773
+        ],
+        [
+          404,
+          745
+        ],
+        [
+          408,
+          723
+        ],
+        [
+          391,
+          725
+        ],
+        [
+          381,
+          708
+        ],
+        [
+          379,
+          676
+        ],
+        [
+          375,
+          652
+        ],
+        [
+          353,
+          632
+        ],
+        [
+          351,
+          586
+        ],
+        [
+          335,
+          566
+        ],
+        [
+          302,
+          539
+        ],
+        [
+          278,
+          536
+        ],
+        [
+          263,
+          513
+        ],
+        [
+          247,
+          487
+        ],
+        [
+          242,
+          423
+        ],
+        [
+          238,
+          358
+        ]
+      ]
+    },
+    "2": {
+      "extent": "full",
+      "points": [
+        [
+          483,
+          975
+        ],
+        [
+          470,
+          904
+        ],
+        [
+          455,
+          822
+        ],
+        [
+          445,
+          775
+        ],
+        [
+          442,
+          751
+        ],
+        [
+          461,
+          708
+        ],
+        [
+          476,
+          677
+        ],
+        [
+          466,
+          636
+        ],
+        [
+          453,
+          580
+        ],
+        [
+          447,
+          558
+        ],
+        [
+          426,
+          526
+        ],
+        [
+          403,
+          496
+        ],
+        [
+          366,
+          441
+        ],
+        [
+          341,
+          398
+        ],
+        [
+          323,
+          398
+        ],
+        [
+          307,
+          397
+        ],
+        [
+          298,
+          351
+        ],
+        [
+          307,
+          302
+        ],
+        [
+          310,
+          273
+        ],
+        [
+          309,
+          199
+        ]
+      ]
+    },
+    "9": {
+      "extent": "partial",
+      "start": [
+        734,
+        870
+      ],
+      "finish": [
+        572,
+        159
+      ],
+      "numberedStrokeAnchors": [
+        [
+          735,
+          870
+        ],
+        [
+          655,
+          485
+        ],
+        [
+          572,
+          159
+        ]
+      ],
+      "observation": "The lower route and adjacent lines cross on the scan. Comparison requires an independent reading at the crossing. The numeral alone does not determine the continuation."
+    },
+    "3": {
+      "extent": "partial",
+      "numberedStrokeAnchors": [
+        [
+          563,
+          946
+        ],
+        [
+          510,
+          590
+        ],
+        [
+          394,
+          280
+        ]
+      ]
+    },
+    "4": {
+      "extent": "partial",
+      "numberedStrokeAnchors": [
+        [
+          568,
+          946
+        ],
+        [
+          553,
+          611
+        ],
+        [
+          429,
+          220
+        ]
+      ]
+    }
+  },
+  "contemporary": {
+    "4": {
+      "8": {
+        "number": "7",
+        "stations": [
+          [
+            464,
+            881
+          ],
+          [
+            319,
+            651
+          ],
+          [
+            280,
+            614
+          ],
+          [
+            247,
+            565
+          ],
+          [
+            137,
+            465
+          ],
+          [
+            33,
+            378
+          ],
+          [
+            66,
+            296
+          ]
+        ],
+        "fifthPitchOptions": [
+          [
+            [
+              137,
+              465
+            ],
+            [
+              94,
+              433
+            ],
+            [
+              75,
+              406
+            ],
+            [
+              33,
+              378
+            ]
+          ],
+          [
+            [
+              137,
+              465
+            ],
+            [
+              116,
+              487
+            ],
+            [
+              103,
+              489
+            ],
+            [
+              87,
+              453
+            ],
+            [
+              75,
+              406
+            ],
+            [
+              33,
+              378
+            ]
+          ]
+        ]
+      },
+      "7": {
+        "number": "4",
+        "numberedFoot": [
+          326,
+          646
+        ],
+        "finish": [
+          51,
+          253
+        ],
+        "extent": "partial",
+        "observation": "A green line continues below the lowest printed 4. The featured foot and local 4 are distinct."
+      },
+      "6": {
+        "number": "4",
+        "numberedFoot": [
+          689,
+          491
+        ],
+        "finish": [
+          393,
+          208
+        ],
+        "extent": "partial"
+      }
+    },
+    "8": {
+      "8": {
+        "number": "6",
+        "stations": [
+          [
+            549,
+            904
+          ],
+          [
+            476,
+            591
+          ],
+          [
+            299,
+            295
+          ],
+          [
+            251,
+            286
+          ],
+          [
+            169,
+            174
+          ]
+        ],
+        "points": [
+          [
+            549,
+            904
+          ],
+          [
+            551,
+            878
+          ],
+          [
+            543,
+            831
+          ],
+          [
+            524,
+            777
+          ],
+          [
+            505,
+            741
+          ],
+          [
+            495,
+            708
+          ],
+          [
+            479,
+            684
+          ],
+          [
+            477,
+            649
+          ],
+          [
+            477,
+            591
+          ],
+          [
+            475,
+            569
+          ],
+          [
+            455,
+            537
+          ],
+          [
+            441,
+            507
+          ],
+          [
+            421,
+            445
+          ],
+          [
+            391,
+            403
+          ],
+          [
+            358,
+            364
+          ],
+          [
+            322,
+            321
+          ],
+          [
+            299,
+            295
+          ],
+          [
+            288,
+            300
+          ],
+          [
+            271,
+            286
+          ],
+          [
+            251,
+            286
+          ],
+          [
+            229,
+            267
+          ],
+          [
+            205,
+            255
+          ],
+          [
+            177,
+            240
+          ],
+          [
+            165,
+            226
+          ],
+          [
+            157,
+            199
+          ],
+          [
+            169,
+            174
+          ]
+        ]
+      },
+      "7": {
+        "number": "8",
+        "stations": [
+          [
+            446,
+            755
+          ],
+          [
+            388,
+            496
+          ],
+          [
+            241,
+            253
+          ],
+          [
+            205,
+            245
+          ],
+          [
+            137,
+            153
+          ]
+        ],
+        "points": [
+          [
+            446,
+            755
+          ],
+          [
+            449,
+            735
+          ],
+          [
+            443,
+            694
+          ],
+          [
+            427,
+            646
+          ],
+          [
+            411,
+            616
+          ],
+          [
+            403,
+            596
+          ],
+          [
+            390,
+            572
+          ],
+          [
+            389,
+            525
+          ],
+          [
+            388,
+            496
+          ],
+          [
+            386,
+            477
+          ],
+          [
+            371,
+            452
+          ],
+          [
+            353,
+            418
+          ],
+          [
+            345,
+            382
+          ],
+          [
+            320,
+            350
+          ],
+          [
+            285,
+            305
+          ],
+          [
+            258,
+            269
+          ],
+          [
+            241,
+            253
+          ],
+          [
+            233,
+            253
+          ],
+          [
+            219,
+            245
+          ],
+          [
+            205,
+            245
+          ],
+          [
+            181,
+            232
+          ],
+          [
+            156,
+            214
+          ],
+          [
+            136,
+            203
+          ],
+          [
+            129,
+            189
+          ],
+          [
+            127,
+            170
+          ],
+          [
+            137,
+            153
+          ]
+        ]
+      },
+      "6": {
+        "number": "8",
+        "numberedFoot": [
+          719,
+          465
+        ],
+        "stations": [
+          [
+            719,
+            465
+          ],
+          [
+            672,
+            367
+          ],
+          [
+            598,
+            235
+          ],
+          [
+            569,
+            237
+          ],
+          [
+            490,
+            128
+          ]
+        ],
+        "extent": "partial",
+        "observation": "The left and upper variations have separate route ink. The pictured catalogue variants require independent resolution."
+      }
+    },
+    "15": {
+      "6": {
+        "number": "15",
+        "extent": "partial",
+        "colour": "orange",
+        "visibleNumbers": [
+          [
+            770,
+            349
+          ],
+          [
+            733,
+            282
+          ],
+          [
+            716,
+            200
+          ]
+        ],
+        "printedGrades": [
+          "A2+",
+          "A3",
+          "A4"
+        ]
+      },
+      "7": {
+        "number": "15",
+        "extent": "partial",
+        "colour": "orange",
+        "visibleNumbers": [
+          [
+            693,
+            485
+          ],
+          [
+            602,
+            267
+          ],
+          [
+            578,
+            117
+          ]
+        ],
+        "printedGrades": [
+          "A2+",
+          "A3",
+          "A4"
+        ]
+      },
+      "variant": "15.a"
+    }
+  },
+  "registrationControls": {
+    "10": {
+      "name": "Normal",
+      "historic": "3",
+      "featured": "5"
+    },
+    "11": {
+      "name": "Lunática",
+      "historic": "4",
+      "featured": "4"
+    }
+  }
+}
