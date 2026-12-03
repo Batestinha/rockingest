@@ -247,6 +247,15 @@ modern photo caused the progress report to mark Revelação fully checked.
 This failed acceptance. The source-reader test issued zero deliveries.
 [Original panels, ordinary progress and the failed coverage check](evidence/cabo-ravina-composite-counterexample-2026-12-03.json).
 
+The repaired reader attached the uncertain historical key to each plausible
+climb using its number and the source gallery title. Two fresh uploads
+reproduced the four views of Linha de tiro. The independent database check
+completed the modern views of routes 13, 14 and 15 and found that all three
+still carried a hold for their historical photo. Each hold identified the
+original, panel and printed key. The source-reader exercise identified 16
+climbs and issued zero receiver deliveries.
+[Corrected progress and original-pixel checks](evidence/cabo-ravina-composite-coverage-repair-2026-12-03.json).
+
 The independent Cabo census read 40 frozen sector pages. The two languages
 agreed on 596 table rows and the order of 383 gallery placements across 20
 sectors. Sixteen rows repeated a number within the same subsector. Names,
