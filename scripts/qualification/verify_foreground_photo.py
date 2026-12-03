@@ -21,9 +21,19 @@ from compare_foreground_guide import (
 )
 
 
-def read(origin, path, token, ca, limit):
+def read(origin, path, token, ca, limit, *, follow_redirects=True):
     request=urllib.request.Request(origin+path,headers={"authorization":"Bearer "+token.read_text().strip()})
-    with urllib.request.urlopen(request,context=ssl.create_default_context(cafile=ca),timeout=25) as response:
+    context=ssl.create_default_context(cafile=ca)
+    if follow_redirects:
+        opened=urllib.request.urlopen(request,context=context,timeout=25)
+    else:
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self,*_args):
+                return None
+
+        opener=urllib.request.build_opener(NoRedirect,urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=context))
+        opened=opener.open(request,timeout=25)
+    with opened as response:
         data=response.read(limit+1)
     if len(data)>limit:
         raise ValueError("receiver response exceeds bound")
@@ -135,9 +145,9 @@ def published_image(args, by_id, rec, cleaned, frame, hand, ref, expected_size, 
                 documentedSections=sections,optionalFinishes=finishes)
 
 
-def inspect(args):
+def inspect(args, *, read_peer=read):
     ref=registered_reference(args.gold,args.pdf,getattr(args,'copy_receipt',None))
-    raw=read(args.owner,"/v1/climbing/sources/"+args.source+"/assembly-snapshot",args.owner_token,args.owner_ca,32*1024**2)
+    raw=read_peer(args.owner,"/v1/climbing/sources/"+args.source+"/assembly-snapshot",args.owner_token,args.owner_ca,32*1024**2)
     if args.snapshot_output:
         with args.snapshot_output.open("xb") as target:
             target.write(raw)
@@ -160,7 +170,7 @@ def inspect(args):
         args.received_assets.mkdir(exist_ok=False)
     @lru_cache(maxsize=12)
     def fetch(origin, path, token, ca, limit):
-        data=read(origin,path,token,ca,limit)
+        data=read_peer(origin,path,token,ca,limit)
         if args.received_assets:
             sha=hashlib.sha256(data).hexdigest()
             if path.rsplit("/",1)[-1]!=sha:

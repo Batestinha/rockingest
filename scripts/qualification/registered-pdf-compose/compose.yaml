@@ -1,0 +1,43 @@
+name: ${QUALIFICATION_PROJECT:?Set a unique qualification project}
+
+services:
+  worker:
+    profiles: [registered-pdf]
+    image: ${QUALIFICATION_ENGINE_IMAGE:?Set the isolated engine image}
+    pull_policy: never
+    init: true
+    restart: "on-failure:5"
+    command: [python, -B, -m, rockingest_engine.main]
+    env_file: ${QUALIFICATION_WORKER_ENV:?Set the isolated worker environment file}
+    environment:
+      ROCKINGEST_DETERMINISTIC_IMPORTS: qualification
+      ENGINE_EVIDENCE_DIR: /qualification/evidence
+    volumes:
+      - ${QUALIFICATION_EVIDENCE_DIR:?Set the isolated evidence directory}:/qualification/evidence:rw,z
+      - ${QUALIFICATION_WORKER_SETTINGS:?Set the isolated worker settings directory}:/qualification/worker:ro,z
+    ports:
+      - "127.0.0.1:${QUALIFICATION_WORKER_PORT:?Set a vacant local qualification port}:4105"
+    networks: [qualification]
+
+  verifier:
+    profiles: [registered-pdf]
+    image: ${QUALIFICATION_ENGINE_IMAGE:?Set the isolated engine image}
+    pull_policy: never
+    init: true
+    restart: "on-failure:5"
+    command: [python, -B, /qualification/readers/unattended_registered_pdf.py, --config, /qualification/verifier/config.json]
+    env_file: ${QUALIFICATION_VERIFIER_ENV:?Set the isolated verifier environment file}
+    environment:
+      ROCKINGEST_DETERMINISTIC_IMPORTS: qualification
+      ENGINE_EVIDENCE_DIR: /qualification/evidence
+    volumes:
+      - ${QUALIFICATION_EVIDENCE_DIR:?Set the isolated evidence directory}:/qualification/evidence:ro,z
+      - ${QUALIFICATION_READER_DIR:?Set the candidate scripts/qualification directory}:/qualification/readers:ro,z
+      - ${QUALIFICATION_VERIFIER_SETTINGS:?Set the verifier configuration, references and credential directory}:/qualification/verifier:ro,z
+      - ${QUALIFICATION_VERIFIER_STATE:?Set the private durable verifier state directory}:/qualification/state:rw,z
+    networks: [qualification]
+
+networks:
+  qualification:
+    external: true
+    name: ${QUALIFICATION_NETWORK:?Set the isolated qualification network}

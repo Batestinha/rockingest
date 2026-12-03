@@ -22,26 +22,37 @@ def save(path, value):
         out.write('\n')
 
 
+def reader_status(db, version):
+    edition=db.execute('SELECT source_id,sha256,current FROM versions WHERE id=%s',(version,)).fetchone()
+    if not edition or not edition['current']:
+        raise ValueError('The selected edition is missing or retired')
+    runs=db.execute("""SELECT id,input->>'step' step,state,outcome,updated_at FROM source_import_runs
+        WHERE version_id=%s AND state<>'superseded'
+        AND input->>'step' IN ('discover','numbered_pdf','pdf_publication','publication:numbered PDF')""",
+        (version,)).fetchall()
+    by_step={run['step']:run for run in runs}
+    if len(by_step)!=len(runs):
+        raise ValueError('Multiple current jobs claim the same PDF import step')
+    for run in runs:
+        if run['state']=='blocked' and run['step']!='publication:numbered PDF':
+            raise ValueError(f"{run['step']} held: {run['outcome'].get('reason')}")
+    completed=by_step.get('numbered_pdf')
+    publication=by_step.get('publication:numbered PDF')
+    if completed and completed['state']=='completed' and publication:
+        copy=db.execute('SELECT receipt FROM source_copy_receipts WHERE version_id=%s',(version,)).fetchone()
+        if not copy:
+            raise ValueError('Registered edition has no RockDB archive receipt')
+        return edition,completed,publication,copy['receipt']
+    return None
+
+
 def await_reader(version, deadline):
     """Wait for the ordinary worker. A reader hold and an unpublished drawing have different outcomes."""
     while True:
         with connect() as db:
-            edition=db.execute('SELECT source_id,sha256,current FROM versions WHERE id=%s',(version,)).fetchone()
-            if not edition or not edition['current']:
-                raise ValueError('The selected edition is missing or retired')
-            runs=db.execute("""SELECT input->>'step' step,state,outcome FROM source_import_runs
-                WHERE version_id=%s AND state<>'superseded'
-                AND input->>'step' IN ('discover','numbered_pdf','pdf_publication','publication:numbered PDF')""",
-                (version,)).fetchall()
-            for run in runs:
-                if run['state']=='blocked' and run['step']!='publication:numbered PDF':
-                    raise ValueError(f"{run['step']} held: {run['outcome'].get('reason')}")
-            completed=next((r for r in runs if r['step']=='numbered_pdf' and r['state']=='completed'),None)
-            if completed and any(r['step']=='publication:numbered PDF' for r in runs):
-                copy=db.execute('SELECT receipt FROM source_copy_receipts WHERE version_id=%s',(version,)).fetchone()
-                if not copy:
-                    raise ValueError('Registered edition has no RockDB archive receipt')
-                return edition,completed['outcome']['artifacts'],copy['receipt']
+            if status := reader_status(db,version):
+                edition,completed,_,receipt=status
+                return edition,completed['outcome']['artifacts'],receipt
         remaining=deadline-time.monotonic()
         if remaining<=0:
             raise TimeoutError('Owner publication was still pending at the observer deadline')
