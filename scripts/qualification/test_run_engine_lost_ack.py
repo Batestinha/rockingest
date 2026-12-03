@@ -1,3 +1,5 @@
+from contextlib import redirect_stderr
+import io
 import json
 import os
 from pathlib import Path
@@ -5,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -35,7 +38,9 @@ OUTBOX = {
 
 
 def selection(**overrides):
-    return SimpleNamespace(**({"source_sha256": SOURCE_SHA, "source_version_id": None, "climb_id": None} | overrides))
+    return SimpleNamespace(**({
+        "source_sha256": SOURCE_SHA, "source_version_id": None, "climb_id": None, "fault_timeout_seconds": 2,
+    } | overrides))
 
 
 def response(status=201, path="/v1/climbing/climb-deliveries"):
@@ -128,7 +133,7 @@ signal.pause()
 
         def launch(command, **kwargs):
             child = [sys.executable, "-c", self.worker_script, command[-1]] if not workers else [
-                sys.executable, "-c", "raise SystemExit(23)"]
+                sys.executable, "-c", "import time; time.sleep(0.9); raise SystemExit(23)"]
             worker = real_popen(child, **kwargs)
             workers.append(worker)
             self.addCleanup(qualification.stop_worker, worker)
@@ -151,7 +156,7 @@ signal.pause()
             with (patch.object(qualification.subprocess, "Popen", side_effect=launch) as popen,
                   patch.object(qualification, "verify_boundary", side_effect=verify)):
                 with self.assertRaisesRegex(RuntimeError, r"restarted engine .* exited \(status 23\)"):
-                    qualification.supervise(selection(), marker)
+                    qualification.supervise(selection(fault_timeout_seconds=0.8), marker)
                 self.assertEqual(popen.call_count, 2)
                 first, second = popen.call_args_list
                 self.assertEqual(first.kwargs["env"], second.kwargs["env"])
@@ -181,6 +186,80 @@ signal.pause()
             marker.seek(0)
             self.assertEqual([json.loads(line)["event"] for line in marker], ["armed"])
 
+    def observe_failure(self, bootstrap, timeout, message):
+        real_popen = subprocess.Popen
+        workers = []
+
+        def launch(command, **kwargs):
+            worker = real_popen([sys.executable, "-c", bootstrap, command[-1]], **kwargs)
+            self.addCleanup(qualification.stop_worker, worker)
+            workers.append(worker)
+            return worker
+
+        with (tempfile.TemporaryFile(mode="w+", encoding="utf-8") as marker,
+              patch.object(qualification.subprocess, "Popen", side_effect=launch) as popen,
+              patch.object(qualification, "verify_boundary") as verify):
+            started = time.monotonic()
+            with self.assertRaisesRegex(RuntimeError, message):
+                qualification.supervise(selection(fault_timeout_seconds=timeout), marker)
+            elapsed = time.monotonic() - started
+            popen.assert_called_once()
+            verify.assert_not_called()
+            self.assertIsNotNone(workers[0].poll())
+            marker.seek(0)
+            armed, failure = (json.loads(line) for line in marker)
+            self.assertEqual(armed["event"], "armed")
+            self.assertEqual(armed["workerPid"], workers[0].pid)
+            self.assertEqual(failure["workerPid"], workers[0].pid)
+            return elapsed, failure
+
+    def test_silent_live_worker_times_out_without_restart(self):
+        elapsed, failure = self.observe_failure(
+            "import signal; signal.pause()", 0.3, "no fault witness before the observation deadline"
+        )
+        self.assertLess(elapsed, 2)
+        self.assertEqual(failure["event"], "fault_timeout")
+        self.assertEqual(failure["timeoutSeconds"], 0.3)
+        self.assertIn("no fault witness", failure["reason"])
+
+    def test_unterminated_event_times_out_even_with_more_bytes_arriving(self):
+        elapsed, failure = self.observe_failure(
+            """
+import os, sys, time
+fd = int(sys.argv[1])
+while True:
+    os.write(fd, b"{")
+    time.sleep(0.02)
+""",
+            0.3,
+            "incomplete fault witness before the observation deadline",
+        )
+        self.assertLess(elapsed, 2)
+        self.assertEqual(failure["event"], "fault_timeout")
+        self.assertEqual(failure["timeoutSeconds"], 0.3)
+        self.assertIn("incomplete fault witness", failure["reason"])
+
+    def test_worker_closing_pipe_while_alive_fails_before_deadline(self):
+        elapsed, failure = self.observe_failure(
+            "import os, signal, sys; os.close(int(sys.argv[1])); signal.pause()",
+            5,
+            "closed the fault witness pipe while still running",
+        )
+        self.assertLess(elapsed, 2)
+        self.assertEqual(failure["event"], "fault_observation_failed")
+        self.assertIn("while still running", failure["reason"])
+
+    def test_invalid_fault_timeouts_are_rejected_before_startup(self):
+        for value in ("0", "-1", "inf", "nan"):
+            argv = ["agent", "--source-sha256", SOURCE_SHA, "--marker", "unused.jsonl", "--fault-timeout-seconds", value]
+            with (self.subTest(value=value), patch.object(sys, "argv", argv),
+                  patch.object(qualification, "guarded_database") as guard, redirect_stderr(io.StringIO()) as stderr):
+                with self.assertRaises(SystemExit) as failure:
+                    qualification.main()
+                self.assertEqual(failure.exception.code, 2)
+                self.assertIn("requires a finite positive number", stderr.getvalue())
+                guard.assert_not_called()
+
     def test_unexpected_first_exit_does_not_restart(self):
         real_popen = subprocess.Popen
 
@@ -193,7 +272,10 @@ signal.pause()
                 qualification.supervise(selection(), marker)
             popen.assert_called_once()
             marker.seek(0)
-            self.assertEqual([json.loads(line)["event"] for line in marker], ["armed"])
+            armed, failed = (json.loads(line) for line in marker)
+            self.assertEqual(armed["event"], "armed")
+            self.assertEqual(failed["event"], "fault_observation_failed")
+            self.assertIn("status 17", failed["reason"])
 
     def test_main_preserves_existing_marker(self):
         with tempfile.TemporaryDirectory() as directory:

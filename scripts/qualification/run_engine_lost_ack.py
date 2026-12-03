@@ -9,16 +9,21 @@ start before upload. --source-version-id and --climb-id can narrow the match.
 import argparse
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import re
+import selectors
 import signal
 import subprocess
 import sys
 import threading
+import time
 from uuid import UUID
 
 
+DEFAULT_FAULT_TIMEOUT_SECONDS = 7200
+MAX_FAULT_EVENT_BYTES = 128 * 1024
 IDENTITY = ("idempotencyKey", "climbId", "revisionId", "revision", "operation")
 
 
@@ -149,6 +154,47 @@ def append_event(marker, name, **details):
     os.fsync(marker.fileno())
 
 
+def read_fault_event(fd, deadline):
+    buffer = bytearray()
+    with selectors.DefaultSelector() as selector:
+        selector.register(fd, selectors.EVENT_READ)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                reason = "incomplete fault witness" if buffer else "no fault witness"
+                raise TimeoutError(f"{reason} before the observation deadline")
+            if not selector.select(min(remaining, 60)) or time.monotonic() >= deadline:
+                continue
+            # Read available bytes. A partial write must not block waiting for a newline.
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                raise EOFError("fault witness pipe closed before a complete event")
+            buffer.extend(chunk)
+            if len(buffer) > MAX_FAULT_EVENT_BYTES:
+                raise RuntimeError("fault witness exceeds the event size limit")
+            end = buffer.find(b"\n")
+            if end >= 0:
+                return json.loads(buffer[:end])
+
+
+def await_fault_event(pipe, worker, marker, timeout, deadline):
+    try:
+        return read_fault_event(pipe.fileno(), deadline)
+    except TimeoutError as error:
+        append_event(marker, "fault_timeout", workerPid=worker.pid, timeoutSeconds=timeout, reason=str(error))
+        raise RuntimeError(f"engine {worker.pid}: {error} ({timeout:g}s)") from None
+    except EOFError as error:
+        # A normal child exit can close the pipe just before its process status becomes available.
+        try:
+            status = worker.wait(timeout=max(0, min(0.1, deadline - time.monotonic())))
+        except subprocess.TimeoutExpired:
+            reason = f"engine {worker.pid} closed the fault witness pipe while still running"
+        else:
+            reason = f"engine {worker.pid} exited before the fault (status {status})"
+        append_event(marker, "fault_observation_failed", workerPid=worker.pid, reason=f"{reason}: {error}")
+        raise RuntimeError(reason) from None
+
+
 def stop_worker(worker):
     if worker is not None and worker.poll() is None:
         worker.terminate()
@@ -165,17 +211,16 @@ def supervise(args, marker):
     read_fd, write_fd = os.pipe()
     command = [sys.executable, "-B", str(Path(__file__).resolve()), *sys.argv[1:], "--worker-fd", str(write_fd)]
     try:
-        with os.fdopen(read_fd, encoding="utf-8") as pipe:
+        with os.fdopen(read_fd, "rb") as pipe:
             try:
                 worker = subprocess.Popen(command, env=env, pass_fds=(write_fd,))
             finally:
                 os.close(write_fd)
+            timeout = args.fault_timeout_seconds
+            deadline = time.monotonic() + timeout
             append_event(marker, "armed", workerPid=worker.pid, sourceSha256=args.source_sha256,
-                         sourceVersionId=args.source_version_id, climbId=args.climb_id)
-            line = pipe.readline(131073)
-        if not line:
-            raise RuntimeError(f"engine {worker.pid} exited before the fault (status {worker.wait()})")
-        event = json.loads(line)
+                         sourceVersionId=args.source_version_id, climbId=args.climb_id, timeoutSeconds=timeout)
+            event = await_fault_event(pipe, worker, marker, timeout, deadline)
         if event["workerPid"] != worker.pid or worker.poll() is not None:
             raise RuntimeError(f"engine {worker.pid} was unavailable at the reported fault (status {worker.poll()})")
         producer = verify_boundary(event)
@@ -201,10 +246,14 @@ def main():
     parser.add_argument("--source-version-id", type=UUID, help="narrow the fault to a registered edition")
     parser.add_argument("--climb-id", help="narrow the fault to one climb")
     parser.add_argument("--marker", type=Path, required=True, help="new JSONL witness file")
+    parser.add_argument("--fault-timeout-seconds", type=float, default=DEFAULT_FAULT_TIMEOUT_SECONDS,
+                        help="maximum wait for a complete fault witness (default %(default)s seconds)")
     parser.add_argument("--worker-fd", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not re.fullmatch(r"[a-f0-9]{64}", args.source_sha256):
         parser.error("--source-sha256 requires 64 lowercase hexadecimal characters")
+    if not math.isfinite(args.fault_timeout_seconds) or args.fault_timeout_seconds <= 0:
+        parser.error("--fault-timeout-seconds requires a finite positive number")
     if args.source_version_id is not None:
         args.source_version_id = str(args.source_version_id)
     if args.worker_fd is not None:
