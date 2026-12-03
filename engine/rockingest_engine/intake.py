@@ -15,11 +15,34 @@ def fail(code, status=409):
     raise HTTPException(status, detail={'error': code, 'message': code.replace('_', ' ')})
 
 
+def restore_website_root(db, source, url):
+    # Older archive registrations could keep only the canonical identity and
+    # inherit the page-scope default without a stored start URL.
+    return db.execute("""UPDATE sources s SET url=%s,scope='website'
+        WHERE s.id=%s AND s.identity=%s AND s.kind='web' AND s.retired_at IS NULL
+          AND s.url IS NULL AND s.scope='page' AND s.parent_id IS NULL AND s.origin_url IS NULL
+          AND s.url_aliases='[]'::jsonb
+          AND EXISTS (SELECT 1 FROM versions v WHERE v.source_id=s.id AND v.current
+                      AND v.media_type='application/zip' AND v.capture_closed
+                      AND v.original_blob=v.sha256 AND v.sha256 ~ '^[0-9a-f]{64}$'
+                      AND NOT EXISTS (SELECT 1 FROM units u WHERE u.version_id=v.id AND u.kind=%s))
+          AND NOT EXISTS (SELECT 1 FROM sources other WHERE other.id<>s.id AND other.kind='web'
+                          AND other.retired_at IS NULL AND other.scope='website'
+                          AND (other.url=%s OR other.url_aliases ? %s))
+        RETURNING s.*""", (url,source['id'],f'web:{url}:website',WEBSITE_ALIAS,url,url)).fetchone() or source
+
+
 def accept(db, actor, identity, kind, name, *, url=None, scope='page', monitoring=None,
            original=None, media=None, parent=None, origin=None, web_recipe=None, reuse_page_pdf=False):
     # Serialize duplicate concurrent intake before publishing any workflow.
     db.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s,0))', (identity,))
     prior = db.execute('SELECT * FROM sources WHERE identity=%s', (identity,)).fetchone()
+    if (prior and kind=='web' and prior['kind']=='web' and web_recipe and scope=='website' and url
+            and prior['url'] is None and prior['scope']=='page' and not prior['retired_at']
+            and identity==f'web:{url}:website'):
+        from .web_inventory import website_root
+        if url==website_root(url):
+            prior=restore_website_root(db,prior,url)
     if not prior and reuse_page_pdf:
         prior=db.execute("""SELECT s.* FROM sources s JOIN versions v ON v.source_id=s.id AND v.current
             WHERE s.identity=%s AND s.retired_at IS NULL AND v.media_type='application/pdf' AND v.sha256 IS NOT NULL""",
