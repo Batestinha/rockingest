@@ -41,6 +41,7 @@ from website_hardware_routes import recover_hardware_face
 from website_plate_evidence import refine_plates, standalone_boulders
 from website_station_branches import recover_branches
 from website_graded_joins import recover_graded_joins
+from website_boulder_exits import recover_common_exits
 from website_grade_intervals import register_grade_intervals, stage_interval_grades
 from website_station_spans import register_station_spans
 from website_unnamed import check_names, name_evidence
@@ -562,9 +563,10 @@ def run(args):
         observed,shared=observed_rocks([d for _,d in docs],checked,plates,sheets,named_boulders,photographed,original_rgb)
         for face in observed:
             recover_hardware_face(plates[face["slot"]],face,original_rgb)
-        station_slots=set(register_station_spans(checked,plates))|set(register_grade_intervals(checked,plates))
+        recovered_slots = set(register_station_spans(checked,plates))|set(register_grade_intervals(checked,plates))
+        recovered_slots.update(recover_common_exits(checked,plates,original_rgb))
         if args.photo_audit_dir:
-            for slot in sorted(station_slots):
+            for slot in sorted(recovered_slots):
                 reading=plates[slot]["reading"]
                 (args.photo_audit_dir/f"slot-{slot:02d}.json").write_text(json.dumps(reading,ensure_ascii=False)+"\n")
         for item in inventory:
@@ -717,7 +719,8 @@ def run(args):
                         db,version,image_unit,e,subject,photo,ref,proof,counts,fields_for))
                     continue
                 span_grade = cite["locator"].get("stationSpanProof",{}).get("photographedGrade")
-                grade = span_grade or grades.get(ref["label"])
+                common_grade = cite["locator"].get("commonExitProof",{}).get("photographedGrade")
+                grade = common_grade or span_grade or grades.get(ref["label"])
                 if grade:
                     left, top, right, bottom = grade["box"]
                     reading = semantics.citation(photo, grade["grade"], {"x":left,"y":top,"width":right-left,"height":bottom-top})
@@ -728,7 +731,7 @@ def run(args):
                     keys = [grade_key(value) for value in (grade["grade"],ref["grade"],table_grades.get(subject) or "")]
                     # The verified printed span can have an uppercase OCR glyph
                     # for the same letter. Keep its literal photographic citation.
-                    photo_key,caption_key,table_key = [key.casefold() for key in keys] if span_grade else keys
+                    photo_key,caption_key,table_key = [key.casefold() for key in keys] if span_grade or common_grade else keys
                     if photo_key==caption_key==table_key:
                         if semantics.placeholder_grade(table_grades[subject]):
                             finding = {"kind":"unclear","printed":grade["grade"],"page":photo["number"]}
