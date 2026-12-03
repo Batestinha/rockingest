@@ -10,6 +10,7 @@ from uuid import UUID
 from rockingest_engine import blobs
 from rockingest_engine.db import connect
 from compare_foreground_guide import registered_reference
+from fetch_native_evidence import fetch_native_evidence
 from interrupted_foreground import INTERRUPTED_EMPTY, add_baseline_arguments, check_baseline_arguments
 from verify_foreground_photo import inspect as inspect_photos
 from verify_source_recordings import inspect as inspect_recordings
@@ -60,8 +61,11 @@ def main():
     parser.add_argument('--publication-timeout',type=int,default=48*3600)
     for key in ('gold','map-controls','output'):
         parser.add_argument('--'+key,type=Path,required=True)
-    parser.add_argument('--recordings',type=Path,required=True,
-                        help='JSONL atomically supplied by RockDev for the native-keys.json written by this audit')
+    native=parser.add_mutually_exclusive_group(required=True)
+    native.add_argument('--recordings',type=Path,
+                        help='Use a retained JSONL for the exact native-keys.json written by this audit')
+    native.add_argument('--fetch-native-evidence',action='store_true',
+                        help='Acquire the exact current RockDev recordings with the configured provider credential')
     parser.add_argument('--resume-photo-audit',action='store_true',help='Use the retained owner snapshot and photo measurements')
     for peer in ('owner','catalog','rockdev'):
         parser.add_argument('--'+peer,required=True)
@@ -99,12 +103,17 @@ def main():
         photos=inspect_photos(args)
         save(out/'photos.json',photos)
         save(out/'native-keys.json',publication_keys(photos))
-    while not args.recordings.is_file():
-        remaining=deadline-time.monotonic()
-        if remaining<=0:
-            raise TimeoutError('RockDev recording export was still pending at the observer deadline')
-        time.sleep(min(10,remaining))
-    tapes=inspect_recordings(args.gold,args.pdf,out/'photos.json',args.recordings)
+    recordings=args.recordings
+    if args.fetch_native_evidence:
+        recordings=out/'native-recordings.jsonl'
+        fetch_native_evidence(args.rockdev,args.rockdev_token,args.rockdev_ca,publication_keys(photos),recordings,deadline)
+    else:
+        while not recordings.is_file():
+            remaining=deadline-time.monotonic()
+            if remaining<=0:
+                raise TimeoutError('RockDev recording export was still pending at the observer deadline')
+            time.sleep(min(10,remaining))
+    tapes=inspect_recordings(args.gold,args.pdf,out/'photos.json',recordings)
     save(out/'native-score.json',tapes)
     command=[sys.executable,'-B',Path(__file__).with_name('verify_foreground_result.py'),
              '--gold',args.gold,'--pdf',args.pdf,'--baseline',args.baseline,'--copy-receipt',args.copy_receipt,

@@ -165,6 +165,7 @@ if __name__ == "__main__":
                 prep,={m['preparation']['verificationId'] for m in records[cid]['media'] if m.get('preparation')
                        and m['sha256']==view['cleaned'] and m['preparation']['originalSha256']==view['original']}
                 rows.append(dict(climbId=cid,number=entry['number'],passed=True,preparation=prep,originalSha256=view['original'],
+                                 cleanedSha256=view['cleaned'],
                                  publication={'revisionId':view['nativeRevision'],'sha256':view['publishedPngSha256']},
                                  nativeRecording={'recordingSha256':view['ownRecordingSha256']}))
         record_views(args.record_version,result['photoReferenceSha256'],rows,owner)
