@@ -100,6 +100,10 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                             traceRequirementId=proof,issues=[issue])
                 continue
             geometry=bindings.get((row["subjectId"],slot,number))
+            if geometry:
+                for line in photo.get("lines",[]):
+                    if line["label"]==number and line.get("stationEvidence"):
+                        view["itineraryStations"]=line["stationEvidence"]
             issues=[issue for issue in photo.get("sourceHolds",[]) if issue.get("label")==number]
             roster=photo.get("visibleRoster")
             visible=any(m.get("label")==number and (verified_number(m) or

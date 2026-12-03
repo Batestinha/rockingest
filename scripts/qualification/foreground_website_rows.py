@@ -34,6 +34,7 @@ from website_ascending_stations import add_dashed_drawing
 from website_description_sheets import bind_sheets
 from website_embedded_legend import bind_keys, register_scans, additional_views, scan_fields
 from website_pitch_variants import refine_featured
+from website_arrow_stations import recover_itineraries
 from website_sheet_annotations import apply_sheet_evidence
 from website_observed_rocks import observed_rocks
 from website_hardware_routes import recover_hardware_face
@@ -452,6 +453,7 @@ def run(args):
                 return np.asarray(image.convert("RGB"))
         refine_plates(plates,original_rgb,version=args.version_id)
         refine_featured(checked,plates,original_rgb)
+        recover_itineraries(checked,plates,original_rgb)
         readings["unresolvedLegends"].extend(bind_keys([d for _,d in docs],checked,plates,original_rgb,version=args.version_id))
         register_scans(checked,plates,original_rgb,version=args.version_id)
         inventory=inventory_rows(readings,args.sector_url)
@@ -617,6 +619,8 @@ def run(args):
                 for line in plate["reading"]["lines"]:
                     if line["label"]==ref["label"] and line.get("printedOptions"):
                         cite["locator"].update(printedPitchOptions=line["printedOptions"],printedGradeCell=ref["grade"])
+                    if line["label"]==ref["label"] and line.get("stationEvidence"):
+                        cite["locator"]["itineraryStations"]=line["stationEvidence"]
                 add_dashed_drawing(photo,plate["reading"],ref,marks,rgb,cite,values)
                 if "topo_line" in values:
                     geometry[(subject,slot,ref["label"])]=values["topo_line"]["geometry"]
