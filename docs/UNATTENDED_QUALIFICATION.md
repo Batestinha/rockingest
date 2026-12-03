@@ -151,6 +151,16 @@ wrong branch must stay unresolved. Another 49 climbs already had receipts
 and still needed verification on all expected views.
 [Station trial and retained per-climb ledger](evidence/cabo-espinhaco-station-branches-2026-12-03.json).
 
+The independent Cabo census read 40 frozen sector pages. The two languages
+agreed on 596 table rows and the order of 383 gallery placements across 20
+sectors. Sixteen rows repeated a number within the same subsector. Names,
+grades and route types help distinguish those entries. The frozen archive
+represented 339 placements, and the earlier Espinhaço supplement covered 17.
+Four versioned supplements captured the other 27 originals. Identifying
+the climbs, physical rocks and lines on those images remains part of the
+whole-source reference work.
+[Sector counts, repeated numbers and retained publisher originals](evidence/cabo-sector-gallery-reference-2026-12-03.json).
+
 Ravina's two frozen language pages linked the same public map. On 3
 December its KML contained a sector point, a parking point and an approach
 trail. The separately linked Google Earth view provided a camera position.

@@ -1,0 +1,525 @@
+{
+  "scope": "Independent reference census of published sector tables and ordered gallery placements in the frozen Cabo da Roca website.",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "sourceManifestSha256": "6b2d2b66f38af233ea399c284f144b4fed851c2aaa26bf94e93492301d0e3247",
+  "rawInventorySha256": "53292401e11aa2ef552186c9c4b8f4531c005966d70a116b9568899ebfe68aa8",
+  "sectorCount": 20,
+  "bilingualSectorPages": 40,
+  "tableRowsPerLanguage": 596,
+  "galleryPlacementsPerLanguage": 383,
+  "sourceBytesAccountedForByPlacement": {
+    "frozenOriginal": 339,
+    "earlierEspinhacoSupplement": 17,
+    "fourNewSupplements": 27,
+    "total": 383
+  },
+  "comparison": "The two languages agree on their route table identities and ordered gallery image identifiers across all 20 sectors. The census binds the visible gallery to its source HTML component and CMS row. Repeated numbers require a source-supported route identity.",
+  "earlierEspinhacoSupplement": {
+    "imageCount": 17,
+    "sha256": "90a553271c972125bd9bcfc71772c3ac91128302ad65c2f9a3e12f9fac74f0ab",
+    "evidence": "cabo-espinhaco-supplement-2026-11-29.json"
+  },
+  "newSupplements": [
+    {
+      "sector": "cinzentos",
+      "images": 6,
+      "path": "/home/sidecar/work/import-controls/cabo-qualification-20261129/cinzentos-gallery-supplement-v1.zip",
+      "sha256": "d5ee226ca0483edbe50d656eb035723e5f961fef909e58b226580f8f538dba7f",
+      "bytes": 682742
+    },
+    {
+      "sector": "ponta-atl%C3%A2ntica",
+      "images": 5,
+      "path": "/home/sidecar/work/import-controls/cabo-qualification-20261129/ponta-atlantica-gallery-supplement-v1.zip",
+      "sha256": "742feae3ef975282f103068d37e8fe19a1d58a86793c674d54d8db3238c3b17b",
+      "bytes": 4576431
+    },
+    {
+      "sector": "praia-da-ursa",
+      "images": 12,
+      "path": "/home/sidecar/work/import-controls/cabo-qualification-20261129/praia-da-ursa-gallery-supplement-v1.zip",
+      "sha256": "0319e98fd7f8d8273e87d18f6edcae8e52db121bc3cccb197b8a05cf4d903ae2",
+      "bytes": 1895449
+    },
+    {
+      "sector": "ursa",
+      "images": 4,
+      "path": "/home/sidecar/work/import-controls/cabo-qualification-20261129/ursa-gallery-supplement-v1.zip",
+      "sha256": "79f0923631e3822051176b71b8c23071f04f2374ae6f7b2f38ac9e6553574c8b",
+      "bytes": 694343
+    }
+  ],
+  "sectors": [
+    {
+      "sector": "aroeira",
+      "ptPageSha256": "51924dacdec75a85e8d34cde1dabbb616b1be074df05bfcefc0ad00ecd3bbaed",
+      "enPageSha256": "8a4c2e22714985349b003807bf69b63d5c2315eb28d4fef9b22a8dbe2f366163",
+      "rowsPerLanguage": 30,
+      "galleryPlacements": 21,
+      "inOriginalArchive": 21,
+      "inSupplements": 0,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "baia-assentiz",
+      "ptPageSha256": "1fe47155057346e2b0a698720d3a94aecee1411b584344446e0a550bcc9d3e1a",
+      "enPageSha256": "069e167561640facef9c15a9a5ccd0c8c34e2aa8ddb5e9b08700256a6c62ffd2",
+      "rowsPerLanguage": 18,
+      "galleryPlacements": 12,
+      "inOriginalArchive": 12,
+      "inSupplements": 0,
+      "repeatedNumbers": [
+        {
+          "subsector": "Penedo do Boi",
+          "number": "1",
+          "rows": [
+            {
+              "name": "Cinc segons",
+              "grade": "6b",
+              "type": "Single"
+            },
+            {
+              "name": "Fenda do Boi",
+              "grade": "6b",
+              "type": "Single"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sector": "baia-das-quatro-pedras",
+      "ptPageSha256": "2bf478eb704401597ccfeacefcb8041c88f6669551cafd056c5f51f18c036736",
+      "enPageSha256": "b09e7fbc44ccbf14a77782429708790770cb4ecda71d9a99bbf949fa0a959802",
+      "rowsPerLanguage": 52,
+      "galleryPlacements": 23,
+      "inOriginalArchive": 23,
+      "inSupplements": 0,
+      "repeatedNumbers": [
+        {
+          "subsector": "Sector Maminhas",
+          "number": "2",
+          "rows": [
+            {
+              "name": "?",
+              "grade": "?",
+              "type": "Single"
+            },
+            {
+              "name": "?",
+              "grade": "?",
+              "type": "Single"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sector": "baia-dos-naufragos",
+      "ptPageSha256": "8afd4a15c97f3e016297082647e0bf80b91d9bbcc7c244dc152d49c87693a936",
+      "enPageSha256": "3aa4cb5420a1668498313589c7c0ca393c04322d25bd4efa24edc055f0191641",
+      "rowsPerLanguage": 24,
+      "galleryPlacements": 9,
+      "inOriginalArchive": 9,
+      "inSupplements": 0,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "baia-estreita",
+      "ptPageSha256": "450e9a98a66b5c2ed43f5ddc2956dc705dbf92e1925aced8fb0bce214de8f7c6",
+      "enPageSha256": "ffa02d84851fb0bac170ee99b833a936a9f90f9cc75021b2b644dcab9a6fc64f",
+      "rowsPerLanguage": 20,
+      "galleryPlacements": 14,
+      "inOriginalArchive": 14,
+      "inSupplements": 0,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "baia-terror",
+      "ptPageSha256": "45f57033b458ebd66e9e4eef6b726d405667df01bcfa08663862f148fe113cb9",
+      "enPageSha256": "7eebad72e38edfc54d284321e1214171f4f82f5fca29a7c55f0164b111bbd815",
+      "rowsPerLanguage": 13,
+      "galleryPlacements": 20,
+      "inOriginalArchive": 20,
+      "inSupplements": 0,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "cinzentos",
+      "ptPageSha256": "832497f68a56364b93ec7e46553b2637537dbb430799fd6ddd64e8c0528986ab",
+      "enPageSha256": "7c7c8e136846add7860fcdcfe2793d6b48db8122ca02d6dd119a80460952a4ae",
+      "rowsPerLanguage": 21,
+      "galleryPlacements": 31,
+      "inOriginalArchive": 25,
+      "inSupplements": 6,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "espinhaco",
+      "ptPageSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+      "enPageSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+      "rowsPerLanguage": 101,
+      "galleryPlacements": 43,
+      "inOriginalArchive": 26,
+      "inSupplements": 17,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "figueira-do-guincho",
+      "ptPageSha256": "37d66ebc4c659715618de12c502f10f1cb911bc010c881d45f10f47ef86a14f2",
+      "enPageSha256": "abb5b7129e98b4cfd8291ea906ed6a7333b10f4ccc2354ec6f3cd6e1ffa29207",
+      "rowsPerLanguage": 37,
+      "galleryPlacements": 13,
+      "inOriginalArchive": 13,
+      "inSupplements": 0,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "noiva",
+      "ptPageSha256": "88e333f086de3f356a72417381770d070e8b302e562a95b52568cc7770253813",
+      "enPageSha256": "aaa03d7dd42d8d823fbd7c1c7a77e85474a21b613ce1940d3414bfc4fb8a9d31",
+      "rowsPerLanguage": 16,
+      "galleryPlacements": 12,
+      "inOriginalArchive": 12,
+      "inSupplements": 0,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "pedra-alvidrar",
+      "ptPageSha256": "f68749fcbff6338de999bc091427794db5fcc8556a22504e9f5717f6402aabe4",
+      "enPageSha256": "0f856de89ddb292e3de4243b2545d4f186a79d740a23b48830ec409461a1f8cd",
+      "rowsPerLanguage": 3,
+      "galleryPlacements": 8,
+      "inOriginalArchive": 8,
+      "inSupplements": 0,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "ponta-atl%C3%A2ntica",
+      "ptPageSha256": "aeffbe822775d736ac3759459aa03a1b556953dd62817cc45ace0ae49365edb7",
+      "enPageSha256": "14c414cb3832faef5522e5f4c0224198f119f6242dfb7e904a405e445a5ef914",
+      "rowsPerLanguage": 62,
+      "galleryPlacements": 30,
+      "inOriginalArchive": 25,
+      "inSupplements": 5,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "ponta-do-assobio",
+      "ptPageSha256": "0858364cb86909fe0af59e1fe8cdb026598ecc8e18ef4cb061d5f90497a8b450",
+      "enPageSha256": "f3c0bdec92c0a55e2e0a0c669d4a3e1ad07e754b24e4e2199e5e7f80ac4b8a0a",
+      "rowsPerLanguage": 10,
+      "galleryPlacements": 7,
+      "inOriginalArchive": 7,
+      "inSupplements": 0,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "praia-da-ursa",
+      "ptPageSha256": "a9263018840d45313e519db42df2598647282d57fcf55edd1e69fe814e1f8761",
+      "enPageSha256": "965b2a100fbd7458f7958bacb7158efac1c6884a0093a35d8f0544d14e2299f5",
+      "rowsPerLanguage": 49,
+      "galleryPlacements": 37,
+      "inOriginalArchive": 25,
+      "inSupplements": 12,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "praia-do-cavalo",
+      "ptPageSha256": "fe8767edff226de8c89231c3d92747b5cb74b01ec01b89722d6d5a9be2c033a8",
+      "enPageSha256": "c522bc539d271fc963e80af63a2ec50b90186d67e235479e986186b2c88bbe27",
+      "rowsPerLanguage": 46,
+      "galleryPlacements": 18,
+      "inOriginalArchive": 18,
+      "inSupplements": 0,
+      "repeatedNumbers": [
+        {
+          "subsector": "Praia do Adraga",
+          "number": "1",
+          "rows": [
+            {
+              "name": "Arco da Praia da Adraga",
+              "grade": "?",
+              "type": "Boulder"
+            },
+            {
+              "name": "?",
+              "grade": "Proj.",
+              "type": "Boulder"
+            }
+          ]
+        },
+        {
+          "subsector": "Praia do Adraga",
+          "number": "2",
+          "rows": [
+            {
+              "name": "Arco da Praia da Adrga",
+              "grade": "?",
+              "type": "Boulder"
+            },
+            {
+              "name": "?",
+              "grade": "Proj.",
+              "type": "Boulder"
+            }
+          ]
+        },
+        {
+          "subsector": "Praia do Cavalo",
+          "number": "1",
+          "rows": [
+            {
+              "name": "Placa Negra da Descida",
+              "grade": "V+?",
+              "type": "Single"
+            },
+            {
+              "name": "Cacilheiro da Serra",
+              "grade": "7B",
+              "type": "Boulder"
+            }
+          ]
+        },
+        {
+          "subsector": "Praia do Cavalo",
+          "number": "2",
+          "rows": [
+            {
+              "name": "Fissura Larga",
+              "grade": "6a",
+              "type": "Single"
+            },
+            {
+              "name": "Sakana",
+              "grade": "6B+",
+              "type": "Boulder"
+            }
+          ]
+        },
+        {
+          "subsector": "Praia do Cavalo",
+          "number": "3",
+          "rows": [
+            {
+              "name": "À  direita da fissura larga",
+              "grade": "6a+",
+              "type": "Single"
+            },
+            {
+              "name": "Ponto Morto",
+              "grade": "7B",
+              "type": "Boulder"
+            }
+          ]
+        },
+        {
+          "subsector": "Praia do Cavalo",
+          "number": "4",
+          "rows": [
+            {
+              "name": "?",
+              "grade": "6a+",
+              "type": "Single"
+            },
+            {
+              "name": "Cavalo Dura (proj.)",
+              "grade": "Proj.",
+              "type": "Boulder"
+            }
+          ]
+        },
+        {
+          "subsector": "Praia do Cavalo",
+          "number": "5",
+          "rows": [
+            {
+              "name": "?",
+              "grade": "6a",
+              "type": "Single"
+            },
+            {
+              "name": "Cavalo Mata",
+              "grade": "7C+",
+              "type": "Boulder"
+            }
+          ]
+        },
+        {
+          "subsector": "Praia do Cavalo",
+          "number": "6",
+          "rows": [
+            {
+              "name": "?",
+              "grade": "6a+",
+              "type": "Single"
+            },
+            {
+              "name": "Cavaleiro Negro",
+              "grade": "8A+",
+              "type": "Boulder"
+            }
+          ]
+        },
+        {
+          "subsector": "Praia do Cavalo",
+          "number": "7",
+          "rows": [
+            {
+              "name": "?",
+              "grade": "6a",
+              "type": "Single"
+            },
+            {
+              "name": "Carne viva",
+              "grade": "7C",
+              "type": "Boulder"
+            }
+          ]
+        },
+        {
+          "subsector": "Praia do Cavalo",
+          "number": "8",
+          "rows": [
+            {
+              "name": "?",
+              "grade": "V",
+              "type": "Single"
+            },
+            {
+              "name": "Cavalo consome",
+              "grade": "7C+",
+              "type": "Boulder"
+            }
+          ]
+        },
+        {
+          "subsector": "Praia do Cavalo",
+          "number": "9",
+          "rows": [
+            {
+              "name": "?",
+              "grade": "V+",
+              "type": "Single"
+            },
+            {
+              "name": "Dente de Aires",
+              "grade": "8A+",
+              "type": "Boulder"
+            }
+          ]
+        },
+        {
+          "subsector": "Praia do Cavalo",
+          "number": "11",
+          "rows": [
+            {
+              "name": "Destroço",
+              "grade": "6b",
+              "type": "Single"
+            },
+            {
+              "name": "Buenos Aires",
+              "grade": "8A",
+              "type": "Boulder"
+            }
+          ]
+        },
+        {
+          "subsector": "Praia do Cavalo",
+          "number": "12",
+          "rows": [
+            {
+              "name": "Via da rampa",
+              "grade": "IV",
+              "type": "Single"
+            },
+            {
+              "name": "Xuta cavalo",
+              "grade": "8A",
+              "type": "Boulder"
+            }
+          ]
+        },
+        {
+          "subsector": "Praia do Cavalo",
+          "number": "10",
+          "rows": [
+            {
+              "name": "Bananafingers",
+              "grade": "6b+/6c",
+              "type": "Single"
+            },
+            {
+              "name": "Dente de tubarão",
+              "grade": "8B",
+              "type": "Boulder"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "sector": "praia-grande",
+      "ptPageSha256": "a5b04a05096fa041f296e044fc3688a9164765ba3d7b9a85a995e3373277d866",
+      "enPageSha256": "061e92c0d322f1fa9d41139c2f41b936c5f2c70fd3e706cdb0fcbe8c183f17f8",
+      "rowsPerLanguage": 5,
+      "galleryPlacements": 5,
+      "inOriginalArchive": 5,
+      "inSupplements": 0,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "praialourical",
+      "ptPageSha256": "748896428c809e26855a3c161c308b0e363821d85edcd39e42294a3f48dc0bdc",
+      "enPageSha256": "53ca9f8bf337b58fe275f2cfcac89e26cba9426f21efb9ba4a1ec651ee52ffe9",
+      "rowsPerLanguage": 19,
+      "galleryPlacements": 23,
+      "inOriginalArchive": 23,
+      "inSupplements": 0,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "ravina-do-abrigo",
+      "ptPageSha256": "62ae902c03b17e10604076d72643cc407a1a8c53e2f24bc6f2173601d1f1c64c",
+      "enPageSha256": "ec94e4bfd86a6d6fca41b0ed6bab02cad8344e19d5c1afcaaf79c42c52dffcc5",
+      "rowsPerLanguage": 16,
+      "galleryPlacements": 3,
+      "inOriginalArchive": 3,
+      "inSupplements": 0,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "ultramar",
+      "ptPageSha256": "719cfac8ec41c703157b5657fe6c57e2ed5faa5b2449ddbc3d1036f64759ef53",
+      "enPageSha256": "a57b1e32573a25a169847242e06446c700c5df7e1994fc3451e2c5310e21e65a",
+      "rowsPerLanguage": 48,
+      "galleryPlacements": 25,
+      "inOriginalArchive": 25,
+      "inSupplements": 0,
+      "repeatedNumbers": []
+    },
+    {
+      "sector": "ursa",
+      "ptPageSha256": "7c88820e67acbc8c10e0db0ef21d37f0f805d1f05ee5aa9f98537acdf57f957d",
+      "enPageSha256": "afc282d6e4da5b55ea8dde69e1d0152cab73a2f6e1d4bb6f475004dd77b7a622",
+      "rowsPerLanguage": 6,
+      "galleryPlacements": 29,
+      "inOriginalArchive": 25,
+      "inSupplements": 4,
+      "repeatedNumbers": []
+    }
+  ],
+  "verifiedRouteTraces": false,
+  "open": "Complete independent identification of routes, rocks, photographs, lines and source-supported omissions on each view and the overview pages. Table row counts alone cannot determine the guidebook climb count.",
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-cabo-sector-gallery-reference-2026-12-03.tar.gz",
+    "sha256": "56512bbf38074df5a736285734fa2384da18890fcb62dd3cfee4601e7d6e3274",
+    "bytes": 10685598,
+    "contains": "Original HTML for 40 sector pages, frozen archive manifest, reference measurements and scripts, and supplement acquisition receipts."
+  },
+  "retention": {
+    "owner": "Rockingest qualification",
+    "condition": "Retain the evidence bundle and four original-image supplements while the frozen Cabo edition or an assessment derived from it is in use."
+  }
+}
