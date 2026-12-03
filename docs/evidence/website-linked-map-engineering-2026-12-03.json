@@ -1,0 +1,162 @@
+{
+  "scope": "Ordinary sector-website capture, map citations, offline replay and source photographs. No new climb receipts were measured.",
+  "candidate": "7793612345e8b91b8c7a915e9c7db56bcc12613f",
+  "previous": "da0a6e78",
+  "firstSubmission": "01ef03cafd425e01da880ad81ce5a7c3911e912f",
+  "observations": {
+    "base": {
+      "both": false,
+      "conflict": false,
+      "camera": true,
+      "temporary": false,
+      "offline": false
+    },
+    "firstSubmission": {
+      "both": false,
+      "conflict": true,
+      "camera": true,
+      "temporary": false,
+      "offline": false
+    },
+    "accepted": {
+      "both": true,
+      "conflict": true,
+      "camera": true,
+      "temporary": true,
+      "offline": true
+    }
+  },
+  "controls": {
+    "both": "Original Ravina and Espinhaço route tables in real, local publisher HTTP pages and two frozen KML responses. An empty PostgreSQL 16 producer ran ordinary website intake. An HTTP redirect preceded each KML body.",
+    "conflict": "Different map identifiers on the two language pages produced linked_map_conflicting_links. The reader made zero map requests.",
+    "camera": "Google Earth supplied only its camera view. The reader made zero map requests.",
+    "temporary": "HTTP 429 at the map resulted in a source-cited retry. The ordinary scheduler retried the map without refetching the publisher pages. The first audit used a twelve-second deadline for a twenty-second retry. The accepted check allowed 35 seconds.",
+    "offline": "A separate fresh upload of the sealed website ZIP materialized the same two maps and their original page citations without network requests."
+  },
+  "checkedSources": {
+    "ravina-do-abrigo": {
+      "mapSha256": "c7565f95a85154367a49f063da177bbf7bb11afd3b4b36fdc8eaa43cedcd34c4",
+      "bytes": 6856,
+      "downloadUrl": "https://www.google.com/maps/d/kml?mid=1Gad5YsZ39QPmJhz84o-Er7rExXS2dFg&forcekml=1",
+      "finalUrl": "https://www.google.com/frozen-map?mid=1Gad5YsZ39QPmJhz84o-Er7rExXS2dFg",
+      "pageCitations": 2,
+      "matchedPlaces": [],
+      "hold": "linked_map_places_uncorroborated",
+      "companionSha256": "f1804ca26ba7e647c6e50c3bdc592208e2fef75a63c624f814fd78c4f7e9b8d7"
+    },
+    "espinhaco": {
+      "mapSha256": "746d18f44dea592f9abc5f4a7b7b714d7e9d7fa61215b8f5340263361a262cd8",
+      "bytes": 37781,
+      "downloadUrl": "https://www.google.com/maps/d/kml?mid=11AgMLc8FWUVPlepLRO_OVlSUFNcbb2w&forcekml=1",
+      "finalUrl": "https://www.google.com/frozen-map?mid=11AgMLc8FWUVPlepLRO_OVlSUFNcbb2w",
+      "pageCitations": 2,
+      "matchedPlaces": [
+        "Sector Perdido",
+        "Força na Verga",
+        "Boulder Moedinhas",
+        "Sector Baieta"
+      ],
+      "hold": null,
+      "companionSha256": "3ddd0523b0f8582af890ae8d63a28c34865dbc34473f7e5ac1c885abe519f2e8"
+    }
+  },
+  "isolatedTransport": "The publisher HTTP server reproduced the frozen sector tables inside a private network namespace. The KML HTTP responses in those five cases were controlled. A separate public retrieval exercised the real My Maps endpoint on both sectors.",
+  "publicMapCaptures": [
+    {
+      "source": "ravina",
+      "originalSha256": "c7565f95a85154367a49f063da177bbf7bb11afd3b4b36fdc8eaa43cedcd34c4",
+      "liveSha256": "121f908c115b49e225c0c63e8ed966d153fc296b5d91bab6d8c7a94caa56876e",
+      "sameNamedPointAndLineGeometry": true,
+      "placemarks": 3,
+      "differentLines": 2,
+      "lineCounts": [
+        189,
+        189
+      ]
+    },
+    {
+      "source": "espinhaco",
+      "originalSha256": "746d18f44dea592f9abc5f4a7b7b714d7e9d7fa61215b8f5340263361a262cd8",
+      "liveSha256": "83776f8d8a2eb9156335f77f898bb23c09ea60ec2070c01dbc95dfa3a3f6ca87",
+      "sameNamedPointAndLineGeometry": true,
+      "placemarks": 22,
+      "differentLines": 18,
+      "lineCounts": [
+        795,
+        795
+      ]
+    }
+  ],
+  "publicMapDifference": "All named placemarks and coordinates matched the older originals. Only hosted photograph URL text had changed.",
+  "independentPhotoMeasurements": [
+    {
+      "fromSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+      "toSha256": "791b466b099dd9d07272bb25d84cc49635bff68dd1a12171d521f082c0b3bbd4",
+      "original": "ravina-gallery-1.jpg",
+      "linked": "ravina-linked-photo.original",
+      "reciprocalDistinctTextureMatches": 971,
+      "inliers": 971,
+      "textureErrorP95AtWidth1000": 0.107,
+      "textureGridCellsOf16": 16,
+      "greenInkError95PxAtWidth1000": 0.0,
+      "case": "Ravina modern numbered photo",
+      "visuallySameLabeledFace": true
+    },
+    {
+      "fromSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+      "toSha256": "791b466b099dd9d07272bb25d84cc49635bff68dd1a12171d521f082c0b3bbd4",
+      "original": "ravina-gallery-2.jpg",
+      "linked": "ravina-linked-photo.original",
+      "reciprocalDistinctTextureMatches": 0,
+      "inliers": 0,
+      "case": "Ravina historical sheet one",
+      "visuallySameLabeledFace": false
+    },
+    {
+      "fromSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+      "toSha256": "791b466b099dd9d07272bb25d84cc49635bff68dd1a12171d521f082c0b3bbd4",
+      "original": "ravina-gallery-3.jpg",
+      "linked": "ravina-linked-photo.original",
+      "reciprocalDistinctTextureMatches": 0,
+      "inliers": 0,
+      "case": "Ravina historical sheet two",
+      "visuallySameLabeledFace": false
+    },
+    {
+      "fromSha256": "bf29df7403200d08b159b795d7079ef779c46a1219a6af09d59aadbcba7866a9",
+      "toSha256": "b305ca395ec785c2da58c3ed7f51c7844b23663d668bb074f9795d56e67a0840",
+      "original": "forca-na-verga-original.jpg",
+      "linked": "forca-linked-photo.original",
+      "reciprocalDistinctTextureMatches": 477,
+      "inliers": 473,
+      "textureErrorP95AtWidth1000": 0.343,
+      "textureGridCellsOf16": 15,
+      "greenInkError95PxAtWidth1000": 2.0,
+      "case": "Força na Verga original",
+      "visuallySameLabeledFace": true
+    },
+    {
+      "fromSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+      "toSha256": "b305ca395ec785c2da58c3ed7f51c7844b23663d668bb074f9795d56e67a0840",
+      "original": "ravina-gallery-1.jpg",
+      "linked": "forca-linked-photo.original",
+      "reciprocalDistinctTextureMatches": 0,
+      "inliers": 0,
+      "case": "Other sector and rock",
+      "visuallySameLabeledFace": false
+    }
+  ],
+  "ravinaSourceInterpretation": {
+    "gallery1": "The modern gallery and map-linked image show the same numbered cliff. The map placemark identifies the sector.",
+    "gallery2": "The historical sheet labels one face Placa do ricochete and another Sultão. Label 1, Linha de tiro, appears in the first panel. Labels 13, 14 and 15 appear under Sultão.",
+    "gallery3": "Number 1 appears in two separate photographed panels on either side of the legend.",
+    "physicalPoint": "The shared sector map point does not establish a separate location for either historical face. A physical parent for each climb still needs source evidence."
+  },
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-website-linked-map-engineering-2026-12-03.tar.gz",
+    "bytes": 36835949,
+    "sha256": "333a6d5acd0f22a8944b6e9e245a073ae000114a393a72de1634f7b684b90562",
+    "owner": "Rockingest qualification",
+    "retention": "Retain with the historical engineering trials and source reference."
+  }
+}

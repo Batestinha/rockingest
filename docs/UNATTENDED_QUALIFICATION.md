@@ -142,6 +142,20 @@ The map contained no individually identified rock point. The versioned
 supplement preserves the evidence for the next cold website intake check.
 [Publisher links and independently captured map](evidence/ravina-linked-map-source-2026-12-03.json).
 
+Ordinary website intake subsequently sealed the publisher-linked maps with
+citations to both language pages. On Espinhaço, the four distinct names
+Sector Perdido, Força na Verga, Boulder Moedinhas and Sector Baieta
+corroborated the map's scope. A fresh upload of the resulting archive
+reproduced both maps with zero network requests. Separate public downloads
+confirmed that the placemark names and coordinates matched the frozen maps.
+
+The map-linked Ravina photo matched the modern gallery photo across all 16
+image tiles. The historical sheets show why the sector point alone cannot
+locate every climb. One names two faces, Placa do ricochete and Sultão.
+Another shows route 1 on two separate photos. An import of Ravina must
+account for those views and establish each physical parent from the source.
+[Cold intake controls and original photo comparisons](evidence/website-linked-map-engineering-2026-12-03.json).
+
 ### Isolated intake and publication milestone on 2 December
 
 The replacement worker ran behind the qualification environment setting
