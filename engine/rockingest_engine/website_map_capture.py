@@ -8,7 +8,7 @@ from xml.etree import ElementTree
 
 import httpx
 
-from . import blobs, capture, linked_maps, source_map_links
+from . import blobs, capture, linked_maps, source_map_links, website_map_topo
 from .db import canonical
 from .source_imports import failure
 from .web_sector_reading import normalized, sector_identity
@@ -109,8 +109,47 @@ def download(url):
             'sha256':blobs.put(data),'bytes':len(data)}
 
 
+def freeze_topos(evidence, version_id, cached, remaining):
+    root = kml_root(blobs.read(evidence['sha256']))
+    if not any('<img' in (item.text or '').lower() for item in root.iter(linked_maps.KML+'description')):
+        return remaining,None
+    docs = [json.loads(blobs.read(page['inventorySha256'])) for page in evidence['pages']]
+    candidates,holds = website_map_topo.candidates(root,docs)
+    images = []
+    limit = min(remaining,website_map_topo.MAX_SECTOR_IMAGES)
+    if len(candidates)>limit:
+        first = candidates[limit]
+        holds.append({'code':'linked_map_topo_capture_limit','marker':first['marker'],'slot':first['slot'],
+                      'sectorLimit':website_map_topo.MAX_SECTOR_IMAGES,'sourceLimit':website_map_topo.MAX_SOURCE_IMAGES,
+                      'outstanding':len(candidates)-limit})
+    for proof in candidates[:limit]:
+        url = proof['requestedUrl']
+        try:
+            original = cached(version_id,'deterministic_linked_map_topo',url,website_map_topo.download)
+        except (capture.CaptureError,httpx.TransportError,socket.gaierror,ValueError) as error:
+            state,outcome = failure(error)
+            if isinstance(error,socket.gaierror):
+                state = 'waiting' if error.errno==socket.EAI_AGAIN else 'blocked'
+            reason = error.code if isinstance(error,capture.CaptureError) else type(error).__name__
+            hold = {'code':'linked_map_topo_acquisition_failed','reason':reason,'marker':proof['marker'],
+                    'slot':proof['slot'],'requestedUrl':url}
+            if state=='waiting':
+                return remaining,{**outcome,'reason':reason,'retryOn':'service_recovery',
+                                  'linkedMapHold':{'sectorPage':evidence['sectorPage'],'pages':evidence['pages'],
+                                                   'mapId':evidence['mapId'],'sha256':evidence['sha256'],**hold}}
+            holds.append(hold)
+        else:
+            images.append({**proof,**original})
+    if images:
+        evidence['topoImages'] = images
+    if holds:
+        evidence['topoImageHolds'] = holds
+    return remaining-min(limit,len(candidates)),None
+
+
 def freeze(documents, version_id, cached):
     records = []
+    remaining = website_map_topo.MAX_SOURCE_IMAGES
     for evidence in candidates(documents,version_id):
         if 'code' not in evidence:
             url = download_url(evidence['mapId'])
@@ -124,6 +163,10 @@ def freeze(documents, version_id, cached):
                 evidence.update({key:details[key] for key in ('limitBytes','detail','finalUrl') if details.get(key)})
                 if state=='waiting':
                     return records,{**outcome,'reason':reason,'linkedMapHold':evidence}
+            else:
+                remaining,waiting = freeze_topos(evidence,str(version_id),cached,remaining)
+                if waiting:
+                    return records,waiting
         records.append(evidence)
     return records,None
 
@@ -149,6 +192,13 @@ def frozen_companions(archive, manifest, source_sha, sectors):
         if hashlib.sha256(data).hexdigest() != raw_sha:
             raise ValueError('linked_map_member_digest_mismatch')
         blobs.put(data)
+        images = evidence.get('topoImages',[])
+        if len(images)>website_map_topo.MAX_SECTOR_IMAGES:
+            raise ValueError('linked_map_topo_capture_limit')
+        for image in images:
+            info = archive.getinfo('sha256/'+image['sha256'])
+            if info.file_size != image['bytes'] or not 0 < info.file_size <= website_map_topo.MAX_BYTES:
+                raise ValueError('linked_map_topo_invalid_member_size')
         companion = {**evidence,'schema':SCHEMA,'sourceArchiveSha256':source_sha}
         result[section] = {'linkedMap':blobs.bundle(canonical(companion),[raw_sha]), 'linkedMapCapture':evidence}
     return result

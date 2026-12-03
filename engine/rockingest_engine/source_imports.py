@@ -37,7 +37,7 @@ WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','websi
     'website_unnamed','website_plate_evidence','website_ascending_stations','website_station_contact','website_station_branches','website_description_sheets',
     'website_embedded_legend','website_scan_traces','website_pitch_variants','website_arrow_stations',
     'website_sheet_annotations','website_observed_rocks','website_hardware_routes','rockingest_engine.web_sector_reading','rockingest_engine.source_web_capture',
-    'rockingest_engine.website_map_capture','rockingest_engine.source_map_links',
+    'rockingest_engine.website_map_capture','rockingest_engine.website_map_topo','rockingest_engine.source_map_links',
     'climbing_ingest_worker.numbered_topo','climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence')
 
 

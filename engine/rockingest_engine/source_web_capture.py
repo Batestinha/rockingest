@@ -143,7 +143,8 @@ def seal(version):
         return 'waiting',waiting
     if linked:
         manifest['linkedMaps'] = linked
-        maps = {entry['sha256'] for entry in linked if 'sha256' in entry} - hashes
+        maps = ({entry['sha256'] for entry in linked if 'sha256' in entry} |
+                {image['sha256'] for entry in linked for image in entry.get('topoImages',[])}) - hashes
         if total+sum(blobs.path(sha).stat().st_size for sha in maps)>capture.UPLOAD_ARCHIVE_LIMITS['bytes']:
             return 'blocked',{'reason':'source_capture_byte_limit','retryOn':'source_or_reader_change'}
         hashes.update(maps)
