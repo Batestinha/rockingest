@@ -1,0 +1,1134 @@
+{
+  "schema": "rockingest.qualification.original-shared-top.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "subsector": "Moedinhas",
+  "toleranceAtWidth1000": 7,
+  "scope": "Boulder routes 7 and 8 across three photographs with the same gallery roster. Two photographs visibly mark both numbers and distinct blue starts. The painted paths merge into the same upper blue stroke. The third photograph omits both numbers and their paths. A repeated gallery caption alone does not establish a visual appearance.",
+  "measurement": "Manual independent comparison of three frozen originals. Coordinates are native image pixels, ordered from the foot to the top. The shared interval begins where both numbered blue paths have joined the single uphill stroke. The rightmost route 9 has a different start and finish.",
+  "routes": {
+    "7": {
+      "languageRows": [
+        {
+          "fields": {
+            "#": "7",
+            "Sub Sector": "Moedinhas",
+            "Route Name": "Dança dos ventos",
+            "Grade": "7C+",
+            "Quality": "3",
+            "Style": "Boulder",
+            "Type": "Boulder",
+            "Rock Type": "Granite",
+            "Opened by": "?",
+            "Date": "?",
+            "Bolt Conditions": "No bolts",
+            "Rebolted": "No"
+          },
+          "sha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+          "url": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+          "rowId": "148b70da-637b-42ae-aed0-a933bc7c9891"
+        },
+        {
+          "fields": {
+            "#": "7",
+            "Sub Sector": "Moedinhas",
+            "Route Name": "Dança dos ventos",
+            "Grade": "7C+",
+            "Quality": "3",
+            "Style": "Boulder",
+            "Type": "Boulder",
+            "Rock Type": "Granite",
+            "Opened by": "?",
+            "Date": "?",
+            "Bolt Conditions": "No bolts",
+            "Rebolted": "No"
+          },
+          "sha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+          "url": "https://www.cabodaroca.pt/sectores/espinhaco",
+          "rowId": "148b70da-637b-42ae-aed0-a933bc7c9891"
+        }
+      ],
+      "captionOccurrences": [
+        {
+          "slot": 9,
+          "slug": "d3d205_b5328cec220c4331a169373342aff757~mv2.jpg",
+          "label": "7",
+          "quote": "7\tDança dos ventos\t7C+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(9) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "24",
+            "language": "en"
+          }
+        },
+        {
+          "slot": 10,
+          "slug": "d3d205_889201a008554d43bfd4928610678df7~mv2.jpg",
+          "label": "7",
+          "quote": "7\tDança dos ventos\t7C+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(10) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "25",
+            "language": "en"
+          }
+        },
+        {
+          "slot": 11,
+          "slug": "d3d205_dfc33e6279304facb1556037b701a4f1~mv2.jpg",
+          "label": "7",
+          "quote": "7\tDança dos ventos\t7C+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(11) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "26",
+            "language": "en"
+          }
+        },
+        {
+          "slot": 9,
+          "slug": "d3d205_b5328cec220c4331a169373342aff757~mv2.jpg",
+          "label": "7",
+          "quote": "7\tDança dos ventos\t7C+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(9) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "24",
+            "language": "pt"
+          }
+        },
+        {
+          "slot": 10,
+          "slug": "d3d205_889201a008554d43bfd4928610678df7~mv2.jpg",
+          "label": "7",
+          "quote": "7\tDança dos ventos\t7C+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(10) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "25",
+            "language": "pt"
+          }
+        },
+        {
+          "slot": 11,
+          "slug": "d3d205_dfc33e6279304facb1556037b701a4f1~mv2.jpg",
+          "label": "7",
+          "quote": "7\tDança dos ventos\t7C+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(11) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "26",
+            "language": "pt"
+          }
+        }
+      ]
+    },
+    "8": {
+      "languageRows": [
+        {
+          "fields": {
+            "#": "8",
+            "Sub Sector": "Moedinhas",
+            "Route Name": "?",
+            "Grade": "6C+",
+            "Quality": "0",
+            "Style": "Boulder",
+            "Type": "Boulder",
+            "Rock Type": "Granite",
+            "Opened by": "?",
+            "Date": "?",
+            "Bolt Conditions": "No bolts",
+            "Rebolted": "No"
+          },
+          "sha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+          "url": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+          "rowId": "b4515ef5-8357-4be4-b9f1-5ee74c9e3a0d"
+        },
+        {
+          "fields": {
+            "#": "8",
+            "Sub Sector": "Moedinhas",
+            "Route Name": "?",
+            "Grade": "6C+",
+            "Quality": "0",
+            "Style": "Boulder",
+            "Type": "Boulder",
+            "Rock Type": "Granite",
+            "Opened by": "?",
+            "Date": "?",
+            "Bolt Conditions": "No bolts",
+            "Rebolted": "No"
+          },
+          "sha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+          "url": "https://www.cabodaroca.pt/sectores/espinhaco",
+          "rowId": "b4515ef5-8357-4be4-b9f1-5ee74c9e3a0d"
+        }
+      ],
+      "captionOccurrences": [
+        {
+          "slot": 9,
+          "slug": "d3d205_b5328cec220c4331a169373342aff757~mv2.jpg",
+          "label": "8",
+          "quote": "8\t?\t6C+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(9) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "24",
+            "language": "en"
+          }
+        },
+        {
+          "slot": 10,
+          "slug": "d3d205_889201a008554d43bfd4928610678df7~mv2.jpg",
+          "label": "8",
+          "quote": "8\t?\t6C+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(10) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "25",
+            "language": "en"
+          }
+        },
+        {
+          "slot": 11,
+          "slug": "d3d205_dfc33e6279304facb1556037b701a4f1~mv2.jpg",
+          "label": "8",
+          "quote": "8\t?\t6C+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(11) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "26",
+            "language": "en"
+          }
+        },
+        {
+          "slot": 9,
+          "slug": "d3d205_b5328cec220c4331a169373342aff757~mv2.jpg",
+          "label": "8",
+          "quote": "8\t?\t6C+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(9) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "24",
+            "language": "pt"
+          }
+        },
+        {
+          "slot": 10,
+          "slug": "d3d205_889201a008554d43bfd4928610678df7~mv2.jpg",
+          "label": "8",
+          "quote": "8\t?\t6C+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(10) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "25",
+            "language": "pt"
+          }
+        },
+        {
+          "slot": 11,
+          "slug": "d3d205_dfc33e6279304facb1556037b701a4f1~mv2.jpg",
+          "label": "8",
+          "quote": "8\t?\t6C+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(11) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "26",
+            "language": "pt"
+          }
+        }
+      ]
+    }
+  },
+  "plates": [
+    {
+      "slot": 9,
+      "pixels": [
+        2303,
+        1709
+      ],
+      "originalSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+      "routes": {
+        "7": {
+          "visibility": "absent",
+          "reason": "Neither numbered disc nor the lower right-face line is visible inside the photo; the right edge ends at the earlier numbered routes."
+        },
+        "8": {
+          "visibility": "absent",
+          "reason": "Neither numbered disc nor the lower right-face line is visible inside the photo; the right edge ends at the earlier numbered routes."
+        }
+      }
+    },
+    {
+      "slot": 10,
+      "pixels": [
+        2263,
+        1697
+      ],
+      "originalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+      "routes": {
+        "7": {
+          "visibility": "drawn",
+          "printedGrade": "7C+",
+          "gradeBox": [
+            1776,
+            1197,
+            1865,
+            1253
+          ],
+          "numberCentre": [
+            1859,
+            1019
+          ],
+          "path": [
+            [
+              1731,
+              1293
+            ],
+            [
+              1756,
+              1262
+            ],
+            [
+              1777,
+              1236
+            ],
+            [
+              1801,
+              1205
+            ],
+            [
+              1827,
+              1172
+            ],
+            [
+              1848,
+              1138
+            ],
+            [
+              1864,
+              1105
+            ],
+            [
+              1870,
+              1081
+            ],
+            [
+              1868,
+              1053
+            ],
+            [
+              1859,
+              1019
+            ],
+            [
+              1846,
+              988
+            ],
+            [
+              1836,
+              960
+            ],
+            [
+              1830,
+              935
+            ],
+            [
+              1830,
+              917
+            ],
+            [
+              1836,
+              895
+            ],
+            [
+              1846,
+              873
+            ],
+            [
+              1859,
+              847
+            ],
+            [
+              1879,
+              820
+            ],
+            [
+              1899,
+              794
+            ],
+            [
+              1918,
+              772
+            ],
+            [
+              1934,
+              754
+            ],
+            [
+              1955,
+              748
+            ],
+            [
+              1973,
+              735
+            ],
+            [
+              1987,
+              716
+            ],
+            [
+              2002,
+              689
+            ],
+            [
+              2015,
+              666
+            ],
+            [
+              2023,
+              648
+            ],
+            [
+              2030,
+              623
+            ],
+            [
+              2036,
+              602
+            ],
+            [
+              2040,
+              580
+            ],
+            [
+              2040,
+              554
+            ],
+            [
+              2037,
+              521
+            ],
+            [
+              2035,
+              489
+            ],
+            [
+              2029,
+              455
+            ],
+            [
+              2021,
+              421
+            ],
+            [
+              2014,
+              389
+            ],
+            [
+              2008,
+              370
+            ]
+          ],
+          "excludedNeighbourPoints": [
+            [
+              1993,
+              1096
+            ],
+            [
+              1934,
+              1109
+            ],
+            [
+              1980,
+              912
+            ],
+            [
+              1799,
+              586
+            ],
+            [
+              1714,
+              333
+            ],
+            [
+              2098,
+              402
+            ],
+            [
+              1873,
+              763
+            ]
+          ]
+        },
+        "8": {
+          "visibility": "drawn",
+          "printedGrade": "6C+",
+          "gradeBox": [
+            1930,
+            954,
+            2020,
+            1009
+          ],
+          "numberCentre": [
+            1979,
+            912
+          ],
+          "path": [
+            [
+              1934,
+              1109
+            ],
+            [
+              1942,
+              1057
+            ],
+            [
+              1949,
+              1004
+            ],
+            [
+              1958,
+              965
+            ],
+            [
+              1965,
+              935
+            ],
+            [
+              1979,
+              912
+            ],
+            [
+              1986,
+              878
+            ],
+            [
+              1995,
+              844
+            ],
+            [
+              2004,
+              811
+            ],
+            [
+              2011,
+              778
+            ],
+            [
+              2015,
+              753
+            ],
+            [
+              2017,
+              726
+            ],
+            [
+              2018,
+              700
+            ],
+            [
+              2020,
+              672
+            ],
+            [
+              2023,
+              648
+            ],
+            [
+              2030,
+              623
+            ],
+            [
+              2036,
+              602
+            ],
+            [
+              2040,
+              580
+            ],
+            [
+              2040,
+              554
+            ],
+            [
+              2037,
+              521
+            ],
+            [
+              2035,
+              489
+            ],
+            [
+              2029,
+              455
+            ],
+            [
+              2021,
+              421
+            ],
+            [
+              2014,
+              389
+            ],
+            [
+              2008,
+              370
+            ]
+          ],
+          "excludedNeighbourPoints": [
+            [
+              1731,
+              1293
+            ],
+            [
+              1859,
+              1019
+            ],
+            [
+              1828,
+              926
+            ],
+            [
+              1993,
+              1096
+            ],
+            [
+              2093,
+              912
+            ],
+            [
+              2098,
+              402
+            ],
+            [
+              1714,
+              333
+            ],
+            [
+              1954,
+              750
+            ]
+          ]
+        }
+      },
+      "sharedUphillStroke": [
+        [
+          2023,
+          648
+        ],
+        [
+          2030,
+          623
+        ],
+        [
+          2036,
+          602
+        ],
+        [
+          2040,
+          580
+        ],
+        [
+          2040,
+          554
+        ],
+        [
+          2037,
+          521
+        ],
+        [
+          2035,
+          489
+        ],
+        [
+          2029,
+          455
+        ],
+        [
+          2021,
+          421
+        ],
+        [
+          2014,
+          389
+        ],
+        [
+          2008,
+          370
+        ]
+      ]
+    },
+    {
+      "slot": 11,
+      "pixels": [
+        2274,
+        1708
+      ],
+      "originalSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+      "routes": {
+        "7": {
+          "visibility": "drawn",
+          "printedGrade": "7C+",
+          "gradeBox": [
+            1303,
+            1237,
+            1397,
+            1300
+          ],
+          "numberCentre": [
+            1110,
+            1181
+          ],
+          "path": [
+            [
+              1338,
+              1340
+            ],
+            [
+              1348,
+              1315
+            ],
+            [
+              1351,
+              1286
+            ],
+            [
+              1346,
+              1258
+            ],
+            [
+              1332,
+              1225
+            ],
+            [
+              1313,
+              1200
+            ],
+            [
+              1291,
+              1187
+            ],
+            [
+              1261,
+              1178
+            ],
+            [
+              1225,
+              1178
+            ],
+            [
+              1186,
+              1180
+            ],
+            [
+              1145,
+              1180
+            ],
+            [
+              1110,
+              1181
+            ],
+            [
+              1077,
+              1180
+            ],
+            [
+              1044,
+              1174
+            ],
+            [
+              1014,
+              1166
+            ],
+            [
+              990,
+              1150
+            ],
+            [
+              976,
+              1134
+            ],
+            [
+              969,
+              1119
+            ],
+            [
+              965,
+              1101
+            ],
+            [
+              967,
+              1079
+            ],
+            [
+              971,
+              1056
+            ],
+            [
+              978,
+              1034
+            ],
+            [
+              988,
+              1016
+            ],
+            [
+              1016,
+              995
+            ],
+            [
+              1044,
+              974
+            ],
+            [
+              1080,
+              950
+            ],
+            [
+              1113,
+              928
+            ],
+            [
+              1138,
+              908
+            ],
+            [
+              1164,
+              886
+            ],
+            [
+              1185,
+              867
+            ],
+            [
+              1197,
+              846
+            ],
+            [
+              1204,
+              823
+            ],
+            [
+              1204,
+              809
+            ],
+            [
+              1204,
+              776
+            ],
+            [
+              1200,
+              740
+            ],
+            [
+              1198,
+              700
+            ],
+            [
+              1197,
+              660
+            ],
+            [
+              1195,
+              618
+            ],
+            [
+              1197,
+              576
+            ],
+            [
+              1200,
+              535
+            ],
+            [
+              1205,
+              495
+            ],
+            [
+              1209,
+              449
+            ],
+            [
+              1212,
+              409
+            ],
+            [
+              1216,
+              369
+            ],
+            [
+              1219,
+              331
+            ]
+          ],
+          "excludedNeighbourPoints": [
+            [
+              1511,
+              1247
+            ],
+            [
+              1308,
+              1007
+            ],
+            [
+              1647,
+              1190
+            ],
+            [
+              1696,
+              874
+            ],
+            [
+              1628,
+              213
+            ],
+            [
+              753,
+              628
+            ],
+            [
+              837,
+              870
+            ],
+            [
+              880,
+              1063
+            ]
+          ]
+        },
+        "8": {
+          "visibility": "drawn",
+          "printedGrade": "6C+",
+          "gradeBox": [
+            1378,
+            1084,
+            1487,
+            1141
+          ],
+          "numberCentre": [
+            1308,
+            1007
+          ],
+          "path": [
+            [
+              1511,
+              1247
+            ],
+            [
+              1499,
+              1202
+            ],
+            [
+              1485,
+              1164
+            ],
+            [
+              1471,
+              1134
+            ],
+            [
+              1449,
+              1108
+            ],
+            [
+              1419,
+              1082
+            ],
+            [
+              1390,
+              1060
+            ],
+            [
+              1353,
+              1032
+            ],
+            [
+              1308,
+              1007
+            ],
+            [
+              1275,
+              981
+            ],
+            [
+              1254,
+              957
+            ],
+            [
+              1244,
+              936
+            ],
+            [
+              1233,
+              901
+            ],
+            [
+              1223,
+              868
+            ],
+            [
+              1214,
+              844
+            ],
+            [
+              1207,
+              821
+            ],
+            [
+              1204,
+              809
+            ],
+            [
+              1204,
+              776
+            ],
+            [
+              1200,
+              740
+            ],
+            [
+              1198,
+              700
+            ],
+            [
+              1197,
+              660
+            ],
+            [
+              1195,
+              618
+            ],
+            [
+              1197,
+              576
+            ],
+            [
+              1200,
+              535
+            ],
+            [
+              1205,
+              495
+            ],
+            [
+              1209,
+              449
+            ],
+            [
+              1212,
+              409
+            ],
+            [
+              1216,
+              369
+            ],
+            [
+              1219,
+              331
+            ]
+          ],
+          "excludedNeighbourPoints": [
+            [
+              1338,
+              1340
+            ],
+            [
+              1110,
+              1181
+            ],
+            [
+              965,
+              1107
+            ],
+            [
+              1647,
+              1190
+            ],
+            [
+              1696,
+              874
+            ],
+            [
+              1628,
+              213
+            ],
+            [
+              753,
+              628
+            ],
+            [
+              1112,
+              928
+            ]
+          ]
+        }
+      },
+      "sharedUphillStroke": [
+        [
+          1204,
+          809
+        ],
+        [
+          1204,
+          776
+        ],
+        [
+          1200,
+          740
+        ],
+        [
+          1198,
+          700
+        ],
+        [
+          1197,
+          660
+        ],
+        [
+          1195,
+          618
+        ],
+        [
+          1197,
+          576
+        ],
+        [
+          1200,
+          535
+        ],
+        [
+          1205,
+          495
+        ],
+        [
+          1209,
+          449
+        ],
+        [
+          1212,
+          409
+        ],
+        [
+          1216,
+          369
+        ],
+        [
+          1219,
+          331
+        ]
+      ]
+    }
+  ]
+}
