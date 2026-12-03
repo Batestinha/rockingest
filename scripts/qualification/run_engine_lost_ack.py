@@ -4,10 +4,12 @@
 Run inside the foreground qualification environment with its ordinary engine
 configuration. --source-sha256 selects the original bytes, so the engine can
 start before upload. --source-version-id and --climb-id can narrow the match.
+--after-acknowledgements selects the number of already acknowledged climbs.
 --marker names a new JSONL file in a writable evidence directory.
 """
 import argparse
 from datetime import datetime, timezone
+from hashlib import sha256
 import json
 import math
 import os
@@ -24,7 +26,9 @@ from uuid import UUID
 
 DEFAULT_FAULT_TIMEOUT_SECONDS = 7200
 MAX_FAULT_EVENT_BYTES = 128 * 1024
+MAX_ACKNOWLEDGEMENTS = 1024
 IDENTITY = ("idempotencyKey", "climbId", "revisionId", "revision", "operation")
+RECEIPT_IDENTITY = (*IDENTITY, "payloadSha256")
 
 
 def now():
@@ -41,11 +45,38 @@ def guarded_database():
 
 def receipt_matches(receipt, delivery):
     return isinstance(receipt, dict) and all(
-        receipt.get(key) == delivery[key] for key in (*IDENTITY, "payloadSha256")
+        receipt.get(key) == delivery[key] for key in RECEIPT_IDENTITY
     )
 
 
-def intercept(send, checked_json, args, report):
+def acknowledgement_prefix(rows):
+    """Bind the exact sealed receipts and their producer acknowledgement times."""
+    acknowledgements = []
+    for row in sorted(rows, key=lambda row: row["idempotencyKey"]):
+        acknowledged = row["deliveredAt"]
+        if isinstance(acknowledged, str):
+            acknowledged = datetime.fromisoformat(acknowledged)
+        if acknowledged.utcoffset() is None or not receipt_matches(row["receipt"], row):
+            raise ValueError("invalid acknowledged prefix receipt")
+        acknowledgements.append({"receipt": row["receipt"],
+                                 "deliveredAt": acknowledged.astimezone(timezone.utc).isoformat()})
+    canonical = json.dumps(acknowledgements, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return {"count": len(acknowledgements), "sha256": sha256(canonical.encode()).hexdigest()}
+
+
+def acknowledged_count(delivery, limit):
+    from rockingest_engine.db import connect
+
+    with connect(5000) as db:
+        return db.execute("""SELECT count(*) AS count FROM (
+            SELECT DISTINCT climb_id FROM climb_outbox WHERE source_id=%s AND version_id=%s
+                AND state='delivered' AND receipt IS NOT NULL AND delivered_at IS NOT NULL LIMIT %s
+        ) acknowledged""", (delivery["sourceId"], delivery["sourceVersionId"], limit)).fetchone()["count"]
+
+
+def intercept(send, checked_json, args, report, count=acknowledged_count):
+    target = getattr(args, "after_acknowledgements", 0)
+
     def send_and_interrupt(client, origin, headers, payload, payload_sha256):
         response = send(client, origin, headers, payload, payload_sha256)
         if (not response.is_success or payload.get("operation") != "UPSERT"
@@ -66,6 +97,8 @@ def intercept(send, checked_json, args, report):
             "payloadSha256": payload_sha256,
         }
         if not receipt_matches(receipt, delivery):
+            return response
+        if target and count(delivery, target + 1) < target:
             return response
         report({
             "workerPid": os.getpid(),
@@ -118,7 +151,16 @@ def validate_identity(event, owner_receipt, row):
         raise RuntimeError("unacknowledged producer outbox row differs from the successful contribution")
 
 
-def verify_boundary(event):
+def verify_prefix(rows, target, delivery, accepted_at):
+    if len(rows) != target or len({row["climbId"] for row in rows}) != target:
+        raise RuntimeError("expected exactly the requested number of distinct producer acknowledgements")
+    if any(row["climbId"] == delivery["climbId"] or row["operation"] != "UPSERT"
+           or row["deliveredAt"] is None or row["deliveredAt"] > accepted_at for row in rows):
+        raise RuntimeError("the successful contribution does not follow the acknowledged prefix")
+    return acknowledgement_prefix(rows)
+
+
+def verify_boundary(event, target=0):
     import httpx
 
     from rockingest_engine import climb_assembly, source_imports
@@ -139,13 +181,21 @@ def verify_boundary(event):
         ))
     climb_assembly.compiler("receipt", saved)
     with connect(5000) as db:
+        db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         source_imports.check_lane(db)
         row = db.execute("""SELECT o.id,o.climb_id,o.revision,o.payload_sha256,o.source_id,o.version_id,
                    o.state,o.receipt,o.delivered_at,o.payload->>'revisionId' AS revision_id,
                    o.payload->>'operation' AS operation,v.sha256
             FROM climb_outbox o JOIN versions v ON v.id=o.version_id WHERE o.id=%s""", (key,)).fetchone()
-    validate_identity(event, saved, row)
-    return {"verifiedAt": now(), "state": row["state"], "receipt": None, "deliveredAt": None}
+        validate_identity(event, saved, row)
+        prior = db.execute("""SELECT id::text AS "idempotencyKey", climb_id AS "climbId",
+                   payload->>'revisionId' AS "revisionId", revision, payload->>'operation' AS operation,
+                   payload_sha256 AS "payloadSha256", receipt, delivered_at AS "deliveredAt"
+            FROM climb_outbox WHERE source_id=%s AND version_id=%s AND state='delivered' LIMIT %s""",
+            (delivery["sourceId"], delivery["sourceVersionId"], target + 1)).fetchall()
+    prefix = verify_prefix(prior, target, delivery, datetime.fromisoformat(saved["receivedAt"]))
+    return {"verifiedAt": now(), "state": row["state"], "receipt": None, "deliveredAt": None,
+            "acknowledgedPrefix": prefix}
 
 
 def append_event(marker, name, **details):
@@ -208,6 +258,7 @@ def stop_worker(worker):
 def supervise(args, marker):
     env = os.environ.copy()
     worker = None
+    target = getattr(args, "after_acknowledgements", 0)
     read_fd, write_fd = os.pipe()
     command = [sys.executable, "-B", str(Path(__file__).resolve()), *sys.argv[1:], "--worker-fd", str(write_fd)]
     try:
@@ -219,11 +270,12 @@ def supervise(args, marker):
             timeout = args.fault_timeout_seconds
             deadline = time.monotonic() + timeout
             append_event(marker, "armed", workerPid=worker.pid, sourceSha256=args.source_sha256,
-                         sourceVersionId=args.source_version_id, climbId=args.climb_id, timeoutSeconds=timeout)
+                         sourceVersionId=args.source_version_id, climbId=args.climb_id, timeoutSeconds=timeout,
+                         afterAcknowledgements=target)
             event = await_fault_event(pipe, worker, marker, timeout, deadline)
         if event["workerPid"] != worker.pid or worker.poll() is not None:
             raise RuntimeError(f"engine {worker.pid} was unavailable at the reported fault (status {worker.poll()})")
-        producer = verify_boundary(event)
+        producer = verify_boundary(event, target)
         if worker.poll() is not None:
             raise RuntimeError(f"engine {worker.pid} exited before deliberate interruption (status {worker.returncode})")
         append_event(marker, "owner_accepted_before_producer_ack", **event, producer=producer)
@@ -246,6 +298,8 @@ def main():
     parser.add_argument("--source-version-id", type=UUID, help="narrow the fault to a registered edition")
     parser.add_argument("--climb-id", help="narrow the fault to one climb")
     parser.add_argument("--marker", type=Path, required=True, help="new JSONL witness file")
+    parser.add_argument("--after-acknowledgements", type=int, default=0,
+                        help="number of distinct climbs already acknowledged in this edition (default 0)")
     parser.add_argument("--fault-timeout-seconds", type=float, default=DEFAULT_FAULT_TIMEOUT_SECONDS,
                         help="maximum wait for a complete fault witness (default %(default)s seconds)")
     parser.add_argument("--worker-fd", type=int, help=argparse.SUPPRESS)
@@ -254,6 +308,8 @@ def main():
         parser.error("--source-sha256 requires 64 lowercase hexadecimal characters")
     if not math.isfinite(args.fault_timeout_seconds) or args.fault_timeout_seconds <= 0:
         parser.error("--fault-timeout-seconds requires a finite positive number")
+    if not 0 <= args.after_acknowledgements <= MAX_ACKNOWLEDGEMENTS:
+        parser.error(f"--after-acknowledgements requires an integer from 0 to {MAX_ACKNOWLEDGEMENTS}")
     if args.source_version_id is not None:
         args.source_version_id = str(args.source_version_id)
     if args.worker_fd is not None:

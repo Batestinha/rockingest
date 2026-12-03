@@ -13,6 +13,7 @@ from interrupted_foreground import (
     RECEIPT_IDENTITY, add_baseline_arguments, check_baseline_arguments,
     score_interrupted_empty, verify_interrupted_empty,
 )
+from run_engine_lost_ack import acknowledgement_prefix
 
 
 SOURCE = str(UUID(int=1))
@@ -22,15 +23,15 @@ BYTES = 3903375
 BINDING = {"sourceId": SOURCE, "sourceVersionId": VERSION, "sourceSha256": SOURCE_SHA}
 
 
-def at(minute):
-    return f"2026-12-03T14:{minute:02}:00+00:00"
+def at(minute, second=0):
+    return f"2026-12-03T14:{minute:02}:{second:02}+00:00"
 
 
 def owner_receipt(index, received):
     return {
         "id": str(UUID(int=100 + index)), "idempotencyKey": str(UUID(int=200 + index)),
         "revisionId": str(UUID(int=300 + index)), "climbId": f"climb-{index}", "revision": 1,
-        "payloadSha256": str(index) * 64, "operation": "UPSERT", "receivedAt": at(received),
+        "payloadSha256": f"{index:064x}", "operation": "UPSERT", "receivedAt": at(received),
         "contract": "rocksuite.climb-receipt.v1", "schemaVersion": 1, "complete": False, "through": str(index),
     }
 
@@ -85,6 +86,30 @@ def fixture():
     }
 
 
+def interrupted_halfway():
+    trial = fixture()
+    prefix = [{**owner_receipt(index, 3), "receivedAt": at(3, 10)} for index in range(1, 71)]
+    lost = owner_receipt(71, 4)
+    remaining = [owner_receipt(72, 12), owner_receipt(73, 12)]
+    receipts = [*prefix, lost, *remaining]
+    producer = [
+        {**BINDING, **identity(receipt), "state": "delivered", "receipt": deepcopy(receipt),
+         "deliveredAt": at(3, 30) if receipt in prefix else at(13)}
+        for receipt in receipts
+    ]
+    trial["evidence"].update(ownerReceipts=receipts, producer=producer)
+    trial["events"][0]["afterAcknowledgements"] = len(prefix)
+    witness = trial["events"][1]
+    witness.update(delivery={**BINDING, **identity(lost)}, receipt=deepcopy(lost))
+    witness["producer"]["acknowledgedPrefix"] = acknowledgement_prefix(producer[:len(prefix)])
+    trial.update(before=snapshot(*prefix, lost), owner=snapshot(*receipts), run_after=snapshot(*receipts))
+    trial["run"]["delivery"]["receipts"] = [
+        {"id": row["idempotencyKey"], "climbId": row["climbId"], "payloadSha256": row["payloadSha256"]}
+        for row in (lost, *remaining)
+    ]
+    return trial
+
+
 class InterruptedEmptyTest(unittest.TestCase):
     def test_exact_owner_commit_is_acknowledged_on_restart(self):
         trial = fixture()
@@ -97,6 +122,62 @@ class InterruptedEmptyTest(unittest.TestCase):
                 self.assertEqual(result["producerAcknowledgements"], 2)
                 self.assertEqual(result["interruptedOwnerCommits"], 1)
                 self.assertEqual(result["interruptedDelivery"], identity(trial["events"][1]["receipt"]))
+        trial["events"][0]["afterAcknowledgements"] = 0
+        trial["events"][1]["producer"]["acknowledgedPrefix"] = acknowledgement_prefix([])
+        self.assertEqual(verify_interrupted_empty(**trial)["acknowledgedBeforeFault"]["count"], 0)
+
+    def test_exact_70_acknowledgements_and_71_restart_heads(self):
+        trial = interrupted_halfway()
+        result = verify_interrupted_empty(**trial)
+        self.assertEqual(result["acknowledgedBeforeFault"]["count"], 70)
+        self.assertEqual(result["importsAtReaderRestart"], 71)
+        self.assertEqual(result["interruptedDelivery"]["climbId"], "climb-71")
+        self.assertEqual(result["ownerCommits"], 73)
+        self.assertEqual(result["producerAcknowledgements"], 73)
+
+        trial["evidence"]["producer"].reverse()
+        self.assertEqual(verify_interrupted_empty(**trial), result)
+
+    def test_rejects_extra_head_and_a_different_durable_prefix_key(self):
+        trial = interrupted_halfway()
+        trial["before"]["heads"].append(trial["owner"]["heads"][-1])
+        trial["before"]["imports"].append(trial["owner"]["imports"][-1])
+        with self.assertRaisesRegex(ValueError, "restarted owner-before snapshot climbs"):
+            verify_interrupted_empty(**trial)
+        trial = interrupted_halfway()
+        different_key = str(UUID(int=999))
+        producer = trial["evidence"]["producer"][0]
+        producer["idempotencyKey"] = producer["receipt"]["idempotencyKey"] = different_key
+        trial["evidence"]["ownerReceipts"][0]["idempotencyKey"] = different_key
+        with self.assertRaisesRegex(ValueError, "differ from the witnessed prefix"):
+            verify_interrupted_empty(**trial)
+
+    def test_rejects_prefix_fault_and_restart_order_violations(self):
+        for index, when in ((0, at(7)), (70, at(7))):
+            with self.subTest(index=index):
+                trial = interrupted_halfway()
+                trial["evidence"]["producer"][index]["deliveredAt"] = when
+                with self.assertRaisesRegex(ValueError, "required fault/restart order"):
+                    verify_interrupted_empty(**trial)
+        trial = interrupted_halfway()
+        trial["evidence"]["ownerReceipts"][-1]["receivedAt"] = at(10)
+        trial["evidence"]["producer"][-1]["receipt"]["receivedAt"] = at(10)
+        with self.assertRaisesRegex(ValueError, "required fault/restart order"):
+            verify_interrupted_empty(**trial)
+
+    def test_rejects_missing_or_duplicated_receipts_and_missing_prefix_marker(self):
+        trial = interrupted_halfway()
+        trial["run"]["delivery"]["receipts"].pop(0)
+        with self.assertRaisesRegex(ValueError, "missing recovered or new receipts"):
+            verify_interrupted_empty(**trial)
+        trial = interrupted_halfway()
+        trial["evidence"]["ownerReceipts"].append(dict(trial["evidence"]["ownerReceipts"][69]))
+        with self.assertRaisesRegex(ValueError, "duplicate climbId"):
+            verify_interrupted_empty(**trial)
+        trial = interrupted_halfway()
+        del trial["events"][1]["producer"]["acknowledgedPrefix"]
+        with self.assertRaisesRegex(ValueError, "requested acknowledged prefix"):
+            verify_interrupted_empty(**trial)
 
     def test_pre_intake_counts_must_be_zero_for_all_three_services(self):
         for service, key in (("producer", "climbOutbox"), ("owner", "climbDeliveries"), ("drawings", "drawingRevisions")):

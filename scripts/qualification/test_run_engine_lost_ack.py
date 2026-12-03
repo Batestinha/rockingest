@@ -1,4 +1,5 @@
 from contextlib import redirect_stderr
+from datetime import datetime
 import io
 import json
 import os
@@ -40,6 +41,7 @@ OUTBOX = {
 def selection(**overrides):
     return SimpleNamespace(**({
         "source_sha256": SOURCE_SHA, "source_version_id": None, "climb_id": None, "fault_timeout_seconds": 2,
+        "after_acknowledgements": 0,
     } | overrides))
 
 
@@ -90,6 +92,40 @@ class BoundaryTest(unittest.TestCase):
                 checked_json.assert_not_called()
                 report.assert_not_called()
 
+    def test_waits_until_70_durable_acknowledgements_to_report_a_success(self):
+        reply = response()
+        count = Mock(side_effect=(69, 70))
+        report = Mock(side_effect=ObservationStarted)
+        wrapped = qualification.intercept(Mock(return_value=reply), Mock(return_value=RECEIPT),
+                                          selection(after_acknowledgements=70), report, count)
+        self.assertIs(wrapped(None, None, None, PAYLOAD, PAYLOAD_SHA), reply)
+        report.assert_not_called()
+        with self.assertRaises(ObservationStarted):
+            wrapped(None, None, None, PAYLOAD, PAYLOAD_SHA)
+        self.assertEqual(count.call_count, 2)
+        count.assert_called_with(DELIVERY, 71)
+        report.assert_called_once()
+
+    def test_verified_prefix_requires_distinct_matching_receipts_before_the_boundary(self):
+        owner_key = "4539c053-c57b-46c7-b026-76277e80b0f2"
+        receipt = {**RECEIPT, "climbId": "earlier", "idempotencyKey": owner_key}
+        delivered = datetime.fromisoformat("2026-12-03T17:20:10Z")
+        interrupted = datetime.fromisoformat("2026-12-03T17:20:20Z")
+        row = {**receipt, "receipt": receipt, "deliveredAt": delivered}
+        prefix = qualification.verify_prefix([row], 1, DELIVERY, interrupted)
+        self.assertEqual(prefix["count"], 1)
+        self.assertEqual(prefix, qualification.acknowledgement_prefix([
+            {**row, "deliveredAt": "2026-12-03T18:20:10+01:00"},
+        ]))
+        for rows, size in (([row], 0), ([row, row], 2), ([], 1)):
+            with self.subTest(rows=len(rows), size=size), self.assertRaisesRegex(RuntimeError, "distinct producer"):
+                qualification.verify_prefix(rows, size, DELIVERY, interrupted)
+        for invalid in ({**row, "climbId": DELIVERY["climbId"]}, {**row, "deliveredAt": None}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(RuntimeError, "does not follow"):
+                qualification.verify_prefix([invalid], 1, DELIVERY, interrupted)
+        with self.assertRaisesRegex(ValueError, "invalid acknowledged prefix receipt"):
+            qualification.verify_prefix([{**row, "payloadSha256": "a" * 64}], 1, DELIVERY, interrupted)
+
     def test_send_errors_and_malformed_success_never_report_a_fault(self):
         report = Mock()
         wrapped = qualification.intercept(Mock(side_effect=TimeoutError), Mock(), selection(), report)
@@ -139,10 +175,11 @@ signal.pause()
             self.addCleanup(qualification.stop_worker, worker)
             return worker
 
-        def verify(event):
+        def verify(event, target):
             self.assertEqual(event["workerPid"], workers[0].pid)
             self.assertIsNone(workers[0].poll())
             self.assertEqual([row["event"] for row in read_events()], ["armed"])
+            self.assertEqual(target, 70)
             return {"state": "pending", "receipt": None}
 
         with tempfile.TemporaryFile(mode="w+", encoding="utf-8") as marker:
@@ -156,7 +193,7 @@ signal.pause()
             with (patch.object(qualification.subprocess, "Popen", side_effect=launch) as popen,
                   patch.object(qualification, "verify_boundary", side_effect=verify)):
                 with self.assertRaisesRegex(RuntimeError, r"restarted engine .* exited \(status 23\)"):
-                    qualification.supervise(selection(fault_timeout_seconds=0.8), marker)
+                    qualification.supervise(selection(fault_timeout_seconds=0.8, after_acknowledgements=70), marker)
                 self.assertEqual(popen.call_count, 2)
                 first, second = popen.call_args_list
                 self.assertEqual(first.kwargs["env"], second.kwargs["env"])
@@ -165,6 +202,7 @@ signal.pause()
 
             armed, witness, killed, restarted = read_events()
             self.assertEqual(armed["workerPid"], workers[0].pid)
+            self.assertEqual(armed["afterAcknowledgements"], 70)
             self.assertEqual(witness["producer"], {"state": "pending", "receipt": None})
             self.assertEqual(killed["returnCode"], -signal.SIGKILL)
             self.assertEqual(restarted["workerPid"], workers[1].pid)
@@ -258,6 +296,17 @@ while True:
                     qualification.main()
                 self.assertEqual(failure.exception.code, 2)
                 self.assertIn("requires a finite positive number", stderr.getvalue())
+                guard.assert_not_called()
+
+    def test_acknowledgement_count_is_bounded_before_startup(self):
+        for value in ("-1", str(qualification.MAX_ACKNOWLEDGEMENTS + 1)):
+            argv = ["agent", "--source-sha256", SOURCE_SHA, "--marker", "unused.jsonl", "--after-acknowledgements", value]
+            with (self.subTest(value=value), patch.object(sys, "argv", argv),
+                  patch.object(qualification, "guarded_database") as guard, redirect_stderr(io.StringIO()) as stderr):
+                with self.assertRaises(SystemExit) as failure:
+                    qualification.main()
+                self.assertEqual(failure.exception.code, 2)
+                self.assertIn("--after-acknowledgements requires an integer from 0 to", stderr.getvalue())
                 guard.assert_not_called()
 
     def test_unexpected_first_exit_does_not_restart(self):

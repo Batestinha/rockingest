@@ -7,9 +7,10 @@ import re
 import signal
 from uuid import UUID
 
+from run_engine_lost_ack import MAX_ACKNOWLEDGEMENTS, RECEIPT_IDENTITY, acknowledgement_prefix
+
 
 INTERRUPTED_EMPTY = "interrupted-empty"
-RECEIPT_IDENTITY = ("idempotencyKey", "climbId", "revisionId", "revision", "operation", "payloadSha256")
 
 
 def add_baseline_arguments(parser):
@@ -83,6 +84,15 @@ def verify_marker(events, binding, upload_completed, restarted_run):
     producer = witness["producer"]
     if producer["state"] not in ("pending", "waiting") or producer["receipt"] is not None or producer["deliveredAt"] is not None:
         raise ValueError("producer already acknowledged the interrupted receipt")
+    if "afterAcknowledgements" not in armed and "acknowledgedPrefix" not in producer:
+        prefix = acknowledgement_prefix([])
+    else:
+        target = armed.get("afterAcknowledgements")
+        prefix = producer.get("acknowledgedPrefix")
+        if (type(target) is not int or not 0 <= target <= MAX_ACKNOWLEDGEMENTS
+                or not isinstance(prefix, dict) or type(prefix.get("count")) is not int or prefix["count"] != target
+                or not isinstance(prefix.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", prefix["sha256"])):
+            raise ValueError("lost-ack marker does not bind the requested acknowledged prefix")
     old_pid, new_pid = armed["workerPid"], restarted["workerPid"]
     if (any(type(event["workerPid"]) is not int or event["workerPid"] <= 0 for event in events) or new_pid == old_pid
             or old_pid != witness["workerPid"] or old_pid != killed["workerPid"] or killed["returnCode"] != -signal.SIGKILL):
@@ -94,7 +104,7 @@ def verify_marker(events, binding, upload_completed, restarted_run):
             <= timestamp(producer["verifiedAt"]) <= timestamp(witness["at"]) <= kill
             <= timestamp(killed["at"]) <= timestamp(restarted["at"]) and kill <= restarted_run):
         raise ValueError("lost-ack marker timestamps do not show acceptance before the deliberate kill and restart")
-    return receipt
+    return receipt, prefix
 
 
 def verify_interrupted_empty(run, before, run_after, owner, archive, pdf_size, events, evidence):
@@ -122,16 +132,16 @@ def verify_interrupted_empty(run, before, run_after, owner, archive, pdf_size, e
         raise ValueError("the completed normal upload and source archive do not match this edition and pre-intake census")
 
     restarted_run = timestamp(run["startedAt"])
-    interrupted = verify_marker(events, binding, completed, restarted_run)
-    first = interrupted["climbId"]
-    verify_heads(before, binding["sourceId"], {first: interrupted}, "restarted owner-before snapshot")
+    interrupted, witnessed_prefix = verify_marker(events, binding, completed, restarted_run)
+    lost_climb = interrupted["climbId"]
+    interrupted_at = timestamp(interrupted["receivedAt"])
 
     owner_rows = evidence["ownerReceipts"]
     final = unique(owner_rows, "climbId", "owner commit receipts")
     unique(owner_rows, "idempotencyKey", "owner commit receipts")
     unique(owner_rows, "id", "owner commit receipts")
     unique(owner_rows, "revisionId", "owner commit receipts")
-    if final.get(first) != interrupted:
+    if final.get(lost_climb) != interrupted:
         raise ValueError("the interrupted climb must retain its exact single owner commit")
     for label, snapshot in (("final owner snapshot", owner), ("worker owner-after snapshot", run_after)):
         verify_heads(snapshot, binding["sourceId"], final, label)
@@ -145,22 +155,33 @@ def verify_interrupted_empty(run, before, run_after, owner, archive, pdf_size, e
             raise ValueError("producer outbox has an unacknowledged, unexpected or mismatched row")
     delivered = unique([row for row in producer if row["state"] == "delivered"], "climbId", "producer acknowledgements")
     worker = unique(run["delivery"]["receipts"], "climbId", "worker receipt audit")
-    if delivered.keys() != final.keys() or worker.keys() != final.keys():
+    if delivered.keys() != final.keys() or worker.keys() - final.keys():
         raise ValueError("worker, producer and owner report different delivered climbs")
+
+    prefix = {}
     for climb, receipt in final.items():
         row = delivered[climb]
         identity = receipt_identity(receipt)
         accepted = timestamp(receipt["receivedAt"])
         acknowledged = timestamp(row["deliveredAt"])
         if (type(row["revision"]) is not int or identity != {key: row[key] for key in RECEIPT_IDENTITY}
-                or row["receipt"] != receipt
-                or acknowledged < max(restarted_run, accepted)
-                or climb != first and accepted < restarted_run
-                or (worker[climb]["id"], worker[climb]["payloadSha256"]) !=
+                or row["receipt"] != receipt or not completed <= accepted <= acknowledged
+                or climb in worker and (worker[climb]["id"], worker[climb]["payloadSha256"]) !=
                 (identity["idempotencyKey"], identity["payloadSha256"])):
             raise ValueError(f"producer acknowledgement differs from the exact owner commit for {climb}")
+        if climb != lost_climb and acknowledged <= interrupted_at:
+            prefix[climb] = row
+        elif acknowledged < restarted_run or (climb != lost_climb and accepted < restarted_run):
+            raise ValueError(f"producer acknowledgement differs from the required fault/restart order for {climb}")
+    if acknowledgement_prefix(prefix.values()) != witnessed_prefix:
+        raise ValueError("final producer acknowledgements differ from the witnessed prefix")
+    if final.keys() - prefix.keys() - worker.keys():
+        raise ValueError("the restarted worker is missing recovered or new receipts")
+    restart_receipts = {climb: final[climb] for climb in (*prefix, lost_climb)}
+    verify_heads(before, binding["sourceId"], restart_receipts, "restarted owner-before snapshot")
     return {
-        "importsAtReaderRestart": 1,
+        "importsAtReaderRestart": len(restart_receipts),
+        "acknowledgedBeforeFault": witnessed_prefix,
         "ownerCommits": len(final),
         "producerAcknowledgements": len(delivered),
         "interruptedDelivery": receipt_identity(interrupted),
