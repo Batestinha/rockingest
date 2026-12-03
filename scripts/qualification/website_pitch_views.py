@@ -196,7 +196,7 @@ def ink_departure(rgb, marker):
     return np.array(points)
 
 
-def transfer(line,reading,net,warp,strong,src_frame,frame,label,source=None,departure=None):
+def transfer(line,reading,net,warp,strong,src_frame,frame,label,source=None,departure=None,*,allow_traverses=False):
     nodes,starts,centers,xx,yy,zones,graph=net
     marker=foot(reading,label)
     if not marker or label not in starts:
@@ -212,7 +212,9 @@ def transfer(line,reading,net,warp,strong,src_frame,frame,label,source=None,depa
     parts=[];support=[]
     for index,reference in enumerate(guides):
         guess=reference[-1]
-        nearest=sorted((np.linalg.norm(np.asarray(nodes[i][:2])-guess),i) for i in stations if nodes[i][1]<nodes[start][1]-10)
+        across=allow_traverses and abs(guess[1]-reference[0][1]) < .5*abs(guess[0]-reference[0][0])
+        nearest=sorted((np.linalg.norm(np.asarray(nodes[i][:2])-guess),i) for i in stations if i!=start and
+                       (nodes[i][1]<nodes[start][1]-10 or across))
         if not nearest or nearest[0][0]>(14 if strong else 48):
             return None
         # Score every plausible local station against its original ink. Measure
@@ -296,7 +298,7 @@ def transfer(line,reading,net,warp,strong,src_frame,frame,label,source=None,depa
             "segmentInkDeviation95":support}}
 
 
-def register_pitch_views(entries,plates,read_rgb):
+def register_pitch_views(entries,plates,read_rgb,*,source_recipe=None):
     from rockingest_engine.web_sector_reading import normalized
     labels=defaultdict(dict)
     for entry in entries:
@@ -327,6 +329,9 @@ def register_pitch_views(entries,plates,read_rgb):
             shared=labels[slot].keys()&other.keys()
             if target==slot or target in featured or len(shared)<3 or not plates[target]["reading"].get("panorama"):
                 continue
+            if source_recipe and not any(l.get("recipe")==source_recipe and l["label"] in
+                    {labels[slot][key] for key in shared} for l in source.get("lines",())):
+                continue
             dest=plates[target]["reading"]; live={l["label"]:l for l in dest["lines"]}
             src_size=np.array(frame(slot).shape[1::-1]);size=np.array(frame(target).shape[1::-1])
             pins=[(src_size*[a["x"],a["y"]],size*[b["x"],b["y"]]) for key in shared
@@ -336,6 +341,8 @@ def register_pitch_views(entries,plates,read_rgb):
                 label=other[key]
                 line=next((l for l in source["lines"] if l["label"]==labels[slot][key] and l.get("pitchSegments")),None)
                 if not line:
+                    continue
+                if source_recipe and line.get("recipe")!=source_recipe:
                     continue
                 if slot not in featured and (not line.get("registration") or live.get(label,{}).get("registration")):
                     continue
@@ -360,7 +367,8 @@ def register_pitch_views(entries,plates,read_rgb):
                     nets[cache]=ink_graph(frame(target),colour,marks) if marks else None
                 marker=foot(dest,label)
                 departure=ink_departure(read_rgb(target),marker) if nets[cache] and marker and not match[1] else None
-                if nets[cache] and (found:=transfer(line,dest,nets[cache],*match,src_size,size,label,source,departure)):
+                if nets[cache] and (found:=transfer(line,dest,nets[cache],*match,src_size,size,label,source,departure,
+                                                    allow_traverses=bool(source_recipe))):
                     live[label]=found
                     registered.append(target)
                 elif candidate:

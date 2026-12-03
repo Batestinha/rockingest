@@ -19,6 +19,8 @@ def inventory_rows(readings, primary):
             if key not in views or ref["citation"]["sourceUrl"]==primary:
                 views[key]={"slot":key[0],"number":key[1],"quote":ref["quote"],
                             "source":ref["citation"],"trace":"awaiting_reader"}
+                if ref.get("embeddedKey"):
+                    views[key]["embeddedKey"]=ref["embeddedKey"]
         rows.append({"place":entry["place"],"number":entry["label"],"name":entry["name"],"source":locator,
                      "overviewCitations":[r["citation"] for r in entry.get("overview",[])],
                      **({"assemblyErrors":[entry["identityHold"]],"sourceRowKey":digest(locator)} if entry.get("identityHold") else {}),
@@ -100,7 +102,8 @@ def record_traces(db, version, rows, plates, bindings, subjects):
             geometry=bindings.get((row["subjectId"],slot,number))
             issues=[issue for issue in photo.get("sourceHolds",[]) if issue.get("label")==number]
             roster=photo.get("visibleRoster")
-            visible=any(m.get("label")==number and verified_number(m) for m in photo.get("marks",[]))
+            visible=any(m.get("label")==number and (verified_number(m) or
+                        (view.get("embeddedKey") and m.get("scanNumeral"))) for m in photo.get("marks",[]))
             sibling=next((other for other in row["appearances"] if other["slot"]!=slot and
                           (peer:=plates.get(other["slot"],{}).get("reading",{})).get("caption")==photo.get("caption") and
                           peer.get("originalSha256")!=photo.get("originalSha256") and

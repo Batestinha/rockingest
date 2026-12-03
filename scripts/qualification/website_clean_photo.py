@@ -228,6 +228,16 @@ def clean(original, group, plate, grades):
         raise ValueError("Independent labels, complete paths and printed grade locations are required")
     with Image.open(io.BytesIO(blobs.read(original["image_blob"]))) as im:
         rgb = np.asarray(im.convert("RGB"))
+    if reading.get("embeddedKey"):
+        from website_scan_traces import clean_scan
+        data,residual=clean_scan(rgb,reading,group["lines"])
+        sha=blobs.put(data)
+        h,w=rgb.shape[:2]
+        return (dict(imageBlob=sha,imageSha256=sha,width=w,height=h,lines=group["lines"],attempted=True,
+                     pixelCleanupRecipe="scanned-plate-pigment-repair-v1",lineTracingRecipe=reading["detectorRecipe"],
+                     maskOutcome="INK_REMOVED"),
+                dict(outcome="CLEANED",reason="Localized route pigment and the printed paper key were removed in the original frame.",
+                     rockPhotograph=True,linesRegistered=True,remainingInk=[]),residual)
     h,w = rgb.shape[:2]
     frame = np.array([w,h])
     hsv = cv2.cvtColor(rgb,cv2.COLOR_RGB2HSV)
@@ -322,6 +332,8 @@ def clean(original, group, plate, grades):
 def preparation_key(asset, group, reading, grades):
     basis={key:reading.get(key) for key in ("originalSha256","pixels","marks","printing","lines","held",
                                             "singlePitchCheck","caption","panorama","detectorRecipe")}
+    if reading.get("embeddedKey"):
+        basis["embeddedKey"]=reading["embeddedKey"]
     if reading.get("visibleRoster"):
         basis["visibleRoster"]=reading["visibleRoster"]
     return climb_topos.wire_digest(["website-clean-photo-v2",asset,group["pages"],group["lines"],basis,grades])

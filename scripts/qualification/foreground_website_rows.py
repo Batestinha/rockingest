@@ -32,6 +32,8 @@ from website_clean_photo import prepare as prepare_photos
 from website_rock_faces import captioned_boulders, marked_faces
 from website_ascending_stations import add_dashed_drawing
 from website_description_sheets import bind_sheets
+from website_embedded_legend import bind_keys, register_scans, additional_views, scan_fields
+from website_pitch_variants import refine_featured
 from website_sheet_annotations import apply_sheet_evidence
 from website_observed_rocks import observed_rocks
 from website_hardware_routes import recover_hardware_face
@@ -449,6 +451,10 @@ def run(args):
             with Image.open(io.BytesIO(body(source,plate["original"]["original"]))) as image:
                 return np.asarray(image.convert("RGB"))
         refine_plates(plates,original_rgb,version=args.version_id)
+        refine_featured(checked,plates,original_rgb)
+        readings["unresolvedLegends"].extend(bind_keys([d for _,d in docs],checked,plates,original_rgb,version=args.version_id))
+        register_scans(checked,plates,original_rgb,version=args.version_id)
+        inventory=inventory_rows(readings,args.sector_url)
         sheets=bind_sheets([d for _,d in docs],checked,plates,original_rgb,version=args.version_id)
         apply_sheet_evidence(plates,checked,sheets,original_rgb)
         for item in inventory:
@@ -509,10 +515,23 @@ def run(args):
         for entry in checked:
             reading = next(r for r in entry["table"] if r["citation"]["sourceUrl"] == args.sector_url)
             views = matched_views(entry, plates, args.sector_url, languages)
+            views.extend(additional_views(entry,plates,args.sector_url,languages,views))
             parent = row_parent(context, entry["place"], views, plates, entry["label"])
             e, subject = row_facts(db, version, page, unit, reading, blocks[reading["citation"]["block"]],
                                    counts, parent, sector_id)
             subjects.append(subject)
+            for ref in entry["legends"]:
+                row=ref.get("embeddedKey")
+                if not row or ref["citation"]["sourceUrl"]!=args.sector_url:
+                    continue
+                plate=plates[ref["slot"]]
+                sheet,image_unit=register_photo(db,version,photo_archive(plate),plate)
+                x,y,X,Y=row["box"]
+                cite=semantics.citation(sheet,ref["quote"],dict(x=x,y=y,width=X-x,height=Y-y))
+                cite["locator"].update(embeddedPhotoKey=row,sourceBlock=ref["citation"],gallerySlot=ref["slot"])
+                fields_for(db,version,image_unit,e,subject,cite,{"source_listing":{"#":row["label"],
+                           "Sub Sector":entry["place"],"Route Name":row["name"],"Grade":row["grade"] or ""}},
+                           counts,placement=row["sourceOriginalSha256"])
             if parent and parent["kind"] in ("cliff","boulder"):
                 source_rocks[subject]={"sourceSubjectId":parent["sourceSubjectId"],"name":parent["name"] or None,
                                        "kind":parent["kind"],"citation":parent["citation"]}
@@ -586,14 +605,18 @@ def run(args):
             plate = plates[slot]
             photo, image_unit = register_photo(db, version, photo_archive(plate), plate)
             grades = {}
-            if plate["reading"].get("lines") or plate["reading"].get("locatedGrades"):
+            if not plate["reading"].get("embeddedKey") and (plate["reading"].get("lines") or plate["reading"].get("locatedGrades")):
                 grades = registered_grades(blobs.read(photo["sha256"]), plate)
             if plate["reading"].get("lines"):
                 complete_plates[photo["number"]] = (plate, grades)
             with Image.open(io.BytesIO(blobs.read(photo["image_blob"]))) as im:
                 rgb = np.asarray(im.convert("RGB"))
             for e, subject, ref, marks in by_subject:
-                cite, values = visual_fields(photo, plate, ref, marks, rgb)
+                cite, values = (scan_fields(photo,plate,ref,marks) if ref.get("embeddedKey")
+                                else visual_fields(photo,plate,ref,marks,rgb))
+                for line in plate["reading"]["lines"]:
+                    if line["label"]==ref["label"] and line.get("printedOptions"):
+                        cite["locator"].update(printedPitchOptions=line["printedOptions"],printedGradeCell=ref["grade"])
                 add_dashed_drawing(photo,plate["reading"],ref,marks,rgb,cite,values)
                 if "topo_line" in values:
                     geometry[(subject,slot,ref["label"])]=values["topo_line"]["geometry"]

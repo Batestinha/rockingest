@@ -26,6 +26,11 @@ def stage(db,version,unit,routes,proofs,counts,fields_for):
         table=entry["table"][0]["fields"]
         expected=pitch_grades(table["Grade"])
         views=proofs.get(subject,[])
+        if not expected and views:
+            from website_pitch_variants import sequence
+            structured=sequence(table["Grade"])
+            if structured and structured[2] and not structured[1]:
+                expected=structured[0]
         verified=[v for v in views if [x.replace(" ","").lower() for x in v[3]["printedPitchGrades"]]==
                   [x.replace(" ","").lower() for x in expected]]
         numbers=[]
