@@ -1,0 +1,100 @@
+{
+  "scope": "Replay of two historical, authenticated pre-ink failures on the retained Espinhaço database. RockDev d4b67426 and migration 423 ran against the restarted native service.",
+  "coreCommit": "d4b67426dc9d10560828a9600caa3538fb40450d",
+  "build": {
+    "at": "2026-12-03T21:50:47.756271+00:00",
+    "returncode": 0,
+    "elapsedSeconds": 264.996,
+    "failure": null,
+    "interruptSentTo": null,
+    "passed": true,
+    "binarySha256": "4328ff2a7b79a57fa3840825eb71568b9c28bc3e0bd358163aa713891d9c1892",
+    "binaryBytes": 5968880
+  },
+  "controlledColdDatabase": {
+    "recoveredOnce": 2,
+    "repeatExtraCommands": 0,
+    "graph": "The native command agent and revision producer were controlled at the database boundary."
+  },
+  "realNativeServer": {
+    "preparedLive": 2,
+    "painted": 0,
+    "newVerifiedTargetPhotos": 0,
+    "currentViewsQualified": 0,
+    "reason": "Both source recordings were intact. Each replacement reused an empty-layer snapshot from before the reopened native sessions acquired another history generation. The authenticated server returned session_reset_conflict before issuing any brush dab. The recovery stopped after one attempt per replacement.",
+    "initialCuts": [
+      {
+        "original": "01d0e8fc-6c55-4dcb-bbaa-cb3976080834",
+        "cut": "4ef8de53-4ed9-4c68-9246-efe1689508f7",
+        "verified_at": "2026-12-03T20:24:33.504+00:00",
+        "cut_reset_start_id": 1796328219,
+        "cut_history_position": 3669,
+        "pixels": "0",
+        "eligible_cut": true,
+        "import_id": "ae954c05-c812-430e-89ff-1e1cf2858c01",
+        "import_state": "FAILED",
+        "failure_code": "agent_rejected_session_reset_conflict"
+      },
+      {
+        "original": "d9f46dbb-2962-4a9c-8532-2d6802b6d6d1",
+        "cut": "3cbb45a0-9350-4315-9d86-75b8465df50f",
+        "verified_at": "2026-12-03T20:25:41.314+00:00",
+        "cut_reset_start_id": 1796328222,
+        "cut_history_position": 5823,
+        "pixels": "0",
+        "eligible_cut": true,
+        "import_id": "dde6db1d-d97f-4b55-a0cd-74f713cbcc08",
+        "import_state": "FAILED",
+        "failure_code": "agent_rejected_session_reset_conflict"
+      }
+    ],
+    "commands": [
+      {
+        "id": "42e5f620-e5fa-42bc-a87a-8357d9d87434",
+        "original": "01d0e8fc-6c55-4dcb-bbaa-cb3976080834",
+        "source_reset_revision_id": "4ef8de53-4ed9-4c68-9246-efe1689508f7",
+        "state": "REJECTED",
+        "rejection_code": "agent_rejected_session_reset_conflict",
+        "line_id": "ee51bc54-aa7e-55d7-a43d-731e002175ac",
+        "base_reset_start_id": 1796328219,
+        "base_history_position": 3669,
+        "recording_sha256": "aeb2279157132fa1f1878fb4188fa8f83da5b3c1f76567fc068e4400840320d3",
+        "journal_operation_id": "1cf65074-2b21-48cd-ab3b-bccaf7f01e4d",
+        "drawing_document_id": "a81b4bf4-22de-4bda-ac19-d78ddf02216a",
+        "attempts": 1,
+        "delivered_at": null,
+        "settled_at": "2026-12-03T21:55:29.735704+00:00",
+        "settlement_reason": "agent_rejected_session_reset_conflict"
+      },
+      {
+        "id": "b4ef8f2f-9dc1-45a0-aedf-3e62f3c16ab2",
+        "original": "d9f46dbb-2962-4a9c-8532-2d6802b6d6d1",
+        "source_reset_revision_id": "3cbb45a0-9350-4315-9d86-75b8465df50f",
+        "state": "REJECTED",
+        "rejection_code": "agent_rejected_session_reset_conflict",
+        "line_id": "557212c6-5a1e-4174-8867-2094afb235a0",
+        "base_reset_start_id": 1796328222,
+        "base_history_position": 5823,
+        "recording_sha256": "864fbf5ba428edb9a3b5a3b5bbd61ae76fde3319288cc9963c042cd98eed5e1d",
+        "journal_operation_id": "16486d41-504b-4770-ba42-1991207aeadd",
+        "drawing_document_id": "ed9553e1-e5cd-490b-b0d8-46983ab076d5",
+        "attempts": 1,
+        "delivered_at": null,
+        "settled_at": "2026-12-03T21:55:31.036119+00:00",
+        "settlement_reason": "agent_rejected_session_reset_conflict"
+      }
+    ],
+    "sameOwnerCommits": 630,
+    "sameNativeRevisions": 322,
+    "guideReceiptCoverage": "77/102"
+  },
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-restarted-native-first-replay-2026-12-03.tar.gz",
+    "bytes": 608621,
+    "sha256": "70ff943079375d448b2825b74600ed6bc7553500996cad03f625425a59c601dc",
+    "members": 35,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with the historical rejected commands and the qualification of their forward migration."
+  },
+  "formalGateEligible": false
+}

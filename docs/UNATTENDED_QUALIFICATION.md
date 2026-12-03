@@ -63,6 +63,16 @@ the full photo comparison, the verifier restart and duplicate replay remained
 unverified. The host pause counted as an intervention.
 [Original attempt and receiver evidence](evidence/baia-managed-crash-and-host-pause-2026-12-03.json).
 
+RockDev's first recovery attempt for Pregador reached the native drawing
+server on both photos. Both replay commands used snapshots verified before
+the server reopened its sessions. The server rejected the commands before
+painting. The original recordings and 630 owner delivery revisions stayed
+intact. Pregador had one delivery receipt and zero of two published drawings.
+The same recovery had passed a database test with controlled native transport.
+A future attempt must obtain a fresh snapshot from the running session and
+verify the two published drawings against their originals.
+[Native requests, source recordings and receiver readback](evidence/cabo-espinhaco-restarted-native-first-replay-2026-12-03.json).
+
 Independent review of the held-out La Senda sector covered printed pages
 104–117, including 24 table headings and 32 annotated panels. The sector
 summary printed 101. The tables contained 99 letter occurrences, including
