@@ -63,6 +63,14 @@ the full photo comparison, the verifier restart and duplicate replay remained
 unverified. The host pause counted as an intervention.
 [Original attempt and receiver evidence](evidence/baia-managed-crash-and-host-pause-2026-12-03.json).
 
+A three-climb upload reproduced the Baía assembler failure with the installed
+Node bundle and its full 90-second deadline. The original worker stranded the
+job with two receipts. The repaired worker scheduled a retry 40 seconds later
+and completed the third delivery. All three owner receipts matched the
+producer, each at revision one. The test used a controlled receiver and
+source extractor. The complete Baía guide still requires a new managed trial.
+[Process timing, database evidence and replay checks](evidence/baia-real-assembler-timeout-2026-12-03.json).
+
 RockDev's first recovery attempt for Pregador reached the native drawing
 server on both photos. Both replay commands used snapshots verified before
 the server reopened its sessions. The server rejected the commands before

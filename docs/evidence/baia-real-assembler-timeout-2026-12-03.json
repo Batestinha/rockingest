@@ -1,0 +1,67 @@
+{
+  "scope": "Three-climb ordinary PDF upload through real PostgreSQL, source_job polling, assembly and sealed outbox logic. The test controls extraction, Rockexplorer transport and fault injection. It suspends one real Node assembler, lets the 90-second subprocess timeout expire, and uses the ordinary retry clock.",
+  "incidentEvidence": "baia-managed-crash-and-host-pause-2026-12-03.json",
+  "baselineEngineAt": "4af678d2",
+  "candidate": "3a4be4a2b77258e898f2170aefb1030d1d594dac",
+  "integratedAt": "a4a4514844d51a60ba810953ac6d50b5c14bc522",
+  "assemblerSha256": "9095b46cbe5b04ceac3021b3a8f58738bcc3bb505644d7e61c89280889b2b9c3",
+  "baseline": {
+    "jobId": "def0a3a8-7347-50d7-93a5-7676e76c4e38",
+    "readerBasis": "b8b721332dff87ecba6d7dec26c83084ba4a9f11c711890d581da8ceaab0e766",
+    "jobState": "blocked",
+    "timeoutSecondsObserved": 90.097,
+    "error": {
+      "detail": null,
+      "phase": "deliver sealed climbs and reconcile receipts",
+      "reason": "Command '['node', '--max-old-space-size=512', '/code/engine/rockingest_engine/assembly/assembler.mjs']' timed out after 90 seconds",
+      "type": "TimeoutExpired"
+    },
+    "jobDueAt": null,
+    "attempt": 2,
+    "sealedRunSha256": "d2b1c04f811daa94ae3d2e0a04ffee5f0c203431749271617e897f4452c8f9ef",
+    "equalAcceptedReceiptsAtTimeout": 2,
+    "retryOn": "source_reader_or_publication_change"
+  },
+  "candidateResult": {
+    "jobId": "dfd53a93-eed4-57af-afb0-febd877b9ca4",
+    "readerBasis": "ea756c9283236899e8c3af0f2419217a6880b3cc505cdf9eefbb1732c0ba8fe4",
+    "jobState": "waiting",
+    "timeoutSecondsObserved": 90.1,
+    "error": {
+      "code": "climb_assembler_timeout",
+      "operation": "validate",
+      "phase": "deliver sealed climbs and reconcile receipts",
+      "reason": "climb_assembler_timeout",
+      "timeoutSeconds": 90,
+      "type": "TimeoutExpired"
+    },
+    "jobDueAt": "2026-12-03 22:28:32.890645+00:00",
+    "attempt": 2,
+    "sealedRunSha256": "7c9218a21cd8b7992a085d14b7cd0879cac853f35459e392025db3a1fb13737a",
+    "equalAcceptedReceiptsAtTimeout": 2,
+    "retryOn": "service_recovery"
+  },
+  "recovery": {
+    "scheduledDelaySeconds": 40.0,
+    "observedWaitSeconds": 40.359,
+    "sourceState": "completed",
+    "sourceAttempt": 3,
+    "ownerAcceptances": 3,
+    "distinctClimbs": 3,
+    "exactRevisionOneReceipts": 3,
+    "earlierAcceptedReceiptsIdentical": true,
+    "manualReschedules": 0
+  },
+  "independentControlsPassed": 11,
+  "firstInspection": "The first baseline assertion omitted the superseded provisional third envelope. The kept trace showed one superseded and one pending envelope for the last climb. Both arms were measured using the corrected assertion.",
+  "formalGateEligible": false,
+  "fullBaiaTrialAfterRepair": "pending",
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-baia-real-assembler-timeout-2026-12-03.tar.gz",
+    "sha256": "ebfe7517c276bfeee4005dea2cc5e0223174f0b8f3fffcfad0a68895ac9d57f2",
+    "bytes": 21620,
+    "members": 18,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Retain with the December 3 managed Baía attempt and its recovery regression."
+  }
+}
