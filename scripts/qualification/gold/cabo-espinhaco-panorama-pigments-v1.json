@@ -1,0 +1,213 @@
+{
+  "schema": "rockingest.independent.numbered-panorama-pigments.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "section": "https://www.cabodaroca.pt/sectores/espinhaco",
+  "method": "Manually read the numbered discs on both original panoramic photographs. Crops were chosen visually, then their painted rims measured in native pixels. The two dated publisher pages independently establish each row name, style, type and printed grade.",
+  "coordinateSystem": "Original image pixels from the top left. The observed rim radius is approximate. Centre comparison tolerance 0.30 of the measured radius.",
+  "publisherRows": [
+    {
+      "#": "15",
+      "Sub Sector": "Espinhaço",
+      "Route Name": "Cuba livre",
+      "Grade": "6c/A2+, A3, A4",
+      "Quality": "5",
+      "Style": "Aid",
+      "Type": "Multipitch",
+      "Rock Type": "Granite",
+      "Opened by": "Ricardo Nogueira, Paulo Roxo",
+      "Date": "1/1/98",
+      "Bolt Conditions": "Good",
+      "Rebolted": "Yes"
+    },
+    {
+      "#": "23",
+      "Sub Sector": "Espinhaço",
+      "Route Name": "Esta via não é para velhos",
+      "Grade": "7c+",
+      "Quality": "5",
+      "Style": "Traditional",
+      "Type": "Multipitch",
+      "Rock Type": "Granite",
+      "Opened by": "Filipe C. Silva, Nuno Pinheiro",
+      "Date": "6/30/05",
+      "Bolt Conditions": "Unknown",
+      "Rebolted": "No"
+    },
+    {
+      "#": "24",
+      "Sub Sector": "Espinhaço",
+      "Route Name": "Heróis da BD",
+      "Grade": "6a+/A2, A3 (8C+?)",
+      "Quality": "2",
+      "Style": "Aid",
+      "Type": "Multipitch",
+      "Rock Type": "Granite",
+      "Opened by": "José Carlos Sousa, João Garcia, João Gaspar",
+      "Date": "6/18/05",
+      "Bolt Conditions": "Unknown",
+      "Rebolted": "No"
+    },
+    {
+      "#": "25",
+      "Sub Sector": "Espinhaço",
+      "Route Name": "Paralelismos",
+      "Grade": "6a+/A1, A2",
+      "Quality": "2",
+      "Style": "Aid",
+      "Type": "Multipitch",
+      "Rock Type": "Granite",
+      "Opened by": "José Carlos Sousa, João Schiappa",
+      "Date": "4/21/96",
+      "Bolt Conditions": "Unknown",
+      "Rebolted": "No"
+    }
+  ],
+  "photos": [
+    {
+      "slot": 6,
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "pixels": [
+        6587,
+        4392
+      ],
+      "discs": [
+        {
+          "number": "23",
+          "colour": "green",
+          "printedCentre": [
+            4435,
+            1703
+          ],
+          "radiusPixels": 32,
+          "angularRimAgreement": 0.972
+        },
+        {
+          "number": "24",
+          "colour": "orange",
+          "printedCentre": [
+            4350,
+            1796
+          ],
+          "radiusPixels": 34,
+          "angularRimAgreement": 0.955
+        },
+        {
+          "number": "25",
+          "colour": "orange",
+          "printedCentre": [
+            4544,
+            1918
+          ],
+          "radiusPixels": 32,
+          "angularRimAgreement": 0.944
+        },
+        {
+          "number": "15",
+          "colour": "orange",
+          "printedCentre": [
+            4712,
+            1322
+          ],
+          "radiusPixels": 32,
+          "angularRimAgreement": 0.96
+        },
+        {
+          "number": "15",
+          "colour": "orange",
+          "printedCentre": [
+            4832,
+            1854
+          ],
+          "radiusPixels": 34,
+          "angularRimAgreement": 0.943
+        },
+        {
+          "number": "15",
+          "colour": "orange",
+          "printedCentre": [
+            5069,
+            2294
+          ],
+          "radiusPixels": 34,
+          "angularRimAgreement": 0.923
+        }
+      ]
+    },
+    {
+      "slot": 7,
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "pixels": [
+        4798,
+        3845
+      ],
+      "discs": [
+        {
+          "number": "23",
+          "colour": "green",
+          "printedCentre": [
+            1964,
+            1425
+          ],
+          "radiusPixels": 34,
+          "angularRimAgreement": 0.96
+        },
+        {
+          "number": "24",
+          "colour": "orange",
+          "printedCentre": [
+            2051,
+            1606
+          ],
+          "radiusPixels": 32,
+          "angularRimAgreement": 0.942
+        },
+        {
+          "number": "25",
+          "colour": "orange",
+          "printedCentre": [
+            2149,
+            1460
+          ],
+          "radiusPixels": 34,
+          "angularRimAgreement": 0.95
+        },
+        {
+          "number": "15",
+          "colour": "orange",
+          "printedCentre": [
+            2772,
+            561
+          ],
+          "radiusPixels": 34,
+          "angularRimAgreement": 0.957
+        },
+        {
+          "number": "15",
+          "colour": "orange",
+          "printedCentre": [
+            2887,
+            1283
+          ],
+          "radiusPixels": 34,
+          "angularRimAgreement": 0.948
+        },
+        {
+          "number": "15",
+          "colour": "orange",
+          "printedCentre": [
+            3326,
+            2320
+          ],
+          "radiusPixels": 34,
+          "angularRimAgreement": 0.887
+        }
+      ]
+    }
+  ],
+  "appearanceRules": [
+    "Each numbered disc is a placement on the original photograph. Repeated numbers within the same route on a pitch panorama do not create separate climbs or three separate photo views.",
+    "Both originals contain the orange route discs 15 three times, 24 once and 25 once. The green comparison disc reads 23 in both.",
+    "The photographs also contain orange-white belay circles and orange rock surfaces. Neither supplies a numbered route disc.",
+    "The source classifies these routes separately in the table. The pigment on a drawing carries no generic claim about the type or grade. A verified numeral alone cannot verify a trace or authorize delivery."
+  ]
+}
