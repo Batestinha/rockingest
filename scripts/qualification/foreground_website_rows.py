@@ -44,7 +44,7 @@ from website_graded_joins import recover_graded_joins
 from website_unnamed import check_names, name_evidence
 from website_unlocated import check_locations, location_evidence
 from rockingest_engine import source_appearances
-from website_entry_inventory import inventory_rows, inventory_uncaptioned_panoramas, record_preparations, record_traces
+from website_entry_inventory import inventory_composite_panels, inventory_rows, inventory_uncaptioned_panoramas, record_preparations, record_traces
 
 
 RECIPE = "website-publisher-row-v1"
@@ -504,9 +504,11 @@ def run(args):
     # proposal transaction, including on a replay with retained readings.
     with ZipFile(blobs.path(args.sha256)) as archive, (
             ZipFile(args.gallery_supplement) if args.gallery_supplement else nullcontext()) as supplement:
-        plates = checked_plates(args.gallery_readings, (hashlib.sha256(manifest_bytes).hexdigest(), manifest),
-                                primary[1], supplement, archive=archive, supplement_sha=args.gallery_supplement_sha256,
-                                source_sha=args.sha256,audit_directory=args.photo_audit_dir,entries=checked,version=args.version_id)
+        gallery_plates = checked_plates(args.gallery_readings, (hashlib.sha256(manifest_bytes).hexdigest(), manifest),
+                                        primary[1], supplement, archive=archive, supplement_sha=args.gallery_supplement_sha256,
+                                        source_sha=args.sha256,audit_directory=args.photo_audit_dir,entries=checked,version=args.version_id)
+        composite_plates = {slot: plate for slot, plate in gallery_plates.items() if plate["reading"].get("compositePanels")}
+        plates = {slot: plate for slot, plate in gallery_plates.items() if slot not in composite_plates}
         def original_rgb(slot):
             plate=plates[slot]
             source=supplement if plate["supplementReceipt"] else archive
@@ -520,12 +522,17 @@ def run(args):
         readings["unresolvedLegends"].extend(bind_keys([d for _,d in docs],checked,plates,original_rgb,version=args.version_id))
         register_scans(checked,plates,original_rgb,version=args.version_id)
         inventory=inventory_rows(readings,args.sector_url)
+        readings["unresolvedLegends"].extend(
+            inventory_composite_panels(inventory,checked,composite_plates,[d for _,d in docs],args.sector_url))
         sheets=bind_sheets([d for _,d in docs],checked,plates,original_rgb,version=args.version_id)
         apply_sheet_evidence(plates,checked,sheets,original_rgb)
         for item in inventory:
             if refs:=sheets.get((item["place"],item["number"])):
                 item["descriptionSheets"]=refs
         inventory_uncaptioned_panoramas(inventory,plates,[d for _,d in docs],args.sector_url)
+        if composite_plates:
+            with connect() as db:
+                save_inventory(db,0)
         if args.photo_audit_dir:
             for slot,plate in plates.items():
                 (args.photo_audit_dir/f"slot-{slot:02d}.json").write_text(json.dumps(plate["reading"],ensure_ascii=False)+"\n")
@@ -536,7 +543,7 @@ def run(args):
         page, unit, blocks = archive_pages[args.sector_url]
         def photo_archive(plate):
             return supplement if plate["supplementReceipt"] else archive
-        for slot, plate in plates.items():
+        for slot, plate in gallery_plates.items():
             if not plate["supplementReceipt"]:
                 continue
             if not all(any(b.get("galleryItem", {}).get("index") == slot - 1 and

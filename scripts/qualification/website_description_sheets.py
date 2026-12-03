@@ -18,11 +18,11 @@ LEADING_GRADE = re.compile("("+GRADE.pattern+r")(?=[.,\s]|$)[.,]?\s*(.*)")
 DESCRIPTION = re.compile(r"\b(?:descricao das vias|route descriptions?)\b")
 
 
-def words(gray, mode, language, *, digits=False):
+def words(gray, mode, language, *, digits=False, timeout=35):
     encoded = cv2.imencode(".png", gray)[1].tobytes()
     config=["-c","tessedit_char_whitelist=0123456789"] if digits else []
     run = subprocess.run(["tesseract", "stdin", "stdout", "-l", language, "--psm", str(mode), *config, "tsv"],
-                         input=encoded, capture_output=True, timeout=35, check=True)
+                         input=encoded, capture_output=True, timeout=timeout, check=True)
     records = csv.DictReader(io.StringIO(run.stdout.decode()), delimiter="\t", quoting=csv.QUOTE_NONE)
     return [dict(text=r["text"], confidence=float(r["conf"]), line=(r["block_num"], r["par_num"], r["line_num"]),
                  x=int(r["left"]), y=int(r["top"]), w=int(r["width"]), h=int(r["height"]))

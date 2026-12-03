@@ -142,7 +142,9 @@ def read_disc(ink, digit_reader=read_digit):
     return value, min(scores)
 
 
-def ocr_discs(images, single=False):
+def ocr_discs(images, single=False, *, deadline=None):
+    from time import monotonic
+
     results = {}
     for start in range(0, len(images), 24):
         batch = images[start:start+24]
@@ -164,9 +166,10 @@ def ocr_discs(images, single=False):
         ok, png = cv2.imencode(".png", sheet)
         if not ok:
             raise ValueError("Cannot encode the printed-number crops")
+        timeout = 30 if deadline is None else min(30, max(0, deadline-monotonic()))
         call = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "10" if single else "6", "-c",
                                "tessedit_char_whitelist=0123456789.", "tsv"], input=png.tobytes(),
-                              capture_output=True, timeout=30, check=True)
+                              capture_output=True, timeout=timeout, check=True)
         for word in csv.DictReader(io.StringIO(call.stdout.decode()), delimiter="\t"):
             if word["level"] != "5" or not re.fullmatch(r"\d{1,3}(?:\.\d+)?", word["text"]):
                 continue

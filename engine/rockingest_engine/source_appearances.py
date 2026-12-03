@@ -78,7 +78,7 @@ def report(db, source, version=None, *, offset=0, limit=50, section=None):
         omission=observed.get('verifiedOmissions',{}).get(row.get('climbId'),{})
         if row.get('namedVariant') and not views and omission.get('element')=='line':
             row['verifiedLineOmission']=omission
-        row['allViewsChecked']=bool(delivery and not row.get('assemblyErrors') and
+        row['allViewsChecked']=bool(delivery and not row.get('assemblyErrors') and not row.get('appearanceHolds') and
             (row.get('verifiedLineOmission') or (any(v['publicationCheck'] for v in views) and
                 all(v['publicationCheck'] or v.get('absenceChecked') for v in views))))
         groups.setdefault(row.get('subjectId') or row.get('sourceRowKey') or (row['section'],row['place'],row['number'],row['name']),[]).append(row)
