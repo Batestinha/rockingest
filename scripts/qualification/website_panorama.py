@@ -476,7 +476,7 @@ def word_pixels(rgb, box, radius):
     return np.s_[y0:y1,x0:x1],bright
 
 
-def panorama_mask(rgb, reading, requested):
+def panorama_mask(rgb, reading, requested, *, original_support=None):
     h,w = rgb.shape[:2]
     marks = reading["marks"]
     radius = np.median([m["radiusPixels"] for m in marks])*w/reading["pixels"][0]
@@ -523,7 +523,11 @@ def panorama_mask(rgb, reading, requested):
         # A JPEG need not reproduce the opaque swatch of a one-pixel-wide line.
         registered = native & (cv2.dilate(source,ellipse(2))!=0)
         covered = cv2.dilate(registered.astype(np.uint8),ellipse(max(3,round(.7*radius))))
-        if np.mean(covered[path!=0]!=0)<.94:
+        if np.mean(covered[path!=0]!=0)>=.94:
+            continue
+        # A registered source path must still be inside the actual repair region.
+        if (not original_support or np.mean(mask[path!=0]!=0)<.98 or
+                not original_support(line, pigment)):
             raise ValueError("Measured path leaves the source pigment for " + number)
     return mask
 

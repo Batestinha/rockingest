@@ -1,12 +1,39 @@
+import hashlib
+import io
 import unittest
 
 import cv2
 import numpy as np
+from PIL import Image
 
 from website_station_branches import numbered_segments, ring_centres, shared_grade_owner
 
 
 class StationBranches(unittest.TestCase):
+    def test_native_ink_requires_the_exact_owner_rendition_and_location(self):
+        from website_clean_photo import registered_original
+        image = np.full((300,3000,3),139,np.uint8)
+        pigment = [20,185,65]
+        cv2.line(image,(1100,150),(1350,150),pigment,2)
+        original = Image.fromarray(image)
+        encoded = io.BytesIO()
+        original.save(encoded,"PNG")
+        raw = encoded.getvalue()
+        sha = hashlib.sha256(raw).hexdigest()
+        original.thumbnail((2400,2400))
+        jpeg = io.BytesIO()
+        original.save(jpeg,"JPEG",quality=92)
+        owner_sha = hashlib.sha256(jpeg.getvalue()).hexdigest()
+        reading = dict(pixels=[3000,300],originalSha256=sha,marks=[dict(label="3",colour="green",radiusPixels=6)])
+        line = dict(label="3",colour="green",stationBranch={"start":[1100/3000,.5],"end":[.45,.5]},
+                    originalSha256=sha,points=[[1100/3000,.5],[.45,.5]])
+        supports = registered_original(reading,owner_sha,lambda _:raw)
+        self.assertTrue(supports(line,pigment))
+        self.assertFalse(supports({**line,"points":[[1100/3000,.6],[.45,.6]]},pigment))
+        self.assertFalse(supports(line,[190,28,40]))
+        self.assertFalse(registered_original(reading,"another JPEG",lambda _:raw)(line,pigment))
+        self.assertFalse(registered_original(reading,owner_sha,lambda _:b"another original")(line,pigment))
+
     def scene(self, *, extra=False):
         image=np.zeros((135,160,3),np.uint8)
         lower,left,right=(75,97),(31,25),(121,35)

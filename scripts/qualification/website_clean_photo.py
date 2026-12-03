@@ -1,6 +1,8 @@
 """Prepare a photograph whose complete coloured route plate and grade captions have been read."""
+import hashlib
 import io
 from collections import Counter
+from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -208,6 +210,50 @@ def specimen_residual(original, repaired, reading, line):
     return remaining/found if found>=.98*len(path) and found else 1.
 
 
+def registered_original(reading, owner_sha, load_original):
+    """Prove the full-frame JPEG's exact derivation before measuring finer source ink."""
+    from website_panorama import ellipse, source_ink
+
+    @lru_cache(maxsize=1)
+    def frame():
+        raw = load_original(reading["originalSha256"])
+        if hashlib.sha256(raw).hexdigest() != reading["originalSha256"]:
+            return None
+        with Image.open(io.BytesIO(raw)) as image:
+            if list(image.size) != reading["pixels"] or image.width*image.height > 80_000_000:
+                return None
+            native = image.convert("RGB")
+        rendition = native.copy()
+        rendition.thumbnail((2400,2400))
+        encoded = io.BytesIO()
+        rendition.save(encoded,"JPEG",quality=92)
+        if hashlib.sha256(encoded.getvalue()).hexdigest() != owner_sha:
+            return None
+        return native
+
+    def supports(line, pigment):
+        if not line.get("stationBranch") or line.get("originalSha256") != reading["originalSha256"]:
+            return False
+        native = frame()
+        if native is None:
+            return False
+        marks = [m for m in reading["marks"] if m.get("label") == line["label"] and m["colour"] == line["colour"]]
+        if not marks:
+            return False
+        radius = float(np.median([m["radiusPixels"] for m in marks]))
+        points = np.rint(np.asarray(line["points"])*native.size).astype(np.int32)
+        margin = max(4,round(2*radius))
+        lo = np.maximum(0,points.min(axis=0)-margin)
+        hi = np.minimum(native.size,points.max(axis=0)+margin+1)
+        tile = np.asarray(native.crop((*lo,*hi)))
+        ink = source_ink(tile,{line["colour"]:pigment},radius,tile.shape[1])
+        path = np.zeros_like(ink)
+        cv2.polylines(path,[points-lo],False,255,1)
+        nearby = cv2.dilate(ink,ellipse(max(2,round(.7*radius))))
+        return np.mean(nearby[path!=0]!=0)>=.98
+    return supports
+
+
 def clean(original, group, plate, grades):
     reading = plate["reading"]
     lines = {line["label"]:line for line in reading["lines"]}
@@ -255,10 +301,16 @@ def clean(original, group, plate, grades):
                 alternatives=[measured["points"],*measured["pitchSegments"]]
                 if not any(len(path)==len(points) and np.allclose(path,points,rtol=0,atol=.00001) for path in alternatives):
                     raise ValueError("Pitch drawing differs from its measured source segment")
-            elif number in requested:
-                raise ValueError("Repeated drawing for a source route")
+            else:
+                if number in requested:
+                    raise ValueError("Repeated drawing for a source route")
+                if measured.get("stationBranch"):
+                    points = [[p["x"],p["y"]] for p in drawing["points"]]
+                    if len(points)!=len(measured["points"]) or not np.allclose(points,measured["points"],rtol=0,atol=.00001):
+                        raise ValueError("Station branch differs from its measured source path")
             requested.append(number)
-        mask = panorama_mask(rgb,reading,list(dict.fromkeys(requested)))
+        mask = panorama_mask(rgb,reading,list(dict.fromkeys(requested)),
+                             original_support=registered_original(reading,original["sha256"],blobs.read))
     else:
         mask = solid_plate_mask(rgb,reading,grades,group) if solid else np.zeros((h,w),np.uint8)
     for number, line in (() if solid else lines.items()):
@@ -336,7 +388,9 @@ def preparation_key(asset, group, reading, grades):
         basis["embeddedKey"]=reading["embeddedKey"]
     if reading.get("visibleRoster"):
         basis["visibleRoster"]=reading["visibleRoster"]
-    return climb_topos.wire_digest(["website-clean-photo-v2",asset,group["pages"],group["lines"],basis,grades])
+    recipe = ("website-clean-registered-panorama-v1" if any(line.get("stationBranch") for line in reading.get("lines",[]))
+              else "website-clean-photo-v2")
+    return climb_topos.wire_digest([recipe,asset,group["pages"],group["lines"],basis,grades])
 
 
 def prepare(version, associations, plates_by_page):
