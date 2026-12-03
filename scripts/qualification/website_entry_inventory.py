@@ -82,11 +82,58 @@ def inventory_uncaptioned_panoramas(rows, plates, documents, primary):
                             printedCentres=[[m["x"],m["y"]] for m in observed])))
 
 
+def composite_key_scope(places, placements, heading):
+    """Find source places that can bound a coverage question without identifying its climb."""
+    titles = {url: block["galleryItem"].get("title") or "" for url, block in placements.items()}
+    named = [places.keys() & {normalized(part) for part in title.split("&")} for title in titles.values()]
+    witnessed = {frozenset(scope) for scope in named if scope}
+    head = normalized(heading["text"]) if heading else ""
+    if len(witnessed) > 1 or (head in places and any(head not in scope for scope in witnessed)):
+        basis, scope = "conflicting_place_names", ()
+    elif head in places:
+        basis, scope = "printed_subsector_heading", (head,)
+    elif named and all(named):
+        basis, scope = "captured_gallery_title", sorted(named[0])
+    else:
+        basis, scope = ("unconfirmed_gallery_scope" if witnessed else "unnamed_gallery_scope"), ()
+    return {"basis": basis, "places": [places[key] for key in scope],
+            "galleryTitles": titles, "printedHeading": heading}
+
+
+def hold_composite_key_rows(rows_by_number, legend, observed, scope, basis, unresolved):
+    """Keep ambiguous printed strings as evidence and mark only plausible row coverage."""
+    allowed = {normalized(place) for place in scope["places"]}
+    for line in legend["rows"]:
+        if line in observed:
+            continue
+        rows = rows_by_number[line["number"]]
+        if allowed:
+            candidates = [row for row in rows if normalized(row["place"]) in allowed]
+        elif scope["basis"] == "unnamed_gallery_scope":
+            # With no conflicting place evidence, keep the older exact name and
+            # number corroboration for a uniquely named source row.
+            printed_name = normalized(line.get("name") or "")
+            exact = [row for row in rows if printed_name and row["name"] and normalized(row["name"]) == printed_name]
+            candidates = exact if len(exact) == 1 else []
+        else:
+            candidates = []
+        issue = {**basis, "code": "composite_legend_number_unlocated", "printedLegendRow": line,
+                 "legendBox": legend["box"], "coverageScope": scope, "possibleRowCount": len(candidates)}
+        unresolved.append(issue)
+        for row in candidates:
+            row.setdefault("appearanceHolds", []).append({**issue, "possibleSourceRow": row["source"]})
+
+
 def inventory_composite_panels(rows, entries, plates, documents, primary):
     """Keep local keys separate and corroborate a shared number within the published gallery."""
     targets = defaultdict(list)
+    rows_by_number = defaultdict(list)
+    places = {}
     for row in rows:
         targets[row["place"], row["number"], row["name"]].append(row)
+        rows_by_number[row["number"]].append(row)
+        if row["place"]:
+            places.setdefault(normalized(row["place"]), row["place"])
     gallery = defaultdict(list)
     for doc in documents:
         for block in doc["blocks"]:
@@ -127,6 +174,9 @@ def inventory_composite_panels(rows, entries, plates, documents, primary):
             unresolved.append({**base, "code": "composite_gallery_placement_unverified"})
         panels = sheet.get("panels", ()) if placed else ()
         shared = sheet.get("sharedLegend")
+        observed_shared = []
+        bound_shared = set()
+        unbound_shared = set()
         repeated = defaultdict(set)
         accepted = set()
         for panel in panels:
@@ -135,6 +185,10 @@ def inventory_composite_panels(rows, entries, plates, documents, primary):
         for panel in panels:
             legend = shared or panel["legend"]
             heading = legend["heading"]
+            scope = composite_key_scope(places, placements, heading)
+            allowed = {normalized(place) for place in scope["places"]}
+            scoped_entries = [entry for entry in entries if scope["basis"] != "conflicting_place_names" and
+                              (not allowed or normalized(entry["place"]) in allowed)]
             panel_basis = {**base, "panelId": panel["id"], "panelBox": panel["box"]}
             unresolved.extend({**panel_basis, **issue} for issue in panel["holds"])
             if not heading:
@@ -143,13 +197,14 @@ def inventory_composite_panels(rows, entries, plates, documents, primary):
             for mark in panel["numerals"]:
                 by_number[mark["number"]].append(mark)
             bound_numbers = set()
+            observed = []
             for number, marks in by_number.items():
                 printed = [v for v in legend["rows"] if v["number"] == number]
                 matched = [(entry, {"printedLegendRow": line}, line["text"])
-                           for entry in entries if entry["label"] == number and entry["name"]
-                           for line in printed if normalized(line["name"]) == normalized(entry["name"])]
-                if not matched and not printed and shared and heading and len(repeated[number]) == 2:
-                    for entry in entries:
+                           for entry in scoped_entries if entry["label"] == number and entry["name"]
+                           for line in printed if line.get("name") and normalized(line["name"]) == normalized(entry["name"])]
+                if not matched and not any(line.get("name") for line in printed) and shared and heading and len(repeated[number]) == 2:
+                    for entry in scoped_entries:
                         if entry["label"] != number or not entry["name"]:
                             continue
                         references = []
@@ -169,35 +224,41 @@ def inventory_composite_panels(rows, entries, plates, documents, primary):
                 if len(marks) != 1 or len(matched) != 1:
                     unresolved.append({**panel_basis, "code": "composite_panel_number_unbound", "number": number,
                                        "numerals": marks, "legendBox": legend["box"]})
+                    if shared:
+                        unbound_shared.add(number)
                     continue
                 entry, binding, quote = matched[0]
                 target = targets[entry["place"], entry["label"], entry["name"]]
                 if len(target) != 1:
                     unresolved.append({**panel_basis, "code": "composite_panel_climb_identity_ambiguous",
                                        "number": number, "numeral": marks[0]})
+                    if shared:
+                        unbound_shared.add(number)
                     continue
                 accepted.add(((entry["place"], entry["label"], entry["name"]), number))
                 bound_numbers.add(number)
+                if printed_row := binding.get("printedLegendRow"):
+                    observed.append(printed_row)
                 target[0]["appearances"].append({"slot": slot, "number": number, "quote": quote,
                     "source": source, "trace": "awaiting_reader", "panel": {**panel_basis, "numeral": marks[0],
                     "legendBox": legend["box"], "heading": heading, **binding}})
             unresolved.append({**panel_basis, "code": "composite_panel_number_inventory_incomplete",
                                "locatedNumbers": sorted(bound_numbers), "legendBox": legend["box"]})
-            if not shared:
-                for line in legend["rows"]:
-                    if line["number"] in bound_numbers:
-                        continue
-                    issue = {**panel_basis, "code": "composite_legend_number_unlocated", "printedLegendRow": line}
-                    matches = [row for row in rows if row["number"] == line["number"] and row["name"] and
-                               normalized(row["name"]) == normalized(line["name"])]
-                    if len(matches) == 1:
-                        hold_row(matches[0], issue)
-                    else:
-                        unresolved.append(issue)
+            if shared:
+                observed_shared.extend(observed)
+                bound_shared.update(bound_numbers)
+            else:
+                hold_composite_key_rows(rows_by_number, legend, observed, scope, panel_basis, unresolved)
         if shared:
             unresolved.append({**base, "code": "composite_shared_legend_transcription_incomplete",
                                "legendBox": shared["box"], "heading": shared["heading"],
                                "observedRows": shared["rows"]})
+            if panels:
+                scope = composite_key_scope(places, placements, shared["heading"])
+                candidates = [{"panelId": p["id"], "panelBox": p["box"]} for p in panels]
+                observed = [line for line in shared["rows"] if line["number"] not in unbound_shared and
+                            (line in observed_shared or not line.get("name") and line["number"] in bound_shared)]
+                hold_composite_key_rows(rows_by_number, shared, observed, scope, {**base, "panels": candidates}, unresolved)
         for row, view in whole_slot:
             if ((row["place"], row["number"], row["name"]), view["number"]) not in accepted:
                 hold_row(row, {**base, "code": "composite_caption_photo_location_unverified",

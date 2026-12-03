@@ -18,7 +18,7 @@ RECIPE = "bordered-composite-photo-panels-v1"
 MAX_FRAME = 1100
 MAX_NATIVE_PIXELS = 24_000_000
 OCR_SECONDS = 40
-NUMBERED_LINE = re.compile(r"^(\d{1,3})\s*[-–.:)]\s*(.+)")
+NUMBERED_LINE = re.compile(r"^(\d{1,3})\s*[-–—.:)]\s*(.*)$")
 INK_THRESHOLDS = (39, 34, 20)
 MAX_GLYPHS = 72
 
@@ -234,9 +234,10 @@ def legend_text(rgb, box, title, deadline):
             if match:
                 number, detail = match.groups()
                 name = detail.split(",", 1)[0].strip()
-                if 2 <= len(name) <= 120 and not any(ch.isdigit() for ch in name) and not any(
-                        row["number"] == number and normalized(row["name"]) == normalized(name) for row in rows):
-                    rows.append({**observation, "number": number, "name": name})
+                legible = 2 <= len(name) <= 120 and not any(ch.isdigit() for ch in name)
+                if (legible or not detail.strip()) and not any(
+                        row["number"] == number and normalized(row["name"] or "") == normalized(name) for row in rows):
+                    rows.append({**observation, "number": number, "name": name or None})
             elif (bounds[1] < top+.62*(bottom-top) and re.fullmatch(r"[^\W\d_][^\d]{3,110}", text)
                   and all(ch.isalpha() or ch in " '-" for ch in text)):
                 headings.append(observation)
