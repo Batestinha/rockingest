@@ -1,0 +1,160 @@
+{
+  "date": "2026-12-03",
+  "stage": "Printed source readings and shared Details rendering; owner intake and replay pending",
+  "producerBase": "281dd7addb9848eb3baf38a332d3f32959829567",
+  "producerCandidate": "306719fea67fa215e50771159c2a5381fa4e81ee",
+  "reviewedAt": "d63575ecad1bf23f52574d58764ffa3d7a0c4823",
+  "ownerBase": "370689c88cadacb3853c579cb348886f48c0866d",
+  "ownerCandidate": "9ef0d8a9e3608d4e7785102521a5d5c4ce203c2b",
+  "assemblerSha256": "9095b46cbe5b04ceac3021b3a8f58738bcc3bb505644d7e61c89280889b2b9c3",
+  "independentLiterals": {
+    "printedTableReadings": 202,
+    "acceptedBefore": 0,
+    "acceptedAfter": 202,
+    "printedPhotoCaptionReadings": 18,
+    "captionsBefore": 0,
+    "captionsAfter": 18,
+    "sources": [
+      "Espinhaço gallery 6 and 7 (7, 8, 9, 20)",
+      "Ravina gallery 1 (7)"
+    ],
+    "method": "Compared actual staging and citation fields to independently retained printed table cells and original gallery captions. Rendering checks used local source-fact inputs with synthetic revision IDs and historical owner records where available. Fresh delivery evidence requires the normal receiver."
+  },
+  "predecessorRejectedGradeReadings": true,
+  "candidateDetails": [
+    {
+      "sector": "Espinhaço",
+      "number": "8",
+      "passed": true,
+      "bindings": true,
+      "displayed": true,
+      "pitchStable": true,
+      "readings": [
+        {
+          "kind": "TABLE",
+          "text": "6a+, 6b/A1(7a), V+, V, varintr L3 e L4: 6a/A1 (6c), III",
+          "occurrences": 2
+        },
+        {
+          "kind": "PHOTO_CAPTION",
+          "text": "6a+, 6b/A1(7a), V+, V, varintr L3 e L4: 6a/A1 (6c), III",
+          "occurrences": 4
+        }
+      ],
+      "expected": 2,
+      "pitchChildren": 0
+    },
+    {
+      "sector": "Espinhaço",
+      "number": "9",
+      "passed": true,
+      "bindings": true,
+      "displayed": true,
+      "pitchStable": true,
+      "readings": [
+        {
+          "kind": "TABLE",
+          "text": "6b/A0(7c), 6a/A0 (6c+), 6b/A1 (7b+), V+",
+          "occurrences": 2
+        },
+        {
+          "kind": "PHOTO_CAPTION",
+          "text": "6b/A0(7c), 6a/A0 (6c+), 6b/A1 (7b+), V+",
+          "occurrences": 4
+        }
+      ],
+      "expected": 2,
+      "pitchChildren": 0
+    },
+    {
+      "sector": "Espinhaço",
+      "number": "7",
+      "passed": true,
+      "bindings": true,
+      "displayed": true,
+      "pitchStable": true,
+      "readings": [
+        {
+          "kind": "TABLE",
+          "text": "6b, 6b+/A0, V/A1, 6a/A1, V",
+          "occurrences": 2
+        },
+        {
+          "kind": "PHOTO_CAPTION",
+          "text": "6b, 6b+/A0, V/A1, 6a/A1, V",
+          "occurrences": 4
+        }
+      ],
+      "expected": 2,
+      "pitchChildren": 5
+    },
+    {
+      "sector": "Espinhaço",
+      "number": "20",
+      "passed": true,
+      "bindings": true,
+      "displayed": true,
+      "pitchStable": true,
+      "readings": [
+        {
+          "kind": "TABLE",
+          "text": "6c+",
+          "occurrences": 2
+        },
+        {
+          "kind": "PHOTO_CAPTION",
+          "text": "6c+",
+          "occurrences": 4
+        }
+      ],
+      "expected": 2,
+      "pitchChildren": null
+    },
+    {
+      "sector": "Ravina do Abrigo",
+      "number": "7",
+      "passed": true,
+      "bindings": true,
+      "displayed": true,
+      "pitchStable": true,
+      "readings": [
+        {
+          "kind": "TABLE",
+          "text": "V+V+, 6c+?/A0, 6a?",
+          "occurrences": 2
+        },
+        {
+          "kind": "PHOTO_CAPTION",
+          "text": "V+, 6c+?/A0, 6a?",
+          "occurrences": 2
+        }
+      ],
+      "expected": 2,
+      "pitchChildren": null
+    }
+  ],
+  "tests": {
+    "assembler": 112,
+    "printedPython": 3,
+    "typecheck": "passed"
+  },
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-website-printed-grades-engineering-2026-12-03.tar.gz",
+    "bytes": 40271,
+    "sha256": "617709173a03f83f75f994e0acf6dfe95bd48c349d1b85d3f368bf8e599d2df1",
+    "members": {
+      "literal-source.py": "28698b5669e464500920abb20915912f15a30308b793c463daf7ae1ef591eab3",
+      "details.mjs": "94198cb260d2e9e96e2b16ad4260d31b44e325b18250c048ee5681d49999d44a",
+      "base-literals.json": "8cd51552c5f4971c5b07b8ecd4e786508686cae988869b84c41122867b203937",
+      "candidate-literals.json": "d17ac00314543a8c296539e73905136d8941c26e9f44af0b5784cf7c4b8541cf",
+      "base-details.json": "16a0917e992e804af1180ff8dca232fece07bad2bae2eae109de0affacf64742",
+      "candidate-details.json": "24ec9a9263f0c7469c92890b4bf7516c55edfeeecefa20110838fe1a172479f7",
+      "old-runtime-hashes.json": "936ef99b5b39df41f39adef6ac89d11a2f96058a79ce2b07022779c825ed6b5d",
+      "new-modules.json": "3a1f644034f6db1cf652dc70e7071853fbd6e9ba28ee6f6b3c23548c1edec1a2",
+      "candidate/build.log": "4a286ae0e54fa985797fcd8ee2dfd9dc90a544ffeda82320b270bd118142ad59",
+      "candidate/assembler-tests.log": "c6b5f6498041650ad8270dc8eab9cd0211d5d9e5db597173ff01dacf4fb96141",
+      "predeclared-receiver/printed-grade-score.py": "19879c86f4f02c13c94cd12e10872077ea28e1a5e453e2e8e3ca20ac58470749",
+      "predeclared-receiver/printed-source-reference.json": "c69487dc7d208c5e8bdf6c3c0e3cd68130d92a24b71577e681542575131b1f16"
+    }
+  }
+}

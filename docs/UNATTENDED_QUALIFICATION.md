@@ -226,6 +226,27 @@ that Mancha branca lacked its printed multipitch and variant grades in the
 earlier receiver, despite passing both photo checks.
 [Staging, owner schema, pitch summaries and prior field inventory](evidence/website-classification-engineering-2026-12-03.json).
 
+The printed-grade change passed 202 table-cell checks and 18 photo-caption
+checks across the two language editions. An independent rendering of
+Rockexplorer Details showed the full grades for Mancha branca and Nómadas do
+vento. It preserved the five existing pitch children of Olhos tristes. On
+Ravina 7 it displayed the table and photo-caption readings separately,
+including the repeated V+ in the table. The rendering used local evidence
+identifiers. The registered Espinhaço URL trial checks the actual receiver
+revision IDs and replay.
+[Source, rendering and receiver criteria](evidence/website-printed-grades-engineering-2026-12-03.json).
+
+An ordinary upload of the frozen Ravina sector into two fresh databases
+exposed a coverage error. The earlier reader reported one appearance for
+Linha de tiro. The candidate found four, including two panels in one
+historical sheet. Independent measurements placed all three new panel boxes
+within two original pixels. Their route traces remained held. The historical
+key also printed route 14, Revelação. The reader misread its name and left
+the hold off the climb. In a separate PostgreSQL test, completing only its
+modern photo caused the progress report to mark Revelação fully checked.
+This failed acceptance. The source-reader test issued zero deliveries.
+[Original panels, ordinary progress and the failed coverage check](evidence/cabo-ravina-composite-counterexample-2026-12-03.json).
+
 The independent Cabo census read 40 frozen sector pages. The two languages
 agreed on 596 table rows and the order of 383 gallery placements across 20
 sectors. Sixteen rows repeated a number within the same subsector. Names,

@@ -1,0 +1,214 @@
+{
+  "date": "2026-12-03",
+  "originalArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "exactSectorSubsetSha256": "da86d74e2c9599574ff4a1e560de2decd0846d46f546a65349492bf2532c78a4",
+  "sourceMethod": "Uploaded the identical bounded slice of frozen Cabo through the normal chunked archive API into two new databases. It contains both original and browser-rendered sector HTML documents, both inventories, the two pagination states, the publisher dataset and all three original and rendered photos. A local archive stub checked every byte. Platform identity and the delivery owner were unavailable in this source-reader test. Read the resulting ordinary import-progress API directly.",
+  "base": "4141df96b4e7f6c5a7d73a316e5d4bf0cddea03e",
+  "candidate": "c3d2a52f759e1a51c09a0345a99e939bd77f4db3",
+  "independentSourceReference": "scripts/qualification/gold/cabo-ravina-composite-panels-v1.json",
+  "comparison": {
+    "base": {
+      "archiveVerified": true,
+      "archiveBytes": 11848514,
+      "elapsedSeconds": 18.88,
+      "archiveSha256": "da86d74e2c9599574ff4a1e560de2decd0846d46f546a65349492bf2532c78a4",
+      "sourceId": "17e08eff-2099-4fea-aec0-675ba88f3f63",
+      "versionId": "9ec7dd05-b052-490b-9691-d9e06e0d9e55",
+      "identified": 16,
+      "received": 0,
+      "views": 0,
+      "unresolved": 0,
+      "jobs": [
+        [
+          "discover",
+          "completed",
+          ""
+        ],
+        [
+          "website:https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+          "blocked",
+          "platform_system_submitter_not_configured"
+        ]
+      ],
+      "climbOneSlots": [
+        1
+      ],
+      "sourcePhotoReadings": [
+        [
+          "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+          "no_numbered_text_legend"
+        ],
+        [
+          "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "no_numbered_text_legend"
+        ]
+      ],
+      "sectionHolds": [],
+      "traces": 16,
+      "services": [
+        [
+          "POST",
+          "/v1/source-copies/9ec7dd05-b052-490b-9691-d9e06e0d9e55"
+        ],
+        [
+          "POST",
+          "/v1/source-copies/9ec7dd05-b052-490b-9691-d9e06e0d9e55/complete"
+        ]
+      ]
+    },
+    "candidate": {
+      "archiveVerified": true,
+      "archiveBytes": 11848514,
+      "elapsedSeconds": 27.94,
+      "archiveSha256": "da86d74e2c9599574ff4a1e560de2decd0846d46f546a65349492bf2532c78a4",
+      "sourceId": "cfac5639-d2ae-4845-8cee-c72399798632",
+      "versionId": "d243671b-cce1-4c8b-b305-0c48794e878f",
+      "identified": 16,
+      "received": 0,
+      "views": 0,
+      "unresolved": 13,
+      "jobs": [
+        [
+          "discover",
+          "completed",
+          ""
+        ],
+        [
+          "website:https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+          "blocked",
+          "platform_system_submitter_not_configured"
+        ]
+      ],
+      "climbOneSlots": [
+        1,
+        2,
+        3,
+        3
+      ],
+      "sourcePhotoReadings": [
+        [
+          "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+          "composite_photo_sheet"
+        ],
+        [
+          "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "composite_photo_sheet"
+        ]
+      ],
+      "sectionHolds": [
+        "composite_legend_number_unlocated",
+        "composite_numeral_capacity",
+        "composite_numeral_context_unverified",
+        "composite_panel_number_inventory_incomplete",
+        "composite_shared_legend_transcription_incomplete"
+      ],
+      "traces": 19,
+      "services": [
+        [
+          "POST",
+          "/v1/source-copies/d243671b-cce1-4c8b-b305-0c48794e878f"
+        ],
+        [
+          "POST",
+          "/v1/source-copies/d243671b-cce1-4c8b-b305-0c48794e878f/complete"
+        ]
+      ]
+    }
+  },
+  "independentOriginalChecks": [
+    {
+      "slot": 2,
+      "panel": "d2ef5568549292a50a6b4b43f71feb6fbb1fb3615e4baa9834c6b764508ac8df",
+      "original": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+      "boxErrorPx": 0,
+      "insideOriginalNumeral": true,
+      "trace": "blocked",
+      "traceRequirement": "cbe6e956-7981-5d4d-b9f5-145fe24da83f",
+      "passed": true
+    },
+    {
+      "slot": 3,
+      "panel": "ff8811d4a88636401dd5dfda232be2884b80e47f6f79a50900c5afd2ee6915c0",
+      "original": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+      "boxErrorPx": 2,
+      "insideOriginalNumeral": true,
+      "trace": "blocked",
+      "traceRequirement": "6431ebdd-5f2a-57ca-bd33-d13f4881bb18",
+      "passed": true
+    },
+    {
+      "slot": 3,
+      "panel": "936694f4d50671e1cbeced1d1759f9b1b114685779866438488f1de0bb782d6b",
+      "original": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+      "boxErrorPx": 2,
+      "insideOriginalNumeral": true,
+      "trace": "blocked",
+      "traceRequirement": "cfb975e4-5a0d-532e-92a6-9dbc2f8c1393",
+      "passed": true
+    }
+  ],
+  "counterexample": {
+    "method": "Real ordinary-upload inventory and actual PostgreSQL progress query. Three synthetic later modern-view successes in session-local temporary tables. These are isolated counterfactuals and no receipt was issued.",
+    "expectedAllViewsChecked": 0,
+    "observedAllViewsChecked": 1,
+    "rows": {
+      "13": {
+        "allViewsChecked": false,
+        "modernChecked": true,
+        "sourceHolds": [
+          "composite_legend_number_unlocated"
+        ]
+      },
+      "14": {
+        "allViewsChecked": true,
+        "modernChecked": true,
+        "sourceHolds": []
+      },
+      "15": {
+        "allViewsChecked": false,
+        "modernChecked": true,
+        "sourceHolds": [
+          "composite_legend_number_unlocated"
+        ]
+      }
+    },
+    "unlocatedOriginalRightKey": [
+      {
+        "number": "13",
+        "text": "13 - Sultão do Swing, 25m+45m, L1: 6c?, L2: 6b?;"
+      },
+      {
+        "number": "14",
+        "text": "14 - Rovalação, 25m, 6c+7;"
+      },
+      {
+        "number": "15",
+        "text": "15 - Gendarme, 45m, 6b?."
+      }
+    ],
+    "rejected": true
+  },
+  "decision": "The reader recognized distinct photographed panels and retained three independent unresolved traces for climb 1. Acceptance was withheld because it marked route 14 complete in the controlled later-receipt comparison. The owner census did not advance.",
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-ravina-composite-counterexample-2026-12-03.tar.gz",
+    "bytes": 11875072,
+    "sha256": "6509a95e7c81f8c42c11811e0d718325b0bcc5be04fe803ff2bc05c439bdf4ba",
+    "members": {
+      "ravina-section.zip": "da86d74e2c9599574ff4a1e560de2decd0846d46f546a65349492bf2532c78a4",
+      "through-intake.py": "223cfc82a3b2ecbf5a077be49ed53f81014e12ea0d8e68b32cba7b0d54ac4437",
+      "test.sh": "1a029ca6f8d4f6850d92e55ac0d018fea7f780c92a92567cad06770d2623b6cd",
+      "coverage.sh": "b4bc31c26cbd34af1e27dccd929d5c0ac5e77001992188f6a7bc4e92ee7c2e8e",
+      "coverage-counterexample.py": "f25f463aaff0a2f66c2ebf7194ee9443851111755c1253053d91f398c12fffcf",
+      "measured-originals.json": "0b9d27b0eb1b076020e47b30616622e4a0e227aff8c128023993e4419f4e85e0",
+      "base-intake.log": "31f547af081ec3400b2313345fe6d6c27d7ff8610c939bd16fe5037b4bc17e47",
+      "candidate-intake.log": "c7b4c2e5484c71819ad038ad11e80aaebf611d2bd963beee1a729034251798e3",
+      "results-base/summary.json": "c01ab05e4c1965086c61bd622ea2adc052bb0a8fb49321ba62f33bf57cd6dc12",
+      "results-base/progress.json": "3cff32215aa8c2a6f3d0b852ea42af393ac853633a9c2d900fa86f5008da9613",
+      "results-base/photos.json": "72907d4f6d96fa6f3daa65081c38048e94581e5e0362d398d9bf4de492a54ce3",
+      "results-candidate/summary.json": "40239e90e7d4d5b78442f8ebf992b8ec7f4cdf8a9a8902d0a38fd84092a61c3e",
+      "results-candidate/progress.json": "d718c63aa3d334441343c56454c125a6de57824677608d73251f9c0f28a96c85",
+      "results-candidate/photos.json": "f40907fddae114446106e8f0adbefad097b56e5e65c8369267a814da1fa7a62b",
+      "results-candidate/coverage-counterexample.json": "5d7f4645513bca7d5a4567a9b8cbce57186fd8177b1ceda8bdbb2e4f3cfc48ca"
+    }
+  }
+}
