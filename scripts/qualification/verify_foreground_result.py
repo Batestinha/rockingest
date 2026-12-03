@@ -10,6 +10,9 @@ from compare_foreground_guide import (
     CURRENT_BAIA_REFERENCE, compare_owner, compare_photos, norm,
     registered_reference, reference_photos, reference_text_discrepancies,
 )
+from interrupted_foreground import (
+    INTERRUPTED_EMPTY, add_baseline_arguments, check_baseline_arguments, score_interrupted_empty,
+)
 
 
 def load_json(path):
@@ -42,6 +45,9 @@ def score(args):
     before = load_json(args.run / "owner-before.json")
     if before["sourceId"] != run["sourceId"]:
         raise ValueError("the starting snapshot belongs to a different source")
+    run_after = load_json(args.run / "owner-after.json")
+    interrupted = (score_interrupted_empty(args, run, before, run_after, owner)
+                   if args.baseline == INTERRUPTED_EMPTY else None)
 
     originals = reference_photos(reference, args.pdf)
     comparisons = compare_owner(reference, fields, owner, originals)
@@ -86,10 +92,10 @@ def score(args):
     expected_appearances = Counter((rock, number, p[0]) for (rock, number), views in originals.items() for p in views)
     before_ids = [row["id"] for row in before["imports"]]
     after_ids = {row["id"] for row in owner["imports"]}
-    run_after_ids = {row["id"] for row in load_json(args.run / "owner-after.json")["imports"]}
+    run_after_ids = {row["id"] for row in run_after["imports"]}
     admitted = run.get("delivery", {})
     receipts = admitted.get("receipts", [])
-    baseline_matches = args.baseline == "existing" or (not before_ids and
+    baseline_matches = interrupted is not None or args.baseline == "existing" or (not before_ids and
         len(receipts) == len(after_ids) and {row["climbId"] for row in receipts} == after_ids)
     publication_finished_later=bool(getattr(args,'copy_receipt',None) and after_ids and
         set(run.get('awaitingPublicationIds',()))==after_ids and not run.get('error') and not run.get('readbackError'))
@@ -107,7 +113,9 @@ def score(args):
     return {
         "observedAt": datetime.now(timezone.utc).isoformat(),
         "scope": "isolated Baía registered PDF import" if getattr(args,'copy_receipt',None) else "isolated Baía foreground import",
-        "baseline": args.baseline, "importsAtStart": len(before_ids), "engineeringSourceChecksPassed": passed,
+        "baseline": args.baseline, "importsAtStart": 0 if interrupted else len(before_ids),
+        **({"interruptedEmpty": interrupted} if interrupted else {}),
+        "engineeringSourceChecksPassed": passed,
         "sourceId": run["sourceId"], "sourceVersion": run["versionId"], "originalSha256": run["originalSha256"],
         "photoReferenceSha256": photos["referenceSha256"], "fieldsSha256": digest(field_path),
         "ownerSnapshotSha256": photos["ownerSnapshotSha256"],
@@ -131,10 +139,13 @@ if __name__ == "__main__":
     parser.add_argument("--gold", type=Path, default=CURRENT_BAIA_REFERENCE)
     for name in ("pdf", "run", "snapshot", "photos", "recordings", "output"):
         parser.add_argument("--"+name, type=Path, required=True)
-    parser.add_argument("--baseline", choices=("empty", "existing"), required=True)
+    add_baseline_arguments(parser)
     parser.add_argument("--copy-receipt",type=Path,help="RockDB archive receipt for a new registration of the frozen PDF")
     parser.add_argument("--record-version",help="Record passing appearances against the current published owner revisions")
     args = parser.parse_args()
+    check_baseline_arguments(parser, args)
+    if args.baseline == INTERRUPTED_EMPTY and args.copy_receipt is None:
+        parser.error("interrupted-empty requires --copy-receipt")
     result = score(args)
     with args.output.open("x", encoding="utf-8") as out:
         json.dump(result, out, ensure_ascii=False, indent=2)

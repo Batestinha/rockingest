@@ -10,6 +10,7 @@ from uuid import UUID
 from rockingest_engine import blobs
 from rockingest_engine.db import connect
 from compare_foreground_guide import registered_reference
+from interrupted_foreground import INTERRUPTED_EMPTY, add_baseline_arguments, check_baseline_arguments
 from verify_foreground_photo import inspect as inspect_photos
 from verify_source_recordings import inspect as inspect_recordings
 
@@ -55,7 +56,7 @@ def publication_keys(report):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--version',type=UUID,required=True)
-    parser.add_argument('--baseline',choices=['empty','existing'],required=True)
+    add_baseline_arguments(parser)
     parser.add_argument('--publication-timeout',type=int,default=48*3600)
     for key in ('gold','map-controls','output'):
         parser.add_argument('--'+key,type=Path,required=True)
@@ -69,6 +70,7 @@ def main():
     parser.add_argument('--keep-assets',action='store_true',help='Retain immutable checked media binaries')
     parser.add_argument('--record',action='store_true',help='Attach passing comparisons to still-current receiver revisions')
     args=parser.parse_args()
+    check_baseline_arguments(parser,args)
     if not 0<=args.publication_timeout<=48*3600:
         parser.error('publication timeout must be between zero and 48 hours')
     out=args.output
@@ -108,6 +110,8 @@ def main():
              '--gold',args.gold,'--pdf',args.pdf,'--baseline',args.baseline,'--copy-receipt',args.copy_receipt,
              '--run',out,'--snapshot',args.snapshot_output,'--photos',out/'photos.json','--recordings',out/'native-score.json',
              '--output',out/'full-comparison.json']
+    if args.baseline==INTERRUPTED_EMPTY:
+        command.extend(['--fault-marker',args.fault_marker,'--interrupted-evidence',args.interrupted_evidence])
     if args.record:
         command.extend(['--record-version',str(args.version)])
     return subprocess.run(command,check=False).returncode
