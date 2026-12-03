@@ -104,6 +104,8 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                 for line in photo.get("lines",[]):
                     if line["label"]==number and line.get("stationEvidence"):
                         view["itineraryStations"]=line["stationEvidence"]
+                    if line["label"]==number and line.get("ascendingJoin"):
+                        view["gradedAscendingJoin"]=line["ascendingJoin"]
             issues=[issue for issue in photo.get("sourceHolds",[]) if issue.get("label")==number]
             roster=photo.get("visibleRoster")
             visible=any(m.get("label")==number and (verified_number(m) or
@@ -127,6 +129,8 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                 issues=[{"code":reason}]
             basis={"originalSha256":photo.get("originalSha256"),"source":view["source"],"slot":slot,
                    "subjectId":row["subjectId"],"number":number,"reader":photo.get("detectorRecipe")}
+            if join:=view.get("gradedAscendingJoin"):
+                basis["gradedAscendingJoin"]=join
             proof=source_appearances.trace(db,version,digest([key,slot,number]),basis,geometry,issues)
             view.update(originalSha256=basis["originalSha256"],trace="verified" if geometry else "blocked",
                         visibility="visible" if geometry or visible else "unresolved",

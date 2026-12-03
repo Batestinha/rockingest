@@ -40,6 +40,7 @@ from website_observed_rocks import observed_rocks
 from website_hardware_routes import recover_hardware_face
 from website_plate_evidence import refine_plates, standalone_boulders
 from website_station_branches import recover_branches
+from website_graded_joins import recover_graded_joins
 from website_unnamed import check_names, name_evidence
 from website_unlocated import check_locations, location_evidence
 from rockingest_engine import source_appearances
@@ -474,6 +475,7 @@ def run(args):
         refine_featured(checked,plates,original_rgb)
         recover_itineraries(checked,plates,original_rgb)
         recover_branches(checked,plates,original_rgb,version=args.version_id)
+        recover_graded_joins(checked,plates,original_rgb)
         readings["unresolvedLegends"].extend(bind_keys([d for _,d in docs],checked,plates,original_rgb,version=args.version_id))
         register_scans(checked,plates,original_rgb,version=args.version_id)
         inventory=inventory_rows(readings,args.sector_url)
