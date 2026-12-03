@@ -125,13 +125,17 @@ def caption_rows(caption):
         if not found:
             continue
         label, body = found.groups()
-        cells = [cell.strip() for cell in body.split("\t") if cell.strip()]
+        raw_cells = body.split("\t")
+        occupied = [index for index, cell in enumerate(raw_cells) if cell.strip()]
+        cells = [raw_cells[index].strip() for index in occupied]
         if len(cells) > 1:
             name, grade = cells[0], "\t".join(cells[1:])
+            printed_grade = "\t".join(raw_cells[occupied[1]:]).strip()
         else:
             first, sep, last = body.rpartition(" ")
             has_grade = sep and GRADE.fullmatch(last)
             name, grade = (first.rstrip(" -"), last) if has_grade else (body.strip(), "")
+            printed_grade = grade
         # Featured lists print the length alongside the name and the grade below.
         length = re.search(r"\s*\(\d+\s*m\)\s*$", name)
         quote = line
@@ -147,11 +151,12 @@ def caption_rows(caption):
                 printed = " ".join(continuation[1:])
                 if re.match(r"^(?:[1-9][abcа][+-]?|[IVX]+|A[0-5])(?:\s|[,;/+(]|$)", printed, re.I):
                     grade = printed
+                    printed_grade = "\n".join(continuation[1:])
                     quote = "\n".join([line, *continuation])
         name = name[:length.start()].strip() if length else name.strip()
         if name:
             yield {"label": label, "name": None if semantics.placeholder(name) else name,
-                   "grade": grade, "quote": quote}
+                   "grade": grade, "printedGrade": printed_grade, "quote": quote}
 
 
 def name_variant(entry, item):

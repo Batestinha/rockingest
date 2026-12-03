@@ -36,6 +36,11 @@
       "PROBLEM",
       "ROUTE",
       "PITCH"
+    ],
+    "gradeReadings": [
+      "PROBLEM",
+      "ROUTE",
+      "PITCH"
     ]
   },
   "rules": [
@@ -76,6 +81,12 @@
     {
       "schema": "record_information",
       "path": "classifications",
+      "operation": "uniqueBy",
+      "field": "id"
+    },
+    {
+      "schema": "record_information",
+      "path": "gradeReadings",
       "operation": "uniqueBy",
       "field": "id"
     },

@@ -125,6 +125,37 @@ def tentative_project(grade):
     return bool(re.fullmatch(r"proj(?:ect|ecto|eto)?\.?\s*\(\s*[1-9][abc]?[+-]?\s*\?\s*\)", grade.strip(), re.I))
 
 
+def printed_grade_fields(text, kind):
+    """A literal grade reading carries no normalized value or pitch assertion."""
+    if not text or not (printed := text.strip()) or len(printed.encode("utf-16-le")) > 4000:
+        return {}
+    return {"record_information": {"schemaVersion": 1, "gradeReadings": [
+        {"id": kind.lower(), "kind": kind, "text": printed}]}}
+
+
+def stage_printed_table_grade(db, version, entity, subject, row, page, unit, quote, counts):
+    if not (values := printed_grade_fields(row["fields"].get("Grade"), "TABLE")):
+        return
+    locator = row["citation"]
+    cite = semantics.citation(page, quote)
+    cite["locator"].update(sourceBlock=locator, sourceColumn="Grade")
+    if publisher := row.get("publisherRecord"):
+        cite["locator"]["publisherRecord"] = publisher
+    fields_for(db, version, unit, entity, subject, cite, values, counts,
+               placement="grade-table:"+digest(locator))
+
+
+def stage_printed_caption_grade(db, version, entity, subject, ref, archive_pages, counts):
+    if ref.get("embeddedKey") or not (values := printed_grade_fields(ref.get("printedGrade"), "PHOTO_CAPTION")):
+        return
+    locator = ref["citation"]
+    source_page, source_unit, _ = archive_pages[locator["sourceUrl"]]
+    cite = semantics.citation(source_page, ref["quote"])
+    cite["locator"].update(sourceBlock=locator, gallerySlot=ref["slot"], printedLabel=ref["label"])
+    fields_for(db, version, source_unit, entity, subject, cite, values, counts,
+               placement="grade-caption:"+digest([locator, ref["label"], ref["quote"]]))
+
+
 def corrected_grade_finding(db, version, entity, photo, grade):
     """Replace an automatic conflict from a truncated reading of this same printed word."""
     if not grade.get("fragments"):
@@ -555,6 +586,7 @@ def run(args):
                                    counts, parent, sector_id)
             subjects.append(subject)
             for ref in entry["legends"]:
+                stage_printed_caption_grade(db, version, e, subject, ref, archive_pages, counts)
                 row=ref.get("embeddedKey")
                 if not row or ref["citation"]["sourceUrl"]!=args.sector_url:
                     continue
@@ -601,6 +633,8 @@ def run(args):
                 source_page, source_unit, source_blocks = archive_pages[origin]
                 cite = semantics.citation(source_page, source_blocks[locator["block"]]["text"])
                 cite["locator"].update(sourceBlock=locator,publisherRecord=reading["publisherRecord"])
+                stage_printed_table_grade(db, version, e, subject, source_row, source_page, source_unit,
+                                         source_blocks[locator["block"]]["text"], counts)
                 fields_for(db,version,source_unit,e,subject,cite,{"source_listing":source_row["fields"]},counts,placement=origin)
                 listings.append({"url":origin, "block":locator["block"],"pageId":str(source_page["id"])})
             if entry["overview"]:
@@ -623,6 +657,7 @@ def run(args):
                 if proof := unnamed.get((entry["place"], entry["label"])):
                     unnamed_by_subject[subject] = proof
                 for ref in entry["legends"]:
+                    stage_printed_caption_grade(db, version, e, subject, ref, archive_pages, counts)
                     locator=ref["citation"]
                     source_page,source_unit,_=archive_pages[locator["sourceUrl"]]
                     cite=semantics.citation(source_page,ref["quote"])
