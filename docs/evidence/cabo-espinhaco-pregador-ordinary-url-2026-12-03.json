@@ -1,0 +1,322 @@
+{
+  "ordinaryIntake": {
+    "submitted": {
+      "startUrl": "https://www.cabodaroca.pt/",
+      "crawlConfig": {
+        "scope": "website"
+      },
+      "displayName": "Cabo da Roca"
+    },
+    "http": 200,
+    "submittedAt": "2026-12-03T20:10:02.258548+00:00",
+    "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+    "versionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+    "sha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "reader": "24d2d4c5afb9c7ca78a7b4492a38fcc83aaaca2ea91797a6847b5cb003dfda5a",
+    "discoveryBefore": [],
+    "discoveryAfter": [
+      {
+        "id": "cf485949-f297-598a-891f-1d88f9ac5021",
+        "state": "ready",
+        "attempts": 0
+      }
+    ],
+    "startingState": "Existing sealed capture and pre-existing private receiver. Registration used the ordinary URL endpoint."
+  },
+  "rockingest": "d63575ecad1bf23f52574d58764ffa3d7a0c4823",
+  "ownerCandidate": "9ef0d8a9e3608d4e7785102521a5d5c4ce203c2b",
+  "assemblerSha256": "9095b46cbe5b04ceac3021b3a8f58738bcc3bb505644d7e61c89280889b2b9c3",
+  "census": {
+    "before": {
+      "identified": 102,
+      "received": 76,
+      "allViewsChecked": 27
+    },
+    "after": {
+      "identified": 102,
+      "received": 77,
+      "allViewsChecked": 0
+    }
+  },
+  "owner": {
+    "matchedProducerAndReceiverRevisionReceipts": 630,
+    "latestDistinctHeads": 91,
+    "pitchChildren": 14,
+    "priorEnvelopes": 539,
+    "newClimbs": 1
+  },
+  "pregador": {
+    "printedNumber": "20",
+    "ownerAccepted": {
+      "id": "089a091f-847c-4816-8ba3-519c9ce700ab",
+      "climbId": "ee51bc54-aa7e-55d7-a43d-731e002175ac",
+      "through": "1269",
+      "complete": false,
+      "contract": "rocksuite.climb-receipt.v1",
+      "revision": 1,
+      "operation": "UPSERT",
+      "receivedAt": "2026-12-03T20:23:14.831Z",
+      "revisionId": "f2b71a84-6e54-5d74-9b92-1c1eacfb3cc2",
+      "payloadSha256": "e331868b2ca8c2eebe52558df3506e000863982ad0d44222cfa51ba73b120399",
+      "schemaVersion": 1,
+      "idempotencyKey": "5d7a9852-4650-5b9b-b7ab-13531763bc89"
+    },
+    "map": {
+      "type": "Point",
+      "coordinates": [
+        -9.493813,
+        38.769387
+      ]
+    },
+    "fieldChecks": {
+      "grade": true,
+      "cliffLocation": true,
+      "opener": true,
+      "date": true,
+      "rockMaterial": true,
+      "quality": true,
+      "rebolted": true,
+      "boltConditions": true,
+      "sourceStyle": true,
+      "sourceType": true,
+      "unstatedPitchCount": true
+    },
+    "drawings": [
+      {
+        "slot": 7,
+        "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+        "ownerPathErrorAt1000": 3.741,
+        "allAdjacentArmCutsCorrect": true,
+        "publishedRouteFound": false
+      },
+      {
+        "slot": 6,
+        "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+        "ownerPathErrorAt1000": 1.369,
+        "allAdjacentArmCutsCorrect": true,
+        "publishedRouteFound": false
+      }
+    ],
+    "width1000Tolerance": 7,
+    "failedNativeOperations": [
+      {
+        "outbox_id": 694,
+        "created_at": "2026-12-03T20:24:12.791107+00:00",
+        "settled_at": "2026-12-03T20:24:13.98234+00:00",
+        "settlement": "FAILED_TERMINAL",
+        "attempts": 1,
+        "settlement_reason": "agent_rejected_session_reset_conflict",
+        "id": "01d0e8fc-6c55-4dcb-bbaa-cb3976080834",
+        "base_session_ulid": "01m8ny0zxaypdq1z4dt8jh0k84",
+        "base_reset_start_id": 1796032462,
+        "base_history_position": 3643,
+        "recording_sha256": "aeb2279157132fa1f1878fb4188fa8f83da5b3c1f76567fc068e4400840320d3",
+        "state": "REJECTED",
+        "rejection_code": "agent_rejected_session_reset_conflict",
+        "source_import": true,
+        "line_id": "ee51bc54-aa7e-55d7-a43d-731e002175ac",
+        "drawing_document_id": "a81b4bf4-22de-4bda-ac19-d78ddf02216a",
+        "canonical_problem_id": "ee51bc54-aa7e-55d7-a43d-731e002175ac",
+        "drawpile_layer_id": 7425,
+        "current_revision": "4ef8de53-4ed9-4c68-9246-efe1689508f7",
+        "cut_session_ulid": "01m8ny0zxaypdq1z4dt8jh0k84",
+        "cut_reset_start_id": 1796328219,
+        "cut_history_position": 3669
+      },
+      {
+        "outbox_id": 697,
+        "created_at": "2026-12-03T20:24:27.409037+00:00",
+        "settled_at": "2026-12-03T20:24:28.653836+00:00",
+        "settlement": "FAILED_TERMINAL",
+        "attempts": 1,
+        "settlement_reason": "agent_rejected_session_reset_conflict",
+        "id": "d9f46dbb-2962-4a9c-8532-2d6802b6d6d1",
+        "base_session_ulid": "01m8w1tqjyxfdmh4hs97t34g05",
+        "base_reset_start_id": 1796237778,
+        "base_history_position": 5797,
+        "recording_sha256": "864fbf5ba428edb9a3b5a3b5bbd61ae76fde3319288cc9963c042cd98eed5e1d",
+        "state": "REJECTED",
+        "rejection_code": "agent_rejected_session_reset_conflict",
+        "source_import": true,
+        "line_id": "557212c6-5a1e-4174-8867-2094afb235a0",
+        "drawing_document_id": "ed9553e1-e5cd-490b-b0d8-46983ab076d5",
+        "canonical_problem_id": "ee51bc54-aa7e-55d7-a43d-731e002175ac",
+        "drawpile_layer_id": 8705,
+        "current_revision": "3cbb45a0-9350-4315-9d86-75b8465df50f",
+        "cut_session_ulid": "01m8w1tqjyxfdmh4hs97t34g05",
+        "cut_reset_start_id": 1796328222,
+        "cut_history_position": 5823
+      }
+    ]
+  },
+  "otherKnownViews": {
+    "previouslyChecked": 27,
+    "previousPublicationChecks": 35,
+    "allPriorCutsStillCurrent": 27,
+    "allSourceGeometryUnchanged": 27,
+    "sameTraceAndPreparation": 25,
+    "preparationsUnchanged": 25,
+    "sameOwnerHead": 0,
+    "checkedNow": 0
+  },
+  "remaining": {
+    "line": 9,
+    "photograph, line": 5,
+    "name, line": 7,
+    "name, location": 3,
+    "location": 1
+  },
+  "fieldComparisons": {
+    "receivedWithBothStyleAndType": 77,
+    "independentReference": "The Portuguese and English sector tables agree. The owner binds one printed cell for style and one for type per received climb.",
+    "gradeReadingsWithBothLanguageCitations": 77,
+    "explicitQuestionMarkGradeCells": 16,
+    "namedTargetGradeOccurrences": 16,
+    "namedTargets": {
+      "7": true,
+      "8": true,
+      "9": true,
+      "20": true
+    },
+    "existingRecordsWithControlChanges": [],
+    "remainingFieldAudit": {
+      "Route Name": {
+        "source placeholder": 19,
+        "exact": 58
+      },
+      "Grade": {
+        "exact": 46,
+        "printed in source grade finding": 10,
+        "requires comparison": 9,
+        "compare separate pitch records": 4,
+        "source placeholder": 8
+      },
+      "Opened by": {
+        "source placeholder": 15,
+        "exact": 62
+      },
+      "Date": {
+        "source placeholder": 23,
+        "exact": 54
+      },
+      "Quality": {
+        "exact": 77
+      },
+      "Rock Type": {
+        "exact": 77
+      },
+      "Bolt Conditions": {
+        "exact": 61,
+        "requires comparison": 16
+      },
+      "Rebolted": {
+        "exact": 68,
+        "requires comparison": 9
+      }
+    }
+  },
+  "activity": {
+    "newSourceFactRevisions": 775,
+    "nativeRevisionsBefore": 316,
+    "nativeRevisionsAfter": 322,
+    "modelAttempts": 0
+  },
+  "repeat": {
+    "at": "2026-12-03T20:34:06.610600+00:00",
+    "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+    "sameSource": true,
+    "sameReader": true,
+    "stable": {
+      "versions": true,
+      "owner": true,
+      "drawings": true,
+      "jobs": true,
+      "providerAttempts": true
+    },
+    "unsettledDrawingJobs": 0
+  },
+  "qualification": {
+    "completeSource": false,
+    "freshWebsiteCapture": false,
+    "postIntakeEngineering": "A diagnostic cgroup counter failed after intake. An engineer changed the observer and resumed the same private worker. After settlement an engineer investigated and measured the native rejection.",
+    "productionAutomaticImports": "retired"
+  },
+  "historicalMetadata": {
+    "base": {
+      "build": "base",
+      "originalCapture": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+      "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+      "versionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+      "archiveReceiptSha256": "50c613de2f0e476f1c4dc77020079e0fb26793feac842ad201a30cd9a7edcb69",
+      "posts": [
+        {
+          "http": 200,
+          "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+          "url": null,
+          "normalized": null,
+          "scope": "page",
+          "sourceChanges": [],
+          "job": "2d422cc7-ef3a-53e1-b03d-676148543dff"
+        },
+        {
+          "http": 200,
+          "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+          "url": null,
+          "normalized": null,
+          "scope": "page",
+          "sourceChanges": [],
+          "job": "2d422cc7-ef3a-53e1-b03d-676148543dff"
+        }
+      ],
+      "editionUnchanged": true,
+      "sourceCopyUnchanged": true,
+      "sameJobOnReplay": true,
+      "network": "private namespace, no worker or external peers"
+    },
+    "corrected": {
+      "build": "candidate",
+      "originalCapture": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+      "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+      "versionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+      "archiveReceiptSha256": "50c613de2f0e476f1c4dc77020079e0fb26793feac842ad201a30cd9a7edcb69",
+      "posts": [
+        {
+          "http": 200,
+          "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+          "url": "https://cabodaroca.pt/",
+          "normalized": "https://cabodaroca.pt/",
+          "scope": "website",
+          "sourceChanges": [
+            "url",
+            "scope"
+          ],
+          "job": "2d422cc7-ef3a-53e1-b03d-676148543dff"
+        },
+        {
+          "http": 200,
+          "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+          "url": "https://cabodaroca.pt/",
+          "normalized": "https://cabodaroca.pt/",
+          "scope": "website",
+          "sourceChanges": [
+            "url",
+            "scope"
+          ],
+          "job": "2d422cc7-ef3a-53e1-b03d-676148543dff"
+        }
+      ],
+      "editionUnchanged": true,
+      "sourceCopyUnchanged": true,
+      "sameJobOnReplay": true,
+      "network": "private namespace, no worker or external peers"
+    },
+    "campaignCandidate": "cb87591551204844b0077fe58f3f287be039a111",
+    "sameSourceRowsRestoredInFreshMigratedPostgres": true,
+    "sourceIntakeTestsPassed": 33
+  },
+  "archive": {
+    "file": "rockingest-espinhaco-pregador-ordinary-url-2026-12-03.tar.gz",
+    "sha256": "e3f2a86f0d309daad67dbac2c4db087298dd2da8b6b94b0fab947ed52b28886b",
+    "sizeBytes": 1337886
+  }
+}

@@ -1,0 +1,109 @@
+{
+  "scope": "Two original Espinhaço panoramas and the ordinary trace-accounting code in isolated PostgreSQL. Independent regression on one real Ravina archive upload.",
+  "baselineReader": "70053c1b9b63be4be02af29b56a56a6058465332",
+  "solCandidate": "9f5cf546a48898ff2ad6027620b189f0e4656fae",
+  "combinedReader": "4234e15e745032c9d6545af9c71a2b63fcbf18e7",
+  "originalReferenceSha256": "bb0f3dd2f608f567f89622964cb2797fd4f9a39449b6906e09e1730f226a1d75",
+  "photos": [
+    {
+      "slot": 6,
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "premeasuredNumerals": 6,
+      "largestCentreErrorInOriginalPixels": 3.162,
+      "unchangedSourceLines": 10,
+      "unchangedLayerDigests": {
+        "marks": "05ada6e86935e3ea874108ff8865c3c3cf9822236b3b0b0c8d495851bc7059f8",
+        "lines": "b168c28306e3fcad4f2c5b47923341bcdc0bf3226c0a0efbff968c4bfe0b8d79",
+        "printing": "5fd38e1ffae3fbd4b210ca3efaab3e29a6a8afbbb74cc9da9933423ebe972943",
+        "panorama": "965b12dfcbdcb8c89c26b3e12a54faf94957da09902c9de51341589c587e921b"
+      }
+    },
+    {
+      "slot": 7,
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "premeasuredNumerals": 6,
+      "largestCentreErrorInOriginalPixels": 1.414,
+      "unchangedSourceLines": 15,
+      "unchangedLayerDigests": {
+        "marks": "8bc3928feaa22df70ac59986a0505e5f76a746362b6545a9822c6a5e45432a4d",
+        "lines": "5d0d928e54e3f5e7ce116b697693583655e25c2f9efb83c2c4492078bc456193",
+        "printing": "f09d40bad6246192b7b991ef425d5c9a398141b925d00d537b983f8f5e1ef15b",
+        "panorama": "56c7198c03c08bc7eb64ef9f39a5092d97a22d99c1761b6acc2054bae7446481"
+      }
+    }
+  ],
+  "premeasuredDiscMatches": {
+    "base": 0,
+    "candidate": 12,
+    "combined": 12
+  },
+  "extraPostHocSpotChecks": {
+    "slot6": [
+      31,
+      29,
+      12,
+      12,
+      18,
+      34
+    ],
+    "slot7": [
+      28,
+      29,
+      20
+    ],
+    "method": "Read these nine original labels by eye after the candidate result. The separately premeasured twelve determine the reported score."
+  },
+  "ordinaryProgressOfFourRows": {
+    "exactPerPhotoHolds": {
+      "base": 0,
+      "candidate": 8,
+      "integrated": 8
+    },
+    "requiredEvidence": [
+      "ordered station connection",
+      "independent stroke grade",
+      "terminal station"
+    ],
+    "ownerReceiptsProduced": 0,
+    "completeLinesProduced": 0
+  },
+  "ravinaRegression": {
+    "identified": 16,
+    "received": 0,
+    "viewsForClimb1": [
+      1,
+      2,
+      3,
+      3
+    ],
+    "modernSuccessWithHistoricalHolds": {
+      "13": {
+        "allViewsChecked": false,
+        "modernChecked": true,
+        "sourceHolds": [
+          "composite_legend_number_unlocated"
+        ]
+      },
+      "14": {
+        "allViewsChecked": false,
+        "modernChecked": true,
+        "sourceHolds": [
+          "composite_legend_number_unlocated"
+        ]
+      },
+      "15": {
+        "allViewsChecked": false,
+        "modernChecked": true,
+        "sourceHolds": [
+          "composite_legend_number_unlocated"
+        ]
+      }
+    }
+  },
+  "combinedPredecessor": "1565a667d73fc58042183fe00bc86cfcbf7461af",
+  "archive": {
+    "file": "rockingest-espinhaco-panorama-numerals-2026-12-03.tar.gz",
+    "sha256": "4b617a25468e64ea918a5255577955be05b9f5b1c85c61c0c87ae7d47fb40331",
+    "sizeBytes": 691526
+  }
+}

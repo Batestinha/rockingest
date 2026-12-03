@@ -196,7 +196,46 @@ pending consent. Repeats reused the edition. Changed HTML remained
 addressable alongside the earlier frozen page. Twelve intake checks passed.
 [HTTP requests, edition identities, retry and admission checks](evidence/opaque-url-intake-2026-12-03.json).
 
-The Espinhaço ledger gives the website work a starting order. Of 26 climbs
+On 3 December an ordinary Cabo URL submission against the sealed capture
+advanced Espinhaço from 76 to 77 of 102 guidebook climbs received. All 630
+delivery acknowledgements matched Rockexplorer. Its 91 current climb heads
+included 14 pitch children. All 77 guidebook records carried the printed
+style, route type and grade readings. The grade evidence included both
+language tables and preserved their eight question marks. Sixteen caption
+occurrences for four climbs also matched the photographed grade evidence.
+An identical submission preserved the edition, job attempts, owner revisions
+and drawings. The worker made zero model calls.
+
+Pregador, number 20, received its first owner acknowledgement. Its two owner
+paths followed the measured branch to the terminal station on both original
+panoramas. Their errors were 1.369 and 3.741 pixels at a width of 1,000,
+within the seven-pixel reference tolerance. Both Drawpile contributions
+used a cut from before a session reset. Drawpile rejected each and the
+published images omitted Pregador. The grading changes also advanced the
+heads for the 27 previously checked climbs. All 35 earlier published cuts
+and their owner geometries remained present. Ten appearance preparation
+identities changed. None of the 27 had a current all-views check. The
+diagnostic observer required an engineer to resume it after intake.
+[Ordinary URL, source fields, matched owner receipts, rejected native commands and replay](evidence/cabo-espinhaco-pregador-ordinary-url-2026-12-03.json).
+
+The URL response in that trial returned empty addresses and page scope for
+a stored website root. Two ordinary POSTs against its exact source, edition
+and archive receipt reproduced the defect in a fresh PostgreSQL database.
+The corrected intake returned the canonical address and website scope
+twice. Both submissions reused one discover job and preserved the original
+source copy. The trial above retained its original build and response.
+
+A separate reader trial recognized all twelve premeasured coloured numerals
+on the two panoramas, with a maximum centre error of 3.162 original pixels.
+The previous reader recognized zero. The same 25 complete lines and native
+paint masks survived the change. Four climbs acquired eight photo-specific
+holds identifying the missing station connection, stroke grade or terminal
+station. Their complete paths and delivery receipts still require independent
+evidence. The combined reader also preserved Ravina’s historical-panel holds
+when its modern views alone were made to pass.
+[Original measurements, trace accounting and Ravina regression](evidence/cabo-espinhaco-panorama-numerals-2026-12-03.json).
+
+The preceding Espinhaço station trial provided a starting order. Of 26 climbs
 without a receipt, ten were held solely for a line, seven for a line and
 name, five for a line and photograph, and four for the physical rock. The
 four were Moedinhas 10–13. A line-reader change can therefore be tested on
