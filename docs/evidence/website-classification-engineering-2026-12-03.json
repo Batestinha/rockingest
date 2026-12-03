@@ -1,0 +1,111 @@
+{
+  "scope": "Source-row staging, compiled assembler, shared owner schema and pitch summary. The shared schema checks used saved receiver records enriched locally with test evidence. The receipts from the next ordinary import are scored independently.",
+  "rockingestCandidate": "281dd7addb9848eb3baf38a332d3f32959829567",
+  "implementation": "7561719cb2605f47d2211816826234f1de27d6cb",
+  "sharedRockexplorer": "370689c88cadacb3853c579cb348886f48c0866d",
+  "sourceEvidence": "cabo-espinhaco-published-styles-2026-12-03.json",
+  "localChecks": {
+    "frozenBilingualRows": 202,
+    "retainedBothExactClassifications": {
+      "base": 0,
+      "candidate": 202
+    },
+    "separateAdventureOrAidRowsWithoutInferredProtection": 60,
+    "assembledBundleSha256": {
+      "base": "3623ca39d5aa18c5e8d79889d457e62d3dc00091b72db6697d14ae78aacb28b8",
+      "candidate": "936737b85caf5d868da48ddd7323e756ab38e76b48a9966e9efb9c5a677edadc"
+    },
+    "previouslyReceivedTableClimbs": 76,
+    "enrichedOwnerRecordsAccepted": {
+      "base": 0,
+      "candidate": 76
+    },
+    "priorHistoryAndEquipmentIntact": 76,
+    "unstatedMultipitchCountsPreviouslyDisplayedAsOne": 14,
+    "unstatedMultipitchCountsCorrectedToUnknown": 14,
+    "completeKnownPitchSequences": 4,
+    "assemblerRegression": {
+      "baseFailures": 1,
+      "basePasses": 57,
+      "candidateFullSuitePasses": 110
+    },
+    "observerCorrections": [
+      "The first full-suite checkout lacked a fixture shared with Python. The identical code passed all 110 tests after including the tracked file.",
+      "The first readback observer compared JSON object key order. All 76 source entries and previous information sections compared equal by typed value. Both results were retained."
+    ]
+  },
+  "earlierActualReceiver": {
+    "guideReceipts": 76,
+    "bothSourceClassificationsWithCitations": 0,
+    "otherPrintedFieldInventory": {
+      "Route Name": {
+        "source placeholder": 19,
+        "exact": 57
+      },
+      "Grade": {
+        "exact": 45,
+        "printed in source grade finding": 10,
+        "requires comparison": 9,
+        "compare separate pitch records": 4,
+        "source placeholder": 8
+      },
+      "Opened by": {
+        "source placeholder": 15,
+        "exact": 61
+      },
+      "Date": {
+        "source placeholder": 23,
+        "exact": 53
+      },
+      "Quality": {
+        "exact": 76
+      },
+      "Rock Type": {
+        "exact": 76
+      },
+      "Bolt Conditions": {
+        "exact": 61,
+        "requires comparison": 15
+      },
+      "Rebolted": {
+        "exact": 67,
+        "requires comparison": 9
+      }
+    },
+    "examplesNeedingFieldWork": [
+      {
+        "sector": "Espinhaço",
+        "number": "8",
+        "name": "Mancha branca",
+        "printed": "6a+, 6b/A1(7a), V+, V, varintr L3 e L4: 6a/A1 (6c), III",
+        "owner": "No root grade, source grade finding or pitch children on the earlier published record."
+      }
+    ]
+  },
+  "artifact": {
+    "owner": "Rockingest qualification",
+    "retainUntil": "Superseding, independently verified source-to-owner qualification evidence or explicit release by the owner.",
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-website-classifications-engineering-2026-12-03.tar.gz",
+    "bytes": 38064,
+    "sha256": "b3820a13b275d677f01c868ab0c70c596935a86aea1cc032cd34ba4c07e107ff",
+    "members": {
+      "source-check.py": "0a12ed3a073184464a241b2efe4b58540de7a1a4ed2298ebcb349463a1e31307",
+      "readback-check.mjs": "2867d89719f2d324ad0dce4fc7f5a81eb22b9e042ddef9d447431acbfeb181e2",
+      "base-source.json": "ac10c8c3510b2d48ad0caf42a776e52778c7d50b0baf6183cb412f6c57c18350",
+      "candidate-source.json": "b172526b9e36358aa868d4069ab85cf570de62a725bd6fade675dea8c139b11d",
+      "base-readback.json": "34e52e83b0a7587133c2f374f39ec072de5169a48cfaa5dec6255e23d0758682",
+      "candidate-ordered-json.json": "e6c8de3927148542dd0c0dadbc8788642c2bada2151c2eeec85e19b4da1c8feb",
+      "candidate-readback.json": "5aabe5a8f0d27be3c55dc40e9f5634cc8848503047620d31e79305f103b65211",
+      "base-tests.log": "e64339364bcbc3e823988bc23ec099aba7a391e105ef558af522e6ce0264ecf0",
+      "candidate-tests-missing-fixture.log": "ccd17eafc89d465a2eaf0f2ba96c026e863a7a2bb1e657179eb177223669ea47",
+      "candidate-tests.log": "2591ec3ab3e21a6acb83792dd5ae507ed535706a4699bae1bc356c34d7e3164f",
+      "base-build.log": "0bd4b5d8ecf2656dba1a32b6a0e870c837254c53d642063ed65373174ef1b832",
+      "candidate-build.log": "e3a6bcba777d09f36f32ad2aaaea8df58696b92491d96ac69ef0deba421771f3",
+      "retained-before/before-field-score.json": "b850ea430fc9ee150ec2f9371d30a5fe200f49162fd610f83926e0b410f9f2a2",
+      "base/release.json": "dc3d978fe89674db4972f4a79cabb0074634e3d94d114adace97bf36f01dd86a",
+      "candidate/release.json": "3c9295c18bf433f52ce0b4aeaee2e7d928d30328e525fddbf923708187999a91",
+      "module-receipt.json": "41a2a2271cdcf096d21833a64e6f55301e5e760b68e0029af3360209b23fef72",
+      "field-score.py": "62effa34f132717a6c91318fd417cad2a5718d5c48c3f56b157321c664606c42"
+    }
+  }
+}

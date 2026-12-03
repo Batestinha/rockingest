@@ -197,6 +197,16 @@ The source's multipitch classification can be preserved even when the
 guide does not establish a count.
 [Per-climb published style and pitch audit](evidence/cabo-espinhaco-published-styles-2026-12-03.json).
 
+The revised website reader preserved Style and Type, with separate citations,
+in all 202 language rows. The new owner contract accepted both classifications
+on 76 locally enriched copies of past deliveries. Its pitch summary preserved
+the four known complete sequences and returned an unknown count for all 14
+unenumerated multipitch routes. This stage leaves the actual owner receipts
+and drawings to the next registered-URL trial. A separate grade check found
+that Mancha branca lacked its printed multipitch and variant grades in the
+earlier receiver, despite passing both photo checks.
+[Staging, owner schema, pitch summaries and prior field inventory](evidence/website-classification-engineering-2026-12-03.json).
+
 The independent Cabo census read 40 frozen sector pages. The two languages
 agreed on 596 table rows and the order of 383 gallery placements across 20
 sectors. Sixteen rows repeated a number within the same subsector. Names,
