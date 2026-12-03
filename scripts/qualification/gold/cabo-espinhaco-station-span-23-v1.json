@@ -1,0 +1,451 @@
+{
+  "schema": "rockingest.qualification.original-station-span.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "sector": "Espinhaço",
+  "sourceNumber": "23",
+  "name": "Esta via não é para velhos",
+  "printedTableType": "Multipitch",
+  "printedTableAndCaptionGrade": "7c+",
+  "referenceScope": "The uniquely attributable numbered span on the two original gallery plates. Both show a green segment from the lower green station through the printed 23 and 7c+ to the upper green station. Other routes meet both stations. The English and Portuguese tables and gallery captions print one grade. This reference establishes no additional pitch or shared approach beyond the two marked stations.",
+  "measurement": "Manual comparison of the two frozen full-resolution publisher photos before implementation. Coordinates are original-image pixels measured from the top left. Visible green ink refines intermediate sample centres. Station centres were measured independently of neighbouring rings and source-reader results.",
+  "toleranceAtWidth1000": 7,
+  "endpointCheck": "Require the lower point to be closer to the green station than to the adjacent orange station. A path that starts at 23 omits source ink on both originals.",
+  "languageRows": [
+    {
+      "language": "en",
+      "url": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+      "sha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+      "fields": {
+        "#": "23",
+        "Sub Sector": "Espinhaço",
+        "Route Name": "Esta via não é para velhos",
+        "Grade": "7c+",
+        "Quality": "5",
+        "Style": "Traditional",
+        "Type": "Multipitch",
+        "Rock Type": "Granite",
+        "Opened by": "Filipe C. Silva, Nuno Pinheiro",
+        "Date": "6/30/05",
+        "Bolt Conditions": "Unknown",
+        "Rebolted": "No"
+      }
+    },
+    {
+      "language": "pt",
+      "url": "https://www.cabodaroca.pt/sectores/espinhaco",
+      "sha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+      "fields": {
+        "#": "23",
+        "Sub Sector": "Espinhaço",
+        "Route Name": "Esta via não é para velhos",
+        "Grade": "7c+",
+        "Quality": "5",
+        "Style": "Traditional",
+        "Type": "Multipitch",
+        "Rock Type": "Granite",
+        "Opened by": "Filipe C. Silva, Nuno Pinheiro",
+        "Date": "6/30/05",
+        "Bolt Conditions": "Unknown",
+        "Rebolted": "No"
+      }
+    }
+  ],
+  "plates": [
+    {
+      "slot": 6,
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "pixels": [
+        6587,
+        4392
+      ],
+      "numberCentre": [
+        4436,
+        1703
+      ],
+      "gradeCentre": [
+        4434,
+        1644
+      ],
+      "photographedGrade": "7c+",
+      "gradeBox": [
+        4396,
+        1622,
+        4471,
+        1663
+      ],
+      "path": [
+        [
+          4385,
+          1890
+        ],
+        [
+          4387,
+          1871
+        ],
+        [
+          4391,
+          1847
+        ],
+        [
+          4397,
+          1818
+        ],
+        [
+          4401,
+          1794
+        ],
+        [
+          4407,
+          1771
+        ],
+        [
+          4417,
+          1755
+        ],
+        [
+          4426,
+          1740
+        ],
+        [
+          4431,
+          1726
+        ],
+        [
+          4435,
+          1706
+        ],
+        [
+          4435,
+          1683
+        ],
+        [
+          4436,
+          1669
+        ],
+        [
+          4435,
+          1647
+        ],
+        [
+          4433,
+          1630
+        ],
+        [
+          4429,
+          1609
+        ],
+        [
+          4421,
+          1590
+        ],
+        [
+          4413,
+          1570
+        ],
+        [
+          4406,
+          1558
+        ],
+        [
+          4399,
+          1543
+        ]
+      ],
+      "lowerStation": [
+        4385,
+        1890
+      ],
+      "upperStation": [
+        4399,
+        1543
+      ],
+      "adjacentOrangeLowerStation": [
+        4414,
+        1889
+      ],
+      "excluded": [
+        {
+          "point": [
+            4304,
+            1914
+          ],
+          "sourceMark": "number 9 west of the lower green station"
+        },
+        {
+          "point": [
+            4436,
+            1968
+          ],
+          "sourceMark": "green continuation below the lower green station"
+        },
+        {
+          "point": [
+            4348,
+            1719
+          ],
+          "sourceMark": "orange A3 branch to the left"
+        },
+        {
+          "point": [
+            4414,
+            1889
+          ],
+          "sourceMark": "adjacent orange lower station"
+        },
+        {
+          "point": [
+            4471,
+            1815
+          ],
+          "sourceMark": "orange station below the printed A2"
+        },
+        {
+          "point": [
+            4468,
+            1603
+          ],
+          "sourceMark": "neighbouring green station to the right"
+        },
+        {
+          "point": [
+            4364,
+            1490
+          ],
+          "sourceMark": "green continuation above the upper station"
+        }
+      ],
+      "captions": [
+        {
+          "quote": "23\tEsta via não é para velhos\t7c+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(6) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "21",
+            "language": "en"
+          }
+        },
+        {
+          "quote": "23\tEsta via não é para velhos\t7c+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(6) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "21",
+            "language": "pt"
+          }
+        }
+      ]
+    },
+    {
+      "slot": 7,
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "pixels": [
+        4798,
+        3845
+      ],
+      "numberCentre": [
+        1964,
+        1425
+      ],
+      "gradeCentre": [
+        1988,
+        1187
+      ],
+      "photographedGrade": "7c+",
+      "gradeBox": [
+        1935,
+        1158,
+        2035,
+        1209
+      ],
+      "path": [
+        [
+          1952,
+          1544
+        ],
+        [
+          1951,
+          1524
+        ],
+        [
+          1951,
+          1504
+        ],
+        [
+          1949,
+          1480
+        ],
+        [
+          1950,
+          1462
+        ],
+        [
+          1955,
+          1445
+        ],
+        [
+          1964,
+          1426
+        ],
+        [
+          1970,
+          1402
+        ],
+        [
+          1978,
+          1376
+        ],
+        [
+          1986,
+          1349
+        ],
+        [
+          2001,
+          1327
+        ],
+        [
+          2014,
+          1304
+        ],
+        [
+          2026,
+          1281
+        ],
+        [
+          2029,
+          1263
+        ],
+        [
+          2022,
+          1247
+        ],
+        [
+          2012,
+          1231
+        ],
+        [
+          1998,
+          1211
+        ],
+        [
+          1986,
+          1193
+        ],
+        [
+          1972,
+          1173
+        ],
+        [
+          1954,
+          1151
+        ],
+        [
+          1936,
+          1130
+        ],
+        [
+          1919,
+          1109
+        ],
+        [
+          1912,
+          1091
+        ],
+        [
+          1900,
+          1078
+        ],
+        [
+          1887,
+          1066
+        ]
+      ],
+      "lowerStation": [
+        1952,
+        1544
+      ],
+      "upperStation": [
+        1887,
+        1066
+      ],
+      "adjacentOrangeLowerStation": [
+        1999,
+        1533
+      ],
+      "excluded": [
+        {
+          "point": [
+            1858,
+            1595
+          ],
+          "sourceMark": "number 9 west of the lower green station"
+        },
+        {
+          "point": [
+            1941,
+            1700
+          ],
+          "sourceMark": "green continuation below the lower station"
+        },
+        {
+          "point": [
+            1778,
+            1321
+          ],
+          "sourceMark": "orange A3 branch to the left"
+        },
+        {
+          "point": [
+            1999,
+            1533
+          ],
+          "sourceMark": "adjacent orange lower station"
+        },
+        {
+          "point": [
+            2050,
+            1382
+          ],
+          "sourceMark": "orange station below the printed A2"
+        },
+        {
+          "point": [
+            2167,
+            1225
+          ],
+          "sourceMark": "neighbouring green station to the right"
+        },
+        {
+          "point": [
+            1817,
+            979
+          ],
+          "sourceMark": "green continuation above the upper station"
+        }
+      ],
+      "captions": [
+        {
+          "quote": "23\tEsta via não é para velhos\t7c+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(7) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "22",
+            "language": "en"
+          }
+        },
+        {
+          "quote": "23\tEsta via não é para velhos\t7c+",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(7) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "22",
+            "language": "pt"
+          }
+        }
+      ]
+    }
+  ]
+}
