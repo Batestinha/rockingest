@@ -138,6 +138,26 @@ revisions intact. The run made zero provider calls. Production automatic
 imports remained retired.
 [Historical key, source crops and receiver results](docs/evidence/cabo-espinhaco-embedded-legend-2026-12-03.json).
 
+The next Espinhaço intake reached **76 of 102 guidebook climbs delivered**
+and **27 verified on every expected photo**. Telefuncken (#28, 7b) and
+Espuma branca (#29, 6a) each earned a receipt and passed on photos 6 and 7.
+Their green lines left the same lower station along different paths. The
+reader followed each printed number to its own upper station. On the first
+intake, JPEG compression obscured enough ink on photo 6 that the cleaner
+held both drawings. The repaired cleaner reproduced the receiver JPEG byte
+for byte from the original and verified the thin strokes in the original
+pixels. Across the four published drawings, the largest ink error was 5.05
+pixels per 1,000 pixels of width, within the limit of 9.
+
+The repeat registration and both uploads preserved all 539 delivery revisions.
+The qualification made zero model calls. All 25 earlier full passes, 123
+stored drawing geometries and 14 pitch records survived. Production automatic
+imports remained retired. Cuba livre (variante, #15.a) still lacked a receipt.
+Both photos connected its marked foot to the intermediate belay. The close
+photo also connected that belay to Telefuncken. On the wide photo, the reader
+still found two possible upper stations.
+[Station measurements, receiver comparisons and replay](docs/evidence/cabo-espinhaco-station-branches-2026-12-03.json).
+
 The normal Baía upload also reached Rockexplorer. All 140 numbered climbs
 and one named variant passed, along with 142 published illustrations and
 34 boulder locations. The isolated run needed owner and gateway repairs and

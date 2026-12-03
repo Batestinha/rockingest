@@ -1,0 +1,456 @@
+{
+  "date": "2026-12-03",
+  "scope": "Isolated ordinary website registration, companion uploads, RockSuite delivery and publication for the frozen Espinhaço section of the Cabo da Roca website.",
+  "productionAutomaticImports": "retired",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "sourceVersionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "reader": "71ec45c1b5ffbd30ca92f8e75a3724f592b26704557ab79e153c677ebd726a41",
+  "frozenArchive": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "frozenPhotoReference": "b705858cc5572e267205df2d3852e165405a27ece93c9a63354fcc926d402c32",
+  "tolerancePixelsAtWidth1000": 9,
+  "before": {
+    "guideClimbs": 102,
+    "delivered": 74,
+    "allExpectedViewsChecked": 25,
+    "ownerHeads": 88,
+    "revisions": 500
+  },
+  "after": {
+    "guideClimbs": 102,
+    "delivered": 76,
+    "allExpectedViewsChecked": 27,
+    "missingGuideReceipts": 26,
+    "missingGuideReceiptsBySubsector": {
+      "Espinhaço": 12,
+      "Moedinhas": 14
+    },
+    "guideReceiptsWithOpenPhotoChecks": 49,
+    "pitchChildren": 14,
+    "ownerHeads": 90,
+    "revisions": 539
+  },
+  "preserved": {
+    "priorReceiptCount": 500,
+    "preservedPriorReceipts": 500,
+    "priorPitchChildren": 14,
+    "preservedPriorPitchIds": 14,
+    "priorGuideIdentities": 74,
+    "allPriorFullPasses": 25,
+    "previousDrawingGeometries": 123,
+    "changedPriorTraces": []
+  },
+  "publications": [
+    {
+      "slot": 7,
+      "catalogueNumber": "28",
+      "name": "Telefuncken",
+      "sourceGrade": "7b",
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "climbId": "497799fd-ed04-59d7-a890-84ddddf2d289",
+      "revisionId": "3f8e9497-b09a-55bb-a9f0-c6d66106e5a3",
+      "payloadSha256": "8ebe1955a935775485f0cb62e24b4e5ffb0e6a91248244812b353adbc52be0e0",
+      "receiptRevision": 2,
+      "receiptReceivedAt": "2026-12-03T02:56:58.906755+00:00",
+      "sourcePixels": 1.491,
+      "approvedMarkings": {
+        "observed": {
+          "numberCentre": {
+            "errorAtWidth1000": 0.076,
+            "acceptedRevision": "783bf115-9f28-504c-a245-74d8706ee566"
+          },
+          "gradeCentre": {
+            "errorAtWidth1000": 0.521,
+            "acceptedRevision": "26980ee3-3f92-5db5-a6d7-ac2eabb0faa8"
+          }
+        },
+        "passed": true,
+        "pitchCount": null
+      },
+      "storedLineError": 1.53,
+      "publication": {
+        "sha256": "754d4ad39329d7c08768e820802ff61c51294cb215c9f8d16262c364db1cd6dc",
+        "revisionId": "5b3503d4-ddd7-4720-84ba-8de31b0a9b8d",
+        "ownerDisplayNumber": 20,
+        "startError": 2.25,
+        "bottomAnchorError": 2.25,
+        "inkError": 5.05
+      },
+      "nativeBrush": {
+        "recordingSha256": "0d0f1d3c6825c010230ef62aae10c2e9a02428cc1d70f76498d24a4afa757df6",
+        "nativeLineId": "497799fd-ed04-59d7-a890-84ddddf2d289",
+        "semanticLayer": "e780135d-23ee-4562-b5bc-d64be1950aae",
+        "appliedOperation": "7ead1bac-7cbb-472b-b19d-da9f6981f34b",
+        "verifiedLayerPixels": 3163,
+        "nativeDabs": 53,
+        "orderedTraceError": 1.53049,
+        "maxDabCenterToGuide": 0.88488,
+        "maxGuideToAttributedBrush": 4.96249,
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "slot": 7,
+      "catalogueNumber": "29",
+      "name": "Espuma branca",
+      "sourceGrade": "6a",
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "climbId": "6c4b0d25-e7a6-58c9-aa5f-c131b2eee2c5",
+      "revisionId": "6640a49d-c12e-56f0-8326-e3654f2c0ee5",
+      "payloadSha256": "1e8655cb62affbe6a2fdb241eb970e48971cb4ee0a52bf0caa81f511056eb46e",
+      "receiptRevision": 2,
+      "receiptReceivedAt": "2026-12-03T02:57:35.078918+00:00",
+      "sourcePixels": 1.546,
+      "approvedMarkings": {
+        "observed": {
+          "numberCentre": {
+            "errorAtWidth1000": 0.298,
+            "acceptedRevision": "6b97f58c-68bf-5a6d-891a-1dcc06753ca4"
+          },
+          "gradeCentre": {
+            "errorAtWidth1000": 1.026,
+            "acceptedRevision": "5e557814-1d70-5e7f-8759-2fe4ee022a5d"
+          }
+        },
+        "passed": true,
+        "pitchCount": null
+      },
+      "storedLineError": 1.548,
+      "publication": {
+        "sha256": "754d4ad39329d7c08768e820802ff61c51294cb215c9f8d16262c364db1cd6dc",
+        "revisionId": "5b3503d4-ddd7-4720-84ba-8de31b0a9b8d",
+        "ownerDisplayNumber": 21,
+        "startError": 2.25,
+        "bottomAnchorError": 2.25,
+        "inkError": 1.157
+      },
+      "nativeBrush": {
+        "recordingSha256": "bfc0bd2566d1090c423ec2ceca2656fdfa6db00ec22ee359ec65640c1f4b9109",
+        "nativeLineId": "6c4b0d25-e7a6-58c9-aa5f-c131b2eee2c5",
+        "semanticLayer": "68cf536a-ff99-4456-87cf-a47c2cc36d86",
+        "appliedOperation": "83638b69-e937-4801-baae-d3974b1ad9c1",
+        "verifiedLayerPixels": 2819,
+        "nativeDabs": 49,
+        "orderedTraceError": 1.54843,
+        "maxDabCenterToGuide": 1.31203,
+        "maxGuideToAttributedBrush": 4.96673,
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "slot": 6,
+      "catalogueNumber": "28",
+      "name": "Telefuncken",
+      "sourceGrade": "7b",
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "climbId": "497799fd-ed04-59d7-a890-84ddddf2d289",
+      "revisionId": "3f8e9497-b09a-55bb-a9f0-c6d66106e5a3",
+      "payloadSha256": "8ebe1955a935775485f0cb62e24b4e5ffb0e6a91248244812b353adbc52be0e0",
+      "receiptRevision": 2,
+      "receiptReceivedAt": "2026-12-03T02:56:58.906755+00:00",
+      "sourcePixels": 1.304,
+      "approvedMarkings": {
+        "observed": {
+          "numberCentre": {
+            "errorAtWidth1000": 0.331,
+            "acceptedRevision": "170ef9ee-515c-5930-8d43-c724460219dd"
+          },
+          "gradeCentre": {
+            "errorAtWidth1000": 0.152,
+            "acceptedRevision": "ed024375-9c7b-5e19-b0dd-ce3d99edf843"
+          }
+        },
+        "passed": true,
+        "pitchCount": null
+      },
+      "storedLineError": 1.338,
+      "publication": {
+        "sha256": "bb58b7c6cc6d2b33fddf9989339ea571f736336451b3fe4a52a71ea8752d1192",
+        "revisionId": "2da2b180-411e-44ca-a79f-4aecc938010f",
+        "ownerDisplayNumber": 15,
+        "startError": 1.671,
+        "bottomAnchorError": 1.671,
+        "inkError": 3.138
+      },
+      "nativeBrush": {
+        "recordingSha256": "4d4837877eeea2582e51874d80857daabbd8d28d4368da2f8571b5ba5a0ef306",
+        "nativeLineId": "59f8fff1-9b3e-4392-8c05-b76b26b15eae",
+        "semanticLayer": "198cd416-f877-4038-90c0-355359d4684e",
+        "appliedOperation": "8b59c89b-e0f1-443e-8cf7-1ff5525e65e3",
+        "verifiedLayerPixels": 1212,
+        "nativeDabs": 34,
+        "orderedTraceError": 1.33794,
+        "maxDabCenterToGuide": 1.39345,
+        "maxGuideToAttributedBrush": 2.89468,
+        "passed": true
+      },
+      "passed": true
+    },
+    {
+      "slot": 6,
+      "catalogueNumber": "29",
+      "name": "Espuma branca",
+      "sourceGrade": "6a",
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "climbId": "6c4b0d25-e7a6-58c9-aa5f-c131b2eee2c5",
+      "revisionId": "6640a49d-c12e-56f0-8326-e3654f2c0ee5",
+      "payloadSha256": "1e8655cb62affbe6a2fdb241eb970e48971cb4ee0a52bf0caa81f511056eb46e",
+      "receiptRevision": 2,
+      "receiptReceivedAt": "2026-12-03T02:57:35.078918+00:00",
+      "sourcePixels": 1.719,
+      "approvedMarkings": {
+        "observed": {
+          "numberCentre": {
+            "errorAtWidth1000": 0.242,
+            "acceptedRevision": "19e26ba8-cae8-5f69-92ab-cbfe0b7d2dc7"
+          },
+          "gradeCentre": {
+            "errorAtWidth1000": 0.313,
+            "acceptedRevision": "83cabcdc-c057-5637-9624-d895227df229"
+          }
+        },
+        "passed": true,
+        "pitchCount": null
+      },
+      "storedLineError": 1.684,
+      "publication": {
+        "sha256": "bb58b7c6cc6d2b33fddf9989339ea571f736336451b3fe4a52a71ea8752d1192",
+        "revisionId": "2da2b180-411e-44ca-a79f-4aecc938010f",
+        "ownerDisplayNumber": 16,
+        "startError": 1.671,
+        "bottomAnchorError": 1.671,
+        "inkError": 3.346
+      },
+      "nativeBrush": {
+        "recordingSha256": "644ac3fa8cc45b0497a6c3d80439fb8ba5c0d3e6f8fabd8cd0055a7b8724bd1e",
+        "nativeLineId": "fff584c5-46bf-451f-b560-0f613c6ee943",
+        "semanticLayer": "f463d3b4-c7b5-4b65-9bde-90da8d96f93c",
+        "appliedOperation": "5fc91f2d-b77d-4d67-9fab-a29105799e41",
+        "verifiedLayerPixels": 1025,
+        "nativeDabs": 29,
+        "orderedTraceError": 1.68417,
+        "maxDabCenterToGuide": 1.40916,
+        "maxGuideToAttributedBrush": 3.20045,
+        "passed": true
+      },
+      "passed": true
+    }
+  ],
+  "previousSourceRegressions": [
+    {
+      "number": "6",
+      "catalogueNumber": "8",
+      "slot": 8,
+      "reference": "39f929171e4a5ab7c7192384aa7b115778af54ae520fd1c63de562f9824b7bbc",
+      "storedError": 7.588,
+      "passed": true
+    },
+    {
+      "number": "8",
+      "catalogueNumber": "8",
+      "slot": 7,
+      "reference": "39f929171e4a5ab7c7192384aa7b115778af54ae520fd1c63de562f9824b7bbc",
+      "storedError": 6.497,
+      "passed": true
+    },
+    {
+      "number": "8",
+      "catalogueNumber": "8",
+      "slot": 6,
+      "reference": "39f929171e4a5ab7c7192384aa7b115778af54ae520fd1c63de562f9824b7bbc",
+      "storedError": 3.317,
+      "passed": true
+    },
+    {
+      "number": "2",
+      "catalogueNumber": "8",
+      "slot": 43,
+      "reference": "e6c88e7e54fcbc23b48f35dc86f75a844d54a457957008f686167de658540db4",
+      "storedError": 8.13,
+      "passed": true
+    },
+    {
+      "number": "26",
+      "catalogueNumber": "26",
+      "slot": 6,
+      "reference": "3068d42ff7b54e5f774c9f0e5f898a567e077270d6226fe7191210613f1a4fce",
+      "storedError": 2.024,
+      "passed": true
+    },
+    {
+      "number": "27",
+      "catalogueNumber": "27",
+      "slot": 6,
+      "reference": "3068d42ff7b54e5f774c9f0e5f898a567e077270d6226fe7191210613f1a4fce",
+      "storedError": 2.024,
+      "passed": true
+    },
+    {
+      "number": "26",
+      "catalogueNumber": "26",
+      "slot": 7,
+      "reference": "3068d42ff7b54e5f774c9f0e5f898a567e077270d6226fe7191210613f1a4fce",
+      "storedError": 2.959,
+      "passed": true
+    },
+    {
+      "number": "27",
+      "catalogueNumber": "27",
+      "slot": 7,
+      "reference": "3068d42ff7b54e5f774c9f0e5f898a567e077270d6226fe7191210613f1a4fce",
+      "storedError": 2.959,
+      "passed": true
+    }
+  ],
+  "ownerRenditionProof": [
+    {
+      "slot": 6,
+      "number": "28",
+      "original": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "owner": "0b3f56310b1d1015aebc1277e4d0aa79c5a4da70438aac0c6ea99409ec34a432",
+      "pixels": 147,
+      "compressedPigmentFraction": 0.7211,
+      "exactRenditionAndNativePigment": true
+    },
+    {
+      "slot": 6,
+      "number": "29",
+      "original": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "owner": "0b3f56310b1d1015aebc1277e4d0aa79c5a4da70438aac0c6ea99409ec34a432",
+      "pixels": 106,
+      "compressedPigmentFraction": 0.7075,
+      "exactRenditionAndNativePigment": true
+    },
+    {
+      "slot": 7,
+      "number": "28",
+      "original": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "owner": "4a1f30697155c2c817775d7bcff8522b8de9eacb797861f66849b81c6139d4d5",
+      "pixels": 308,
+      "compressedPigmentFraction": 1.0,
+      "exactRenditionAndNativePigment": true
+    },
+    {
+      "slot": 7,
+      "number": "29",
+      "original": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "owner": "4a1f30697155c2c817775d7bcff8522b8de9eacb797861f66849b81c6139d4d5",
+      "pixels": 256,
+      "compressedPigmentFraction": 1.0,
+      "exactRenditionAndNativePigment": true
+    }
+  ],
+  "firstAttempt": {
+    "reader": "68a4158d0ba223f6522867324ca01000551a7201dd1b24d8686fe81b0728e596",
+    "delivered": 76,
+    "allViewsChecked": 22,
+    "revisions": 506,
+    "routes": [
+      {
+        "number": "28",
+        "name": "Telefuncken",
+        "receipt": {
+          "payloadSha256": "2b17764315fee4db51552215d9eeb38857372b14462cb7ff5a07f0f6b481e67d",
+          "revision": 1
+        },
+        "storedDrawings": 1,
+        "views": [
+          {
+            "slot": 6,
+            "trace": "verified",
+            "clean": null,
+            "held": {
+              "reason": "Measured path leaves the source pigment for 28",
+              "inputSha256": "a8845f189d4bd0b142a1c4b3232d683efdc09beebbcc8f2266b67c3b9dea5d63"
+            },
+            "publication": null
+          },
+          {
+            "slot": 7,
+            "trace": "verified",
+            "clean": {
+              "assetId": "95037cf8-795b-57e1-984e-ab52539f6c5a",
+              "verificationId": "13525db4-8b59-5c39-9604-7aca03df8bbe"
+            },
+            "held": null,
+            "publication": null
+          }
+        ]
+      },
+      {
+        "number": "29",
+        "name": "Espuma branca",
+        "receipt": {
+          "payloadSha256": "748eb320e8c7ded52026bfbc8123e7625a189eb1ff7fa6785226dd7427965479",
+          "revision": 1
+        },
+        "storedDrawings": 1,
+        "views": [
+          {
+            "slot": 6,
+            "trace": "verified",
+            "clean": null,
+            "held": {
+              "reason": "Measured path leaves the source pigment for 28",
+              "inputSha256": "a8845f189d4bd0b142a1c4b3232d683efdc09beebbcc8f2266b67c3b9dea5d63"
+            },
+            "publication": null
+          },
+          {
+            "slot": 7,
+            "trace": "verified",
+            "clean": {
+              "assetId": "95037cf8-795b-57e1-984e-ab52539f6c5a",
+              "verificationId": "13525db4-8b59-5c39-9604-7aca03df8bbe"
+            },
+            "held": null,
+            "publication": null
+          }
+        ]
+      }
+    ]
+  },
+  "tests": {
+    "website": 71
+  },
+  "repeatedIntake": {
+    "passed": true,
+    "sameReceiptHistory": true,
+    "sameReceiverHeads": true,
+    "beforeRevisions": 539,
+    "afterRevisions": 539,
+    "addedRevisions": 0,
+    "lostRevisions": 0,
+    "identicalCoverage": true,
+    "providerAttemptsSinceFirstIntake": 0,
+    "unrelatedWebsiteAttempts": 0
+  },
+  "nextVariant": {
+    "catalogueNumber": "15.a",
+    "climbId": "864a018e-e2d3-57d4-afe1-0f8bd2654d7b",
+    "ownerReceipt": null,
+    "sourceEvidence": "variant/source-observation.json",
+    "finding": "On photo 7 one green contact above and one below the orange 15 lead respectively to the Telefuncken start and the marked intermediate belay. On photo 6 the upper green component touches two different stations; the lower green component loses contact before the intermediate belay. Both photos independently connect the marked variant foot to the intermediate belay. The wide view still needs a unique middle interval before the complete route can pass on both photos."
+  },
+  "milestonePassed": true,
+  "implementationCommits": [
+    "16fa57c2",
+    "99733c95"
+  ],
+  "referenceChecks": {
+    "frozenBeforeReaderEdits": true,
+    "developmentView": 7,
+    "firstIndependentView": 6,
+    "firstIndependentViewOutcome": "Photo 6 initially lacked station contacts. The small station and thin pigment fixes were tested against its unchanged reference.",
+    "priorSourceLinesUnchanged": 27
+  },
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-station-branches-2026-12-03.tar.gz",
+    "bytes": 46492989,
+    "sha256": "5228ce478973840cdf504429cee86962dfda5a3d94b761232c84ffde99ef3e11",
+    "owner": "Rockingest qualification",
+    "contents": "Original photos, frozen controls, both source readings, first attempt, before and after receiver records, repeated intake, PNGs, attributable native recordings and the variant diagnostics.",
+    "retention": "Until a superseding qualification archive preserves the source controls, receipt history, PNGs and native recordings."
+  }
+}
