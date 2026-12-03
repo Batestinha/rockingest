@@ -1,0 +1,249 @@
+{
+  "scope": "Read-only inspection of the retained private Espinhaço database. The source reader had not been replaced at collection.",
+  "section": "Moedinhas",
+  "source": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "edition": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "frozenWebsiteSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "guideReceiptsAtCollection": 77,
+  "expectedEspinhacoClimbs": 102,
+  "captureDuring": "First private 424 restore, before starting the website or native workers.",
+  "rows": [
+    {
+      "number": "2",
+      "climbId": "fc937472-06ae-5b6f-aca2-a02cc2a3cca1",
+      "retainedAssembly": "a6d31393-6f52-5b29-b5b8-c7bc119a2314",
+      "assemblyErrors": [
+        "pending_work:line",
+        "pending_work:name"
+      ],
+      "deliveryEnvelopes": 0,
+      "nameProofs": [
+        {
+          "dependencySha256": "bc39b8c28d15fc737d3d5863a87e1058f1144c8a37ad6561b5d231d3c437ea13",
+          "originalsInManifest": 6,
+          "slices": 2,
+          "verifiedSlices": [
+            "1652e66b-778f-5cf3-a0fe-22ec2dc270d8",
+            "338ca320-07fe-59cb-b9ed-60d272042a20"
+          ]
+        }
+      ],
+      "otherPendingNameDependencyHashes": []
+    },
+    {
+      "number": "2.1",
+      "climbId": "c3fb4885-1270-503d-a550-c9661eab9a3b",
+      "retainedAssembly": "80464e35-16b6-5423-bd5c-cf51239163ed",
+      "assemblyErrors": [
+        "pending_work:line",
+        "pending_work:name"
+      ],
+      "deliveryEnvelopes": 0,
+      "nameProofs": [
+        {
+          "dependencySha256": "2f248e27566395b30a74105f16c0590e8480ab18bcb4279648402569ee014c2c",
+          "originalsInManifest": 6,
+          "slices": 2,
+          "verifiedSlices": [
+            "704a9a0e-7b75-5008-9f72-bc355fe10f9e",
+            "a02b490a-13fc-5eb6-9c58-d024bb1d076b"
+          ]
+        }
+      ],
+      "otherPendingNameDependencyHashes": []
+    },
+    {
+      "number": "3.2",
+      "climbId": "33dc5e69-bae2-531e-abbd-88c5fe68d760",
+      "retainedAssembly": "da9c0406-e539-537e-ab4f-5b78065f22ad",
+      "assemblyErrors": [
+        "pending_work:line",
+        "pending_work:name"
+      ],
+      "deliveryEnvelopes": 0,
+      "nameProofs": [
+        {
+          "dependencySha256": "041ffcc0b1b5f6322f4902e226d7273cc8006d37798456e1c8a93ea14b95bc76",
+          "originalsInManifest": 6,
+          "slices": 2,
+          "verifiedSlices": [
+            "f0844d48-8801-5c77-93ca-302a03bd41de",
+            "b9a0fe14-80c5-5c32-ac2d-1fa6d2b08582"
+          ]
+        }
+      ],
+      "otherPendingNameDependencyHashes": []
+    },
+    {
+      "number": "4.1",
+      "climbId": "d55970f9-68c7-5e90-a254-8b29cf2657fd",
+      "retainedAssembly": "ebb497b1-71fb-5782-ab5a-d431b071dab9",
+      "assemblyErrors": [
+        "pending_work:line",
+        "pending_work:name"
+      ],
+      "deliveryEnvelopes": 0,
+      "nameProofs": [
+        {
+          "dependencySha256": "bf6b41988b7ea77280dcc8962881c20ed3a62b6d4ed9669819599fca71e3d777",
+          "originalsInManifest": 5,
+          "slices": 2,
+          "verifiedSlices": [
+            "fd8422a9-816f-572d-89e6-e8e4268570eb",
+            "93999af6-b200-5822-823d-6c6ed44d4f4d"
+          ]
+        }
+      ],
+      "otherPendingNameDependencyHashes": [
+        "1354ee26e2d8135f4fbc69d34958b6dc167c64336880cb4b1704d409c8ea9cd0"
+      ]
+    },
+    {
+      "number": "5",
+      "climbId": "abc9fdc1-62af-53fd-aec2-ad70653a7a07",
+      "retainedAssembly": "a7949d11-46c6-5685-bd52-bab24201f897",
+      "assemblyErrors": [
+        "pending_work:line",
+        "pending_work:name"
+      ],
+      "deliveryEnvelopes": 0,
+      "nameProofs": [
+        {
+          "dependencySha256": "35e3db0bf5aea877eb0afbb2a612da6ca95b226df80d5937d0477f8737ed9f3a",
+          "originalsInManifest": 7,
+          "slices": 2,
+          "verifiedSlices": [
+            "d3cf0390-61da-5cac-abd8-bdd9d615a945",
+            "78a9f18b-c519-5ef0-bcfa-7df241133bbe"
+          ]
+        }
+      ],
+      "otherPendingNameDependencyHashes": []
+    },
+    {
+      "number": "6",
+      "climbId": "4c2b871d-50c0-51d6-a3eb-06e6459dd6a1",
+      "retainedAssembly": "fb40ba4e-710f-5464-9d1f-4bd5c1570957",
+      "assemblyErrors": [
+        "pending_work:line",
+        "pending_work:name"
+      ],
+      "deliveryEnvelopes": 0,
+      "nameProofs": [
+        {
+          "dependencySha256": "69e0f4c326bf24c71095d062762da62319fff330d0c97ed47c2c999f7749a06d",
+          "originalsInManifest": 7,
+          "slices": 2,
+          "verifiedSlices": [
+            "1bb70e6b-2f26-57c6-9834-52f9d05f77b8",
+            "267c9c56-c404-5093-a1d7-3928190fc520"
+          ]
+        }
+      ],
+      "otherPendingNameDependencyHashes": []
+    },
+    {
+      "number": "8",
+      "climbId": "5270bd76-7f92-59bc-a220-f25acb794a92",
+      "retainedAssembly": "4851993b-4fef-5511-86c4-dca3e2560840",
+      "assemblyErrors": [
+        "pending_work:line",
+        "pending_work:name"
+      ],
+      "deliveryEnvelopes": 0,
+      "nameProofs": [
+        {
+          "dependencySha256": "cb906a12f164e6484879577e8d310638d5efa84a44e2fd1708114f18b54b4115",
+          "originalsInManifest": 4,
+          "slices": 2,
+          "verifiedSlices": [
+            "db9b033a-8331-590e-ad41-94edc19027b9",
+            "6f7ca0e7-58f4-55f8-8cb1-604282fd89b7"
+          ]
+        }
+      ],
+      "otherPendingNameDependencyHashes": []
+    },
+    {
+      "number": "9",
+      "climbId": "2eba61d8-5de8-554b-ae2a-1351ce1783d9",
+      "retainedAssembly": "1010ffbe-d29f-55ad-9a5c-1d3013d23380",
+      "assemblyErrors": [],
+      "deliveryEnvelopes": 2,
+      "nameProofs": [
+        {
+          "dependencySha256": "4897ddbc2daf2c19900687a51d303a6ad0a8cbc7263f83a6ec743927affd6785",
+          "originalsInManifest": 4,
+          "slices": 2,
+          "verifiedSlices": [
+            "eed603d3-eb04-58d4-967c-88d78e94ef9f",
+            "6c9d49c3-6925-50b8-9266-4b13a5c586e9"
+          ]
+        }
+      ],
+      "otherPendingNameDependencyHashes": []
+    },
+    {
+      "number": "10",
+      "climbId": "c2364896-aff0-53b2-a24b-7aeb99d0e5b6",
+      "retainedAssembly": "8944622e-9ad8-5b8f-a771-61e5d3ac2894",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "deliveryEnvelopes": 0,
+      "nameProofs": [],
+      "otherPendingNameDependencyHashes": []
+    },
+    {
+      "number": "11",
+      "climbId": "cdf13d8e-ddd8-5439-a943-a74ffa1a5ca8",
+      "retainedAssembly": "07492ef9-ea45-5ad4-a3f2-0ba15acffe1c",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "deliveryEnvelopes": 0,
+      "nameProofs": [],
+      "otherPendingNameDependencyHashes": []
+    },
+    {
+      "number": "12",
+      "climbId": "735f0719-1a84-5077-aaa7-ff803c8d7ec7",
+      "retainedAssembly": "9f06e581-b72a-55cf-9ba8-5fde81af53e8",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "deliveryEnvelopes": 0,
+      "nameProofs": [],
+      "otherPendingNameDependencyHashes": []
+    },
+    {
+      "number": "13",
+      "climbId": "8d465a9b-a2d8-5b7f-a761-dbba36786ab7",
+      "retainedAssembly": "0acfc839-ce77-5c80-a0e8-ba1ce0e4308a",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "deliveryEnvelopes": 0,
+      "nameProofs": [],
+      "otherPendingNameDependencyHashes": []
+    }
+  ],
+  "conclusion": "Seven undelivered climbs had a full persisted verification of the absent name while their retained assembly still reported name and line work. Each proof covered the union of the original evidence slices for its dependency. A later reassembly must still match that dependency. Number 4.1 also had an older pending name dependency.",
+  "alreadyReceivedControl": "9",
+  "sameSectionPhysicalRockControls": [
+    "10",
+    "11",
+    "12",
+    "13"
+  ],
+  "comparisonWithAutomaticReassemblyPending": true,
+  "formalGateEligible": false,
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-moedinhas-retained-name-verifications-2026-12-03.tar.gz",
+    "sha256": "81d208787584933033f5927495857b1d46e15696cb00e6380cc2311e05f85cfb",
+    "bytes": 19094,
+    "members": 7,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Retain until superseded by an independently comparable ordinary reassembly, then retain as its baseline."
+  }
+}
