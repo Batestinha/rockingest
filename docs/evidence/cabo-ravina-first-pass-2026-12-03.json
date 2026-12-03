@@ -1,0 +1,1282 @@
+{
+  "scope": "Fresh isolated receiver. Ordinary URL registration against the immutable Cabo archive. Ravina do Abrigo only.",
+  "candidate": "69e9dfde",
+  "referenceSha256": "21689a0b42ed997e15ef4b9b392c0b84c7c887d3e5a0b91a4e00f296898b77e8",
+  "reader": "71ec45c1b5ffbd30ca92f8e75a3724f592b26704557ab79e153c677ebd726a41",
+  "intakeStartedAt": "2026-12-03T13:26:40.497501+00:00",
+  "observedAt": "2026-12-03T13:28:51.583783+00:00",
+  "providerAttempts": 0,
+  "baseline": {
+    "engine": [
+      0,
+      0,
+      0
+    ],
+    "climbing": [
+      0,
+      0
+    ],
+    "rockdev": [
+      0,
+      0
+    ]
+  },
+  "counts": {
+    "expectedClimbs": 16,
+    "identified": 16,
+    "received": 0,
+    "verifiedOnAllExpectedViews": 0,
+    "expectedAppearances": 35,
+    "placedAppearances": 16,
+    "verifiedSourceTraces": 1,
+    "nativePublications": 0,
+    "independentlyVerifiedAppearances": 0,
+    "receiptRevisions": 0,
+    "pitchRecords": 0
+  },
+  "firstStopReasons": {
+    "assembly_requirements_outstanding": 16
+  },
+  "unmatchedOwnerClimbs": [],
+  "firstJobs": [
+    {
+      "id": "21803f2d-bb9c-5779-8272-75b159c43c2c",
+      "step": "discover",
+      "reader": "71ec45c1b5ffbd30ca92f8e75a3724f592b26704557ab79e153c677ebd726a41",
+      "state": "completed",
+      "attempts": 1,
+      "due_at": null,
+      "updated_at": "2026-12-03 13:26:41.086768+00:00",
+      "outcome": {
+        "sectorsDiscovered": 20
+      }
+    },
+    {
+      "id": "0d63583e-8791-54cb-9d09-79d7d085bb55",
+      "step": "website:https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+      "reader": "71ec45c1b5ffbd30ca92f8e75a3724f592b26704557ab79e153c677ebd726a41",
+      "state": "blocked",
+      "attempts": 1,
+      "due_at": null,
+      "updated_at": "2026-12-03 13:27:11.834637+00:00",
+      "outcome": {
+        "reason": "source_requirements_outstanding",
+        "retryOn": "source_or_reader_change",
+        "received": 0,
+        "refusals": [],
+        "identified": 16,
+        "heldAssemblies": 16
+      }
+    }
+  ],
+  "rows": [
+    {
+      "number": "1",
+      "name": "Linha de tiro",
+      "grade": "6a, IV;",
+      "type": "Single",
+      "inImporterInventory": true,
+      "climbId": "921aa5bf-204d-5f24-a3c7-bb3e6ddab32c",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "verified",
+          "issues": [
+            {
+              "code": "no_unique_route_grade_on_stroke",
+              "label": "1",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "71a667e4d4da08559d56d7708cb76655dd338b801a8524ba2de88d7d204fe98e",
+                "sourcePixelBox": [
+                  1076,
+                  2392,
+                  1172,
+                  2488
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 2,
+          "referenceOriginalSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 3,
+          "referenceOriginalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    },
+    {
+      "number": "2",
+      "name": "A justa luta do bicho da fruta",
+      "grade": "6c+?",
+      "type": "Single",
+      "inImporterInventory": true,
+      "climbId": "10dfcc68-ae7c-5551-ac01-269e5c8594a4",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "line",
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "blocked",
+          "issues": [
+            {
+              "code": "ambiguous_junction",
+              "label": "2",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "61b9926c12910468ae1ea6ae8a41e153e799f0937f95e7b84432ca8540db0ed8",
+                "sourcePixelBox": [
+                  827,
+                  1148,
+                  923,
+                  1244
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 3,
+          "referenceOriginalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    },
+    {
+      "number": "3",
+      "name": "Rimas de um antigo escalador",
+      "grade": "6c",
+      "type": "Single",
+      "inImporterInventory": true,
+      "climbId": "ca96730f-4054-564f-a16a-7fd31273ddbd",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "line",
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "blocked",
+          "issues": [
+            {
+              "code": "ambiguous_junction",
+              "label": "3",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "9748f983dc5d761b3bcf03d8ac4ad4ac8a6a9b72c3fdf545e6af9a69a3e0a634",
+                "sourcePixelBox": [
+                  819,
+                  517,
+                  915,
+                  613
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            },
+            {
+              "code": "number_or_station_contacts_ambiguous",
+              "label": "3",
+              "crop": {
+                "sha256": "7548817d82454a04667aeafe1b8b52b63d6084a7b06c6561ddff136b22f34cb0",
+                "sourcePixelBox": [
+                  789,
+                  1016,
+                  895,
+                  1122
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 3,
+          "referenceOriginalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    },
+    {
+      "number": "4",
+      "name": "Mar de sonhos",
+      "grade": "6c+?",
+      "type": "Single",
+      "inImporterInventory": true,
+      "climbId": "1471013f-7d07-55a6-a5d9-74170aebbc7f",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "line",
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "blocked",
+          "issues": [
+            {
+              "code": "ambiguous_junction",
+              "label": "4",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "9748f983dc5d761b3bcf03d8ac4ad4ac8a6a9b72c3fdf545e6af9a69a3e0a634",
+                "sourcePixelBox": [
+                  819,
+                  517,
+                  915,
+                  613
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 3,
+          "referenceOriginalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    },
+    {
+      "number": "5",
+      "name": "Dilema do prisioneiro",
+      "grade": "6c?",
+      "type": "Single",
+      "inImporterInventory": true,
+      "climbId": "c85d1046-f955-5c5a-a093-c11ba90acaff",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "line",
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "blocked",
+          "issues": [
+            {
+              "code": "disconnected_numbered_markers",
+              "label": "5",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "f6416a051adcae87b013f314174a3f4e5f4936d7ae5a95ee6a25c831358c8716",
+                "sourcePixelBox": [
+                  1031,
+                  1511,
+                  1127,
+                  1607
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            },
+            {
+              "code": "disconnected_numbered_markers",
+              "label": "5",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "92a49eb83cd1ee4122f0d01068da80bde1c8018384c234574b23326fc305d8c5",
+                "sourcePixelBox": [
+                  1065,
+                  2495,
+                  1161,
+                  2591
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 2,
+          "referenceOriginalSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 3,
+          "referenceOriginalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    },
+    {
+      "number": "6",
+      "name": "Ciclone",
+      "grade": "6c?",
+      "type": "Single",
+      "inImporterInventory": true,
+      "climbId": "e0ca6086-3586-5e7f-a506-45873ce77785",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "line",
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "blocked",
+          "issues": [
+            {
+              "code": "ambiguous_junction",
+              "label": "6",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "409c351bb1beb6cf241111a99c77c764c262be48a02bfaaf09c8c03c39ca4ef1",
+                "sourcePixelBox": [
+                  1089,
+                  899,
+                  1185,
+                  995
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 3,
+          "referenceOriginalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    },
+    {
+      "number": "7",
+      "name": "Pfeiffer syndrome",
+      "grade": "V+V+, 6c+?/A0, 6a?",
+      "type": "Multipitch",
+      "inImporterInventory": true,
+      "climbId": "f7c450f6-a1e0-5c2d-a240-d37ebcfb83d2",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "line",
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "blocked",
+          "issues": [
+            {
+              "code": "ambiguous_numbered_marker",
+              "label": "7",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "3ddcd238004392160a70e80428ccb3a939d2bb515e75f76bb86c5694ad981999",
+                "sourcePixelBox": [
+                  1121,
+                  679,
+                  1217,
+                  775
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 2,
+          "referenceOriginalSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 3,
+          "referenceOriginalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    },
+    {
+      "number": "8",
+      "name": "O noivo da noiva",
+      "grade": "7a/A1, 6c?/III",
+      "type": "Multipitch",
+      "inImporterInventory": true,
+      "climbId": "7488c355-947b-59bc-a640-760fbee3bb3e",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "line",
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "blocked",
+          "issues": [
+            {
+              "code": "disconnected_numbered_markers",
+              "label": "8",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "2cee6ace82f4433fb1ad71822e57e7ce59b2a6c73a5f484bcdb7034c5f70a3d4",
+                "sourcePixelBox": [
+                  1373,
+                  1692,
+                  1469,
+                  1788
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            },
+            {
+              "code": "disconnected_numbered_markers",
+              "label": "8",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "c4575c5f8e2c55a473c794680cdd60f815324c0aa68f947a2bfd16daf3c82b78",
+                "sourcePixelBox": [
+                  1428,
+                  1180,
+                  1524,
+                  1276
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 3,
+          "referenceOriginalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    },
+    {
+      "number": "9",
+      "name": "Ambiente de parapente",
+      "grade": "A1/7++?",
+      "type": "Single",
+      "inImporterInventory": true,
+      "climbId": "4ce0fd4a-a89b-5737-a9ab-1b3ee4037fe5",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "line",
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "blocked",
+          "issues": [
+            {
+              "code": "ambiguous_junction",
+              "label": "9",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "de46bfba804e2ed81101e5bddb5193f5e0576b2a137c099bd6b357e36c85c2be",
+                "sourcePixelBox": [
+                  1516,
+                  1448,
+                  1612,
+                  1544
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 3,
+          "referenceOriginalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    },
+    {
+      "number": "10",
+      "name": "Dourada",
+      "grade": "A1/7++?",
+      "type": "Single",
+      "inImporterInventory": true,
+      "climbId": "3627ad65-10b5-5a54-a498-bdbc1255b963",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "line",
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "blocked",
+          "issues": [
+            {
+              "code": "ambiguous_junction",
+              "label": "10",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "373de657294c2e73a34cf6ddf5ebec20208fae47b10319f41f8cfe25342659f8",
+                "sourcePixelBox": [
+                  1550,
+                  1453,
+                  1646,
+                  1549
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 3,
+          "referenceOriginalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    },
+    {
+      "number": "11",
+      "name": "Açucar Refinado",
+      "grade": "A0/7a+",
+      "type": "Single",
+      "inImporterInventory": true,
+      "climbId": "a1abb73f-db36-501a-ac0c-f8ef7f9cfa9f",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "photograph",
+        "line",
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "blocked",
+          "issues": [
+            {
+              "code": "numbered_trace_unbound"
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 3,
+          "referenceOriginalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    },
+    {
+      "number": "12",
+      "name": "Noite das cordas longas",
+      "grade": "A1/7a+?, A0/7a+, 6b, Vº",
+      "type": "Multipitch",
+      "inImporterInventory": true,
+      "climbId": "9df21ee3-2bdf-534f-aba8-4c3a1687fbf6",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "line",
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "blocked",
+          "issues": [
+            {
+              "code": "ambiguous_junction",
+              "label": "12",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "6463432814a34ade09d38c5ec414b6298d04b24145520a1ca65f7aa67dae9233",
+                "sourcePixelBox": [
+                  1699,
+                  2291,
+                  1795,
+                  2387
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 3,
+          "referenceOriginalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    },
+    {
+      "number": "13",
+      "name": "Sultão do swing",
+      "grade": "6c+?, [pêndulo 35m], 6b+",
+      "type": "Multipitch",
+      "inImporterInventory": true,
+      "climbId": "b617a355-598c-5c53-a029-986e17716f7f",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "line",
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "blocked",
+          "issues": [
+            {
+              "code": "disconnected_numbered_markers",
+              "label": "13",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "7e8f71407087cdbada4759792fb738fb183cce47048965ea261b808529e7bdfd",
+                "sourcePixelBox": [
+                  2425,
+                  1198,
+                  2521,
+                  1294
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            },
+            {
+              "code": "disconnected_numbered_markers",
+              "label": "13",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "81c7acf05d3c9a5df22563a605bca59f1761c3e8936bc0f75b4483ffb9350c23",
+                "sourcePixelBox": [
+                  1972,
+                  1440,
+                  2068,
+                  1536
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 2,
+          "referenceOriginalSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 3,
+          "referenceOriginalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    },
+    {
+      "number": "14",
+      "name": "Revelação",
+      "grade": "6c",
+      "type": "Single",
+      "inImporterInventory": true,
+      "climbId": "cf5e3a81-88c7-56ce-a26e-07844e5839e4",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "line",
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "blocked",
+          "issues": [
+            {
+              "code": "ambiguous_junction",
+              "label": "14",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "8408a4b79f931f4d51e1226c3005711b4b299e50d072ca1eaa51bf5be002a40f",
+                "sourcePixelBox": [
+                  2293,
+                  700,
+                  2389,
+                  796
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            },
+            {
+              "code": "number_or_station_contacts_ambiguous",
+              "label": "14",
+              "crop": {
+                "sha256": "61f8b9039f66712e42aab3fa587c3e0f2e6849b766b48fe853e98bc5a3c434e8",
+                "sourcePixelBox": [
+                  2496,
+                  1166,
+                  2602,
+                  1272
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 2,
+          "referenceOriginalSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    },
+    {
+      "number": "15",
+      "name": "Gendarme",
+      "grade": "6b, V+.",
+      "type": "Multipitch",
+      "inImporterInventory": true,
+      "climbId": "9b9b0f76-e345-5fc7-a361-01146b853b21",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "line",
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "blocked",
+          "issues": [
+            {
+              "code": "ambiguous_junction",
+              "label": "15",
+              "crop": {
+                "pixels": [
+                  96,
+                  96
+                ],
+                "sha256": "1eec2d922599d5d8027062ee08fbd2258831486b013536820417f5bba9f57051",
+                "sourcePixelBox": [
+                  2505,
+                  236,
+                  2601,
+                  332
+                ],
+                "sourceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94"
+              }
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        },
+        {
+          "slot": 2,
+          "referenceOriginalSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+          "placed": false,
+          "readerOriginalSha256": null,
+          "trace": null,
+          "issues": [],
+          "photoHold": null,
+          "cleanedPhoto": null,
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    },
+    {
+      "number": "16",
+      "name": "Via normal",
+      "grade": "IV, III, V+",
+      "type": "Multipitch",
+      "inImporterInventory": true,
+      "climbId": "bd72d99e-6dad-5bdf-af70-d6a6de2b4d94",
+      "receipt": null,
+      "status": "assembly_requirements_outstanding",
+      "assemblyErrors": [
+        "physical_rock_unresolved"
+      ],
+      "missing": [
+        "photograph",
+        "line",
+        "location"
+      ],
+      "expectedViews": [
+        {
+          "slot": 1,
+          "referenceOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "placed": true,
+          "readerOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "blocked",
+          "issues": [
+            {
+              "code": "numbered_trace_unbound"
+            }
+          ],
+          "photoHold": null,
+          "cleanedPhoto": {
+            "assetId": "adc86d90-d730-50f5-8108-e56650b2175d",
+            "verificationId": "5c123fdf-ee29-59de-a59f-da2205820e42"
+          },
+          "actualPublication": null,
+          "nativeRecording": null,
+          "independentlyVerified": false
+        }
+      ],
+      "actualNamesAndGrades": null
+    }
+  ],
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "fixtureIssue": {
+    "firstIntakeStartedAt": "2026-12-03T13:24:36.477914+00:00",
+    "firstJobState": "blocked",
+    "reason": "[Errno 13] Permission denied: '/out/sha256/b1'",
+    "repair": "Changed the ownership of the isolated evidence directories and recreated the isolated engine database. The retained source, receiver baseline and candidate digest matched."
+  },
+  "postIntakeEngineeringInterventions": 0,
+  "secondsFromIntakeToBlock": 31.337,
+  "missingFields": {
+    "location": 16,
+    "line": 15,
+    "photograph": 2
+  },
+  "assemblyErrors": {
+    "physical_rock_unresolved": 16
+  },
+  "maxHostIoFullAvg10": 0.77,
+  "productionAutomaticImports": "retired",
+  "completeTransferPassed": false,
+  "baiaRecoveryControl": "pending",
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-ravina-first-pass-2026-12-03.tar.gz",
+    "bytes": 3793927,
+    "sha256": "f13df3a1ed1fc0824c4265cc8ecc217bfcb8389bc977d3eecddfae3ce5a0c469",
+    "owner": "Rockingest qualification",
+    "retention": "Until a superseding qualification archive preserves the frozen sources, first receiver observations and diagnosed source crops."
+  }
+}

@@ -158,6 +158,22 @@ photo also connected that belay to Telefuncken. On the wide photo, the reader
 still found two possible upper stations.
 [Station measurements, receiver comparisons and replay](docs/evidence/cabo-espinhaco-station-branches-2026-12-03.json).
 
+The frozen Espinhaço importer then tried Ravina do Abrigo through ordinary
+URL intake on an empty isolated receiver. It identified all 16 catalogue
+climbs and delivered zero. The job stopped after 31 seconds because all 16
+climbs lacked a resolved physical rock and location. Fifteen also lacked a
+verified line. The one accepted source trace was Linha de tiro (#1) on the
+modern panorama. The importer recorded that panorama's 16 expected
+appearances and missed all 19 on the two historical sketches. The run made
+zero model calls.
+
+The initial fixture had a write-permission error in the archive extraction
+directory. A fresh engine database and corrected fixture produced the
+measured result with the same reader and immutable source. The archived
+inputs contained all three gallery images. This transfer measured processing
+from the sealed archive. Production automatic imports remained retired.
+[Frozen inventory and first-pass scorecard](docs/evidence/cabo-ravina-first-pass-2026-12-03.json).
+
 The normal Baía upload also reached Rockexplorer. All 140 numbered climbs
 and one named variant passed, along with 142 published illustrations and
 34 boulder locations. The isolated run needed owner and gateway repairs and
