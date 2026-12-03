@@ -266,6 +266,40 @@ def inventory_composite_panels(rows, entries, plates, documents, primary):
     return unresolved
 
 
+def inventory_swatch_numerals(rows, checked, plates):
+    """Bind new optical observations to the same checked entry in every captured edition."""
+    entries = defaultdict(list)
+    for entry in checked:
+        entries[entry["place"],entry["label"],entry["name"]].append(entry)
+    for row in rows:
+        candidates = entries[row["place"],row["number"],row["name"]]
+        if len(candidates)!=1 or not row["name"]:
+            continue
+        entry = candidates[0]
+        name,number = normalized(row["name"]),row["number"]
+        table_sources = {r["citation"]["sourceUrl"] for r in entry["table"]}
+        for view in row["appearances"]:
+            if view["number"]!=number:
+                continue
+            photo = plates.get(view["slot"],{}).get("reading",{})
+            original = photo.get("originalSha256")
+            numerals = [m for m in photo.get("swatchNumerals",()) if m["label"]==number and
+                        m["originalSha256"]==original and normalized(m["legend"]["name"])==name]
+            if not numerals:
+                continue
+            captions = [ref for ref in entry["legends"] if ref["slot"]==view["slot"] and ref["label"]==number
+                        and not ref.get("embeddedKey")]
+            if (len(captions)!=len(table_sources) or {r["citation"]["sourceUrl"] for r in captions}!=table_sources or
+                    any(normalized(r.get("name") or "")!=name for r in captions)):
+                continue
+            matching = [ref for ref in captions if ref["citation"]==view["source"] and
+                        all(m["legend"]["grade"]==ref["grade"] for m in numerals)]
+            if len(matching)==1:
+                view["swatchNumerals"] = {"originalSha256":original,"numerals":numerals,"captions":captions,
+                                          "table":[{"citation":r["citation"],"grade":r.get("fields",{}).get("Grade")}
+                                                   for r in entry["table"]]}
+
+
 def record_traces(db, version, rows, plates, bindings, subjects):
     for row in rows:
         key=(row["place"],row["number"],row["name"])
@@ -299,11 +333,13 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                         view["itineraryStations"]=line["stationEvidence"]
                     if line["label"]==number and line.get("ascendingJoin"):
                         view["gradedAscendingJoin"]=line["ascendingJoin"]
-            issues=[issue for issue in photo.get("sourceHolds",[]) if issue.get("label")==number]
+            swatch = view.get("swatchNumerals") if not geometry else None
+            issues=[issue for issue in photo.get("sourceHolds",[]) if issue.get("label")==number and
+                    (swatch or not issue.get("code","").startswith("panorama_swatch_"))]
             roster=photo.get("visibleRoster")
             visible=any(m.get("label")==number and (verified_number(m) or
                         (view.get("embeddedKey") and m.get("scanNumeral"))) for m in photo.get("marks",[]))
-            visible=visible or any(issue.get("code","").startswith("graded_join_") and
+            visible=bool(swatch) or visible or any(issue.get("code","").startswith("graded_join_") and
                                    issue.get("originalSha256")==photo.get("originalSha256") and
                                    verified_number(issue.get("numeralEvidence",{})) for issue in issues)
             sibling=next((other for other in row["appearances"] if other["slot"]!=slot and
@@ -325,6 +361,8 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                 issues=[{"code":reason}]
             basis={"originalSha256":photo.get("originalSha256"),"source":view["source"],"slot":slot,
                    "subjectId":row["subjectId"],"number":number,"reader":photo.get("detectorRecipe")}
+            if swatch:
+                basis["swatchNumerals"]=swatch
             if join:=view.get("gradedAscendingJoin"):
                 basis["gradedAscendingJoin"]=join
             proof=source_appearances.trace(db,version,digest([key,slot,number]),basis,geometry,issues)
@@ -332,7 +370,8 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                         visibility="visible" if geometry or visible else "unresolved",
                         traceRequirementId=proof,issues=issues)
             if visible and not geometry and any(issue.get("originalSha256")==basis["originalSha256"] and
-                    issue.get("code")=="ambiguous_junction" and issue.get("point") for issue in issues):
+                    issue.get("code") in ("ambiguous_junction","panorama_swatch_trace_unverified") and issue.get("point")
+                    for issue in issues):
                 view["extent"]="partial"
 
 

@@ -44,7 +44,8 @@ from website_graded_joins import recover_graded_joins
 from website_unnamed import check_names, name_evidence
 from website_unlocated import check_locations, location_evidence
 from rockingest_engine import source_appearances
-from website_entry_inventory import inventory_composite_panels, inventory_rows, inventory_uncaptioned_panoramas, record_preparations, record_traces
+from website_entry_inventory import (inventory_composite_panels, inventory_rows, inventory_swatch_numerals,
+                                     inventory_uncaptioned_panoramas, record_preparations, record_traces)
 
 
 RECIPE = "website-publisher-row-v1"
@@ -530,6 +531,7 @@ def run(args):
             if refs:=sheets.get((item["place"],item["number"])):
                 item["descriptionSheets"]=refs
         inventory_uncaptioned_panoramas(inventory,plates,[d for _,d in docs],args.sector_url)
+        inventory_swatch_numerals(inventory,checked,plates)
         if composite_plates:
             with connect() as db:
                 save_inventory(db,0)

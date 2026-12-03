@@ -51,6 +51,11 @@ def inspect_original(raw, original_sha, gallery, *, type_specimens=None, single_
                     if foot:
                         reading["held"].append({"label":label,"code":"unresolved_pitch_sequence",
                                                 "point":[foot["x"],foot["y"]],"originalSha256":original_sha})
+            from website_swatch_numbers import read_swatch_numbers
+            numerals,holds = read_swatch_numbers(rgb,reading,legend,original_sha)
+            if numerals:
+                reading["swatchNumerals"] = numerals
+            reading["held"].extend(holds)
             return {**out,"reading":"coloured_route_marks",**reading}
         from website_printed_grades import printed_annotations, unknown_annotations
         try:
