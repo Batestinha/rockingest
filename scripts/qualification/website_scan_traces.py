@@ -64,7 +64,7 @@ def digit_observations(rgb, centres, labels):
     return marks
 
 
-def adjacent_stroke(red, mark, position):
+def adjacent_stroke(red, mark, position, evidence=None):
     """Find a longitudinal stroke beside the disc, with observed ink above/below it."""
     h,w=red.shape
     x,y=round(mark["x"]*w),round(mark["y"]*h)
@@ -86,7 +86,17 @@ def adjacent_stroke(red, mark, position):
         return None
     candidates.sort(reverse=True)
     score,dx,slope=candidates[0]
-    if any(v>.86*score and abs(d-dx)>1.5*r for v,d,_ in candidates[1:]):
+    rivals=[item for item in candidates[1:] if item[0]>.86*score and abs(item[1]-dx)>1.5*r]
+    if evidence is not None:
+        # Keep the short pieces beside the numeral. They establish a choice of leaders,
+        # without implying either line continues to another station.
+        rays=[]
+        for strength,shift,angle in [candidates[0],*rivals[:1]]:
+            run=[int(distances.min()),int(distances.max())] if position=="middle" else [0,int(distances[-1])]
+            rays.append(dict(points=[[round(float((x+shift+angle*d)/w),7),round(float((y+d)/h),7)] for d in run],
+                             meanContrast=round(float(strength),2)))
+        evidence.append(dict(point=[mark["x"],mark["y"]],position=position,leaderCandidates=rays))
+    if rivals:
         return None
     if position!="middle":
         # A numeral is often a few pixels below or above the terminal ink dot.
@@ -132,7 +142,7 @@ def pigment_path(cost, reachable, start, end):
     return np.stack((xx[chain],yy[chain]),axis=1)
 
 
-def route_path(red, marks, all_centres, footer, rival_strokes):
+def route_path(red, marks, all_centres, footer, rival_strokes, evidence=None):
     """Follow pigment through successive independently read numerals. Competing strokes remain pending."""
     if len(marks)<3:
         return None,"insufficient_repeated_numerals"
@@ -140,7 +150,7 @@ def route_path(red, marks, all_centres, footer, rival_strokes):
     marks=sorted(marks,key=lambda m:-m["y"])
     if marks[0]["y"]-marks[-1]["y"]<.26*footer/h:
         return None,"insufficient_numbered_extent"
-    anchors=[adjacent_stroke(red,m,"foot" if i==0 else "finish" if i==len(marks)-1 else "middle")
+    anchors=[adjacent_stroke(red,m,"foot" if i==0 else "finish" if i==len(marks)-1 else "middle",evidence)
              for i,m in enumerate(marks)]
     if not all(anchors):
         return None,"ambiguous_numeral_leader"
@@ -204,10 +214,13 @@ def read_scan(rgb, key):
     for row in key["rows"]:
         label=row["label"]
         numbered=[m for m in marks if m["label"]==label]
-        path,reason=route_path(local,numbered,centres,key["footerTop"],rivals_a)
+        local_leaders=[];channel_leaders=[];paths={}
+        path,reason=route_path(local,numbered,centres,key["footerTop"],rivals_a,local_leaders)
         if path:
-            second,reason=route_path(red_green,numbered,centres,key["footerTop"],rivals_b)
+            paths["localChroma"]=path["points"]
+            second,reason=route_path(red_green,numbered,centres,key["footerTop"],rivals_b,channel_leaders)
             if second:
+                paths["redMinusGreen"]=second["points"]
                 a,b=samples(path["points"]),samples(second["points"])
                 disagreement=max(cKDTree(a).query(b)[0].max(),cKDTree(b).query(a)[0].max())
                 if disagreement>w*.008:
@@ -215,12 +228,53 @@ def read_scan(rgb, key):
                 else:
                     path["nativeCorridorErrorPixels"]=round(float(disagreement),3)
         if reason:
-            held.append(dict(label=label,code=reason,originalSha256=key["originalSha256"]))
+            held.append(dict(label=label,code=reason,originalSha256=key["originalSha256"],legendBox=row["box"],
+                             numberedAnchors=[[m["x"],m["y"]] for m in numbered],
+                             leaders={"localChroma":local_leaders,"redMinusGreen":channel_leaders},
+                             candidatePaths=paths))
         else:
             lines.append(dict(**path,label=label,colour="red",recipe=RECIPE,originalSha256=key["originalSha256"]))
     return dict(embeddedKey=key,marks=marks,lines=lines,detectorRecipe=RECIPE,reading="embedded_numbered_photo_key",
                 held=held,sourceHolds=held,printing=[])
 
+
+
+def native_crops(image, sha, boxes, save):
+    """Retain the actual original pixels of each cited box at native resolution."""
+    import io
+    from PIL import Image
+    if not isinstance(image,Image.Image):
+        image=Image.fromarray(image)
+    w,h=image.size
+    result=[]
+    for kind,normalized in boxes:
+        x,y,X,Y=normalized
+        bounds=[max(0,int(np.floor(x*w))),max(0,int(np.floor(y*h))),
+                min(w,int(np.ceil(X*w))),min(h,int(np.ceil(Y*h)))]
+        if bounds[2]<=bounds[0] or bounds[3]<=bounds[1]:
+            continue
+        out=io.BytesIO()
+        image.crop(bounds).save(out,"PNG")
+        result.append(dict(kind=kind,sourceOriginalSha256=sha,sourcePixelBox=bounds,sha256=save(out.getvalue())))
+    return result
+
+
+def mark_boxes(points,shape):
+    h,w=shape[:2]
+    radius=min(96,max(24,round(w*.041)))
+    return [("numbered_stroke",[x-radius/w,y-radius/h,x+radius/w,y+radius/h]) for x,y in points]
+
+
+def retain_holds(reading,rgb,save):
+    from PIL import Image
+    image=Image.fromarray(rgb)
+    for hold in reading.get("held",[]):
+        boxes=[("printed_key",hold["legendBox"]),*mark_boxes(hold["numberedAnchors"],rgb.shape)]
+        row=next(row for row in reading["embeddedKey"]["rows"] if row["label"]==hold["label"])
+        if row.get("annotationBox"):
+            boxes.append(("unresolved_annotation",row["annotationBox"]))
+        hold["sourceCrops"]=native_crops(image,hold["originalSha256"],boxes,save)
+        hold["crop"]=next((c for c in hold["sourceCrops"] if c["kind"]=="numbered_stroke"),hold["sourceCrops"][0])
 
 
 def clean_scan(rgb, reading, drawings):

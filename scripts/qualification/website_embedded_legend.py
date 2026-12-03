@@ -133,7 +133,8 @@ def bind_keys(docs, entries, plates, original_rgb, *, version=None):
     """A same-name row at one place binds the local key, independently of numbering and grade."""
     from rockingest_engine.source_imports import module_revision
     from website_photo_sources import stored_reading, retain_reading
-    from website_scan_traces import read_scan
+    from website_scan_traces import read_scan, retain_holds
+    from rockingest_engine import blobs
     unresolved=[]
     places={e["place"] for e in entries}
     for slot,plate in plates.items():
@@ -161,6 +162,8 @@ def bind_keys(docs, entries, plates, original_rgb, *, version=None):
             key=read_key(rgb,sha)
             data=read_scan(rgb,key) if key else {}
             if version:
+                if data:
+                    retain_holds(data,rgb,blobs.put)
                 retain_reading(version,"source_embedded_photo_key",basis,data)
         if not data:
             continue
@@ -238,7 +241,8 @@ def register_scans(entries, plates, read_rgb, *, version=None):
     from rockingest_engine.source_imports import module_revision
     from website_photo_sources import stored_reading,retain_reading
     from website_pitch_views import original_frame,registration
-    from website_scan_traces import secondary_markers
+    from website_scan_traces import secondary_markers, native_crops, mark_boxes
+    from rockingest_engine import blobs
     for slot,scan in plates.items():
         key=scan["reading"].get("embeddedKey")
         if not key:
@@ -281,10 +285,16 @@ def register_scans(entries, plates, read_rgb, *, version=None):
                            status="registered" if len(errors)>=3 and max(errors.values())<=9 else
                            "terrain_registration_unverified" if len(controls)>=3 else "insufficient_independent_landmarks")
                 if version:
+                    if secondary:
+                        original=read_rgb(target)
+                        proof["secondaryCrops"]={number:native_crops(original,dest["originalSha256"],
+                            mark_boxes([(m["x"],m["y"]) for m in observations],original.shape),blobs.put)
+                            for number,observations in secondary.items()}
                     retain_reading(version,"source_scan_registration",basis,proof)
             scan["reading"].setdefault("registrations",{})[str(target)]=proof
             for catalogue,(_,modern) in links.items():
                 markers=proof["secondaryNumerals"].get(modern)
                 if markers and not any(l["label"]==modern for l in dest["lines"]):
                     dest["sourceHolds"].append(dict(code="numbered_pigment_continuation_unverified",label=modern,
-                        originalSha256=dest["originalSha256"],markers=markers,scanRegistration=proof["status"]))
+                        originalSha256=dest["originalSha256"],markers=markers,scanRegistration=proof["status"],
+                        sourceCrops=proof.get("secondaryCrops",{}).get(modern,[])))
