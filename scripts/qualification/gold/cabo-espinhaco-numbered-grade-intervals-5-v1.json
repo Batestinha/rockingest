@@ -1,0 +1,652 @@
+{
+  "schema": "rockingest.qualification.original-numbered-grade-intervals.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "sector": "Espinhaço",
+  "sourceNumber": "5",
+  "name": "Tomatada",
+  "tableAndCaptionGrades": [
+    "8a+",
+    "6b"
+  ],
+  "tableType": "Multipitch",
+  "photoGradesFromBottom": [
+    "7b",
+    "8a+",
+    "6b"
+  ],
+  "reading": "Each original shows three green number 5 discs on contiguous marked intervals between four belay stations. Both bilingual table rows and all four gallery captions list two grades, 8a+ and 6b. The lower photographed interval is marked 7b. The source does not label the lower interval as an approach or list it as a third pitch in the table. Preserve its geometry and photographed grade with that provenance.",
+  "measurement": "Hand-traced original green paths and independently read labels before implementation. Coordinates use original pixel dimensions. Positions behind a symbol follow the two visible stroke ends.",
+  "toleranceAtWidth1000": 7,
+  "languageRows": [
+    {
+      "language": "en",
+      "url": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+      "sha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+      "fields": {
+        "#": "5",
+        "Sub Sector": "Espinhaço",
+        "Route Name": "Tomatada",
+        "Grade": "8a+, 6b",
+        "Quality": "5",
+        "Style": "Adventure",
+        "Type": "Multipitch",
+        "Rock Type": "Granite",
+        "Opened by": "Francisco Ataíde (FFA - Francisco Ataíde - 2005)",
+        "Date": "6/23/05",
+        "Bolt Conditions": "Unknown",
+        "Rebolted": "No"
+      }
+    },
+    {
+      "language": "pt",
+      "url": "https://www.cabodaroca.pt/sectores/espinhaco",
+      "sha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+      "fields": {
+        "#": "5",
+        "Sub Sector": "Espinhaço",
+        "Route Name": "Tomatada",
+        "Grade": "8a+, 6b",
+        "Quality": "5",
+        "Style": "Adventure",
+        "Type": "Multipitch",
+        "Rock Type": "Granite",
+        "Opened by": "Francisco Ataíde (FFA - Francisco Ataíde - 2005)",
+        "Date": "6/23/05",
+        "Bolt Conditions": "Unknown",
+        "Rebolted": "No"
+      }
+    }
+  ],
+  "plates": [
+    {
+      "slot": 6,
+      "pixels": [
+        6587,
+        4392
+      ],
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "captions": [
+        {
+          "slug": "d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg",
+          "quote": "5\tTomatada\t 8a+, 6b",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(6) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "21",
+            "language": "en"
+          }
+        },
+        {
+          "slug": "d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg",
+          "quote": "5\tTomatada\t 8a+, 6b",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(6) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "21",
+            "language": "pt"
+          }
+        }
+      ],
+      "intervalsFromBottom": [
+        {
+          "printedNumberCentre": [
+            3747,
+            2401
+          ],
+          "printedGrade": "7b",
+          "approximateGradeTextCentre": [
+            3762,
+            2287
+          ],
+          "path": [
+            [
+              3843,
+              2556
+            ],
+            [
+              3821,
+              2535
+            ],
+            [
+              3798,
+              2502
+            ],
+            [
+              3770,
+              2454
+            ],
+            [
+              3747,
+              2401
+            ],
+            [
+              3739,
+              2338
+            ],
+            [
+              3721,
+              2285
+            ],
+            [
+              3699,
+              2231
+            ],
+            [
+              3666,
+              2189
+            ],
+            [
+              3636,
+              2153
+            ],
+            [
+              3605,
+              2110
+            ],
+            [
+              3574,
+              2065
+            ],
+            [
+              3550,
+              2031
+            ],
+            [
+              3559,
+              1999
+            ],
+            [
+              3574,
+              1958
+            ]
+          ]
+        },
+        {
+          "printedNumberCentre": [
+            3554,
+            1856
+          ],
+          "printedGrade": "8a+",
+          "approximateGradeTextCentre": [
+            3560,
+            1760
+          ],
+          "path": [
+            [
+              3574,
+              1958
+            ],
+            [
+              3574,
+              1912
+            ],
+            [
+              3554,
+              1856
+            ],
+            [
+              3531,
+              1804
+            ],
+            [
+              3507,
+              1751
+            ],
+            [
+              3486,
+              1699
+            ],
+            [
+              3471,
+              1659
+            ],
+            [
+              3464,
+              1626
+            ],
+            [
+              3471,
+              1581
+            ],
+            [
+              3481,
+              1547
+            ]
+          ]
+        },
+        {
+          "printedNumberCentre": [
+            3311,
+            965
+          ],
+          "printedGrade": "6b",
+          "approximateGradeTextCentre": [
+            3395,
+            1167
+          ],
+          "path": [
+            [
+              3481,
+              1547
+            ],
+            [
+              3458,
+              1509
+            ],
+            [
+              3436,
+              1462
+            ],
+            [
+              3423,
+              1418
+            ],
+            [
+              3412,
+              1371
+            ],
+            [
+              3398,
+              1328
+            ],
+            [
+              3393,
+              1294
+            ],
+            [
+              3403,
+              1254
+            ],
+            [
+              3405,
+              1224
+            ],
+            [
+              3397,
+              1198
+            ],
+            [
+              3384,
+              1175
+            ],
+            [
+              3367,
+              1143
+            ],
+            [
+              3354,
+              1104
+            ],
+            [
+              3344,
+              1071
+            ],
+            [
+              3337,
+              1034
+            ],
+            [
+              3329,
+              1000
+            ],
+            [
+              3311,
+              965
+            ],
+            [
+              3288,
+              914
+            ],
+            [
+              3263,
+              881
+            ]
+          ]
+        }
+      ],
+      "excludedNeighbourPoints": [
+        [
+          3664,
+          2397
+        ],
+        [
+          3692,
+          2492
+        ],
+        [
+          3438,
+          2293
+        ],
+        [
+          3502,
+          1936
+        ],
+        [
+          3428,
+          1809
+        ],
+        [
+          3382,
+          1685
+        ],
+        [
+          3531,
+          1307
+        ],
+        [
+          3587,
+          1020
+        ],
+        [
+          3369,
+          846
+        ]
+      ]
+    },
+    {
+      "slot": 7,
+      "pixels": [
+        4798,
+        3845
+      ],
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "captions": [
+        {
+          "slug": "d3d205_bd82928fe6cf46689178291d7fe71138~mv2.jpg",
+          "quote": "5\tTomatada\t 8a+, 6b",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(7) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "22",
+            "language": "en"
+          }
+        },
+        {
+          "slug": "d3d205_bd82928fe6cf46689178291d7fe71138~mv2.jpg",
+          "quote": "5\tTomatada\t 8a+, 6b",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(7) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "22",
+            "language": "pt"
+          }
+        }
+      ],
+      "intervalsFromBottom": [
+        {
+          "printedNumberCentre": [
+            931,
+            2051
+          ],
+          "printedGrade": "7b",
+          "approximateGradeTextCentre": [
+            1065,
+            2250
+          ],
+          "path": [
+            [
+              1094,
+              2469
+            ],
+            [
+              1090,
+              2433
+            ],
+            [
+              1071,
+              2388
+            ],
+            [
+              1056,
+              2342
+            ],
+            [
+              1051,
+              2297
+            ],
+            [
+              1047,
+              2252
+            ],
+            [
+              1031,
+              2202
+            ],
+            [
+              1006,
+              2161
+            ],
+            [
+              972,
+              2121
+            ],
+            [
+              950,
+              2092
+            ],
+            [
+              931,
+              2051
+            ],
+            [
+              904,
+              2003
+            ],
+            [
+              873,
+              1961
+            ],
+            [
+              848,
+              1924
+            ],
+            [
+              834,
+              1874
+            ],
+            [
+              850,
+              1832
+            ],
+            [
+              864,
+              1807
+            ]
+          ]
+        },
+        {
+          "printedNumberCentre": [
+            633,
+            1393
+          ],
+          "printedGrade": "8a+",
+          "approximateGradeTextCentre": [
+            689,
+            1490
+          ],
+          "path": [
+            [
+              864,
+              1807
+            ],
+            [
+              877,
+              1768
+            ],
+            [
+              875,
+              1725
+            ],
+            [
+              852,
+              1676
+            ],
+            [
+              816,
+              1637
+            ],
+            [
+              785,
+              1610
+            ],
+            [
+              741,
+              1569
+            ],
+            [
+              706,
+              1543
+            ],
+            [
+              678,
+              1515
+            ],
+            [
+              658,
+              1465
+            ],
+            [
+              633,
+              1393
+            ],
+            [
+              619,
+              1362
+            ],
+            [
+              608,
+              1321
+            ]
+          ]
+        },
+        {
+          "printedNumberCentre": [
+            821,
+            670
+          ],
+          "printedGrade": "6b",
+          "approximateGradeTextCentre": [
+            592,
+            1111
+          ],
+          "path": [
+            [
+              608,
+              1321
+            ],
+            [
+              602,
+              1269
+            ],
+            [
+              597,
+              1217
+            ],
+            [
+              592,
+              1163
+            ],
+            [
+              590,
+              1124
+            ],
+            [
+              595,
+              1072
+            ],
+            [
+              608,
+              1032
+            ],
+            [
+              631,
+              996
+            ],
+            [
+              662,
+              962
+            ],
+            [
+              690,
+              921
+            ],
+            [
+              724,
+              882
+            ],
+            [
+              757,
+              833
+            ],
+            [
+              782,
+              776
+            ],
+            [
+              803,
+              718
+            ],
+            [
+              821,
+              670
+            ],
+            [
+              828,
+              620
+            ],
+            [
+              832,
+              575
+            ],
+            [
+              836,
+              534
+            ]
+          ]
+        }
+      ],
+      "excludedNeighbourPoints": [
+        [
+          963,
+          2281
+        ],
+        [
+          1010,
+          2351
+        ],
+        [
+          762,
+          2180
+        ],
+        [
+          760,
+          1782
+        ],
+        [
+          642,
+          1648
+        ],
+        [
+          518,
+          1497
+        ],
+        [
+          735,
+          1029
+        ],
+        [
+          656,
+          736
+        ],
+        [
+          977,
+          474
+        ]
+      ]
+    }
+  ]
+}
