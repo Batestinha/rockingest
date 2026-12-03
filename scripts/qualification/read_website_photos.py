@@ -52,10 +52,18 @@ def inspect_original(raw, original_sha, gallery, *, type_specimens=None, single_
                         reading["held"].append({"label":label,"code":"unresolved_pitch_sequence",
                                                 "point":[foot["x"],foot["y"]],"originalSha256":original_sha})
             from website_swatch_numbers import read_swatch_numbers
-            numerals,holds = read_swatch_numbers(rgb,reading,legend,original_sha)
+            from collections import Counter
+            from numbered_web_photo import verified_number
+            known = Counter(m["label"] for m in reading["marks"] if verified_number(m))
+            second = {row["label"] for row in legend if len(pitch_grades(row["grade"]))==2 and known[row["label"]]==1
+                      and row["label"] not in single_pitch_labels}
+            numerals,holds = read_swatch_numbers(rgb,reading,legend,original_sha,look_for_second=second)
             if numerals:
                 reading["swatchNumerals"] = numerals
             reading["held"].extend(holds)
+            if multipart:
+                from website_repeated_pitches import recover_repeated_pitches
+                recover_repeated_pitches(rgb,reading,legend,original_sha,single_pitch_labels=single_pitch_labels)
             return {**out,"reading":"coloured_route_marks",**reading}
         from website_printed_grades import printed_annotations, unknown_annotations
         try:
@@ -78,7 +86,7 @@ def photo_holds(reading, raw, save_crop):
             if not word["recognized"]:
                 issues.append({"code":"unreadable_panorama_lettering","box":word["box"]})
         for line in reading["lines"]:
-            if not any(w.get("printedLabel")==line["label"] for w in reading["printing"]):
+            if not line.get("repeatedPitchProof") and not any(w.get("printedLabel")==line["label"] for w in reading["printing"]):
                 issues.append({"code":"no_unique_route_grade_on_stroke","label":line["label"],"point":line["points"][0]})
     if not issues:
         return []

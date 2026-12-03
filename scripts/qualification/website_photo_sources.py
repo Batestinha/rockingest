@@ -75,7 +75,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
         photo_reader=module_revision(('website_photo_sources','read_website_photos','website_composite_panels',
             'website_description_sheets','numbered_web_photo','numbered_photo_lines',
             'dashed_line_graph','solid_web_lines','website_panorama','website_swatch_numbers',
-            'website_pitch_topo','website_single_pitch','website_station_symbols','website_station_forks','website_printed_grades',
+            'website_pitch_topo','website_repeated_pitches','website_single_pitch','website_station_symbols','website_station_forks','website_printed_grades',
             'website_rock_faces','rockingest_engine.web_sector_reading','climbing_ingest_worker.numbered_topo',
             'climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence'))
 
@@ -184,7 +184,12 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
 
 
 def reliable_marks(plate, label):
-    return [m for m in plate["reading"].get("marks", ()) if m.get("label")==label and verified_number(m)]
+    reading = plate["reading"]
+    legacy = [m for m in reading.get("marks", ()) if m.get("label")==label and verified_number(m)]
+    if any(line["label"]==label and line.get("repeatedPitchProof") for line in reading.get("lines",())):
+        return legacy + [m for m in reading.get("swatchNumerals",()) if m.get("label")==label and
+                         m.get("originalSha256")==reading.get("originalSha256")]
+    return legacy
 
 
 def matched_views(entry, plates, primary, languages):
@@ -245,23 +250,29 @@ def register_photo(db, version, archive, plate):
     return result, unit
 
 
-def ink_coverage(rgb, points, colour):
+def ink_coverage(rgb, points, colour, pigment=None):
     channel = {"red": 0, "green": 1, "blue": 2}.get(colour)
-    if channel is None or len(points) < 2 or any(len(p) != 2 or not all(0 <= v <= 1 for v in p) for p in points):
+    if (channel is None and pigment is None) or len(points) < 2 or any(
+            len(p) != 2 or not all(0 <= v <= 1 for v in p) for p in points):
         return 0.
     h,w = rgb.shape[:2]
     radius = max(2, round(max(w,h)*.0028))
     samples = 0
     coloured = 0
+    if channel is None:
+        from website_panorama import paint_core
     for a, b in zip(points, points[1:]):
         length = math.hypot((a[0]-b[0])*w, (a[1]-b[1])*h)
         for i in range(steps := max(1, math.ceil(length / max(1, radius)))):
             x, y = (round((v+(q-v)*i/steps)*size) for v,q,size in zip(a,b,(w,h),strict=True))
             patch = rgb[max(0,y-radius):min(h,y+radius+1), max(0,x-radius):min(w,x+radius+1)]
-            others = [c for c in (0,1,2) if c != channel]
-            local = patch[...,channel].astype(np.int16)
-            coloured += bool(np.any((local >= 60) & (local >= patch[...,others[0]].astype(np.int16)+30)
-                                    & (local >= patch[...,others[1]].astype(np.int16)+30)))
+            if channel is None:
+                coloured += bool(paint_core(patch,pigment).any())
+            else:
+                others = [c for c in (0,1,2) if c != channel]
+                local = patch[...,channel].astype(np.int16)
+                coloured += bool(np.any((local >= 60) & (local >= patch[...,others[0]].astype(np.int16)+30)
+                                        & (local >= patch[...,others[1]].astype(np.int16)+30)))
             samples += 1
     return coloured / max(1, samples)
 
@@ -310,6 +321,21 @@ def visual_fields(photo, plate, ref, marks, rgb):
                      len(anchors) == len(line["sourceAnchors"]) and
                      all(any(math.dist(p,q)<.002 for q in anchors) and on_stroke(p) for p in line["sourceAnchors"]))
         join = line.get("ascendingJoin")
+        repeated = line.get("repeatedPitchProof")
+        if repeated:
+            from website_pitch_topo import pitch_grades
+            from website_repeated_pitches import RECIPE
+            segments = line["pitchSegments"]
+            frame = np.array([width,height])
+            ordered = sorted(marks,key=lambda mark:-mark["y"])
+            bound = (bound and line.get("recipe")==repeated["recipe"]==RECIPE and
+                     repeated["number"]==ref["label"] and repeated["originalSha256"]==photo["sha256"] and
+                     len(ordered)==len(segments)==2 and ordered==repeated["numerals"] and
+                     line["printedPitchGrades"]==pitch_grades(ref["grade"]) and
+                     start==segments[0][0] and segments[0][-1]==segments[1][0] and
+                     repeated["stations"]==[segment[-1] for segment in segments] and
+                     all(m["colour"]==line["colour"] and passes_number({"points":segment},m,frame)
+                         for segment,m in zip(segments,ordered,strict=True)))
         if join:
             from website_graded_joins import RECIPE
             from website_printed_grades import grade_key
@@ -332,12 +358,15 @@ def visual_fields(photo, plate, ref, marks, rgb):
             if bound:
                 cite["locator"]["singlePitchStation"]=proof
         if bound:
-            coverage = ink_coverage(rgb, line["points"], line["colour"])
+            pigment = reading.get("panorama",{}).get("pigments",{}).get(line["colour"]) if repeated else None
+            coverage = ink_coverage(rgb, line["points"], line["colour"], pigment)
             if coverage >= .98:
                 cite["locator"]["originalInkCoverage"] = round(coverage, 5)
                 if line.get("sourceAnchors"):
                     cite["locator"].update(parserRecipe=line["recipe"],sourceAnchors=line["sourceAnchors"])
                 if join:
                     cite["locator"]["gradedAscendingJoin"] = join
+                if repeated:
+                    cite["locator"]["repeatedPitchProof"] = repeated
                 fields["topo_line"] = {**value, "geometry": {"type":"polyline", "points":[{"x":x,"y":y} for x,y in line["points"]]}}
     return cite, fields

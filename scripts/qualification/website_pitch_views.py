@@ -340,7 +340,9 @@ def register_pitch_views(entries,plates,read_rgb,*,source_recipe=None):
             for key in sorted(shared):
                 label=other[key]
                 line=next((l for l in source["lines"] if l["label"]==labels[slot][key] and l.get("pitchSegments")),None)
-                if not line:
+                # The repeated numbers and their grade boxes are evidence on a
+                # single original, and cannot be carried across registration.
+                if not line or line.get("repeatedPitchProof") or live.get(label,{}).get("repeatedPitchProof"):
                     continue
                 if source_recipe and line.get("recipe")!=source_recipe:
                     continue

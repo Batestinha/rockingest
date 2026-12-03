@@ -71,19 +71,25 @@ def station_rings(rgb, ink, radius):
     return result
 
 
-def ink_graph(rgb, colour, marks, *, printing=()):
+def ink_graph(rgb, colour, marks, *, printing=(), observed_ink=None, observed_overprint=None):
     h,w = rgb.shape[:2]
     channel = {"green":1, "red":0, "blue":2}.get(colour)
-    if channel is None:
+    if channel is None and observed_ink is None:
         return None
-    radius = np.median([m[2] for m in marks if m[3] is not None])
+    radii = [m[2] for m in marks if m[3] is not None]
+    if not radii:
+        return None
+    radius = np.median(radii)
     if radius<3:
         return None
-    others = [j for j in range(3) if j!=channel]
     pixels = rgb.astype(np.int16)
-    ink = (pixels[:,:,channel]>=52)&(pixels[:,:,channel]>pixels[:,:,others[0]]+17)&(pixels[:,:,channel]>pixels[:,:,others[1]]+12)
+    if observed_ink is None:
+        others = [j for j in range(3) if j!=channel]
+        ink = (pixels[:,:,channel]>=52)&(pixels[:,:,channel]>pixels[:,:,others[0]]+17)&(pixels[:,:,channel]>pixels[:,:,others[1]]+12)
+    else:
+        ink = observed_ink
     nodes = station_rings(rgb,ink,radius)
-    if not 3<=len(nodes)<=220:
+    if not (2 if observed_ink is not None else 3)<=len(nodes)<=220:
         return None
     # Digit holes and arrows belong to their own painted mark. Remove duplicate
     # station detections on the numerals before bridging fine overprinted ink.
@@ -96,6 +102,8 @@ def ink_graph(rgb, colour, marks, *, printing=()):
     distance = cv2.distanceTransform((~ink).astype(np.uint8),cv2.DIST_L2,3)
     channels=np.sort(pixels,axis=2)
     overprint=(channels[:,:,2]-channels[:,:,1]>85)&(channels[:,:,2]>145)&(~ink)
+    if observed_overprint is not None:
+        overprint = observed_overprint & ~ink
     gap = min(8,max(3,round(.68*radius)))
     # Bolts are printed on top of the route. Only compact, saturated
     # overprints can link strokes on either side of an interrupted line.
