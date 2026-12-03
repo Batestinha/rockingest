@@ -75,7 +75,8 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
         photo_reader=module_revision(('website_photo_sources','read_website_photos','website_composite_panels',
             'website_description_sheets','numbered_web_photo','numbered_photo_lines',
             'dashed_line_graph','solid_web_lines','website_panorama','website_swatch_numbers',
-            'website_pitch_topo','website_repeated_pitches','website_single_pitch','website_station_symbols','website_station_forks','website_printed_grades',
+            'website_pitch_topo','website_repeated_pitches','website_single_pitch','website_station_symbols',
+            'website_station_forks','website_station_spans','website_printed_grades',
             'website_rock_faces','rockingest_engine.web_sector_reading','climbing_ingest_worker.numbered_topo',
             'climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence'))
 
@@ -186,7 +187,8 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
 def reliable_marks(plate, label):
     reading = plate["reading"]
     legacy = [m for m in reading.get("marks", ()) if m.get("label")==label and verified_number(m)]
-    if any(line["label"]==label and line.get("repeatedPitchProof") for line in reading.get("lines",())):
+    if any(line["label"]==label and (line.get("repeatedPitchProof") or line.get("stationSpanProof"))
+           for line in reading.get("lines",())):
         return legacy + [m for m in reading.get("swatchNumerals",()) if m.get("label")==label and
                          m.get("originalSha256")==reading.get("originalSha256")]
     return legacy
@@ -322,6 +324,18 @@ def visual_fields(photo, plate, ref, marks, rgb):
                      all(any(math.dist(p,q)<.002 for q in anchors) and on_stroke(p) for p in line["sourceAnchors"]))
         join = line.get("ascendingJoin")
         repeated = line.get("repeatedPitchProof")
+        span = line.get("stationSpanProof")
+        if span:
+            from website_printed_grades import grade_key
+            from website_station_spans import RECIPE
+            frame = np.array([width,height])
+            finish = line["points"][-1]
+            bound = (bound and line.get("recipe")==span["recipe"]==RECIPE and span["number"]==ref["label"] and
+                     span["originalSha256"]==photo["sha256"] and marks==[span["numeral"]] and
+                     mark["originalSha256"]==photo["sha256"] and passes_number(line,mark,frame) and
+                     [ring["point"] for ring in span["stations"]]==[start,finish] and
+                     start[1]>mark["y"]>finish[1] and
+                     grade_key(span["photographedGrade"]["grade"]).casefold()==grade_key(ref["grade"]).casefold())
         if repeated:
             from website_pitch_topo import pitch_grades
             from website_repeated_pitches import RECIPE
@@ -358,8 +372,8 @@ def visual_fields(photo, plate, ref, marks, rgb):
             if bound:
                 cite["locator"]["singlePitchStation"]=proof
         if bound:
-            pigment = reading.get("panorama",{}).get("pigments",{}).get(line["colour"]) if repeated else None
-            coverage = ink_coverage(rgb, line["points"], line["colour"], pigment)
+            pigment = reading.get("panorama",{}).get("pigments",{}).get(line["colour"]) if repeated or span else None
+            coverage = ink_coverage(rgb, line["points"], None if span else line["colour"], pigment)
             if coverage >= .98:
                 cite["locator"]["originalInkCoverage"] = round(coverage, 5)
                 if line.get("sourceAnchors"):
@@ -368,5 +382,7 @@ def visual_fields(photo, plate, ref, marks, rgb):
                     cite["locator"]["gradedAscendingJoin"] = join
                 if repeated:
                     cite["locator"]["repeatedPitchProof"] = repeated
+                if span:
+                    cite["locator"]["stationSpanProof"] = span
                 fields["topo_line"] = {**value, "geometry": {"type":"polyline", "points":[{"x":x,"y":y} for x,y in line["points"]]}}
     return cite, fields

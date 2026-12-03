@@ -64,6 +64,9 @@ def inspect_original(raw, original_sha, gallery, *, type_specimens=None, single_
             if multipart:
                 from website_repeated_pitches import recover_repeated_pitches
                 recover_repeated_pitches(rgb,reading,legend,original_sha,single_pitch_labels=single_pitch_labels)
+            if numerals:
+                from website_station_spans import observe_station_spans
+                reading["stationSpanCandidates"] = observe_station_spans(rgb,reading,legend,original_sha)
             return {**out,"reading":"coloured_route_marks",**reading}
         from website_printed_grades import printed_annotations, unknown_annotations
         try:
@@ -79,14 +82,15 @@ def inspect_original(raw, original_sha, gallery, *, type_specimens=None, single_
 
 def photo_holds(reading, raw, save_crop):
     """Attach reproducible source crops to localization and transcription holds."""
-    issues = list(reading.get("held",[]))
+    issues = [*reading.get("held",()),*reading.get("stationSpanCandidates",{}).get("holds",())]
     panorama = reading.get("panorama")
     if panorama:
         for word in reading["printing"]:
             if not word["recognized"]:
                 issues.append({"code":"unreadable_panorama_lettering","box":word["box"]})
         for line in reading["lines"]:
-            if not line.get("repeatedPitchProof") and not any(w.get("printedLabel")==line["label"] for w in reading["printing"]):
+            if not (line.get("repeatedPitchProof") or line.get("stationSpanProof")) and not any(
+                    w.get("printedLabel")==line["label"] for w in reading["printing"]):
                 issues.append({"code":"no_unique_route_grade_on_stroke","label":line["label"],"point":line["points"][0]})
     if not issues:
         return []

@@ -71,7 +71,7 @@ def station_rings(rgb, ink, radius):
     return result
 
 
-def ink_graph(rgb, colour, marks, *, printing=(), observed_ink=None, observed_overprint=None):
+def ink_graph(rgb, colour, marks, *, printing=(), observed_ink=None, observed_overprint=None, grade_boxes=()):
     h,w = rgb.shape[:2]
     channel = {"green":1, "red":0, "blue":2}.get(colour)
     if channel is None and observed_ink is None:
@@ -94,6 +94,9 @@ def ink_graph(rgb, colour, marks, *, printing=(), observed_ink=None, observed_ov
     # Digit holes and arrows belong to their own painted mark. Remove duplicate
     # station detections on the numerals before bridging fine overprinted ink.
     nodes = [(x,y,r) for x,y,r in nodes if not any((x-a)**2+(y-b)**2<(s*1.12)**2 for a,b,s,label in marks if label)]
+    if grade_boxes:
+        nodes = [(x,y,r) for x,y,r in nodes if not any(
+            lo[0]<=x<=hi[0] and lo[1]<=y<=hi[1] for lo,hi in grade_boxes)]
     starts = {}
     for x,y,r,lab in marks:
         if lab:
@@ -160,15 +163,16 @@ def ink_graph(rgb, colour, marks, *, printing=(), observed_ink=None, observed_ov
     return nodes,starts,np.array(starts_at),xx,yy,zone[yy,xx],graph
 
 
-def segment_options(net, start, height, *, traverses=False):
+def segment_options(net, start, height, *, traverses=False, descending=False):
     nodes,starts,centers,xx,yy,zones,graph = net
     costs,back = dijkstra(graph, indices=centers[start],return_predecessors=True)
     numbered={n for group in starts.values() for n in group}
     result=[]
+    direction = -1 if descending else 1
     for j,(ex,ey,r) in enumerate(nodes):
         x,y,_ = nodes[start]
         lateral = traverses and abs(ex-x) >= max(4*r,.035*height) and abs(ey-y) <= .55*abs(ex-x)
-        if j==start or j in numbered or (ey>y-.028*height and not lateral) or not np.isfinite(costs[centers[j]]):
+        if j==start or j in numbered or ((y-ey)*direction<.028*height and not lateral) or not np.isfinite(costs[centers[j]]):
             continue
         at=centers[j]; chain=[]
         while at!=centers[start] and at>=0 and len(chain)<4500:
@@ -182,9 +186,10 @@ def segment_options(net, start, height, *, traverses=False):
         if crossed-numbered-{start,j}:
             continue
         line=np.stack((xx[chain],yy[chain]),axis=1)
-        if line[:,1].max()>max(y,ey if lateral else y)+nodes[start][2]*1.5:
+        start_y, end_y, path_y = y*direction, ey*direction, line[:,1]*direction
+        if path_y.max()>max(start_y,end_y if lateral else start_y)+nodes[start][2]*1.5:
             continue
-        if line[:,1].min()<min(y,ey)-max(1.6*r,(y-ey)*.09):
+        if path_y.min()<min(start_y,end_y)-max(1.6*r,(start_y-end_y)*.09):
             continue
         result.append((j,line))
     return result
