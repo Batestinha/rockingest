@@ -498,6 +498,10 @@ class SourceRecoveryTests(unittest.TestCase):
         self.assertTrue(source_imports.once(finish))
         self.assertEqual(seen[-1],'website:'+other)
 
+    def test_numbered_pdf_upload_resumes_one_lost_ack_without_revising_the_prefix(self):
+        from test_climb_pdf_resume import uploaded_restart_case
+        uploaded_restart_case(self)
+
     def test_interruption_resumes_the_same_job_and_transient_failures_are_bounded(self):
         with patch.object(source_imports,'reader_revision',return_value='build'),self.connect() as db:
             job_id=source_imports.submit_current(db,self.source)

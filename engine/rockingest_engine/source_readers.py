@@ -175,7 +175,7 @@ def run(job):
         args=SimpleNamespace(source_id=str(row['source_id']),version_id=str(row['id']),sha256=sha)
         if data['step']=='numbered_pdf':
             from .source_pdf_reader import read
-            return read(row,args,path,out)
+            return read(row,args,path,out,reader_basis=job['basis'])
         from foreground_website_rows import run as website_reader
         with connect() as db:
             retained=db.execute('SELECT receipt FROM source_copy_receipts WHERE version_id=%s',(row['id'],)).fetchone()

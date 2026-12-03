@@ -154,7 +154,7 @@ class PrintedGuideTests(unittest.TestCase):
         batch=dict(pending=2,posts=2,receipts=[dict(id="ok-one",climbId="one")],
                    refusals=[refusal("two","second-two")],reassemble=["two"])
         last=dict(pending=1,posts=1,receipts=[dict(id="ok-two",climbId="two")],refusals=[],reassemble=[])
-        def assemble(*args,only_climbs):
+        def assemble(*args,only_climbs,reader_basis=None):
             return {},[dict(climbId=i,assemblyId="assembly-"+i,errors=["unverified"] if i=="held" else []) for i in only_climbs]
         with patch.object(guide.climb_assembly,"snapshot",return_value={"imports":[]}), \
                 patch.object(guide,"assemble",side_effect=assemble) as compiled, \

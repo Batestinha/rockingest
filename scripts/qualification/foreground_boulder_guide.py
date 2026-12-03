@@ -177,7 +177,7 @@ def read_source(args):
     return source
 
 
-def assemble(source, version, owner, readings, observations, verified_appearances, verified_context, *, only_climbs=None):
+def assemble(source, version, owner, readings, observations, verified_appearances, verified_context, *, only_climbs=None, reader_basis=None):
     positioned={label for sheet in verified_context["maps"] for label in sheet["rocks"]}
     needed, checked=defaultdict(set),defaultdict(set)
     relations={(entry["rock"],entry["number"]):entry["sharedSections"] for entry in observations["problems"]}
@@ -252,7 +252,7 @@ def assemble(source, version, owner, readings, observations, verified_appearance
             if "line" in item["missing"]:
                 item["errors"].append("printed_topo_line_verification_outstanding")
         with connect() as db:
-            climb_assembly.persist_candidate(db,version_row,item,reviewed,owner,schedule_delivery=False)
+            climb_assembly.persist_candidate(db,version_row,item,reviewed,owner,schedule_delivery=False,numbered_pdf_reader=reader_basis)
     holds = []
     for item in candidates:
         own=next((record for record in item["records"] if record["id"]==item["id"]),None)
@@ -265,16 +265,16 @@ def assemble(source, version, owner, readings, observations, verified_appearance
             "missingElements":dict(Counter(reason for item in holds for reason in item["missing"]))}, holds
 
 
-def deliver_ready(source, version, checked, observations, appearances, context, *, climb_id=None, assemblies=None, selection=None):
+def deliver_ready(source, version, checked, observations, appearances, context, *, climb_id=None, assemblies=None, selection=None, reader_basis=None):
     if observations.get("sharedRouteChecks",{}).get("policy")!=POLICY:
         raise ValueError("Read and assemble the source under the current shared-route policy before delivery")
     if assemblies is None:
         _,assemblies=assemble(source,version,climb_assembly.snapshot(source),checked,observations,appearances,
-                              context,only_climbs={climb_id} if climb_id else None)
+                              context,only_climbs={climb_id} if climb_id else None,reader_basis=reader_basis)
     current={r["climbId"]:r["assemblyId"] for r in assemblies if not r["errors"]}
     result=deliver(version,climb_id=climb_id,climb_ids=selection,current=current)
     def rebuild(owner, group):
-        _, holds = assemble(source,version,owner,checked,observations,appearances,context,only_climbs=group)
+        _, holds = assemble(source,version,owner,checked,observations,appearances,context,only_climbs=group,reader_basis=reader_basis)
         return holds
     return reconcile_deliveries(source,version,result,rebuild)
 
@@ -283,7 +283,7 @@ def verified_assemblies(args, owner, checked, observations, media_checks, report
     from rockingest_engine import climb_approach_routing as routing, climb_assessment
     while True:
         stats,holds=assemble(args.source_id,args.version_id,owner,checked,observations,media_checks,
-                             report["context"],only_climbs=only_climbs)
+                             report["context"],only_climbs=only_climbs,reader_basis=getattr(args,"reader_basis",None))
         with connect() as db:
             asks=db.execute("""SELECT * FROM units WHERE version_id=%s AND (kind='climb_approach_route'
                 OR (kind IN ('climb_assess','climb_verify_absence') AND input->'elements' IN ('["name"]'::jsonb,'["line"]'::jsonb)))
@@ -313,8 +313,8 @@ def verified_assemblies(args, owner, checked, observations, media_checks, report
                 report["routing"].append({"operation":unit["input"]["operation"],"error":str(error)[:200]})
 
 
-def deliver_source(source,version,fields,observations,appearances,context,holds,climb_id,prepare):
-    result=deliver_ready(source,version,fields,observations,appearances,context,climb_id=climb_id,assemblies=holds)
+def deliver_source(source,version,fields,observations,appearances,context,holds,climb_id,prepare,*,reader_basis=None):
+    result=deliver_ready(source,version,fields,observations,appearances,context,climb_id=climb_id,assemblies=holds,reader_basis=reader_basis)
     if climb_id:
         return result
     current={h["climbId"]:h for h in holds}
@@ -334,7 +334,7 @@ def deliver_source(source,version,fields,observations,appearances,context,holds,
         if not any(not h["errors"] for h in prepared):
             break
         sent=deliver_ready(source,version,fields,observations,appearances,context,
-                           assemblies=prepared,selection=waiting)
+                           assemblies=prepared,selection=waiting,reader_basis=reader_basis)
         for name in ("pending","posts"):
             result[name]+=sent[name]
         for name in ("receipts","rebuilt"):
@@ -413,6 +413,8 @@ def run(args):
     report = {"startedAt":utc(), "sourceId":args.source_id, "versionId":args.version_id,
               "originalSha256":args.sha256, "status":"incomplete"}
     phase = "bind original"
+    reader_basis = getattr(args,"reader_basis",None)
+    resumed = None
     try:
         if args.pdf.stat().st_size > MAX_PDF_BYTES:
             raise ValueError("source exceeds the foreground input bound")
@@ -424,6 +426,13 @@ def run(args):
         save(args.output/"owner-before.json",before)
         phase = "archive frozen original"
         version = register(args.source_id,args.version_id,args.sha256)
+        if reader_basis:
+            phase = "reconcile retained owner acknowledgements"
+            resumed = deliver(args.version_id,receipt_heads={head["climb_id"]:head["revision_id"] for head in before["heads"]})
+            if resumed["refusals"]:
+                report["delivery"] = resumed
+                raise RuntimeError("climb_receipt_lookup_pending")
+        phase = "archive frozen original"
         receipt = capture_source(args.pdf, args.version_id,version)
         report["archiveReceipt"] = receipt
         phase = "read original"
@@ -463,7 +472,10 @@ def run(args):
         phase = "deliver sealed climbs and reconcile receipts"
         save(args.output/"assembly-holds.json",holds)
         report["delivery"] = deliver_source(args.source_id,args.version_id,checked,observations,media_checks,
-                                            report["context"],holds,args.deliver_climb,prepare)
+                                            report["context"],holds,args.deliver_climb,prepare,reader_basis=reader_basis)
+        if resumed:
+            report["delivery"]["pending"] += resumed["pending"]
+            report["delivery"]["receipts"] = resumed["receipts"] + report["delivery"]["receipts"]
         register_inventory(version,observations,checked,media_checks,holds,stage=3)
         save(args.output/"assembly-holds.json",holds)
         report["assembly"]["assemblyErrors"]=dict(Counter(err.split(":")[0] for h in holds for err in h["errors"]))

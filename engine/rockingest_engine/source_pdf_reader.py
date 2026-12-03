@@ -31,9 +31,10 @@ def publication(row,job):
                       'etag':etag,'deadlineUnix':deadline}
 
 
-def read(row,args,path,out):
+def read(row,args,path,out,*,reader_basis=None):
     from foreground_boulder_guide import run as pdf_reader
     args.pdf=path
+    args.reader_basis=reader_basis
     args.output=out/'result'
     args.deliver_climb=None
     args.publication_timeout=0

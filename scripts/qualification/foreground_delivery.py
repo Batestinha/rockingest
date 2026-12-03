@@ -1,6 +1,6 @@
 """Single-pass native outbox delivery for an isolated, foreground source run."""
 import hmac
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
@@ -64,7 +64,7 @@ def owner_basis(owner, refusal):
     return climb_assembly.wire_digest([records,boundaries,heads,aliases])
 
 
-def deliver(version, *, climb_id=None, climb_ids=None, current=None):
+def deliver(version, *, climb_id=None, climb_ids=None, current=None, receipt_heads=None):
     if climb_id is not None and climb_ids is not None:
         raise ValueError("choose either one climb or a batch")
     selected=[climb_id] if climb_id is not None else None if climb_ids is None else sorted(climb_ids)
@@ -74,12 +74,14 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None):
         rows=db.execute("""SELECT * FROM climb_outbox WHERE version_id=%s
             AND state IN ('pending','waiting') AND (%s::text[] IS NULL OR climb_id=ANY(%s::text[]))
             ORDER BY climb_id,revision""",(version,selected,selected)).fetchall()
+    if receipt_heads is not None:
+        rows=[row for row in rows if str(receipt_heads.get(row["climb_id"]))==row["payload"]["revisionId"]]
     result={"pending":len(rows),"posts":0,"receipts":[],"refusals":[],"reassemble":[]}
     if not rows:
         return result
     origin=os.environ["ROCKDB_APPROVED_DELIVERY_ORIGIN"]
     headers={"authorization":"Bearer "+token("ROCKDB_APPROVED_DELIVERY_TOKEN_FILE")}
-    with producer_seals(), httpx.Client(timeout=25,follow_redirects=False) as client:
+    with (nullcontext() if receipt_heads is not None else producer_seals()), httpx.Client(timeout=25,follow_redirects=False) as client:
         for row in rows:
             key=str(row["id"])
             path=origin+"/v1/climbing/climb-deliveries/"+key+"/receipt"
@@ -87,6 +89,8 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None):
             try:
                 lookup=client.get(path,params=query,headers=headers)
                 if lookup.status_code==404:
+                    if receipt_heads is not None:
+                        raise RuntimeError("climb_receipt_lookup_pending")
                     if current is not None and current.get(row["climb_id"])!=str(row["assembly_id"]):
                         raise climb_assembly.EvidenceChanged("current_source_reading")
                     climb_assembly.compiler("validate",row["payload"])
@@ -117,7 +121,7 @@ def deliver(version, *, climb_id=None, climb_ids=None, current=None):
                 code=str(exc)[:180]
                 refusal={"id":key,"climbId":row["climb_id"],"code":code}
                 if isinstance(exc,httpx.TransportError) or (isinstance(exc,httpx.HTTPStatusError) and
-                        exc.response.status_code in (408,425,429,500,502,503,504)) or code=="delivery_service_unavailable":
+                        exc.response.status_code in (408,425,429,500,502,503,504)) or code in ("delivery_service_unavailable","climb_receipt_lookup_pending"):
                     refusal["retryOn"]="service_recovery"
                     if isinstance(exc,httpx.ConnectError):
                         refusal["disconnectedPeer"]="ROCKDB_APPROVED_DELIVERY_ORIGIN"

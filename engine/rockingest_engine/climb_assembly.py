@@ -844,7 +844,15 @@ def state_parent_omissions(candidate, assessed):
             record['fields']['parentOmission'] = next(o for o in assessed if o['element'] == element)
 
 
-def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_delivery=True):
+def remember_unchanged(db, identifier, candidate, head, records):
+    candidate['deliveryUnchanged'] = {'revisionId': str(head['revision_id']), 'revision': int(head['revision'])}
+    db.execute('UPDATE climb_assemblies SET candidate=%s WHERE id=%s', (Jsonb(candidate), identifier))
+    if not db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (identifier, UNCHANGED)).fetchone():
+        audit(db, None, UNCHANGED, identifier, {'climbId': candidate['id'], 'headRevisionId': str(head['revision_id']),
+                                                'records': len(records)})
+
+
+def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_delivery=True, numbered_pdf_reader=None):
     from .climb_preparation import assessment_ids
     reference_book_region(db, version, candidate, owner)
     from .climb_processing import expose_processing, pending_element, reflect_failed_work, only_work
@@ -930,7 +938,13 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     # that identity: they are on the records before the hash, so the outbox binding matches.
     from .pending_delivery import apply as apply_pending_delivery
     apply_pending_delivery(db, version, candidate, raw_rows)
-    candidate['dependencySha256']=wire_digest([candidate['dependencySha256'], candidate['records']])
+    dependency = [candidate['dependencySha256'],candidate['records']]
+    if numbered_pdf_reader:
+        # The basis is bound into the assembly id that the sealed outbox row references.
+        candidate['numberedPdfBasis'] = wire_digest([numbered_pdf_reader,candidate['evidenceRevisionIds'],
+            candidate['mediaSha256'],candidate.get('requirementProofs'),candidate.get('humanReview')])
+        dependency.append(candidate['numberedPdfBasis'])
+    candidate['dependencySha256']=wire_digest(dependency)
     identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
     state = 'failed' if any(e.startswith('assembly_failed:') for e in candidate['errors']) else 'pending' if candidate['errors'] else 'ready'
     db.execute('''INSERT INTO climb_assemblies(id,version_id,climb_id,subject_id,dependency_sha256,candidate,state)
@@ -979,6 +993,20 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
             candidate['errors'] = sorted({*candidate['errors'], *changed})
             db.execute('UPDATE climb_assemblies SET state=%s,candidate=%s WHERE id=%s', ('pending', Jsonb(candidate), identifier))
             return
+    approvals = sorted(approvals.values(),key=lambda row:row['requestId'])
+    sources = [{'sourceDocumentId':str(row['id']),'sha256':row['sha256']} for row in source_rows]
+    assessments = sorted(set(assessment_ids(candidate['records'])) | {r['assessmentId'] for r in
+        [*candidate.get('approachRouting',[]),*candidate.get('traceReceipts',[]),*candidate.get('accessOmissions',[])]})
+    if numbered_pdf_reader and head:
+        from .climb_pdf_resume import already_committed
+        retained = db.execute("""SELECT o.id,o.payload,o.payload_sha256,o.receipt,
+            a.candidate->>'numberedPdfBasis' numbered_pdf_basis
+            FROM climb_outbox o JOIN climb_assemblies a ON a.id=o.assembly_id
+            WHERE o.source_id=%s AND o.climb_id=%s AND o.state='delivered' ORDER BY o.revision DESC LIMIT 1""",
+            (version['source_id'],candidate['id'])).fetchone()
+        if already_committed(version,candidate,owner,head,retained,approvals,sources,assessments):
+            remember_unchanged(db,identifier,candidate,head,candidate['records'])
+            return
     for record in candidate['records']:
         if 'referenceRevision' in record:
             checked.append((None, record['referenceRevision'], None, True))
@@ -999,11 +1027,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     added = sorted({r['id'] for r in records} - set(head['context_ids'] if head else []) - {candidate['id']})
     if owner_holds(checked, head, last, release, candidate['retireLegacyContext'], added):
         # Nothing would change at the owner: no envelope, no revision, one recorded no-op (climb_work: imported).
-        candidate['deliveryUnchanged'] = {'revisionId': str(head['revision_id']), 'revision': int(head['revision'])}
-        db.execute('UPDATE climb_assemblies SET candidate=%s WHERE id=%s', (Jsonb(candidate), identifier))
-        if not db.execute('SELECT 1 FROM audit WHERE resource_id=%s AND action=%s LIMIT 1', (identifier, UNCHANGED)).fetchone():
-            audit(db, None, UNCHANGED, identifier, {'climbId': candidate['id'], 'headRevisionId': str(head['revision_id']),
-                                                    'records': len(records)})
+        remember_unchanged(db,identifier,candidate,head,records)
         return
     revision = int(head['revision']) + 1 if head else 1
     delivery_id=delivery_key(db,stable_id(identifier,'delivery',str(revision),wire_digest(records),wire_digest(payload_basis(owner,candidate['id']))))
@@ -1013,9 +1037,9 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
         'previousRevisionId': head['revision_id'] if head else None, 'operation': 'UPSERT',
         'assembly': {'id': identifier, 'recipe': RECIPE, 'rulesVersion': 6, 'dependencySha256': candidate['dependencySha256'],
                      'completedAt': datetime.now(timezone.utc).isoformat(),
-                     'assessmentIds': sorted(set(assessment_ids(records)) | {r['assessmentId'] for r in [*candidate.get('approachRouting', []),*candidate.get('traceReceipts', []),*candidate.get('accessOmissions', [])]})},
-        'records': records, 'approvals': sorted(approvals.values(), key=lambda r: r['requestId']),
-        'sources': [{'sourceDocumentId': str(r['id']), 'sha256': r['sha256']} for r in source_rows],
+                     'assessmentIds': assessments},
+        'records': records, 'approvals': approvals,
+        'sources': sources,
         'releaseContextIds': release,
         'retireLegacyContext': candidate['retireLegacyContext']}
     if candidate.get('humanReview') is not None:
