@@ -418,6 +418,76 @@
     "valid": false
   },
   {
+    "name": "printed route style and type are separate statements",
+    "kind": "ROUTE",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "classifications": [
+        {
+          "id": "style",
+          "kind": "STYLE",
+          "text": "Adventure"
+        },
+        {
+          "id": "type",
+          "kind": "TYPE",
+          "text": "Multipitch"
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "printed boulder style",
+    "kind": "PROBLEM",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "classifications": [
+        {
+          "id": "style",
+          "kind": "STYLE",
+          "text": "Boulder"
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "climb classifications do not apply to sectors",
+    "kind": "SECTOR",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "classifications": [
+        {
+          "id": "style",
+          "kind": "STYLE",
+          "text": "Aid"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "classification cannot assert protection",
+    "kind": "ROUTE",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "classifications": [
+        {
+          "id": "style",
+          "kind": "STYLE",
+          "text": "Adventure",
+          "protectionStyle": "TRAD"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
     "name": "impossible dated event",
     "kind": "ROUTE",
     "field": "record_information",

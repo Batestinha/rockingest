@@ -20,6 +20,7 @@ import {sourceClimbName,sourceLocationHint} from './source-location.js';
 import {approachLength,approachMetres,joinApproachCoordinates,type ApproachCoordinate} from '@batestinha/rockexplorer/climbing/approach-network';
 import {approachSectorArrival,pointReachesSector} from '@batestinha/rockexplorer/map/approach-clip';
 import {assertImportedBoundaries} from '@batestinha/rockexplorer/climbing/imported-boundaries';
+import {sourceStatesMultipitch} from '@batestinha/rockexplorer/climbing/record-information';
 
 const sha=(v:unknown)=>createHash('sha256').update(canonicalValue(v)).digest('hex');
 const identity=(v:string)=>{const h=sha(v);return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;};
@@ -490,8 +491,9 @@ export function assemble(raw:AssemblyInput, onlySubjectId?:string):Candidate[]{
         .map(([s])=>({id:s,order:Number(value(s,'pitch_order'))})).filter(p=>Number.isInteger(p.order)&&p.order>0)
         .sort((a,b)=>a.order-b.order).map(p=>p.id);
       const retained=pitches.filter(s=>available(s,'PITCH'));
+      const emptyComplete=count===1||!count&&!sourceStatesMultipitch(climb.fields.information);
       climb.fields.route={...climb.fields.route,pitchIds:retained.map(canonical),
-        pitchSequenceComplete:pitches.length===0?(ordered?.sequenceComplete??(!count||count===1)):retained.length===pitches.length&&(ordered?.sequenceComplete??count===pitches.length),
+        pitchSequenceComplete:pitches.length===0?(ordered?.sequenceComplete??emptyComplete):retained.length===pitches.length&&(ordered?.sequenceComplete??count===pitches.length),
         statedPitchCount:ordered?.statedPitchCount??(Number.isInteger(count)&&count>0&&count<=100?count:null)};
     }
     if(kind==='PROBLEM'&&value(subjectId,VARIANT_OF_FIELD)){

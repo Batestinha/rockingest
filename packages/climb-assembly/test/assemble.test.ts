@@ -53,6 +53,32 @@ function envelope(candidate:Candidate,input:AssemblyInput,version:string,sha:str
     sources:[{sourceDocumentId:version,sha256:sha}],releaseContextIds:[],retireLegacyContext:candidate.retireLegacyContext};
 }
 describe('producer-owned climb assembly',()=>{
+  it('delivers printed style and type with their own evidence while retaining normalized protection and counts',()=>{
+    const f=fixture();
+    for(const r of f.input.rows)if(r.fact.sourceSubjectId===f.ids.climb)r.fact.subjectKind='route';
+    const source=(kind:'STYLE'|'TYPE',text:string)=>f.row('climb','record_information',{
+      schemaVersion:1,classifications:[{id:kind.toLowerCase(),kind,text,sourceId:'unbound',evidenceIds:['unbound']}]});
+    const adventure=source('STYLE','Adventure'),multipitch=source('TYPE','Multipitch');
+    adventure.fact.subjectKind=multipitch.fact.subjectKind='route';
+    f.input.rows.push(adventure,multipitch);
+    const candidate=()=>assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    const first=candidate(),serialized=validate(envelope(first,f.input,f.version,f.sha));
+    const fields=serialized.records[0]!.fields,evidence=serialized.records[0]!.evidenceIds;
+    expect(fields.roped!.protectionStyle).toBe('UNKNOWN');
+    expect(fields.route).toMatchObject({statedPitchCount:null,pitchIds:[],pitchSequenceComplete:false});
+    expect(fields.information!.classifications).toMatchObject([
+      {kind:'STYLE',text:'Adventure',sourceId:f.input.sourceId,evidenceIds:[adventure.fact.revisionId]},
+      {kind:'TYPE',text:'Multipitch',sourceId:f.input.sourceId,evidenceIds:[multipitch.fact.revisionId]}]);
+    expect(evidence).toEqual(expect.arrayContaining([adventure.fact.revisionId,multipitch.fact.revisionId]));
+    expect(candidate()).toEqual(first);
+    for(const kind of ['sport','trad'] as const){
+      const discipline=f.row('climb','discipline',kind);
+      discipline.fact.subjectKind='route';
+      f.input.rows.push(discipline);
+      expect(candidate().records[0]!.fields.roped!.protectionStyle).toBe(kind.toUpperCase());
+      f.input.rows.pop();
+    }
+  });
   it('preserves an explicitly unknown multipitch sequence on the owner route',()=>{
     const f=fixture();
     f.input.rows.push(f.row('climb','pitch_sequence',{schemaVersion:1,pitchSourceSubjectIds:[],sequenceComplete:false,statedPitchCount:null}));

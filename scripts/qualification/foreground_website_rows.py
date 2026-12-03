@@ -269,7 +269,8 @@ def row_parent(context, place, views, plates, label=None):
 
 def row_facts(db, version, page, unit, reading, block, counts, parent, sector_id):
     fields, record = reading["fields"], reading["publisherRecord"]
-    kind = "problem" if fields["Type"].casefold() == "boulder" else "route"
+    route_type = fields.get("Type", "").strip()
+    kind = "problem" if route_type.casefold() == "boulder" else "route"
     name = fields["Route Name"].strip()
     label = fields["#"]
     key = stable_id(str(version["id"]), "website-catalogue-row", record["collection"], record["sourceRowId"])
@@ -296,11 +297,20 @@ def row_facts(db, version, page, unit, reading, block, counts, parent, sector_id
                           ("Rock Type", "rock_type")):
         if fields[column] and not semantics.placeholder(fields[column]):
             values[field] = fields[column]
-    style = fields["Style"].strip().casefold()
+    printed_style = fields.get("Style", "").strip()
+    style = printed_style.casefold()
     if style in {"traditional", "trad", "sport", "mixed"}:
         values["discipline"] = "trad" if style == "traditional" else style
-    if kind == "route" and fields["Type"].strip().casefold() == "single":
+    if kind == "route" and route_type.casefold() == "single":
         values["pitch_count"] = 1
+    for column, printed in (("Style", printed_style), ("Type", route_type)):
+        # Match the owner's 240 UTF-16 code unit bound without truncating the cell.
+        if printed and len(printed.encode("utf-16-le")) <= 480 and not semantics.placeholder(printed):
+            classification = {"id": column.lower(), "kind": column.upper(), "text": printed}
+            cell = {**cite, "locator": {**cite["locator"], "sourceColumn": column}}
+            fields_for(db, version, unit, entity, subject, cell,
+                       {"record_information": {"schemaVersion": 1, "classifications": [classification]}},
+                       counts, placement=column)
     for column in ("Bolt Conditions", "Rebolted"):
         if fields[column] and not semantics.placeholder(fields[column]):
             fields_for(db, version, unit, entity, subject, cite,

@@ -1,12 +1,11 @@
 {
   "version": "2.11.0",
-  "artifact": "rockexplorer-2.11.0-ec5622ddd8edebce.tgz",
-  "sha256": "ec5622ddd8edebced8510f710c98c85fcc2890651242f4657259a4499ed58840",
-  "integrity": "sha512-HgSWmtL6PCXehgx28VLuEGtBjUwA9x8JGUDbFq8Bu7eY47W4VO2JopKpb7bD7R4u62P7MfORFWyg1lUlbwpeiw==",
+  "artifact": "rockexplorer-2.11.0-4b85c8058f44a9fe.tgz",
+  "sha256": "4b85c8058f44a9fe1474bc3b9900563b4136e9ab2a4373c51067d80ea4046846",
+  "integrity": "sha512-gsEBmCjcxcDDsAb+4y+I+qdQD9/Mkq5VSivJLYTiz2pNSW97eQgoDqTpvPvIql7pIUOEqGHNwMQnV1PAXr5/iQ==",
   "repository": "https://github.com/Batestinha/rockexplorer",
-  "commit": "ab73af8a448654d05a7b5462aa15657690fd906f",
-  "tree": "3d5500c4b213df53f07914355d7008c56c7d2852",
-  "packedBy": "032a79, strongsidecar:~/container-open-20261119 (the live owner's core, a2 2026-11-22)",
-  "replaces": "2.4.4-boundary.1 (its dropWhen: train 16 vendors rockexplorer 2.8.7 or later; 2.11.0 carries the 2.8.7 pairing)",
-  "approvedBy": "sidecar-e7 2026-11-22 (train 20: E′ + M + bundle move)"
+  "commit": "370689c88cadacb3853c579cb348886f48c0866d",
+  "tree": "4756401f626d4a600684803265a396976e19450e",
+  "packedBy": "Codex isolated qualification checkout",
+  "replaces": "rockexplorer-2.11.0-ec5622ddd8edebce.tgz"
 }
