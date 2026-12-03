@@ -22,11 +22,11 @@ from rockingest_engine import source_imports
 from rockingest_engine import source_appearances
 
 
-def single_page_pdf():
+def single_page_pdf(width=200):
     import pypdfium2
     content = io.BytesIO()
     with pypdfium2.PdfDocument.new() as pdf:
-        pdf.new_page(200, 300).close()
+        pdf.new_page(width, 300).close()
         pdf.save(content)
     return content.getvalue()
 
@@ -256,7 +256,7 @@ class SourceRecoveryTests(unittest.TestCase):
                                        PRIMARY KEY(pdf_id,version_id,page_url,label));""")
 
     @contextmanager
-    def web_intake(self, handler):
+    def web_intake(self, handler, *, progress=False):
         from fastapi.testclient import TestClient
         from rockingest_engine import api, capture, operation_modes, source_readers, source_web_capture
         with self.connect() as db:
@@ -266,7 +266,7 @@ class SourceRecoveryTests(unittest.TestCase):
                     ADD COLUMN display_name text, ADD COLUMN url text, ADD COLUMN scope text, ADD COLUMN actor_id uuid,
                     ADD COLUMN monitor_minutes integer, ADD COLUMN parent_id uuid, ADD COLUMN origin_url text,
                     ADD COLUMN created_at timestamptz DEFAULT now(), ADD COLUMN url_aliases jsonb DEFAULT '[]',
-                    ADD COLUMN climb_workflow text, ADD COLUMN structure_policy text;
+                    ADD COLUMN climb_workflow text, ADD COLUMN structure_policy text, ADD COLUMN next_check_at timestamptz;
                 ALTER TABLE versions ADD COLUMN number integer, ADD COLUMN original_blob text,
                     ADD COLUMN capture_closed boolean DEFAULT false, ADD COLUMN web_recipe text,
                     ADD COLUMN captured_at timestamptz DEFAULT now(),
@@ -274,6 +274,12 @@ class SourceRecoveryTests(unittest.TestCase):
                 ALTER TABLE units ADD COLUMN receipt jsonb, ADD COLUMN completed_at timestamptz,
                     ADD UNIQUE(version_id,kind,input_key);
                 CREATE TABLE audit(actor_id uuid,action text,resource_id uuid,details jsonb);''')
+            if progress:
+                db.execute('''CREATE TABLE climb_outbox(version_id uuid,climb_id text,payload_sha256 text,
+                               revision int,state text,receipt jsonb);
+                    CREATE TABLE climb_reconciliation(source_id uuid PRIMARY KEY,publication_observation jsonb);
+                    CREATE TABLE climb_requirements(version_id uuid,kind text,state text,input jsonb,receipt jsonb,
+                                                     resource_key text,updated_at timestamptz);''')
             self.pdf_choice_tables(db)
         fetch = capture.fetch
         with TemporaryDirectory() as work, httpx.Client(transport=httpx.MockTransport(handler)) as publisher:
@@ -360,6 +366,306 @@ class SourceRecoveryTests(unittest.TestCase):
             self.assert_numbered_pdf(client,source,requested,final,payload)
         self.assertEqual(requests,[requested,final])
 
+    def test_default_opaque_pdf_submissions_keep_distinct_exact_identities(self):
+        from rockingest_engine import source_web_capture
+        root='https://publisher.test/'
+        targets={root+'download?id=north':'https://archive.test/item/12',
+                 root+'download?id=south':'https://archive.test/item/45'}
+        payload=single_page_pdf()
+        requests=[]
+
+        def publisher(request):
+            url=str(request.url)
+            requests.append(url)
+            if url in targets:
+                return httpx.Response(302,headers={'location':targets[url]})
+            self.assertIn(url,targets.values())
+            return httpx.Response(200,headers={'content-type':'application/octet-stream'},content=payload)
+
+        with (self.web_intake(publisher) as client,
+              patch.object(source_web_capture.web_documents,'discover',side_effect=AssertionError('unexpected crawl'))):
+            sources={url:client.post('/web-sources',json={'startUrl':url}).json()['webSource'] for url in targets}
+            self.assertEqual(requests,[])
+            self.assertEqual([source['startUrl'] for source in sources.values()],list(targets))
+            self.assertEqual(len({source['id'] for source in sources.values()}),2)
+            for _ in range(4):
+                self.assertTrue(source_imports.once())
+            for requested,final in targets.items():
+                source=sources[requested]
+                self.assert_numbered_pdf(client,source,requested,final,payload)
+                self.assertTrue(source_imports.once(lambda job:('completed',{})))
+                repeat=client.post('/web-sources',json={'startUrl':requested}).json()['webSource']
+                self.assertEqual((repeat['id'],repeat['startUrl'],repeat['crawlConfig']['scope']),
+                                 (source['id'],requested,'page'))
+            self.assertFalse(source_imports.once(lambda job:self.fail('same intake scheduled again')))
+        self.assertCountEqual(requests,[*targets,*targets.values()])
+
+    def test_default_opaque_transient_hold_retries_the_exact_url(self):
+        from rockingest_engine import source_web_capture
+        requested='https://publisher.test/download?id=climbing'
+        payload=single_page_pdf()
+        requests=[]
+
+        def publisher(request):
+            requests.append(str(request.url))
+            return httpx.Response(503) if len(requests)==1 else httpx.Response(200,content=payload)
+
+        with (self.web_intake(publisher) as client,
+              patch.object(source_web_capture.web_documents,'discover',side_effect=AssertionError('unexpected crawl'))):
+            reply=client.post('/web-sources',json={'startUrl':requested})
+            self.assertEqual(reply.status_code,200)
+            source=reply.json()['webSource']
+            self.assertEqual(requests,[])
+            self.assertTrue(source_imports.once())
+            with self.connect() as db:
+                job=db.execute('SELECT id,state,outcome FROM source_import_runs').fetchone()
+                self.assertEqual(job['state'],'waiting',job['outcome'])
+                self.assertEqual(job['outcome']['reason'],'website_http_503')
+                self.assertEqual(job['outcome']['phase'],'classify_submitted_url')
+                self.assertEqual(job['outcome']['submittedCapture'],{'requestedUrl':requested})
+                self.assertEqual(db.execute('SELECT url FROM sources').fetchone()['url'],requested)
+                self.assertIsNone(db.execute('SELECT original_blob FROM versions').fetchone()['original_blob'])
+                db.execute('UPDATE source_import_runs SET due_at=now() WHERE id=%s',(job['id'],))
+            self.assertTrue(source_imports.once())
+            self.assertTrue(source_imports.once())
+            self.assert_numbered_pdf(client,source,requested,requested,payload)
+        self.assertEqual(requests,[requested,requested])
+
+    def test_default_opaque_non_guide_response_holds_without_crawling(self):
+        from rockingest_engine import source_web_capture
+        root='https://publisher.test/'
+        unsupported=root+'attachment?id=image'
+        external=root+'redirect?id=unrelated'
+        destination='https://external.test/unrelated'
+        requests=[]
+
+        def publisher(request):
+            url=str(request.url)
+            requests.append(url)
+            if url==unsupported:
+                return httpx.Response(200,headers={'content-type':'image/png'},content=b'\x89PNG\r\n\x1a\n')
+            if url==external:
+                return httpx.Response(302,headers={'location':destination})
+            self.assertEqual(url,destination)
+            return httpx.Response(200,headers={'content-type':'text/html'},text='<html><h1>Another publisher</h1></html>')
+
+        with (self.web_intake(publisher) as client,
+              patch.object(source_web_capture.web_documents,'discover',side_effect=AssertionError('unexpected crawl'))):
+            for url in (unsupported,external):
+                self.assertEqual(client.post('/web-sources',json={'startUrl':url}).status_code,200)
+            for _ in range(2):
+                self.assertTrue(source_imports.once())
+            with self.connect() as db:
+                rows={row['url']:row for row in db.execute('''SELECT s.url,v.original_blob,j.state,j.outcome
+                    FROM source_import_runs j JOIN versions v ON v.id=j.version_id JOIN sources s ON s.id=v.source_id''')}
+            self.assertEqual(set(rows),{unsupported,external})
+            for row in rows.values():
+                self.assertIsNone(row['original_blob'])
+                self.assertEqual(row['state'],'blocked')
+                self.assertEqual(row['outcome']['submittedCapture']['requestedUrl'],row['url'])
+            self.assertEqual(rows[unsupported]['outcome']['reason'],'download_unsupported_type')
+            redirected=rows[external]['outcome']
+            self.assertEqual(redirected['reason'],'submitted_website_redirect_out_of_scope')
+            self.assertEqual(redirected['submittedCapture']['finalUrl'],destination)
+        self.assertCountEqual(requests,[unsupported,external,destination])
+
+    def test_website_html_promotes_to_root_and_reuses_submission_bytes(self):
+        from zipfile import ZipFile
+        from rockingest_engine import blobs, source_web_capture
+        root='https://publisher.test/'
+        requested=root+'start?lang=en'
+        second=root+'about'
+        guide=root+'linked.pdf'
+        requests=[]
+        page='<html lang="en"><h1>Routes</h1><a href="/about">About</a><a href="/linked.pdf">Linked guide</a></html>'
+
+        def publisher(request):
+            url=str(request.url)
+            requests.append(url)
+            if url==requested:
+                return httpx.Response(302,headers={'location':root})
+            self.assertIn(url,(root,second))
+            return httpx.Response(200,headers={'content-type':'text/html'},text=page)
+
+        with (self.web_intake(publisher,progress=True) as client,
+              patch.object(source_web_capture.web_documents,'discover',
+                           return_value={'links':[root,requested],'discoveryRecords':[]})):
+            intake=client.post('/web-sources',json={'startUrl':requested}).json()['webSource']
+            self.assertEqual(intake['startUrl'],requested)
+            self.assertEqual(requests,[])
+            self.assertTrue(source_imports.once())
+            with self.connect() as db:
+                edition=db.execute('SELECT id,original_blob,media_type FROM versions').fetchone()
+                choice,=db.execute('SELECT url,decision FROM discovered_pdfs').fetchall()
+            self.assertEqual(edition['media_type'],'application/zip')
+            self.assertEqual(choice,{'url':guide,'decision':'pending'})
+            with ZipFile(blobs.path(edition['original_blob'])) as archive:
+                manifest=json.loads(archive.read('manifest.json'))
+                self.assertEqual([document['url'] for document in manifest['documents']],[root,second])
+                submission,=manifest['submittedPages']
+                self.assertEqual((submission['requestedUrl'],submission['finalUrl']),(requested,root))
+                self.assertEqual(archive.read('sha256/'+submission['sha256']),page.encode())
+            for url in (root,requested):
+                repeat=client.post('/web-sources',json={'startUrl':url}).json()['webSource']
+                self.assertEqual((repeat['id'],repeat['startUrl']),(intake['id'],root))
+
+            other=client.post('/web-sources',json={'startUrl':second}).json()['webSource']
+            self.assertNotEqual(other['id'],intake['id'])
+            self.assertTrue(source_imports.once())
+            self.assertTrue(source_imports.once())
+            with self.connect() as db:
+                self.assertEqual(db.execute('SELECT original_blob FROM versions WHERE id=%s',
+                                            (edition['id'],)).fetchone()['original_blob'],edition['original_blob'])
+            report=client.get(f"/sources/{other['id']}/import-progress").json()
+            self.assertEqual((report['canonicalSourceId'],report['versionId']),(intake['id'],str(edition['id'])))
+            repeat=client.post('/web-sources',json={'startUrl':second}).json()['webSource']
+            self.assertEqual(repeat['id'],intake['id'])
+        self.assertEqual(requests,[requested,root,second,second])
+
+    def test_existing_website_keeps_new_and_changed_html_submissions_as_pages(self):
+        from zipfile import ZipFile
+        from rockingest_engine import blobs, source_web_capture
+        root='https://publisher.test/'
+        known=root+'path/about'
+        unlinked=root+'guide/sector'
+        linked_pdf=root+'climbing.pdf'
+        old_page='<html lang="en"><h1>About the old home</h1></html>'
+        pages={url:f'''<html lang="en"><h1>{heading}</h1><a href="/climbing.pdf">Download guide</a>
+            <table><thead><tr><th>#</th><th>Sub Sector</th><th>Route Name</th><th>Grade</th></tr></thead>
+            <tbody><tr><td>1</td><td>Wall</td><td>Traverse</td><td>6a</td></tr></tbody></table></html>'''
+            for url,heading in ((known,'Bouldering guide'),(unlinked,'Backcountry guide'))}
+        requests=[]
+
+        def publisher(request):
+            url=str(request.url)
+            requests.append(url)
+            if url==root:
+                body='<html lang="en"><h1>Home</h1><a href="/path/about">About</a></html>'
+            elif url==known and requests.count(known)==1:
+                body=old_page
+            else:
+                body=pages[url]
+            return httpx.Response(200,headers={'content-type':'text/html'},text=body)
+
+        with (self.web_intake(publisher) as client,
+              patch.object(source_web_capture.web_documents,'discover',
+                           return_value={'links':[root],'discoveryRecords':[]})):
+            parent=client.post('/web-sources',json={'startUrl':root}).json()['webSource']
+            self.assertTrue(source_imports.once())
+            self.assertTrue(source_imports.once())
+            with self.connect() as db:
+                before=db.execute('SELECT id,original_blob FROM versions').fetchone()
+            children={url:client.post('/web-sources',json={'startUrl':url}).json()['webSource'] for url in pages}
+            for _ in range(4):
+                self.assertTrue(source_imports.once())
+            with self.connect() as db:
+                after=db.execute('SELECT id,original_blob FROM versions WHERE source_id=%s AND current',
+                                 (parent['id'],)).fetchone()
+                records={row['url']:row for row in db.execute('''SELECT s.id,s.url,s.scope,s.parent_id,v.original_blob,v.id AS edition
+                    FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.current AND s.retired_at IS NULL''')}
+                choices={str(row['source_id']):(row['url'],row['decision']) for row in db.execute(
+                    'SELECT source_id,url,decision FROM discovered_pdfs')}
+                readers={str(row['version_id']):row['step'] for row in db.execute("""SELECT version_id,input->>'step' AS step
+                    FROM source_import_runs WHERE input->>'step' LIKE 'website:%%'""")}
+            self.assertEqual(before,after)
+            self.assertEqual(set(records),{root,known,unlinked})
+            for url,child in children.items():
+                record=records[url]
+                self.assertEqual((str(record['id']),record['scope'],str(record['parent_id'])),
+                                 (child['id'],'page',parent['id']))
+                self.assertEqual(choices[child['id']],(linked_pdf,'pending'))
+                self.assertEqual(readers[str(record['edition'])],'website:'+url)
+                with ZipFile(blobs.path(record['original_blob'])) as archive:
+                    manifest=json.loads(archive.read('manifest.json'))
+                    self.assertEqual([document['url'] for document in manifest['documents']],[url])
+                    submission,=manifest['submittedPages']
+                    self.assertEqual(archive.read('sha256/'+submission['sha256']),pages[url].encode())
+                repeat=client.post('/web-sources',json={'startUrl':url}).json()['webSource']
+                self.assertEqual(repeat['id'],child['id'])
+        self.assertCountEqual(requests,[root,known,known,unlinked])
+
+    def test_default_opaque_coalesces_with_explicit_page_without_a_second_fetch(self):
+        from rockingest_engine import source_web_capture
+        requested='https://publisher.test/download?id=guide'
+        payload=single_page_pdf()
+        requests=[]
+
+        def publisher(request):
+            requests.append(str(request.url))
+            return httpx.Response(200,content=payload)
+
+        with (self.web_intake(publisher) as client,
+              patch.object(source_web_capture.web_documents,'discover',side_effect=AssertionError('unexpected crawl'))):
+            explicit=client.post('/web-sources',json={'startUrl':requested,'crawlConfig':{'scope':'page'}}).json()['webSource']
+            opaque=client.post('/web-sources',json={'startUrl':requested}).json()['webSource']
+            self.assertNotEqual(explicit['id'],opaque['id'])
+            for _ in range(3):
+                self.assertTrue(source_imports.once())
+            self.assert_numbered_pdf(client,explicit,requested,requested,payload)
+            repeat=client.post('/web-sources',json={'startUrl':requested}).json()['webSource']
+            self.assertEqual(repeat['id'],explicit['id'])
+            with self.connect() as db:
+                alias=db.execute("""SELECT j.state,j.outcome FROM source_import_runs j
+                    JOIN versions v ON v.id=j.version_id WHERE v.source_id=%s""",(opaque['id'],)).fetchone()
+                self.assertEqual((alias['state'],alias['outcome']['canonicalSourceId']),('completed',explicit['id']))
+        self.assertEqual(requests,[requested])
+
+    def assert_conflicting_web_observations(self, *, canonical_sealed):
+        from rockingest_engine import source_web_capture
+        requested='https://publisher.test/download?id=rotating'
+        submitted,canonical=single_page_pdf(),single_page_pdf(width=260)
+        submitted_sha,canonical_sha=(hashlib.sha256(data).hexdigest() for data in (submitted,canonical))
+        requests=[]
+
+        def publisher(request):
+            requests.append(str(request.url))
+            return httpx.Response(200,content=submitted if len(requests)==1 else canonical)
+
+        with (self.web_intake(publisher,progress=True) as client,
+              patch.object(source_web_capture.web_documents,'discover',side_effect=AssertionError('unexpected crawl'))):
+            pending=client.post('/web-sources',json={'startUrl':requested}).json()['webSource']
+            with (patch.object(source_web_capture,'bind_submission',side_effect=SystemExit),
+                  self.assertRaises(SystemExit)):
+                source_imports.once()
+            page=client.post('/web-sources',json={'startUrl':requested,'crawlConfig':{'scope':'page'}}).json()['webSource']
+            with self.connect() as db:
+                page_edition=db.execute('''SELECT v.*,s.kind,s.scope,s.url FROM versions v JOIN sources s ON s.id=v.source_id
+                                            WHERE s.id=%s''',(page['id'],)).fetchone()
+            # Let the competing explicit page record its observation before the original worker resumes.
+            if canonical_sealed:
+                self.assertEqual(source_web_capture.seal(page_edition)[0],'completed')
+            else:
+                with (patch.object(source_web_capture,'seal_pdf',side_effect=SystemExit),
+                      self.assertRaises(SystemExit)):
+                    source_web_capture.seal(page_edition)
+
+            self.assertTrue(source_imports.once())
+            report=client.get(f"/sources/{pending['id']}/import-progress").json()
+            job,=report['runs']
+            self.assertEqual(job['state'],'blocked')
+            proof=job['outcome']
+            self.assertEqual(proof['reason'],'submitted_source_edition_conflict')
+            self.assertEqual(proof['canonicalSourceId'],page['id'])
+            self.assertEqual((proof['submittedCapture']['sha256'],proof['existingSha256']),
+                             (submitted_sha,canonical_sha))
+            self.assertEqual(proof['submittedCapture']['requestedUrl'],requested)
+            self.assertNotIn('canonicalSourceId',report)
+            repeated=client.post('/web-sources',json={'startUrl':requested}).json()['webSource']
+            self.assertEqual(repeated['id'],pending['id'])
+            with self.connect() as db:
+                rows={str(row['source_id']):row for row in db.execute('''SELECT v.source_id,v.original_blob,s.retired_at
+                    FROM versions v JOIN sources s ON s.id=v.source_id''')}
+            self.assertIsNone(rows[pending['id']]['retired_at'])
+            self.assertIsNone(rows[pending['id']]['original_blob'])
+            self.assertEqual(rows[page['id']]['original_blob'],canonical_sha if canonical_sealed else None)
+        self.assertEqual(requests,[requested,requested])
+
+    def test_default_opaque_conflict_with_later_sealed_page_keeps_original_handle(self):
+        self.assert_conflicting_web_observations(canonical_sealed=True)
+
+    def test_default_opaque_conflict_with_later_unsealed_page_receipt(self):
+        self.assert_conflicting_web_observations(canonical_sealed=False)
+
     def test_explicit_html_page_preserves_the_page_and_its_pending_pdf_choice(self):
         from zipfile import ZipFile
         from rockingest_engine import blobs
@@ -385,7 +691,7 @@ class SourceRecoveryTests(unittest.TestCase):
             self.assertEqual(client.get(
                 f"/sources/{reply.json()['webSource']['id']}/editions/{edition['id']}/original").status_code,404)
             website=client.post('/web-sources',json={'startUrl':requested}).json()['webSource']
-            self.assertEqual((website['startUrl'],website['crawlConfig']['scope']),('https://publisher.test/','website'))
+            self.assertEqual((website['startUrl'],website['crawlConfig']['scope']),(requested,'website'))
             self.assertNotEqual(website['id'],reply.json()['webSource']['id'])
         self.assertEqual(requests,[requested])
 

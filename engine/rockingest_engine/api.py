@@ -228,6 +228,10 @@ def import_progress(source_id: UUID, documentId: UUID | None = None, offset: int
     with connect() as db:
         db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
         try:
+            alias=intake.website_alias(db,source_id)
+            if alias and documentId in (None,alias['version_id']):
+                result=report(db,alias['canonical_source_id'],None,offset=offset,limit=limit)
+                return {**result,'submittedSourceId':str(source_id),'canonicalSourceId':alias['canonical_source_id']}
             return report(db,source_id,documentId,offset=offset,limit=limit)
         except LookupError as error:
             raise HTTPException(404,str(error)) from error
@@ -509,18 +513,19 @@ async def web_source(request: Request):
     interval = body.get('checkIntervalMinutes', 43200)
     if scope not in ('page', 'section', 'website') or type(interval) is not int or not 5 <= interval <= 525600:
         intake.fail('invalid_monitoring_options', 400)
-    from .web_inventory import RECIPE, website_root
+    from .web_inventory import RECIPE, submitted_path, website_root
+    classify = scope=='website' and submitted_path(url) and not capture.pdf_url(url)
     if capture.pdf_url(url):
         scope = 'page'
-    elif scope == 'website':
+    elif scope == 'website' and not classify:
         url = website_root(url)
     with connect() as db:
         source = intake.accept(db, request.headers['x-engine-actor'], f'web:{url}:{scope}', 'web', body.get('displayName') or url,
-                               url=url, scope=scope, monitoring=interval, web_recipe=RECIPE)
+                               url=url, scope=scope, monitoring=interval, web_recipe=RECIPE, reuse_page_pdf=classify)
     now = views.iso(source['created_at'])
-    return {'webSource': {'id': str(source['id']), 'displayName': source['display_name'], 'startUrl': url,
-                          'normalizedUrl': url, 'monitoringStatus': 'active', 'checkIntervalMinutes': interval,
-                          'crawlConfig': {'scope': scope}, 'sourceRights': body.get('sourceRights') or '',
+    return {'webSource': {'id': str(source['id']), 'displayName': source['display_name'], 'startUrl': source['url'],
+                          'normalizedUrl': source['url'], 'monitoringStatus': 'active', 'checkIntervalMinutes': interval,
+                          'crawlConfig': {'scope': source['scope']}, 'sourceRights': body.get('sourceRights') or '',
                           'lastCheckedAt': None, 'nextCheckAt': now, 'createdAt': now, 'updatedAt': now}, 'check': None}
 
 
