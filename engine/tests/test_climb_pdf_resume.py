@@ -97,13 +97,35 @@ class NumberedPdfResumeProofTests(unittest.TestCase):
                 change(fixture)
                 self.assertFalse(climb_pdf_resume.already_committed(**fixture))
 
+    def test_legacy_timeout_basis_reuses_only_an_exact_content_and_evidence_proof(self):
+        baseline=self.fixture()
+        reader=climb_pdf_resume.LegacyTimeoutBasis('new reader job','superseded reader job')
+        baseline['candidate'].update(evidenceRevisionIds=[uid()],mediaSha256='a'*64)
+        current,previous=climb_pdf_resume.evidence_bases(reader,baseline['candidate'])
+        baseline['candidate']['numberedPdfBasis']=current
+        baseline['last']['numbered_pdf_basis']=previous
+        self.assertTrue(climb_pdf_resume.already_committed(**baseline,previous_basis=previous))
+        for change in (
+                lambda case:case['candidate']['records'][0]['fields'].update(name='Updated climb'),
+                lambda case:case['candidate']['evidenceRevisionIds'].append(uid()),
+                lambda case:case['head'].update(revision_id=uid())):
+            fixture=copy.deepcopy(baseline)
+            change(fixture)
+            current,matching_previous=climb_pdf_resume.evidence_bases(reader,fixture['candidate'])
+            fixture['candidate']['numberedPdfBasis']=current
+            self.assertFalse(climb_pdf_resume.already_committed(**fixture,previous_basis=matching_previous))
 
-def uploaded_restart_case(case):
+
+def uploaded_restart_case(case, fault='worker_exit'):
     """Use ordinary upload and scheduler with native delivery persistence and a fixture receiver."""
     from contextlib import ExitStack, nullcontext, redirect_stdout
     import hashlib
     from io import StringIO
+    import json
     import os
+    from pathlib import Path
+    from subprocess import TimeoutExpired
+    from tempfile import TemporaryDirectory
     from types import SimpleNamespace
     from unittest.mock import patch
 
@@ -111,7 +133,7 @@ def uploaded_restart_case(case):
 
     import foreground_boulder_guide as guide
     import foreground_delivery as delivery
-    from rockingest_engine import climb_approach_routing, climb_assets, climb_preparation, climb_processing
+    from rockingest_engine import blobs, climb_approach_routing, climb_assets, climb_preparation, climb_processing
     from rockingest_engine import climb_proposals, climb_readiness, climb_retraction, pending_delivery, source_imports, source_pdf_reader
     from test_source_imports import single_page_pdf
 
@@ -132,8 +154,19 @@ def uploaded_restart_case(case):
     original_records = {}
     receipts = {}
     events = []
+    compile_process = climb_assembly.compiler
+    timeout_triggered = False
+    interrupted_key = None
+    uncertain_lookups = 2 if fault in ('assembler_timeout','legacy_terminal') else 0
 
     def compile_fixture(command, data):
+        nonlocal timeout_triggered
+        if (fault!='worker_exit' and command=='validate' and data['climbId']==climbs[-1]
+                and (not timeout_triggered or fault=='exhausted_timeout')):
+            timeout_triggered = True
+            if fault=='legacy_terminal':
+                raise TimeoutExpired(['older compiler invocation'],90)
+            return compile_process(command,data)
         if command=='validateGraph':
             return data['payload']
         if command!='assemble':
@@ -176,20 +209,33 @@ def uploaded_restart_case(case):
         return receipt
 
     def lookup_fixture(request):
+        nonlocal uncertain_lookups
         identifier = request.url.path.split('/')[-2]
         events.append(('lookup',identifier))
+        if identifier==interrupted_key and uncertain_lookups:
+            uncertain_lookups -= 1
+            return httpx.Response(503)
         receipt = receipts.get(identifier)
         return httpx.Response(200,json=receipt) if receipt else httpx.Response(404)
 
     def send_fixture(client, origin, headers, payload, sha):
+        nonlocal interrupted_key
         receipt = acknowledge_at_receiver(payload,sha)
         if len(receipts)==2:
-            raise WorkerExited
+            interrupted_key = payload['idempotencyKey']
+            if fault=='worker_exit':
+                raise WorkerExited
         return httpx.Response(200,json=receipt)
 
     payload = single_page_pdf()
     sha = hashlib.sha256(payload).hexdigest()
     with case.web_intake(lambda request:httpx.Response(404)) as api, ExitStack() as stack:
+        if fault in ('assembler_timeout','exhausted_timeout'):
+            directory = stack.enter_context(TemporaryDirectory())
+            sample = Path(directory)/'slow.mjs'
+            sample.write_text('setTimeout(() => console.log("{}"), 5000);')
+            stack.enter_context(patch.object(climb_assembly,'BUNDLE',sample))
+            stack.enter_context(patch.object(climb_assembly,'ASSEMBLER_TIMEOUT_SECONDS',.25))
         with case.connect() as db:
             db.execute('''ALTER TABLE sources ADD COLUMN publication_date date;
                 ALTER TABLE versions ADD COLUMN publication_date date;
@@ -253,25 +299,99 @@ def uploaded_restart_case(case):
             for table,ddl in [('agent_attempts','id uuid,unit_id uuid'),('provider_spend_entries','attempt_id uuid,settled_microusd bigint')]:
                 db.execute(f'CREATE TABLE {table}({ddl})')
         case.assertTrue(source_imports.once())
+        def job():
+            with case.connect() as db:
+                return db.execute("""SELECT id,state,attempts,due_at,outcome,basis FROM source_import_runs
+                    WHERE input->>'step'='numbered_pdf' AND state<>'superseded'""").fetchone()
+
+        def allow_due():
+            with case.connect() as db:
+                db.execute("UPDATE source_import_runs SET due_at=now() WHERE id=%s",(job()['id'],))
+
+        def expire_wait():
+            case.assertFalse(source_imports.once(), 'reader ran before its backoff')
+            allow_due()
+
         # Keep the actual assembly and delivery code. Only disable planning queries for this fixture.
         with patch.object(guide,'verified_assemblies',side_effect=lambda args,current,checked,obs,media,report,*r,**kw:
                 guide.assemble(args.source_id,args.version_id,current,checked,obs,media,report['context'],
                                only_climbs=kw.get('only_climbs'),reader_basis=args.reader_basis)):
-            try:
-                source_imports.once()
-            except WorkerExited:
-                pass
-            else:
+            if fault=='worker_exit':
+                with case.assertRaises(WorkerExited):
+                    source_imports.once()
                 with case.connect() as db:
-                    job = db.execute("SELECT outcome FROM source_import_runs WHERE input->>'step'='numbered_pdf'").fetchone()
-                case.fail(f'fixture exited without the intended lost acknowledgement: {job} {events}')
-            with case.connect() as db:
-                rows = db.execute('SELECT climb_id,state,payload FROM climb_outbox ORDER BY climb_id').fetchall()
+                    rows = db.execute('SELECT state FROM climb_outbox ORDER BY climb_id').fetchall()
                 case.assertEqual([row['state'] for row in rows],['delivered','pending','pending'])
-                interrupted_key = rows[1]['payload']['idempotencyKey']
-                case.assertEqual(db.execute("SELECT state FROM source_import_runs WHERE input->>'step'='numbered_pdf'").fetchone()['state'],'running')
-            boundary = len(events)
-            case.assertTrue(source_imports.once())
+                case.assertEqual(job()['state'],'running')
+                boundary = len(events)
+                case.assertTrue(source_imports.once())
+            else:
+                case.assertTrue(source_imports.once())
+                original_job=job()
+                first=original_job['outcome']
+                run_artifact=json.loads(blobs.read(first['artifacts']['run.json']))
+                case.assertEqual(run_artifact['error']['type'],'TimeoutExpired')
+                case.assertEqual(run_artifact['error']['phase'],'deliver sealed climbs and reconcile receipts')
+                if fault=='legacy_terminal':
+                    case.assertEqual(original_job['state'],'blocked')
+                    case.assertIsNone(original_job['due_at'])
+                    case.assertEqual(first['retryOn'],'source_reader_or_publication_change')
+                    case.assertFalse(source_imports.once())
+                    stack.enter_context(patch.object(source_imports,'reader_revision',return_value='new reader basis'))
+                    with case.connect() as db:
+                        source_imports.admit_reader_update(db)
+                        source_imports.admit_reader_update(db)
+                    case.assertTrue(source_imports.once()) # The new discovery admits the same edition.
+                    case.assertNotEqual(job()['basis'],original_job['basis'])
+                    with case.connect() as db:
+                        saved=db.execute("SELECT state,attempts,outcome FROM source_import_runs WHERE id=%s",
+                                         (original_job['id'],)).fetchone()
+                    case.assertEqual(saved,{'state':'superseded','attempts':1,'outcome':first})
+                else:
+                    case.assertEqual((original_job['state'],original_job['attempts']),('waiting',1))
+                    case.assertEqual(first['retryOn'],'service_recovery')
+                    case.assertEqual(first['reason'],'climb_assembler_timeout')
+                    case.assertEqual(run_artifact['error']['operation'],'validate')
+                    case.assertEqual(first['firstFailure']['runArtifactSha256'],first['artifacts']['run.json'])
+                    expire_wait()
+                if fault=='exhausted_timeout':
+                    for attempt in range(2,source_imports.MAX_ATTEMPTS+1):
+                        case.assertTrue(source_imports.once())
+                        case.assertEqual(job()['attempts'],attempt)
+                        if attempt<source_imports.MAX_ATTEMPTS:
+                            case.assertEqual(job()['state'],'waiting')
+                            expire_wait()
+                    terminal=job()
+                    case.assertEqual((terminal['state'],terminal['due_at']),('blocked',None))
+                    case.assertTrue(terminal['outcome']['retryBudgetExhausted'])
+                    case.assertEqual(terminal['outcome']['retryOn'],'source_or_reader_change')
+                    case.assertEqual(terminal['outcome']['latestFailure']['operation'],'validate')
+                    case.assertFalse(source_imports.once())
+                    case.assertEqual([event[1] for event in events if event[0]=='accepted'],climbs[:2])
+                    with case.connect() as db:
+                        decisions=db.execute("""SELECT details FROM audit WHERE action='source_import.assembler_timeout'
+                            ORDER BY created_at""").fetchall()
+                    case.assertEqual([e['details']['state'] for e in decisions],['waiting']*3+['blocked'])
+                    return
+
+                before_lookup=len(events)
+                case.assertTrue(source_imports.once())
+                waiting=job()
+                case.assertEqual(events[before_lookup:],[('lookup',interrupted_key)])
+                case.assertEqual(waiting['state'],'waiting')
+                case.assertEqual(waiting['outcome']['reason'],'climb_receipt_lookup_pending')
+                case.assertNotEqual(waiting['outcome']['latestFailure']['reason'],'climb_assembler_timeout')
+                expire_wait()
+                boundary=len(events)
+                case.assertTrue(source_imports.once())
+
+        if fault=='assembler_timeout':
+            with case.connect() as db:
+                record,=db.execute("""SELECT details FROM audit WHERE action='source_import.assembler_timeout'
+                                      AND resource_id=%s""",(original_job['id'],)).fetchall()
+            case.assertEqual(record['details']['operation'],'validate')
+            case.assertEqual(record['details']['retryOn'],'service_recovery')
+            case.assertEqual(record['details']['runArtifactSha256'],first['artifacts']['run.json'])
         case.assertEqual(events[boundary],('lookup',interrupted_key))
         case.assertEqual(events[boundary+1],('assemble',2))
         case.assertEqual([event[1] for event in events if event[0]=='accepted'],climbs)
@@ -281,6 +401,6 @@ def uploaded_restart_case(case):
                              [(climb,'delivered',1) for climb in climbs])
             case.assertEqual(final[1]['receipt']['idempotencyKey'],interrupted_key)
             case.assertEqual(final[1]['receipt']['payloadSha256'],receipts[interrupted_key]['payloadSha256'])
-            case.assertEqual(db.execute("SELECT state FROM source_import_runs WHERE input->>'step'='numbered_pdf'").fetchone()['state'],'completed')
+            case.assertEqual(job()['state'],'completed')
             recorded = db.execute('SELECT details FROM audit WHERE action=%s',(climb_assembly.UNCHANGED,)).fetchall()
             case.assertEqual({row['details']['climbId'] for row in recorded},set(climbs[:2]))

@@ -480,6 +480,8 @@ def run(args):
         save(args.output/"assembly-holds.json",holds)
         report["assembly"]["assemblyErrors"]=dict(Counter(err.split(":")[0] for h in holds for err in h["errors"]))
         report["assembly"]["missingElements"]=dict(Counter(field for h in holds for field in h["missing"]))
+    except climb_assembly.AssemblerTimeout as error:
+        report["error"] = error.evidence(phase)
     except Exception as error:
         report["error"] = {"phase":phase,"type":type(error).__name__,"reason":str(error)[:350],
                            "detail":getattr(error,"detail",None)}
@@ -507,6 +509,8 @@ def run(args):
             if (expected_ids and report["owner"]["after"]==expected and not report["owner"]["awaitingVerification"]
                     and {v["id"] for v in after["imports"]}==expected_ids):
                 report["status"] = "delivered"
+        except climb_assembly.AssemblerTimeout as error:
+            report["readbackError"] = error.evidence("receiver publication readback")
         except Exception as error:
             report["readbackError"] = {"type":type(error).__name__,"reason":str(error)[:350],"detail":getattr(error,"detail",None)}
         finally:

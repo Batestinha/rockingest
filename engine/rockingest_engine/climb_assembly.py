@@ -100,7 +100,22 @@ class CompilerFailure(ValueError):
         self.detail = detail
 
 
+class AssemblerTimeout(Exception):
+    """The local assembler process did not finish its operation in time."""
+    code = 'climb_assembler_timeout'
+
+    def __init__(self, operation, timeout_seconds):
+        super().__init__(self.code)
+        self.operation = operation
+        self.timeout_seconds = timeout_seconds
+
+    def evidence(self, phase):
+        return {'phase':phase,'type':type(self.__cause__).__name__,'code':self.code,'reason':str(self),
+                'operation':self.operation,'timeoutSeconds':self.timeout_seconds}
+
+
 DETAIL_BYTES = 2048
+ASSEMBLER_TIMEOUT_SECONDS = 90
 
 
 def failure_detail(stderr, returncode):
@@ -122,7 +137,11 @@ def compiler(operation, value, raw=None):
             json.dumps(key).encode() + b':' + bytes(body) for key, body in raw.items()) + b'}}'
     if len(encoded) > 64 * 1024 * 1024:
         raise ValueError('climb_assembly_input_bound')
-    result = subprocess.run(['node','--max-old-space-size=512',str(BUNDLE)], input=encoded, capture_output=True, timeout=90, check=False)
+    try:
+        result = subprocess.run(['node','--max-old-space-size=512',str(BUNDLE)], input=encoded, capture_output=True,
+                                timeout=ASSEMBLER_TIMEOUT_SECONDS, check=False)
+    except subprocess.TimeoutExpired as error:
+        raise AssemblerTimeout(operation,error.timeout) from error
     if result.returncode or len(result.stdout) > 64 * 1024 * 1024:
         raise CompilerFailure('invalid_rocksuite_climb' if operation == 'validate' else 'climb_assembly_failed',
                               failure_detail(result.stderr, result.returncode))
@@ -940,9 +959,9 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     apply_pending_delivery(db, version, candidate, raw_rows)
     dependency = [candidate['dependencySha256'],candidate['records']]
     if numbered_pdf_reader:
+        from .climb_pdf_resume import evidence_bases
         # The basis is bound into the assembly id that the sealed outbox row references.
-        candidate['numberedPdfBasis'] = wire_digest([numbered_pdf_reader,candidate['evidenceRevisionIds'],
-            candidate['mediaSha256'],candidate.get('requirementProofs'),candidate.get('humanReview')])
+        candidate['numberedPdfBasis'],previous_basis = evidence_bases(numbered_pdf_reader,candidate)
         dependency.append(candidate['numberedPdfBasis'])
     candidate['dependencySha256']=wire_digest(dependency)
     identifier = stable_id(version['id'], candidate['id'], candidate['dependencySha256'], RECIPE)
@@ -1004,7 +1023,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
             FROM climb_outbox o JOIN climb_assemblies a ON a.id=o.assembly_id
             WHERE o.source_id=%s AND o.climb_id=%s AND o.state='delivered' ORDER BY o.revision DESC LIMIT 1""",
             (version['source_id'],candidate['id'])).fetchone()
-        if already_committed(version,candidate,owner,head,retained,approvals,sources,assessments):
+        if already_committed(version,candidate,owner,head,retained,approvals,sources,assessments,previous_basis=previous_basis):
             remember_unchanged(db,identifier,candidate,head,candidate['records'])
             return
     for record in candidate['records']:

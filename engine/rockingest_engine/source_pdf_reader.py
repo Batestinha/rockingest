@@ -1,9 +1,44 @@
 """Run and observe the deterministic reader for a registered numbered PDF."""
+import json
 import time
 
 from . import blobs, climb_assembly
+from .climb_pdf_resume import LegacyTimeoutBasis
 from .db import connect
 from .source_imports import submit
+
+
+ARTIFACT_LIMIT = 64*1024**2
+LEGACY_DELIVERY_PHASE = 'deliver sealed climbs and reconcile receipts'
+
+
+def legacy_timeout_basis(db,row,reader_basis):
+    """Prove the immediately superseded delivery hold from the same PDF bytes."""
+    previous=db.execute("""SELECT basis,outcome FROM source_import_runs
+        WHERE version_id=%s AND state='superseded' AND input->>'step'='numbered_pdf'
+        AND input->>'sha256'=%s AND attempts>0 AND basis<>%s
+        ORDER BY updated_at DESC,id DESC LIMIT 1""",(row['id'],row['sha256'],reader_basis)).fetchone()
+    if not previous or not (outcome:=previous['outcome']) or outcome.get('retryOn')!='source_reader_or_publication_change':
+        return reader_basis
+    error=outcome.get('errors') or {}
+    if error.get('phase')!=LEGACY_DELIVERY_PHASE or error.get('type')!='TimeoutExpired' or 'code' in error:
+        return reader_basis
+    sha=(outcome.get('artifacts') or {}).get('run.json')
+    if not isinstance(sha,str):
+        return reader_basis
+    try:
+        if blobs.path(sha).stat().st_size>ARTIFACT_LIMIT:
+            return reader_basis
+        report=json.loads(blobs.read(sha))
+    except (OSError,ValueError,RuntimeError):
+        return reader_basis
+    if (not isinstance(report,dict) or report.get('error')!=error or report.get('status')!='incomplete'
+            or report.get('originalSha256')!=row['sha256'] or report.get('versionId')!=str(row['id'])
+            or report.get('sourceId')!=str(row['source_id'])):
+        return reader_basis
+    # A legacy subprocess failure is not diagnosed as an assembler timeout.
+    # Use its basis only to test otherwise identical, already accepted evidence.
+    return LegacyTimeoutBasis(reader_basis,previous['basis'])
 
 
 def publication(row,job):
@@ -35,6 +70,9 @@ def read(row,args,path,out,*,reader_basis=None):
     from foreground_boulder_guide import run as pdf_reader
     args.pdf=path
     args.reader_basis=reader_basis
+    if reader_basis:
+        with connect() as db:
+            args.reader_basis=legacy_timeout_basis(db,row,reader_basis)
     args.output=out/'result'
     args.deliver_climb=None
     args.publication_timeout=0
@@ -44,7 +82,7 @@ def read(row,args,path,out,*,reader_basis=None):
         path=args.output/name
         if path.is_file():
             with path.open('rb') as stream:
-                artifacts[name]=blobs.put_stream(stream,64*1024**2)
+                artifacts[name]=blobs.put_stream(stream,ARTIFACT_LIMIT)
     if result.get('awaitingPublicationIds'):
         with connect() as db:
             submit(db,row['id'],'pdf_publication',expectedClimbIds=result['awaitingPublicationIds'])
@@ -54,6 +92,9 @@ def read(row,args,path,out,*,reader_basis=None):
             submit(db,row['id'],'publication:numbered PDF',section='numbered PDF')
         return 'completed',{'readerStatus':'delivered','publication':'awaiting_comparison','artifacts':artifacts}
     error=result.get('error') or result.get('readbackError') or {}
+    if error.get('code')==climb_assembly.AssemblerTimeout.code:
+        return 'waiting',{'reason':error['code'],'retryOn':'service_recovery','readerStatus':result['status'],
+                          'errors':error,'artifacts':artifacts}
     if (error.get('type')=='OwnerUnavailable' or (error.get('reason')=='climb_identity_unavailable'
             and str(error.get('detail') or '').startswith('http_5'))):
         return 'waiting',{'reason':error,'retryOn':'service_recovery','artifacts':artifacts,
