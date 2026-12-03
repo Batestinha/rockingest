@@ -76,7 +76,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
             'website_description_sheets','numbered_web_photo','numbered_photo_lines',
             'dashed_line_graph','solid_web_lines','website_panorama','website_swatch_numbers',
             'website_pitch_topo','website_repeated_pitches','website_single_pitch','website_station_symbols',
-            'website_station_forks','website_station_spans','website_printed_grades',
+            'website_station_forks','website_station_spans','website_printed_grades','website_grade_intervals',
             'website_rock_faces','rockingest_engine.web_sector_reading','climbing_ingest_worker.numbered_topo',
             'climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence'))
 
@@ -187,7 +187,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
 def reliable_marks(plate, label):
     reading = plate["reading"]
     legacy = [m for m in reading.get("marks", ()) if m.get("label")==label and verified_number(m)]
-    if any(line["label"]==label and (line.get("repeatedPitchProof") or line.get("stationSpanProof"))
+    if any(line["label"]==label and (line.get("repeatedPitchProof") or line.get("stationSpanProof") or line.get("gradeIntervalProof"))
            for line in reading.get("lines",())):
         return legacy + [m for m in reading.get("swatchNumerals",()) if m.get("label")==label and
                          m.get("originalSha256")==reading.get("originalSha256")]
@@ -325,6 +325,23 @@ def visual_fields(photo, plate, ref, marks, rgb):
         join = line.get("ascendingJoin")
         repeated = line.get("repeatedPitchProof")
         span = line.get("stationSpanProof")
+        intervals = line.get("gradeIntervalProof")
+        if intervals:
+            from website_grade_intervals import RECIPE, catalogue_grades, grade_alignment, stitch
+            parts = intervals["intervals"]
+            ordered = sorted(marks,key=lambda mark:-mark["y"])
+            paired = intervals["pairedViews"]
+            frame = np.array([width,height])
+            bound = (bound and line["recipe"]==intervals["recipe"]==RECIPE and intervals["number"]==ref["label"] and
+                     intervals["originalSha256"]==photo["sha256"] and intervals["catalogueGrades"]==catalogue_grades(ref["grade"]) and
+                     len({v["originalSha256"] for v in paired})>=2 and any(
+                         v["slot"]==ref["slot"] and v["originalSha256"]==photo["sha256"] and ref["citation"] in v["captions"]
+                         for v in paired) and ordered==intervals["numerals"] and len(parts)==len(ordered) and
+                     all(m["colour"]==line["colour"] and passes_number(p,m,frame) for p,m in zip(parts,ordered,strict=True)) and
+                     all(a["points"][-1]==b["points"][0] for a,b in zip(parts,parts[1:])) and
+                     line["points"]==stitch(parts) and grade_alignment(
+                         [p["photographedGrade"]["grade"] for p in parts],intervals["catalogueGrades"])==
+                         intervals["unlistedIntervalOrdinal"])
         if span:
             from website_printed_grades import grade_key
             from website_station_spans import RECIPE
@@ -372,8 +389,8 @@ def visual_fields(photo, plate, ref, marks, rgb):
             if bound:
                 cite["locator"]["singlePitchStation"]=proof
         if bound:
-            pigment = reading.get("panorama",{}).get("pigments",{}).get(line["colour"]) if repeated or span else None
-            coverage = ink_coverage(rgb, line["points"], None if span else line["colour"], pigment)
+            pigment = reading.get("panorama",{}).get("pigments",{}).get(line["colour"]) if repeated or span or intervals else None
+            coverage = ink_coverage(rgb, line["points"], None if span or intervals else line["colour"], pigment)
             if coverage >= .98:
                 cite["locator"]["originalInkCoverage"] = round(coverage, 5)
                 if line.get("sourceAnchors"):
@@ -384,5 +401,7 @@ def visual_fields(photo, plate, ref, marks, rgb):
                     cite["locator"]["repeatedPitchProof"] = repeated
                 if span:
                     cite["locator"]["stationSpanProof"] = span
+                if intervals:
+                    cite["locator"]["gradeIntervalProof"] = intervals
                 fields["topo_line"] = {**value, "geometry": {"type":"polyline", "points":[{"x":x,"y":y} for x,y in line["points"]]}}
     return cite, fields

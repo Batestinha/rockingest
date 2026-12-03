@@ -70,7 +70,7 @@ def clean_ascent(path, radius):
             path[:,1].max()<=path[0,1]+.65*radius and path[:,1].min()>=path[-1,1]-.65*radius)
 
 
-def direct_leg(net, start, finish, *, minimum_check_span=7):
+def direct_leg(net, start, finish, *, minimum_check_span=7, check_ambiguity=True):
     """Trace one leg while excluding every other station and disc."""
     nodes, _, centres, xs, ys, zones, graph = net
     points = np.column_stack((xs,ys))
@@ -96,6 +96,8 @@ def direct_leg(net, start, finish, *, minimum_check_span=7):
     path,primary_cost = follow(allowed)
     if path is None:
         return None,False
+    if not check_ambiguity:
+        return path,False
     length = arc(path)
     if length[-1]<minimum_check_span*radius:
         return path,False

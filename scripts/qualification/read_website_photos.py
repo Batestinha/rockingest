@@ -54,16 +54,28 @@ def inspect_original(raw, original_sha, gallery, *, type_specimens=None, single_
             from website_swatch_numbers import read_swatch_numbers
             from collections import Counter
             from numbered_web_photo import verified_number
+            from website_grade_intervals import catalogue_grades, observe_intervals
             known = Counter(m["label"] for m in reading["marks"] if verified_number(m))
             second = {row["label"] for row in legend if len(pitch_grades(row["grade"]))==2 and known[row["label"]]==1
                       and row["label"] not in single_pitch_labels}
-            numerals,holds = read_swatch_numbers(rgb,reading,legend,original_sha,look_for_second=second)
+            additional = {row["label"] for row in legend if (grades:=catalogue_grades(row["grade"])) and
+                          0<known[row["label"]]<=len(grades) and row["label"] not in single_pitch_labels}-second
+            numerals,holds = read_swatch_numbers(rgb,reading,legend,original_sha,look_for_second=second|additional)
             if numerals:
-                reading["swatchNumerals"] = numerals
-            reading["held"].extend(holds)
+                reading["swatchNumerals"] = [mark for mark in numerals if mark["label"] not in additional]
+            reading["held"].extend(hold for hold in holds if hold.get("label") not in additional)
             if multipart:
                 from website_repeated_pitches import recover_repeated_pitches
                 recover_repeated_pitches(rgb,reading,legend,original_sha,single_pitch_labels=single_pitch_labels)
+                existing = {line["label"] for line in reading["lines"]}
+                extra = additional-existing
+                if numerals:
+                    reading["swatchNumerals"].extend(mark for mark in numerals if mark["label"] in extra)
+                    reading["held"].extend(hold for hold in holds if hold.get("label") in extra)
+                sequences = observe_intervals(rgb,reading,legend,original_sha)
+                if any(sequences.values()):
+                    reading["gradeIntervalCandidates"] = sequences
+                    reading["held"].extend(sequences["holds"])
             if numerals:
                 from website_station_spans import observe_station_spans
                 reading["stationSpanCandidates"] = observe_station_spans(rgb,reading,legend,original_sha)
@@ -89,7 +101,7 @@ def photo_holds(reading, raw, save_crop):
             if not word["recognized"]:
                 issues.append({"code":"unreadable_panorama_lettering","box":word["box"]})
         for line in reading["lines"]:
-            if not (line.get("repeatedPitchProof") or line.get("stationSpanProof")) and not any(
+            if not (line.get("repeatedPitchProof") or line.get("stationSpanProof") or line.get("gradeIntervalProof")) and not any(
                     w.get("printedLabel")==line["label"] for w in reading["printing"]):
                 issues.append({"code":"no_unique_route_grade_on_stroke","label":line["label"],"point":line["points"][0]})
     if not issues:
