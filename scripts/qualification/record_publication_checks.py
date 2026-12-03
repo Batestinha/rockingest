@@ -14,9 +14,15 @@ def record_views(version,reference,rows,snapshot):
         current=climb_assembly.snapshot(snapshot['sourceId'])
         heads={h['climb_id']:h['revision_id'] for h in current['heads']}
         previous={h['climb_id']:h['revision_id'] for h in snapshot['heads']}
-        published={(v['climbId'],m['versionId'],m['sha256']) for record in current['records']
-                   for m in record['record'].get('media',[]) if m.get('publication')
-                   for v in m['publication']['routes'] if v['labelDrawn'] and v['climbId'] in m['publication']['expectedClimbIds']}
+        published={}
+        for record in current['records']:
+            for media in record['record'].get('media',[]):
+                if publication:=media.get('publication'):
+                    for route in publication['routes']:
+                        cid=route['climbId']
+                        if route['labelDrawn'] and cid in publication['expectedClimbIds']:
+                            cut=(cid,media['versionId'],media['sha256'])
+                            published.setdefault(cut,set()).add(publication.get('photoSha256'))
         climb_assembly.reconcile_inventory(db,edition,current)
         sections=db.execute('''SELECT u.input FROM source_import_sections s JOIN units u ON u.id=s.inventory_id
             WHERE s.version_id=%s''',(version,)).fetchall()
@@ -24,8 +30,9 @@ def record_views(version,reference,rows,snapshot):
             if not row["passed"]:
                 continue
             cid=row['climbId']
-            if (heads.get(cid)!=previous[cid] or
-                (cid,row['publication']['revisionId'],row['publication']['sha256']) not in published):
+            cut=(cid,row['publication']['revisionId'],row['publication']['sha256'])
+            if (heads.get(cid)!=previous[cid] or cut not in published or
+                    ('cleanedSha256' in row and published[cut]!={row['cleanedSha256']})):
                 raise ValueError('Target drawing changed after collection; collect its current revision')
             view,=[v for s in sections for e in s['input']['entries'] if e.get('climbId')==row['climbId']
                    for v in e['appearances'] if v['number']==row['number'] and v.get('originalSha256')==row['originalSha256']
