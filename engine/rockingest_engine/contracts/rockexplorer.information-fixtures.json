@@ -488,6 +488,79 @@
     "valid": false
   },
   {
+    "name": "distinct printed table and caption grades stay literal",
+    "kind": "ROUTE",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "gradeReadings": [
+        {
+          "id": "table",
+          "kind": "TABLE",
+          "text": "V+V+, 6c+?/A0, 6a?"
+        },
+        {
+          "id": "caption",
+          "kind": "PHOTO_CAPTION",
+          "text": "V+, 6c+?/A0, 6a?"
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "literal unknown grade is a printed reading",
+    "kind": "PROBLEM",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "gradeReadings": [
+        {
+          "id": "unknown",
+          "kind": "TABLE",
+          "text": "?"
+        }
+      ]
+    },
+    "valid": true
+  },
+  {
+    "name": "grade readings require a climb",
+    "kind": "SECTOR",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "gradeReadings": [
+        {
+          "id": "reading",
+          "kind": "TABLE",
+          "text": "6a"
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
+    "name": "a printed grade cannot assert normalized difficulty",
+    "kind": "ROUTE",
+    "field": "record_information",
+    "value": {
+      "schemaVersion": 1,
+      "gradeReadings": [
+        {
+          "id": "table",
+          "kind": "TABLE",
+          "text": "?",
+          "grade": {
+            "system": "French",
+            "value": "6a"
+          }
+        }
+      ]
+    },
+    "valid": false
+  },
+  {
     "name": "impossible dated event",
     "kind": "ROUTE",
     "field": "record_information",

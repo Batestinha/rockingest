@@ -79,6 +79,50 @@ describe('producer-owned climb assembly',()=>{
       f.input.rows.pop();
     }
   });
+  it('retains contradictory and repeated exact grade readings on the route with attributable evidence',()=>{
+    const f=fixture();
+    const source=(kind:'TABLE'|'PHOTO_CAPTION',text:string)=>f.row('climb','record_information',{
+      schemaVersion:1,gradeReadings:[{id:kind.toLowerCase(),kind,text,sourceId:'unbound',evidenceIds:['unbound']}]});
+    const table=source('TABLE','V+V+, 6c+?/A0, 6a?'),tablePt=source('TABLE','V+V+, 6c+?/A0, 6a?');
+    const caption=source('PHOTO_CAPTION','V+, 6c+?/A0, 6a?');
+    const variant=source('TABLE','6a+, 6b/A1(7a), V+, V, varintr L3 e L4: 6a/A1 (6c), III');
+    f.input.rows.push(table,tablePt,caption,variant);
+    for(const row of f.input.rows)if(row.fact.sourceSubjectId===f.ids.climb)row.fact.subjectKind='route';
+    const candidate=()=>assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    const first=candidate(),root=validate(envelope(first,f.input,f.version,f.sha)).records[0]!;
+    const readings=root.fields.information!.gradeReadings!;
+    expect(readings).toHaveLength(3);
+    for(const [kind,text,ids] of [
+      ['TABLE','V+V+, 6c+?/A0, 6a?',[table.fact.revisionId,tablePt.fact.revisionId]],
+      ['PHOTO_CAPTION','V+, 6c+?/A0, 6a?',[caption.fact.revisionId]],
+      ['TABLE','6a+, 6b/A1(7a), V+, V, varintr L3 e L4: 6a/A1 (6c), III',[variant.fact.revisionId]],
+    ] as const){
+      expect(readings).toContainEqual(expect.objectContaining({kind,text,sourceId:f.input.sourceId,evidenceIds:[...ids].sort()}));
+      expect(root.evidenceIds).toEqual(expect.arrayContaining([...ids]));
+    }
+    expect(root.fields.grade).toBeNull();
+    expect(root.fields.sourceGradeFindings).toBeUndefined();
+    expect(root.fields.route).toMatchObject({pitchIds:[],statedPitchCount:null});
+    expect(candidate()).toEqual(first);
+  });
+  it('keeps normalized French, Font and independently observed grade alternatives beside literal uncertainty',()=>{
+    for(const {kind,grade,system,expected} of [
+      {kind:'route',grade:'6a',system:'French',expected:{system:'French',value:'6a'}},
+      {kind:'problem',grade:'6B+',system:'Font',expected:{system:'Font',value:'6B+'}},
+      {kind:'route',grade:{type:'source_alternatives',value:'6a',alternatives:[{value:'6a'},{value:'6b'}]},
+        system:'French',expected:{system:'French',value:'6a/6b'}},
+    ] as const){
+      const f=fixture();
+      f.input.rows.push(f.row('climb','grade',grade),f.row('climb','grade_system',system),
+        f.row('climb','record_information',{schemaVersion:1,gradeReadings:[{id:'unknown',kind:'TABLE',text:'?'}]}),
+        f.row('climb','source_grade_finding',{kind:'overview',printed:'6a ?',page:2}));
+      for(const row of f.input.rows)if(row.fact.sourceSubjectId===f.ids.climb)row.fact.subjectKind=kind;
+      const root=assembleClimb({...f.input,climbSubjectId:f.ids.climb}).records[0]!;
+      expect(root.fields.grade).toEqual(expected);
+      expect(root.fields.information!.gradeReadings).toMatchObject([{kind:'TABLE',text:'?'}]);
+      expect(root.fields.sourceGradeFindings).toEqual([{kind:'overview',printed:'6a ?',page:2,entryGrade:null}]);
+    }
+  });
   it('preserves an explicitly unknown multipitch sequence on the owner route',()=>{
     const f=fixture();
     f.input.rows.push(f.row('climb','pitch_sequence',{schemaVersion:1,pitchSourceSubjectIds:[],sequenceComplete:false,statedPitchCount:null}));

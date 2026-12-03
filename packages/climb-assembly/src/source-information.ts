@@ -35,7 +35,16 @@ export function sourceRecordInformation(kind:string,rows:readonly CurrentSourceF
     if(fact.operation!=='upsert')continue;
     if(fact.field==='record_information'){
       const value=RecordInformationSchema.parse(fact.value);assertRecordInformation(kind,value);
+      for(const entry of value.gradeReadings??[]){
+        const key=canonicalValue([sourceId,fact.sourceSubjectId,entry.kind,entry.text]);
+        const id='source-grade:'+createHash('sha256').update(key).digest('hex');
+        const readings=entries.gradeReadings as Map<string,NonNullable<RecordInformation['gradeReadings']>[number]>;
+        const previous=readings.get(id);
+        const evidenceIds=[...new Set([...(previous?.evidenceIds??[]),fact.revisionId])].sort().slice(0,64);
+        readings.set(id,{...entry,id,sourceId,evidenceIds});
+      }
       for(const field of INFORMATION_FIELDS)for(const entry of value[field]??[]){
+        if(field==='gradeReadings')continue;
         const id=entryId(sourceId,row,field,entry.id);
         const bound=field==='classifications'?{...entry,sourceId,evidenceIds:[fact.revisionId]}:bindSourceObservation(entry,row,sourceId);
         entries[field].set(id,{...bound,id});

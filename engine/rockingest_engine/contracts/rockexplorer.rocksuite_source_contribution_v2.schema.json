@@ -2935,6 +2935,61 @@
                       "additionalProperties": false
                     },
                     "maxItems": 64
+                  },
+                  "gradeReadings": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 2000
+                        },
+                        "sourceId": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "evidenceIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 512
+                          },
+                          "maxItems": 64
+                        },
+                        "observedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "sourceDate": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 240
+                        },
+                        "id": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 512
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "TABLE",
+                            "PHOTO_CAPTION"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "text",
+                        "id",
+                        "kind"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 64
                   }
                 },
                 "required": [
