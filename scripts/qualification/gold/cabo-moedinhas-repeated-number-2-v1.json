@@ -1,0 +1,687 @@
+{
+  "schema": "rockingest.qualification.original-repeated-numbered-boulder.v1",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "subsector": "Moedinhas",
+  "sourceNumber": "2",
+  "measurement": "Independent manual traces of the repeated integer 2 on each original. Coordinates are native photograph pixels, ordered from the foot disc to the top. The second disc selects the branch after the central junction. The leftmost uphill endpoint is distinct from the nearby terminal of 3.",
+  "toleranceAtWidth1000": 7,
+  "name": null,
+  "grade": "Proj.",
+  "languageRows": [
+    {
+      "language": "en",
+      "url": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+      "sha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+      "fields": {
+        "#": "2",
+        "Sub Sector": "Moedinhas",
+        "Route Name": "?",
+        "Grade": "Proj.",
+        "Quality": "0",
+        "Style": "Boulder",
+        "Type": "Boulder",
+        "Rock Type": "Granite",
+        "Opened by": "?",
+        "Date": "?",
+        "Bolt Conditions": "No bolts",
+        "Rebolted": "No"
+      },
+      "rowId": "f9f64fa3-b0dc-4e2a-bfed-a12da6047b30"
+    },
+    {
+      "language": "pt",
+      "url": "https://www.cabodaroca.pt/sectores/espinhaco",
+      "sha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+      "fields": {
+        "#": "2",
+        "Sub Sector": "Moedinhas",
+        "Route Name": "?",
+        "Grade": "Proj.",
+        "Quality": "0",
+        "Style": "Boulder",
+        "Type": "Boulder",
+        "Rock Type": "Granite",
+        "Opened by": "?",
+        "Date": "?",
+        "Bolt Conditions": "No bolts",
+        "Rebolted": "No"
+      },
+      "rowId": "f9f64fa3-b0dc-4e2a-bfed-a12da6047b30"
+    }
+  ],
+  "captionOccurrences": [
+    {
+      "slot": 9,
+      "slug": "d3d205_b5328cec220c4331a169373342aff757~mv2.jpg",
+      "label": "2",
+      "name": null,
+      "grade": "Proj.",
+      "quote": "2\t?\tProj.",
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+        "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(9) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+        "block": "24",
+        "language": "en"
+      }
+    },
+    {
+      "slot": 10,
+      "slug": "d3d205_889201a008554d43bfd4928610678df7~mv2.jpg",
+      "label": "2",
+      "name": null,
+      "grade": "Proj.",
+      "quote": "2\t?\tProj.",
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+        "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(10) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+        "block": "25",
+        "language": "en"
+      }
+    },
+    {
+      "slot": 11,
+      "slug": "d3d205_dfc33e6279304facb1556037b701a4f1~mv2.jpg",
+      "label": "2",
+      "name": null,
+      "grade": "Proj.",
+      "quote": "2\t?\tProj.",
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+        "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(11) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+        "block": "26",
+        "language": "en"
+      }
+    },
+    {
+      "slot": 9,
+      "slug": "d3d205_b5328cec220c4331a169373342aff757~mv2.jpg",
+      "label": "2",
+      "name": null,
+      "grade": "Proj.",
+      "quote": "2\t?\tProj.",
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(9) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+        "block": "24",
+        "language": "pt"
+      }
+    },
+    {
+      "slot": 10,
+      "slug": "d3d205_889201a008554d43bfd4928610678df7~mv2.jpg",
+      "label": "2",
+      "name": null,
+      "grade": "Proj.",
+      "quote": "2\t?\tProj.",
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(10) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+        "block": "25",
+        "language": "pt"
+      }
+    },
+    {
+      "slot": 11,
+      "slug": "d3d205_dfc33e6279304facb1556037b701a4f1~mv2.jpg",
+      "label": "2",
+      "name": null,
+      "grade": "Proj.",
+      "quote": "2\t?\tProj.",
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(11) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+        "block": "26",
+        "language": "pt"
+      }
+    }
+  ],
+  "scope": "Both originals repeat 2 on one drawn path. The decimals are separately listed climbs. This reference establishes no start or finish for a decimal variant, or for 3 where its lower numeral lies inside another painted stroke.",
+  "plates": [
+    {
+      "slot": 9,
+      "pixels": [
+        2303,
+        1709
+      ],
+      "originalSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+      "visibility": "drawn",
+      "path": [
+        [
+          846,
+          1353
+        ],
+        [
+          844,
+          1330
+        ],
+        [
+          841,
+          1305
+        ],
+        [
+          838,
+          1284
+        ],
+        [
+          844,
+          1269
+        ],
+        [
+          859,
+          1257
+        ],
+        [
+          884,
+          1241
+        ],
+        [
+          917,
+          1221
+        ],
+        [
+          945,
+          1198
+        ],
+        [
+          968,
+          1178
+        ],
+        [
+          990,
+          1158
+        ],
+        [
+          1016,
+          1138
+        ],
+        [
+          1041,
+          1117
+        ],
+        [
+          1069,
+          1087
+        ],
+        [
+          1094,
+          1062
+        ],
+        [
+          1099,
+          1054
+        ],
+        [
+          1094,
+          1041
+        ],
+        [
+          1086,
+          1029
+        ],
+        [
+          1076,
+          1019
+        ],
+        [
+          1059,
+          1006
+        ],
+        [
+          1031,
+          991
+        ],
+        [
+          995,
+          976
+        ],
+        [
+          970,
+          965
+        ],
+        [
+          935,
+          953
+        ],
+        [
+          902,
+          945
+        ],
+        [
+          876,
+          943
+        ],
+        [
+          854,
+          943
+        ],
+        [
+          816,
+          953
+        ],
+        [
+          778,
+          963
+        ],
+        [
+          745,
+          970
+        ],
+        [
+          720,
+          968
+        ],
+        [
+          692,
+          953
+        ],
+        [
+          666,
+          935
+        ],
+        [
+          639,
+          915
+        ],
+        [
+          611,
+          889
+        ],
+        [
+          588,
+          862
+        ],
+        [
+          565,
+          829
+        ],
+        [
+          550,
+          801
+        ],
+        [
+          545,
+          781
+        ],
+        [
+          542,
+          760
+        ],
+        [
+          542,
+          727
+        ],
+        [
+          547,
+          679
+        ],
+        [
+          552,
+          636
+        ],
+        [
+          560,
+          591
+        ],
+        [
+          570,
+          538
+        ],
+        [
+          580,
+          484
+        ],
+        [
+          588,
+          439
+        ],
+        [
+          601,
+          391
+        ],
+        [
+          613,
+          353
+        ],
+        [
+          623,
+          330
+        ]
+      ],
+      "ownNumberedDiscs": [
+        [
+          846,
+          1353
+        ],
+        [
+          689,
+          950
+        ]
+      ],
+      "projectTextCentre": [
+        831,
+        1229
+      ],
+      "excludedPoints": [
+        [
+          1112,
+          1391
+        ],
+        [
+          1023,
+          1249
+        ],
+        [
+          664,
+          1292
+        ],
+        [
+          1264,
+          917
+        ],
+        [
+          1284,
+          783
+        ],
+        [
+          1307,
+          434
+        ],
+        [
+          1049,
+          763
+        ],
+        [
+          709,
+          320
+        ],
+        [
+          661,
+          1089
+        ],
+        [
+          1828,
+          788
+        ]
+      ]
+    },
+    {
+      "slot": 10,
+      "pixels": [
+        2263,
+        1697
+      ],
+      "originalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+      "visibility": "drawn",
+      "path": [
+        [
+          737,
+          1397
+        ],
+        [
+          732,
+          1372
+        ],
+        [
+          724,
+          1337
+        ],
+        [
+          714,
+          1295
+        ],
+        [
+          705,
+          1250
+        ],
+        [
+          695,
+          1208
+        ],
+        [
+          690,
+          1170
+        ],
+        [
+          687,
+          1143
+        ],
+        [
+          692,
+          1123
+        ],
+        [
+          705,
+          1101
+        ],
+        [
+          722,
+          1083
+        ],
+        [
+          744,
+          1066
+        ],
+        [
+          772,
+          1046
+        ],
+        [
+          797,
+          1031
+        ],
+        [
+          819,
+          1016
+        ],
+        [
+          824,
+          1008
+        ],
+        [
+          819,
+          999
+        ],
+        [
+          809,
+          989
+        ],
+        [
+          789,
+          976
+        ],
+        [
+          767,
+          964
+        ],
+        [
+          737,
+          946
+        ],
+        [
+          705,
+          929
+        ],
+        [
+          677,
+          916
+        ],
+        [
+          647,
+          901
+        ],
+        [
+          612,
+          889
+        ],
+        [
+          583,
+          887
+        ],
+        [
+          555,
+          892
+        ],
+        [
+          525,
+          899
+        ],
+        [
+          498,
+          909
+        ],
+        [
+          466,
+          916
+        ],
+        [
+          451,
+          924
+        ],
+        [
+          438,
+          921
+        ],
+        [
+          424,
+          914
+        ],
+        [
+          411,
+          899
+        ],
+        [
+          396,
+          884
+        ],
+        [
+          386,
+          867
+        ],
+        [
+          374,
+          834
+        ],
+        [
+          361,
+          795
+        ],
+        [
+          346,
+          752
+        ],
+        [
+          331,
+          712
+        ],
+        [
+          319,
+          678
+        ],
+        [
+          312,
+          643
+        ],
+        [
+          307,
+          613
+        ],
+        [
+          304,
+          576
+        ],
+        [
+          307,
+          536
+        ],
+        [
+          314,
+          501
+        ],
+        [
+          324,
+          474
+        ],
+        [
+          336,
+          446
+        ],
+        [
+          354,
+          419
+        ]
+      ],
+      "ownNumberedDiscs": [
+        [
+          737,
+          1397
+        ],
+        [
+          448,
+          921
+        ]
+      ],
+      "projectTextCentre": [
+        707,
+        1295
+      ],
+      "excludedPoints": [
+        [
+          1087,
+          1382
+        ],
+        [
+          849,
+          1265
+        ],
+        [
+          396,
+          1066
+        ],
+        [
+          906,
+          879
+        ],
+        [
+          926,
+          630
+        ],
+        [
+          918,
+          312
+        ],
+        [
+          583,
+          630
+        ],
+        [
+          394,
+          399
+        ],
+        [
+          1413,
+          1011
+        ],
+        [
+          1232,
+          1417
+        ]
+      ]
+    },
+    {
+      "slot": 11,
+      "pixels": [
+        2274,
+        1708
+      ],
+      "originalSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+      "visibility": "absent",
+      "reason": "The right side photo omits both number 2 discs and their marked line; the identical gallery caption repeats them."
+    }
+  ]
+}
