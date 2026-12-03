@@ -24,7 +24,7 @@ from rockingest_engine.climb_publication import verified_omissions
 from rockingest_engine.db import canonical, connect, digest, stable_id
 from rockingest_engine.delivery import owner_deliveries_paused, source_copy
 from rockingest_engine.source_topos import _image_bytes
-from numbered_boulder_pdf import PRIMES, entries, entity, lines, shared_sections, structure
+from numbered_boulder_pdf import PRIMES, UNPANELLED_ROUTE, entries, entity, lines, shared_sections, structure, unpanelled_route
 from numbered_photo_lines import trace
 from shared_route_sections import POLICY, extend
 from foreground_verified_text import assess_name, table_cells, verify
@@ -152,9 +152,12 @@ def read_source(args):
                 row = next((line for line in content if line.startswith("AREA ")), None)
                 if row:
                     area = entity("area", "area", "", row[5:].strip(), None, n, row)
+            orphan = unpanelled_route(content)
+            if orphan:
+                issues.append({**orphan, "page": n, "pageId": str(page["id"]), "textSha256": page["blob"]})
             panels = entries(text)
             if not panels:
-                if len(content)==1:
+                if not orphan and len(content)==1:
                     sector = entity("map:"+str(n), "sector", "", content[0], area["ref"] if area else None, n, content[0])
                     maps.append(dict(page=n,title=content[0]))
                 continue
@@ -423,15 +426,19 @@ def run(args):
         report["archiveReceipt"] = receipt
         phase = "read original"
         observations = read_source(args)
-        register_inventory(version,observations)
-        if not observations['problems']:
-            raise ValueError("unsupported_numbered_pdf_layout")
         save(args.output/"source-reading.json",observations)
+        register_inventory(version,observations)
         report["sharedRouteChecks"]=observations["sharedRouteChecks"]
         report["sourceReading"] = {"pages":observations["pages"], "maps":len(observations["maps"]),
             "numberedEntries":len(observations["problems"]), "rocks":len({p["rock"] for p in observations["problems"]}),
             "namedInlineVariants":sum(len(e["variants"]) for e in observations["problems"]),
             "photos":len(observations["photos"]), "lineCandidates":sum(len(p["lines"]) for p in observations["photos"])}
+        unrecognized_pages = sum(issue.get("code") == UNPANELLED_ROUTE for issue in observations["issues"])
+        if unrecognized_pages:
+            report["sourceReading"]["unrecognizedRoutePages"] = unrecognized_pages
+            raise ValueError(UNPANELLED_ROUTE)
+        if not observations["problems"]:
+            raise ValueError("unsupported_numbered_pdf_layout")
         phase = "verify printed cells and request automatic approval"
         checked, report["automaticApproval"] = verify(args.pdf,version,observations)
         save(args.output/"checked-fields.json",checked)

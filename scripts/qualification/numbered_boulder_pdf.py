@@ -13,6 +13,8 @@ HEADING = re.compile(r"^Boulder\s+([A-Z]+['’′]?)(?:\s+[-–—]\s+(.+))?$")
 ENTRY = re.compile(r"^(\d+['’′]?)\.\s+(.+)$")
 GRADE = r"(?:[1-9][abc]?[+−-]?|[IVX]+[+-]?)"
 GRADE_CELL = re.compile(rf"^(?:{GRADE}|\?+|Proj\.?)$", re.I)
+UNPANELLED_ROUTE = "unrecognized_pdf_route_panel"
+EXPLICIT_ROUTE_GRADE = re.compile(r"\s+[-–—]\s+((?:[1-9][abc]|V(?:B|[0-9]{1,2}))[+−-]?)(?:\s*\*+)?$", re.I)
 FOOTER = re.compile(r"^DRAFT\s*/\s*NOT FOR DISTRIBUTION.*$")
 VARIANT = re.compile(rf"\b((?:Stand|Sit|Low|Crouch) start[^.!?]*?)\s+is\s+({GRADE})\s+and is called\s+([^.!?]+)", re.I)
 SHARED = re.compile(r"""\b(?:same\s+(?P<first>start|exit|finish)\s+as|(?P<last>start|exit|finish)\s+(?:the\s+)?same\s+as)
@@ -22,6 +24,19 @@ OPTIONAL_EXIT=re.compile(r"\bdrop[ -]?off\s+or\s+(?:exit|finish)\s+(?:to\s+)?(?:
 
 def lines(text):
     return [s.strip() for s in text.splitlines() if s.strip() and not FOOTER.match(s.strip())]
+
+
+def unpanelled_route(content):
+    """Keep one bounded example of a numbered, explicitly graded row before a recognized panel."""
+    for line in content:
+        if HEADING.fullmatch(line):
+            break
+        entry = ENTRY.fullmatch(line) if len(line) <= 512 else None
+        if (entry and len(entry[1]) <= 12 and (grade := EXPLICIT_ROUTE_GRADE.search(entry[2]))
+                and entry[2][:grade.start()].strip()):
+            return {"code": UNPANELLED_ROUTE, "number": entry[1], "grade": grade[1], "quote": line[:200],
+                    "missingReaderCapability": "numbered_route_panel_context"}
+    return None
 
 
 def placeholder_description(text):
