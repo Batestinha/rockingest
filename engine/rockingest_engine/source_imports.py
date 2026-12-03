@@ -31,7 +31,7 @@ SHARED_MODULES=('rockingest_engine.source_readers','rockingest_engine.source_app
 PDF_MODULES=('rockingest_engine.source_pdf_reader','rockingest_engine.climb_pdf_resume','foreground_boulder_guide','numbered_boulder_pdf',
     'shared_route_sections','numbered_guide_map','foreground_context','foreground_pdf_inventory','source_route_graph')
 WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','website_photo_sources',
-    'website_pitch_topo','website_pitch_views','website_single_pitch','website_panorama','website_station_symbols','website_station_forks',
+    'website_pitch_topo','website_pitch_views','website_single_pitch','website_panorama','website_swatch_numbers','website_station_symbols','website_station_forks',
     'website_printed_grades','website_clean_photo','website_rock_faces','foreground_website_rows','read_sector_website',
     'website_entry_inventory','website_illustrations','website_linked_map','website_pitch_records','website_unlocated',
     'website_unnamed','website_plate_evidence','website_ascending_stations','website_station_contact','website_station_branches','website_graded_joins','website_description_sheets',
