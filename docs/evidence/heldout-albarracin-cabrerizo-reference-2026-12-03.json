@@ -1,0 +1,69 @@
+{
+  "scope": "Independent reference preparation on the original pages of the frozen held-out guide. The Cabrerizo chapter has full printed table and labelled-photo inventories, with sparse drawing controls.",
+  "sourceSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+  "metric": "Manual comparison of original scans, separate from the importer.",
+  "sector": "Cabrerizo",
+  "printedPages": [
+    99,
+    100,
+    101
+  ],
+  "cabrerizo": {
+    "tables": 7,
+    "climbBearingBoulders": 6,
+    "letteredClimbs": 32,
+    "namedUnletteredVariants": 1,
+    "additionalStartRows": 3,
+    "photoPanels": 10,
+    "panelsWithRouteMarks": 9,
+    "letteredAppearances": 33
+  },
+  "originalPageEvidence": [
+    {
+      "printedPage": 99,
+      "sha256": "7c8439d8232e3cb8bc00cf000c89fa9d249a0592a8b1a0c1fcb35b5d2860027a"
+    },
+    {
+      "printedPage": 100,
+      "sha256": "346443ecd661e27125780e7ff4ebe7e7a0e63664a63c3548570774506ac78788"
+    },
+    {
+      "printedPage": 101,
+      "sha256": "ad768f3772da5df761f7199496b67180475e594c31d62b5c3a161426e9f29c94"
+    }
+  ],
+  "entireExcerptPrintedHeadings": {
+    "total": 192,
+    "bySector": {
+      "Cabrerizo": 7,
+      "La Senda": 24,
+      "Parking": 22,
+      "Entreaguas": 34,
+      "La Fuente": 42,
+      "La Fuente Este": 16,
+      "Arrastradero": 47
+    }
+  },
+  "independentChecks": [
+    "Nine previously recorded page 99 entries matched their names, grades and comments in a second read.",
+    "Every lettered entry linked to a photographed route mark. F on Boulder 11 appeared on two views.",
+    "Boulder 10 included a QR badge for D on its A–C photograph. D’s line appeared on the adjacent 10b photograph.",
+    "Boulder 11 printed Don Pepo direct beneath D with its own name, grade and comment. Neither drawing had an independent mark for this variant.",
+    "Boulder 12 supplied three stand-up-start rows. C and D had 6c in the table for each start. The upper branches on the front photo both read 6B+.",
+    "Boulder 13 gave a climbing prohibition and a contextual photograph, with no route entries."
+  ],
+  "remaining": "Intermediate line geometry, locations, and the complete row and view reference outside this chapter remain open. No qualification import was scored.",
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-heldout-cabrerizo-reference-2026-12-03.tar.gz",
+    "sha256": "81530bbd88999133405cd8c9217ebe622ef67b7f699e1e81ad2b775bce323eef",
+    "bytes": 6880724,
+    "owner": "Rockingest independent qualification reference",
+    "retention": "Keep with this held-out edition and the qualification attempts that use its independent reference.",
+    "referenceFile": "heldout-cabrerizo-original-reference-v1.json",
+    "referenceSha256": "d8c90f5c3a757a2cad777d7e5fd96c67a7f15b61ac65cd1c70230dcb659b89a8",
+    "headedTablesFile": "reviewed-headers.json",
+    "headedTablesSha256": "d6766774534c54f0f11ad32bb027f745727736db7a6252b30cd31f59c3ab7d11",
+    "memberCount": 26
+  },
+  "qualificationRun": null
+}

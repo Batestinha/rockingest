@@ -90,6 +90,16 @@ identities and three sample inventories. Whole-source field and line
 annotation remains open.
 [Original-scan census and sample inventories](evidence/heldout-albarracin-scan-reference-2026-12-03.json).
 
+Review of the original scans identified 192 printed boulder headings across
+seven sectors. In Cabrerizo, pages 99–101 list 32 lettered climbs and one
+named, unlettered variant on six boulders. Nine photographs show 33 lettered
+appearances. A tenth shows Boulder 13, where the publisher prohibits climbing.
+The independent reference records every Cabrerizo table row, including three
+alternate starts, and locates each route letter and visible line end on its
+original photo. Intermediate line geometry and the other sectors' complete
+inventories still require review.
+[Cabrerizo rows, photographed marks and source disagreements](evidence/heldout-albarracin-cabrerizo-reference-2026-12-03.json).
+
 On 3 December the first Baía control identified all 141 climbs and received
 zero owner receipts. One parking evidence request succeeded, two approach
 requests failed, and the isolated owner process exited. The reader exhausted
