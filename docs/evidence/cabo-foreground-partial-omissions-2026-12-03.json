@@ -1,0 +1,89 @@
+{
+  "scope": "An isolated PostgreSQL upgrade with a controlled numbered climb, its photographed rock, and three source-backed ancestor places lacking a map. The original, fact decisions, assembly and assessment tables persisted across a database and process restart.",
+  "base": "6329f49e24b9666394389c02e21e4f64122bc89b",
+  "preciseHolds": "187540d4f6c32bb1be4271a54f686790455cade4",
+  "foregroundRuntime": "377422bf1fe2caef85d3cffac62b1f76dee65949",
+  "campaignIntegration": "4be92912a2a91750471ee9087ecdd1cf94bb1789",
+  "baselineFullPath": "ingestion_scheduler_retired",
+  "legacyNameProofs": [
+    "f4301858-98f7-50c6-8155-a570d0a450ae",
+    "c4307058-05a6-545d-a1a6-788dcc3ebf64"
+  ],
+  "legacyNameProofsIdenticalAfterRestart": true,
+  "unverifiedLine": {
+    "fullCandidateErrors": [
+      "container_map_assessment_pending:19a60e58-5144-593a-ae37-20fd2e50c421",
+      "container_map_assessment_pending:7a7aee80-3958-5448-a958-05330972d9fe",
+      "container_map_assessment_pending:fb89b341-772a-52c3-a6ab-dab0eaa47995",
+      "pending_work:line"
+    ],
+    "detailedWork": [
+      {
+        "key": "a744f5c0-5a23-5137-a3d7-76ce57539972",
+        "element": "line",
+        "reason": "Source absence assessment is pending"
+      }
+    ],
+    "outboxCount": 0
+  },
+  "deliberatelyStaleName": {
+    "fullCandidateErrors": [
+      "container_map_assessment_pending:19a60e58-5144-593a-ae37-20fd2e50c421",
+      "container_map_assessment_pending:7a7aee80-3958-5448-a958-05330972d9fe",
+      "container_map_assessment_pending:fb89b341-772a-52c3-a6ab-dab0eaa47995",
+      "pending_work:line",
+      "pending_work:name"
+    ],
+    "detailedWork": [
+      {
+        "key": "a744f5c0-5a23-5137-a3d7-76ce57539972",
+        "element": "line",
+        "reason": "Source absence assessment is pending"
+      },
+      {
+        "key": "b625a2fa-412e-59a5-a975-9f321a22ece0",
+        "element": "name",
+        "reason": "Independent verification does not match the current originals"
+      }
+    ],
+    "outboxCount": 0
+  },
+  "afterVerifiedMaps": {
+    "mapAssessmentAndVerificationUnits": [
+      "3dc67f4a-84cd-559e-8cf9-b161726335ca",
+      "4a2d03f1-8ae8-5a49-87ad-fc7d7ebfaacd",
+      "97a0e0a0-1eac-531a-bff1-54f7f71411d1",
+      "a3d58a58-5212-5338-881f-f8a78ad00b62",
+      "d4b88f4e-40c3-54b3-9cb0-314f00ba86a0",
+      "d7b5804b-be23-579b-92de-5fbe9b0b0ca0"
+    ],
+    "pending": [
+      "pending_work:line"
+    ],
+    "outboxCount": 0
+  },
+  "afterVerifiedLine": {
+    "pending": [],
+    "outbox": [
+      {
+        "id": "61e775d5-13e5-5b4a-a3ed-ebb64345485c",
+        "state": "pending"
+      }
+    ],
+    "replayChangedEnvelope": false
+  },
+  "scopeOfTest": "Controlled independent answers used the fixture original and each unit’s actual bound pages. The pre-upgrade full assembly requested the retired scheduler. Only the fixture climb’s own name question was seeded directly to emulate an existing verified verdict. The candidate planned and settled all three ancestor map questions through its foreground path. Sector access routing was outside the fixture. The cross-restart check ended at a queued, validated envelope. A separate regression exercised the seal and a controlled receiver acknowledgment.",
+  "additionalParentTestsPassed": 7,
+  "ordinaryMoedinhas": "The last ordinary Espinhaço URL trial had seven entries with outstanding name and line work. Each had source observations about the missing name. Their original runtime verification rows still require a readback.",
+  "ordinaryEspinhacoReceipts": 77,
+  "expectedEspinhaco": 102,
+  "formalGateEligible": false,
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-foreground-partial-omissions-2026-12-03.tar.gz",
+    "sha256": "717502cd672c793ed156fbc3989e0b35ba8a10fb80cd71dc7d1b57acdfb797fb",
+    "bytes": 10607,
+    "members": 11,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Retain the predecessor and candidate observations with the omission and foreground-map regression."
+  }
+}

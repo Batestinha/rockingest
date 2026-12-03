@@ -313,6 +313,16 @@ revisions. The ordinary URL intake still had to deliver the climb and both
 drawings to Rockexplorer.
 [Original measurements, regression controls and database writes](evidence/cabo-espinhaco-station-span-23-2026-12-03.json).
 
+In a controlled upgrade, the old foreground worker called the retired
+scheduler when a sector needed a map assessment. After a database restart,
+the fixed worker preserved the existing independent name verdict and
+reported the outstanding line and three map assessments. Deliberately
+changing the name proof’s source digest restored the name hold. The
+worker queued one envelope once the map and line checks passed. The seven
+Moedinhas entries with pending names and lines still require a check
+against their own retained originals and verifier rows.
+[Persisted verdicts, map assessments and sealed-envelope regression](evidence/cabo-foreground-partial-omissions-2026-12-03.json).
+
 The preceding Espinhaço station trial provided a starting order. Of 26 climbs
 without a receipt, ten were held solely for a line, seven for a line and
 name, five for a line and photograph, and four for the physical rock. The
