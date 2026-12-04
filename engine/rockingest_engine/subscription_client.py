@@ -42,12 +42,15 @@ provided task directory. Authentication directories remain unavailable to tools.
 report the technical failure; an empty JSON object is not a source interpretation or a valid task result.
 '''
 
-TOOL_FREE_CODEX_FEATURES = ('shell_tool','unified_exec','browser_use','in_app_browser','multi_agent','shell_snapshot')
+TOOL_FREE_CODEX_FEATURES = ('shell_tool','unified_exec','browser_use','in_app_browser','multi_agent','shell_snapshot',
+                            'code_mode_host','sleep_tool','skill_mcp_dependency_install')
 
 
 def tool_free_codex_args(args):
     flags = [part for feature in TOOL_FREE_CODEX_FEATURES for part in ('-c',f'features.{feature}=false')]
-    return [*args[:-1],*flags,args[-1]]
+    # This fixed prompt reads supplied evidence only. Discovering project
+    # instructions can launch a sandbox helper before the first model turn.
+    return [*args[:-1],*flags,'-c','project_doc_max_bytes=0',args[-1]]
 
 
 def codex_startup_failure(stdout,stderr):
@@ -66,7 +69,8 @@ def codex_startup_failure(stdout,stderr):
         if line.startswith(('Failed to read output schema file ','Failed to parse output schema file ',
                             'Failed to parse output schema JSON:','Invalid output schema:')):
             return 'agent_output_schema_invalid'
-        if line.startswith(('sandbox setup failed:','bwrap:')):
+        if (line.startswith(('sandbox setup failed:','bwrap:')) or
+                'failed to load AGENTS.md instructions for environment' in line and 'fs sandbox helper failed' in line):
             return 'agent_native_cli_sandbox_unavailable'
     return None
 
