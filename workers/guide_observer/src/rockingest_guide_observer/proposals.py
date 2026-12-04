@@ -13,7 +13,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import line_protocol, proposal_protocol as protocol
+from . import historical_protocol, line_protocol, proposal_protocol as protocol
 from .__main__ import Feed, FeedError, bounded, cursor_after, database, packed, scope
 
 SCHEMA = """
@@ -254,7 +254,7 @@ def capture_targets(db,row,items,now,seed,samples):
         locator = item.get('locator') or {}
         for reading in item.get('accounting',[]):
             status,field = reading['status'],reading['field']
-            if status=='ignore' or field not in protocol.FIELDS:
+            if status=='ignore' or field not in protocol.FIELDS or reading['reason']=='native_pdf_paragraph_exceeds_proposal_limit':
                 continue
             if (item['kind']=='sectionText' or not item.get('evidence') or
                     (field=='pageLiteral' and not reading.get('line')) or
@@ -265,7 +265,7 @@ def capture_targets(db,row,items,now,seed,samples):
             # Avoid requesting the same unresolved field on every persisted inventory replay.
             if kind=='sample' and not samples:
                 continue
-            location = {key:reading[key] for key in ('column','label','line','byteSpan','box','printedLabel','entryLine','omission')
+            location = {key:reading[key] for key in ('column','label','line','byteSpan','box','printedLabel','entryLine','endLine','omission')
                         if reading.get(key) is not None}
             location['captureItemKey'] = item['key']
             location['accountingKey'] = reading['key']
@@ -273,7 +273,7 @@ def capture_targets(db,row,items,now,seed,samples):
                 location['language'] = language
             if location.get('printedLabel') is not None:
                 location['printedLabel'] = str(location['printedLabel'])
-            if field==line_protocol.FIELD:
+            if field==line_protocol.FIELD or field in historical_protocol.FIELDS:
                 if not item.get('originalSha256') or not any(ref['kind']=='source-preview' for ref in item['evidence']):
                     continue
                 location['originalSha256']=item['originalSha256']
@@ -387,13 +387,16 @@ def selection(db,row,case):
         # PDF page or photo merely because its route number or slot agrees.
         selected = set(location.get('companionItemKeys',[]))
         matches = [*direct,*(item for item in capture if item['key'] in selected)]
-    if case['field']==line_protocol.FIELD:
+    if case['field']==line_protocol.FIELD or case['field'] in historical_protocol.FIELDS:
+        scope_kind='capture-block' if case['field']==line_protocol.FIELD else historical_protocol.KIND
         selectors=[(item['key'],ref['id']) for item in direct for ref in item['evidence']
-                   if ref['kind'] in ('source-preview','capture-block')]
+                   if ref['kind']=='source-preview' or ref['kind']==scope_kind and
+                   (scope_kind=='capture-block' or ref['accountingKey']==location['accountingKey'])]
         selected=read_refs(db,row,selectors)
-        if len(selected)!=2 or {ref['kind'] for ref in selected}!={'source-preview','capture-block'} or len(
+        if len(selected)!=2 or {ref['kind'] for ref in selected}!={'source-preview',scope_kind} or len(
                 {ref['snapshot'] for ref in selected})!=1:
-            return [],'line_full_frame_or_caption_evidence_unavailable'
+            return [],'line_full_frame_or_caption_evidence_unavailable' if scope_kind=='capture-block' else (
+                'numbered_visual_original_or_scope_unavailable')
         return [{k:v for k,v in ref.items() if k not in ('kind','visualIdentity')} for ref in selected],None
     if not data and not matches:
         # The sample's subject can be unknown to captured tables (e.g. a
@@ -472,7 +475,8 @@ def fair_target(db,now):
                    WHERE (other.source,other.edition,other.section)=(p.source,p.edition,p.section)),
                   p.last_attempt IS NOT NULL,
                   json_extract(p.case_json,'$.field') NOT IN ('captionName','photoMembership','documentaryAttribution',
-                      'panelHeading','printedKey','pdfName','pdfGrade','pdfDescription','pdfSourceOmission','routeLine'),
+                      'panelHeading','printedKey','pdfName','pdfGrade','pdfDescription','pdfSourceOmission','routeLine',
+                      'legendRowForNumber','panelHeadingForNumber'),
                   p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,)).fetchone()
 
 

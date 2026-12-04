@@ -309,3 +309,23 @@ class CaptureCases(unittest.TestCase):
         self.assertEqual(proof['output']['extent'],'visible_partial')
         self.assertTrue(proof['checks']['linePending'])
         self.assertNotIn('capability',raw.stdout)
+
+    def test_numbered_visual_target_selects_its_own_scope_without_sending_the_caption(self):
+        self.store('A',page('A',A,[]))
+        key,source='a'*64,'b'*64
+        display=signed('full-historical','source-preview',slot=3,originalSha256=source)
+        correct=signed('numbered-8','numbered-visual-scope',slot=3,originalSha256=source,accountingKey='c'*64)
+        other=signed('numbered-9','numbered-visual-scope',slot=3,originalSha256=source,accountingKey='d'*64)
+        sheet={'kind':'gallery','key':key,'slot':3,'originalSha256':source,'evidence':[display,correct,other,signed('caption','capture-block')],
+               'accounting':[{'key':'c'*64,'field':'panelHeadingForNumber','status':'parked','reason':'historical_visual_question',
+                              'subject':{'number':'8'},'slot':3}]}
+        self.capture('A',coverage([sheet]))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',1)
+        row=proposals.fair_target(self.db,120)
+        case=json.loads(row['case_json'])
+        self.assertEqual((case['number'],case['field']),('8','panelHeadingForNumber'))
+        refs,reason=proposals.selection(self.db,row,case)
+        self.assertIsNone(reason)
+        self.assertEqual({r['evidenceId'] for r in refs},{display['id'],correct['id']})
+        protocol.request({'contract':protocol.CONTRACT,'case':case,'evidence':refs})

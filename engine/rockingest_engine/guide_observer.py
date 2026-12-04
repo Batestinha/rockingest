@@ -491,6 +491,7 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
                       snapshot: str | None = Query(None,pattern='^[a-f0-9]{64}$')):
     from .guide_capture_coverage import RECIPE, coverage
     from .guide_capture_accounting import ACCOUNTING_VERSION, account, current_inputs
+    from .guide_historical_questions import evidence as question_evidence
 
     with reading() as db:
         row = current(db,request,source,edition)
@@ -502,7 +503,9 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
         raise HTTPException(409,'guide_observer_snapshot_changed')
     selected,size = [],0
     for entry,specs in found[offset:offset+limit]:
-        item = {**account(entry,index,limited),'evidence':[{'id':digest([entry['key'],spec]),**spec} for spec in specs]}
+        item = account(entry,index,limited)
+        selectors=[*specs,*question_evidence(item)]
+        item['evidence']=[{'id':digest([entry['key'],spec]),**spec} for spec in selectors]
         signed = signed_item(request,row,inventory,basis,item)
         size += len(canonical(signed))+1
         if size>MAX_PAGE_BYTES:

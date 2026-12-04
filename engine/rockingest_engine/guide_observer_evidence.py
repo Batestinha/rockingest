@@ -233,6 +233,11 @@ def evidence_bytes(db, edition, spec):
     if kind=='capture-block':
         from .guide_capture_coverage import block_evidence
         return block_evidence(edition,spec)
+    if kind=='numbered-visual-scope':
+        # The observer signed this answer-free scope with the same item and
+        # snapshot as the whole original selector.
+        scope={key:spec[key] for key in ('field','slot','number','accountingKey','originalSha256','basis','numbering','candidateAreas')}
+        return canonical({'kind':kind,**scope}),'application/json',scope['originalSha256']
     if kind=='source-preview':
         ref = spec['originalSha256']
         raw = source_image(edition,ref,MAX_SOURCE_IMAGE)

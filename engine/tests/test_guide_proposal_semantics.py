@@ -88,3 +88,48 @@ class SemanticCases(TestCase):
                 r['attributes'].pop('documentaryWitness',None)
             semantics.documentary_evidence(case,[source,row])
             self.assertNotIn('documentaryWitness',row['attributes'])
+
+    def test_wrapped_project_paragraph_exact_bytes_and_distinct_prime_rocks(self):
+        raw=('Boulder A’\r\n4. Proj.\r\n  Árvore alta, use a small edge\r\n'
+             '    and move left.\r\n\r\n  Stay below the rounded lip.\r\n'
+             'Boulder B′\r\n4. Other - 6A\r\n  Finish on the right.\r\n'
+             '5. Proj.\r\nDRAFT / source page\r\n').encode()
+        lines,truncated=semantics.native_pdf_lines(raw)
+        self.assertFalse(truncated)
+        results=list(semantics.pdf_fields(lines))
+        scoped=[r for r in results if r['subject']=={'place':'A’','number':'4'}]
+        self.assertEqual(next(r['value'] for r in scoped if r['field']=='pdfGrade'),'Proj.')
+        self.assertTrue(next(r['projectMarker'] for r in scoped if r['field']=='pdfGrade'))
+        self.assertFalse(any(r['field']=='pdfName' for r in scoped))
+        self.assertEqual([r['omission'] for r in scoped if r['omission']],['name'])
+        self.assertFalse(any(r['field']=='pdfSourceOmission' and r['omission']=='description'
+                             and r['subject']['number']=='5' for r in results))
+        paragraph=next(r for r in scoped if r['field']=='pdfDescription')
+        self.assertEqual((paragraph['line'],paragraph['endLine']),(3,4))
+        exact=raw[slice(*paragraph['byteSpan'])].decode()
+        self.assertEqual(exact,'Árvore alta, use a small edge\r\n    and move left.')
+        self.assertEqual(len([r for r in scoped if r['field']=='pdfDescription']),2)
+        selectors={k:paragraph[k] for k in ('line','endLine','entryLine','byteSpan')}
+        case=subject('pdfDescription',place="A'",number='4',sourceLocation={**selectors,'captureItemKey':OWN})
+        parts,bound=semantics.selected_evidence(case,raw,'pdfText',[])
+        item=record('pdfText',parts,selectedSemantic=bound)
+        quote_lf=exact.replace('\r\n','\n')
+        check=protocol.check(case,answer(quote_lf,cite(quote_lf)),[item])
+        self.assertEqual(check['status'],'literal_supported')
+        self.assertEqual(check['citations'][0]['byteSpan'],paragraph['byteSpan'])
+        self.assertEqual(check['citations'][0]['printedPlace'],'A’')
+        self.assertEqual(check['citations'][0]['quote'],exact)
+        self.assertEqual(protocol.check(case,answer(exact.splitlines()[0],cite(exact.splitlines()[0])),[item])['status'],
+                         'failed_deterministic_check')
+        self.assertEqual(semantics.selected_evidence({**case,'place':"B'"},raw,'pdfText',[]),([],None))
+        wrong={**case,'sourceLocation':{**case['sourceLocation'],'byteSpan':[0,9]}}
+        self.assertEqual(semantics.selected_evidence(wrong,raw,'pdfText',[]),([],None))
+
+    def test_unrecognized_row_and_unbounded_long_paragraph_keep_failure_explicit(self):
+        raw=('Boulder A\n3. Short - V2\n4. Unknown prose label\n5. Proj.\n'+('alpha words '*145)+'\n').encode()
+        lines,_=semantics.native_pdf_lines(raw)
+        rows=list(semantics.pdf_fields(lines))
+        self.assertFalse(any(r['omission']=='description' for r in rows))
+        long=next(r for r in rows if r['field']=='pdfDescription')
+        self.assertTrue(long['limited'])
+        self.assertIsNone(long['quote'])

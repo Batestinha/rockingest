@@ -1,16 +1,23 @@
 """Scoped source questions for the observer, with no route-delivery authority."""
 from collections import Counter
 import re
+import unicodedata
 
+from .project_grades import is_project_marker
 from .web_sector_reading import caption_rows
 
-from rockingest_guide_observer.line_protocol import FIELD as LINE_FIELD
-
+# The engine can serve capture coverage without installing the observer process.
+LINE_FIELD = 'routeLine'
 CAPTION_FIELDS = {'captionName','photoMembership','documentaryAttribution',LINE_FIELD}
 PDF_FIELDS = {'pdfName','pdfGrade','pdfDescription','pdfSourceOmission'}
 HEADING = re.compile(r'^Boulder\s+([A-Z]+[’′\x27]?)(?:\s+[-–—]\s+.+)?$',re.I)
-NUMBERED = re.compile(r"^(?P<label>[0-9]+[’′']?)\.\s*(?P<name>.*?)\s*[-–—]\s*(?P<grade>"
-                      r"(?:[1-9][abc]?[+−-]?|V[0-9]{1,2}|[IVX]+[+-]?|\?+|Proj\.?))\s*\**$",re.I)
+NUMBERED = re.compile(r"^(?P<label>[0-9]+[’′']?)\.[ \t]+(?P<body>.+)$")
+DASH = re.compile(r'[ \t]+[-–—][ \t]+')
+GRADE_CELL = re.compile(r'(?:[1-9][abc]?[+−-]?|V[0-9]{1,2}|[IVX]+[+-]?)\??|\?+',re.I)
+PRIMES = str.maketrans({"‘":"'","’":"'","′":"'"})
+MAX_PAGE_LINES = 180
+MAX_PARAGRAPH_LINES = 24
+MAX_PARAGRAPH_TEXT = 1_500
 ROW_LIKE = re.compile(r'^\s*[A-Z0-9]+[.][ \t]+',re.I)
 PAGE_MATTER = re.compile(r'^(?:DRAFT\s*/|PAGE\s+[0-9]+$|SECTOR\b|AREA\b|BOULDER\b)',re.I)
 MISSING_NAME = re.compile(r"^(?:\?+|x{2,}|[-–—]+|unnamed|sem nome)$",re.I)
@@ -41,47 +48,107 @@ def caption_attributes(caption,line,label):
     return candidates[0] if len(candidates)==1 else None
 
 
+def native_pdf_lines(raw):
+    """Retain the original byte offsets, including CRLF and non-ASCII text."""
+    offset,lines=0,[]
+    for number,line in enumerate(raw.decode('utf-8').splitlines(keepends=True),1):
+        if number>MAX_PAGE_LINES:
+            return tuple(lines),True
+        stop=offset+len(line.rstrip('\r\n').encode())
+        lines.append((number,line.rstrip('\r\n'),[offset,stop]))
+        offset+=len(line.encode())
+    return tuple(lines),False
+
+
+def rock_key(rock):
+    return rock.translate(PRIMES).casefold() if isinstance(rock,str) else None
+
+
+def pdf_header(text):
+    if not (match:=NUMBERED.fullmatch(text.strip())):
+        return None
+    body=re.sub(r'\s*\*+\s*$','',match['body']).strip()
+    if is_project_marker(body):
+        name,grade='',body
+    else:
+        text=body
+        if re.match(r'^[-–—]\s',body):
+            text=' '+body  # A visible dash can delimit a genuinely empty name.
+        cells=DASH.split(text)
+        if len(cells)<2 or not (GRADE_CELL.fullmatch(cells[-1]) or is_project_marker(cells[-1])):
+            return None
+        # The printed name is a slice of the source, preserving earlier dashes.
+        separator=list(DASH.finditer(text))[-1]
+        name,grade=text[:separator.start()].strip(),cells[-1]
+    return match['label'],name,grade
+
+
+def paragraphs(body):
+    paragraph=[]
+    for line in body:
+        text=line[1].strip()
+        placeholder=bool(PLACEHOLDER_BODY.fullmatch(text) and len(set(text.casefold()))<=4)
+        if text and not placeholder:
+            paragraph.append(line)
+        elif paragraph:
+            yield paragraph
+            paragraph=[]
+    if paragraph:
+        yield paragraph
+
+
+def literal_span(first,last):
+    start=first[2][0]+len(first[1][:len(first[1])-len(first[1].lstrip())].encode())
+    stop=last[2][1]-len(last[1][len(last[1].rstrip()):].encode())
+    return [start,stop]
+
+
 def pdf_fields(lines):
-    """Read physically scoped native rows. Cover only bounded, unambiguous spans."""
-    rock,entry,body,unaccounted = None,None,[],False
+    """Keep wraps, entry boundaries, and source rock spelling in the native page."""
+    rock,entry,body=None,None,[]
 
-    def finish(bounded=True):
+    def finish(bounded):
         if entry is None:
-            return []
-        at,header,span,fields = entry
-        subject = {'place':rock,'number':fields['label']}
-        name,grade = fields['name'].strip(),fields['grade']
-        data = {'subject':subject,'entryLine':at}
-        claimed = [('pdfGrade',at,header,span,grade,None)]
+            return
+        header,(label,name,grade)=entry
+        data={'subject':{'place':rock,'number':label},'entryLine':header[0]}
+        quote=header[1].strip()
+        span=literal_span(header,header)
+        common={**data,'line':header[0],'endLine':header[0],'quote':quote,'byteSpan':span}
+        yield {**common,'field':'pdfGrade','value':grade,'omission':None,
+               'uncertain':grade.endswith('?'),'projectMarker':is_project_marker(grade)}
         if name and not MISSING_NAME.fullmatch(name):
-            claimed.append(('pdfName',at,header,span,name,None))
+            yield {**common,'field':'pdfName','value':name,'omission':None}
         else:
-            claimed.append(('pdfSourceOmission',at,header,span,'name_not_stated_in_entry','name'))
-        stated = [(line,text,span) for line,text,span in body if not PLACEHOLDER_BODY.fullmatch(text)]
-        if stated:
-            claimed.extend(('pdfDescription',line,text,box,text,None) for line,text,box in stated[:8])
-        elif not unaccounted and (bounded or body):
-            claimed.append(('pdfSourceOmission',at,header,span,'description_not_stated_in_entry','description'))
-        return [{'field':field,'line':line,'quote':quote,'byteSpan':box,'value':value,'omission':omission,
-                 **data,'uncertain':field=='pdfGrade' and (grade.startswith('?') or grade.casefold().startswith('proj'))}
-                for field,line,quote,box,value,omission in claimed]
+            yield {**common,'field':'pdfSourceOmission','value':'name_not_stated_in_entry','omission':'name'}
+        groups=list(paragraphs(body))
+        for paragraph in groups:
+            first,last=paragraph[0],paragraph[-1]
+            value='\n'.join(line[1] for line in paragraph).strip()
+            limited=len(paragraph)>MAX_PARAGRAPH_LINES or sum(len(line[1])+2 for line in paragraph)>MAX_PARAGRAPH_TEXT
+            yield {**data,'field':'pdfDescription','line':first[0],'endLine':last[0],
+                   'byteSpan':literal_span(first,last),'quote':None if limited else value,'value':None if limited else value,
+                   'omission':None,'limited':limited}
+        if not groups and bounded:
+            yield {**common,'field':'pdfSourceOmission','value':'description_not_stated_in_entry','omission':'description'}
 
-    for line,text,span in lines:
+    for record in lines:
+        text=record[1].strip()
         if heading:=HEADING.fullmatch(text):
-            yield from finish()
-            rock,entry,body,unaccounted = heading[1],None,[],False
+            yield from finish(bounded=True)
+            rock,entry,body=heading[1],None,[]
         elif PAGE_MATTER.match(text):
-            yield from finish()
-            rock,entry,body,unaccounted = None,None,[],False
-        elif rock and (header:=NUMBERED.fullmatch(text)):
-            yield from finish()
-            entry,body,unaccounted = (line,text,span,header.groupdict()),[],False
+            # A footer or unresolved heading is not proof the description ends here.
+            yield from finish(bounded=False)
+            rock,entry,body=None,None,[]
+        elif rock and (header:=pdf_header(text)):
+            yield from finish(bounded=True)
+            entry,body=(record,header),[]
         elif ROW_LIKE.match(text):
-            unaccounted=True
-            yield from finish()
-            entry,body,unaccounted = None,[],False
-        elif entry and text:
-            body.append((line,text,span))
+            yield from finish(bounded=False)
+            entry,body=None,[]
+        elif entry:
+            body.append(record)
     yield from finish(bounded=False)
 
 
@@ -99,24 +166,29 @@ def selected_evidence(case,raw,kind,parts):
         part={'key':f'captionLine:{record["line"]}','label':'numbered caption row','text':quote,'pageByteOffset':offset}
         return [part],{'part':part['key'],'value':record['name'],'printedNumber':record['label'],'line':record['line']}
     if kind=='pdfText' and field in PDF_FIELDS:
-        from rockingest_guide_observer.proposal_protocol import pdf_literal_part
-
-        lines=[]
-        offset=0
-        for line,value in enumerate(raw.decode('utf-8').splitlines(keepends=True),1):
-            content=value.rstrip('\r\n')
-            stop=offset+len(content.encode())
-            if line>180:
+        lines,truncated=native_pdf_lines(raw)
+        if truncated:
+            return [],None
+        candidates=[r for r in pdf_fields(lines) if r['field']==field and r['line']==location.get('line')
+                    and r['endLine']==location.get('endLine',r['line']) and r['entryLine']==location.get('entryLine')
+                    and r['omission']==location.get('omission') and not r.get('limited')
+                    and (rock_key(r['subject']['place']),r['subject']['number'].translate(PRIMES))==
+                        (rock_key(case.get('place')),(case.get('number') or '').translate(PRIMES))]
+        if len(candidates)!=1:
+            return [],None
+        found=candidates[0]
+        if location.get('byteSpan')!=found['byteSpan']:
+            # Older queued line cases kept the exterior indentation in the byte span.
+            if ('endLine' in location or found['endLine']!=found['line'] or
+                    location.get('byteSpan')!=lines[found['line']-1][2]):
                 return [],None
-            lines.append((line,content.strip(),[offset,stop]))
-            offset+=len(value.encode())
-        matches = [r for r in pdf_fields(lines) if r['field']==field and r['line']==location.get('line')
-                   and r['entryLine']==location.get('entryLine') and r['omission']==location.get('omission')
-                   and (r['subject']['place'],r['subject']['number'])==(case.get('place'),case.get('number'))]
-        exact=pdf_literal_part(raw,location)
-        if len(matches)==1 and exact and exact[0]['text']==matches[0]['quote']:
-            return exact,{'part':exact[0]['key'],'value':matches[0]['value']}
-        return [],None
+        start,stop=found['byteSpan']
+        native=raw[start:stop].decode()
+        part={'key':f'lines:{found["line"]}-{found["endLine"]}' if found['endLine']!=found['line'] else f'line:{found["line"]}',
+              'label':'native PDF paragraph' if found['field']=='pdfDescription' else 'native PDF entry header',
+              'text':native,'pageByteOffset':start}
+        return [part],{'part':part['key'],'value':found['value'],'printedPlace':found['subject']['place'],
+                       'projectMarker':found.get('projectMarker',False)}
     return parts,None
 
 
@@ -128,7 +200,8 @@ ACTION_TARGET = re.compile(r'(?:\b(?:climbing|leading|bolting|on (?:the )?route)
 
 def documentary_evidence(case,records):
     """Check that the photographed placement and cited named row agree."""
-    from rockingest_guide_observer.proposal_protocol import normalized
+    def normalized(value):
+        return ' '.join(unicodedata.normalize('NFC',value).casefold().split())
 
     location=case.get('sourceLocation',{})
     if location.get('companionTruncated') or not location.get('captureItemKey'):
