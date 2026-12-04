@@ -1,0 +1,254 @@
+{
+  "case": "Moedinhas 3.1, Tornado",
+  "originalEdition": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "inputArchive": "a61d6d365f50330115c313cefef41114e7e6b39b804b4d780dfd763dbf835312",
+  "inputBytes": 22404611,
+  "referenceSha256": "da370b8a89f4d0aa6dd0e2948723fbc5b9d4d05bfdfd5cc85c5cd2fbd7b67123",
+  "source": {
+    "subsector": "Moedinhas",
+    "number": "3.1",
+    "name": "Tornado",
+    "grade": "8A+",
+    "firstAscent": "Will Bosi",
+    "date": "Dec. 2025",
+    "languageRows": [
+      {
+        "language": "en",
+        "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07"
+      },
+      {
+        "language": "pt",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2"
+      }
+    ]
+  },
+  "base": "902ff70639698ee5a2907972af5bd3479de4646f",
+  "candidate": "91a818ca3702977d1798610d592cdd1b8d1b73bb",
+  "scope": "Matched ordinary archive uploads on fresh isolated databases. Real gallery originals and archived normalized frames for photos 9 to 11, both recorded sector language pages and their datasets. Private receiving archive with downstream publication disabled.",
+  "sameInputs": true,
+  "baseRequirements": [
+    {
+      "slot": 9,
+      "original": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+      "issues": [
+        "ambiguous_junction"
+      ],
+      "state": "blocked",
+      "extent": "partial",
+      "visibility": "visible"
+    },
+    {
+      "slot": 10,
+      "original": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+      "issues": [
+        "ambiguous_junction",
+        "boulder_common_exit_foot_competing_exits"
+      ],
+      "state": "blocked",
+      "extent": "partial",
+      "visibility": "visible"
+    },
+    {
+      "slot": 11,
+      "original": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+      "issues": [],
+      "state": "absent",
+      "extent": null,
+      "visibility": "absent",
+      "excludedNumber": "3.1",
+      "registeredAbsence": "72f385c6-8560-51f2-a561-ef70a7066028",
+      "receiverAbsenceChecked": false
+    }
+  ],
+  "candidateRequirements": [
+    {
+      "slot": 9,
+      "original": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+      "issues": [
+        "decimal_boulder_endpoints_ambiguous",
+        "ambiguous_junction"
+      ],
+      "state": "blocked",
+      "extent": "partial",
+      "visibility": "visible",
+      "gradeBoxNative": [
+        884.0,
+        898.0,
+        974.0,
+        934.0
+      ],
+      "independentStrokeSamples": 12,
+      "maximumStrokeErrorNativePixels": 4.243,
+      "sourceMarkDistance": 0.64,
+      "registeredForks": [
+        [
+          560.9449342,
+          827.3598837
+        ],
+        [
+          1097.2150658,
+          1047.7699555
+        ]
+      ],
+      "originalHandReadForkErrors": [
+        33.21,
+        6.35
+      ],
+      "originalForkThreshold": 23,
+      "originalForkScore": [
+        false,
+        true
+      ],
+      "sourceLeftForkRereading": [
+        {
+          "contrast": 45,
+          "firstSeparatedRow": [
+            565.0,
+            834
+          ]
+        },
+        {
+          "contrast": 55,
+          "firstSeparatedRow": [
+            564.0,
+            832
+          ]
+        },
+        {
+          "contrast": 65,
+          "firstSeparatedRow": [
+            564.0,
+            832
+          ]
+        },
+        {
+          "contrast": 75,
+          "firstSeparatedRow": [
+            564.0,
+            832
+          ]
+        }
+      ],
+      "measuredFirstSeparationNative": [
+        564.0,
+        832.0
+      ],
+      "leftForkErrorToSeparatedPigment": 5.56,
+      "connectedAlternatives": [
+        2,
+        3
+      ],
+      "witnessedContact": "upper integer 2",
+      "scope": "Partial interval, grade and contact only. No source-directed terminal, owner receipt or full geometry."
+    },
+    {
+      "slot": 10,
+      "original": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+      "issues": [
+        "decimal_boulder_endpoints_ambiguous",
+        "ambiguous_junction",
+        "boulder_common_exit_foot_competing_exits"
+      ],
+      "state": "blocked",
+      "extent": "partial",
+      "visibility": "visible",
+      "gradeBoxNative": [
+        484.99999999999994,
+        850.0,
+        575.0,
+        885.0
+      ],
+      "independentStrokeSamples": 9,
+      "maximumStrokeErrorNativePixels": 4.063,
+      "sourceMarkDistance": 1.14,
+      "registeredForks": [
+        [
+          387.94292179999997,
+          893.7533899000001
+        ],
+        [
+          674.0506173,
+          906.6828329
+        ]
+      ],
+      "originalHandReadForkErrors": [
+        17.21,
+        11.51
+      ],
+      "originalForkThreshold": 23,
+      "originalForkScore": [
+        true,
+        true
+      ],
+      "sourceLeftForkRereading": [
+        {
+          "contrast": 45,
+          "firstSeparatedRow": [
+            392.0,
+            899
+          ]
+        },
+        {
+          "contrast": 55,
+          "firstSeparatedRow": [
+            392.0,
+            899
+          ]
+        },
+        {
+          "contrast": 65,
+          "firstSeparatedRow": [
+            392.0,
+            899
+          ]
+        },
+        {
+          "contrast": 75,
+          "firstSeparatedRow": [
+            392.0,
+            899
+          ]
+        }
+      ],
+      "measuredFirstSeparationNative": [
+        392.0,
+        899.0
+      ],
+      "leftForkErrorToSeparatedPigment": 6.63,
+      "connectedAlternatives": [
+        2,
+        2
+      ],
+      "witnessedContact": "upper integer 2",
+      "scope": "Partial interval, grade and contact only. No source-directed terminal, owner receipt or full geometry."
+    },
+    {
+      "slot": 11,
+      "original": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+      "issues": [],
+      "state": "absent",
+      "extent": null,
+      "visibility": "absent",
+      "excludedNumber": "3.1",
+      "registeredAbsence": "9fc608b9-1959-5cc1-949b-7e8d5daf0b17",
+      "receiverAbsenceChecked": false
+    }
+  ],
+  "replay": {
+    "identicalRequirements": 163,
+    "identicalRevisions": 2178,
+    "activatedRuns": 0
+  },
+  "claim": "All 21 independently sampled exposed paint locations agreed with the two recorded partial paths. The old hand-read near the shallow fork on 9 differed by 33.21 native pixels. The first separated blue arms, directly measured on consecutive source rows at four colour cutoffs, lay 5.56 pixels from the registered fork on 9 and 6.63 on 10. Original measurements are retained in the archive.",
+  "outcome": "No source-directed full terminal on the two left-face photos. 3.1 was absent from the third (right-face) photo. The reader retained two partial intervals and the third source absence. It staged no full geometry and received no delivery receipt.",
+  "formalGateEligible": false,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-decimal-traverse-scope-2026-12-04.tar.gz",
+    "sha256": "77ce301cf55492615787991ba8d40e5478c70a213a1b3cdefb63685d6e1c630f",
+    "bytes": 26408548,
+    "members": 32,
+    "memberManifestSha256": "3fc9522d1b1c1710f76b97d144d16fbdb5daacbc857ce378704436a19611ba72",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}

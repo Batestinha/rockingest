@@ -66,8 +66,19 @@ climbs. Rockingest approved them and Catalog stored them. The owner contract
 required topo preparation when assembling the eight revised records, so none
 of the twelve photos reached those Rockexplorer heads. An explicitly cited
 documentary photo passed both candidate validators on all eight rejected
-payloads. Delivery through the revised owner still requires an ordinary trial.
+payloads. This source-only check stopped before delivery through the revised owner.
 [Receiver, replay, current photo evidence and remaining climbs](evidence/cabo-espinhaco-86-receipts-2026-12-04.json).
+
+The next Espinhaço URL trial delivered all twelve action photos to the eight
+existing climbs. Each owner revision cited the archived original and served
+the corresponding Catalog photo. The automatic verifier also attached all
+17 previously rejected single-photo comparisons, bringing the guide to
+**26 climbs checked on every expected numbered view**. All 735 previous
+receipts survived. The eight updates raised the total to 743 receipts for
+the same 86 guidebook climbs and 20 pitch children. Repeating the URL
+preserved the edition, receiver records, all 388 native revisions and the
+jobs. One action-photo caption still had an unresolved climb identity.
+[Owner readback, per-photo comparisons, missing guide climbs and replay](evidence/cabo-espinhaco-26-checked-and-action-photos-2026-12-04.json).
 
 A separate source trial examined the three-pitch Cuba livre variant on both
 modern panoramas. Each original supported the measured first pitch and the
@@ -86,6 +97,25 @@ measured exposed strokes on both sides and retained the first score. A
 repeat upload preserved both drawings and all 2,431 source fact revisions.
 This test used a private archive receiver and stopped before climb delivery.
 [Paired photographs, revised reference and source-stage results](evidence/cabo-espinhaco-three-pitch-variant-2026-12-04.json).
+
+On the full URL trial the installed OCR read the orange numeral as 15 in
+one of four crops on the first photograph. Its confidence was 62.53, below
+the reader's threshold of 75. The same crop scored 87.27 locally. The
+second photograph passed on both systems. Rockingest held the paired
+drawings and issued no receipt for the variant. The retained comparison
+includes all nine crop inputs and the readings from the actual worker image.
+[Installed OCR comparison and the resulting hold](evidence/cabo-espinhaco-26-checked-and-action-photos-2026-12-04.json).
+
+Tornado, Moedinhas 3.1, showed a different limit. Two photographs showed
+the named 8A+ traverse joining a network of same-colour lines. Both had
+another 8A+ label for climb 3. The reader located Tornado's own grade and
+the portion crossing the upper printed 2 on both views. All 21 manual
+samples lay within 4.25 native pixels of the recorded paths. The two
+photographs left a choice of branches at the ends. The reader stored the
+measured sections, the remaining branches and the source-supported absence
+on the third photograph. The climb still needed evidence for a complete
+line and a delivery receipt.
+[Original photographs, base and candidate uploads and fork measurements](evidence/cabo-espinhaco-tornado-partial-traverse-2026-12-04.json).
 
 The original Perdido close-up, wide photograph and historical sketch used
 three numbering schemes. Independent comparison matched all 13 routes on

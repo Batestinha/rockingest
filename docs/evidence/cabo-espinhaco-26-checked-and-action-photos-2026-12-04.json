@@ -1,0 +1,476 @@
+{
+  "source": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "edition": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "frozenSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "sourceRevision": "a65fa34c7b089b882786f1df2ac05cd9955159ee",
+  "reader": "4ba240e7a9e6d613f1566d23098e3ba1ad266b70f051eb014634e6a156cb2920",
+  "scope": "Retained edition, existing private receiver, ordinary website URL POST",
+  "submittedAt": "2026-12-04T08:15:38.291919+00:00",
+  "finishedAt": "2026-12-04T08:29:31.807472+00:00",
+  "expected": 102,
+  "distinctGuideReceipts": 86,
+  "pitchChildren": 20,
+  "initiallyCheckedNumberedViews": 9,
+  "finallyCheckedNumberedViews": 26,
+  "newlyChecked": [
+    {
+      "place": "Força na Verga",
+      "number": "1",
+      "name": null,
+      "slot": 1,
+      "climbId": "d2fd64c6-92c9-5082-a9e1-deee7515981b",
+      "comparisonSha256": "7d48bf5b0c08a575c1c400e2a2b512186ed5b4196814d7fdcfd46435a8635b62",
+      "verifiedTrace": "b3ce98b2-64c0-5fe4-b3f7-789f20eeeec4"
+    },
+    {
+      "place": "Força na Verga",
+      "number": "2",
+      "name": "Hard-grito",
+      "slot": 1,
+      "climbId": "cb7fde02-c0dd-5e48-a9b3-f67d2b7d489c",
+      "comparisonSha256": "88963a282416aac3df9a1478ef25e4076672d46d761949ce44be34a0ca4c6076",
+      "verifiedTrace": "9fc825ff-8052-5c66-9e8a-30b80be4970c"
+    },
+    {
+      "place": "Força na Verga",
+      "number": "3",
+      "name": null,
+      "slot": 1,
+      "climbId": "4502af68-29fd-5705-a8e2-0d39a33b0930",
+      "comparisonSha256": "a87c10186137199091ece200f0172d3e44c38d0bfc90afb902b0e0d160c18b13",
+      "verifiedTrace": "2137c804-7e6f-5c27-aecf-798050369456"
+    },
+    {
+      "place": "Força na Verga",
+      "number": "4",
+      "name": "Festival porno de Barcelona",
+      "slot": 1,
+      "climbId": "4f52deed-1588-5335-a59b-79a1e6354aa6",
+      "comparisonSha256": "07f48590d089032225618e19566eb496ac185f90adf21a8ab613eb8409b6aaa2",
+      "verifiedTrace": "a070fec5-905f-54eb-a414-1738d402945c"
+    },
+    {
+      "place": "Força na Verga",
+      "number": "5",
+      "name": null,
+      "slot": 1,
+      "climbId": "a87454bd-e134-55b2-a966-8b7407048787",
+      "comparisonSha256": "4a9576ffdac4b1c043da16e068aa8036cdb65b73cbff54df557895bcbeb55c8a",
+      "verifiedTrace": "441f7bff-0af7-5b18-96aa-4ec193a05b11"
+    },
+    {
+      "place": "Bloco Superior",
+      "number": "1",
+      "name": "Aresta sem nome",
+      "slot": 2,
+      "climbId": "f51ddb50-6f73-5e49-ae2d-4ed3fedd4b6b",
+      "comparisonSha256": "78a348e923578fb0828cccc1d0074ac902cdcff237454e04cfc6cd85afed96a5",
+      "verifiedTrace": "bf09bbe2-a2d7-516c-8743-c007e3a44223"
+    },
+    {
+      "place": "Bloco Superior",
+      "number": "2",
+      "name": "Fendinha",
+      "slot": 2,
+      "climbId": "2424c19a-32d1-5c7a-a2c2-fddeac792027",
+      "comparisonSha256": "ec7b80facb6a24fff170d9d7c4eae0ce430d9802556235864f46adfd47ff0f42",
+      "verifiedTrace": "0d90ce24-ecc8-51b4-bb43-3ffa3464bece"
+    },
+    {
+      "place": "Bloco Superior",
+      "number": "3",
+      "name": "Diedro",
+      "slot": 2,
+      "climbId": "c15d0140-75c4-5fc7-a72c-5ff4e59fb4b2",
+      "comparisonSha256": "ee82ece4b14d7c0621185c46eceda13b60b0008dbaf762a44231fba2fc9e26ae",
+      "verifiedTrace": "27010fd0-ac57-5e2e-9468-74a4cfef5438"
+    },
+    {
+      "place": "Bloco Superior",
+      "number": "4",
+      "name": "Palacete",
+      "slot": 2,
+      "climbId": "3613c957-7198-5ea6-afdf-c01ae3123d3e",
+      "comparisonSha256": "8675860a019ecffc000732fe218e7e7dba43c30a73afc80c51415e7359d5fd5b",
+      "verifiedTrace": "0282bd3b-b4ff-5d18-b7bc-1dac9a3f5c02"
+    },
+    {
+      "place": "Bloco Superior",
+      "number": "5",
+      "name": "Palácio da lua",
+      "slot": 2,
+      "climbId": "2604e2a7-de45-557d-ab81-46fe54c7e375",
+      "comparisonSha256": "7d1c1a56dd975fe2aea5fdafc0d1a6c1c43362449c23aeb9501db95cdc80483c",
+      "verifiedTrace": "31648076-9eb7-51ff-8963-455a105a3e21"
+    },
+    {
+      "place": "Bloco Superior",
+      "number": "6",
+      "name": "É balente!",
+      "slot": 2,
+      "climbId": "16a815f8-356a-5b8c-a85c-61047e99493a",
+      "comparisonSha256": "30161d64ad595f85c2fcff7d104071f78ccdf7c7fe6c84758b44728425340362",
+      "verifiedTrace": "1da63e08-28f1-59c9-aadc-a7e4b4fd5330"
+    },
+    {
+      "place": "Sector Baieta",
+      "number": "1",
+      "name": "Baieta",
+      "slot": 22,
+      "climbId": "9b7e7da9-5b0a-5650-a3bc-4d477a1a5c51",
+      "comparisonSha256": "6fc1b76b537850c0a051e851104aedc7682af6c714806541865d4807fc1e9a45",
+      "verifiedTrace": "5d36fae3-2e04-59a1-b096-e19b725b764b"
+    },
+    {
+      "place": "Sector Baieta",
+      "number": "2",
+      "name": "O raspador",
+      "slot": 22,
+      "climbId": "0a9b2648-dc3c-5eee-ae89-49c65752c963",
+      "comparisonSha256": "adf4dfb82f6bf17f8a7445541da47009d02050203e0b532e8e0351db54b8d375",
+      "verifiedTrace": "9e5d99c2-c2cf-5dd6-b66d-ba0d2e2742a2"
+    },
+    {
+      "place": "Sector Baieta",
+      "number": "3",
+      "name": "A raspadinha",
+      "slot": 22,
+      "climbId": "b91496c2-ade6-5dab-ac58-29b7edb32f82",
+      "comparisonSha256": "1679d09d46bb6fabc22e341cd38c1058a2383b230f4eeb516e1eb425b15fee08",
+      "verifiedTrace": "a5919e64-1119-5797-af77-84a526f7770c"
+    },
+    {
+      "place": "Sector Baieta",
+      "number": "4",
+      "name": "Nadador-escalador",
+      "slot": 22,
+      "climbId": "aebe4056-fbfb-5122-a85b-61a71f637b30",
+      "comparisonSha256": "b7f8cf39b74eb9ba855e1da9da204f0a6dc0c59f0ed0ace3c3672e9fa09a67c7",
+      "verifiedTrace": "fad664ef-c7dd-59de-b972-372913078986"
+    },
+    {
+      "place": "Sector Baieta",
+      "number": "5",
+      "name": "Escalador-salvador",
+      "slot": 22,
+      "climbId": "116b3348-2fb9-5b88-aa75-d775cfd998df",
+      "comparisonSha256": "53efe431c49b11f564574780c14d0392e4400c027c71cd4b6b9233e09f7c98ba",
+      "verifiedTrace": "3d601c9e-0b77-5413-aea4-56d96c1fbce3"
+    },
+    {
+      "place": "Sector Baieta",
+      "number": "6",
+      "name": "Boulder da Baieta",
+      "slot": 23,
+      "climbId": "cc8f1c74-df7b-5841-a375-c9ccebc1629a",
+      "comparisonSha256": "4a308b88131f65fb1cedbe05615272cba547e2569cfe849b5e3a9a54255d3750",
+      "verifiedTrace": "34510dac-95a4-55b3-bb8c-d80c334602f3"
+    }
+  ],
+  "beforeOwnerReceipts": 735,
+  "afterOwnerReceipts": 743,
+  "newRevisionsOnExistingClimbs": 8,
+  "priorOwnerReceiptsPreserved": 735,
+  "documentary": {
+    "documented": 12,
+    "supplied": 12,
+    "received": 12,
+    "pending": 0,
+    "sourceUnresolved": 1,
+    "holds": 1
+  },
+  "confirmedDocumentaryPhotos": [
+    {
+      "climb": "Via da direita",
+      "climbId": "c6a73c37-c4d6-568a-a954-a10de9989208",
+      "slot": 26,
+      "sourceOriginal": "9fc24616f3c7bfd1c51b66c52bfa28b3ab5e68b213ea6fcece3f4e25dbc7c002",
+      "projectedSha256": "5771238d8e7f7064c434d85c35ef19c12e2a07bd55b699f8923a27dff393a1bf",
+      "bytes": 124815,
+      "ownerRevision": "b77ed56d-cfad-552c-b713-4b00a8407933"
+    },
+    {
+      "climb": "Normal",
+      "climbId": "c84dc52d-91c4-5c85-a744-acab6503a749",
+      "slot": 27,
+      "sourceOriginal": "843626bf22b4a848a3ae68118f39cd026a3c7137d4fddbdb001ab3ca33daf82a",
+      "projectedSha256": "18cb44f78de6367b5791c5c1e623a3e5a63474e734633e8e39bdb44898fcde51",
+      "bytes": 128965,
+      "ownerRevision": "af1c5421-08ec-5beb-9b88-5de26c7078ff"
+    },
+    {
+      "climb": "Transatlântica",
+      "climbId": "93142acf-42a1-5aa6-a2d0-10f05e7d5b3d",
+      "slot": 28,
+      "sourceOriginal": "530138f607ae39f015ad5c2ff121dedfeeb4d17bf6e74436e787d37852944283",
+      "projectedSha256": "8ea9ccc135027478ce8032808067c9c24f00c13d31eb3bb3a03adb186bd6ef5b",
+      "bytes": 127402,
+      "ownerRevision": "e6d75207-cff8-517a-8b45-a2501b42b4b1"
+    },
+    {
+      "climb": "Miradouro",
+      "climbId": "5d409715-392c-5a05-af73-7bd60e24f5fe",
+      "slot": 29,
+      "sourceOriginal": "4a0a2073f874bb6df38c4e35d55c1a7635a4e93b5e6fd06cdb4c2cf80a016974",
+      "projectedSha256": "0308d0d872d53088c7c7743f156e4dce762db4363dc873c6416a6e0af49a223c",
+      "bytes": 74000,
+      "ownerRevision": "4d666cee-4daa-59c8-8d02-ed442d5cc13d"
+    },
+    {
+      "climb": "Imaginária",
+      "climbId": "28752fa3-3def-5638-a9ad-24728735b44f",
+      "slot": 30,
+      "sourceOriginal": "5483d25d724252e2703bde00b87660b8d61784e99acd568ffa627f6abe7ce6f6",
+      "projectedSha256": "93946daf6664f56b8ebd669bce74dca6772c069e8822a9b16d0bf09dd3c3d71a",
+      "bytes": 82224,
+      "ownerRevision": "b7f0663d-33a0-5b20-92ff-719f0fd68087"
+    },
+    {
+      "climb": "Olhos tristes",
+      "climbId": "b017dd4c-fced-5f5d-a484-b7f0a50e6e53",
+      "slot": 32,
+      "sourceOriginal": "0287389af6e3f1eb3c8c5a02d488a6ba716f71191d0266bf1d4b4f91bca2ee6c",
+      "projectedSha256": "0287389af6e3f1eb3c8c5a02d488a6ba716f71191d0266bf1d4b4f91bca2ee6c",
+      "bytes": 60244,
+      "ownerRevision": "5ce692d9-0971-5825-8b3b-583ea88d0177"
+    },
+    {
+      "climb": "Normal",
+      "climbId": "c84dc52d-91c4-5c85-a744-acab6503a749",
+      "slot": 34,
+      "sourceOriginal": "f954bef5ed76e34ba6eaf8c62d5892b7e1f896d7205ce929b4ad069d9d8245c5",
+      "projectedSha256": "f954bef5ed76e34ba6eaf8c62d5892b7e1f896d7205ce929b4ad069d9d8245c5",
+      "bytes": 29750,
+      "ownerRevision": "af1c5421-08ec-5beb-9b88-5de26c7078ff"
+    },
+    {
+      "climb": "Palácio da lua",
+      "climbId": "2604e2a7-de45-557d-ab81-46fe54c7e375",
+      "slot": 35,
+      "sourceOriginal": "f7ea0cdf5858a195cf21dae741ff3297c592bbf9c71375592cc20a103f398444",
+      "projectedSha256": "f7ea0cdf5858a195cf21dae741ff3297c592bbf9c71375592cc20a103f398444",
+      "bytes": 21026,
+      "ownerRevision": "e2f6ee1e-304d-576c-9c50-2a64c9af0102"
+    },
+    {
+      "climb": "Lunática",
+      "climbId": "a389760a-9087-5b17-afdc-5088951d4b1d",
+      "slot": 36,
+      "sourceOriginal": "d098dde7620e8199b0834aa8ee4dd0c75299be4ac846760f8568ef55ea57485a",
+      "projectedSha256": "d098dde7620e8199b0834aa8ee4dd0c75299be4ac846760f8568ef55ea57485a",
+      "bytes": 24245,
+      "ownerRevision": "4849e1ad-14a9-5bbd-a3c4-8bacbf2b59a8"
+    },
+    {
+      "climb": "Palácio da lua",
+      "climbId": "2604e2a7-de45-557d-ab81-46fe54c7e375",
+      "slot": 37,
+      "sourceOriginal": "a4090568a1962ecb28fe7cf7aee2430de72508b0127c4948614562e94e0e9ca2",
+      "projectedSha256": "a4090568a1962ecb28fe7cf7aee2430de72508b0127c4948614562e94e0e9ca2",
+      "bytes": 27898,
+      "ownerRevision": "e2f6ee1e-304d-576c-9c50-2a64c9af0102"
+    },
+    {
+      "climb": "Palácio da lua",
+      "climbId": "2604e2a7-de45-557d-ab81-46fe54c7e375",
+      "slot": 38,
+      "sourceOriginal": "574ccb1a2aa804f4bf6b70d1cee33f6dc7708a4dbdf391e3d9981b1426bbfb34",
+      "projectedSha256": "574ccb1a2aa804f4bf6b70d1cee33f6dc7708a4dbdf391e3d9981b1426bbfb34",
+      "bytes": 28034,
+      "ownerRevision": "e2f6ee1e-304d-576c-9c50-2a64c9af0102"
+    },
+    {
+      "climb": "Palácio da lua",
+      "climbId": "2604e2a7-de45-557d-ab81-46fe54c7e375",
+      "slot": 39,
+      "sourceOriginal": "77a0488756858c49ec475b0fc47d45b581048a72d714cd002eaa6964fd67cd65",
+      "projectedSha256": "77a0488756858c49ec475b0fc47d45b581048a72d714cd002eaa6964fd67cd65",
+      "bytes": 24382,
+      "ownerRevision": "e2f6ee1e-304d-576c-9c50-2a64c9af0102"
+    }
+  ],
+  "historicalSketch": {
+    "sourceSlot": 5,
+    "historicalRowsBound": 13,
+    "unverifiedDrawings": 13
+  },
+  "missingGuideReceipts": [
+    {
+      "place": "Espinhaço",
+      "number": "1",
+      "name": "Cavalgar o tigre",
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "15",
+      "name": "Cuba livre",
+      "holds": [
+        "pending_work:line",
+        "pending_work:photograph"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "15.a",
+      "name": "Cuba livre (variante)",
+      "holds": [
+        "pending_work:line",
+        "pending_work:photograph"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "2",
+      "name": "Já não há heróis",
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "3",
+      "name": "Kamikaze",
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "6",
+      "name": "Tás-me cegando",
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "10",
+      "name": null,
+      "holds": [
+        "physical_rock_unresolved"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "11",
+      "name": null,
+      "holds": [
+        "physical_rock_unresolved"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "12",
+      "name": "Aresta do cão",
+      "holds": [
+        "physical_rock_unresolved"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "13",
+      "name": null,
+      "holds": [
+        "physical_rock_unresolved"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "2.1",
+      "name": null,
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "3.1",
+      "name": "Tornado",
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "3.2",
+      "name": null,
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "4.1",
+      "name": null,
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "5",
+      "name": null,
+      "holds": [
+        "pending_work:line"
+      ]
+    },
+    {
+      "place": "Moedinhas",
+      "number": "6",
+      "name": null,
+      "holds": [
+        "pending_work:line"
+      ]
+    }
+  ],
+  "cubaVariant": {
+    "climbId": "864a018e-e2d3-57d4-afe1-0f8bd2654d7b",
+    "received": false,
+    "sourceStages": [
+      [
+        6,
+        "blocked",
+        "named_exit_intermediate_pigment_connection_unverified"
+      ],
+      [
+        7,
+        "blocked",
+        "named_exit_paired_original_unverified"
+      ]
+    ],
+    "installedOpticalRuntime": [
+      "tesseract 5.5.0",
+      " leptonica-1.84.1"
+    ],
+    "sameSlot6CorrectReadingConfidence": {
+      "local": 87.274704,
+      "installed": 62.533993
+    },
+    "requiredConfidence": 75,
+    "reproduction": "Reran the exact URL gallery with the local reader, then sent the identical nine input PNG crops to the registered worker image. On slot 6 its one exact reading missed the confidence cutoff. Slot 7 passed on both versions. The other photo could not qualify its paired-original requirement alone."
+  },
+  "duplicateObservationSeconds": 71.06113285299944,
+  "duplicateStable": {
+    "version": true,
+    "owner": true,
+    "native": true,
+    "jobs": true,
+    "providerAttempts": true
+  },
+  "verifiedNativeRevisions": 388,
+  "modelAttempts": 0,
+  "formalGateEligible": false,
+  "privateResourcesClosed": 16,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-verified-documentary-and-26-climbs-2026-12-04.tar.gz",
+    "sha256": "ca4d43aacedd9e1fd0cb0ca64f07ed1083c6f5faee85c889928a78e6779c156f",
+    "bytes": 2512630,
+    "members": 78,
+    "memberManifestSha256": "9d820b0c80110369dbd4434ce16c0aa6fdcdd6c126ab71e6b8d733365af946d7",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}
