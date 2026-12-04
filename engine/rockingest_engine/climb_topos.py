@@ -33,7 +33,7 @@ def display_ready(receipt):
 def groups(values):
     result = {}
     for value in values:
-        if value.get('unavailable') or value['kind'] != 'PHOTO': continue
+        if value.get('unavailable') or value.get('documentary') or value['kind'] != 'PHOTO': continue
         group = result.setdefault(value['assetId'], {'subjects': set(), 'pages': set(), 'lines': {}, 'established': False})
         group['subjects'].add(value['subjectId'])
         group['pages'].update(value['sourcePages'])
