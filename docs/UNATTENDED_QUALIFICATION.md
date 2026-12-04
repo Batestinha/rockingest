@@ -313,6 +313,18 @@ The component test used controlled Platform and Catalog transports. Ordinary
 URL delivery and readback of these photographs remained unverified.
 [Source citations, transfer and retained replay evidence](evidence/cabo-espinhaco-documentary-component-2026-12-04.json).
 
+Palácio da lua also exposed a false completion. Its numbered photograph passed
+the independent drawing check, and the sector worker marked the climb complete
+while its accepted Rockexplorer record lacked all four action photographs.
+In an isolated PostgreSQL replay the repaired worker held the climb at zero
+and three photographs and completed it at four. When a later test revision
+removed a photograph, the completed job automatically reopened. A removal
+during an active check also triggered a new check. This replay used the
+retained receiver record for the original failure and controlled later
+revisions for the changes. The ordinary URL trial still had to deliver the
+photographs to Rockexplorer.
+[Receipt comparisons and durable worker transitions](evidence/cabo-espinhaco-documentary-publication-gate-2026-12-04.json).
+
 The first automatic website verifier accepted a damaged version of the
 Força na Verga 1 photograph. Restoring its printed 6b+ changed a 56 by
 28 pixel area and left the stored line, rendered line and native recording

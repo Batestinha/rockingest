@@ -1,0 +1,228 @@
+{
+  "scope": "Offline reproduction of ordinary sector completion, receipt matching and durable job wake-up in isolated PostgreSQL. Retained owner snapshot and accepted receipt. Controlled later heads and partial historical payload projection. No new Rockexplorer delivery or PDF/URL qualification run.",
+  "incumbent": "a0460d3453eefec2a37295dbdeeed098d9a67f8f",
+  "candidate": "b9f2d30dc923d71d3d981263009d1d566ea5c2bb",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "independentReferenceSha256": "db509f4deca1af579f4cba69c9fa5f15ee81e0f055ddb7befa7ec50e2654e644",
+  "climb": {
+    "name": "Palácio da lua",
+    "rock": "Bloco Superior",
+    "printedNumber": "5",
+    "retainedAcceptedHead": {
+      "id": "3b8c6742-b22c-4b6b-a14b-85e162e7c209",
+      "climbId": "2604e2a7-de45-557d-ab81-46fe54c7e375",
+      "through": "1130",
+      "complete": false,
+      "contract": "rocksuite.climb-receipt.v1",
+      "revision": 2,
+      "operation": "UPSERT",
+      "receivedAt": "2026-12-03T20:19:00.318Z",
+      "revisionId": "7af7fe23-0564-5e9a-91b5-3cde03c3f646",
+      "payloadSha256": "48b4ebf062b120c73069f23f8be5a999e79d407fea980d9617f4792522eac71c",
+      "schemaVersion": 1,
+      "idempotencyKey": "34b79bd8-b561-586a-a864-5d14d264cdeb"
+    },
+    "numberedPhotograph": {
+      "recordingSha256": "35c5d86b02310255b1cd96e54c926897adce0d921feb3915e1d00a7fead09516",
+      "nativeLineId": "2604e2a7-de45-557d-ab81-46fe54c7e375",
+      "semanticLayer": "efb2df89-f264-4bde-858f-56554de19311",
+      "appliedOperation": "3ea32bfb-1de7-4f84-b9c9-02873442dc12",
+      "verifiedLayerPixels": 4918,
+      "nativeDabs": 132,
+      "orderedTraceError": 3.86575,
+      "maxDabCenterToGuide": 3.21585,
+      "maxGuideToAttributedBrush": 4.00497,
+      "passed": true
+    },
+    "missingCaptionedOriginals": [
+      [
+        35,
+        "f7ea0cdf5858a195cf21dae741ff3297c592bbf9c71375592cc20a103f398444"
+      ],
+      [
+        37,
+        "a4090568a1962ecb28fe7cf7aee2430de72508b0127c4948614562e94e0e9ca2"
+      ],
+      [
+        38,
+        "574ccb1a2aa804f4bf6b70d1cee33f6dc7708a4dbdf391e3d9981b1426bbfb34"
+      ],
+      [
+        39,
+        "77a0488756858c49ec475b0fc47d45b581048a72d714cd002eaa6964fd67cd65"
+      ]
+    ]
+  },
+  "comparison": [
+    {
+      "case": "authentic_missing_four",
+      "previous": "completed",
+      "current": "blocked",
+      "documented": 4,
+      "received": 0,
+      "pending": 4,
+      "sourceUnresolved": 0,
+      "reason": "documentary_receiver_media_pending",
+      "retryOn": "publication_comparison"
+    },
+    {
+      "case": "missing_subject_caption",
+      "previous": "completed",
+      "current": "blocked",
+      "documented": 0,
+      "received": 0,
+      "pending": 0,
+      "sourceUnresolved": 1,
+      "reason": "documentary_source_media_unresolved",
+      "retryOn": "source_or_reader_change"
+    },
+    {
+      "case": "no_climb_photo_or_caption_hold",
+      "previous": "completed",
+      "current": "completed"
+    },
+    {
+      "case": "controlled_three_of_four",
+      "previous": "completed",
+      "current": "blocked",
+      "documented": 4,
+      "received": 3,
+      "pending": 1,
+      "sourceUnresolved": 0,
+      "reason": "documentary_receiver_media_pending",
+      "retryOn": "publication_comparison"
+    },
+    {
+      "case": "controlled_four_of_four",
+      "previous": "completed",
+      "current": "completed",
+      "documented": 4,
+      "received": 4,
+      "pending": 0,
+      "sourceUnresolved": 0
+    },
+    {
+      "case": "same_readback",
+      "previous": "completed",
+      "current": "completed",
+      "documented": 4,
+      "received": 4,
+      "pending": 0,
+      "sourceUnresolved": 0
+    },
+    {
+      "case": "later_head_lost_one_despite_old_inventory_success",
+      "previous": "completed",
+      "current": "blocked",
+      "documented": 4,
+      "received": 3,
+      "pending": 1,
+      "sourceUnresolved": 0,
+      "reason": "documentary_receiver_media_pending",
+      "retryOn": "publication_comparison"
+    },
+    {
+      "case": "controlled_wrong_caption",
+      "previous": "completed",
+      "current": "blocked",
+      "documented": 4,
+      "received": 3,
+      "pending": 1,
+      "sourceUnresolved": 0,
+      "reason": "documentary_receiver_media_pending",
+      "retryOn": "publication_comparison"
+    },
+    {
+      "case": "new_owner_head_without_ack",
+      "previous": "completed",
+      "current": "blocked",
+      "documented": 4,
+      "received": 0,
+      "pending": 4,
+      "sourceUnresolved": 0,
+      "reason": "documentary_receiver_media_pending",
+      "retryOn": "publication_comparison"
+    }
+  ],
+  "worker": {
+    "entryPoint": "rockingest_engine.source_imports.once",
+    "jobStates": [
+      {
+        "case": "real_worker_saw_all_four",
+        "state": "completed",
+        "attempts": 1,
+        "generation": "816"
+      },
+      {
+        "case": "external_removal_woke_completed_job",
+        "state": "ready",
+        "attempts": 0,
+        "generation": "817"
+      },
+      {
+        "case": "worker_saw_three",
+        "state": "blocked",
+        "attempts": 1,
+        "generation": "820"
+      },
+      {
+        "case": "restoration_woke_blocked_job",
+        "state": "ready",
+        "attempts": 0,
+        "generation": "822"
+      },
+      {
+        "case": "external_change_during_execution",
+        "state": "ready",
+        "attempts": 0,
+        "generation": "825"
+      },
+      {
+        "case": "stale_completion_did_not_commit",
+        "state": "ready",
+        "attempts": 0,
+        "generation": "825"
+      },
+      {
+        "case": "rescheduled_job_observed_removal",
+        "state": "blocked",
+        "attempts": 1,
+        "generation": "828"
+      },
+      {
+        "case": "worker_saw_restoration",
+        "state": "completed",
+        "attempts": 1,
+        "generation": "832"
+      }
+    ],
+    "receiptMutationDuringExecutionPreservedQueuedRecheck": true,
+    "unchangedReconciliationPreservedPostgresRowVersion": true
+  },
+  "targetedRegressions": {
+    "passed": 48,
+    "skipped": 0,
+    "seconds": 11.96
+  },
+  "initialObserverFailures": [
+    "Two captions without a climb exposed an optional-key error in the original observer.",
+    "The first ordinary-worker probe omitted the installed assembly bundle from its isolated namespace. Repeating with the pinned bundle exercised the real worker."
+  ],
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-documentary-publication-gate-2026-12-04.tar.gz",
+    "bytes": 40283,
+    "sha256": "51387b54c00a34f502302a1a09215f3922863fc14a46013830d1020dbac8456c",
+    "members": 26,
+    "memberManifestSha256": "2ff7fecab258d07789c344664f93e43d0e975e88ad6d244a3834916120d32357",
+    "dependsOn": {
+      "cabo-espinhaco-81-url-source-audit-2026-12-04.json": "265bce810f199a192f384d33170ac160bb3ccc4a4803a27108e21be73f59ecf3",
+      "cabo-espinhaco-documentary-component-2026-12-04.json": "fd43eb4a45402aec4b7c422211108a9cb5126c19b9cf0668c2e0b69538c76434"
+    },
+    "owner": "Rockingest engineering qualification",
+    "retention": "Retain with the Espinhaço source and the publication-gate regression until superseded by a complete qualification record and its audit retention period."
+  },
+  "observedGuideReceipts": 81,
+  "wholeSourcesQualified": 0
+}
