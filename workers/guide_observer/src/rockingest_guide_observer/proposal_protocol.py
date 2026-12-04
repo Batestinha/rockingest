@@ -109,7 +109,7 @@ def retry_of(value):
 
 def request(value):
     if (not isinstance(value,dict) or not {'contract','case','evidence'}<=value.keys() or
-            not value.keys()<={'contract','case','evidence','retryOf'} or value['contract']!=CONTRACT):
+            not value.keys()<={'contract','case','evidence','retryOf','physicalUpgradeOf'} or value['contract']!=CONTRACT):
         raise ValueError('proposal_request_invalid')
     retry_of(value)
     item = value['case']
@@ -187,10 +187,13 @@ def request(value):
                     {ref['itemKey'] for ref in refs}!={loc['captureItemKey']} or
                     len({ref['snapshot'] for ref in refs})!=1 or 'retryOf' in value):
         raise ValueError('proposal_website_assessment_scope_invalid')
+    if 'physicalUpgradeOf' in value and (
+            item['field']!=physical_rock.FIELD or identifier(value['physicalUpgradeOf'])!=value['physicalUpgradeOf']):
+        raise ValueError('proposal_physical_upgrade_identity_invalid')
     return item,refs
 
 
-def proposal_key(item, refs, *, legacy_historical=False):
+def proposal_key(item, refs, *, legacy_historical=False, legacy_physical=False):
     stable = {key:value for key,value in item.items() if key!='inventoryId'}
     if item['field'] in website_assessment.FIELDS:
         stable.pop('kind')
@@ -198,6 +201,8 @@ def proposal_key(item, refs, *, legacy_historical=False):
     identity = [CONTRACT,stable,sorted((ref['itemKey'],ref['evidenceId']) for ref in refs)]
     if item['field'] in website_assessment.FIELDS:
         identity.append(website_assessment.CONTRACT)
+    if item['field']==physical_rock.FIELD and not legacy_physical:
+        identity.append(physical_rock.STRATEGY)
     if not legacy_historical and item['field'] in historical_protocol.FIELDS:
         from . import historical_native
         identity.append(historical_native.CONTRACT)

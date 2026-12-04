@@ -37,6 +37,8 @@ def prompt(field):
 
 
 def schema(field):
+    if field==physical_rock.FIELD:
+        return physical_rock.SHEET_SCHEMA
     return {'type':'object','additionalProperties':False,'required':['observations'],
             'properties':{'observations':{'type':'array','items':{
                 'type':'object','additionalProperties':False,'required':['evidenceId','reading','detail'],
@@ -159,12 +161,8 @@ def context(case, manifest, records):
         else:
             data['sourceExcerpt'] = protocol.sanitized(json.dumps(record['websiteData'],ensure_ascii=False))
         originals.append(data)
-    context = {'question':FIELDS[case['field']],'sector':case['place'],'climb':case['name'],'number':case['number'],
-               'rock':(manifest.get('sourceProof') or {}).get('rockName'),'originals':originals}
-    if case['field']==physical_rock.FIELD:
-        panel = manifest['sourceProof']['panel']
-        context['numberedTraceScope'] = {key:panel[key] for key in ('pixels','panelBox','heading','number','legend','trace')}
-    return context
+    return {'question':FIELDS[case['field']],'sector':case['place'],'climb':case['name'],'number':case['number'],
+            'rock':(manifest.get('sourceProof') or {}).get('rockName'),'originals':originals}
 
 
 def rejected(reason, expected, *, submitted=None, checked=0, incomplete=False):
