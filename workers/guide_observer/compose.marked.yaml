@@ -1,0 +1,21 @@
+services:
+  proposals:
+    environment:
+      GUIDE_MARKED_DELIVERY_ORIGIN: ${GUIDE_MARKED_DELIVERY_ORIGIN:?Set the isolated marked producer origin}
+      GUIDE_MARKED_DELIVERY_TOKEN_FILE: /observer/delivery-token
+    volumes:
+      - type: bind
+        source: ${GUIDE_MARKED_DELIVERY_TOKEN_FILE:?Set the separate marked producer capability}
+        target: /observer/delivery-token
+        read_only: true
+        bind: {create_host_path: false, selinux: Z}
+
+  broker:
+    environment:
+      GUIDE_MARKED_BROKER_SIGNING_KEY_FILE: /broker/marked-signing-key
+    volumes:
+      - type: bind
+        source: ${GUIDE_MARKED_BROKER_SIGNING_KEY_FILE:?Set the private broker signing identity}
+        target: /broker/marked-signing-key
+        read_only: true
+        bind: {create_host_path: false, selinux: Z}

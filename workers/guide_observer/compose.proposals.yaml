@@ -1,0 +1,126 @@
+services:
+  proposals:
+    profiles: [guide-proposals]
+    image: ${GUIDE_OBSERVER_PYTHON_IMAGE:?Set a local Python 3.11+ image}
+    pull_policy: never
+    init: true
+    read_only: true
+    user: "${GUIDE_OBSERVER_UID:?Set the local observer UID}:${GUIDE_OBSERVER_GID:?Set the local observer GID}"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: "on-failure:5"
+    stop_grace_period: 35m
+    environment:
+      PYTHONPATH: /observer/lib
+    entrypoint: [python, -B, -m, rockingest_guide_observer.proposals]
+    command:
+      - --state
+      - /observer/state/holds.sqlite
+      - --control
+      - /observer/control
+      - --feed-origin
+      - ${GUIDE_OBSERVER_ORIGIN:?Set the isolated engine origin}
+      - --feed-token-file
+      - /observer/reader-token
+      - --broker-origin
+      - http://broker:4115
+      - --broker-token-file
+      - /observer/proposal-token
+      - --poll-seconds
+      - ${GUIDE_PROPOSAL_POLL_SECONDS:-30}
+      - --samples-per-section
+      - ${GUIDE_PROPOSAL_SAMPLES_PER_SECTION:-2}
+    volumes:
+      - ./src:/observer/lib:ro,z
+      - type: bind
+        source: ${GUIDE_OBSERVER_TOKEN_FILE:?Set the scoped read credential file}
+        target: /observer/reader-token
+        read_only: true
+        bind: {create_host_path: false, selinux: z}
+      - type: bind
+        source: ${GUIDE_PROPOSAL_TOKEN_FILE:?Set the scoped broker client token}
+        target: /observer/proposal-token
+        read_only: true
+        bind: {create_host_path: false, selinux: Z}
+      - type: bind
+        source: ${GUIDE_OBSERVER_STATE_DIR:?Set the private sidecar directory}
+        target: /observer/state
+        bind: {create_host_path: false, selinux: z}
+      - type: bind
+        source: ${GUIDE_OBSERVER_CONTROL_DIR:?Set the operator-initialized pause directory}
+        target: /observer/control
+        read_only: true
+        bind: {create_host_path: false, selinux: z}
+    networks: [reader, inference]
+
+  broker:
+    profiles: [guide-proposals]
+    image: ${GUIDE_BROKER_NATIVE_IMAGE:?Set a local pinned native-client engine image}
+    pull_policy: never
+    init: true
+    read_only: true
+    user: "0:0"
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_READ_SEARCH, KILL, SETGID, SETUID]
+    security_opt:
+      - no-new-privileges:true
+      - "seccomp=${GUIDE_BROKER_SECCOMP_PROFILE:?Set the approved native controller seccomp policy}"
+    pids_limit: 128
+    mem_limit: 1536m
+    cpus: ${GUIDE_BROKER_CPUS:-1.0}
+    restart: "on-failure:5"
+    stop_grace_period: 35m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=256m,mode=1777
+    environment:
+      PYTHONPATH: /observer/lib:/app/engine:/app/adapters:/app/readers
+      GUIDE_PROPOSAL_BROKER_CONFIG_FILE: /broker/config.json
+      HOME: /tmp/controller
+      GUIDE_BROKER_CONTROL_DIR: /observer/control
+      CODEX_CHILD_UID: "62010"
+      CODEX_CHILD_GID: "62010"
+    entrypoint: [python, -B, -m, rockingest_engine.guide_proposal_broker]
+    command: [serve, --host, 0.0.0.0, --port, "4115", --control, /observer/control]
+    volumes:
+      - ./src:/observer/lib:ro,z
+      - ../../engine/rockingest_engine/guide_proposal_broker.py:/app/engine/rockingest_engine/guide_proposal_broker.py:ro,z
+      - type: bind
+        source: ${GUIDE_OBSERVER_CONTROL_DIR:?Set the operator-initialized pause directory}
+        target: /observer/control
+        read_only: true
+        bind: {create_host_path: false, selinux: z}
+      - type: bind
+        source: ${GUIDE_OBSERVER_TOKEN_FILE:?Set the scoped read credential file}
+        target: /observer/reader-token
+        read_only: true
+        bind: {create_host_path: false, selinux: z}
+      - type: bind
+        source: ${GUIDE_BROKER_CONFIG_FILE:?Set the broker-only configuration}
+        target: /broker/config.json
+        read_only: true
+        bind: {create_host_path: false, selinux: Z}
+      - type: bind
+        source: ${GUIDE_BROKER_COMMISSIONED_FILE:?Set the commissioned policy projection}
+        target: /broker/commissioned.json
+        read_only: true
+        bind: {create_host_path: false, selinux: Z}
+      - type: bind
+        source: ${GUIDE_BROKER_NATIVE_CREDENTIAL_DIR:?Set the exact admitted native credential directory}
+        target: /broker/native-credentials
+        bind: {create_host_path: false, selinux: Z}
+      - type: bind
+        source: ${GUIDE_BROKER_STATE_DIR:?Set the separate private broker journal directory}
+        target: /broker/state
+        bind: {create_host_path: false, selinux: Z}
+    networks:
+      reader: {}
+      inference: {}
+      provider:
+        gw_priority: 1
+
+networks:
+  inference:
+    internal: true
+  provider:
+    external: true
+    name: ${GUIDE_BROKER_PROVIDER_NETWORK:?Set the authorized provider egress network}
