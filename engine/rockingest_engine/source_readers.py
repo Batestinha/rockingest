@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from . import blobs, capture, climb_assembly, operation_modes, source_appearances
 from .db import connect, foreground_unit
@@ -53,17 +53,40 @@ def sections(archive, manifest):
 
 
 def companion(db, sha, manifest):
+    from .website_map_topo import SHA256, SUPPLEMENT
+
     source_sha=manifest['sourceArchiveSha256']
-    if manifest['schema']=='rockingest.linked-map-capture.v1':
-        role='linkedMap'
-    else:
-        role='gallery'
+    role={'rockingest.linked-map-capture.v1':'linkedMap','rockingest.cabo-gallery-supplement.v1':'gallery',
+          SUPPLEMENT:'linkedMapTopo'}[manifest['schema']]
+    if role=='linkedMapTopo' and (not isinstance(source_sha,str) or not SHA256.fullmatch(source_sha) or
+            not isinstance(manifest.get('sectorPage'),str) or len(manifest['sectorPage'])>4096):
+        return 'blocked',{'reason':'linked_map_topo_invalid_receipt','retryOn':'source_or_reader_change'}
     parents=db.execute('SELECT id,source_id FROM versions WHERE sha256=%s AND current',(source_sha,)).fetchall()
     if not parents:
         return 'blocked',{'reason':'companion_source_missing','sourceSha256':source_sha,'retryOn':'source_capture'}
+    if role=='linkedMapTopo':
+        section = manifest['sectorPage']
+        for parent in parents:
+            collision = db.execute("""SELECT 1 FROM units WHERE version_id=%s AND kind='source_capture_companion'
+                AND input->>'role'='linkedMapTopo' AND input->>'section'=%s AND input_key<>%s LIMIT 1""",
+                (parent['id'],section,sha)).fetchone()
+            if collision:
+                return 'blocked',{'reason':'linked_map_topo_supplement_conflicting_capture','retryOn':'source_or_reader_change'}
+        from .website_map_capture import frozen_companions
+        try:
+            with ZipFile(blobs.path(source_sha)) as archive:
+                original = json_member(archive,'manifest.json')
+                sectors,_,_ = sections(archive,original)
+                # Admit against the parent's actual frozen map and page links
+                # before attaching a unit to the active website import.
+                frozen_companions(archive,original,source_sha,sectors,topo_supplements={section:sha})
+        except (BadZipFile,KeyError,OSError,TypeError,ValueError) as error:
+            detail = str(error)
+            reason = detail if detail.startswith('linked_map_topo_') else 'linked_map_topo_invalid_supplement'
+            return 'blocked',{'reason':reason,'retryOn':'source_or_reader_change'}
     for parent in parents:
         data={'role':role,'sha256':sha,'sourceSha256':source_sha}
-        if role=='linkedMap':
+        if role in ('linkedMap','linkedMapTopo'):
             data['section']=manifest['sectorPage']
         foreground_unit(db,parent['id'],'source_capture_companion',sha,data)
         submit_current(db,parent['source_id'])
@@ -76,7 +99,7 @@ def section_companions(archive, manifest, urls, companions):
     result={url:{} for url in urls}
     for item in companions:
         role=item['role']
-        if role=='linkedMap':
+        if role in ('linkedMap','linkedMapTopo'):
             matches=[item['section']] if item['section'] in result else []
         else:
             with ZipFile(blobs.path(item['sha256'])) as extra:
@@ -144,9 +167,10 @@ def run(job):
         if row['media_type']!='application/zip':
             return 'blocked',{'reason':'unsupported_source_format','mediaType':row['media_type'],'retryOn':'reader_change'}
         from .website_map_capture import frozen_companions
+        from .website_map_topo import SUPPLEMENT
         with ZipFile(path) as archive:
             manifest=json_member(archive,'manifest.json')
-            if manifest.get('schema') in ('rockingest.linked-map-capture.v1','rockingest.cabo-gallery-supplement.v1'):
+            if manifest.get('schema') in ('rockingest.linked-map-capture.v1','rockingest.cabo-gallery-supplement.v1',SUPPLEMENT):
                 with connect() as db:
                     return companion(db,sha,manifest)
             if manifest.get('recipe')!=WEBSITE:
@@ -154,7 +178,9 @@ def run(job):
             sectors,overviews,catalogue=sections(archive,manifest)
             urls=sorted(sectors)
             companions=section_companions(archive,manifest,urls,data.get('companions',[]))
-            for section, frozen in frozen_companions(archive,manifest,sha,sectors).items():
+            topo_supplements={section:values.pop('linkedMapTopo') for section,values in companions.items()
+                              if 'linkedMapTopo' in values}
+            for section, frozen in frozen_companions(archive,manifest,sha,sectors,topo_supplements=topo_supplements).items():
                 hold = frozen.get('linkedMapHold')
                 if hold and hold['code']=='linked_map_acquisition_failed' and 'linkedMap' in companions[section]:
                     continue

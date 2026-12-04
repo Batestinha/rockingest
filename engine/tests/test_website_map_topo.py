@@ -3,14 +3,15 @@ from io import BytesIO
 import json
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 import httpx
 from PIL import Image
 
-from rockingest_engine import blobs, capture, source_web_capture, website_map_capture, website_map_topo
+from rockingest_engine import blobs, capture, source_readers, source_web_capture, website_map_capture, website_map_topo
 from rockingest_engine.db import canonical
+from rockingest_engine.web_inventory import RECIPE
 from test_website_map_capture import ENGLISH, FINAL, MAP_ID, PRIMARY, VERSION, link
 
 
@@ -110,6 +111,48 @@ class MapTopoAcquisitionTests(unittest.TestCase):
             companion = website_map_capture.frozen_companions(archive,manifest,source_sha,{PRIMARY:[PRIMARY,ENGLISH]})[PRIMARY]
         with ZipFile(blobs.path(companion['linkedMap'])) as archive:
             self.assertEqual(json.loads(archive.read('manifest.json'))['topoImages'],[source])
+            self.assertEqual(archive.read('sha256/'+source['sha256']),original)
+
+    def test_typed_late_capture_uses_the_ordinary_companion_and_frozen_map(self):
+        docs = self.documents()
+        raw_map = map_bytes(marker(URL))
+        with patch.object(capture,'fetch',side_effect=[{'url':FINAL,'data':raw_map},
+                    capture.CaptureError('linked_map_topo_invalid_image',3600)]):
+            [linked],_ = website_map_capture.freeze(docs,VERSION,self.cached)
+        original = {'recipe':RECIPE,'documents':docs,'originals':[],'linkedMaps':[linked]}
+        members={linked['sha256'],*(item['inventory'] for item in docs),*(page['htmlSha256'] for page in linked['pages'])}
+        source = blobs.bundle(canonical(original),members)
+        image = png()
+        image_sha = blobs.put(image)
+        mark = next(website_map_topo.placemarks(website_map_capture.kml_root(raw_map)))[0]
+        receipt = {'marker':mark,'requestedUrl':URL,'finalUrl':FINAL_IMAGE,'capturedAt':'2026-12-04T18:52:36Z',
+                   'sha256':image_sha,'bytes':len(image),'pixels':[16,12],'media':'image/png'}
+        attachment = {'schema':website_map_topo.SUPPLEMENT,'sourceArchiveSha256':source,'sectorPage':PRIMARY,
+                      'mapSha256':linked['sha256'],'images':[receipt]}
+        supplement = blobs.bundle(canonical(attachment),[image_sha])
+        db = Mock()
+        db.execute.return_value.fetchall.return_value = [{'id':VERSION,'source_id':'source-test'}]
+        db.execute.return_value.fetchone.return_value = None
+        with (patch.object(source_readers,'foreground_unit') as unit,patch.object(source_readers,'submit_current'),
+              patch.object(source_readers,'sections',return_value=({PRIMARY:[PRIMARY,ENGLISH]},[],[])),
+              patch.object(capture,'fetch',side_effect=AssertionError('went online'))):
+            self.assertEqual(source_readers.companion(db,supplement,attachment),('completed',{'attachedTo':[VERSION]}))
+            registration = unit.call_args.args[-1]
+            self.assertEqual(registration['role'],'linkedMapTopo')
+            wrong = {**attachment,'images':[{**receipt,'marker':{**mark,'ordinal':2}}]}
+            wrong_sha = blobs.bundle(canonical(wrong),[image_sha])
+            self.assertEqual(source_readers.companion(db,wrong_sha,wrong)[1]['reason'],
+                             'linked_map_topo_supplement_placement_mismatch')
+            unit.assert_called_once()
+            with ZipFile(blobs.path(source)) as archive:
+                scoped = source_readers.section_companions(archive,original,[PRIMARY],[registration])
+                [handoff] = website_map_capture.frozen_companions(archive,original,source,{PRIMARY:[PRIMARY,ENGLISH]},
+                    topo_supplements={PRIMARY:scoped[PRIMARY]['linkedMapTopo']}).values()
+            with ZipFile(blobs.path(handoff['linkedMap'])) as archive:
+                result = json.loads(archive.read('manifest.json'))
+                self.assertEqual(result['topoImageHolds'],[])
+                self.assertEqual(archive.read('sha256/'+result['sha256']),raw_map)
+                self.assertEqual(archive.read('sha256/'+result['topoImages'][0]['sha256']),image)
 
     def test_cluster_unmatched_caption_and_competing_placements_do_not_download(self):
         cases = [(map_bytes(marker(URL,FINAL_IMAGE)),'linked_map_topo_multiple_images',LEGEND,'Boulder'),

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import hashlib
 from io import BytesIO
 import math
+import re
 from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
@@ -19,6 +20,8 @@ MAX_SOURCE_IMAGES = 12
 MAX_ROUTES = 64
 MAX_DESCRIPTIONS = 128
 MAX_HOLDS = 16
+SUPPLEMENT = 'rockingest.linked-map-topo-supplement.v1'
+SHA256 = re.compile(r'[0-9a-f]{64}\Z')
 
 
 def roster(caption):
@@ -145,9 +148,9 @@ def candidates(root, docs):
     return accepted,holds
 
 
-def download(url):
-    response = capture.fetch(url,image_limit=MAX_BYTES)
-    data = response.get('data',b'')
+def image_frame(data):
+    if not 0 < len(data) <= MAX_BYTES:
+        raise capture.CaptureError('linked_map_topo_invalid_member_size',3600)
     try:
         with Image.open(BytesIO(data),formats=('JPEG','PNG','WEBP')) as photo:
             w,h = photo.size
@@ -157,5 +160,33 @@ def download(url):
             photo.verify()
     except (UnidentifiedImageError, OSError, SyntaxError, Image.DecompressionBombError) as error:
         raise capture.CaptureError('linked_map_topo_invalid_image',3600) from error
+    return [w,h],media
+
+
+def checked_image(archive, receipt):
+    """Reopen the original bytes and validate the claimed media and native frame."""
+    sha = receipt.get('sha256')
+    if not isinstance(sha,str) or not SHA256.fullmatch(sha):
+        raise ValueError('linked_map_topo_invalid_digest')
+    name = 'sha256/'+sha
+    member = archive.getinfo(name)
+    if type(receipt.get('bytes')) is not int or member.file_size != receipt['bytes'] or not 0 < member.file_size <= MAX_BYTES:
+        raise ValueError('linked_map_topo_invalid_member_size')
+    data = archive.read(member)
+    if hashlib.sha256(data).hexdigest()!=sha:
+        raise ValueError('linked_map_topo_original_digest_mismatch')
+    try:
+        pixels,media = image_frame(data)
+    except capture.CaptureError as error:
+        raise ValueError(error.code) from error
+    if pixels!=receipt.get('pixels') or media!=receipt.get('media'):
+        raise ValueError('linked_map_topo_original_frame_mismatch')
+    return data
+
+
+def download(url):
+    response = capture.fetch(url,image_limit=MAX_BYTES)
+    data = response.get('data',b'')
+    pixels,media = image_frame(data)
     return {'finalUrl':response['url'],'capturedAt':datetime.now(timezone.utc).isoformat(),
-            'sha256':blobs.put(data),'bytes':len(data),'pixels':[w,h],'media':media}
+            'sha256':blobs.put(data),'bytes':len(data),'pixels':pixels,'media':media}
