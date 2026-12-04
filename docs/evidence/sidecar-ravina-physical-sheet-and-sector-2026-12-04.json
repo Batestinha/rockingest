@@ -1,0 +1,150 @@
+{
+  "source": "Ravina do Abrigo",
+  "kind": "Read-only private physical-surface study and independent sector-source check",
+  "date": "2026-12-04",
+  "sealedReader": "3443ac088183d03c40fb73928d215c12bb2c31b9",
+  "sourceArchiveSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+  "photo": {
+    "sha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+    "pixels": [
+      720,
+      540
+    ],
+    "distinctPhotoOriginalsForTwoEligibleClimbs": 1
+  },
+  "previousStudy": {
+    "source": "sidecar-ravina-physical-surface-2026-12-04.json",
+    "eligible": 2,
+    "usable": 0
+  },
+  "ordinaryRead": {
+    "sectorCoverageItems": 77,
+    "pagesRead": 4,
+    "sameSignedInputsAsPreviousStudy": true,
+    "predeclaredIndependentReference": "f6305e4d98f4bf4bb59a3e0a44aae869d7eab076a518bddae48410eb0c7d560c"
+  },
+  "provider": {
+    "model": "gpt-6.1-sol",
+    "provider": "openai",
+    "accessType": "subscription",
+    "reasoningSettings": {
+      "reasoning.effort": "high"
+    }
+  },
+  "selection": "One commissioned subscription route for this bounded study. The crop contract supplied the prechecked trace, a route number, its panel and the linked source row identities.",
+  "actualReadings": {
+    "13": {
+      "climb": "Sultão do Swing",
+      "nativeStatus": "physical_rock_scope_partial",
+      "independentImageExplanation": "not_attempted",
+      "sourceTracePoints": 0,
+      "sourceCatalogueRows": 1,
+      "ownerDisposition": "refused"
+    },
+    "14": {
+      "climb": "Revelação",
+      "nativeStatus": "website_assessment_observed",
+      "independentImageExplanation": "passed",
+      "sourceTracePoints": 18,
+      "sourceCatalogueRows": 2,
+      "ownerDisposition": "refused",
+      "receiptSha256": "6a7bb7b52b70218ca17aa01c2bec4f86cff0180ea7867bbe413aedbf551c1ff2"
+    },
+    "15": {
+      "climb": "Gendarme",
+      "nativeStatus": "provider_unavailable",
+      "independentImageExplanation": "unavailable",
+      "sourceTracePoints": 25,
+      "sourceCatalogueRows": 1,
+      "ownerDisposition": "refused",
+      "receiptSha256": "cffe2268358a78c02c0bb1bba13a868814be477fab7adfd333a6d92e8613778e"
+    }
+  },
+  "perHoldKind": {
+    "surfaceAlongSuppliedTrace": {
+      "eligible": 2,
+      "attempted": 2,
+      "responses": 1,
+      "correctAgainstOriginal": 1,
+      "incorrectAgainstOriginal": 0,
+      "unavailable": 1,
+      "correctOutOfReturned": "1/1",
+      "usableOutOfEligible": "1/2"
+    },
+    "incompleteTraceControl": {
+      "questions": 1,
+      "correctlyParkedWithoutModel": 1
+    }
+  },
+  "groundedObservation": "The cyan line labelled 14 lies on the same gray face from the common lower start to its endpoint. The original photograph confirms the answer. The publisher rows were deterministically rebound as context. The model was never asked to infer a geographic position.",
+  "unavailableReason": "agent_subscription_unavailable",
+  "modelCalls": {
+    "visionAndStructuredCanary": 1,
+    "nativeProposalAttempts": 2,
+    "extraAttemptsAfterReplay": 0
+  },
+  "owner": {
+    "receiptsBefore": 0,
+    "receiptsAfter": 0,
+    "totalGuidebookClimbs": 16,
+    "publishedMarks": 0,
+    "historicalApproachProofsAtBothBoundaries": 2
+  },
+  "sectorReadback": {
+    "climb": "Linha de tiro",
+    "rock": "Placa do ricochete",
+    "readerCommit": "fda9ef0873a14ac38f59511a1551d30293c0b9fa",
+    "originals": 9,
+    "sourcePages": 2,
+    "images": 6,
+    "linkedKml": 1,
+    "previousSignedScope": "6ab8f8d233254093099a36092467ab453993c48887c43fa64e223e5f01702efa",
+    "previousScopeReconstructed": "6ab8f8d233254093099a36092467ab453993c48887c43fa64e223e5f01702efa",
+    "currentScopedDigest": "73cbaec6bcfacc198fba54ecdcce7a69fd5786fc9529aa2ba3567476a73d6d0a",
+    "distinctCoordinateSignals": 4,
+    "attributableToCliff": 0,
+    "linkedMap": {
+      "scope": "sector_access",
+      "markers": [
+        "Ravina do Abrigo",
+        "Parking Ravina Abrigo"
+      ],
+      "lines": [
+        "Acesso Ravina do Abrigo"
+      ],
+      "features": {
+        "Point": 2,
+        "LineString": 1,
+        "Polygon": 0,
+        "GroundOverlay": 0,
+        "ScreenOverlay": 0,
+        "NetworkLink": 0
+      }
+    },
+    "originalPublisherMapsIdentified": 0,
+    "withheldComponents": [
+      "sector_capture_missing_image",
+      "sector_capture_missing_image",
+      "sector_capture_missing_placemark_image"
+    ],
+    "existingOwnerHolds": [
+      "pending_work:location",
+      "container_map_assessment_pending:8be11382-437e-50d4-a26b-587c4b523fc8"
+    ],
+    "verification": "Positive geographic-map and named-cliff coordinate controls passed. Cross-sector map and adjacent-cliff controls stayed out. This sector inventory does not satisfy the installed whole-source absence verifier."
+  },
+  "retainedEvidence": {
+    "file": "rockingest-ravina-physical-sheet-and-sector-evidence-2026-12-04.tar.gz",
+    "sha256": "2f221144a5a9ac8c8a14aafc4c83f4a44a378b8af9183325b786daddcf7aad95",
+    "bytes": 2420616,
+    "members": 26,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "While this evidence supports the source qualification record."
+  },
+  "qualification": {
+    "engineeringTrial": true,
+    "newOwnerDeliveries": 0,
+    "fullGuidePassed": false,
+    "frozen48HourTrialStarted": false
+  }
+}
