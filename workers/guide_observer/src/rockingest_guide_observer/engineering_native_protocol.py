@@ -10,6 +10,7 @@ from .__main__ import SHA, packed
 
 CONTRACT = 'rockingest.reader-engineering-native.v1'
 PATH = '/guide-engineering/v1/candidate'
+ROUTING_PATH = '/guide-engineering/v1/routes'
 MAX_BODY = 768*1024
 MAX_READERS = 8
 MAX_READER_BYTES = 48*1024
@@ -97,8 +98,11 @@ def reference_id(ref):
 
 
 def request_key(value):
-    return digest([CONTRACT,value['baseline'],value['format'],value['primaryWorkId'],value['holds'],
-        [(item['path'],item['sha256']) for item in value['readers']],[reference_id(ref) for ref in value['refs']]])
+    core = [CONTRACT,value['baseline'],value['format'],value['primaryWorkId'],value['holds'],
+        [(item['path'],item['sha256']) for item in value['readers']],[reference_id(ref) for ref in value['refs']]]
+    if 'routeEpoch' in value:
+        core += [value['routeEpoch'],[hexsum(ref['capability'].encode()) for ref in value['refs']]]
+    return digest(core)
 
 
 def valid_uuid(value):
@@ -109,7 +113,12 @@ def valid_uuid(value):
 
 
 def parse_request(gate,value):
-    if (not fields(value,'contract key baseline format primaryWorkId holds readers refs') or
+    keys = 'contract key baseline format primaryWorkId holds readers refs'
+    if isinstance(value,dict) and 'routeEpoch' in value:
+        if not matches(SHA,value['routeEpoch']):
+            raise ValueError('reader_model_route_epoch_invalid')
+        keys += ' routeEpoch'
+    if (not fields(value,keys) or
             value['contract']!=CONTRACT or not matches(OID,value['baseline']) or
             not matches(SHA,value['primaryWorkId']) or not matches(SHA,value['key'])):
         raise ValueError('reader_model_request_invalid')

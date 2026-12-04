@@ -21,6 +21,16 @@ GATE_CONTRACT = 'rockingest.reader-engineering-gate.v1'
 FORMATS = frozenset(('numbered_pdf', 'website'))
 OID = re.compile(r'(?:[a-f0-9]{40}|[a-f0-9]{64})\Z')
 WORKER = re.compile(r'[a-zA-Z0-9_-]{1,64}\Z')
+NATIVE_PREREQUISITES = {
+    'scoped_source_evidence_unavailable':'evidence',
+    'source_evidence_changed_before_dispatch':'evidence',
+    'source_evidence_changed_before_audit':'evidence',
+    'source_evidence_changed_before_replay':'evidence',
+    'reader_baseline_metadata_invalid':'baseline',
+    'reader_baseline_file_size_limit':'baseline',
+    'reader_baseline_format_unavailable':'baseline',
+    'native_reader_attempt_unavailable':'routing',
+}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS intake (singleton INTEGER PRIMARY KEY CHECK(singleton=1), after_key TEXT NOT NULL);
 INSERT OR IGNORE INTO intake VALUES(1,'');
@@ -35,6 +45,8 @@ CREATE TABLE IF NOT EXISTS work_profiles (
  work_id TEXT PRIMARY KEY REFERENCES work(id), triage TEXT NOT NULL, group_id TEXT,
  linked_work TEXT REFERENCES work(id));
 CREATE INDEX IF NOT EXISTS engineering_group ON work_profiles(group_id,triage,work_id);
+CREATE TABLE IF NOT EXISTS work_wait (
+ work_id TEXT PRIMARY KEY REFERENCES work(id), until_at INTEGER NOT NULL, attempts INTEGER NOT NULL, reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS events (
  sequence INTEGER PRIMARY KEY AUTOINCREMENT, work_id TEXT NOT NULL REFERENCES work(id),
  at INTEGER NOT NULL, kind TEXT NOT NULL, details TEXT NOT NULL);
@@ -222,10 +234,12 @@ def claim(db, ledger, worker, now, lease):
         candidates = db.execute("""SELECT w.* FROM work w JOIN work_profiles p ON p.work_id=w.id
             WHERE w.available=1 AND p.triage='reader_ready' AND
               (w.state='queued' OR (w.state='claimed' AND w.lease_until<=?)) AND NOT EXISTS (
+                SELECT 1 FROM work_wait delay WHERE delay.work_id=w.id AND delay.until_at>?) AND NOT EXISTS (
                 SELECT 1 FROM work_profiles peer JOIN work busy ON busy.id=peer.work_id
                 WHERE peer.group_id=p.group_id AND peer.triage='reader_ready' AND busy.available=1
                   AND busy.state='claimed' AND busy.lease_until>?)
-            ORDER BY w.first_seen,w.id LIMIT 32""",(now,now)).fetchall()
+            ORDER BY EXISTS (SELECT 1 FROM work_profiles peer JOIN work_wait delay ON delay.work_id=peer.work_id
+                WHERE peer.group_id=p.group_id AND delay.until_at>?),w.first_seen,w.id LIMIT 32""",(now,now,now,now)).fetchall()
         for item in candidates:
             seen = current(ledger,item['hold_key'])
             if seen is None:
@@ -310,12 +324,15 @@ def declared_targets(db, ledger, work_id, declaration, affected):
 def submit(db, ledger, request, now):
     base = 'contract workId claimant generation offerSha256 outcome'
     outcome = request.get('outcome') if isinstance(request,dict) else None
-    extras = {'no_code':'reason','candidate':'changes affected'}
+    prerequisite = request.get('nativePrerequisite') if isinstance(request,dict) else None
+    extras = {'no_code':'reason nativePrerequisite' if prerequisite is not None else 'reason','candidate':'changes affected'}
     if (not isinstance(outcome,str) or outcome not in extras or not fields(request,f'{base} {extras[outcome]}') or
             request['contract']!=CONTRACT or not matches(SHA,request['workId']) or
             not matches(SHA,request['offerSha256']) or not matches(WORKER,request['claimant']) or
             type(request['generation']) is not int or request['generation']<1 or
-            outcome=='no_code' and not matches(WORKER,request['reason'])):
+            outcome=='no_code' and not matches(WORKER,request['reason']) or prerequisite is not None and (
+                not fields(prerequisite,'kind basis') or NATIVE_PREREQUISITES.get(request['reason'])!=prerequisite['kind'] or
+                not matches(SHA,prerequisite['basis']))):
         raise EngineeringError('submission_invalid')
     work_id, request_sha = request['workId'],digest(request)
     with transaction(db):
@@ -347,9 +364,32 @@ def submit(db, ledger, request, now):
                 event(db,other['workId'],now,'linked_candidate',{'workId':work_id,'submissionSha256':request_sha})
         else:
             result.update(reason=request['reason'],reviewStatus='no_code')
+            if prerequisite is not None:
+                result['nativePrerequisite'] = prerequisite
         db.execute('UPDATE work SET state=?,submission=? WHERE id=?',(outcome,packed(result),work_id))
+        db.execute('DELETE FROM work_wait WHERE work_id=?',(work_id,))
         event(db,work_id,now,outcome,result)
         return result
+
+
+def defer(db, offer, now, reason):
+    """Release a fenced claim with bounded delay while other work can proceed."""
+    if not matches(WORKER,reason):
+        raise EngineeringError('work_deferral_invalid')
+    with transaction(db):
+        work_id = offer['workId']
+        released = db.execute("""UPDATE work SET state='queued',claimant=NULL,lease_until=NULL,offer=NULL
+            WHERE id=? AND state='claimed' AND claimant=? AND generation=? AND lease_until>?""",
+            (work_id,offer['claimant'],offer['generation'],now))
+        if not released.rowcount:
+            raise EngineeringError('claim_expired_or_replaced')
+        prior = db.execute('SELECT attempts,reason FROM work_wait WHERE work_id=?',(work_id,)).fetchone()
+        attempt = prior['attempts']+1 if prior is not None and prior['reason']==reason else 1
+        due = now+min(600,30*2**min(attempt,5))
+        db.execute('''INSERT INTO work_wait VALUES(?,?,?,?) ON CONFLICT(work_id) DO UPDATE SET
+            until_at=excluded.until_at,attempts=excluded.attempts,reason=excluded.reason''',(work_id,due,attempt,reason))
+        event(db,work_id,now,'native_prerequisite_delayed',{'retryAt':due,'attempt':attempt,'reason':reason})
+        return {'workId':work_id,'outcome':'deferred','reviewStatus':'pending_prerequisite','reason':reason,'retryAt':due}
 
 
 def replay(db, after, limit, work_id=None):

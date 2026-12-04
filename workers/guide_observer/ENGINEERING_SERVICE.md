@@ -75,6 +75,8 @@ configured remote. Mount a pinned copy of `engineering_gate.py` and give the
 consumer a checker-owned JSON scope projection. It is an array of objects
 with `scope`, `sourceId`, `editionId`, `originalSha256`, `section` and `format`.
 It supplies exact independent sector IDs without reference or answer files.
+Publish updates by atomically replacing the scope projection. The consumer
+reloads it while running and reopens prior scope blocks for new exact matches.
 Run the consumer under a supervisor with a stable worker name and state path.
 
 ```sh
@@ -101,8 +103,9 @@ private JSON file with these keys.
 | `callSeconds`, `outputTokens`, `dailyAttempts` | Explicit per-call deadline, per-call output cap, and daily attempt cap. |
 
 Use the commissioned `routing.tasks.parser_repair` configuration. The broker
-keeps configured order within subscription preference and requires a fresh
-vision canary for the exact reader-edit schema and native route generation.
+uses the native proposal broker's OpenAI and Claude peer ordering and puts
+Grok last among the admitted subscriptions. It requires a fresh vision
+canary for the exact reader-edit schema and native route generation.
 Shared paid API budget reservation is unavailable to this adapter. The
 provider sees only the allowlisted base readers, the target descriptions,
 and bounded source readbacks. The broker reopens scoped originals before and
@@ -118,7 +121,13 @@ was lost, the ledger records `native_attempt_unconfirmed` for review. Use
 `replay` for retained outcomes, or `candidate WORK_ID` to export the exact
 normalized handoff to the independent checker. Missing independent scope,
 unavailable evidence and conclusive no-code outcomes are recorded on the
-work item.
+work item. A changed source evidence binding, pinned baseline, or admitted
+native route can reopen the corresponding prerequisite block, with up to
+three such recoveries per work item. Unchanged prerequisites produce no new
+claims. Source transport deferrals release the affected lease so another
+group can progress. Confirmed no-code readings and uncertain native attempts
+remain in the ledger for review. Each recovery preserves the original age and
+the previous outcome.
 
 ## Independent result and review branch
 

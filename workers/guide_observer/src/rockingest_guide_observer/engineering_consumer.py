@@ -26,9 +26,15 @@ JOURNAL = '''CREATE TABLE IF NOT EXISTS native_runs (
     candidate TEXT, result_sha TEXT);
 CREATE TABLE IF NOT EXISTS native_recovery_scans (
     kind TEXT PRIMARY KEY, basis TEXT NOT NULL, after_id TEXT NOT NULL, complete INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS native_no_code_reason ON work(json_extract(submission,'$.reason'),id)
-    WHERE state='no_code' AND available=1;
+CREATE TABLE IF NOT EXISTS native_recoveries (work_id TEXT PRIMARY KEY REFERENCES work(id), count INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS native_legacy_basis (
+    work_id TEXT PRIMARY KEY REFERENCES work(id), reason TEXT NOT NULL, basis TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS native_prerequisite_by_reason ON work(json_extract(submission,'$.reason'),id)
+    WHERE state='no_code';
+CREATE INDEX IF NOT EXISTS native_runs_by_work ON native_runs(work_id,phase);
 '''
+MAX_RECOVERIES = 3
+MAX_TRANSIENT_EVIDENCE_WAITS = 3
 
 
 class WorkBlocked(Exception):
@@ -36,6 +42,10 @@ class WorkBlocked(Exception):
 
 
 class BrokerUnavailable(Exception):
+    pass
+
+
+class PreDispatchRefusal(BrokerUnavailable):
     pass
 
 
@@ -52,8 +62,27 @@ class Broker:
             raise ValueError('reader_engineering_broker_token_invalid')
         self.opener = build_opener(ProxyHandler({}),NoRedirect())
         self.url = origin.rstrip('/')+wire.PATH
+        self.routing_url = origin.rstrip('/')+wire.ROUTING_PATH
         self.headers = {'X-Guide-Engineering-Token':token.decode('ascii'),'Content-Type':'application/json'}
         self.timeout,self.gate = timeout,gate
+        self.route_checked_at,self.route_snapshot = 0,None
+
+    def routes(self):
+        now = time.monotonic()
+        if self.route_snapshot is not None and now-self.route_checked_at<45:
+            return self.route_snapshot
+        try:
+            with self.opener.open(Request(self.routing_url,headers=self.headers),timeout=8) as response:
+                result = wire.strict_json(response.read(4097))
+        except (URLError,ValueError,OSError) as error:
+            if isinstance(error,HTTPError):
+                error.close()
+            raise BrokerUnavailable('reader_engineering_route_status_unavailable') from None
+        if (not state.fields(result,'routeEpoch routeCount') or not state.matches(SHA,result['routeEpoch']) or
+                type(result['routeCount']) is not int or not 0<=result['routeCount']<=64):
+            raise BrokerUnavailable('reader_engineering_route_status_invalid')
+        self.route_checked_at,self.route_snapshot = now,result
+        return result
 
     def propose(self,value):
         body = packed(value).encode()
@@ -73,7 +102,16 @@ class Broker:
                         break
         except HTTPError as error:
             code = error.code
-            error.close()
+            with closing(error):
+                try:
+                    reason = wire.strict_json(error.read(4097)).get('error')
+                except (ValueError,TypeError,AttributeError,OSError):
+                    reason = None
+            if (code,reason) in ((409,'reader_engineering_route_changed_before_dispatch'),
+                                 (424,'reader_engineering_source_feed_temporarily_unavailable')):
+                if code==409:
+                    self.route_snapshot = None
+                raise PreDispatchRefusal(reason) from None
             if code in (400,409,413,422):
                 raise WorkBlocked('reader_engineering_broker_request_rejected') from None
             raise BrokerUnavailable('reader_engineering_broker_unavailable') from None
@@ -129,23 +167,112 @@ def recover_scope(db, scopes, now, limit=64):
         return
     after = scan['after_id'] if scan is not None and scan['basis']==basis else ''
     with state.transaction(db):
-        rows = db.execute('''SELECT w.id,w.observation,w.submission FROM work w JOIN work_profiles p ON p.work_id=w.id
-            WHERE w.state='no_code' AND w.available=1 AND p.triage='reader_ready'
-              AND json_extract(w.submission,'$.reason')='independent_scope_unavailable' AND w.id>?
-            ORDER BY w.id LIMIT ?''',(after,limit)).fetchall()
+        rows = db.execute('''SELECT id,observation,submission FROM work WHERE state='no_code'
+            AND json_extract(submission,'$.reason')='independent_scope_unavailable' AND id>?
+            ORDER BY id LIMIT ?''',(after,limit)).fetchall()
         for row in rows:
             observed = json.loads(row['observation'])
             scope = scopes.get(scope_identity(observed,observed['triage']['format']))
             if scope is None:
                 continue
             previous = json.loads(row['submission'])
-            db.execute("""UPDATE work SET state='queued',claimant=NULL,lease_until=NULL,offer=NULL,submission=NULL
-                WHERE id=?""",(row['id'],))
-            state.event(db,row['id'],now,'native_prerequisite_changed',{'prerequisite':'independent_scope',
-                'scope':scope,'priorSubmissionSha256':previous['submissionSha256']})
+            reopen(db,row['id'],now,'independent_scope',previous,{'scope':scope})
         db.execute("""INSERT INTO native_recovery_scans VALUES('scope',?,?,?) ON CONFLICT(kind) DO UPDATE SET
             basis=excluded.basis,after_id=excluded.after_id,complete=excluded.complete""",
             (basis,rows[-1]['id'] if rows else after,len(rows)<limit))
+
+
+def reopen(db,work_id,now,kind,old,details):
+    db.execute("""UPDATE work SET state='queued',claimant=NULL,lease_until=NULL,offer=NULL,submission=NULL
+        WHERE id=? AND state='no_code'""",(work_id,))
+    state.event(db,work_id,now,'native_prerequisite_changed',{'prerequisite':kind,
+        'priorSubmissionSha256':old['submissionSha256'],**details})
+
+
+def evidence_basis(ledger,seen):
+    refs = evidence_refs(ledger,seen)
+    return wire.digest([(ref['evidenceId'],wire.hexsum(ref['capability'].encode())) for ref in refs]),bool(refs)
+
+
+def observer_epoch(ledger):
+    # data_version is local to this connection. The bounded file stamps ensure
+    # a restart also notices offline commits and rotations without a full hash.
+    name = ledger.execute('PRAGMA database_list').fetchone()[2]
+    stamps = []
+    if name:
+        for path in (Path(name),Path(name+'-wal')):
+            try:
+                info = path.stat()
+                stamps.append((info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns))
+            except FileNotFoundError:
+                stamps.append(None)
+    return wire.digest([ledger.execute('PRAGMA data_version').fetchone()[0],stamps])
+
+
+def recover_prerequisite(db,ledger,repo,kind,route_epoch,now,limit=32):
+    adjustment = {'evidence':lambda:observer_epoch(ledger),'baseline':lambda:repo.baseline,'routing':lambda:route_epoch}
+    latest = adjustment[kind]()
+    if latest is None:
+        return
+    scan = db.execute('SELECT * FROM native_recovery_scans WHERE kind=?',(kind,)).fetchone()
+    if scan is not None and scan['basis']==latest and scan['complete']:
+        return
+    # Finish an in-progress scan before starting another. An active observer
+    # may advance while a large blocked population is traversed.
+    continuing = scan is not None and not scan['complete']
+    basis,after = (scan['basis'],scan['after_id']) if continuing else (latest,'')
+    reasons = [reason for reason,assigned in state.NATIVE_PREREQUISITES.items() if assigned==kind]
+    markers = ','.join('?'*len(reasons))
+    readers_present = {}
+    with state.transaction(db):
+        rows = db.execute(f'''SELECT w.id,w.hold_key,w.observation,w.submission,coalesce(r.count,0) AS retries
+            FROM work w LEFT JOIN native_recoveries r ON r.work_id=w.id WHERE w.state='no_code' AND
+            json_extract(w.submission,'$.reason') IN ({markers}) AND w.id>?
+            ORDER BY w.id LIMIT ?''',(*reasons,after,limit)).fetchall()
+        for row in rows:
+            if row['retries']>=MAX_RECOVERIES:
+                continue
+            old = json.loads(row['submission'])
+            old_proof = old.get('nativePrerequisite')
+            if old_proof is not None and old_proof['kind']!=kind:
+                continue
+            if kind=='evidence':
+                seen = state.current(ledger,row['hold_key'])
+                if not state.claimable(seen):
+                    continue
+                current_basis,usable = evidence_basis(ledger,seen)
+                if not usable:
+                    continue
+            elif kind=='baseline':
+                current_basis = wire.digest(repo.baseline)
+                format_name = json.loads(row['observation'])['triage']['format']
+                if format_name not in readers_present:
+                    try:
+                        readers_present[format_name] = bool(repo.readers(format_name))
+                    except (WorkBlocked,ValueError):
+                        readers_present[format_name] = False
+                if not readers_present[format_name]:
+                    continue
+            else:
+                current_basis = route_epoch
+            if old_proof is not None and old_proof['basis']==current_basis:
+                continue
+            if old_proof is None and (kind=='routing' or old['reason'] in (
+                    'source_evidence_changed_before_dispatch','source_evidence_changed_before_audit',
+                    'source_evidence_changed_before_replay')):
+                # Legacy records lacking an authoritative old input cannot be
+                # treated as changed. Begin tracking the current proof once.
+                db.execute('INSERT OR IGNORE INTO native_legacy_basis VALUES(?,?,?)',
+                           (row['id'],old['reason'],current_basis))
+                historic = db.execute('SELECT reason,basis FROM native_legacy_basis WHERE work_id=?',(row['id'],)).fetchone()
+                if historic['reason']!=old['reason'] or historic['basis']==current_basis:
+                    continue
+            db.execute('''INSERT INTO native_recoveries VALUES(?,1) ON CONFLICT(work_id) DO UPDATE SET
+                count=native_recoveries.count+1''',(row['id'],))
+            reopen(db,row['id'],now,kind,old,{'basis':current_basis,'recovery':row['retries']+1})
+        db.execute('''INSERT INTO native_recovery_scans VALUES(?,?,?,?) ON CONFLICT(kind) DO UPDATE SET
+            basis=excluded.basis,after_id=excluded.after_id,complete=excluded.complete''',
+            (kind,basis,rows[-1]['id'] if rows else after,len(rows)<limit))
 
 
 def hold_summary(seen, scope):
@@ -172,7 +299,7 @@ def evidence_refs(ledger, seen):
     return refs
 
 
-def make_request(gate,ledger,repo,scopes,offer):
+def make_request(gate,ledger,repo,scopes,offer,route_epoch=None):
     primary = offer['observation']
     format_name = primary['triage']['format']
     known, options = [],[]
@@ -198,8 +325,13 @@ def make_request(gate,ledger,repo,scopes,offer):
             break
     selected = [refs[0] for refs in options]
     selected.extend(ref for refs in options for ref in refs[1:])
+    readers = repo.readers(format_name)
+    if not readers:
+        raise WorkBlocked('reader_baseline_format_unavailable')
     request = {'contract':wire.CONTRACT,'baseline':repo.baseline,'format':format_name,'primaryWorkId':primary['id'],
-               'holds':known,'refs':selected[:wire.MAX_EVIDENCE],'readers':repo.readers(format_name)}
+               'holds':known,'refs':selected[:wire.MAX_EVIDENCE],'readers':readers}
+    if route_epoch is not None:
+        request['routeEpoch'] = route_epoch
     request['key'] = wire.request_key(request)
     try:
         return wire.parse_request(gate,request)
@@ -245,7 +377,11 @@ class CandidateRepo:
             found = self.base_file(path)
             if found is not None:
                 _,raw = found
-                readers.append({'path':path,'sha256':wire.hexsum(raw),'content':raw.decode('utf-8')})
+                try:
+                    content = raw.decode('utf-8')
+                except UnicodeDecodeError:
+                    raise WorkBlocked('reader_baseline_metadata_invalid') from None
+                readers.append({'path':path,'sha256':wire.hexsum(raw),'content':content})
         return readers
 
     def stage(self, request, answer, first_seen):
@@ -365,8 +501,13 @@ def record_native(db,offer,request,now,phase,*,candidate=None,reply=None):
             if found['work_id']!=offer['workId'] or (digest and found['result_sha'] not in (digest,None)) or (
                     candidate and found['candidate'] not in (candidate,None)):
                 raise WorkBlocked('reader_native_replay_identity_changed')
-            if found['phase']==phase or phase=='prepared':
+            if found['phase']==phase or phase=='prepared' and found['phase']!='not_dispatched':
                 return
+        if phase=='prepared' and db.execute("""SELECT 1 FROM native_runs WHERE work_id=? AND key<>?
+                AND phase IN ('prepared','staged') LIMIT 1""",(offer['workId'],request['key'])).fetchone():
+            # A different proof/route produces a new key. The earlier request
+            # has no recorded outcome, so a new provider call is unsafe.
+            raise WorkBlocked('native_attempt_unconfirmed')
         db.execute('''INSERT INTO native_runs(key,work_id,phase,candidate,result_sha) VALUES(?,?,?,?,?)
             ON CONFLICT(key) DO UPDATE SET phase=excluded.phase,candidate=coalesce(excluded.candidate,native_runs.candidate),
               result_sha=coalesce(excluded.result_sha,native_runs.result_sha)''',
@@ -377,17 +518,34 @@ def record_native(db,offer,request,now,phase,*,candidate=None,reply=None):
         state.event(db,offer['workId'],now,'native_'+phase,details)
 
 
-def consume(db,ledger,repo,scopes,broker,worker,lease,paused):
+def finish_no_code(db,ledger,repo,offer,work,reason,route_epoch):
+    kind = state.NATIVE_PREREQUISITES.get(reason)
+    if kind=='evidence':
+        basis,_ = evidence_basis(ledger,offer['observation'])
+    elif kind=='baseline':
+        basis = wire.digest(repo.baseline)
+    else:
+        basis = route_epoch
+    extras = {'nativePrerequisite':{'kind':kind,'basis':basis}} if kind and basis else {}
+    return state.submit(db,ledger,{**work,'outcome':'no_code','reason':reason,**extras},int(time.time()))
+
+
+def consume(db,ledger,repo,scopes,broker,worker,lease,paused,*,route_epoch=None,route_ready=True):
     if paused():
         return None
-    recover_scope(db,scopes,int(time.time()))
+    now = int(time.time())
+    recover_scope(db,scopes,now)
+    for kind in ('evidence','baseline','routing'):
+        recover_prerequisite(db,ledger,repo,kind,route_epoch if route_ready else None,now)
+    if not route_ready:
+        return None
     offer = state.claim(db,ledger,worker,int(time.time()),lease)
     if not offer:
         return None
     work = {key:offer[key] for key in WORK_FIELDS}
     request, reply = None,None
     try:
-        request = make_request(repo.gate,ledger,repo,scopes,offer)
+        request = make_request(repo.gate,ledger,repo,scopes,offer,route_epoch)
         record_native(db,offer,request,int(time.time()),'prepared')
         if paused():
             return None
@@ -396,7 +554,10 @@ def consume(db,ledger,repo,scopes,broker,worker,lease,paused):
         if paused():
             return None
         if answer is None:
-            record_native(db,offer,request,int(time.time()),'abstained',reply=reply)
+            reason = reply['reason']
+            phase = ('uncertain' if reason=='native_attempt_unconfirmed' else
+                     'prerequisite' if reason in state.NATIVE_PREREQUISITES else 'no_code')
+            record_native(db,offer,request,int(time.time()),phase,reply=reply)
             raise WorkBlocked(reply['reason'])
         candidate = repo.stage(request,answer,offer['observation']['firstSeen'])
         changes,affected = declaration(request,answer,candidate)
@@ -406,10 +567,19 @@ def consume(db,ledger,repo,scopes,broker,worker,lease,paused):
             return None
         repo.stage_ref(offer['workId'],candidate)
         return state.submit(db,ledger,{**work,'outcome':'candidate','changes':changes,'affected':affected},int(time.time()))
+    except PreDispatchRefusal as error:
+        record_native(db,offer,request,int(time.time()),'not_dispatched')
+        if paused():
+            return None
+        if str(error)=='reader_engineering_source_feed_temporarily_unavailable':
+            wait = db.execute('SELECT attempts FROM work_wait WHERE work_id=?',(offer['workId'],)).fetchone()
+            if wait is not None and wait['attempts']>=MAX_TRANSIENT_EVIDENCE_WAITS:
+                return finish_no_code(db,ledger,repo,offer,work,'scoped_source_evidence_unavailable',route_epoch)
+        return state.defer(db,offer,int(time.time()),str(error))
     except WorkBlocked as error:
         if paused():
             return None
-        return state.submit(db,ledger,{**work,'outcome':'no_code','reason':str(error)},int(time.time()))
+        return finish_no_code(db,ledger,repo,offer,work,str(error),route_epoch)
 
 
 def main():
@@ -456,8 +626,14 @@ def main():
                     paused = lambda: stop.is_set() or args.pause_file.exists()
                     try:
                         current_scopes = {} if paused() else scopes.current()
-                        result = consume(db,ledger,repo,current_scopes,broker,args.worker,args.lease_seconds,paused)
+                        if not paused():
+                            recover_scope(db,current_scopes,int(time.time()))
+                        current_routes = {'routeEpoch':None,'routeCount':0} if paused() else broker.routes()
+                        result = consume(db,ledger,repo,current_scopes,broker,args.worker,args.lease_seconds,paused,
+                            route_epoch=current_routes['routeEpoch'],route_ready=bool(current_routes['routeCount']))
                         status = {'status':'reader_engineering_consumer_paused' if paused() else 'idle'}
+                        if not paused() and not current_routes['routeCount']:
+                            status = {'status':'reader_engineering_commissioned_route_unavailable'}
                         if result:
                             status = {key:result[key] for key in ('workId','outcome','reviewStatus')}
                         delay = args.poll_seconds
