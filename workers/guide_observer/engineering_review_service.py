@@ -475,8 +475,11 @@ def main(argv=None):
             while not stop.is_set():
                 with permit(settings['control']) as enabled:
                     if enabled:
-                        with closing(database(path,schema)) as db, closing(database(source)) as source_db:
-                            result = tick(settings,db,source_db,int(time.time())) or {'status':'idle'}
+                        try:
+                            with closing(database(source)) as source_db, closing(database(path,schema)) as db:
+                                result = tick(settings,db,source_db,int(time.time())) or {'status':'idle'}
+                        except (FileNotFoundError,sqlite3.OperationalError):
+                            result = {'status':'missing_prerequisite','reason':'trusted_work_feed_or_state_unavailable'}
                     else:
                         result = {'status':'paused'}
                 output = gate.canonical({'contract':CONTRACT,**result}).decode()

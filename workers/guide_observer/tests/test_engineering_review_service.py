@@ -95,6 +95,12 @@ class ReviewServiceTests(unittest.TestCase):
         self.assertEqual(self.invoke('review','--enable')['status'],'paused')
         self.assertFalse((self.paths['state']/'review-supervisor.sqlite').exists())
 
+    def test_waits_when_the_authorized_input_ledger_has_not_started(self):
+        self.coordinator.unlink()
+        result = self.invoke('review','--enable')
+        self.assertEqual(result['reason'],'trusted_work_feed_or_state_unavailable')
+        self.assertFalse((self.paths['state']/'review-supervisor.sqlite').exists())
+
     def test_unsupported_format_and_candidate_selected_executable_never_dispatch(self):
         self.handoff(format_name='numbered_pdf')
         self.handoff(identity='d'*64,program='/not-authorized',trust='/not-authorized')
