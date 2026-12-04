@@ -80,7 +80,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
             'website_description_sheets','numbered_web_photo','numbered_photo_lines',
             'dashed_line_graph','solid_web_lines','website_panorama','website_swatch_numbers',
             'website_pitch_topo','website_repeated_pitches','website_single_pitch','website_station_symbols',
-            'website_station_forks','website_station_spans','website_printed_grades','website_grade_intervals','website_aid_stations',
+            'website_station_forks','website_station_spans','website_printed_grades','website_grade_intervals','website_aid_stations','website_arrow_stations',
             'website_rock_faces','rockingest_engine.web_sector_reading','climbing_ingest_worker.numbered_topo',
             'climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence'))
 
@@ -412,9 +412,13 @@ def visual_fields(photo, plate, ref, marks, rgb):
         if aid:
             from website_aid_stations import RECIPE, aid_sequence
             lower,upper=line["pitchSegments"]
+            pitch=aid.get("numberOnPitch",1)
+            frame=np.array([width,height])
             bound = (line.get("recipe")==aid["recipe"]==RECIPE and aid["number"]==ref["label"] and
                      line["originalSha256"]==aid["originalSha256"]==photo["sha256"] and marks==[aid["numeral"]] and
-                     line["colour"]==mark["colour"] and passes_number({"points":lower},mark,np.array([width,height])) and
+                     line["colour"]==mark["colour"] and pitch in (1,2) and
+                     passes_number({"points":line["pitchSegments"][pitch-1]},mark,frame) and
+                     (not aid.get("lowerContact") or not passes_number({"points":line["pitchSegments"][2-pitch]},mark,frame)) and
                      line["printedPitchGrades"]==aid["captionGrades"]==aid_sequence(ref["grade"]) and
                      lower[-1]==upper[0] and line["points"]==lower+upper[1:] and
                      [r["point"] for r in aid["stations"]]==[lower[0],lower[-1],upper[-1]] and
