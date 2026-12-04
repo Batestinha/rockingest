@@ -17,16 +17,22 @@ def arrow_stations(rgb,reading,colour):
     h,w=rgb.shape[:2];width=min(w,2400);height=round(h*width/w)
     image=cv2.resize(rgb,(width,height),interpolation=cv2.INTER_AREA)
     mask=(paint_core(image,reading["panorama"]["pigments"][colour])>0).astype(np.uint8)
-    distance=cv2.distanceTransform(mask,cv2.DIST_L2,5)
     numbered=[m for m in reading["marks"] if m.get("label") and m["colour"]==colour]
     if not numbered:
         return []
     radius=np.median([m["radiusPixels"] for m in numbered])*width/w
+    marks=np.array([(m["x"]*width,m["y"]*height) for m in reading["marks"]])
+    return filled_arrows(mask,marks,radius)
+
+
+def filled_arrows(mask, marks, radius):
+    """Measure repeated coloured disc-and-arrow symbols at the supplied pixel scale."""
+    height,width=mask.shape
+    distance=cv2.distanceTransform(mask,cv2.DIST_L2,5)
     kernel=max(5,int(radius*.7)|1)
     peaks=(distance==cv2.dilate(distance,np.ones((kernel,kernel),np.uint8)))&(distance>=radius*.39)&(distance<radius*1.1)
     _,_,_,centres=cv2.connectedComponentsWithStats(peaks.astype(np.uint8))
     _,labels=cv2.connectedComponents(mask)
-    marks=np.array([(m["x"]*width,m["y"]*height) for m in reading["marks"]])
     found=[]
     # A solid round station has a short elbow ending in a filled, downward triangle.
     # Require ink inside both arrow shoulders, clear outside shoulders and tip, and a
@@ -35,7 +41,7 @@ def arrow_stations(rgb,reading,colour):
     exterior=((-.65,-.50),(.65,-.50),(-.32,0),(.32,0),(0,.39),(-.50,-1.1),(.50,-1.1))
     for cx,cy in centres[1:]:
         x,y=round(cx),round(cy);r=float(distance[y,x])
-        if min(x,y,width-x,height-y)<5*radius or np.linalg.norm(marks-[x,y],axis=1).min()<1.25*radius:
+        if min(x,y,width-x,height-y)<5*radius or (len(marks) and np.linalg.norm(marks-[x,y],axis=1).min()<1.25*radius):
             continue
         best=None
         for sign in (-1,1):

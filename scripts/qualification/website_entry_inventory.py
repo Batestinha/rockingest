@@ -395,7 +395,7 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                         traceRequirementId=proof,issues=issues)
             if visible and not geometry and any(issue.get("originalSha256")==basis["originalSha256"] and
                     (issue.get("code") in ("ambiguous_junction","panorama_swatch_trace_unverified") or
-                     issue.get("code","").startswith(("station_span_","grade_intervals_","aid_station_","boulder_common_exit_"))) and issue.get("point")
+                     issue.get("code","").startswith(("station_span_","grade_intervals_","aid_station_","aid_contact_","boulder_common_exit_"))) and issue.get("point")
                     for issue in issues):
                 view["extent"]="partial"
 

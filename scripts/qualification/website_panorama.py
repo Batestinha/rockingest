@@ -478,9 +478,15 @@ def word_pixels(rgb, box, radius):
 
 
 def aid_grade_words(reading):
-    return [{**word,"recognized":True} for line in reading.get("lines",())
-            if (proof:=line.get("aidStationProof")) and proof["originalSha256"]==reading.get("originalSha256")
-            and (word:=proof.get("upperPhotographedGrade"))]
+    result=[]
+    for line in reading.get("lines",()):
+        if not (proof:=line.get("aidStationProof")) or proof["originalSha256"]!=reading.get("originalSha256"):
+            continue
+        if pitch_words:=proof.get("photographedPitchWords"):
+            result.extend({**word,"recognized":True} for words in pitch_words for word in words)
+        elif word:=proof.get("upperPhotographedGrade"):
+            result.append({**word,"recognized":True})
+    return result
 
 
 def panorama_mask(rgb, reading, requested, *, original_support=None):

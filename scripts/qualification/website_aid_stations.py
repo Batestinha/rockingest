@@ -8,8 +8,9 @@ import numpy as np
 
 from numbered_web_photo import verified_number
 from rockingest_engine import roped_grades
-from website_panorama import paint_core, source_ink
-from website_pitch_topo import ink_graph, pitch_grades, simplified, station_rings
+from website_panorama import GRADE, paint_core, source_ink
+from website_arrow_stations import filled_arrows
+from website_pitch_topo import ink_graph, simplified, station_rings
 from website_repeated_pitches import arc, at_arc, direct_leg, direction
 from website_station_spans import through_directions
 from website_swatch_numbers import RECIPE as SWATCH_RECIPE
@@ -17,17 +18,38 @@ from website_swatch_numbers import RECIPE as SWATCH_RECIPE
 
 RECIPE = "numbered-aid-stations-v1"
 AID = re.compile(r"A[0-5][+-]?", re.I)
+AID_WITH_UNCERTAIN_FREE = re.compile(r"(A[0-5][+-]?)\s*\(\s*[3-9][abc][+-]?\s*\?\s*\)", re.I)
 MAX_OBSERVATIONS = 8
 MAX_WORD_BOXES = 4
 MAX_LOCAL_WORDS = 4
 
 
 def aid_sequence(text):
-    grades = pitch_grades(text)
-    if len(grades)==2 and roped_grades.aid_only(grades[1]) and (
+    grades = [part.strip() for part in re.split(r"[,;]",text)]
+    if len(grades)==2 and upper_aid_grade(grades[1]) and (
             roped_grades.aid_only(grades[0]) or roped_grades.free_and_aid(grades[0])):
         return grades
     return []
+
+
+def upper_aid_grade(text):
+    if roped_grades.aid_only(text):
+        return text
+    match = AID_WITH_UNCERTAIN_FREE.fullmatch(text)
+    return match[1].upper() if match else None
+
+
+
+def aid_components(grades):
+    lower=roped_grades.free_and_aid(grades[0])
+    return [lower[1] if lower else grades[0],upper_aid_grade(grades[1])]
+
+
+def both_pitch_grades(views, grades):
+    expected=aid_components(grades)
+    return all(any(word["grade"].casefold()==grade.casefold() for view in views
+                   for word in view.get("photographedPitchWords",[[],[]])[index])
+               for index,grade in enumerate(expected))
 
 
 def closed_rim(ink, x, y, radius):
@@ -42,12 +64,35 @@ def closed_rim(ink, x, y, radius):
     return np.count_nonzero(fills>=.35)>=7
 
 
-def visible_rings(plate, masks, colour, radius, discs, corridor):
+
+def split_symbol(tile, pigment, centre, radius):
+    """Two opposed pale eyes within a painted rim distinguish a station from white lettering."""
+    x,y=np.rint(centre).astype(int)
+    reach=round(1.3*radius)
+    patch=tile[y-reach:y+reach+1,x-reach:x+reach+1]
+    if patch.shape[:2]!=(2*reach+1,2*reach+1):
+        return False
+    yy,xx=np.ogrid[-reach:reach+1,-reach:reach+1]
+    depth=np.hypot(xx,yy)
+    core=paint_core(patch,pigment)!=0
+    rim=(depth>=.75*radius)&(depth<=1.17*radius)
+    if core[rim].mean()<.22:
+        return False
+    pale=(depth<=1.03*radius)&(patch.min(axis=2)>=173)&(np.ptp(patch,axis=2)<53)
+    _,_,parts,centres=cv2.connectedComponentsWithStats(pale.astype(np.uint8))
+    eyes=[centre-reach for centre,part in zip(centres[1:],parts[1:],strict=True) if part[4]>=.085*radius**2]
+    if len(eyes)!=2 or np.linalg.norm(eyes[0]-eyes[1])<.52*radius:
+        return False
+    return np.dot(direction(np.zeros(2),eyes[0]),direction(np.zeros(2),eyes[1]))<-.63
+
+
+def visible_rings(plate, masks, colour, radius, discs, corridor, *, middle_symbol=None):
     distance = cv2.distanceTransform((~masks[colour]).astype(np.uint8),cv2.DIST_L2,5)
     rings = []
     for key,ink in masks.items():
         for x,y,r in station_rings(plate,ink,radius):
-            if (distance[y,x]>1.45*r or not closed_rim(ink,x,y,r) or
+            visible=(middle_symbol(x,y,r) if middle_symbol and key==colour else closed_rim(ink,x,y,r))
+            if (distance[y,x]>1.45*r or not visible or
                     any(np.hypot(x-a,y-b)<1.12*s for a,b,s,_,_ in discs)):
                 continue
             if key!=colour:
@@ -168,7 +213,125 @@ def itinerary(net, rings, label, colour, own):
     return ((foot,mid,finish),(np.vstack((lower,upper[1:])),tops)),None,details
 
 
-def read_path(rgb, reading, numeral, grades, sha):
+
+
+def solid_disc(core, x, y, radius):
+    yy,xx=np.ogrid[-radius:radius+1,-radius:radius+1]
+    depth=np.hypot(xx,yy)
+    patch=core[y-radius:y+radius+1,x-radius:x+radius+1]
+    return patch.shape==depth.shape and patch[(depth>=.46*radius)&(depth<=.84*radius)].mean()>=.59
+
+
+def foreign_contacts(plate, discs, pigments, colour, own, bridged, radius):
+    """A different pigment must own the solid symbol at a visibly ending stroke."""
+    height,width=own.shape
+    bridge=own | bridged
+    distance=cv2.distanceTransform((~own).astype(np.uint8),cv2.DIST_L2,5)
+    samples=[]
+    for key,pigment in pigments.items():
+        if key==colour:
+            continue
+        core=(paint_core(plate,pigment)!=0).astype(np.uint8)
+        for x,y,r,label,swatch in discs:
+            if key==swatch and solid_disc(core,x,y,r):
+                proof={"kind":"paintedNumber","number":label} if label else {"kind":"paintedDisc"}
+                samples.append((x,y,r,key,proof))
+        markers=np.asarray([(x,y) for x,y,_,_,_ in discs])
+        for arrow in filled_arrows(core,markers,radius):
+            x,y=np.rint(np.asarray(arrow["centre"])*[width,height]).astype(int)
+            r=round(arrow["radius"]*width)
+            tip=np.rint(np.asarray(arrow["tip"])*[width,height]).astype(int).tolist()
+            samples.append((x,y,r,key,{"kind":"paintedArrow","tip":tip,"witnessCount":arrow["witnessCount"]}))
+    contacts=[]
+    for x,y,r,key,proof in samples:
+        if min(x,y,width-x,height-y)<2*r or distance[y,x]>1.45*r:
+            continue
+        # At a beginning the original pigment is continuously present above
+        # the symbol but does not emerge from the opposite rim.
+        region=np.s_[y+r:min(height,y+2*r+1),x-r:x+r+1]
+        if np.count_nonzero(bridge[region])>max(2,.35*r):
+            continue
+        contacts.append(((x,y,r,key),proof))
+    return contacts
+
+
+
+def covered_middle_exit(path, middle, near, radius, foreign_rings):
+    """Accept a short blind rim only when the independently seen neighbour covers it."""
+    length=arc(path)
+    outer=(length>=middle[2]+2)&(length<=middle[2]+2*radius)
+    samples=path[outer]
+    seen=near[samples[:,1],samples[:,0]]!=0
+    points=np.flatnonzero(seen)
+    if len(points)<6 or points[0]>.95*radius or seen[points[0]:].mean()<.78:
+        return None
+    if points[0]==0:
+        return None
+    gap=samples[:points[0]]
+    candidates=[ring for ring in foreign_rings if np.linalg.norm(np.asarray(ring[:2])-middle[:2])<=ring[2]+middle[2]+2
+                and (np.linalg.norm(gap-ring[:2],axis=1)<=ring[2]+2).all()]
+    return candidates[0] if len(candidates)==1 else None
+
+
+def contact_itinerary(net, rings, contacts, label, colour, own, foreign_rings):
+    """Bind exactly one two-pitch ascent with its numeral inside either pitch."""
+    number,=net[1][label]
+    y,r=net[0][number][1:]
+    ascent={}
+    nearby=cv2.dilate(own.astype(np.uint8),np.ones((3,3),np.uint8))
+    paths=[]
+    attempted=[]
+
+    def leg(start,end):
+        if (start,end) not in ascent:
+            ascent[start,end]=direct_leg(net,start,end,minimum_check_span=3)
+        return ascent[start,end]
+
+    for mid,ring in enumerate(rings):
+        if mid in contacts or ring[3]!=colour or abs(ring[1]-y)<1.55*r:
+            continue
+        low_number=y>ring[1]
+        through,ambiguous=leg(number,mid) if low_number else leg(mid,number)
+        if through is None:
+            continue
+        attempted.append(ring[:2])
+        if len(attempted)>8:
+            return None,"aid_contact_itinerary_limit",{"intermediateCandidates":attempted[:8]}
+        for foot in contacts:
+            if rings[foot][1]<=max(y,ring[1])+1.6*r:
+                continue
+            own_lower,first_ambiguous=leg(foot,number if low_number else mid)
+            if own_lower is None or not endpoint(own_lower[::-1],rings[foot],own,r):
+                continue
+            for finish,terminal in enumerate(rings):
+                if finish in contacts or terminal[1]>=min(y,ring[1])-1.6*r:
+                    continue
+                own_upper,last_ambiguous=leg(mid if low_number else number,finish)
+                if own_upper is None or not endpoint(own_upper,terminal,own,r):
+                    continue
+                before,after=(own_lower,through) if low_number else (through,own_upper)
+                if not through_directions(before[::-1],after,r):
+                    continue
+                lower=np.vstack((own_lower,through[1:])) if low_number else own_lower
+                upper=own_upper if low_number else np.vstack((through,own_upper[1:]))
+                overlap=None
+                if not exits_on_paint(upper,ring,nearby,r):
+                    overlap=covered_middle_exit(upper,ring,nearby,r,foreign_rings)
+                    if overlap is None:
+                        continue
+                rays=[direction(v[0],at_arc(v,arc(v),2.6*r)) for v in (lower[::-1],upper)]
+                if np.dot(*rays)>-.25:
+                    continue
+                paths.append(((foot,mid,finish),(lower,upper),1 if low_number else 2,overlap,
+                              ambiguous or first_ambiguous or last_ambiguous))
+                if len(paths)>1:
+                    return None,"aid_contact_itinerary_ambiguous",{"intermediateCandidates":attempted}
+    if len(paths)!=1 or paths[0][-1]:
+        return None,"aid_contact_itinerary_unverified",{"intermediateCandidates":attempted}
+    return paths[0][:-1],None,{}
+
+
+def read_path(rgb, reading, numeral, grades, sha, *, contact=False):
     pigments=reading["panorama"]["pigments"]
     colour=numeral["colour"]
     size=np.array(rgb.shape[1::-1]); radius=numeral["radiusPixels"]
@@ -177,7 +340,7 @@ def read_path(rgb, reading, numeral, grades, sha):
     if not 6<=radius<=90 or colour not in pigments:
         return None,"aid_station_pigment_unverified",evidence
     lo=np.maximum(0,np.rint(centre-np.array([16,34])*radius).astype(int))
-    hi=np.minimum(size,np.rint(centre+np.array([16,16])*radius).astype(int))
+    hi=np.minimum(size,np.rint(centre+np.array([16,24 if contact else 16])*radius).astype(int))
     span=hi-lo
     if np.min(span)<40 or np.prod(span)>7_000_000:
         return None,"aid_station_frame_unverified",evidence
@@ -203,7 +366,8 @@ def read_path(rgb, reading, numeral, grades, sha):
         x,y=np.rint(local([mark["x"],mark["y"]])).astype(int)
         r=max(2,round(mark["radiusPixels"]*scale.mean()))
         if r<x<frame[0]-r and r<y<frame[1]-r:
-            discs.append((x,y,r,mark["label"],mark["colour"]))
+            identity=mark["label"] if verified_number(mark) or mark.get("recipe")==SWATCH_RECIPE else None
+            discs.append((x,y,r,identity,mark["colour"]))
     words=[(word,local(np.asarray(word["box"]).reshape(2,2))) for word in reading.get("printing",())]
     words=[(word,box) for word,box in words if (box>=0).all() and (box<frame).all()]
     masks={key:source_ink(tile,{key:value},radius,int(frame[0]))!=0 for key,value in pigments.items()}
@@ -212,17 +376,38 @@ def read_path(rgb, reading, numeral, grades, sha):
     own=masks[colour] & edge
     occluded=optical_boxes(plate,words,discs,colour,local_radius)
     bridged=bracketed_gaps(own,occluded,local_radius)
-    rings=visible_rings(plate,masks,colour,local_radius,discs,own | bridged)
+    def middle_symbol(x,y,r):
+        return split_symbol(tile,pigments[colour],np.array([x,y])/scale,r/scale.mean())
+
+    rings=visible_rings(plate,masks,colour,local_radius,discs,own | bridged,
+                        middle_symbol=middle_symbol if contact else None)
+    contacts={}
+    if contact:
+        recognized=[box for word,box in words if word.get("recognized") and GRADE.fullmatch(word["text"])]
+        rings=[ring for ring in rings if not any((lo<=ring[:2]).all() and (ring[:2]<=hi).all()
+                                                for lo,hi in recognized)]
+        foreign=foreign_contacts(plate,discs,pigments,colour,own,bridged,local_radius)
+        contacts={i:proof for i,(_,proof) in enumerate(foreign,len(rings))}
+        rings.extend(ring for ring,_ in foreign)
+        if not contacts:
+            return None,"aid_contact_terminating_symbol_unverified",evidence
     if not 3<=len(rings)<=40:
         return None,"aid_station_rings_unverified",evidence
     numbers=[(x,y,r,n) for x,y,r,n,key in discs if key==colour]
     net=ink_graph(plate,colour,numbers,observed_ink=own|bridged,stations=[r[:3] for r in rings],station_margin=2)
     if net is None or len(net[1].get(numeral["label"],()))!=1:
         return None,"aid_station_numeral_unbound",evidence
-    selected,issue,details=itinerary(net,rings,numeral["label"],colour,own)
+    if contact:
+        near_mid=[ring for ring in rings if ring[3]==colour]
+        neighbours=[(x,y,r,key) for key,mask in masks.items() if key!=colour
+                    for x,y,r in station_rings(plate,mask,local_radius) if closed_rim(mask,x,y,r) and
+                    any(np.hypot(x-a,y-b)<=r+s+2 for a,b,s,_ in near_mid)]
+        selected,issue,details=contact_itinerary(net,rings,contacts,numeral["label"],colour,own,neighbours)
+    else:
+        selected,issue,details=itinerary(net,rings,numeral["label"],colour,own)
     if issue:
         return None,issue,{**evidence,**{k:[original(p) for p in v] for k,v in details.items()}}
-    indices,paths=selected
+    indices,paths,*role=selected
     distance=cv2.distanceTransform((~own).astype(np.uint8),cv2.DIST_L2,5)
     symbols=np.zeros(own.shape,np.uint8)
     nx,ny,nr=net[0][net[1][numeral["label"]][0]]
@@ -242,11 +427,29 @@ def read_path(rgb, reading, numeral, grades, sha):
         seen.append(round(float(observed.mean()),5))
     evidence["directInkFractions"]=seen
     grade_words=[(word,box) for word,box in words if word.get("printedLabel") in (None,numeral["label"])]
-    evidence["upperPhotographedGrade"]=aid_word(paths[1],grade_words,local_radius,
-                                                 original=rgb,native_radius=radius,to_local=local)
+    word_options={"original":rgb,"native_radius":radius,"to_local":local}
+    if contact:
+        pitch_words=[aid_words(path,grade_words,local_radius,**word_options,include_merged=True) for path in paths]
+        # The catalogue selects its side of a documented disagreement. Each
+        # optical word retains its separate box and is never rewritten.
+        expected=upper_aid_grade(grades[1]).casefold()
+        matches=[word for word in pitch_words[1] if word["grade"].casefold()==expected]
+        evidence["photographedPitchWords"]=pitch_words
+        evidence["upperPhotographedGrade"]=matches[0] if len(matches)==1 else None
+    else:
+        evidence["upperPhotographedGrade"]=aid_word(paths[1],grade_words,local_radius,**word_options)
     segments=[[original(p) for p in np.rint(np.asarray(simplified(path,frame))*frame)] for path in paths]
     evidence["stations"]=[{"point":original(np.asarray(rings[j][:2])),"pigment":rings[j][3],
                            "radiusPixels":round(float(rings[j][2]/scale.mean()),3)} for j in indices]
+    if contact:
+        evidence["numberOnPitch"]=role[0]
+        if overlap:=role[1]:
+            ox,oy,orr,pigment=overlap
+            evidence["intermediateOverlap"]={"point":original(np.asarray([ox,oy])),"pigment":pigment,
+                                              "radiusPixels":round(float(orr/scale.mean()),3)}
+        evidence["lowerContact"]=contacts[indices[0]]
+        if "tip" in evidence["lowerContact"]:
+            evidence["lowerContact"]["tip"]=original(np.asarray(evidence["lowerContact"]["tip"]))
     return {"label":numeral["label"],"colour":colour,"points":segments[0]+segments[1][1:],"recipe":RECIPE,
             "sourceAnchors":[[numeral["x"],numeral["y"]]],"originalSha256":sha,
             "pitchSegments":segments,"printedPitchGrades":grades,"aidStationProof":evidence},None,{}
@@ -313,14 +516,28 @@ def optical_aid_words(rgb, box, radius):
         matched=[other for other in bands[1] if other[2]==count and np.max(np.abs(bounds-other[0]))<=.14*radius]
         if len(matched)!=1:
             continue
-        texts=[]
-        try:
-            for mode,mask in zip(("7","13"),(glyph,matched[0][1]),strict=True):
-                rendered=cv2.resize((1-mask)*255,(round(60*mask.shape[1]/mask.shape[0]),60),interpolation=cv2.INTER_CUBIC)
+        masks=(glyph,matched[0][1])
+        def read_words(height):
+            texts=[]
+            for mode,mask in zip(("7","13"),masks,strict=True):
+                rendered=cv2.resize((1-mask)*255,(round(height*mask.shape[1]/mask.shape[0]),height),interpolation=cv2.INTER_CUBIC)
                 data=cv2.imencode(".png",cv2.copyMakeBorder(rendered,18,18,18,18,cv2.BORDER_CONSTANT,value=255))[1]
                 read=subprocess.run(["tesseract","stdin","stdout","--psm",mode],input=data.tobytes(),
                                     capture_output=True,check=True,timeout=3)
                 texts.append(read.stdout.decode().strip())
+            return texts
+        try:
+            texts=read_words(60)
+            if texts[0]!=texts[1]:
+                initial={text for text in texts if AID.fullmatch(text) and len(text)==count}
+                if len(initial)!=1:
+                    continue
+                # The recognizer can reject a thin stroke at one raster size.
+                # Both unwhitelisted readings must agree at the larger scale,
+                # and the first pass must already contain the same full word.
+                texts=read_words(78)
+                if set(texts)!=initial:
+                    continue
         except (subprocess.TimeoutExpired,subprocess.CalledProcessError):
             return []
         if texts[0]==texts[1] and AID.fullmatch(texts[0]) and len(texts[0])==count:
@@ -329,12 +546,18 @@ def optical_aid_words(rgb, box, radius):
     return result
 
 
-def aid_word(path, words, radius, *, original=None, native_radius=None, to_local=None):
-    """Use a complete, independently read aid word lying on the interior stroke."""
+def aid_word(path, words, radius, **options):
+    """Use an independently read aid word when the stroke has exactly one."""
+    candidates=aid_words(path,words,radius,**options)
+    return candidates[0] if len(candidates)==1 else None
+
+
+def aid_words(path, words, radius, *, original=None, native_radius=None, to_local=None, include_merged=False):
+    """Retain complete photographed aid words that touch the interior stroke."""
     length=arc(path)
     inside=path[(length>=radius)&(length<=length[-1]-radius)]
     if not len(inside):
-        return None
+        return []
 
     def touches(box):
         lo,hi=box
@@ -344,14 +567,14 @@ def aid_word(path, words, radius, *, original=None, native_radius=None, to_local
 
     candidates=[{"grade":word["text"],"box":word["box"]} for word,box in words
                 if word.get("recognized") and AID.fullmatch(word["text"]) and touches(box)]
-    if not candidates and original is not None:
+    if (include_merged or not candidates) and original is not None:
         unresolved=[word["box"] for word,box in words if not word.get("recognized") and touches(box)]
         if len(unresolved)<=MAX_WORD_BOXES:
             for box in unresolved:
                 for word in optical_aid_words(original,box,native_radius):
                     if touches(to_local(np.asarray(word["box"]).reshape(2,2))) and word not in candidates:
                         candidates.append(word)
-    return candidates[0] if len(candidates)==1 else None
+    return candidates
 
 
 def same_swatch(mark, row, sha):
@@ -389,6 +612,10 @@ def observe_aid_paths(rgb, reading, legend, sha):
             proof={"numerals":marks[:4]}
         else:
             line,issue,proof=read_path(rgb,reading,numeral,grades,sha)
+            if issue:
+                contact_line,contact_issue,contact_proof=read_path(rgb,reading,numeral,grades,sha,contact=True)
+                if contact_issue not in ("aid_contact_terminating_symbol_unverified","aid_station_frame_unverified"):
+                    line,issue,proof=contact_line,contact_issue,contact_proof
         if issue:
             reading["held"].append({"code":issue,"label":label,"originalSha256":sha,
                                     "point":[numeral["x"],numeral["y"]],**proof})
@@ -435,10 +662,14 @@ def register_aid_paths(entries, plates):
             reasons[key]="aid_station_paired_original_unverified"
         if len({line["originalSha256"] for _,line,_ in peers})<2:
             continue
-        expected=peers[0][1]["aidStationProof"]["captionGrades"][1].casefold()
+        grades=peers[0][1]["aidStationProof"]["captionGrades"]
+        expected=upper_aid_grade(grades[1]).casefold()
         cited=[{"slot":slot,"originalSha256":line["originalSha256"],**refs,
                 "upperPhotographedGrade":line["aidStationProof"]["upperPhotographedGrade"]}
                for slot,line,refs in sorted(peers)]
+        for item,(_,line,_) in zip(cited,sorted(peers),strict=True):
+            if words:=line["aidStationProof"].get("photographedPitchWords"):
+                item["photographedPitchWords"]=words
         if any((word:=item["upperPhotographedGrade"]) and word["grade"].casefold()!=expected for item in cited):
             reasons.update({(slot,label):"aid_station_upper_printed_grade_conflict" for slot,_,_ in peers})
             continue
@@ -447,7 +678,9 @@ def register_aid_paths(entries, plates):
             other=min((item for item in cited if item["originalSha256"]!=own["originalSha256"]),
                       key=lambda item:(item["upperPhotographedGrade"] is None,item["slot"]))
             pair=sorted([own,other],key=lambda item:item["slot"])
-            if not any(item["upperPhotographedGrade"] for item in pair):
+            if proof.get("lowerContact") and not both_pitch_grades(pair,grades):
+                reasons[slot,label]="aid_contact_printed_grades_unbound"
+            elif not any(item["upperPhotographedGrade"] for item in pair):
                 reasons[slot,label]="aid_station_upper_printed_grade_unbound"
                 # Preserve the measured route and literal grades. The owner
                 # pitch records need an independent witness of the upper word.
@@ -460,7 +693,7 @@ def register_aid_paths(entries, plates):
             if (slot,label) in resolved:
                 reading[field]=[item for item in reading.get(field,()) if item.get("label")!=label or item["code"] not in (
                     "panorama_swatch_trace_unverified","unresolved_pitch_sequence","disconnected_numbered_markers")]
-                if reasons[slot,label]!="aid_station_upper_printed_grade_unbound":
+                if reasons[slot,label] not in ("aid_station_upper_printed_grade_unbound","aid_contact_printed_grades_unbound"):
                     continue
             reading.setdefault(field,[]).append({"code":reasons[slot,label],"label":label,
                 "originalSha256":line["originalSha256"],"point":line["sourceAnchors"][0],

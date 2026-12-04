@@ -241,7 +241,8 @@ def registered_original(reading, owner_sha, load_original):
             return False
         if aid:
             from website_aid_stations import read_path
-            measured,_,_=read_path(np.asarray(native),reading,aid["numeral"],aid["captionGrades"],aid["originalSha256"])
+            measured,_,_=read_path(np.asarray(native),reading,aid["numeral"],aid["captionGrades"],aid["originalSha256"],
+                                   contact=bool(aid.get("lowerContact")))
             return (measured is not None and measured["points"]==line["points"] and
                     measured["pitchSegments"]==line["pitchSegments"] and
                     all(aid.get(k)==v for k,v in measured["aidStationProof"].items()))
