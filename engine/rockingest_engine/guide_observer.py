@@ -357,12 +357,58 @@ def entry_item(row, scope):
     return result,specs
 
 
-def section_issue(issue, scope, kind):
+def section_issue(issue, scope, kind, row_anchor=None):
     item = {'kind':kind,'source':item_source(issue)}
-    anchor = [scope,kind,issue.get('code'),location(issue),issue.get('number'),issue.get('label'),issue.get('quote')]
+    anchor = [scope,kind,issue.get('code'),location(issue),issue.get('number'),issue.get('label'),issue.get('quote'),
+              row_anchor]
     item['key'] = digest(anchor)
     item['holds'] = [hold(issue['code'],kind,anchor,issue)]
     return item,list(evidence_specs(issue))
+
+
+def legend_box(issue):
+    row = issue.get('printedLegendRow')
+    if not isinstance(row,dict):
+        return None
+    bounds = row.get('box')
+    return bounds if isinstance(bounds,list) and len(bounds)==4 and all(type(value) in (int,float) for value in bounds) else None
+
+
+def overlaps(left,right):
+    if not left or not right:
+        return False
+    return max(left[1],right[1])<min(left[3],right[3]) and max(left[0],right[0])<min(left[2],right[2])
+
+
+def section_issues(issues,scope,kind):
+    grouped = {}
+    for issue in issues:
+        if not isinstance(issue,dict) or not issue.get('code'):
+            continue
+        printed = issue.get('printedLegendRow')
+        row = printed.get('number') if isinstance(printed,dict) else None
+        item,_ = section_issue(issue,scope,kind,row)
+        grouped.setdefault(item['key'],[]).append((issue,row))
+    for records in grouped.values():
+        groups = []
+        for issue,row in sorted(records,key=lambda entry:(legend_box(entry[0]) or [],digest(entry[0]))):
+            cluster = next((cluster for cluster in groups if not row or
+                            all(legend_box(previous)==legend_box(issue) or overlaps(legend_box(previous),legend_box(issue))
+                                for previous,_ in cluster)),None)
+            if cluster is None:
+                groups.append([(issue,row)])
+            else:
+                cluster.append((issue,row))
+        for cluster in groups:
+            issue,row = cluster[0]
+            row_anchor = row if len(groups)==1 else [row,legend_box(issue)]
+            item,evidence = section_issue(issue,scope,kind,row_anchor)
+            diagnostics = {digest(other):limited(other) for other,_ in cluster}
+            if len(diagnostics)>1:
+                item['holds'][0]['diagnostics'] = [diagnostics[key] for key in sorted(diagnostics)]
+            if row:
+                item['printedLegendNumber'] = row
+            yield item,evidence
 
 
 def ledger(db, edition, bound):
@@ -371,7 +417,7 @@ def ledger(db, edition, bound):
     added = [entry_item(row,scope) for row in owner['entries']]
     summary = owner['sections'][0]
     for field in ('unresolved','documentaryMediaHolds'):
-        added.extend(section_issue(issue,scope,field) for issue in summary.get(field,[]) if isinstance(issue,dict) and issue.get('code'))
+        added.extend(section_issues(summary.get(field,[]),scope,field))
     if len(added)>MAX_ITEMS:
         raise HTTPException(422, 'guide_observer_item_limit')
     records = {}

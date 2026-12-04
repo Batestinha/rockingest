@@ -229,6 +229,23 @@ class GuideObserverAPI(unittest.TestCase):
         self.inventoried = False
         self.assertEqual(self.get(self.items).json()['error'],'edition_not_sealed')
 
+    def test_composite_legend_rows_preserve_subjects_and_merge_ocr_variants(self):
+        issues=[]
+        for number,box,word in (('2',[5,8,19,14],'Word'),('2',[6,9,19,14],'Werd'),
+                                ('7',[5,15,19,20],'Another'),('2',[5,21,19,30],'Duplicate marker')):
+            issues.append({'code':'composite_legend_number_unlocated','slot':3,'legendBox':[0,0,20,40],
+                           'printedLegendRow':{'number':number,'box':box,'name':word,'ocrConfidence':90}})
+        self.source['sections'][0]['unresolved'] = [*issues,issues[0]]
+        first = self.get(self.items).json()
+        held = [item for item in first['items'] if item['kind']=='unresolved']
+        self.assertEqual(sorted(item['printedLegendNumber'] for item in held),['2','2','7'])
+        self.assertEqual(sorted(len(item['holds'][0].get('diagnostics',[])) for item in held),[0,0,2])
+        initial = next(item['holds'][0]['key'] for item in held if item['printedLegendNumber']=='7')
+        issues[2]['printedLegendRow'].update(ocrConfidence=78,name='Anew')
+        changed = next(item['holds'][0]['key'] for item in self.get(self.items).json()['items']
+                       if item.get('printedLegendNumber')=='7')
+        self.assertEqual(changed,initial)
+
     def test_bounded_integrity_read_and_scoped_crop_shape(self):
         ref = blobs.put(b'X'*100)
         from fastapi import HTTPException
@@ -267,3 +284,8 @@ class ReadbackFixtures(unittest.TestCase):
                     for issue in section['unresolved']:
                         item,_ = guide_observer.section_issue(issue,[data['versionId'],section['section']],'unresolved')
                         self.assertEqual(item['holds'][0]['code'],issue['code'])
+                if data['sections']:
+                    section = data['sections'][0]['section']
+                    with patch.object(guide_observer.source_appearances,'report',return_value=data):
+                        issued = guide_observer.ledger(None,{'source_id':SOURCE,'id':data['versionId']},{'section':section})
+                    self.assertGreaterEqual(len(issued),len(data['entries']))
