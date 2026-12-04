@@ -42,6 +42,34 @@ provided task directory. Authentication directories remain unavailable to tools.
 report the technical failure; an empty JSON object is not a source interpretation or a valid task result.
 '''
 
+TOOL_FREE_CODEX_FEATURES = ('shell_tool','unified_exec','browser_use','in_app_browser','multi_agent','shell_snapshot')
+
+
+def tool_free_codex_args(args):
+    flags = [part for feature in TOOL_FREE_CODEX_FEATURES for part in ('-c',f'features.{feature}=false')]
+    return [*args[:-1],*flags,args[-1]]
+
+
+def codex_startup_failure(stdout,stderr):
+    """Classify the local CLI's startup diagnostics without returning client output."""
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event,dict) and event.get('type') in ('thread.started','turn.started','turn.completed'):
+            return None
+    for line in stderr.splitlines():
+        line = line.strip()
+        if line.startswith(('Error loading config.toml:', 'Error loading configuration:')):
+            return 'agent_native_cli_configuration_invalid'
+        if line.startswith(('Failed to read output schema file ','Failed to parse output schema file ',
+                            'Failed to parse output schema JSON:','Invalid output schema:')):
+            return 'agent_output_schema_invalid'
+        if line.startswith(('sandbox setup failed:','bwrap:')):
+            return 'agent_native_cli_sandbox_unavailable'
+    return None
+
 
 def candidate_diagnostics(task, input_directory, scratch):
     """Render a reviewer's exact input before spending a native tool turn."""
@@ -239,9 +267,7 @@ diagnostics, never source markings or approval. The original source still determ
             scratch=None if tool_free else scratch,
         )
         if tool_free:
-            flags = ('shell_tool','unified_exec','browser_use','in_app_browser','multi_agent',
-                     'incremental_tools','shell_snapshot')
-            args[-1:-1] = [part for feature in flags for part in ('-c',f'features.{feature}=false')]
+            args = tool_free_codex_args(args)
         if images and artifact_path is not None:
             prompt = IMAGE_INSPECTION_POLICY + f"Image scratch directory: {scratch}\n\n" + prompt
         elif images and not tool_free:
@@ -292,7 +318,9 @@ diagnostics, never source markings or approval. The original source still determ
         assert process is not None
         returncode = process.returncode if process.returncode is not None else 0
         if returncode != 0:
-            from climbing_ingest_worker.agent_runtime import subscription_failure
+            from climbing_ingest_worker.agent_runtime import AgentError, subscription_failure
+            if tool_free and (code := codex_startup_failure(stdout,stderr)):
+                raise AgentError(code,retryable=False)
             raise subscription_failure(stdout,stderr)
         text = (
             read_child_handoff_file(output_path, child).decode("utf-8", errors="replace")
