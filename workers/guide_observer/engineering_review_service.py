@@ -110,7 +110,10 @@ def config(path,publication=False):
         raise ServiceError('independent_checker_requires_two_separate_bare_repositories')
     gate.git_commit(value['checkerGit'],value['baseline'])
     plan = value['qualification']
-    if not fields(plan,'profile scope archive fonts sitePackages seconds runnerId') or plan['profile']!=website.PROFILE:
+    plan_fields = 'profile scope archive fonts sitePackages seconds runnerId'
+    scoped = isinstance(plan,dict) and plan.get('profile')==website.SCOPED_PROFILE
+    if not fields(plan,plan_fields+(' sourceManifest' if scoped else '')) or plan['profile'] not in (
+            website.PROFILE,website.SCOPED_PROFILE):
         raise ServiceError('independent_qualification_profile_invalid')
     scope,archive = plan['scope'],plan['archive']
     if (not fields(scope,'id sourceId editionId originalSha256 section') or not all(gate.token(scope[key]) for key in scope) or
@@ -121,6 +124,18 @@ def config(path,publication=False):
             type(plan['seconds']) is not int or not 1<=plan['seconds']<=240):
         raise ServiceError('independent_qualification_scope_invalid')
     plan['sitePackages'] = required_directory(plan['sitePackages'])
+    if scoped:
+        spec = plan['sourceManifest']
+        if (not fields(spec,'path sha256') or not isinstance(spec['path'],str) or not Path(spec['path']).is_absolute() or
+                not gate.valid_sha(spec['sha256'])):
+            raise ServiceError('independent_website_source_manifest_descriptor_invalid')
+        raw = admin_file(Path(spec['path']),uid,1024*1024)
+        if sha256(raw).hexdigest()!=spec['sha256']:
+            raise ServiceError('independent_website_source_manifest_digest_differs')
+        try:
+            plan['source'] = website.source_manifest(gate,gate.json_bytes(raw),scope)
+        except website.MeasurementError as error:
+            raise ServiceError(str(error)) from None
     return value
 
 
@@ -312,6 +327,8 @@ def raw_pair(settings,job,submission,request,scope):
     root.mkdir(mode=0o750,exist_ok=True)
     required_directory(root,os.geteuid())
     pair_path = root/(job['id']+'.json')
+    plan = settings['qualification']
+    source_sha = (plan.get('sourceManifest') or {}).get('sha256')
     if pair_path.exists():
         raw = gate.file_bytes(pair_path,review.MAX_REPORT)
         value = gate.json_bytes(raw)
@@ -319,7 +336,8 @@ def raw_pair(settings,job,submission,request,scope):
                 value.get('submissionSha256')!=submission['submissionSha256'] or value.get('gateRequest')!=request or
                 value.get('gateRequestSha256')!=submission['gateRequestSha256'] or
                 value.get('scope')!=scope or value.get('archiveSha256')!=scope['originalSha256'] or
-                value.get('readerFontsSha256')!=settings['qualification']['fonts']['sha256'] or
+                value.get('readerFontsSha256')!=plan['fonts']['sha256'] or value.get('profile')!=plan['profile'] or
+                value.get('sourceManifestSha256')!=source_sha or
                 value['baseline']['commit']!=request['baseline'] or
                 value['candidate']['commit']!=request['candidate']):
             raise ServiceError('retained_raw_pair_binding_differs')
@@ -331,9 +349,8 @@ def raw_pair(settings,job,submission,request,scope):
     scratch.mkdir(mode=0o700)
     try:
         pin_objects(settings,job['id'],submission,request,scratch)
-        plan = settings['qualification']
         raw = website.pair(gate,settings['checkerGit'],request,scope,plan['archive'],plan['fonts'],
-                           plan['sitePackages'],plan['seconds'],scratch)
+                           plan['sitePackages'],plan['seconds'],scratch,source=plan.get('source'),source_sha=source_sha)
         value = {**raw,'jobId':job['id'],'workId':submission['workId'],'submissionSha256':submission['submissionSha256'],
                  'gateRequest':request,'gateRequestSha256':submission['gateRequestSha256']}
         review.immutable_file(root,job['id'],value)

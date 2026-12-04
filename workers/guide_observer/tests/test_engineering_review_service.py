@@ -18,10 +18,51 @@ service = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(service)
 READER = 'scripts/qualification/website_printed_grades.py'
 ORIGINAL = 'a'*64
+CATALOGUE = 'https://publisher.test/sector/espinhaco'
 
 
 def git(*args):
     return subprocess.check_output(['/usr/bin/git',*args],stderr=subprocess.DEVNULL).decode().strip()
+
+
+class WebsiteMeasurementTests(unittest.TestCase):
+    def setUp(self):
+        self.placements = [
+            {'slot':9,'slug':'short','assetUrl':'https://publisher.test/short','originalUrl':None,'originalSha256':None},
+            {'slot':42,'slug':'historical','assetUrl':'https://publisher.test/placed','originalUrl':'https://publisher.test/frozen',
+             'originalSha256':'d'*64},
+        ]
+        self.source = {'primaryUrl':CATALOGUE,'archiveManifestSha256':'b'*64,'slots':self.placements,
+                       'documents':[{'url':CATALOGUE,'inventorySha256':'c'*64,'tableRows':1}]}
+        self.originals = {self.placements[1]['originalUrl']:'d'*64}
+        self.raw = {'catalogue':{'tableClimbs':[{'place':'Espinhaço','label':'5','name':'Tomatada',
+                                                'table':[{'citation':{'sourceUrl':CATALOGUE}}]}],
+                                 'legendOnlyReadings':[],'unresolvedLegends':[]},'placements':self.placements,
+                    'photos':[{'slot':42,'slug':'historical','sourceUrl':CATALOGUE,'imageUrl':self.placements[1]['originalUrl'],
+                               'originalSha256':'d'*64,'frozenManifestSha256':'b'*64,'evidenceSource':'frozen'}],
+                    'inventory':[{'place':'Espinhaço','number':'5','name':'Tomatada',
+                                  'appearances':[{'slot':42,'number':'e','trace':'blocked','overlaidKey':{'photoGlyphs':[]},
+                                                  'issues':[{'code':'overlaid_photo_key_glyph_unlocated'}]}]}],
+                    'appearanceHolds':[{'slot':42,'code':'overlaid_photo_key_rows_unreadable'}]}
+
+    def test_sparse_placements_preserve_coverage_and_real_view_hold(self):
+        coverage = service.website.validate_raw(service.gate,self.raw,self.source,self.originals)
+        self.assertEqual((coverage['measuredSlots'],coverage['unmeasuredSlots']),([42],[9]))
+        side = {'raw':self.raw,'coverage':coverage}
+        observation = service.website.target_observation({'row':['Espinhaço','5',None],'view':[42,None,None]},side)
+        self.assertEqual(observation['appearances'][0]['holdCodes'],['overlaid_photo_key_glyph_unlocated'])
+        self.assertEqual(service.website.target_observation({'row':['Espinhaço','5',None],'view':[9,None,None]},side)['state'],
+                         'unmeasured_view')
+        self.assertEqual(service.website.target_observation({'code':'overlaid_photo_key_rows_unreadable'},side),
+                         {'state':'section_hold_observed','count':1,'slots':[42]})
+
+    def test_wrong_physical_slot_and_incomplete_catalogue_cannot_be_replayed(self):
+        raw = {**self.raw,'photos':[{**self.raw['photos'][0],'slot':9}]}
+        with self.assertRaisesRegex(service.website.MeasurementError,'website_measurement_original_association_differs'):
+            service.website.validate_raw(service.gate,raw,self.source,self.originals)
+        source = {**self.source,'documents':[{**self.source['documents'][0],'tableRows':2}]}
+        with self.assertRaisesRegex(service.website.MeasurementError,'website_measurement_catalogue_coverage_incomplete'):
+            service.website.validate_raw(service.gate,self.raw,source,self.originals)
 
 
 class ReviewServiceTests(unittest.TestCase):
@@ -87,6 +128,23 @@ class ReviewServiceTests(unittest.TestCase):
             code = service.main([role,'--config',str(self.config),'--once',*options])
         self.assertEqual(code,0,errors.getvalue())
         return json.loads(output.getvalue())
+
+    def test_scoped_profile_requires_an_independently_pinned_source_manifest(self):
+        value = json.loads(self.config.read_text())
+        plan = value['qualification']
+        source = self.paths['artifacts']/'source.json'
+        manifest = {'contract':service.website.SOURCE_CONTRACT,'scope':self.scope,'primaryUrl':CATALOGUE,
+                    'archiveManifestSha256':'b'*64,'documents':[{'url':CATALOGUE,'inventorySha256':'c'*64,'tableRows':1}],
+                    'slots':[{'slot':42,'assetUrl':'https://publisher.test/historical','slug':'historical',
+                              'originalUrl':'https://capture.test/historical','originalSha256':'d'*64}]}
+        source.write_bytes(service.gate.canonical(manifest))
+        plan.update(profile=service.website.SCOPED_PROFILE,sourceManifest={'path':str(source),'sha256':service.gate.digest(manifest)})
+        self.config.write_text(json.dumps(value))
+        resolved = service.config(self.config)['qualification']
+        self.assertEqual(resolved['source']['slots'],manifest['slots'])
+        source.write_bytes(service.gate.canonical({**manifest,'primaryUrl':'https://other.test/sector'}))
+        with self.assertRaisesRegex(service.ServiceError,'independent_website_source_manifest_digest_differs'):
+            service.config(self.config)
 
     def test_default_off_and_operator_pause_leave_no_checker_work(self):
         self.handoff()
