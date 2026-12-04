@@ -29,6 +29,19 @@ def assert_current_publications(current,snapshot,rows):
     return previous
 
 
+def slot_appearances(entry, slot):
+    """Keep uncertainty scoped to its photo unless the source cannot say which photo it affects."""
+    views = [view for view in entry['appearances'] if type(view.get('slot')) is int and
+             view['slot']==slot and view.get('visibility')!='absent']
+    held = any(type(issue.get('slot')) is not int or issue['slot']==slot for issue in (entry.get('appearanceHolds') or ()))
+    return views,held
+
+
+def unique_trace(entry, view):
+    trace = view.get('traceRequirementId')
+    return bool(trace and sum(other.get('traceRequirementId')==trace for other in entry['appearances'])==1)
+
+
 def exact_source_view(row, sections):
     source = row['sourceView']
     matches = [
@@ -39,13 +52,14 @@ def exact_source_view(row, sections):
     if len(matches)!=1:
         raise PublicationChanged('The compared source row changed or became ambiguous before attachment')
     entry, = matches
-    views = [view for view in entry['appearances'] if view.get('visibility')!='absent']
-    if (len(views)!=1 or entry.get('appearanceHolds') or
+    views,held = slot_appearances(entry,source['slot'])
+    if (len(views)!=1 or held or
             (entry.get('climbId'),entry.get('subjectId'))!=(row['climbId'],source['subjectId'])):
         raise PublicationChanged('The compared source appearance changed or became ambiguous before attachment')
     view, = views
     clean = view.get('cleanPhoto') or {}
-    if (view.get('visibility')!='visible' or view.get('trace')!='verified' or view.get('panel') or
+    if (view.get('visibility')!='visible' or view.get('trace')!='verified' or view.get('panel') is not None or
+            not unique_trace(entry,view) or
             (view['slot'],view['number'],view.get('traceRequirementId'),view.get('originalSha256'),
              clean.get('assetId'),clean.get('verificationId')) !=
             (source['slot'],row['number'],source['traceRequirementId'],row['originalSha256'],

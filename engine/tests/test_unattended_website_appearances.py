@@ -29,6 +29,7 @@ OTHER = ((164,110),(115,77),(54,26))
 PLACE = 'Under the arch'
 PRINTED_INK = (12,160,40)
 GRADE_POSITION = (159,108)
+progress_report = verifier.source_appearances.report
 
 
 def uid(n):
@@ -67,7 +68,7 @@ class Killed(BaseException):
 
 
 class Fixture:
-    def __init__(self,test,seed=10,*,existing=False,extra=False):
+    def __init__(self,test,seed=10,*,existing=False,extra=False,drawing_path=PATH,second_photo=False,install=True):
         self.root = Path(test.enterContext(TemporaryDirectory()))
         self.state = self.root/'state'
         self.state.mkdir(mode=0o700)
@@ -78,11 +79,11 @@ class Fixture:
         self.section = self.example+'/climbing'
         self.ref = self.root/'reference.json'
         self.edition_sha = f'{seed:064x}'
-        rock = Image.new('RGB',FRAME,(72,77,83))
+        rock = Image.new('RGB',FRAME,(86,91,67) if second_photo else (72,77,83))
         ImageDraw.Draw(rock).rectangle((13,25,26,135),fill=(124,108,74))
         marked = rock.copy()
         painter = ImageDraw.Draw(marked)
-        painter.line(PATH,fill=PRINTED_INK,width=4)
+        painter.line(drawing_path,fill=PRINTED_INK,width=4)
         painter.text(GRADE_POSITION,'6c+',fill=(245,245,245))
         grade_box = painter.textbbox(GRADE_POSITION,'6c+')
         self.marked = marked
@@ -101,7 +102,7 @@ class Fixture:
         self.association = verifier.stable_id('rocksuite-photo-association',self.photo_revision,self.photo_revision,
                                               verifier.wire_digest(self.crop))
         drawn = rock.copy()
-        ImageDraw.Draw(drawn).line(PATH,fill='#ff0000',width=4)
+        ImageDraw.Draw(drawn).line(drawing_path,fill='#ff0000',width=4)
         png = image_bytes(drawn,'PNG')
         self.media = {}
 
@@ -120,7 +121,7 @@ class Fixture:
             'assetId':self.projected['assetId'],'sha256':self.projected['sha256'],
             'width':FRAME[0],'height':FRAME[1],'mimeType':'image/jpeg','byteSize':len(projected)}
         self.catalog_receipt['receiptSha256'] = verifier.wire_digest(self.catalog_receipt)
-        self.prepared_lines = [{'subjectId':self.subject,'label':'31','points':norm(PATH)}]
+        self.prepared_lines = [{'subjectId':self.subject,'label':'31','points':norm(drawing_path)}]
         self.clean['preparation'] = {'sourceId':self.source,'sourceDocumentId':self.version,'verificationId':self.preparation,
             'owner':'ROCKINGEST','sourcePages':[18],'outputSha256':self.clean['sha256'],
             'originalSha256':self.projected['sha256'],'outcome':'ALREADY_CLEAN',
@@ -130,11 +131,11 @@ class Fixture:
         self.publication_image = drawn
         self.png.update(kind='TOPO',provider='ROCKDEV',status='READY',versionId=self.cut_id,publication={'photoSha256':self.clean['sha256'],
             'expectedClimbIds':[self.climb],'routes':[{'climbId':self.climb,'labelDrawn':True,'number':1,
-                                                      'start':PATH[0],'color':'#ff0000'}]})
+                                                      'start':drawing_path[0],'color':'#ff0000'}]})
         self.record = {'id':self.climb,'stage':'ESTABLISHED','kind':'ROUTE',
                        'sources':[{'sourceId':self.source,'subjectId':self.subject}],
                        'climb':{'drawings':[{'label':'31','photoId':self.clean['assetId'],
-                                             'photoSha256':self.clean['sha256'],'points':norm(PATH)}]},
+                                             'photoSha256':self.clean['sha256'],'points':norm(drawing_path)}]},
                        'media':[self.projected,self.clean,self.png]}
         self.snapshot = {'sourceId':self.source,'records':[{'record':self.record}],
                          'heads':[{'climb_id':self.climb,'revision_id':self.head,'revision':'3','operation':'UPSERT'}],
@@ -150,7 +151,7 @@ class Fixture:
                     'appearances':[self.view],'ownerReceipt':{'revision':3,'payloadSha256':self.payload}}
         self.trace_evidence = {'subjectId':self.subject,'slot':1,'number':'31','originalSha256':self.original_sha,
                                'source':self.view['source'],'geometrySha256':'b'*64}
-        routes = {'31':{'extent':'full','points':[[x*1000/FRAME[0],y*1000/FRAME[0]] for x,y in PATH]}}
+        routes = {'31':{'extent':'full','points':[[x*1000/FRAME[0],y*1000/FRAME[0]] for x,y in drawing_path]}}
         if extra:
             routes['39'] = deepcopy(routes['31'])
         paths = self.root/'paths.json'
@@ -182,10 +183,51 @@ class Fixture:
         self.proof_traces = []
         self.locked_sections = []
         self.callbacks = {}
-        self.path = PATH
+        self.path = drawing_path
+        self.photos = [self]
         self.transient = 0
         self.info = SimpleNamespace(host='/private/socket',port=5432,dbname='foreground',user='verifier')
-        self.install(test)
+        if install:
+            self.install(test)
+
+    def second_view(self,test,seed=300,*,select=True):
+        extra=Fixture(test,seed,drawing_path=((61,123),(76,78),(125,22)),second_photo=True,install=False)
+        slot = 2
+        extra.trace_evidence.update(subjectId=self.subject,slot=slot,source={'sourceUrl':self.section})
+        extra.view.update(slot=slot,source={'sourceUrl':self.section})
+        extra.prepared_lines[0]['subjectId'] = self.subject
+        extra.clean['preparation'].update(sourceId=self.source,sourceDocumentId=self.version,sourcePages=[19],
+            lineMatchingSha256=verifier.wire_digest(extra.prepared_lines))
+        extra.png['publication']['expectedClimbIds'] = [self.climb]
+        extra.png['publication']['routes'][0]['climbId'] = self.climb
+        self.record['media'].extend(extra.record['media'])
+        self.record['climb']['drawings'].extend(extra.record['climb']['drawings'])
+        self.row['appearances'].append(extra.view)
+        self.media.update(extra.media)
+        self.photos.append(extra)
+        if select:
+            wrapper = verifier.load(self.ref)
+            path = self.root/wrapper['lineReference']['file']
+            gold = verifier.load(path)
+            extra_gold = verifier.load(extra.root/'paths.json')['1']
+            path.write_text(json.dumps({**gold,'2':{**extra_gold,'slot':slot}}))
+            wrapper['lineReference']['sha256'] = sha256(path.read_bytes()).hexdigest()
+            marks = verifier.load(self.marking_file)
+            extra_marks = verifier.load(extra.marking_file)['plates']['1']
+            marks['plates']['2'] = {**extra_marks,'slot':slot}
+            marks['sourceLineFile'] = wrapper['lineReference']['sha256']
+            self.marking_file.write_text(json.dumps(marks))
+            wrapper['markingReference']['sha256'] = sha256(self.marking_file.read_bytes()).hexdigest()
+            (self.root/'second.jpg').write_bytes(extra.original)
+            wrapper['plates'].append({'slot':slot,'place':PLACE,'originalFile':'second.jpg','numbers':['31']})
+            self.replace_reference(wrapper)
+        return extra
+
+    def replace_reference(self, wrapper):
+        self.ref.write_text(json.dumps(wrapper))
+        config = verifier.load(self.config)
+        config['referenceSha256'] = sha256(self.ref.read_bytes()).hexdigest()
+        self.config.write_text(json.dumps(config))
 
     def install(self,test):
         connection = test.enterContext(patch.object(verifier,'connect'))
@@ -209,6 +251,30 @@ class Fixture:
         assert (source,version,section)==(self.source,self.version,self.section)
         return {'totalEntries':1,'entries':[deepcopy(self.row)]}
 
+    def all_views_checked(self):
+        # Exercise the reachable progress projection using the exact requirements written by record_views.
+        statement_rows=[
+            [{'id':self.version,'sha256':self.edition_sha}],
+            [{'input':{'section':self.section,'entries':[deepcopy(self.row)],'unresolved':[]},'updated_at':STAMP}],
+            [{'climb_id':self.climb,'payload_sha256':self.payload,'revision':3}],
+            [{'resource_key':photo.trace,'input':self.proofs[photo.cut_id],'receipt':self.proofs[photo.cut_id]}
+             for photo in self.photos if photo.cut_id in self.proofs],
+            [{'publication_observation':{'sourceVersion':self.version,'publishedDrawings':{
+                self.climb:[[photo.cut_id,photo.png['sha256']] for photo in self.photos]}}}],
+            [],
+        ]
+        results=iter(statement_rows)
+        class Cursor(list):
+            def fetchall(self):
+                return self
+
+            def fetchone(self):
+                return next(iter(self),None)
+
+        def execute(query,parameters):
+            return Cursor(next(results))
+        return progress_report(SimpleNamespace(execute=execute),self.source)['allViewsChecked']
+
     def execute(self, sql, params=()):
         if 'FROM sources s LEFT JOIN' in sql:
             assert params[2]==self.example+'/'
@@ -216,36 +282,41 @@ class Fixture:
         elif 'SELECT clock_timestamp()' in sql:
             result = [{'now':STAMP}]
         elif 'climb_requirements WHERE' in sql:
-            assert params==(self.version,self.trace)
-            result = [{'input':self.trace_evidence,
-                       'receipt':{k:self.trace_evidence[k] for k in ('geometrySha256','originalSha256')}}]
+            assert params[0]==self.version
+            photo, = [photo for photo in self.photos if photo.trace==params[1]]
+            result = [{'input':photo.trace_evidence,
+                       'receipt':{k:photo.trace_evidence[k] for k in ('geometrySha256','originalSha256')}}]
         elif "kind='climb_topo_verify'" in sql:
-            assert params==(self.version,self.preparation)
-            result = [{'receipt':{'assetId':self.clean['assetId'],'preparation':self.clean['preparation'],
-                                  'outcome':'ALREADY_CLEAN','lines':self.prepared_lines},
-                       'input':{'assetId':self.projected['assetId'],'originalSha256':self.projected['sha256'],
-                                'imageBlob':self.projected['sha256'],'sourcePages':[18]}}]
+            assert params[0]==self.version
+            photo, = [photo for photo in self.photos if photo.preparation==params[1]]
+            result = [{'receipt':{'assetId':photo.clean['assetId'],'preparation':photo.clean['preparation'],
+                                  'outcome':'ALREADY_CLEAN','lines':photo.prepared_lines},
+                       'input':{'assetId':photo.projected['assetId'],'originalSha256':photo.projected['sha256'],
+                                'imageBlob':photo.projected['sha256'],'sourcePages':photo.clean['preparation']['sourcePages']}}]
         elif 'FROM pages p JOIN units c' in sql:
-            assert params==(self.version,18)
-            result = [{'id':self.page,'sha256':self.original_sha,'number':18,'image_blob':self.registered_frame,
-                       'width':FRAME[0],'height':FRAME[1],'url':self.example+'/original.jpg',
-                       'registration':{'originalSha256':self.original_sha,'imageSha256':self.registered_frame,
-                                       'sourceUrl':self.example+'/original.jpg'}}]
+            assert params[0]==self.version
+            photo, = [photo for photo in self.photos if photo.clean['preparation']['sourcePages']==[params[1]]]
+            url = self.example+f'/original-{params[1]}.jpg'
+            result = [{'id':photo.page,'sha256':photo.original_sha,'number':params[1],'image_blob':photo.registered_frame,
+                       'width':FRAME[0],'height':FRAME[1],'url':url,
+                       'registration':{'originalSha256':photo.original_sha,'imageSha256':photo.registered_frame,'sourceUrl':url}}]
         elif 'FROM climb_media_assets' in sql:
-            assert params==(self.projected['assetId'],)
-            result = [{'sha256':self.projected['sha256'],'image_blob':self.projected['sha256'],'mime_type':'image/jpeg',
-                       'width':FRAME[0],'height':FRAME[1],'receipt':self.catalog_receipt}]
+            photo, = [photo for photo in self.photos if params==(photo.projected['assetId'],)]
+            result = [{'sha256':photo.projected['sha256'],'image_blob':photo.projected['sha256'],'mime_type':'image/jpeg',
+                       'width':FRAME[0],'height':FRAME[1],'receipt':photo.catalog_receipt}]
         elif 'SELECT id,receipt,payload FROM climb_outbox' in sql:
             assert params==(self.source,self.version,self.climb,3,self.payload)
             result = [{'id':self.ack,'receipt':self.receipt,
-                       'payload':{'sourceDocumentId':self.version,'records':[{'id':self.climb,'evidenceIds':[self.photo_revision]}]}}]
+                       'payload':{'sourceDocumentId':self.version,'records':[
+                           {'id':self.climb,'evidenceIds':[photo.photo_revision for photo in self.photos]}]}}]
         elif 'FROM source_fact_revisions r' in sql:
-            assert params==([self.photo_revision],self.version,self.page,self.subject,self.version,self.page)
-            result = [{'id':self.photo_revision,'value':{'imageSha256':self.registered_frame,
+            photo, = [photo for photo in self.photos if photo.page==params[2]]
+            assert params==([p.photo_revision for p in self.photos],self.version,photo.page,self.subject,self.version,photo.page)
+            result = [{'id':photo.photo_revision,'value':{'imageSha256':photo.registered_frame,
                        'geometry':{'type':'box','points':[{'x':0,'y':0},{'x':1,'y':1}]}}}]
         elif 'FROM climb_photo_associations' in sql:
-            assert params==([self.association],self.projected['assetId'])
-            result = [{'id':self.association,'revision_id':self.photo_revision,'crop':self.crop}]
+            photo, = [photo for photo in self.photos if params==([photo.association],photo.projected['assetId'])]
+            result = [{'id':photo.association,'revision_id':photo.photo_revision,'crop':photo.crop}]
         elif 'FOR SHARE OF v,s' in sql:
             assert params==(self.version,self.source)
             result = [{'id':self.version}]
@@ -277,24 +348,27 @@ class Fixture:
             self.transient -= 1
             raise verifier.NativeEvidenceUnavailable('busy')
         cut, = cuts
-        assert cut=={'climb':self.climb,'revision':self.cut_id,'png':self.png['sha256'],
-                     'background':self.clean['sha256']}
-        data = wire(self.path)
+        photo, = [photo for photo in self.photos if photo.cut_id==cut['revision']]
+        assert cut=={'climb':self.climb,'revision':photo.cut_id,'png':photo.png['sha256'],
+                     'background':photo.clean['sha256']}
+        data = wire(photo.path)
         tape = {**cut,'line':uid(1),'semanticLayer':uid(2),'operation':uid(3),'layerPixels':700,
             'recording':sha256(data).hexdigest(),'bytes':base64.b64encode(data).decode(),
-            'markup':{'image':{'sha256':self.clean['sha256'],'width':FRAME[0],'height':FRAME[1]},
-                      'strokes':[{'points':norm(self.path)}]}}
+            'markup':{'image':{'sha256':photo.clean['sha256'],'width':FRAME[0],'height':FRAME[1]},
+                      'strokes':[{'points':norm(photo.path)}]}}
         destination.write_text(json.dumps(tape)+'\n')
 
     def require(self,_db,version,key,kind,basis):
         assert (version,kind)==(self.version,'source_appearance_publication')
         self.proof_traces.append(key)
-        return {'id':self.cut_id,'receipt':self.proofs.get(self.cut_id)}
+        photo, = [photo for photo in self.photos if photo.trace==key]
+        return {'id':photo.cut_id,'receipt':self.proofs.get(photo.cut_id)}
 
     def finish(self,_db,identifier,state,*,receipt):
         assert state=='verified'
         self.proofs[identifier] = receipt
-        self.view['publicationCheck'] = receipt
+        photo, = [photo for photo in self.photos if photo.cut_id==identifier]
+        photo.view['publicationCheck'] = receipt
 
     def start(self):
         observer = verifier.Verifier(self.config)
@@ -319,13 +393,148 @@ class Fixture:
         self.marking_file.write_text(json.dumps(controls))
         wrapper = verifier.load(self.ref)
         wrapper['markingReference']['sha256'] = sha256(self.marking_file.read_bytes()).hexdigest()
-        self.ref.write_text(json.dumps(wrapper))
-        config = verifier.load(self.config)
-        config['referenceSha256'] = sha256(self.ref.read_bytes()).hexdigest()
-        self.config.write_text(json.dumps(config))
+        self.replace_reference(wrapper)
 
 
 class WebsiteAppearanceTests(unittest.TestCase):
+    def test_two_current_photos_of_one_received_climb_attach_and_replay_independently(self):
+        f = Fixture(self,150,existing=True)
+        other = f.second_view(self)
+        observer = f.start()
+        f.row['appearanceHolds'] = [{'slot':2,'code':'pending_hidden_mark'}]
+        self.assertFalse(observer.step(1000))
+        self.assertEqual(observer.state['rows']['0']['status'],'attached')
+        self.assertEqual(observer.state['rows']['1']['reason'],'source_appearance_slot_is_not_unique')
+        self.assertEqual(f.proof_traces,[f.trace])
+        self.assertNotIn('publicationCheck',other.view)
+        self.assertEqual(f.all_views_checked(),0)
+
+        f.row.pop('appearanceHolds')
+        observer = f.start()
+        self.assertEqual(observer.state['rows']['1']['originalSha256'],other.original_sha)
+        self.assertFalse(observer.step(1000))
+        self.assertTrue(observer.step(1000))
+        self.assertEqual(f.proof_traces,[f.trace,other.trace])
+        self.assertEqual(set(f.proofs),{f.cut_id,other.cut_id})
+        self.assertEqual(f.native_requests,2)
+        self.assertEqual(f.all_views_checked(),1)
+        self.assertEqual(f.start().run(time.monotonic()+3),0)
+        self.assertEqual(f.native_requests,2)
+
+        # A new owner publication on only one background must consume one comparison.
+        old = other.cut_id
+        other.cut_id = other.png['versionId'] = uid(827)
+        self.assertEqual(f.all_views_checked(),0)
+        observer = f.start()
+        self.assertFalse(observer.step(1000))
+        self.assertTrue(observer.step(1000))
+        self.assertEqual(f.proof_traces,[f.trace,other.trace,other.trace])
+        self.assertEqual(set(f.proofs),{f.cut_id,old,other.cut_id})
+        self.assertEqual(f.native_requests,3)
+
+    def test_existing_single_view_checkpoint_replays_with_an_unselected_second_photo(self):
+        f = Fixture(self,185,existing=True)
+        observer=f.start()
+        self.assertFalse(observer.step(1000))
+        self.assertTrue(observer.step(1000))
+        old=deepcopy(observer.state)
+        old['schemaVersion']=1
+        for row in old['rows'].values():
+            del row['slot'],row['originalSha256']
+        verifier.save(observer.state_path,old)
+        f.second_view(self,select=False)
+        observer=f.start()
+        self.assertEqual(observer.state['attemptId'],old['attemptId'])
+        self.assertEqual(observer.state['schemaVersion'],2)
+        self.assertTrue(observer.step(1000))
+        self.assertEqual(f.native_requests,1)
+        self.assertEqual(f.proof_traces,[f.trace])
+
+    def test_duplicate_reference_and_swapped_original_are_refused(self):
+        f = Fixture(self,220)
+        f.second_view(self)
+        wrapper = verifier.load(f.ref)
+        for invalid in [
+                [wrapper['plates'][0],wrapper['plates'][0]],
+                [wrapper['plates'][0]|{'originalFile':'second.jpg'},wrapper['plates'][1]]]:
+            with self.subTest(invalid=invalid):
+                f.replace_reference({**wrapper,'plates':invalid})
+                with self.assertRaises(ValueError):
+                    f.start()
+        self.assertFalse(f.proofs)
+
+    def test_swapped_placement_and_ambiguous_same_slot_remain_unverified(self):
+        for case in ('swap','duplicate','panels','trace-reuse'):
+            with self.subTest(case=case):
+                f = Fixture(self,230,existing=True)
+                other = f.second_view(self)
+                if case=='swap':
+                    f.view['slot'],other.view['slot']=2,1
+                elif case=='duplicate':
+                    f.row['appearances'].append(deepcopy(f.view))
+                elif case=='panels':
+                    f.view['panel']={'id':'left'}
+                    f.row['appearances'].append({**f.view,'panel':{'id':'right'},'traceRequirementId':uid(797)})
+                else:
+                    other.view['traceRequirementId']=f.trace
+                observer=f.start()
+                self.assertFalse(observer.step(1000))
+                self.assertNotIn(f.cut_id,f.proofs)
+                self.assertEqual(observer.state['rows']['0']['reason'],
+                    {'swap':'source_appearance_differs_from_frozen_reference',
+                     'trace-reuse':'source_trace_is_reused_by_multiple_appearances'}.get(case,'source_appearance_slot_is_not_unique'))
+                if case in ('panels','duplicate'):
+                    self.assertIn(other.cut_id,f.proofs)
+
+    def test_distinct_owner_publications_on_one_target_record_both_conflicts(self):
+        f = Fixture(self,250,existing=True)
+        other = f.second_view(self)
+        sector,cliff = uid(701),uid(702)
+        clone={**f.png,'id':uid(703),'assetId':uid(703),'versionId':uid(704),'sha256':'d'*64}
+        f.record['media'].remove(f.png)
+        f.snapshot['records'].extend([
+            {'record':{'id':sector,'kind':'SECTOR','revision':7,'media':[f.png]}},
+            {'record':{'id':cliff,'kind':'CLIFF','revision':3,'media':[clone]}}])
+        observer=f.start()
+        self.assertFalse(observer.step(1000))
+        status=observer.state['rows']['0']
+        self.assertEqual(status['reason'],'receiver_has_multiple_publication_projections_for_this_appearance')
+        self.assertEqual(status['conflict']['projectionCount'],2)
+        self.assertEqual(status['conflict']['backgroundSha256'],f.clean['sha256'])
+        self.assertEqual({(p['recordId'],p['kind'],p['recordRevision'],p['publishedRevisionId'],p['publishedSha256'])
+                          for p in status['conflict']['projections']},{
+            (sector,'SECTOR',7,f.cut_id,f.png['sha256']),(cliff,'CLIFF',3,clone['versionId'],clone['sha256'])})
+        self.assertEqual(f.proof_traces,[other.trace])
+
+    def test_second_owner_projection_during_attach_stops_that_proof(self):
+        f = Fixture(self,260,existing=True)
+        f.callbacks[2] = lambda:f.snapshot['records'].append({'record':{
+            'id':uid(801),'kind':'CLIFF','revision':4,'media':[deepcopy(f.png)]}})
+        observer=f.start()
+        self.assertFalse(observer.step(1000))
+        self.assertFalse(f.proofs)
+        self.assertEqual(observer.state['rows']['0']['conflict']['projectionCount'],2)
+
+    def test_explicit_frozen_jpeg_bound_leaves_authenticated_and_non_jpeg_limits_intact(self):
+        f = Fixture(self,280)
+        config=verifier.load(f.ref)
+        with patch.object(verifier,'MAX_PIXELS',32_000), patch.object(verifier,'MAX_FROZEN_JPEG_PIXELS',42_000):
+            with self.assertRaisesRegex(ValueError,'exceeds its pixel bound'):
+                f.start()
+            f.replace_reference(config|{'sourceJpegPixelLimit':43_000})
+            with self.assertRaisesRegex(ValueError,'Invalid frozen publisher JPEG pixel bound'):
+                f.start()
+            f.replace_reference(config|{'sourceJpegPixelLimit':40_000})
+            observer=f.start()
+            reference, = observer.references.values()
+            producer={'size':FRAME,'frame':{'registeredSha256':f.registered_frame,
+                'projectedSha256':f.projected['sha256'],'projectedBytes':f.projected['byteSize']}}
+            self.assertEqual(verifier.prove_projection(reference,producer),
+                (f.projected['sha256'],f.projected['byteSize']))
+            with self.assertRaisesRegex(ValueError,'exceeds its pixel bound'):
+                verifier.photo_samples(image_bytes(f.clean_image,'PNG'),source_jpeg_limit=40_000)
+        self.assertFalse(f.proofs)
+
     def test_restoring_grade_on_clean_or_publication_refuses_attachment(self):
         for peer in ('catalog','rockdev'):
             with self.subTest(peer=peer):
