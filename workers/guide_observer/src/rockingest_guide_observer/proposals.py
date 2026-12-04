@@ -535,7 +535,7 @@ def fair_target(db,now):
                   coalesce(a.last_attempt,0),p.last_attempt IS NOT NULL,
                   json_extract(p.case_json,'$.field') NOT IN ('captionName','photoMembership','documentaryAttribution',
                       'panelHeading','printedKey','pdfName','pdfGrade','pdfDescription','pdfSourceOmission','routeLine',
-                      'legendRowForNumber','panelHeadingForNumber'),
+                      'legendRowForNumber','panelHeadingForNumber','websiteLocation','websiteGuideMapImage'),
                   p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,)).fetchone()
 
 
