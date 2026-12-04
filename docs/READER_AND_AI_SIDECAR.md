@@ -16,6 +16,8 @@ The sidecar has no production database credentials, admin engine token, source v
 
 The importer makes zero runtime model calls. The sidecar uses Rockingest's commissioned provider routing with Claude and OpenAI at equal priority, subscriptions before API accounts, and Grok as last resort. A changed provider or model must pass a canary that exercises both vision and structured output. Record provider, model, route, canary identity, input digests, cost and elapsed time. Apply bounded concurrency and retry budgets outside the importer. Pausing the sidecar for WABP leaves ordinary imports running and holds accumulating.
 
+A controller refusal before dispatch can leave another commissioned route eligible within the same request and daily budget. A subscription limit or a reserved attempt with an unconfirmed outcome ends the request. The reservation still counts against the daily cap. The observer retains the original age, last attempt and evidence digests in `providerLivenessAlarm`. An unconfirmed attempt requires reconciliation before the question can be issued again. A proposal that could never start because a canary used the last daily slot follows the existing budget deferral.
+
 ## Import, coverage and review
 
 1. As each sector is read, account for every table column and cell, caption, photo, printed number and numbered photo appearance. A coverage entry binds the source location and byte digest to a field or appearance, a documented ignore rule with its reason, or an exact hold. Inventory the originals independently of the reader's output so a skipped row or an unfamiliar heading remains visible.

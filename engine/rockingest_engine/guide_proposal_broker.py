@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse
 from PIL import Image, ImageDraw
 
 from climbing_ingest_worker import task_routing
-from climbing_ingest_worker.agent_runtime import AgentError, AgentRequest, strict_json, subscription
+from climbing_ingest_worker.agent_runtime import AgentError, AgentNotDispatched, AgentRequest, strict_json, subscription
 from climbing_ingest_worker.codex_environment import (
     codex_child_process_config, disposable_codex_directory, prepare_codex_workspace,
 )
@@ -73,6 +73,12 @@ class Refusal(Exception):
     def __init__(self,status,reason):
         super().__init__(reason)
         self.status,self.reason = status,reason
+
+
+class NativeAttemptFailed(Refusal):
+    def __init__(self,reason,not_dispatched):
+        super().__init__(503,reason)
+        self.not_dispatched = not_dispatched
 
 
 def bounded_json(path,limit):
@@ -322,12 +328,14 @@ def call(db,config,job,route,prompt,schema,images,kind):
         code = getattr(error,'error_code','proposal_native_failed')
         if not isinstance(code,str) or not re.fullmatch(r'[a-z0-9_]{1,120}',code):
             code = 'proposal_native_failed'
+        not_dispatched = isinstance(error,AgentNotDispatched)
         with db:
             db.execute('UPDATE calls SET receipt=? WHERE id=?',(protocol.canonical({**meta,'outcome':code,
+                       'dispatch':'not_dispatched' if not_dispatched else 'unconfirmed',
                        'elapsedSeconds':round(monotonic()-start,3)}).decode(),identifier))
             db.execute("""INSERT INTO route_wait VALUES(?,?) ON CONFLICT(route) DO UPDATE SET next_at=excluded.next_at""",
                        (route['route'],now+min(3600,max(60,getattr(error,'retry_after_seconds',0) or 0))))
-        raise Refusal(503,code) from None
+        raise NativeAttemptFailed(code,not_dispatched) from None
     meta.update(nativeResponseSha256=sha256(answer.encode()).hexdigest(),
                 usage=public_usage(usage),costMicrousd=None,costBasis='subscription_no_api_charge',
                 elapsedSeconds=round(monotonic()-start,3))
@@ -754,7 +762,7 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
             legacy_budget = False
             if prior:
                 if prior['status']=='running' or not prior['receipt']:
-                    raise Refusal(409,'proposal_native_attempt_unconfirmed')
+                    raise Refusal(409,protocol.UNCONFIRMED)
                 saved = json.loads(prior['receipt'])
                 legacy_budget = (prior['status']=='provider_unavailable' and saved.get('key')==key
                                  and protocol.legacy_budget_refusal(saved) and not job_attempts(db,key))
@@ -923,6 +931,11 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                     raw,meta = call(db,config,key,active,prompt,schema,images,'proposal')
                 except Refusal as error:
                     failures.append({'route':active['route'],'reason':error.reason})
+                    # The reservation still counts. This refusal cannot attest
+                    # that a started client did no work or had no usage.
+                    if (error.reason in (protocol.BUDGET_REASON,'subscription_rate_limited') or
+                            isinstance(error,NativeAttemptFailed) and not error.not_dispatched):
+                        break
                     continue
                 if website_field:
                     expected_answers = 1 if physical else len(website_manifest['originals'])
@@ -1011,6 +1024,7 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade
                 if physical_upgrade and not started:
                     raise Refusal(503,'proposal_physical_strategy_uncommissioned')
                 receipt = {'key':key,'status':'provider_unavailable','provider':None,'skippedEvidence':skips,'routeFailures':failures,
+                           'inputSha256':input_sha,'evidence':evidence_receipt(records),
                            **({'checks':physical_rock.pending('provider_unavailable')} if physical or generic_rock else
                               {'checks':{'linePending':True}} if line or numbered_visual else {})}
             receipt.update(metadata,attempts=job_attempts(db,key))
