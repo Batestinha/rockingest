@@ -148,28 +148,53 @@ def read_source(args):
     secondary = None
     table_contexts = set()
     table_count = 0
+    scanned_sector = sector_proof = None
+    scan_budget = lettered.ScanReads()
+    scanned_area = None
     with pdfium.PdfDocument(str(args.pdf)) as document:
         for page in pages:
             n, text = page["number"], page["text"]
             content = lines(text)
             if not content:
+                scanned_sector = sector_proof = None
                 issues.append({"page":n,"reason":"empty source page"})
                 continue
             if not area:
                 row = next((line for line in content if line.startswith("AREA ")), None)
                 if row:
                     area = entity("area", "area", "", row[5:].strip(), None, n, row)
-            measured = lettered.rows(page) if "grade" in text.casefold() else []
-            table_panels, table_holds, consumed = lettered.parse(measured)
+            classic_page = "grade" in text.casefold()
+            scanned_page = lettered.scan_backed(page)
+            sector_page = any(lettered.declares_scan_sector(line) for line in content)
+            measured = lettered.rows(page) if classic_page or scanned_page or sector_page else []
+            table_panels, table_holds, consumed = lettered.parse(measured) if classic_page else ([],[],set())
+            scanned, scan_holds, scan_consumed = lettered.scan_panels(page,measured,scan_budget,consumed)
             def reported(issue):
                 return {**issue,"page":n,"pageId":str(page["id"]),"textSha256":page["blob"]}
-            issues.extend(reported(item) for item in table_holds)
-            if table_panels:
+            issues.extend(reported(item) for item in [*table_holds,*scan_holds])
+            scan_anchor, has_anchor = lettered.scan_context(page,measured,scan_budget)
+            if has_anchor:
+                scanned_sector = sector_proof = None
+                if scan_anchor:
+                    scanned_sector = entity("scanned-sector:"+str(n),"sector","",scan_anchor["name"],
+                                            area["ref"] if area else None,n,scan_anchor["quote"])
+                    sector_proof = {**scan_anchor,"pageNumber":n,"pageId":str(page["id"]),"textSha256":page["blob"]}
+            for tables, scoped_sector, raster_proof in ((table_panels,sector,None),(scanned,scanned_sector,sector_proof)):
+                if not tables:
+                    continue
                 if secondary is None:
                     secondary = lettered.secondary_pages(args.pdf)
                 stable=[]
-                for slot,panel in enumerate(table_panels,1):
-                    accepted = lettered.verify_panel(panel,secondary[n-1] if n<=len(secondary) else '')
+                for slot,panel in enumerate(tables,1):
+                    raster = panel.get("layout")==lettered.SCAN_LAYOUT
+                    accepted = ({entry["number"] for entry in panel["entries"]} if raster else
+                                lettered.verify_panel(panel,secondary[n-1] if n<=len(secondary) else ''))
+                    if raster and area and scanned_area is None:
+                        area_page = pages[area["citation"]["pageNumber"]-1]
+                        anchor,_ = lettered.scan_context(area_page,lettered.rows(area_page),scan_budget,lettered.SCAN_AREA)
+                        scanned_area = bool(anchor and anchor["quote"]==area["citation"]["quote"])
+                    if raster_proof:
+                        panel["sectorEvidence"] = raster_proof
                     retained=[]
                     for entry in panel["entries"]:
                         if entry["number"] not in accepted:
@@ -182,13 +207,17 @@ def read_source(args):
                                 "rock":panel["rock"],"number":entry["printedNumber"],"quote":entry["header"],
                                 "region":entry["rowRegion"]}))
                             break
-                        proof = {"layout":lettered.LAYOUT,"heading":panel["heading"],
-                            "headingRegion":panel["headingRegion"],"header":panel["header"],"row":entry["header"],
+                        proof = {"layout":lettered.LAYOUT,"heading":panel["heading"],"headingRegion":panel["headingRegion"],
+                            "header":panel["header"],"row":entry["header"],
                             "rowRegion":entry["rowRegion"],"cells":entry["cells"],"pageId":str(page["id"]),
                             "textSha256":page["blob"],"pageImageSha256":page["image_blob"]}
-                        if not all(context and context["citation"]["pageNumber"]<=len(secondary) and
+                        if raster:
+                            proof.update(lettered.panel_proof(panel))
+                            if "labelReadingSha256" in entry:
+                                proof["labelReadingSha256"] = entry["labelReadingSha256"]
+                        if (raster and not scanned_area) or not all(context and context["citation"]["pageNumber"]<=len(secondary) and
                                    [" ".join(line.split()) for line in secondary[context["citation"]["pageNumber"]-1].splitlines()]
-                                       .count(context["citation"]["quote"])==1 for context in (area,sector)):
+                                       .count(context["citation"]["quote"])==1 for context in (area,scoped_sector)):
                             issues.append(reported({"code":"lettered_table_sector_context_unverified",
                                 "rock":panel["rock"],"number":entry["printedNumber"],**proof}))
                             continue
@@ -197,27 +226,30 @@ def read_source(args):
                                                "quote":entry["header"],"region":entry["rowRegion"]})
                             for code in ("lettered_table_source_photo_unverified","lettered_table_source_line_unverified",
                                          "lettered_table_rock_location_unverified"))
-                        problems.append(dict(page=n,panel=slot,rock=panel["rock"],sector=sector["name"],**entry,
+                        problems.append(dict(page=n,panel=slot,rock=panel["rock"],sector=scoped_sector["name"],**entry,
                                              sourceTable=proof,sourceHolds=holds))
                         retained.append(entry)
                         table_count+=1
                     if retained:
                         stable.append({**panel,"entries":retained})
                 if stable:
-                    table_contexts.add(sector["name"])
-                    compiled.append(lettered.compile_tables(page,pages,stable,area,sector))
-                content=lines("\n".join(lettered.quote(row) for i,row in enumerate(measured) if i not in consumed))
+                    table_contexts.add(scoped_sector["name"])
+                    compiled.append(lettered.compile_tables(page,pages,stable,area,scoped_sector))
+            if not has_anchor and not scanned and not scan_consumed:
+                scanned_sector = sector_proof = None
+            if consumed or scan_consumed:
+                content=lines("\n".join(lettered.quote(row) for i,row in enumerate(measured) if i not in consumed|scan_consumed))
             panels, panel_hold, panel_slots = read_panels(content)
             if panel_hold:
                 issues.append({**panel_hold, "page": n, "pageId": str(page["id"]), "textSha256": page["blob"]})
             if not panels:
-                if not panel_hold and not table_panels and len(content)==1 and not lettered.ROCK.fullmatch(content[0]):
+                if not panel_hold and not table_panels and not scan_consumed and len(content)==1 and not lettered.ROCK.fullmatch(content[0]):
                     sector = entity("map:"+str(n), "sector", "", content[0], area["ref"] if area else None, n, content[0])
                     geometry=page.get("geometry") or {}
                     if "imageRegions" not in geometry or geometry["imageRegions"]:
                         maps.append(dict(page=n,title=content[0]))
                 continue
-            if not panel_hold and table_panels:
+            if not panel_hold and (table_panels or scan_consumed):
                 panel_hold = reported({"code":UNPANELLED_ROUTE,"missingReaderCapability":"mixed_legacy_and_lettered_photo_order"})
                 issues.append(panel_hold)
             if not panel_hold:
@@ -245,7 +277,7 @@ def read_source(args):
                          for e in g["entities"] if e["kind"]=="sector"}
         source["maps"]=[item for item in maps if item["title"] in classic_sectors]
         coverage=(text_only.examine(args.pdf,args.sha256,pages,problems,secondary)
-            if not issues and not photos and all(entry.get("sourceTable") for entry in problems)
+            if not issues and not photos and all(entry.get("sourceTable") and not entry["sourceTable"].get("sourceLayout") for entry in problems)
             else {"policy":text_only.POLICY,"code":"lettered_text_scope_contains_unexamined_source_evidence"})
         source["letteredTextEvidence"]=coverage
         if coverage.get("code"):
@@ -577,7 +609,9 @@ def run(args):
             else:
                 report["context"]={"maps":[],"locationStatus":"lettered_table_rock_location_unverified"}
                 with connect() as db:
-                    db.execute("UPDATE versions SET capture_closed=true WHERE id=%s AND NOT capture_closed",(version["id"],))
+                    if not any(item["sourceTable"].get("sourceLayout")==lettered.SCAN_LAYOUT
+                               for item in observations["problems"] if item.get("sourceTable")):
+                        db.execute("UPDATE versions SET capture_closed=true WHERE id=%s AND NOT capture_closed",(version["id"],))
                     evidence=observations["letteredTextEvidence"]
                     if scope:=text_only.persist(db,version,evidence,checked):
                         report["context"].update(letteredTextOnly=scope,locationStatus="assessing_source_whereabouts_and_position")
