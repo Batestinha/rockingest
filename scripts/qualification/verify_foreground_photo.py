@@ -145,12 +145,15 @@ def published_image(args, by_id, rec, cleaned, frame, hand, ref, expected_size, 
                 documentedSections=sections,optionalFinishes=finishes)
 
 
-def inspect(args, *, read_peer=read):
+def inspect(args, *, read_peer=read, owner_snapshot=None):
     ref=registered_reference(args.gold,args.pdf,getattr(args,'copy_receipt',None))
-    raw=read_peer(args.owner,"/v1/climbing/sources/"+args.source+"/assembly-snapshot",args.owner_token,args.owner_ca,32*1024**2)
-    if args.snapshot_output:
-        with args.snapshot_output.open("xb") as target:
-            target.write(raw)
+    raw=owner_snapshot
+    if raw is None:
+        raw=read_peer(args.owner,"/v1/climbing/sources/"+args.source+"/assembly-snapshot",
+                      args.owner_token,args.owner_ca,32*1024**2)
+        if args.snapshot_output:
+            with args.snapshot_output.open("xb") as target:
+                target.write(raw)
     source=json.loads(raw)
     if source['sourceId']!=args.source:
         raise ValueError('receiver returned a different source')

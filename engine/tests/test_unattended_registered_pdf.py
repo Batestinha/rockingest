@@ -1,15 +1,19 @@
+from contextlib import redirect_stderr
 from datetime import datetime, timedelta, timezone
+from io import BytesIO, StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
 from uuid import UUID
 
 from rockingest_engine import blobs
 from rockingest_engine.db import digest
 import unattended_registered_pdf as verifier
+import verify_foreground_photo
 
 
 VERSION=str(UUID(int=1))
@@ -21,6 +25,8 @@ PNG='a'*64
 CLEAN='b'*64
 ORIGINAL='c'*64
 REGISTERED_UPLOAD=verifier.registered_upload
+READ_PEER=verifier.read_peer
+MEDIA_PATH=f'/v1/providers/rockdb-explorer/media/climbing/{SOURCE}/{CUT}/{PNG}'
 
 
 class Interrupted(BaseException):
@@ -63,7 +69,7 @@ class SupervisorTests(unittest.TestCase):
                     ]}}]}
         self.config=self.root/'config.json'
         fields=self.root/'fields.jsonl'
-        fields.write_text('{}\n')
+        fields.write_text('{"path":[]}\n')
         gold=self.root/'gold.json'
         gold.write_text(json.dumps({'originalSha256':self.expected,'sourceVersionId':VERSION,'lineAppearances':1,
                                     'fieldReference':{'file':fields.name,'sha256':verifier.sha(fields)}}))
@@ -114,13 +120,27 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(origin,'https://owner.test')
         return json.dumps(self.owner).encode()
 
-    def photo_report(self,args,*,read_peer):
-        args.snapshot_output.write_text(json.dumps(self.owner))
+    def photo_report(self,args,*,read_peer,owner_snapshot):
+        source=json.loads(owner_snapshot)
+        self.assertEqual(source,verifier.load(args.snapshot_output))
         return {'issues':[],'mapChecks':{'passed':True},
                 'checked':[{'climbId':'test-climb','firstHandPhotoChecks':[
-                    {'publication':{'revisionId':self.owner['records'][0]['record']['media'][0]['versionId'],'sha256':PNG},
+                    {'publication':{'revisionId':source['records'][0]['record']['media'][0]['versionId'],'sha256':PNG},
                      'assetSha256':{'CLEANED':CLEAN}},
                 ]}]}
+
+    def fetch_media(self,args,*,read_peer,owner_snapshot):
+        read_peer(args.rockdev,MEDIA_PATH,args.rockdev_token,args.rockdev_ca,32*1024**2)
+        return self.photo_report(args,read_peer=read_peer,owner_snapshot=owner_snapshot)
+
+    def http_response(self, media, origin, path, *_args, **_kwargs):
+        if origin=='https://rockdev.test':
+            return media(origin+path)
+        return self.read_peer(origin,path)
+
+    @staticmethod
+    def http_error(url,code=503,body=b'{"error":"media_provider_unavailable","message":"secret signed URL"}',headers=None):
+        return HTTPError(url+'?signature=never-print',code,'private upstream error',headers or {},BytesIO(body))
 
     def native_report(self,origin,token,ca,cuts,destination,deadline,*,staging):
         self.assertEqual(cuts,[{'climb':'test-climb','revision':self.owner['records'][0]['record']['media'][0]['versionId'],
@@ -190,6 +210,165 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(state['stage'],'failed')
         self.assertIn('deadline',state['failure']['reason'])
         self.assertEqual(sum(self.clock.sleeps),90)
+        self.record.assert_not_called()
+
+    def test_persistent_media_503_preserves_one_audit_and_reports_bounded_dependency(self):
+        first=self.independent()
+        self.intake()
+        self.photos.side_effect=self.fetch_media
+
+        def unavailable(url):
+            raise self.http_error(url)
+
+        stderr=StringIO()
+        with (
+            patch.object(verifier,'read_peer',READ_PEER),
+            patch.object(verifier,'read_photo_peer',side_effect=lambda *a,**kw:self.http_response(unavailable,*a,**kw)),
+            patch.object(verifier,'write',wraps=verifier.write) as writes,
+            redirect_stderr(stderr),
+        ):
+            self.assertEqual(verifier.main(['--config',str(self.config)]),2)
+        state=verifier.load(first.state_path)
+        self.assertEqual((state['stage'],state['audits'],state['retries']),('failed',1,verifier.MAX_TEMPORARY_RETRIES))
+        self.assertEqual(self.photos.call_count,verifier.MAX_TEMPORARY_RETRIES)
+        self.assertEqual([p.name for p in first.root.glob('audit-*')],['audit-01'])
+        self.assertEqual([p.args[0].name for p in writes.call_args_list if p.args[0].parent.name=='audit-01'],
+                         ['owner-published.json','archive-receipt.json',*verifier.ARTIFACTS])
+        report=state['failure']
+        self.assertEqual((report['service'],report['operation'],report['httpStatus'],report['errorKey']),
+                         ('RockDev','published drawing media GET',503,'media_provider_unavailable'))
+        self.assertIn('RockDev published drawing media GET returned HTTP 503 (media_provider_unavailable)',stderr.getvalue())
+        self.assertNotIn('secret signed URL',json.dumps(state)+stderr.getvalue())
+        self.assertNotIn('never-print',json.dumps(state)+stderr.getvalue())
+        self.native.assert_not_called()
+        self.record.assert_not_called()
+
+    def test_transient_media_503_and_restart_reuse_snapshot_and_finish_same_registration(self):
+        first=self.independent()
+        self.intake()
+        self.photos.side_effect=self.fetch_media
+        responses=[503,200]
+
+        def briefly_unavailable(url):
+            if responses.pop(0)==503:
+                raise self.http_error(url,headers={'Retry-After':'4'})
+            return b'media'
+
+        with patch.object(verifier,'read_peer',READ_PEER), patch.object(
+                verifier,'read_photo_peer',side_effect=lambda *a,**kw:self.http_response(briefly_unavailable,*a,**kw)):
+            with patch.object(self.clock,'sleep',side_effect=Interrupted):
+                with self.assertRaises(Interrupted):
+                    first.run(50)
+            pending=verifier.load(first.state_path)
+            self.assertEqual((pending['stage'],pending['audits'],pending['retries']),('collecting_photos',1,1))
+            original_snapshot=first.root/'audit-01'/'owner-published.json'
+            raw=original_snapshot.read_bytes()
+            self.owner['cataloguedAt']='only a timestamp changed'
+            with patch.object(verifier,'write',wraps=verifier.write) as writes:
+                self.assertEqual(self.independent().run(50),0)
+        self.assertEqual(original_snapshot.read_bytes(),raw)
+        self.assertTrue(all(call.args[0].name not in (*verifier.ARTIFACTS,'owner-published.json','archive-receipt.json')
+                            for call in writes.call_args_list))
+        self.assertEqual(self.clock.sleeps,[4])
+        state=verifier.load(first.state_path)
+        self.assertEqual(state['audits'],1)
+        self.assertEqual((state['attemptId'],state['edition'],state['jobs']),
+                         (pending['attemptId'],pending['edition'],pending['jobs']))
+        self.assertEqual(len(self.proofs),1)
+        self.assertEqual(responses,[])
+        self.native.assert_called_once()
+        self.record.assert_called_once()
+
+    def test_recovers_legacy_exclusive_snapshot_and_does_not_make_another_audit(self):
+        first=self.independent()
+        self.intake()
+        first.observe()
+        first.checkpoint(audits=1,nativeAttempts=0,stage='collecting_photos')
+        out=first.root/'audit-01'
+        out.mkdir()
+        raw=json.dumps(self.owner).encode()
+        with (out/'owner-published.json').open('xb') as file:
+            file.write(raw)
+        self.assertEqual(self.independent().run(50),0)
+        self.assertEqual((out/'owner-published.json').read_bytes(),raw)
+        self.assertEqual(verifier.load(first.state_path)['audits'],1)
+        self.photos.assert_called_once()
+        self.record.assert_called_once()
+
+    def test_deadline_before_retry_limit_retains_last_endpoint(self):
+        first=self.independent()
+        self.intake()
+        first.checkpoint(deadlineUnix=self.clock.time()+3)
+        self.photos.side_effect=self.fetch_media
+
+        def eventually(url):
+            raise self.http_error(url,headers={'Retry-After':'12'})
+
+        with (
+            patch.object(verifier,'read_peer',READ_PEER),
+            patch.object(verifier,'read_photo_peer',side_effect=lambda *a,**kw:self.http_response(eventually,*a,**kw)),
+            redirect_stderr(StringIO()),
+        ):
+            self.assertEqual(verifier.main(['--config',str(self.config)]),2)
+        state=verifier.load(first.state_path)
+        self.assertEqual((state['audits'],state['retries'],state['failure']['type']),(1,1,'DeadlineExceeded'))
+        self.assertEqual(state['failure']['errorKey'],'media_provider_unavailable')
+        self.assertEqual(self.clock.sleeps,[3])
+        self.record.assert_not_called()
+
+    def test_pinned_snapshot_tampering_during_retry_is_terminal(self):
+        first=self.independent()
+        self.intake()
+        first.observe()
+        _,args,_=first.photo_attempt()
+        args.snapshot_output.write_text('{}')
+        with self.assertRaisesRegex(ValueError,'owner snapshot differs'):
+            self.independent().run(50)
+        self.photos.assert_not_called()
+        self.record.assert_not_called()
+
+    def test_retrying_media_allocates_new_audit_only_after_a_changed_cut(self):
+        first=self.independent()
+        self.intake()
+        self.photos.side_effect=self.fetch_media
+        new_cut=str(UUID(int=81))
+        changed=[]
+
+        def move(url):
+            if not changed:
+                self.owner['records'][0]['record']['media'][0]['versionId']=new_cut
+                changed.append(new_cut)
+                raise self.http_error(url)
+            return b'current media'
+
+        with patch.object(verifier,'read_peer',READ_PEER), patch.object(
+                verifier,'read_photo_peer',side_effect=lambda *a,**kw:self.http_response(move,*a,**kw)):
+            self.assertEqual(first.run(50),0)
+        self.assertEqual(first.state['audits'],2)
+        self.assertEqual({proof[2] for proof in self.proofs},{new_cut})
+        self.assertEqual(verifier.load(first.root/'audit-01/owner-published.json')['records'][0]['record']['media'][0]['versionId'],CUT)
+        self.record.assert_called_once()
+
+    def test_stale_media_on_unchanged_owner_is_terminal_and_remote_text_is_omitted(self):
+        observer=self.independent()
+        self.intake()
+        self.photos.side_effect=self.fetch_media
+        log=StringIO()
+
+        def stale(url):
+            raise self.http_error(url,code=404,body=b'{"error":"secret cookie and signed URL"}')
+
+        with (
+            patch.object(verifier,'read_peer',READ_PEER),
+            patch.object(verifier,'read_photo_peer',side_effect=lambda *a,**kw:self.http_response(stale,*a,**kw)),
+            redirect_stderr(log),
+        ):
+            self.assertEqual(verifier.main(['--config',str(self.config)]),2)
+        state=verifier.load(observer.state_path)
+        self.assertEqual((state['audits'],state['retries'],state['failure']['httpStatus']),(1,0,404))
+        self.assertNotIn('errorKey',state['failure'])
+        self.assertNotIn('secret',log.getvalue())
+        self.photos.assert_called_once()
         self.record.assert_not_called()
 
     def test_native_unavailability_is_checkpointed_and_restart_reuses_photo_evidence(self):
@@ -287,3 +466,23 @@ class SupervisorTests(unittest.TestCase):
             observer.run(50)
         self.native.assert_not_called()
         self.record.assert_not_called()
+
+    def test_real_photo_inspector_reuses_exclusive_snapshot(self):
+        first=self.independent()
+        self.intake()
+        first.observe()
+        out,args,_=first.photo_attempt()
+        raw=json.dumps({'sourceId':SOURCE,'records':[],'imports':[]}).encode()
+        args.snapshot_output.unlink()
+        with args.snapshot_output.open('xb') as file:
+            file.write(raw)
+        args.map_controls=None
+        reference=json.loads(args.gold.read_bytes())
+        with (
+            patch.object(verify_foreground_photo,'registered_reference',return_value=reference),
+            patch.object(verify_foreground_photo,'reference_photos',return_value={}),
+        ):
+            protected=MagicMock(side_effect=AssertionError('The pinned snapshot must avoid another owner read'))
+            result=verify_foreground_photo.inspect(args,read_peer=protected,owner_snapshot=raw)
+        self.assertEqual(result['ownerSnapshotSha256'],verifier.sha(out/'owner-published.json'))
+        protected.assert_not_called()
