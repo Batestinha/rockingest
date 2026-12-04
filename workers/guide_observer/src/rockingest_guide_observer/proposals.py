@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import sqlite3
 from threading import Event
 import time
 from urllib.error import HTTPError, URLError

@@ -1,5 +1,7 @@
 """Local proposal selection, persistence and withheld-score export."""
 import json
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -202,3 +204,11 @@ class CaptureCases(unittest.TestCase):
         self.assertEqual(proof['status'],'literal_supported')
         self.assertEqual(proof['citations'][0]['byteSpan'],[cell['byteSpan'][0]+2,cell['byteSpan'][1]])
         self.assertEqual(protocol.check(case,response,[{**read,'itemKey':'9'*64}])['status'],'failed_deterministic_check')
+
+    def test_normal_cli_export_opens_the_saved_snapshot_read_only(self):
+        before=self.path.stat().st_mtime_ns
+        result=subprocess.run([sys.executable,'-B','-m','rockingest_guide_observer.proposals','--state',str(self.path),
+                               '--export','--limit','5'],text=True,capture_output=True,timeout=5)
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(json.loads(result.stdout)['records'],[])
+        self.assertEqual(self.path.stat().st_mtime_ns,before)
