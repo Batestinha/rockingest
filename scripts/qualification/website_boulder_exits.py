@@ -19,7 +19,7 @@ MAX_MARKS = 64
 MAX_COMPONENT_PIXELS = 120_000
 
 
-def published_boulders(entries, plates):
+def published_boulders(entries, plates, *, supported=FONT.fullmatch):
     """Bind the matching table row and each language's caption in this exact placement."""
     by_slot = defaultdict(lambda: defaultdict(list))
     for entry in entries:
@@ -31,7 +31,7 @@ def published_boulders(entries, plates):
         place = normalized(entry["place"])
         grade = rows[0]["fields"]["Grade"]
         key = grade_key(grade).casefold()
-        if not FONT.fullmatch(key) or not re.fullmatch(r"\d+(?:\.\d+)?",label):
+        if not supported(key) or not re.fullmatch(r"\d+(?:\.\d+)?",label):
             continue
         if any(row["fields"].get("#")!=label or normalized(row["fields"].get("Sub Sector",""))!=place or
                normalized(row["fields"].get("Route Name",""))!=name or row["fields"]["Type"].strip().casefold()!="boulder"
@@ -67,13 +67,13 @@ def published_boulders(entries, plates):
             for slot,members in by_slot.items()}
 
 
-def follow_limb(edges, neighbours, node, radius, uphill):
+def follow_limb(edges, neighbours, node, radius, uphill, *, incoming=None):
     """Walk one unique direction; a downhill arm never supplies the uphill continuation."""
     sign = -1 if uphill else 1
     points = [node]
     visited = {node}
     vertices = [node]
-    previous = None
+    previous = incoming
     while True:
         arms = neighbours[node]
         if len(arms)>=4:
@@ -192,17 +192,12 @@ def evidence_on_component(rgb, frame, origin, component, discs, roster, printing
     return described, held, neighbours
 
 
-def read_common_exits(rgb, reading, roster):
+def numbered_ink(rgb, reading):
     h,w = rgb.shape[:2]
     scale = min(1.,1400/max(w,h))
     frame = np.array([round(w*scale),round(h*scale)])
     if np.prod(frame)>2_000_000 or len(reading["marks"])>MAX_MARKS:
-        return [],{label:"observation_limit" for label in roster}
-    counts = Counter(mark["label"] for mark in reading["marks"])
-    verified = {mark["label"] for mark in reading["marks"] if verified_number(mark)}
-    held = {label:"number_anchor_unverified" for label in roster if counts[label] and (
-        counts[label]!=1 or label not in verified)}
-    roster = {label:proof for label,proof in roster.items() if counts[label]==1 and label in verified}
+        return None
     small = cv2.resize(rgb,tuple(frame),interpolation=cv2.INTER_AREA)
     discs = defaultdict(list)
     for i,mark in enumerate(reading["marks"]):
@@ -210,6 +205,19 @@ def read_common_exits(rgb, reading, roster):
         r = round(mark["radiusPixels"]*scale)
         if 3<=r<=36 and r<=x<frame[0]-r and r<=y<frame[1]-r:
             discs[mark["colour"]].append(((x,y),r,{**mark,"index":i}))
+    return small,frame,discs
+
+
+def read_common_exits(rgb, reading, roster):
+    lattice = numbered_ink(rgb,reading)
+    if lattice is None:
+        return [],{label:"observation_limit" for label in roster}
+    small,frame,discs = lattice
+    counts = Counter(mark["label"] for mark in reading["marks"])
+    verified = {mark["label"] for mark in reading["marks"] if verified_number(mark)}
+    held = {label:"number_anchor_unverified" for label in roster if counts[label] and (
+        counts[label]!=1 or label not in verified)}
+    roster = {label:proof for label,proof in roster.items() if counts[label]==1 and label in verified}
     admitted = []
     for members in discs.values():
         if len({m["label"] for _,_,m in members if m["label"] in roster})<2:
