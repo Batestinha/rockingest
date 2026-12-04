@@ -47,7 +47,7 @@ def sources(raw, names, *, slot=3, place="West face", inventory=None):
             source,doc_sha=URLS[i],str(i)*64
             item={"title":place+" magazine topo","caption":"","slug":f"{slot}.png"}
         item.update(index=slot-1,assetUrl=image_url)
-        slot_docs.append({"url":source,"language":language,"blocks":[{"key":f"gallery-{language}","sourceUrl":source,
+        slot_docs.append({"url":source,"language":language,"originalSha256":doc_sha,"blocks":[{"key":f"gallery-{language}","sourceUrl":source,
             "sourceSha256":doc_sha,"galleryItem":item}]})
         citations.append({"sourceUrl":source,"sourceSha256":doc_sha,"language":language})
     plates=with_archive(stream,sha,slot_docs[0],image_url)
@@ -173,6 +173,45 @@ class OverlaidPhotoKeyTests(unittest.TestCase):
         mismatched,holds=bind(plates,entries,crossed)
         self.assertFalse(any(mismatched.values()))
         self.assertEqual([hold["code"] for hold in holds],["overlaid_photo_key_placement_unverified"])
+
+        wrong_table=deepcopy(entries)
+        changed_entry=next(entry for entry in wrong_table if entry["label"]=="15")
+        changed_entry["table"][0]["citation"]["sourceSha256"]="0"*64
+        wrong_rows,holds=bind(plates,wrong_table,docs)
+        self.assertEqual(wrong_rows["15"],[])
+        self.assertTrue(any(hold.get("printedKeyRow",{}).get("label")=="15" for hold in holds))
+        wrong_slot,holds=bind({43:plates[42]},entries,docs)
+        self.assertFalse(any(wrong_slot.values()))
+        self.assertEqual([hold["code"] for hold in holds],["overlaid_photo_key_placement_unverified"])
+
+        # Erase only the light name pixels in the original indexed GIF. The
+        # numbered prefix, swatch, and the separate on-rock numeral stay put.
+        with Image.open(BytesIO(raw)) as photo:
+            palette=photo.getpalette()
+            indexed=np.asarray(photo).copy()
+            original_pixels=np.asarray(photo.convert("RGB"))
+        name=original_pixels[559:570,49:90].astype(int)
+        letters=(name.min(axis=2)>105)&(name.mean(axis=2)>127)
+        self.assertEqual(np.count_nonzero(letters),111)
+        indexed[559:570,49:90][letters]=indexed[569,48]
+        erased=Image.fromarray(indexed,"P")
+        erased.putpalette(palette)
+        data=BytesIO()
+        erased.save(data,"GIF")
+        damaged=data.getvalue()
+        damaged_sha=sha256(damaged).hexdigest()
+        damaged_photo=inspect_original(damaged,damaged_sha,plates[42]["gallery"])
+        isolated=deepcopy(plates)
+        isolated[42]["reading"]=damaged_photo
+        isolated[42]["original"]["original"]=damaged_sha
+        damaged_rows,_=bind(isolated,entries,docs)
+        self.assertEqual(damaged_rows["15"],[])
+        self.assertEqual([number for number,views in wrong_rows.items() if views],
+                         [number for number,views in damaged_rows.items() if views])
+        def other_rows(photo):
+            return [([row for row in column["rows"] if row["label"]!="15"],column["namespace"])
+                    for column in photo["columns"]]
+        self.assertEqual(other_rows(reading),other_rows(damaged_photo["overlaidKey"]))
 
         ambiguous=deepcopy(plates)
         ambiguous[42]["reading"]["overlaidKey"]["numerals"].append({**glyph,"box":[x+25,y,X+25,Y]})

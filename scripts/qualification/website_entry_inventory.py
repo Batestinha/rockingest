@@ -328,13 +328,16 @@ def inventory_overlaid_keys(rows, entries, plates, documents, primary):
                 continue
             block,=matching
             citation=cited(block,doc)
-            if citation.get("sourceUrl")!=doc["url"] or not citation.get("sourceSha256"):
+            if (citation.get("sourceUrl")!=doc["url"] or not citation.get("sourceSha256") or
+                    citation["sourceSha256"]!=doc.get("originalSha256")):
                 continue
             sources[doc["url"]]=citation
             title=f" {normalized(block['galleryItem'].get('title') or '')} "
             scopes.append({place for place in places if f" {normalized(place)} " in title})
         base["placements"]=list(sources.values())
-        if (plate["original"]["original"]!=key["originalSha256"] or photo["pixels"]!=key["pixels"]
+        if (gallery.get("index")!=slot-1 or plate["original"]["original"]!=key["originalSha256"]
+                or photo.get("originalSha256",key["originalSha256"])!=key["originalSha256"]
+                or photo["pixels"]!=key["pixels"]
                 or primary not in sources or len(sources)!=len(documents)
                 or len({source["language"] for source in sources.values()})!=len(documents)):
             holds.append({**base,"code":"overlaid_photo_key_placement_unverified"})
@@ -344,6 +347,9 @@ def inventory_overlaid_keys(rows, entries, plates, documents, primary):
             holds.append({**base,"code":"overlaid_photo_key_sector_unverified"})
             continue
         place,=shared
+        def placement(citation):
+            return citation.get("language"),citation.get("sourceUrl"),citation.get("sourceSha256")
+        catalogue_scope={placement(citation) for citation in sources.values()}
         id_count=Counter((row["namespace"],row["label"]) for col in key["columns"] for row in col["rows"])
         name_count=Counter(normalized(row["name"]) for col in key["columns"] for row in col["rows"])
         for col in key["columns"]:
@@ -354,7 +360,8 @@ def inventory_overlaid_keys(rows, entries, plates, documents, primary):
                 printed_id=(printed["namespace"],printed["label"])
                 name=normalized(printed["name"])
                 matches=[entry for entry in entries if entry["place"]==place and normalized(entry["name"] or "")==name
-                         and {row["citation"]["sourceUrl"] for row in entry["table"]}==sources.keys()
+                         and len(entry["table"])==len(catalogue_scope)
+                         and {placement(row["citation"]) for row in entry["table"]}==catalogue_scope
                          and (printed["namespace"]=="letter" or entry["label"]==printed["label"])]
                 if id_count[printed_id]!=1 or name_count[name]!=1 or len(matches)!=1:
                     holds.append({**origin,"code":"overlaid_photo_key_entry_unverified","printedKeyRow":printed})

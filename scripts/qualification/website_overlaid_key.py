@@ -1,18 +1,22 @@
 """Read small swatch keys printed on a photograph, without tracing their routes."""
 from collections import Counter, defaultdict
-from itertools import groupby
+import csv
+from io import BytesIO, StringIO
+import os
 import re
+import subprocess
 from subprocess import TimeoutExpired
 from time import monotonic
 
 import cv2
 import numpy as np
+from PIL import Image
 
 from rockingest_engine.web_sector_reading import normalized
 from website_composite_panels import box_match, colour_contrasts, numeral_tiles
 from website_description_sheets import source_languages, words
 
-RECIPE = "overlaid-photo-swatch-key-v1"
+RECIPE = "overlaid-photo-swatch-key-v2"
 ROW = re.compile(r"([0-9]{1,3}|[A-Z])\s*[-–—.)]\s*([^\W\d_].*)")
 NUMBER = re.compile(r"[1-9][0-9]{0,2}")
 
@@ -73,47 +77,113 @@ def optical_words(image, mode, language, deadline):
     return words(image,mode,language,timeout=min(3,remaining))
 
 
-def read_column(gray, bounds, bullets, ys, spacing, fields, deadline):
+def native_row_frame(bounds, ys, index, spacing):
     left,top,right,bottom=bounds
-    gray=gray[top:bottom,left:right]
-    contrast=cv2.morphologyEx(gray,cv2.MORPH_TOPHAT,np.ones((7,11),np.uint8))
-    lang=source_languages()
-    samples=defaultdict(list)
-    for method,scale,raster in [("inverted-3x",3,255-gray),("inverted-4x",4,255-gray),
-                                ("local-light-3x",3,255-contrast)]:
-        scaled=cv2.resize(raster,None,fx=scale,fy=scale,interpolation=cv2.INTER_CUBIC)
-        found=optical_words(scaled,6,lang,deadline)
-        for _, seq in groupby(found,key=lambda v:v["line"]):
-            ordered=sorted(seq,key=lambda v:v["x"])
-            line=[]
-            for token in ordered:
-                if line and token["x"]-line[-1]["x"]-line[-1]["w"]>spacing*scale:
-                    break
+    y=ys[index]
+    upper=round(y-.61*spacing)
+    lower=round(y+.39*spacing)
+    if index:
+        upper=max(upper,round((ys[index-1]+y)/2-.11*spacing))
+    if index+1<len(ys):
+        lower=min(lower,round((y+ys[index+1])/2-.11*spacing))
+    return [left,max(top,upper),min(right,round(left+9.1*spacing)),min(bottom,lower)]
+
+
+def row_page(tile, resize):
+    raster=cv2.resize(255-tile,None,fx=resize,fy=resize,interpolation=cv2.INTER_CUBIC)
+    panel=cv2.copyMakeBorder(raster,5,6,12,12,cv2.BORDER_CONSTANT,value=240)
+    # Text-block recognition handles tiny, blurred lettering better than a
+    # single-line page. All text in this page comes from this one native row.
+    return Image.fromarray(np.concatenate([panel]*4))
+
+
+def isolated_pages(pages, deadline):
+    buffer=BytesIO()
+    pages[0].save(buffer,format="TIFF",save_all=True,append_images=pages[1:],compression="tiff_deflate")
+    # Each row variant is an independent page. Disable document and
+    # classifier learning so an edited row cannot affect another page's OCR.
+    result=subprocess.run(["tesseract","stdin","stdout","-l",source_languages(),"--psm","6",
+                           "-c","classify_enable_learning=0","-c","classify_enable_adaptive_matcher=0",
+                           "-c","tessedit_enable_doc_dict=0","tsv"],input=buffer.getvalue(),
+                          capture_output=True,check=True,timeout=max(0,deadline-monotonic()),
+                          env={**os.environ,"OMP_THREAD_LIMIT":"1"})
+    recorded=defaultdict(list)
+    for word in csv.DictReader(StringIO(result.stdout.decode()),delimiter="\t",quoting=csv.QUOTE_NONE):
+        if word["level"]=="5" and word["text"].strip():
+            recorded[int(word["page_num"])-1].append({"text":word["text"],"confidence":float(word["conf"]),
+                            "x":int(word["left"]),"y":int(word["top"]),"w":int(word["width"]),"h":int(word["height"])})
+    return recorded
+
+
+def row_observation(tokens, frame, spacing, method, resize, panel_height):
+    observations=defaultdict(list)
+    for token in tokens:
+        row=(token["y"]+token["h"]//2)//panel_height
+        top=token["y"]-row*panel_height-5
+        if 0<=row<4:
+            observations[row].append({**token,"x":token["x"]-12,"y":top})
+    left,top,right,bottom=frame
+    candidates=defaultdict(list)
+    for tokens in observations.values():
+        line=[]
+        for token in sorted(tokens,key=lambda value:value["x"]):
+            if line and token["x"]-line[-1]["x"]-line[-1]["w"]>spacing*resize:
+                break
+            if normalized(token["text"]):
                 line.append(token)
-            text=" ".join(v["text"] for v in line)
-            match=ROW.fullmatch(text)
-            if not match or line[0]["x"]>.75*spacing*scale or line[0]["confidence"]<42:
-                continue
-            label,name=match.groups()
-            if not normalized(name) or (label.isdecimal() and not NUMBER.fullmatch(label)):
-                continue
-            y=top+np.median([(v["y"]+.62*v["h"])/scale for v in line])
-            row=int(np.argmin(np.abs(ys-y)))
-            if abs(ys[row]-y)>.57*spacing:
-                continue
-            box=[left+min(v["x"] for v in line)//scale,top+min(v["y"] for v in line)//scale,
-                 left+int(np.ceil(max(v["x"]+v["w"] for v in line)/scale)),
-                 top+int(np.ceil(max(v["y"]+v["h"] for v in line)/scale))]
-            samples[row].append({"label":label,"name":name,"text":text,"box":box,"method":method})
-    rows, unread = [],[]
+        if not line or line[0]["x"]>.75*spacing*resize or line[0]["confidence"]<42:
+            continue
+        text=" ".join(v["text"] for v in line)
+        match=ROW.fullmatch(re.sub(r"^[^\w]+", "",text))
+        if not match:
+            continue
+        label,name=match.groups()
+        if not normalized(name) or (label.isdecimal() and not NUMBER.fullmatch(label)):
+            continue
+        box=[max(left,left+min(v["x"] for v in line)//resize),max(top,top+min(v["y"] for v in line)//resize),
+             left+int(np.ceil(max(v["x"]+v["w"] for v in line)/resize)),
+             min(bottom,top+int(np.ceil(max(v["y"]+v["h"] for v in line)/resize)))]
+        if box[2]>right-.4*spacing:
+            continue
+        candidates[label,normalized(name)].append({"label":label,"name":name,"text":text,"box":box,"method":method})
+    agreed=[v[0] for v in candidates.values() if len(v)>=2 or len(observations)==1]
+    return agreed[0] if len(agreed)==1 else None
+
+
+def read_column(gray, bounds, bullets, ys, spacing, fields, deadline):
+    frames=[native_row_frame(bounds,ys,index,spacing) for index in range(len(bullets))]
+    pages,methods=[],[]
+    for index,(left,top,right,bottom) in enumerate(frames):
+        tile=gray[top:bottom,left:right]
+        if not tile.size:
+            continue
+        detail=cv2.morphologyEx(tile,cv2.MORPH_TOPHAT,np.ones((7,11),np.uint8))
+        frame=frames[index]
+        shift=max(1,round(.23*spacing))
+        shifted=[left+shift,top,right,bottom]
+        variants=[("inverted-3x",3,tile,frame),("inverted-4x",4,tile,frame),
+                  ("local-light-3x",3,detail,frame),("local-light-4x",4,detail,frame),
+                  ("inverted-trimmed-3x",3,tile[:,shift:],shifted),
+                  ("local-light-trimmed-4x",4,detail[:,shift:],shifted)]
+        for method,scale,raster,own_frame in variants:
+            page=row_page(raster,scale)
+            pages.append(page)
+            methods.append((index,method,scale,own_frame,page.height//4))
+    tokens=isolated_pages(pages,deadline) if pages else {}
+    grouped=defaultdict(list)
+    for page,(index,method,scale,frame,panel_height) in enumerate(methods):
+        if obs:=row_observation(tokens.get(page,()),frame,spacing,method,scale,panel_height):
+            grouped[index].append(obs)
+    rows,unread=[],[]
     for index,(a,b,A,B) in enumerate(bullets):
+        frame=frames[index]
+        samples=grouped[index]
         readings=defaultdict(list)
-        for obs in samples[index]:
+        for obs in samples:
             readings[obs["label"],normalized(obs["name"])].append(obs)
-        agreed=[v for v in readings.values() if len({a["method"] for a in v})>=2 and
-                all(box_match(v[0]["box"],a["box"]) for a in v[1:])]
+        agreed=[v for v in readings.values() if len(v)>=2 and all(box_match(v[0]["box"],a["box"]) for a in v[1:])]
         if len(agreed)!=1:
-            unread.append({"swatchBox":[a,b,A,B],"observations":samples[index]})
+            unread.append({"swatchBox":[a,b,A,B],"nativeRowBox":frame,"observations":samples})
             continue
         confirmed,=agreed
         reading=confirmed[0]
@@ -122,7 +192,7 @@ def read_column(gray, bounds, bullets, ys, spacing, fields, deadline):
         strength,pigment=measures[-1]
         rows.append({**{k:reading[k] for k in ("label","name","box")},
                      "namespace":"number" if label.isdecimal() else "letter","swatchBox":[a,b,A,B],
-                     "pigment":pigment if strength>=40 and strength-measures[-2][0]>=15 else None,
+                     "nativeRowBox":frame,"pigment":pigment if strength>=40 and strength-measures[-2][0]>=15 else None,
                      "observations":confirmed})
     return rows,unread
 
