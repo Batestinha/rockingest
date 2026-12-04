@@ -1,0 +1,159 @@
+{
+  "schema": "rockingest.first-private-marked-owner-receipt.v1",
+  "date": "2026-12-04",
+  "candidate": "ede6e2482202661d2f94cccea8bc225ad76ba0e8",
+  "mode": "Engineering trial from an ordinary upload, followed by one targeted native proposal. The modified excerpt is a transfer control. Production automatic imports are retired.",
+  "source": {
+    "sha256": "56ee42375d4fc37ac57892742ed364c488f43797ddcfcfa8ebfea31277c9c75d",
+    "sourceId": "549d7871-1853-4124-9c58-23fe9671f7a2",
+    "editionId": "49ce0303-1b3a-44d6-95de-cfd536e8c66a",
+    "climbId": "6408d8c8-96fb-559d-abea-f220cd17b4fb",
+    "name": "Factor Solar",
+    "page": 4,
+    "printedNumber": "C5",
+    "expectedGuidebookClimbs": 15,
+    "ordinaryReceipts": 15,
+    "initialDescription": "",
+    "importerModelCalls": 0
+  },
+  "proposal": {
+    "referenceId": "baia-0059",
+    "referenceSha256": "c0fc05c9651d15d652f6a5811c969ccf35be469dcfcc29118f848a5fd22a753d",
+    "sourceText": "Sit start with the arête, traverse left and mantle",
+    "originalPageTextSha256": "cf031fe55ebd5eccd5e1192f453ab2f748150969de8bda78b24cce19b1bf092a",
+    "byteSpan": [
+      70,
+      121
+    ],
+    "hold": "native_pdf_entry_reading_unchecked",
+    "status": "literal_supported",
+    "nativeProvider": {
+      "provider": "openai",
+      "model": "gpt-6.1-sol",
+      "access": "subscription",
+      "route": "24d82deb538cdb4478ffcac1d8bb33b6e0683c9de63284748b9f087ead02942d",
+      "attemptId": "825ca64e-4bad-4ec5-a9dd-e2f1333384e3",
+      "nativeResponseSha256": "e654185f1b7effda0dae26383a21f21f4ef2cda7514a0e0d1ca2311dd4237815",
+      "canaryId": "13733b27-e377-4c81-a6ce-1243e3c42975",
+      "elapsedSeconds": 8.361
+    }
+  },
+  "receiver": {
+    "receipt": {
+      "schemaVersion": 1,
+      "contract": "rocksuite.climb-receipt.v1",
+      "id": "3c6c6945-4398-49f6-b87e-d65d2620b040",
+      "idempotencyKey": "d30b165d-c27e-5f9f-99a7-ce60f3058f38",
+      "payloadSha256": "6599e7fcc7a545e963a57aaae255de0de4328cc4c8567175bfc483afeb6fc46a",
+      "climbId": "6408d8c8-96fb-559d-abea-f220cd17b4fb",
+      "revisionId": "016b0972-3195-58d0-972c-bcd92db3bf51",
+      "revision": 2,
+      "operation": "UPSERT",
+      "complete": true,
+      "receivedAt": "2026-12-04T16:34:19.183Z",
+      "through": "53"
+    },
+    "humanReview": "REQUIRED",
+    "marks": [
+      {
+        "note": "AI-assisted source reading. Independent human review is required.",
+        "field": "description",
+        "reason": "DOUBTFUL"
+      }
+    ],
+    "revisions": [
+      1,
+      2
+    ],
+    "changedClimbHeads": [
+      "6408d8c8-96fb-559d-abea-f220cd17b4fb"
+    ],
+    "unchangedNeighbourHeads": 14,
+    "shownPublicDescription": "",
+    "pendingDescription": "Sit start with the arête, traverse left and mantle"
+  },
+  "applicationReadback": {
+    "audience": "PUBLIC visibility for each application. The unchanged deployed owner HTTP handlers used a read-only private database and isolated test reader identities. Normal RockDB and RockDev record components rendered these responses in Chromium. The trial did not log into production.",
+    "panels": {
+      "desktop-catalog": {
+        "showsValue": false,
+        "marks": [],
+        "name": true,
+        "bodySha256": "69743788665fc2cc3fff5a6abc2d1e7520f8c5ecea13c75a6c6900e7fba5f82d"
+      },
+      "desktop-rockdev": {
+        "showsValue": true,
+        "marks": [
+          {
+            "text": "Description · Unverified",
+            "reason": "Description · Unverified: Read from the guide with doubts, not yet reviewed",
+            "visible": true
+          }
+        ],
+        "name": true,
+        "bodySha256": "4f2d3e2059ac7c656fa9ceee2eac5a239aa447b04af29e9b8363a532d9079c8b"
+      },
+      "phone-catalog": {
+        "showsValue": false,
+        "marks": [],
+        "name": true,
+        "bodySha256": "69743788665fc2cc3fff5a6abc2d1e7520f8c5ecea13c75a6c6900e7fba5f82d"
+      },
+      "phone-rockdev": {
+        "showsValue": true,
+        "marks": [
+          {
+            "text": "Description · Unverified",
+            "reason": "Description · Unverified: Read from the guide with doubts, not yet reviewed",
+            "visible": true
+          }
+        ],
+        "name": true,
+        "bodySha256": "4f2d3e2059ac7c656fa9ceee2eac5a239aa447b04af29e9b8363a532d9079c8b"
+      }
+    },
+    "sourceHashes": {
+      "ClimbDetail.tsx": "eefb9ffa5bedea564563e328aad28dfdffcf300d99a67862ac6e3b99fd3c1f1c",
+      "CanonicalRecordPanel.tsx": "e8cfb8d3b529c926fe0116ccecff49afad1b2630e70576a01b4bd7b233c4811f",
+      "RecordDetails.js": "a2883f25e9cba76dd3b3a171109e03a6790f4432b5d6c388be6068b88398864b",
+      "UnverifiedPresentation.js": "b855e732403646e3d6fb8762c02c2f388e0086024b66d647c6ae91c150c53e5e"
+    },
+    "requests": [
+      "/api/v1/explorer/detail",
+      "/api/v1/rockdev/climbing/explorer/detail",
+      "/api/v1/explorer/detail",
+      "/api/v1/rockdev/climbing/explorer/detail"
+    ]
+  },
+  "reconciliation": {
+    "atAcknowledgement": {
+      "state": "pending",
+      "receipt": null,
+      "delivered_at": null
+    },
+    "firstProducerOutcome": "guide_marked_ordinary_assembly_held",
+    "replayJobState": "blocked",
+    "replayReceipt": {},
+    "pendingOwnerRevision": 2,
+    "durablyAcknowledgedByProducer": false
+  },
+  "interruption": {
+    "attempted": "Container PID 1 attempted to send itself SIGKILL after the private owner accepted. The process survived. The reply never reached the publisher.",
+    "restarts": 0,
+    "lostAcknowledgementRecovered": false,
+    "processCrashQualified": false
+  },
+  "interventions": [
+    "The targeted test driver initially omitted the capture-scan cache argument. The checker was corrected after ordinary intake.",
+    "A test operator selected one parked field for native assembly."
+  ],
+  "scope": "One actual field accepted pending human review. RockDev displayed its value and field mark. RockDB displayed the previously accepted unmarked record with the field empty. This adds no complete source or Espinhaço receipt. Marked public delivery, automatic crash recovery and the frozen qualification remain open.",
+  "rawEvidence": {
+    "owner": "Rockingest engineering qualification",
+    "file": "rockingest-first-marked-owner-receipt-2026-12-04.tar.gz",
+    "sha256": "64c4373197b8ec5128be14252a9e7151331042d0a015c1f78645515f5efa0f89",
+    "bytes": 30105,
+    "members": 20,
+    "retainUntil": "Retain while the engineering campaign cites this receiver and browser result."
+  }
+}
