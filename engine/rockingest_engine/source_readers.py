@@ -155,6 +155,7 @@ def sector_component(db, archive, sha, manifest, uploader):
     if not saved.rowcount and db.execute("SELECT receipt FROM units WHERE id=%s",(unit,)).fetchone()['receipt']!=registered:
         raise ValueError(label+'_supplement_receipt_conflict')
     inputs = {k:v for k,v in job['input'].items() if k not in ('step','reader','sha256')}
+    inputs.setdefault('sectorPages',sorted(captured_sectors[section]))
     if not authored:
         inputs.pop('linkedMapHold',None)
     inputs.update(registered['inputs'])
@@ -190,7 +191,7 @@ def captured_sector_overview(row, data):
         record, = matching
         if record.get('code'):
             return [], [{**record,'section':section}]
-        urls = set(data['sectorOverviewPageUrls'])
+        urls = set(data.get('sectorPages') or data['sectorOverviewPageUrls'])
         documents = [doc for doc in manifest['documents'] if doc['url'] in urls]
         placement = next((p for p in overview.placements(documents,
             lambda key, limit: overview.retained_member(source,key,limit)) if p['section']==section), None)
@@ -310,8 +311,8 @@ def run(job):
             for url in sorted(urls,key=lambda url:(not companions[url],url)):
                 if url in overview_sectors or None in overview_sectors:
                     companions[url]['sectorOverviewCaptured'] = True
-                    companions[url]['sectorOverviewPageUrls'] = sorted(sectors[url])
-                submit(db,row['id'],'website:'+url,section=url,overviews=overviews,**companions[url])
+                submit(db,row['id'],'website:'+url,section=url,sectorPages=sorted(sectors[url]),
+                       overviews=overviews,**companions[url])
         return ('completed' if urls else 'blocked'),{'sections':urls,'overviews':overviews,
                 **({} if urls else {'reason':'unsupported_website_layout','retryOn':'reader_change'})}
     map_hold=data.get('linkedMapHold')
@@ -335,6 +336,7 @@ def run(job):
         args.copy_receipt.write_text(json.dumps(receipt))
         args.output=out/'result.json'
         args.sector_url=data['section']
+        args.sector_page_urls=data.get('sectorPages')
         args.overview_path=data['overviews']
         args.gallery_supplement_sha256=data.get('gallery')
         args.gallery_supplement=blobs.path(data['gallery']) if data.get('gallery') else None

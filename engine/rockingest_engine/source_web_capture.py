@@ -316,9 +316,11 @@ def seal(version):
             original = image['sha256']
             assets.discard(image['url'])
             originals[image['url']] = {'url':image['url'],'sha256':original,'original':original,'image':original}
-            if original not in hashes:
-                total += image['bytes']
-                hashes.add(original)
+            for capture_record in (image,*image.get('renditions',[])):
+                sha = capture_record['sha256']
+                if sha not in hashes:
+                    total += capture_record['bytes']
+                    hashes.add(sha)
     if total > capture.UPLOAD_ARCHIVE_LIMITS['bytes']:
         return 'blocked',{'reason':'source_capture_byte_limit','retryOn':'source_or_reader_change'}
     for target in sorted(assets):
@@ -365,7 +367,8 @@ def seal(version):
             return 'blocked',{'reason':'source_asset_limit','retryOn':'source_or_reader_change'}
     sha=blobs.bundle(canonical(manifest),hashes)
     with connect() as db:
-        db.execute("""UPDATE versions SET sha256=%s,original_blob=%s,media_type='application/zip',capture_closed=true
-            WHERE id=%s AND current AND original_blob IS NULL""",(sha,sha,vid))
+        complete = not any(item.get('code') or item.get('captureAttempts') for item in selected_overviews)
+        db.execute("""UPDATE versions SET sha256=%s,original_blob=%s,media_type='application/zip',capture_closed=%s
+            WHERE id=%s AND current AND original_blob IS NULL""",(sha,sha,complete,vid))
         submit_current(db,version['source_id'])
     return 'completed',{'sealedOriginalSha256':sha}

@@ -98,14 +98,25 @@ def omissions(db, version, candidate, assembly_id=None, *, plan=True, outstandin
         reason = ('Source originals are not bound to this element' if version['capture_closed']
                   else 'Source capture is still open')
         outstanding.update(dict.fromkeys(sorted(missing), reason))
+    scope = None
     if not version['capture_closed']:
+        from . import website_sector_capture as sector
+        if missing.intersection(sector.ELEMENTS):
+            scope = sector.current(db, version, candidate)
+    if not (version['capture_closed'] or scope):
         return None
     from . import climb_omission_evidence as original
     questions = original.questions(db, version, candidate)
+    if scope:
+        element = 'guidebook_map' if candidate['records'][0]['fields']['kind']=='SECTOR' else 'location'
+        own = next((q for q in questions if q['elements']==[element]),
+                   {'elements':[element],'subjectIds':sorted(candidate['dependencies']),'pages':[]})
+        scoped_question = sector.question(db, version, scope, own)
+        questions = [scoped_question] if element in missing and scoped_question['pages'] else []
     if not questions:
         return [] if not candidate['missing'] else None
     from .climb_work import outline_structure
-    structure = outline_structure(db, version)
+    structure = outline_structure(db, version) if not scope else None
     complete = []
     waiting = False
     shared_pending = set()
@@ -137,7 +148,7 @@ def omissions(db, version, candidate, assembly_id=None, *, plan=True, outstandin
             waiting = True
         else:
             complete.append(entry)
-    if defer_line and not any(r['element'] == 'line' for r in complete):
+    if defer_line and not scope and not any(r['element'] == 'line' for r in complete):
         photograph = next((r for r in complete if r['element'] == 'photograph'), None)
         if photograph:
             complete.append(derived_line(db, version, candidate, photograph, plan=plan))
@@ -187,6 +198,7 @@ def ask(db, version, candidate, question, *, plan=True, outstanding=None):
     element = question['elements'][0]
     fields = candidate['records'][0]['fields']
     shared = question.get('shared')
+    sector_capture = question.get('sectorCapture')
     identity = {'id': shared['id'], 'kind': 'SECTOR', 'name': shared['name'],
                 'scope': 'every climb and rock of this sector'} if shared else {'id': candidate['id'], 'kind': fields['kind'],
                 'name':fields.get('name',''), 'printedLabel': fields.get('printedLabel'),
@@ -198,6 +210,8 @@ def ask(db, version, candidate, question, *, plan=True, outstanding=None):
     basis = {'policy': original.POLICY, 'element': element, 'climb': identity,
              'subjectIds': question['subjectIds'], 'originals': original.manifest(question['pages']),
              **({'sourceScopeSha256':question['sourceScopeSha256']} if 'sourceScopeSha256' in question else {})}
+    if sector_capture:
+        basis['sectorCapture'] = sector_capture
     slices = [(index, *original.evidence(pages)) for index, pages in enumerate(original.batches(question['pages']))]
     container = element == 'guidebook_map' and not shared and fields['kind'] in ('SECTOR', 'AREA', 'REGION')
     dependency = question_dependency(db, version, candidate['id'], element, basis, container, [s[0] for s in slices])
@@ -212,7 +226,12 @@ def ask(db, version, candidate, question, *, plan=True, outstanding=None):
         # links have been read: the text capture alone cannot establish it (Cabo, 2026-11-19).
         rocks = [r['fields'].get('name') for r in candidate['records'][1:] if r['fields']['kind'] in ('BOULDER', 'CLIFF')]
         mine = signals.location_identity({'name': fields.get('name'), 'printedLabel': fields.get('printedLabel')}, rocks)
-        refused = signals.absence_blockers(db, version, element, evidence, identity=mine, climb=candidate['id'])
+        if sector_capture:
+            refused = signals.refused(element, evidence, identity=mine)
+            if not sector_capture['complete']:
+                refused = [*refused,'sector_capture_evidence_incomplete']
+        else:
+            refused = signals.absence_blockers(db, version, element, evidence, identity=mine, climb=candidate['id'])
         if legacy_recovery and any(code.startswith('original_location_signal:') for code in refused):
             # A marker, view or coordinates of the source's own map names this climb or its rock: read it, once.
             signals.request_location_recheck(db, version, candidate, evidence, mine)
@@ -227,8 +246,9 @@ def ask(db, version, candidate, question, *, plan=True, outstanding=None):
         data = {'questionPolicy': original.POLICY, 'questionId': key,
             'dependencySha256': dependency, 'subjectIds': question['subjectIds'],
             'climb': identity, 'elements': [element], 'evidence': evidence, 'images': images,
-            'scopeManifest': basis['originals'], 'sourceCaptureClosed': True,
+            'scopeManifest': basis['originals'], 'sourceCaptureClosed': not sector_capture,
             **({'sourceScopeSha256':basis['sourceScopeSha256']} if 'sourceScopeSha256' in basis else {}),
+            **({'sectorCapture':sector_capture} if sector_capture else {}),
             'assessmentScope': original.SHARED_SCOPES.get(element, original.SHARED_LOCATION_SCOPE) if shared else
                 'Assess this question against this complete original evidence slice. '
                 'Other slices in scopeManifest are assessed separately. Identify any additional original '
@@ -299,7 +319,9 @@ def ask(db, version, candidate, question, *, plan=True, outstanding=None):
         if not valid:
             waiting = True
             if outstanding is not None:
-                if refused:
+                if 'sector_capture_evidence_incomplete' in refused:
+                    reason = 'Named sector originals are incomplete'
+                elif refused:
                     reason = 'Original source evidence blocks an absence finding'
                 elif receipt and (receipt.get('dependencySha256') != dependency
                                   or receipt.get('evidenceSha256') != evidence_sha):
@@ -523,6 +545,11 @@ def slice_outcome(proposal, verdict, climb, element, own):
 
 
 def perform(unit):
+    scope = unit['input'].get('sectorCapture')
+    if scope and not scope['complete']:
+        return {'assessments':[{'element':element,'status':'UNRESOLVED',
+                                'reason':'Named sector originals are incomplete',
+                                'pageIds':[unit['input']['evidence'][0]['id']]} for element in unit['input']['elements']]}
     from .provider import invoke
     with connect() as db:
         settings = db.execute('SELECT * FROM settings WHERE id=1').fetchone()
@@ -602,6 +629,8 @@ def commit(db, unit, result, *, dispatch=True):
     who = data.get('climb') or {}
     identity = None if who.get('kind') in ('SECTOR', 'CLIMB_GROUP') else signals_identity(who)
     against = sorted({code for element in data['elements'] for code in contradicted(element, data['evidence'], identity)})
+    if data.get('sectorCapture') and not data['sectorCapture']['complete']:
+        against.append('sector_capture_evidence_incomplete')
     receipt = {**result, 'absenceVerified': absent and unit['kind']=='climb_verify_absence' and not against,
                'dependencySha256': data['dependencySha256'], 'evidenceSha256': wire_digest(data['evidence']),
                **({'absenceRefused': against} if absent and against else {})}

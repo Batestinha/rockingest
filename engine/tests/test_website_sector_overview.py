@@ -169,7 +169,7 @@ class SectorOverviewSchedulingTests(TestCase):
             state, result = source_readers.sector_component(db,object(),UPLOAD,meta,actor)
         self.assertEqual((state,result['sectorJobId']),('completed','new'))
         self.assertEqual(validate.call_args.args[3],[{'url':SECTION}])
-        submit.assert_called_once_with(db,version,'website:'+SECTION,section=SECTION,overviews=[],
+        submit.assert_called_once_with(db,version,'website:'+SECTION,section=SECTION,sectorPages=[SECTION],overviews=[],
                                        linkedMap='unchanged',sectorOverviewSupplement=UPLOAD)
         replay = deepcopy(job)
         replay['input']['sectorOverviewSupplement'] = UPLOAD
@@ -219,7 +219,7 @@ class SectorOverviewSchedulingTests(TestCase):
         self.assertEqual((state,result['sectorJobId']),('completed','target'))
         self.assertEqual(check.call_args.kwargs,{'topo_supplements':{SECTION:UPLOAD}})
         submit.assert_called_once_with(db,version,'website:'+SECTION,section=SECTION,
-                                       linkedMapTopoSupplement=UPLOAD,sectorOverviewSupplement='4'*64,linkedMap='5'*64)
+                                       sectorPages=[SECTION],linkedMapTopoSupplement=UPLOAD,sectorOverviewSupplement='4'*64,linkedMap='5'*64)
         self.assertEqual(db.execute.call_args_list[1].args[1],(str(version)+'website:'+SECTION,))
         self.assertIn('FOR SHARE OF v,s',db.execute.call_args_list[0].args[0])
 

@@ -321,21 +321,26 @@ def freeze(documents, version, cached):
                            'pages':placement['pages']})
             continue
         admitted += 1
-        errors = []
+        errors, acquired = [], []
         for url in dict.fromkeys((placement['url'], *placement['linkUrls'][:1])):
             try:
                 current = cached(version, 'deterministic_sector_overview', url, download)
                 if placement.get('declaredPixels') and [current['width'],current['height']] != placement['declaredPixels']:
                     raise ValueError('sector_overview_captured_size_disagrees_with_publisher')
+                if acquired and any(current[dim]!=acquired[0][dim] for dim in ('width','height')):
+                    raise ValueError('sector_overview_rendition_conflict')
             except (capture.CaptureError, httpx.TransportError, socket.gaierror, ValueError) as error:
                 reason = error.code if isinstance(error, capture.CaptureError) else (
                          str(error) if isinstance(error, ValueError) and str(error).startswith('sector_overview_')
                          else type(error).__name__)
                 errors.append({'requestedUrl':url,'reason':reason})
                 continue
-            result.append({'section':section,'images':[{'url':placement['url'],**current,'pages':placement['pages']}],
+            acquired.append(current)
+        if acquired:
+            original, *renditions = acquired
+            result.append({'section':section,'images':[{'url':placement['url'],**original,'pages':placement['pages'],
+                                                        'renditions':renditions}],
                            **({'captureAttempts':errors} if errors else {})})
-            break
         else:
             result.append({'section':section,'url':placement['url'],'code':'sector_overview_acquisition_failed',
                            'pages':placement['pages'],'captureAttempts':errors})
