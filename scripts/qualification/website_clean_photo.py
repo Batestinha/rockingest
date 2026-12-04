@@ -339,7 +339,6 @@ def clean(original, group, plate, grades):
     panorama = "panorama" in reading
     if panorama:
         from website_panorama import INTERVAL_CLEANUP_RECIPE, additional_interval_words, panorama_mask, verify_clean
-        panorama_recipe = INTERVAL_CLEANUP_RECIPE if additional_interval_words(reading) else reading["panorama"]["recipe"]
         requested = []
         for drawing in group["lines"]:
             number=drawing.get("label")
@@ -420,6 +419,8 @@ def clean(original, group, plate, grades):
         after = np.count_nonzero(decoded[y0:y1,x0:x1].min(axis=2)>218)
         if not was or after > .08*was:
             raise ValueError("A printed grade is still visible")
+    if panorama:
+        panorama_recipe = INTERVAL_CLEANUP_RECIPE if additional_interval_words(reading) else reading["panorama"]["recipe"]
     sha = blobs.put(data)
     result = {"imageBlob":sha,"imageSha256":sha,"width":w,"height":h,"lines":group["lines"],"attempted":True,
               "pixelCleanupRecipe":panorama_recipe if panorama else (
