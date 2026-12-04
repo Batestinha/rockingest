@@ -19,6 +19,13 @@ def published_row(number='7', *, style='Adventure', grade='6a, 6b', name='Moon')
     return row
 
 
+def located_publisher_row(row):
+    return {'locator':{**row['locator'],'language':'pt','block':'53','domPath':
+                        'body:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(13)',
+                        'stateSha256':'4'*64,'stateRow':2},
+            'publisherRecord':{**row['publisherRecord'],'datasetShas':['6'*64]}}
+
+
 def published_output(row, **projection):
     observed = entry(row['key'])
     observed.update(source=row['locator'],number=row['number'],name=row['name'],holds=[],sourceSubjectId='known-subject')
@@ -94,7 +101,9 @@ class ReviewState(unittest.TestCase):
         summary = json.loads(self.db.execute("SELECT summary FROM review_plans WHERE section='A'").fetchone()[0])
         self.assertEqual(summary['confirmedMatches'],5)
         self.assertEqual(summary['confirmedMismatches'],0)
-        self.assertEqual(summary['unverifiedComparisons'],3)  # unavailable style/type and ambiguous skipped row
+        self.assertEqual({value['field'] for value in summary['unverified']
+                          if value['reason']=='current_output_field_unverified'},{'style','type'})
+        self.assertGreater(summary['unverifiedComparisons'],3)
 
     def test_unique_skipped_row_reappears_with_positive_current_record(self):
         present,skipped = published_row(),published_row('8')
@@ -150,6 +159,60 @@ class ReviewState(unittest.TestCase):
             proposals.store_capture_page(self.db,other,pending,100,10)
         self.assertEqual(set(self.reconcile()),{'pitchCount'})
         self.assertIsNone(self.db.execute("SELECT summary FROM review_plans WHERE section='B'").fetchone())
+
+    def test_exact_native_publisher_binding_survives_reader_block_regeneration(self):
+        row = published_row('2')
+        row.update(located_publisher_row(row))
+        ordinary = {**row['locator'],'block':'71'}
+        witness = {'status':'bound','sourceSubjectId':'known-subject','publisherRecord':row['publisherRecord'],
+                   'ordinaryLocator':ordinary,'factRevisionId':'historic-row-proof','datasetSha256':'6'*64}
+        row['reviewRow'] = witness
+        english = {**row,'key':'3'*64,
+                   'locator':{**row['locator'],'sourceUrl':'https://example.test/en/sector','sourceSha256':'7'*64,'language':'en'},
+                   'reviewRow':{'status':'native_output_row_unavailable'}}
+        self.capture([row,english])
+        receipt = published_output(row,classifications=[{'kind':'TYPE','text':'Multipitch'}])
+        # A presentation name can differ. The exact subject binding still
+        # comes from the same raw page, dataset state, and publisher row.
+        receipt.update(place='Display name',source=ordinary)
+        self.output([receipt])
+        style = self.reconcile()['style']
+        self.assertEqual(self.db.execute("SELECT count(*) FROM review_findings").fetchone()[0],1)
+        data = json.loads(style['observation'])['hold']['detail']
+        self.assertEqual((data['sourceAssertion']['locator']['block'],data['sourceAssertion']['value']),('53','Adventure'))
+        self.assertEqual(data['currentAssertion']['value'],[])
+        verified = next(c for c in data['checks'] if isinstance(c,dict) and c.get('check'))
+        self.assertEqual(verified['ordinaryLocator']['block'],'71')
+        self.assertEqual(verified['datasetSha256'],'6'*64)
+        self.assertEqual(verified['publisherRecord']['sourceRowId'],'2')
+        fixed = published_output(row)
+        fixed.update(place='Display name',source=ordinary)
+        self.output([fixed],snapshot='2'*64,now=130)
+        resolved = self.reconcile(130)['style']
+        self.assertEqual((resolved['key'],resolved['state'],resolved['first_seen']),(style['key'],'resolved',100))
+
+    def test_same_printed_row_cannot_substitute_for_ambiguous_or_different_native_identity(self):
+        row = published_row('2')
+        row.update(located_publisher_row(row))
+        ordinary = {**row['locator'],'block':'71','stateRow':3}
+        row['reviewRow'] = {'status':'ambiguous_native_subject'}
+        row['cells'].append({'column':12,'label':'Opened by','status':'captured','text':'A. Climber'})
+        self.capture([row])
+        receipt = published_output(row,classifications=[])
+        receipt['source'] = ordinary
+        self.output([receipt])
+        self.assertEqual(self.reconcile(),{})
+        summary = json.loads(self.db.execute("SELECT summary FROM review_plans WHERE section='A'").fetchone()[0])
+        self.assertEqual(summary['confirmedMatches'],0)
+        self.assertIn({'field':'style','reason':'ambiguous_native_subject','count':1},summary['unverified'])
+        self.assertIn({'field':'Opened by','reason':'output_comparison_unsupported','count':1},summary['unverified'])
+
+        row['reviewRow'] = {'status':'bound','sourceSubjectId':'known-subject','publisherRecord':row['publisherRecord'],
+                            'ordinaryLocator':{**row['locator'],'block':'71'}}
+        self.capture([row],snapshot='4'*64)
+        self.assertEqual(self.reconcile(),{})
+        summary = json.loads(self.db.execute("SELECT summary FROM review_plans WHERE section='A'").fetchone()[0])
+        self.assertIn({'field':'style','reason':'current_native_output_unverified','count':1},summary['unverified'])
 
     def test_exact_sample_needed_before_a_proposal_becomes_a_finding(self):
         source = {'key':'a'*64,'kind':'pdfPage','locator':{'page':5,'pageId':'native-page','expectedTextSha256':'5'*64},

@@ -197,6 +197,32 @@ class Accounting(unittest.TestCase):
         negative=accounting.account(alien,scoped([primary,alien],{},readings),False)['accounting']
         self.assertTrue(all(r['status']=='coverage_hold' for r in negative))
 
+    def test_review_uses_native_publisher_subject_without_requirements_on_output_style(self):
+        source = {**CITE,'block':'71','stateRow':2,
+                  'domPath':'body:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(13)'}
+        publisher = {'collection':'Import445','sourceSectorId':'sector','sourceRowId':'publisher-route-2'}
+        retained = {**publisher,'datasetShas':['4'*64]}
+        row = {'kind':'tableRow','key':'pt','locator':{**source,'language':'pt','block':'53'},
+               'cells':[{'column':6,'label':'Style','text':'Adventure','status':'captured'}],
+               'publisherRecord':retained}
+        ordinary = {'place':'Sector Perdido','number':'2','name':'Example','subjectId':'known-subject',
+                    'source':source,'appearances':[]}
+        fact_proof = fact('label-proof','source_label','2',block=source,subject=ordinary['subjectId'],
+                          publisher={**publisher,'datasetSha256':'4'*64})
+        index = scoped([row],{'entries':[ordinary]},[fact_proof])
+        proof = accounting.account(row,index,False)['reviewRow']
+        self.assertEqual(proof,{'status':'bound','sourceSubjectId':'known-subject','publisherRecord':retained,
+                                'ordinaryLocator':source,'factRevisionId':'label-proof','datasetSha256':'4'*64})
+        no_field = accounting.account(row,scoped([row],{'entries':[ordinary]}),False)['reviewRow']
+        self.assertEqual(no_field['sourceSubjectId'],'known-subject')
+        self.assertNotIn('factRevisionId',no_field)
+        other = {**fact_proof,'id':'other-id','subject':'different-subject'}
+        duplicate = accounting.account(row,scoped([row],{'entries':[ordinary]},[fact_proof,other]),False)
+        self.assertEqual(duplicate['reviewRow']['status'],'ambiguous_native_subject')
+        old_block_wrong_native = {**ordinary,'source':{**source,'block':'53','stateRow':4}}
+        unverified = accounting.account(row,scoped([row],{'entries':[old_block_wrong_native]}),False)
+        self.assertEqual(unverified['reviewRow']['status'],'native_output_row_unavailable')
+
     @unittest.skipUnless(os.environ.get('GUIDE_ESP_FACTS') and os.environ.get('GUIDE_CAPTURE_ESPINHACO'),
                          'requires the ordinary exported current facts and retained archive')
     def test_actual_espinhaco_current_facts_survive_regenerated_inventory_ids(self):

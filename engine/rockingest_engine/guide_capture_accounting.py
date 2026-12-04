@@ -10,7 +10,7 @@ from .db import digest
 from .guide_observer_evidence import MAX_TEXT, read_blob, sha
 from .guide_proposal_semantics import LINE_FIELD, located_caption_rows, native_pdf_lines, pdf_fields
 
-ACCOUNTING_VERSION = 'guide-capture-source-scopes-v2'
+ACCOUNTING_VERSION = 'guide-capture-source-scopes-v3'
 MAX_FACTS = 8192
 MAX_PLACEMENTS = 80
 FIELDS = {
@@ -71,7 +71,35 @@ def publisher_id(record):
 def verified_publisher(item,record):
     proof=item.get('publisherRecord')
     identity=publisher_id(proof)
-    return bool(identity and identity==publisher_id(record) and record.get('datasetSha256') in proof['datasetShas'])
+    return bool(identity and identity==publisher_id(record) and record.get('datasetSha256') in proof.get('datasetShas',()))
+
+
+def review_row(item,index):
+    """Bind the archived publisher row to a current inventory subject."""
+    native = native_key(item['locator'])
+    publisher = item.get('publisherRecord')
+    if not native or not publisher_id(publisher) or not publisher.get('datasetShas') or not all(
+            sha(ref) for ref in publisher['datasetShas']):
+        return None
+    sources = index['native_rows'][native]
+    rows = index['native_entries'].get(native,())
+    if sources!=1 or len(rows)>1:
+        return {'status':'ambiguous_native_row'}
+    if not rows or not rows[0].get('subjectId'):
+        return {'status':'native_output_row_unavailable'}
+    row, = rows
+    subject = str(row['subjectId'])
+    exact = [f for f in index['native_facts'].get(native,()) if verified_publisher(item,f['publisher'])]
+    if any(f['subject']!=subject for f in exact):
+        return {'status':'ambiguous_native_subject'}
+    locator = row['source']
+    witness = {'status':'bound','sourceSubjectId':subject,'publisherRecord':publisher,
+               'ordinaryLocator':{key:locator[key] for key in
+                   ('sourceUrl','sourceSha256','block','domPath','stateSha256','stateRow')}}
+    if exact:
+        selected = min(exact,key=lambda f:f['id'])
+        witness.update(factRevisionId=selected['id'],datasetSha256=selected['publisher']['datasetSha256'])
+    return witness
 
 
 def belongs_to_cell(fact,label):
@@ -410,7 +438,7 @@ def current_inputs(db,edition,inventory,found):
        ORDER BY r.id LIMIT %s""",(edition['id'],str(edition['id']),pdf_input,urls,urls,MAX_FACTS+1)).fetchall()
     limit = len(facts)>MAX_FACTS
     index = {name:defaultdict(dict if name=='quotes' else list)
-             for name in ('rows','blocks','documentary','quotes','panels','pdf_fields','native_facts','publisher_rows')}
+             for name in ('rows','blocks','documentary','quotes','panels','pdf_fields','native_facts','native_entries','publisher_rows')}
     table_rows=[item for item,_ in found if item['kind']=='tableRow']
     index['review_galleries']=guide_review_source.index(found)
     index['native_rows']=Counter(native_key(item['locator']) for item in table_rows)
@@ -421,6 +449,8 @@ def current_inputs(db,edition,inventory,found):
     for row in entries:
         if key := block_key(row.get('source')):
             index['rows'][key].append(row)
+        if native:=native_key(row.get('source')):
+            index['native_entries'][native].append(row)
     for f in facts[:MAX_FACTS]:
         identity = str(f['id'])
         if key := block_key(f['block']):
@@ -468,4 +498,6 @@ def account(item,index,limited):
     out = {k:v for k,v in item.items() if k!='_capture'} | {'accounting':result}
     if item['kind']=='gallery' and (proof:=guide_review_source.documentary(item,index.get('review_galleries',({},{})))):
         out['reviewSource'] = proof
+    if item['kind']=='tableRow' and (witness:=review_row(item,index)):
+        out['reviewRow'] = witness
     return out

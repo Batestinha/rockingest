@@ -9,7 +9,7 @@ from .__main__ import packed, scope
 KIND = 'independentReview'
 CODE = 'independent_review_mismatch'
 CONTRACT = 'rockingest.guide-sector-findings.v1'
-POLICY = 'sector-output-comparison-v1'
+POLICY = 'sector-output-comparison-v2'
 GRADE = re.compile(r'(?:[3-9][abc][+-]?|[IVX]+[+-]?)', re.I)
 PLACEHOLDER = re.compile(r'(?:[-–—?]+|unknown|unnamed|sem nome|x{2,})', re.I)
 
@@ -53,6 +53,49 @@ def bound_locator(capture, target):
         return left['pageId']==right['pageId'] if right.get('pageId') else left.get('page')==right.get('page')
     names = ('sourceUrl','sourceSha256','block')
     return all(left.get(k) and left[k]==right.get(k) for k in names)
+
+
+def block_locator(source):
+    keys = ('sourceUrl','sourceSha256','block')
+    return tuple(source[k] for k in keys) if (
+        source.get('sourceUrl') and protocol.checksum(source.get('sourceSha256')) and source.get('block')) else None
+
+
+def native_locator(source):
+    if not (source.get('sourceUrl') and protocol.checksum(source.get('sourceSha256')) and
+            source.get('domPath') and protocol.checksum(source.get('stateSha256')) and type(source.get('stateRow')) is int):
+        return None
+    return tuple(source[k] for k in ('sourceUrl','sourceSha256','domPath','stateSha256','stateRow'))
+
+
+def table_binding(item,by_block,by_native):
+    source = item.get('locator') or {}
+    witness = item.get('reviewRow')
+    if witness:
+        if witness.get('status')!='bound':
+            return None,witness['status']
+        identity = native_locator(source)
+        loc = witness.get('ordinaryLocator') or {}
+        proof = witness.get('publisherRecord')
+        if (not identity or native_locator(loc)!=identity or not proof or proof!=item.get('publisherRecord') or
+                not publisher_identity(item) or not proof.get('datasetShas') or
+                not all(protocol.checksum(ref) for ref in proof['datasetShas'])):
+            return None,'native_publisher_witness_unverified'
+        matches = by_native.get(identity,[])
+        if len(matches)==1 and witness.get('sourceSubjectId'):
+            target, = matches
+            if target.get('sourceSubjectId')==witness.get('sourceSubjectId') and block_locator(loc)==block_locator(target['source']):
+                return target,{'check':'same_native_inventory_row_and_archived_publisher_identity',**witness}
+        return None,'current_native_output_unverified'
+
+    exact = by_block.get(block_locator(source),[])
+    if len(exact)>1:
+        return None,'ambiguous_output_row'
+    if len(exact)==1:
+        target, = exact
+        if native_locator(source)==native_locator(target['source']):
+            return target,{'check':'same_record_source_locator','ordinaryLocator':target['source']}
+    return None,'exact_output_row_unverified'
 
 
 def cite(item,kind):
@@ -133,57 +176,73 @@ def assessment(row,item,witness,*,field,placement,source_value,target=None,absen
     return key, document
 
 
-def table_assessments(row,item,targets,primary,unique):
+def table_assessments(row,item,possible_targets,by_block,by_native,primary,unique):
     ids = identity(item)
     witness = cite(item,'capture-block')
-    if not ids or not witness or item.get('status')!='captured' or not item.get('publisherRecord'):
-        return
-    # A translated counterpart can have another locator. The direct feed
-    # source locator is the primary positive binding for field comparisons.
-    exact = [target for target in targets if bound_locator(item,target)]
-    target = exact[0] if len(exact)==1 else None
+    target,binding = table_binding(item,by_block,by_native)
+    if not witness or not publisher_identity(item):
+        target,binding = None,'archived_publisher_identity_unverified'
     row_cells = item.get('cells',[])
     counts = Counter(c['label'] for c in row_cells)
     label = [c['text'] for c in row_cells if c['label']=='#']
-    if label!=[item['number']] or PLACEHOLDER.fullmatch(item['number']):
-        return
+    valid_row = (ids and label==[item['number']] and not PLACEHOLDER.fullmatch(item['number'])
+                 and item.get('status')=='captured')
     # A unique captured row can be missing only in a complete final sector
     # with independent output. An ambiguous or parked inventory stays unknown.
-    if not targets and primary and unique and row['stage']==3 and row['received']:
+    if target and valid_row:
+        result = assessment(row,item,witness,field='rowPresence',placement='catalogueRow',source_value=True,
+                            target=target,checks=('captured_publisher_row',binding,'acknowledged_output'))
+        if result:
+            yield result
+        else:
+            yield {'field':'rowPresence','reason':'acknowledged_output_unverified'}
+    elif (primary and unique and valid_row and witness and not possible_targets and row['stage']==3 and row['received']
+          and not by_block.get(block_locator(item['locator'])) and not by_native.get(native_locator(item['locator']))
+          and binding in ('exact_output_row_unverified','native_output_row_unavailable')):
         yield assessment(row,item,witness,field='rowPresence',placement='catalogueRow',source_value=True,absent=True,
                          checks=('captured_publisher_row','unique_sector_subject','complete_sector_output_inventory'))
-    elif primary and len(targets)==1 and (target or clean(targets[0]['name'])==clean(item.get('name'))):
-        yield assessment(row,item,witness,field='rowPresence',placement='catalogueRow',source_value=True,
-                         target=targets[0],checks=('captured_publisher_row','unique_sector_subject','acknowledged_output'))
     elif primary:
-        yield None
-    if not target:
-        return
+        yield {'field':'rowPresence','reason':binding if isinstance(binding,str) else 'captured_row_unverified'}
     by_column={r.get('column'):r for r in item.get('accounting',[]) if r.get('column') is not None}
     by_label={c['label']:c['text'] for c in row_cells if counts[c['label']]==1 and c.get('status')=='captured'}
     for cell in row_cells:
         label,value,column = (cell[k] for k in ('label','text','column'))
-        if not value or PLACEHOLDER.fullmatch(value) or label not in by_label:
+        if label=='#':
+            continue
+        field = {'Route Name':'name','Name':'name','Style':'style','Type':'type','Grade':'grade'}.get(label,label or 'unlabelled')
+        if not isinstance(value,str) or not value.strip() or PLACEHOLDER.fullmatch(value):
+            continue
+        if label not in by_label:
+            yield {'field':field,'reason':'exact_archived_cell_unverified'}
             continue
         reading = by_column.get(column,{})
         if reading.get('status')=='parked' or reading.get('reason')=='reading_row_subject_ambiguous':
+            yield {'field':field,'reason':reading['reason']}
             continue
-        checks=('exact_archived_cell','same_record_source_locator','acknowledged_output',
-                {'column':column,'label':label,'quote':value})
-        field = {'Route Name':'name','Name':'name','Style':'style','Type':'type'}.get(label)
-        if field:
-            yield assessment(row,item,witness,field=field,placement=column,source_value=value,target=target,checks=checks)
+        if field not in ('name','style','type','grade'):
+            yield {'field':field,'reason':'output_comparison_unsupported'}
+            continue
         if label!='Grade':
-            continue
-        if GRADE.fullmatch(value) and clean(by_label.get('Type'))!='multipitch':
-            yield assessment(row,item,witness,field='grade',placement=column,source_value=value,target=target,checks=checks)
-        parts = [part.strip() for part in re.split('[,;]',value)]
-        if clean(by_label.get('Type'))=='multipitch' and 2<=len(parts)<=12 and all(GRADE.fullmatch(p) for p in parts):
-            yield assessment(row,item,witness,field='pitchCount',placement=column,source_value=len(parts),target=target,
-                             checks=(*checks,'explicit_multipitch_ordered_grade_sequence'))
-            for ordinal, grade in enumerate(parts,1):
-                yield assessment(row,item,witness,field=f'pitchGrade:{ordinal}',placement=column,source_value=grade,target=target,
-                                 checks=(*checks,'explicit_multipitch_ordered_grade_sequence'))
+            expected = [(field,value)]
+        else:
+            parts = [part.strip() for part in re.split('[,;]',value)]
+            multipitch = clean(by_label.get('Type'))=='multipitch'
+            if multipitch and 2<=len(parts)<=12 and all(GRADE.fullmatch(p) for p in parts):
+                expected = [('pitchCount',len(parts)),*((f'pitchGrade:{i}',grade) for i,grade in enumerate(parts,1))]
+            elif not multipitch and GRADE.fullmatch(value):
+                expected = [('grade',value)]
+            else:
+                yield {'field':'grade','reason':'printed_grade_comparison_unsupported'}
+                continue
+        for field,source_value in expected:
+            if not valid_row or not target:
+                yield {'field':field,'reason':binding if isinstance(binding,str) else 'captured_row_unverified'}
+                continue
+            checks=('exact_archived_cell',binding,'acknowledged_output',{'column':column,'label':label,'quote':value})
+            if field.startswith('pitch'):
+                checks = (*checks,'explicit_multipitch_ordered_grade_sequence')
+            yield assessment(row,item,witness,field=field,placement=column,source_value=source_value,target=target,checks=checks) or {
+                'field':field,'reason':'current_output_field_unverified'}
 
 
 def persist(db,row,found,now):
@@ -335,8 +394,14 @@ def assess(db,row,now):
         WHERE (source,edition,section,inventory,snapshot)=(?,?,?,?,?) AND kind='entry'""",
         (*scope(row),row['inventory'],row['output_snapshot']))]
     targets = defaultdict(list)
+    by_block,by_native = defaultdict(list),defaultdict(list)
     for doc in docs:
         targets[identity(doc)].append(doc)
+        loc = doc.get('source') or {}
+        if key:=block_locator(loc):
+            by_block[key].append(doc)
+        if key:=native_locator(loc):
+            by_native[key].append(doc)
     sources = defaultdict(list)
     items = {}
     for saved in db.execute("""SELECT item FROM capture_items
@@ -348,15 +413,16 @@ def assess(db,row,now):
             sources[identity(item)].append(item)
     row = {**dict(row),'received':any(doc.get('reviewOutput') for doc in docs)}
     findings = defaultdict(list)
-    unverified = 0
+    unverified = Counter()
 
     def collect(assessments):
-        nonlocal unverified
         for found in assessments:
-            if found:
+            if isinstance(found,dict):
+                unverified[found['field'],found['reason']] += 1
+            elif found:
                 findings[found[0]].append(found)
             else:
-                unverified += 1
+                unverified['other','comparison_unverified'] += 1
 
     for ids,siblings in sources.items():
         bindings = {publisher_identity(item) for item in siblings}
@@ -364,7 +430,7 @@ def assess(db,row,now):
         unique = (None not in bindings and len(bindings)==1 and all(languages) and len(languages)==len(set(languages))
                   and len({clean(item.get('name')) for item in siblings})==1)
         for index,item in enumerate(siblings):
-            collect(table_assessments(row,item,targets[ids],not index,unique))
+            collect(table_assessments(row,item,targets[ids],by_block,by_native,not index,unique))
     for item in items.values():
         if item['kind']=='pdfPage':
             collect(pdf_assessments(row,item,targets))
@@ -380,7 +446,7 @@ def assess(db,row,now):
     for key, observations in findings.items():
         values = {packed(doc['hold']['detail']['sourceAssertion']['value']) for _,doc in observations}
         if len(values)!=1:
-            unverified += 1
+            unverified[observations[0][1]['hold']['detail']['field'],'conflicting_source_assertions'] += 1
             continue
         found = observations[-1]
         if found[1]['hold']['detail']['result']=='mismatch':
@@ -400,7 +466,8 @@ def assess(db,row,now):
         db.execute("INSERT INTO history(hold_key,at,disposition,observation) VALUES(?,?,'disputed',?)",
                    (hold['key'],now,packed(document)))
     summary = {'capturedItems':len(items),'observedEntries':len(docs),'confirmedMismatches':len(mismatched),
-               'unverifiedComparisons':unverified,
+               'unverifiedComparisons':sum(unverified.values()),'unverified':[
+                   {'field':field,'reason':reason,'count':count} for (field,reason),count in sorted(unverified.items())],
                'confirmedMatches':len(matched),'state':'reviewed_comparisons' if findings else 'awaiting_comparable_evidence'}
     db.execute("""INSERT INTO review_plans VALUES(?,?,?,?,?,?,?,?,?)
         ON CONFLICT(source,edition,section) DO UPDATE SET inventory=excluded.inventory,capture_snapshot=excluded.capture_snapshot,

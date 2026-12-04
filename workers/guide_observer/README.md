@@ -90,7 +90,9 @@ The comparison supports exact archived catalogue fields, explicit multipitch
 grade lists, independently inventoried catalogue rows, uniquely bound native
 PDF literals and documentary placements backed by a retained photo and a unique
 authored caption reference. Matching uses the scoped, acknowledged producer
-record. A missing comparison or rejected model proposal leaves the relevant
+record. Website rows with regenerated block numbers can use the same archived
+page digest, exact DOM location and dataset row with a verified publisher identity.
+A missing comparison or rejected model proposal leaves the relevant
 reading unverified. A sector can make progress after both of its own snapshots
 complete while other sectors are pending.
 
