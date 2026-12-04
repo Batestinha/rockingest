@@ -145,6 +145,7 @@ def read_source(args):
     pages = list(captured_pages(args.sha256, args.version_id))
     area = sector = None
     compiled, problems, photos, issues, maps = [], [], [], [], []
+    unassigned = []
     secondary = None
     table_contexts = set()
     table_count = 0
@@ -155,7 +156,8 @@ def read_source(args):
         for page in pages:
             n, text = page["number"], page["text"]
             content = lines(text)
-            if not content:
+            scanned_page = lettered.scan_backed(page)
+            if not content and not scanned_page:
                 scanned_sector = sector_proof = None
                 issues.append({"page":n,"reason":"empty source page"})
                 continue
@@ -164,11 +166,14 @@ def read_source(args):
                 if row:
                     area = entity("area", "area", "", row[5:].strip(), None, n, row)
             classic_page = "grade" in text.casefold()
-            scanned_page = lettered.scan_backed(page)
             sector_page = any(lettered.declares_scan_sector(line) for line in content)
             measured = lettered.rows(page) if classic_page or scanned_page or sector_page else []
             table_panels, table_holds, consumed = lettered.parse(measured) if classic_page else ([],[],set())
             scanned, scan_holds, scan_consumed = lettered.scan_panels(page,measured,scan_budget,consumed)
+            fading = []
+            if scanned_page and not (table_panels or scanned) and (image:=lettered.rendered_page(page,'RGB')):
+                fading, fading_holds = lettered.read_fading_tables(image,scan_budget)
+                scan_holds.extend({**hold,"pageImageSha256":page["image_blob"]} for hold in fading_holds)
             def reported(issue):
                 return {**issue,"page":n,"pageId":str(page["id"]),"textSha256":page["blob"]}
             issues.extend(reported(item) for item in [*table_holds,*scan_holds])
@@ -179,16 +184,17 @@ def read_source(args):
                     scanned_sector = entity("scanned-sector:"+str(n),"sector","",scan_anchor["name"],
                                             area["ref"] if area else None,n,scan_anchor["quote"])
                     sector_proof = {**scan_anchor,"pageNumber":n,"pageId":str(page["id"]),"textSha256":page["blob"]}
-            for tables, scoped_sector, raster_proof in ((table_panels,sector,None),(scanned,scanned_sector,sector_proof)):
+            for tables, scoped_sector, raster_proof in ((table_panels,sector,None),([*scanned,*fading],scanned_sector,sector_proof)):
                 if not tables:
                     continue
-                if secondary is None:
+                if secondary is None and (tables is table_panels or (area and scoped_sector)):
                     secondary = lettered.secondary_pages(args.pdf)
+                secondary_text = secondary or []
                 stable=[]
                 for slot,panel in enumerate(tables,1):
-                    raster = panel.get("layout")==lettered.SCAN_LAYOUT
+                    raster = panel.get("layout") in (lettered.SCAN_LAYOUT,lettered.FADING_LAYOUT)
                     accepted = ({entry["number"] for entry in panel["entries"]} if raster else
-                                lettered.verify_panel(panel,secondary[n-1] if n<=len(secondary) else ''))
+                                lettered.verify_panel(panel,secondary_text[n-1] if n<=len(secondary_text) else ''))
                     if raster and area and scanned_area is None:
                         area_page = pages[area["citation"]["pageNumber"]-1]
                         anchor,_ = lettered.scan_context(area_page,lettered.rows(area_page),scan_budget,lettered.SCAN_AREA)
@@ -213,19 +219,35 @@ def read_source(args):
                             "textSha256":page["blob"],"pageImageSha256":page["image_blob"]}
                         if raster:
                             proof.update(lettered.panel_proof(panel))
+                            proof.update(entry.get("rasterProof",{}))
                             if "labelReadingSha256" in entry:
                                 proof["labelReadingSha256"] = entry["labelReadingSha256"]
-                        if (raster and not scanned_area) or not all(context and context["citation"]["pageNumber"]<=len(secondary) and
-                                   [" ".join(line.split()) for line in secondary[context["citation"]["pageNumber"]-1].splitlines()]
-                                       .count(context["citation"]["quote"])==1 for context in (area,scoped_sector)):
-                            issues.append(reported({"code":"lettered_table_sector_context_unverified",
-                                "rock":panel["rock"],"number":entry["printedNumber"],**proof}))
-                            continue
-                        holds = [reported(item) for item in entry["fieldHolds"]]
+                        valid_context = [(context and context["citation"]["pageNumber"]<=len(secondary_text) and
+                                   [" ".join(line.split()) for line in secondary_text[context["citation"]["pageNumber"]-1].splitlines()]
+                                       .count(context["citation"]["quote"])==1) for context in (area,scoped_sector)]
+                        if raster:
+                            if area and scoped_sector:
+                                valid_context[0] = bool(scanned_area and valid_context[0])
+                            else:
+                                # A visible typed caption still anchors its own level.
+                                # The graph requires the complete independently checked parent chain.
+                                valid_context = [bool(scanned_area),bool(raster_proof)]
+                        missing_scope = [part for part,valid in zip(("area","sector"),valid_context,strict=True) if not valid]
+                        holds = [reported({**item,"pageImageSha256":page["image_blob"]} if raster else item)
+                                 for item in entry["fieldHolds"]]
                         holds.extend(reported({"code":code,"rock":panel["rock"],"number":entry["printedNumber"],
                                                "quote":entry["header"],"region":entry["rowRegion"]})
                             for code in ("lettered_table_source_photo_unverified","lettered_table_source_line_unverified",
                                          "lettered_table_rock_location_unverified"))
+                        if missing_scope:
+                            placement = reported({"code":"lettered_table_sector_context_unverified",
+                                "rock":panel["rock"],"number":entry["printedNumber"],"missingScope":missing_scope,**proof})
+                            issues.append(placement)
+                            if raster:
+                                unassigned.append(dict(page=n,panel=slot,rock=panel["rock"],sector=None,**entry,
+                                    sourceTable=proof,sourceHolds=[placement,*holds],unassignedScope=missing_scope))
+                                table_count+=1
+                            continue
                         problems.append(dict(page=n,panel=slot,rock=panel["rock"],sector=scoped_sector["name"],**entry,
                                              sourceTable=proof,sourceHolds=holds))
                         retained.append(entry)
@@ -235,8 +257,12 @@ def read_source(args):
                 if stable:
                     table_contexts.add(scoped_sector["name"])
                     compiled.append(lettered.compile_tables(page,pages,stable,area,scoped_sector))
-            if not has_anchor and not scanned and not scan_consumed:
+            if not has_anchor and not scanned and not scan_consumed and not fading:
                 scanned_sector = sector_proof = None
+            if fading:
+                continue
+            if not content and not scanned:
+                issues.append({"page":n,"reason":"empty source page"})
             if consumed or scan_consumed:
                 content=lines("\n".join(lettered.quote(row) for i,row in enumerate(measured) if i not in consumed|scan_consumed))
             panels, panel_hold, panel_slots = read_panels(content)
@@ -271,6 +297,8 @@ def read_source(args):
     else:
         shared_sections(problems)
     source=dict(pages=len(pages),maps=maps,observations=compiled,problems=problems,photos=photos,issues=issues)
+    if unassigned:
+        source["unassignedTableRows"] = unassigned
     if table_contexts:
         source["letteredSectors"]=sorted(table_contexts)
         classic_sectors={e["name"] for g in compiled if g.get("layout")!=lettered.LAYOUT
@@ -583,12 +611,18 @@ def run(args):
             "rocks":len({(p.get("sector") if p.get("sourceTable") else None,p["rock"]) for p in observations["problems"]}),
             "namedInlineVariants":sum(len(e["variants"]) for e in observations["problems"]),
             "photos":len(observations["photos"]), "lineCandidates":sum(len(p["lines"]) for p in observations["photos"])}
+        if unassigned:=observations.get("unassignedTableRows"):
+            report["sourceReading"]["unassignedTableRows"] = len(unassigned)
+            report["sourceReading"]["numberedEntries"] += len(unassigned)
+            report["sourceReading"]["unassignedPhysicalLabels"] = len({(e['page'],e['panel'],e['rock']) for e in unassigned})
         unrecognized_pages = sum(issue.get("code") == UNPANELLED_ROUTE for issue in observations["issues"])
         if unrecognized_pages:
             report["sourceReading"]["unrecognizedRoutePages"] = unrecognized_pages
-            if not observations.get("letteredSectors"):
+            if not observations.get("letteredSectors") and not unassigned:
                 raise ValueError(UNPANELLED_ROUTE)
         if not observations["problems"]:
+            if unassigned:
+                raise ValueError("lettered_table_area_or_sector_unverified")
             if any(issue.get("code","").startswith("lettered_table_") for issue in observations["issues"]):
                 raise ValueError("lettered_table_rows_unverified")
             raise ValueError("unsupported_numbered_pdf_layout")
@@ -609,8 +643,8 @@ def run(args):
             else:
                 report["context"]={"maps":[],"locationStatus":"lettered_table_rock_location_unverified"}
                 with connect() as db:
-                    if not any(item["sourceTable"].get("sourceLayout")==lettered.SCAN_LAYOUT
-                               for item in observations["problems"] if item.get("sourceTable")):
+                    if not unassigned and not any(item["sourceTable"].get("sourceLayout")
+                                                  for item in observations["problems"] if item.get("sourceTable")):
                         db.execute("UPDATE versions SET capture_closed=true WHERE id=%s AND NOT capture_closed",(version["id"],))
                     evidence=observations["letteredTextEvidence"]
                     if scope:=text_only.persist(db,version,evidence,checked):

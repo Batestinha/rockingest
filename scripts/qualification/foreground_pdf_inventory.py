@@ -57,6 +57,14 @@ def register_inventory(version, source, fields=(), verified=(), holds=(), stage=
             name=variant['name']
             entries[(None,rock,label,name)]=dict(place=rock,number=label,name=name,source={'page':position[0],'panel':position[1],
                 'quote':variant['quote']},subjectId=variants.get((rock,label,name)),appearances={},namedVariant=True)
+    for printed in source.get('unassignedTableRows',()):
+        table = printed['sourceTable']
+        rock,number = printed['rock'],printed['number']
+        key = ('unassigned',table['pageId'],printed['panel'],rock,number)
+        entries[key] = dict(place=rock,number=number,name=printed['name'],subjectId=None,appearances={},
+            sourceRowKey=digest(key),source={'page':printed['page'],'panel':printed['panel'],'table':table,
+                'unassignedScope':printed['unassignedScope']},sourceHolds=printed['sourceHolds'],
+            missing=sorted({'photograph','line','location',*(('grade',) if not printed['grade'] else ())}))
     for pos,panel in panels.items():
         for line in panel['lines']:
             row=entries.get((None,panel['rock'],line['number'],None))
