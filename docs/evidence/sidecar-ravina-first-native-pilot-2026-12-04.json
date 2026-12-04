@@ -1,0 +1,196 @@
+{
+  "schema": "rockingest.sidecar-private-read-only-pilot.v1",
+  "date": "2026-12-04",
+  "implementation": "f4c40106673c0c8c6af3700bfbca7df6926b0aed",
+  "source": "Ravina do Abrigo",
+  "edition": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+  "ordinaryUploadIdentified": 16,
+  "ownerReceipts": 0,
+  "scope": "A read-only replica of the actual sector after ordinary private archive upload. The checker reopened the captured DOM and independently compared every bilingual source cell and each numbered modern caption. Each native proposal went through the separate fixed, tool-free broker. A dedicated blind sample supplied only field names, printed climb numbers and sector.",
+  "capturedSource": {
+    "source": "Ravina",
+    "edition": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+    "scope": "https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+    "englishAndPortuguese": {
+      "en": {
+        "sourceRows": 16,
+        "verifiedTableCells": 192,
+        "sourceGalleryPlacements": 3,
+        "sourcePhotos": 3
+      },
+      "pt": {
+        "sourceRows": 16,
+        "verifiedTableCells": 192,
+        "sourceGalleryPlacements": 3,
+        "sourcePhotos": 3
+      }
+    },
+    "printedCaptions": [
+      {
+        "language": "en",
+        "slot": 1,
+        "lines": 16,
+        "captionSha256": "1d13de1571de206999cad93f580c82dec0cdae22105aef280640f27939c0aa07"
+      },
+      {
+        "language": "pt",
+        "slot": 1,
+        "lines": 16,
+        "captionSha256": "1d13de1571de206999cad93f580c82dec0cdae22105aef280640f27939c0aa07"
+      }
+    ],
+    "originalPages": {
+      "en": "ec94e4bfd86a6d6fca41b0ed6bab02cad8344e19d5c1afcaaf79c42c52dffcc5",
+      "pt": "62ae902c03b17e10604076d72643cc407a1a8c53e2f24bc6f2173601d1f1c64c"
+    },
+    "verifiedSignedReads": 38,
+    "captureKinds": {
+      "sectionText": 26,
+      "uncataloguedImage": 8,
+      "tableRow": 32,
+      "gallery": 6
+    },
+    "rawSha256": "f7981714099628fe5c67e9780b8273c87b1cd1d44975f2941af3bd4db3caa6ab"
+  },
+  "admittedNative": {
+    "kind": "canary",
+    "model": "gpt-6.1-sol",
+    "provider": "openai",
+    "access": "subscription",
+    "visionAndStructured": true,
+    "imageSha256": "a88fbc73d37a93c3d97f3b3dbb0d89483a2e1ba5d32fe13ea2af92cc461986f9",
+    "elapsedSeconds": 6.258,
+    "usage": {
+      "cached_input_tokens": 0,
+      "input_tokens": 13756,
+      "output_tokens": 33
+    },
+    "costBasis": "subscription_no_api_charge"
+  },
+  "checkedProviderResponses": 10,
+  "productionModelCalls": 0,
+  "importerModelCalls": 0,
+  "pilotDeliveryAttempts": 0,
+  "automaticSelection": {
+    "selected": 6,
+    "byStatus": {
+      "abstained": 3,
+      "partial_requires_independent_review": 2,
+      "provider_structured_output_invalid": 1
+    },
+    "records": [
+      {
+        "field": "sourceCoverage",
+        "number": "1",
+        "slot": null,
+        "hold": "approach_routing_pending:f8324d1f-1f48-5586-a76e-fad660ac9be0",
+        "result": "abstained"
+      },
+      {
+        "field": "printedNumber",
+        "number": "5",
+        "slot": 1,
+        "hold": "disconnected_numbered_markers",
+        "result": "partial_requires_independent_review"
+      },
+      {
+        "field": "physicalRock",
+        "number": "9",
+        "slot": null,
+        "hold": "physical_rock_unresolved",
+        "result": "abstained"
+      },
+      {
+        "field": "printedNumber",
+        "number": "7",
+        "slot": 3,
+        "hold": "composite_legend_number_unlocated",
+        "result": "partial_requires_independent_review"
+      },
+      {
+        "field": "sourceCoverage",
+        "number": "1",
+        "slot": null,
+        "hold": "approach_routing_pending:03301ad1-71d7-5bc6-ac33-a0c8ad55bc3c",
+        "result": "abstained"
+      },
+      {
+        "field": "appearance",
+        "number": "3",
+        "slot": 1,
+        "hold": "ambiguous_junction",
+        "result": "provider_structured_output_invalid"
+      }
+    ],
+    "resolvedHolds": 0
+  },
+  "registeredFieldPilot": [
+    {
+      "field": "type",
+      "number": "10",
+      "value": "Single",
+      "status": "literal_supported"
+    },
+    {
+      "field": "type",
+      "number": "6",
+      "value": "Single",
+      "status": "literal_supported"
+    },
+    {
+      "field": "grade",
+      "number": "11",
+      "value": "A0/7a+",
+      "status": "literal_supported"
+    },
+    {
+      "field": "grade",
+      "number": "16",
+      "value": "IV, III, V+",
+      "status": "literal_supported"
+    }
+  ],
+  "wholeReferencePilot": {
+    "registered": 84,
+    "positiveReferenceCases": 63,
+    "casesWithNativeOutput": 5,
+    "positiveAssertions": 4,
+    "independentlySupported": 4,
+    "productChecked": 4,
+    "accuracyAmongPositiveAssertions": 1.0,
+    "supportedShareOfRegisteredPositives": 0.06349206349206349,
+    "outcomes": {
+      "independently_supported_and_product_checked": 4,
+      "unattempted": 79,
+      "unscorable_no_assertion": 1
+    }
+  },
+  "outOfSample": {
+    "distinctProposals": 5,
+    "byField": {
+      "sourceCoverage": 2,
+      "printedNumber": 2,
+      "appearance": 1
+    }
+  },
+  "interpretation": "Both route-type questions and both grade questions agreed with independent originals, row, column and exact cited bytes. The sample provides four positive readings and no evidence that a parked physical parent or incomplete line can be published. The unmeasured physical-parent question received an abstention.",
+  "acceptanceIssues": [
+    "The deployed CLI rejected an unsupported native feature flag. The fixed, tool-free client then attempted workspace instruction discovery within a restricted sandbox. Turning off instruction discovery preserved its permissions and allowed the native vision/structured-output canary to pass.",
+    "The initial read-only export command raised NameError on the SQLite import. The ordinary six stored proposals were independently recovered using the same export function with a SQLite read-only connection.",
+    "One automatically selected appearance returned a structured-output rejection without a detailed reason. It remains held."
+  ],
+  "geometryPreregistration": {
+    "scope": "Four Baía route controls, two complete Espinhaço source lines, four partial Espinhaço intervals and three partial Ravina coloured spans. Bounds and original measurements were frozen before any guide proposal. This pilot produced no checked geometry.",
+    "controlsSha256": "f294f0185ee167b21f7a890e16245202a24df68136665aa60376a0b59c88917f",
+    "archive": {
+      "file": "rockingest-independent-sidecar-geometry-preregistration-v1-2026-12-04.tar.gz",
+      "sha256": "8613fea8d875b99e861938aaa918267379b03b73933c35d0f3a27ead629fd22b",
+      "bytes": 8293
+    }
+  },
+  "rawEvidence": {
+    "file": "rockingest-ravina-first-live-sidecar-pilot-2026-12-04.tar.gz",
+    "sha256": "3ce360466eaa0be97d40ca379b345f05a954cce4fb04908af83f5d907a518010",
+    "bytes": 35895
+  }
+}

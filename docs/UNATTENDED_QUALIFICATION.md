@@ -40,6 +40,8 @@ source omission across the 88 received Espinhaço rows. Thirteen more printed
 rows were parked, and one additional climb appears only in a photo legend.
 [Shadow cohort and independent table readback](evidence/sidecar-shadow-preregistration-2026-12-04.json).
 
+On 4 December the first live Ravina shadow run returned four correct, source-grounded table readings on four blinded questions. The six ordinary hold selections cleared zero holds. A private Ravina run still had zero owner receipts. No marked delivery or frozen three-source qualification window started. [Registered questions and independently checked native pilot](evidence/sidecar-ravina-first-native-pilot-2026-12-04.json).
+
 On 4 December the retained Espinhaço edition reached **88 of 102 guidebook
 receipts** after ordinary URL submission. Moedinhas 5 received its first owner
 revision. Its lines on photos 9 and 10 passed source tracing. Photo 11 retained

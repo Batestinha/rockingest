@@ -1,0 +1,137 @@
+{
+  "schema": "rockingest.independent-three-source-capture-accounting.v1",
+  "revision": "f13c42a94cc45490682bb34de337b0e0422261f5",
+  "date": "2026-12-04",
+  "scope": "Fresh ordinary private Baía PDF upload, scoped Espinhaço archive upload with three original Moedinhas photos, and the retained ordinary Ravina sector. Read-only API calls ran against the actual source databases. The frozen Espinhaço URL trial has a separate receipt ledger.",
+  "recordedModelCallsInImporter": 0,
+  "raw": {
+    "file": "rockingest-three-source-capture-accounting-baseline-2026-12-04.tar.gz",
+    "sha256": "1fd08ef7138be02d504a6f756d646e9288933719ddb1ec02f06655f4be959125",
+    "bytes": 790621
+  },
+  "sites": {
+    "Espinhaço": {
+      "tableCellsChecked": 2424,
+      "sourceGallery": {
+        "en": {
+          "placements": 43,
+          "boundOriginals": 3
+        },
+        "pt": {
+          "placements": 43,
+          "boundOriginals": 3
+        }
+      },
+      "cellStatus": {
+        "en": {
+          "coverage_hold": 1114,
+          "ignore": 98
+        },
+        "pt": {
+          "coverage_hold": 1114,
+          "ignore": 98
+        }
+      },
+      "allAccounting": {
+        "coverage_hold": 2860,
+        "ignore": 204,
+        "read": 56,
+        "parked": 25
+      },
+      "ignoredLiteralQuestionGrades": 22,
+      "positiveUnknownBoltClaims": 0,
+      "independentUniquePlacements": {
+        "0 exact native placement(s)": 395,
+        "uniqueNativePlacementWithDifferentInventoryKey": 1735
+      },
+      "examples": [
+        {
+          "place": "Força na Verga",
+          "number": "1",
+          "field": "record_information",
+          "sourceFactBlock": "59",
+          "captureInventoryBlock": "41"
+        },
+        {
+          "place": "Força na Verga",
+          "number": "1",
+          "field": "record_information",
+          "sourceFactBlock": "59",
+          "captureInventoryBlock": "41"
+        }
+      ]
+    },
+    "Ravina": {
+      "tableCellsChecked": 384,
+      "sourceGallery": {
+        "en": {
+          "placements": 3,
+          "boundOriginals": 3
+        },
+        "pt": {
+          "placements": 3,
+          "boundOriginals": 3
+        }
+      },
+      "cellStatus": {
+        "en": {
+          "coverage_hold": 160,
+          "ignore": 32
+        },
+        "pt": {
+          "read": 158,
+          "ignore": 32,
+          "coverage_hold": 2
+        }
+      },
+      "allAccounting": {
+        "coverage_hold": 225,
+        "ignore": 64,
+        "parked": 47,
+        "read": 180
+      },
+      "ignoredLiteralQuestionGrades": 0,
+      "positiveUnknownBoltClaims": 0,
+      "independentUniquePlacements": {
+        "1 exact native placement(s)": 256,
+        "0 exact native placement(s)": 51
+      },
+      "examples": []
+    }
+  },
+  "pdf": {
+    "originalSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "pagesChecked": 20,
+    "nativeUtf8LinesChecked": 487,
+    "independentlyLocatedEmbeddedObjects": 66,
+    "accountedEmbeddedObjects": 66,
+    "unmatchedEmbeddedObjects": [],
+    "registeredSourceQuotesFoundByIndependentPoppler": 11,
+    "registeredSourceQuotes": 11,
+    "allAccounting": {
+      "coverage_hold": 265,
+      "read": 288
+    }
+  },
+  "sourceTrees": {
+    "esp": {
+      "response": "67ef08b48f430c605c68e205eac604df7e065349c2535fe6e7c6e711ad5a8083",
+      "currentRevisions": "be52b51f4759957d414907f777974fc1b9345bcf53dd410628da232911713e59"
+    },
+    "ravina": {
+      "response": "3b80d028ee99bda4081b0cfa692ce4b49d5339e581152e6821b35fddcacdccf0",
+      "currentRevisions": "7d89ec205ad3bf1e71ba827597338bcc8d9354c761592e6efbf4260da32fc1a6"
+    }
+  },
+  "disposition": "Source capture matched the independent table cells and gallery slots. The accounting candidate attributed too few cells in the Portuguese Espinhaço capture. The five native locator components agreed for 1,735 current field citations even though a regenerated inventory block key had changed. It also ignored 22 printed question-mark grades across the two languages. Both observations are registered for a successor run.",
+  "pdfMapFrameRecheck": {
+    "page": 2,
+    "reason": "The map has a negative horizontal scale. The first independent Poppler comparison used the signed width as a right boundary. Ordering the endpoints on both axes made the native source frame agree with the reported placement. All 66 embedded object boxes now match. This check compares the region and establishes no route geometry.",
+    "popplerLeft": 587.1,
+    "popplerSignedWidth": -525.6,
+    "archive": {
+      "file": "rockingest-independent-baia-mirrored-map-frame-2026-12-04.tar.gz",
+      "sha256": "5f4c43405aecba47ebf8031e8587a202557a24d967ee8230685fcb5b07bdab31"
+    }
+  }
+}
