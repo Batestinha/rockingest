@@ -231,6 +231,13 @@ def matched_views(entry, plates, primary, languages):
         # Featured routes have their own legend. Old pitch numbers can remain on
         # the same image. Resolving a name alone does not identify the right ink.
         src = next((r for r in variants if r["citation"]["sourceUrl"] == primary), None)
+        measured=[line for line in plate["reading"].get("lines",()) if line["label"]==label and line.get("namedExitProof")]
+        if src and len(measured)==1 and label==entry["label"]:
+            proof=measured[0]["namedExitProof"]
+            if (src["citation"] in proof["captionCitations"] and
+                    proof["originalSha256"]==plate["reading"]["originalSha256"] and len(proof["pairedOriginals"])>=2):
+                result.append((slot,src,[proof["ground"]]))
+                continue
         marks = reliable_marks(plate, label)
         if label != entry["label"] or plate.get("renumbered"):
             # An older number can survive elsewhere on this same photo. The
@@ -308,7 +315,7 @@ def composite_fields(photo, view, name):
     }
 
 
-def ink_coverage(rgb, points, colour, pigment=None):
+def ink_coverage(rgb, points, colour, pigment=None, *, marked_regions=()):
     channel = {"red": 0, "green": 1, "blue": 2}.get(colour)
     if (channel is None and pigment is None) or len(points) < 2 or any(
             len(p) != 2 or not all(0 <= v <= 1 for v in p) for p in points):
@@ -323,6 +330,8 @@ def ink_coverage(rgb, points, colour, pigment=None):
         length = math.hypot((a[0]-b[0])*w, (a[1]-b[1])*h)
         for i in range(steps := max(1, math.ceil(length / max(1, radius)))):
             x, y = (round((v+(q-v)*i/steps)*size) for v,q,size in zip(a,b,(w,h),strict=True))
+            if any(math.hypot(x-a,y-b)<r for (a,b),r in marked_regions):
+                continue
             patch = rgb[max(0,y-radius):min(h,y+radius+1), max(0,x-radius):min(w,x+radius+1)]
             if channel is None:
                 coloured += bool(paint_core(patch,pigment).any())
@@ -385,6 +394,22 @@ def visual_fields(photo, plate, ref, marks, rgb):
         intervals = line.get("gradeIntervalProof")
         common = line.get("commonExitProof")
         repeated_boulder = line.get("repeatedBoulderProof")
+        named = line.get("namedExitProof")
+        if named:
+            from rockingest_engine.web_sector_reading import normalized
+            from website_named_exit import RECIPE, named_exit, registered_segments
+            paired = set(named["pairedOriginals"])
+            stations = named["pitchObservations"]
+            segments = registered_segments(named)
+            choice = named_exit(ref["grade"])
+            bound = (bound and line["recipe"]==named["recipe"]==RECIPE and named["label"]==ref["label"] and
+                     marks==[named["ground"]] and mark["originalSha256"]==named["originalSha256"]==photo["sha256"] and
+                     len(paired)>=2 and photo["sha256"] in paired and ref["citation"] in named["captionCitations"] and
+                     choice and choice["grades"]==line["printedPitchGrades"]==named["catalogueGrades"] and
+                     normalized(named["partner"]["name"])==choice["exit"] and
+                     named["namedExitObservation"]["joinVerified"] and [span["ordinal"] for span in stations]==[1,2,3] and
+                     all(a[-1]==b[0] for a,b in zip(segments,segments[1:])) and line["pitchSegments"]==segments and
+                     line["points"]==segments[0]+segments[1][1:]+segments[2][1:])
         if repeated_boulder:
             from website_repeated_boulders import INTERIOR_RECIPE, RECIPE, staged_shared_foot
             from website_printed_grades import grade_key
@@ -495,8 +520,15 @@ def visual_fields(photo, plate, ref, marks, rgb):
             if bound:
                 cite["locator"]["singlePitchStation"]=proof
         if bound:
-            pigment = reading.get("panorama",{}).get("pigments",{}).get(line["colour"]) if repeated or span or intervals or aid else None
-            coverage = ink_coverage(rgb, line["points"], None if span or intervals or aid else line["colour"], pigment)
+            pigment = reading.get("panorama",{}).get("pigments",{}).get(line["colour"]) if repeated or span or intervals or aid or named else None
+            marked_regions=()
+            if named:
+                # The verified glyphs and station eyes are printed inside the route.
+                # Measure the exposed paint independently between their native rims.
+                symbols=[*named["suffixedNumerals"],*(pitch["to"] for pitch in named["pitchObservations"])]
+                marked_regions=[(symbol["centre"],symbol["radiusPixels"]) for symbol in symbols]
+            coverage = ink_coverage(rgb, line["points"], None if span or intervals or aid or named else line["colour"],
+                                    pigment,marked_regions=marked_regions)
             if coverage >= (.68 if aid else .98):
                 cite["locator"]["originalInkCoverage"] = round(coverage, 5)
                 if line.get("sourceAnchors"):
@@ -515,5 +547,7 @@ def visual_fields(photo, plate, ref, marks, rgb):
                     cite["locator"]["commonExitProof"] = common
                 if repeated_boulder:
                     cite["locator"]["repeatedBoulderProof"] = repeated_boulder
+                if named:
+                    cite["locator"]["namedExitProof"] = named
                 fields["topo_line"] = {**value, "geometry": {"type":"polyline", "points":[{"x":x,"y":y} for x,y in line["points"]]}}
     return cite, fields
