@@ -911,7 +911,7 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     preparable=only_work(candidate)
     if preparable:
         from .climb_preparation import prepare
-        prepare(db,version,candidate,raw_rows)
+        prepare(db,version,candidate,raw_rows,owner=owner)
         from .climb_approach_routing import pin_physical_revisions
         pin_physical_revisions(candidate, owner)
         expose_processing(candidate)
@@ -1425,6 +1425,13 @@ def proof(db, body, *, recent=True):
         version=db.execute('SELECT * FROM versions WHERE id=%s AND current',(row['version_id'],)).fetchone()
         assessed=omissions(db,version,candidate['candidate'],str(row['assembly_id']),plan=False) if version else None
         if assessed!=row['payload']['records'][0]['fields']['climb']['omissions']:raise EvidenceChanged('omissions')
+    for record in row['payload']['records']:
+        access = record['fields'].get('container', {}).get('access') or {}
+        if omission:=access.get('sourceOmission'):
+            from lettered_pdf_absence import sector_access_omission
+            version = db.execute('SELECT * FROM versions WHERE id=%s AND current',(row['version_id'],)).fetchone()
+            assessed = sector_access_omission(db,version,candidate['candidate'],owner,plan=False) if version else None
+            if omission!=assessed:raise EvidenceChanged('sector_access_omission')
     if candidate['candidate'].get('requirementProofs') is not None:
         from .climb_requirements import proofs
         expected=candidate['candidate']['requirementProofs']

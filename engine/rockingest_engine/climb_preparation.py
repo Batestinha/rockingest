@@ -24,7 +24,7 @@ def book_region_subject(db, version):
     return str(found['source_subject_id']) if found else None
 
 
-def access_gate(candidate):
+def access_gate(candidate, source_omission=None):
     """A climb leaves only once its sector's access is established (rules 5).
 
     Access belongs to the sector, never to a climb: its parkings, and approaches from them. Sector
@@ -41,6 +41,11 @@ def access_gate(candidate):
     if not access:
         return
     missing = set(access.get('missing') or [])
+    if source_omission:
+        # This source owes no parking or walk. Retain the physical gaps and
+        # complete:false in the record so routing cannot use a nonexistent origin.
+        from lettered_pdf_absence import ACCESS_GAPS
+        missing -= ACCESS_GAPS
     if candidate.get('accessOutsideCoverage') or candidate.get('accessRoutingYieldedNothing'):
         missing -= {'parking_connection', 'sector_border'}
     sector = next((r for r in candidate.get('records', []) if r['id'] == access['sectorId']), None)
@@ -52,7 +57,7 @@ def access_gate(candidate):
         candidate['errors'].append('sector_access_incomplete:' + ','.join(sorted(missing)) + ':' + access['sectorId'])
 
 
-def prepare(db, version, candidate, rows):
+def prepare(db, version, candidate, rows, *, owner=None):
     from .climb_assessment import omissions
     from .climb_approach_routing import prepare as route_approaches
     route_approaches(db, version, candidate)
@@ -62,6 +67,10 @@ def prepare(db, version, candidate, rows):
     # A sector whose source states no approach: its verified verdict, where delivery is enabled (access_omission).
     from .access_omission import settle as settle_not_stated
     settle_not_stated(db, version, candidate, outline)
+    source_omission = None
+    if candidate.get('_letteredTextOnly') and owner is not None:
+        from lettered_pdf_absence import sector_access_omission
+        source_omission = sector_access_omission(db, version, candidate, owner)
     for record in records:
         fields = record['fields']
         if fields['kind'] not in ('SECTOR', 'AREA', 'REGION'):
@@ -124,8 +133,10 @@ def prepare(db, version, candidate, rows):
             context['guideMaps'] = {'status': 'ABSENT', 'assessment': {k: v for k, v in result[0].items() if k != 'element'}}
         if fields['kind'] == 'SECTOR':
             context['access'] = {k: v for k, v in candidate['access'].items() if k not in ('sectorId', 'distances', 'routing')}
+            if source_omission and record['id']==candidate['access']['sectorId']:
+                context['access']['sourceOmission'] = source_omission
         fields['container'] = context
-    access_gate(candidate)
+    access_gate(candidate, source_omission)
     # Held for a parking its area's map pins among several and ties to no sector: the climb says so (map_access).
     from .map_access import untied_note
     untied_note(db, version, candidate)
@@ -144,6 +155,8 @@ def assessment_ids(records):
         result.update(o['assessmentId'] for o in f.get('climb', {}).get('omissions', []))
         maps = f.get('container', {}).get('guideMaps', {})
         if maps.get('status') == 'ABSENT': result.add(maps['assessment']['assessmentId'])
+        access = f.get('container', {}).get('access', {})
+        if access.get('sourceOmission'): result.add(access['sourceOmission']['assessment']['assessmentId'])
         if f.get('approachClassification'): result.add(f['approachClassification']['assessmentId'])
         result.update(m['preparation']['verificationId'] for m in f['media'] if m.get('preparation'))
     return sorted(result)

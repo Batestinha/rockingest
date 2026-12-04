@@ -5,7 +5,7 @@ import unittest
 
 from test_lettered_boulder_pdf import read, small_pdf
 from lettered_boulder_pdf import secondary_pages
-from lettered_pdf_absence import assess, examine
+from lettered_pdf_absence import ACCESS, assess, examine, sector_access_omission
 
 
 TITLE = [(43,744,'AREA Orchard Basin')]
@@ -16,6 +16,44 @@ TABLE = [(69,714,'Boulder 72'), (62,650,'Name'),(295,650,'Grade'),(393,650,'Lett
 
 
 class ExhaustiveTextEvidence(unittest.TestCase):
+    def test_existing_sector_access_and_unfinished_connections_cannot_use_whole_source_absence(self):
+        sector={'id':'sector','fields':{'kind':'SECTOR'}}
+        candidate={'_letteredTextOnly':True,'records':[sector],
+                   'access':{'sectorId':'sector','missing':['parking_connection'],'parkingIds':['lot']}}
+        self.assertIsNone(sector_access_omission(None,{},candidate,{'records':[]}))
+        candidate['access']={'sectorId':'sector','missing':['approach','parking','parking_connection']}
+        owner={'records':[{'record':{'id':'other-source-lot','kind':'PARKING','sectorIds':['merged-sector']}}],
+               'aliases':[['sector','merged-sector']]}
+        self.assertIsNone(sector_access_omission(None,{},candidate,owner))
+
+    def test_access_clues_even_in_an_examined_title_or_later_table_hold_access_only(self):
+        controls=[
+            ([[(43,744,'AREA Orchard Road')],SECTOR,TABLE],1,'Road'),
+            ([TITLE,SECTOR,TABLE,[(47,730,'Walk from the old bridge')]],4,'Walk'),
+            ([TITLE,SECTOR,[(x,y,'Footpath Edge' if s=='Amber Edge' else s) for x,y,s in TABLE]],3,'Footpath'),
+        ]
+        with TemporaryDirectory(prefix='lettered-absence-test-') as folder:
+            path=Path(folder)/'survey.pdf'
+            for pages,number,word in controls:
+                with self.subTest(page=number,word=word):
+                    path.write_bytes(small_pdf(pages))
+                    reading,_=read(path)
+                    hold=reading['letteredAccessHold']
+                    self.assertEqual(hold['page'],number)
+                    self.assertEqual(hold['originalSha256'],sha256(path.read_bytes()).hexdigest())
+                    self.assertIn(word,hold['quote'])
+                    proof=reading['letteredTextEvidence']
+                    if not proof.get('pages'):
+                        continue
+                    manifest=[{'id':p['id'],'number':p['number'],'sha256':p['textSha256'],'imageSha256':p['imageSha256']}
+                              for p in proof['pages']]
+                    value={'elements':[ACCESS],'scopeManifest':manifest,'evidence':manifest,
+                           'sourceCaptureClosed':True,'sourceScopeSha256':'a'*64}
+                    unit={'kind':'climb_verify_absence','input':value}
+                    self.assertIsNone(assess(unit,proof,hold['originalSha256']))
+                    self.assertIsNotNone(assess({**unit,'input':{**value,'elements':['photograph']}},
+                                                proof,hold['originalSha256']))
+
     def test_exact_document_classes_and_distinct_native_assessment_methods(self):
         with TemporaryDirectory(prefix='lettered-absence-test-') as folder:
             path=Path(folder)/'survey.pdf'

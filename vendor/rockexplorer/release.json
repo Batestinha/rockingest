@@ -1,11 +1,11 @@
 {
-  "version": "2.12.0",
-  "artifact": "rockexplorer-2.12.0-97d799a13b75fd9e.tgz",
-  "sha256": "97d799a13b75fd9e3f4ac4f954e34f4ac29b70c048f8446bbfbdbc846d12d123",
-  "integrity": "sha512-FegkC4MwSZfZUHhkZe3LSjEL3BpQBrSQRiDqmqcTuVPDUFOv0bySELOGILgOKPbx7lG8CHYs782P4o/u4ttXug==",
+  "version": "2.13.0",
+  "artifact": "rockexplorer-2.13.0-7bc90726f2e4aefa.tgz",
+  "sha256": "7bc90726f2e4aefa7e5c7aa222523c50d4c442d7dc39c382a3654813d5e68397",
+  "integrity": "sha512-rWVSjGbv5iffx7DQXh4UoZgQeZIOqkMWk2AxdwGL+ftE1ztH+HawgWgByvqguAfXBElDrEB5A22r0Jka5G+EsA==",
   "repository": "https://github.com/Batestinha/rockexplorer",
-  "commit": "3270e518099e029910932eb517e702a24d53438a",
-  "tree": "59b24e655c9cdf7f103302ef09b6ea09fe86a743",
+  "commit": "7da0dffef513a9f742d156ac93e4dd3dd0798fa1",
+  "tree": "e8c3a7cb565fe7511ae907639fc6b1e88b12326f",
   "packedBy": "Codex isolated qualification checkout",
-  "replaces": "rockexplorer-2.11.0-6be0012c2dfd6869.tgz"
+  "replaces": "rockexplorer-2.12.0-97d799a13b75fd9e.tgz"
 }

@@ -19,13 +19,23 @@ import lettered_boulder_pdf as table
 
 POLICY = 'lettered-pdf-complete-text-evidence-v1'
 UNIT = 'lettered_pdf_text_evidence'
-ELEMENTS = frozenset(('photograph','location','guidebook_map'))
+ACCESS = 'sector_access'
+ACCESS_GAPS = frozenset(('parking','approach','parking_connection'))
+ACCESS_KIND = 'PARKING_AND_APPROACH_NOT_STATED'
+ELEMENTS = frozenset(('photograph','location','guidebook_map',ACCESS))
 MAX_BYTES = 8*1024**2
 MAX_PAGES = 48
 MAX_ROWS = 256
 MAX_FONT_REPORT = 128*1024
 PLAIN_WORDS = re.compile(r"[^\W\d_]+(?:[ '’\-–]+[^\W\d_]+)*\Z")
 NON_TABLE_HEADING = re.compile(r'\b(?:contents|index|legend|copyright|appendix|credits?|parking|approach|map|overview)\b',re.I)
+ACCESS_CLUE = re.compile(
+    r'\b(?:access|approach\w*|directions?|arriv\w*|parking|park|car[ -]?parks?|walk\w*|hike\w*|'
+    r'roads?|tracks?|trails?|paths?|footpaths?|footbridges?|crossings?|gates?|stairs?|trailheads?|'
+    r'drive|driving|bus|shuttle|train|station|entrances?|exits?|'
+    r'(?:follow|turn|head|go|cross|continue) (?:left|right|north|south|east|west|along|toward\w*|past|the)|'
+    r'acessos?|accesos?|aproxima(?:ç|c|ci)\w*|estacion\w*|parque|percursos?|senderos?|trilhos?|'
+    r'caminh\w*|caminos?|puertas?|portões?|port[aã]o|entradas?|saídas?|estradas?|carreteras?)\b',re.I)
 NOTE_WORDS = frozenset('sit seated stand standing low crouch start starts finish topout top out left right edge wall face slab arete arête corner mantle compression traverse overhang lip direct from on the high heel hook feet match middle central sloper jug ledge'.split())
 SAFE_FONTS = {f'Helvetica{s}' for s in ('','-Bold','-Oblique','-BoldOblique')} | {
     f'Courier{s}' for s in ('','-Bold','-Oblique','-BoldOblique')} | {
@@ -39,7 +49,19 @@ ACTIVE_NAMES = set(b'''
 '''.split())
 FONT_ROW = re.compile(r'^(\S+)\s+Type 1\s+(Standard|WinAnsi)\s+no\s+no\s+no\s+\d+\s+\d+$')
 EXPECTED = {'photograph':'rock photograph','location':'measured or estimated position for the climb or its rock',
-            'guidebook_map':'guidebook map covering this container'}
+            'guidebook_map':'guidebook map covering this container',
+            ACCESS:'parking, approach directions or connection from a parking origin to this sector'}
+
+
+def access_clue(pages):
+    """Potential access wording in any native source role, including titles and table cells."""
+    for page in pages[:MAX_PAGES]:
+        for line in page['text'].splitlines():
+            if match:=ACCESS_CLUE.search(line):
+                start=max(0,match.start()-80)
+                return {'code':'lettered_pdf_access_clue_unresolved','page':page['number'],'pageId':str(page['id']),
+                        'textSha256':sha256(page['text'].encode()).hexdigest(),'quote':line[start:start+200]}
+    return None
 
 
 def report_limit():
@@ -167,7 +189,9 @@ def examine(path, original, pages, readings, secondary):
             census.append({'number':number,'id':str(page['id']),'kind':kind,'textObjects':objects,
                            'textSha256':sha256(page['text'].encode()).hexdigest(),'imageSha256':page['image_blob'],
                            'orderedReadingSha256':wire_digest(measured)})
-    return {'policy':POLICY,'originalSha256':original,'fonts':fonts,'pages':census}
+    clue=access_clue(pages)
+    return {'policy':POLICY,'originalSha256':original,'fonts':fonts,'pages':census,
+            'accessCoverage':clue or {'status':'NO_ACCESS_CLUE'}}
 
 
 def persist(db,version,proof,readings):
@@ -254,7 +278,61 @@ def scope(db,version,candidate,target):
     observed=[(str(p['id']),p['number'],sha256(p['text'].encode()).hexdigest(),p['image_blob']) for p in pages]
     if observed!=[(p['id'],p['number'],p['textSha256'],p['imageSha256']) for p in data['proof']['pages']]:
         return None
+    if target==ACCESS and (data['proof'].get('accessCoverage')!={'status':'NO_ACCESS_CLUE'} or access_clue(pages)):
+        return None
     return pointer['sha256'],pages
+
+
+def sector_access_omission(db, version, candidate, owner, *, plan=True):
+    """Settle one shared sector question using the exact current, exhaustive PDF evidence."""
+    access=candidate.get('access') or {}
+    if (not ACCESS_GAPS<=set(access.get('missing',[])) or access.get('complete') or access.get('parkingIds') or
+            access.get('approachIds') or not candidate.get('_letteredTextOnly') or
+            any(r['fields']['kind'] in ('PARKING','APPROACH','PATH_SEGMENT') for r in candidate['records'])):
+        return None
+    sector=next((r for r in candidate['records'] if r['id']==access['sectorId']),None)
+    if not sector or 'referenceRevision' in sector or sector['fields']['kind']!='SECTOR' or sector['fields'].get('generated'):
+        return None
+    aliases=dict(owner.get('aliases') or ())
+    sector_id=aliases.get(sector['id'],sector['id'])
+    for stated in owner['records']:
+        record=stated['record']
+        if record.get('stage')=='ARCHIVED':
+            continue
+        if (record['kind']=='PARKING' and sector_id in record.get('sectorIds',[]) or
+                record['kind']=='APPROACH' and record.get('sectorId')==sector_id):
+            return None
+    fields=sector['fields']
+    if fields.get('approachNotStated') or any(m['kind']=='SOURCE_MAP' for m in fields.get('media',[])):
+        return None
+    subjects={s['subjectId'] for s in fields['sources'] if s['sourceId']==str(version['source_id'])}
+    if len(subjects)!=1 or not sector['evidenceIds']:
+        return None
+    subject,=subjects
+    if db.execute("""SELECT 1 FROM facts WHERE version_id=%s AND NOT superseded AND NOT removed
+           AND (field IN ('served_by_parking','approach_route') OR subject_kind IN ('parking','approach'))
+           UNION ALL
+           SELECT 1 FROM climb_requirements WHERE version_id=%s AND resource_key=ANY(%s)
+           AND kind IN ('omission:approach','approach-routing') AND state NOT IN ('verified','absent')
+           LIMIT 1""",(version['id'],version['id'],[sector['id'],subject])).fetchone():
+        return None
+    if not (proof:=scope(db,version,candidate,ACCESS)):
+        return None
+    digest,pages=proof
+    from rockingest_engine import source_map_links
+    links=source_map_links.receipt(db,version['id'])
+    if not links or not links['complete'] or links.get('linkCount') or links.get('documents')!=len(pages) or (links.get('qr') or {}).get('detections'):
+        return None
+    from rockingest_engine.climb_assessment import ask
+    reduced={'id':sector['id'],'records':[sector],'_foreground':True,'errors':candidate['errors'],
+             **{k:candidate[k] for k in ('_workId','_generation') if k in candidate}}
+    entry=ask(db,version,reduced,{'elements':[ACCESS],'pages':pages,'subjectIds':[subject],
+                                  'sourceScopeSha256':digest},plan=plan)
+    if plan:
+        candidate['errors']=reduced['errors']
+    if entry:
+        return {'kind':ACCESS_KIND,'sourceSubjectId':subject,'wholeSourceEvidenceSha256':digest,
+                'assessment':{k:v for k,v in entry.items() if k!='element'}}
 
 
 def assess(unit, proof, original):
@@ -265,6 +343,8 @@ def assess(unit, proof, original):
             expected!=[(p['id'],p['number'],p['sha256'],p['imageSha256']) for p in data['scopeManifest']] or
             not data['evidence'] or any(p.get('originalLinks') or
                 (p['id'],p['number'],p['sha256'],p['imageSha256']) not in expected for p in data['evidence'])):
+        return None
+    if element==ACCESS and proof.get('accessCoverage')!={'status':'NO_ACCESS_CLUE'}:
         return None
     method = 'poppler-whole-text-layout' if unit['kind']=='climb_verify_absence' else 'pdfium-whole-object-census'
     return {'method':method,'originalSha256':original,'wholeSourceEvidenceSha256':data['sourceScopeSha256'],

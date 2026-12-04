@@ -38,7 +38,7 @@ ACCESS_KINDS = frozenset(('directions', 'track_file'))
 # Elements an absence of which an original's map links can contradict.
 LOCATION_ELEMENTS = frozenset(('location',))
 # A sector's approach (access_omission): its original's links, and the maps they lead to, can draw the walk.
-ACCESS_ELEMENTS = frozenset(('approach',))
+ACCESS_ELEMENTS = frozenset(('approach','sector_access'))
 # Elements an unread linked document of the source itself (an attachment's topo) can hold.
 PICTURE_ELEMENTS = frozenset(('photograph', 'line'))
 MOST_MARKERS, MOST_LINES = 200, 100

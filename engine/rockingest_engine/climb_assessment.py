@@ -199,7 +199,7 @@ def ask(db, version, candidate, question, *, plan=True, outstanding=None):
              'subjectIds': question['subjectIds'], 'originals': original.manifest(question['pages']),
              **({'sourceScopeSha256':question['sourceScopeSha256']} if 'sourceScopeSha256' in question else {})}
     slices = [(index, *original.evidence(pages)) for index, pages in enumerate(original.batches(question['pages']))]
-    container = element == 'guidebook_map' and not shared and fields['kind'] in ('SECTOR', 'AREA', 'REGION')
+    container = element in ('guidebook_map', 'sector_access') and not shared and fields['kind'] in ('SECTOR', 'AREA', 'REGION')
     dependency = question_dependency(db, version, candidate['id'], element, basis, container, [s[0] for s in slices])
     from . import original_signals as signals
     verified = []

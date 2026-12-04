@@ -254,6 +254,9 @@ def read_source(args):
                 page=pages[number-1]
                 diagnostic.update(pageId=str(page["id"]),textSha256=page["blob"])
             issues.append(diagnostic)
+        if access_hold:=text_only.access_clue(pages):
+            source["letteredAccessHold"]={**access_hold,"originalSha256":args.sha256}
+            issues.append(source["letteredAccessHold"])
     source["sharedRouteChecks"]={"policy":POLICY,**extend(args.pdf,source)}
     return source
 
@@ -339,12 +342,15 @@ def assemble(source, version, owner, readings, observations, verified_appearance
     holds = []
     for item in candidates:
         own=next((record for record in item["records"] if record["id"]==item["id"]),None)
+        sector=next((record for record in item["records"] if record["id"]==item.get("access",{}).get("sectorId")),None)
+        access=((sector or {}).get("fields",{}).get("container") or {}).get("access") or {}
         holds.append({"subjectId":item["subjectId"], "climbId":item["id"],
                       "assemblyId":stable_id(version,item["id"],item["dependencySha256"],climb_assembly.RECIPE),
                       "parentRecordId":own["fields"].get("parentId") if own else None,
                       "errors":item["errors"], "missing":item["missing"],
                       **({"sourceOmissions":own["fields"]["climb"]["omissions"]}
                          if item.get("_letteredTextOnly") and own and own["fields"]["climb"]["omissions"] else {}),
+                      **({"sourceAccessOmission":access["sourceOmission"]} if access.get("sourceOmission") else {}),
                       **({"pendingWork":item["pendingWork"]} if item.get("pendingWork") else {})})
     return {"approvedRevisions":len(rows), "settledSubjects":len(settled), "compiledClimbs":len(candidates),
             "assemblyErrors":dict(Counter(reason.split(":")[0] for item in holds for reason in item["errors"])),
@@ -576,11 +582,18 @@ def run(args):
                     "maps":[item for item in observations["maps"] if item["title"] in sectors]})
             else:
                 report["context"]={"maps":[],"locationStatus":"lettered_table_rock_location_unverified"}
+                if access_hold:=observations.get("letteredAccessHold"):
+                    report["context"]["accessHold"]=access_hold
+                elif code:=observations["letteredTextEvidence"].get("code"):
+                    report["context"]["accessHold"]=next(issue for issue in observations["issues"] if issue["code"]==code)
                 with connect() as db:
                     db.execute("UPDATE versions SET capture_closed=true WHERE id=%s AND NOT capture_closed",(version["id"],))
                     evidence=observations["letteredTextEvidence"]
                     if scope:=text_only.persist(db,version,evidence,checked):
                         report["context"].update(letteredTextOnly=scope,locationStatus="assessing_source_whereabouts_and_position")
+                    else:
+                        report["context"].setdefault("accessHold",{"code":"lettered_pdf_access_source_scope_unverified",
+                                                                   "originalSha256":args.sha256})
         else:
             report["context"]=prepare_context(args.pdf,version,observations)
         phase = "prepare original and cleaned assets at RockDB"

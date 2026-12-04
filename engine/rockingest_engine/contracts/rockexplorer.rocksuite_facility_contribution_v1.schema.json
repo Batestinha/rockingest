@@ -762,6 +762,64 @@
                         ]
                       },
                       "maxItems": 4
+                    },
+                    "sourceOmission": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "PARKING_AND_APPROACH_NOT_STATED"
+                        },
+                        "sourceSubjectId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "wholeSourceEvidenceSha256": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{64}$"
+                        },
+                        "assessment": {
+                          "type": "object",
+                          "properties": {
+                            "reason": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 2000
+                            },
+                            "sourceDocumentId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "sourceSha256": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            },
+                            "assessmentId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "evidenceSha256": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            }
+                          },
+                          "required": [
+                            "reason",
+                            "sourceDocumentId",
+                            "sourceSha256",
+                            "assessmentId",
+                            "evidenceSha256"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "sourceSubjectId",
+                        "wholeSourceEvidenceSha256",
+                        "assessment"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
