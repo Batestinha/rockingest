@@ -1,0 +1,489 @@
+{
+  "schema": "rockingest.independent.numbered-aid-stations.v1",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "section": "https://www.cabodaroca.pt/sectores/espinhaco",
+  "printedNumber": "25",
+  "printedName": "Paralelismos",
+  "place": "Espinhaço",
+  "catalogue": [
+    {
+      "language": "en",
+      "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+      "block": "108",
+      "sourceRowId": "d4dfb182-8333-415d-a66a-79742b746e36",
+      "grade": "6a+/A1, A2",
+      "type": "Multipitch",
+      "style": "Aid"
+    },
+    {
+      "language": "pt",
+      "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+      "block": "108",
+      "sourceRowId": "d4dfb182-8333-415d-a66a-79742b746e36",
+      "grade": "6a+/A1, A2",
+      "type": "Multipitch",
+      "style": "Aid"
+    }
+  ],
+  "scope": "Two printed pitch intervals on each view. Number 25 belongs to the lower orange stroke. The small orange-and-white circle separates the two pitches. The lower and upper endpoints coincide with green-and-white belays used by other routes. Lettering beside a neighbouring green stroke is not sufficient to attach that grade to an orange pitch. Preserve source table and printed photographic caption as separate cited statements.",
+  "measurement": "Hand-located in the two original photographs and independently checked against orange pigment. Coordinates in each width-1000 original frame. Route numbers, the internal belay, and black gaps under text interrupt visible pigment. The same side-by-side routes appear on both photographs.",
+  "toleranceAtWidth1000": 9,
+  "plates": {
+    "6": {
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "pixels": [
+        6587,
+        4392
+      ],
+      "frame": [
+        1000,
+        667
+      ],
+      "numberCentre": [
+        690.38,
+        290.98
+      ],
+      "stations": [
+        [
+          698.26,
+          307.51
+        ],
+        [
+          678.68,
+          275.47
+        ],
+        [
+          674.61,
+          188.24
+        ]
+      ],
+      "pitchPaths": [
+        [
+          [
+            698.26,
+            307.51
+          ],
+          [
+            696.99,
+            301.92
+          ],
+          [
+            694.45,
+            296.07
+          ],
+          [
+            690.12,
+            290.98
+          ],
+          [
+            688.85,
+            285.39
+          ],
+          [
+            686.82,
+            281.83
+          ],
+          [
+            682.49,
+            278.01
+          ],
+          [
+            678.68,
+            275.47
+          ]
+        ],
+        [
+          [
+            678.68,
+            275.47
+          ],
+          [
+            677.15,
+            269.62
+          ],
+          [
+            675.12,
+            265.3
+          ],
+          [
+            674.1,
+            261.74
+          ],
+          [
+            673.85,
+            256.14
+          ],
+          [
+            674.1,
+            252.33
+          ],
+          [
+            673.08,
+            247.24
+          ],
+          [
+            672.07,
+            241.65
+          ],
+          [
+            671.05,
+            237.07
+          ],
+          [
+            671.05,
+            231.47
+          ],
+          [
+            671.81,
+            225.12
+          ],
+          [
+            672.32,
+            219.52
+          ],
+          [
+            672.58,
+            213.67
+          ],
+          [
+            672.83,
+            207.57
+          ],
+          [
+            673.08,
+            201.72
+          ],
+          [
+            673.34,
+            196.38
+          ],
+          [
+            673.85,
+            191.29
+          ],
+          [
+            674.61,
+            188.24
+          ]
+        ]
+      ],
+      "wrongStations": [
+        [
+          665.45,
+          287.17
+        ],
+        [
+          670.03,
+          286.66
+        ],
+        [
+          659.35,
+          184.17
+        ],
+        [
+          643.07,
+          281.07
+        ]
+      ],
+      "naturalControls": [
+        [
+          650.45,
+          295.56
+        ],
+        [
+          705.64,
+          261.99
+        ],
+        [
+          687.58,
+          229.19
+        ]
+      ],
+      "measuredPigmentLab8": [
+        170,
+        164,
+        193
+      ],
+      "sourceCaptions": [
+        {
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(6) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "21",
+            "language": "en"
+          },
+          "quote": "25\tParalelismos\t6a+/A1, A2",
+          "grade": "6a+/A1, A2"
+        },
+        {
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(6) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "21",
+            "language": "pt"
+          },
+          "quote": "25\tParalelismos\t6a+/A1, A2",
+          "grade": "6a+/A1, A2"
+        }
+      ],
+      "sourcePigmentAlongHandPath": [
+        {
+          "fractionWithin6CropPixels": 0.9434,
+          "medianDistanceCropPixels": 0.0
+        },
+        {
+          "fractionWithin6CropPixels": 0.8017,
+          "medianDistanceCropPixels": 1.0
+        }
+      ]
+    },
+    "7": {
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "pixels": [
+        4798,
+        3845
+      ],
+      "frame": [
+        1000,
+        801
+      ],
+      "numberCentre": [
+        447.86,
+        304.36
+      ],
+      "stations": [
+        [
+          489.33,
+          378.95
+        ],
+        [
+          427.29,
+          288.33
+        ],
+        [
+          408.82,
+          115.44
+        ]
+      ],
+      "pitchPaths": [
+        [
+          [
+            489.33,
+            378.95
+          ],
+          [
+            485.5,
+            367.45
+          ],
+          [
+            480.27,
+            353.86
+          ],
+          [
+            476.09,
+            343.4
+          ],
+          [
+            471.56,
+            332.6
+          ],
+          [
+            467.38,
+            324.58
+          ],
+          [
+            462.85,
+            319.0
+          ],
+          [
+            454.83,
+            313.08
+          ],
+          [
+            447.86,
+            304.36
+          ],
+          [
+            438.8,
+            298.09
+          ],
+          [
+            432.87,
+            293.21
+          ],
+          [
+            427.29,
+            288.33
+          ]
+        ],
+        [
+          [
+            427.29,
+            288.33
+          ],
+          [
+            425.2,
+            282.4
+          ],
+          [
+            426.25,
+            276.13
+          ],
+          [
+            426.95,
+            270.55
+          ],
+          [
+            425.2,
+            264.28
+          ],
+          [
+            422.76,
+            258.0
+          ],
+          [
+            417.88,
+            250.68
+          ],
+          [
+            412.66,
+            244.41
+          ],
+          [
+            408.12,
+            238.48
+          ],
+          [
+            403.59,
+            232.91
+          ],
+          [
+            401.15,
+            227.68
+          ],
+          [
+            399.41,
+            218.61
+          ],
+          [
+            398.02,
+            209.55
+          ],
+          [
+            397.32,
+            202.23
+          ],
+          [
+            398.37,
+            190.38
+          ],
+          [
+            399.06,
+            179.92
+          ],
+          [
+            400.11,
+            169.12
+          ],
+          [
+            401.15,
+            159.36
+          ],
+          [
+            402.2,
+            149.25
+          ],
+          [
+            403.24,
+            138.1
+          ],
+          [
+            404.29,
+            128.34
+          ],
+          [
+            405.68,
+            121.71
+          ],
+          [
+            408.82,
+            115.44
+          ]
+        ]
+      ],
+      "wrongStations": [
+        [
+          416.49,
+          319.7
+        ],
+        [
+          361.07,
+          116.83
+        ],
+        [
+          406.03,
+          320.74
+        ],
+        [
+          447.86,
+          319.35
+        ]
+      ],
+      "naturalControls": [
+        [
+          436.7,
+          332.25
+        ],
+        [
+          386.52,
+          293.21
+        ],
+        [
+          414.05,
+          210.95
+        ]
+      ],
+      "measuredPigmentLab8": [
+        172,
+        165,
+        195
+      ],
+      "sourceCaptions": [
+        {
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(7) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "22",
+            "language": "en"
+          },
+          "quote": "25\tParalelismos\t6a+/A1, A2",
+          "grade": "6a+/A1, A2"
+        },
+        {
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(7) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "22",
+            "language": "pt"
+          },
+          "quote": "25\tParalelismos\t6a+/A1, A2",
+          "grade": "6a+/A1, A2"
+        }
+      ],
+      "sourcePigmentAlongHandPath": [
+        {
+          "fractionWithin6CropPixels": 0.9459,
+          "medianDistanceCropPixels": 1.0
+        },
+        {
+          "fractionWithin6CropPixels": 0.9713,
+          "medianDistanceCropPixels": 0.0
+        }
+      ]
+    }
+  }
+}
