@@ -1,0 +1,72 @@
+{
+  "schema": "rockingest.qualification.supervised-reader-engineering.v1",
+  "date": "2026-12-04",
+  "scope": "Private ordinary Ravina hold ledger and previously rejected two-climb reader branch. No external publisher credential or production database access.",
+  "recoveredService": {
+    "old": "0fd30f2a49058176d5d02bfa9a06e8a05957fbeb",
+    "new": "d7c0dfba79fe480d8cd870245a9e2227d160c0d0",
+    "observedHolds": 64,
+    "migratedOldNoCode": 48,
+    "recoveredInRunningProcess": 48,
+    "request": {
+      "key": "a5b4e79ba0cb0b3dbd28d782374663e5ce076ea1bbd101efb12a4ebcbf38674b",
+      "readerCount": 7,
+      "refCount": 5,
+      "holdCount": 4,
+      "scope": "ravina-sector"
+    },
+    "sameRequestAcrossActualConsumerRestart": true,
+    "journalRows": 1,
+    "firstSeenChanged": 0,
+    "nativeAttempts": 0
+  },
+  "normalReviewService": {
+    "baseline": "02b97c16e26e6691a79828dbcd005c36c7283b4e",
+    "candidate": "e07775b0d5f1ec3de0772f14e17124a7250befe3",
+    "climbs": [
+      14,
+      15
+    ],
+    "holdsUnchanged": true,
+    "judgedPriorToMeasurement": true,
+    "ordinaryEditionId": "7ab72ca8-7bae-4676-9a8d-778c42eb4397",
+    "ordinarySourceId": "88b0e451-463a-490e-805a-e25a7ba42cb0",
+    "publicationAttempts": 0,
+    "replayedHistory": {
+      "contract": "rockingest.reader-engineering-supervisor.v1",
+      "nextAfter": 1,
+      "records": [
+        {
+          "at": 1796410063,
+          "details": {
+            "pairSha256": null,
+            "reason": "path_outside_reader_allowlist"
+          },
+          "job_id": "3723c2397530c3e091ccd91acc7e863c10bc3da83029b394828768ab2746a610",
+          "sequence": 1,
+          "status": "rejected"
+        }
+      ]
+    },
+    "result": {
+      "contract": "rockingest.reader-engineering-supervisor.v1",
+      "jobId": "3723c2397530c3e091ccd91acc7e863c10bc3da83029b394828768ab2746a610",
+      "pairSha256": null,
+      "reason": "path_outside_reader_allowlist",
+      "status": "rejected"
+    },
+    "serviceRevision": "a15b0ab302f00c292028891468402ba7cde2b62f"
+  },
+  "readerServiceRevision": "a15b0ab302f00c292028891468402ba7cde2b62f",
+  "nativeEngineeringModelInvocations": 0,
+  "externalDraftsCreated": 0,
+  "promotions": 0,
+  "meanings": "The continuous dispatcher resumed registered work and reproduced the same bounded request on process restart. The independent supervisor rejected the actual submitted branch before running qualification or invoking publication.",
+  "rawEvidence": {
+    "file": "rockingest-supervised-reader-engineering-2026-12-04.tar.gz",
+    "sha256": "9e097c8c4793f46fab6dda08d1c4c9623a2e8f9f09f784ee41092f049038fb38",
+    "bytes": 9903,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "While cited by the qualification record."
+  }
+}

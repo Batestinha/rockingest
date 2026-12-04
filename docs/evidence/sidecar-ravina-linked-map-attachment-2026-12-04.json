@@ -1,0 +1,97 @@
+{
+  "schema": "rockingest.qualification.author-linked-map-image.v1",
+  "guide": "Ravina do Abrigo",
+  "sourceEditionSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+  "mapOriginalSha256": "c7565f95a85154367a49f063da177bbf7bb11afd3b4b36fdc8eaa43cedcd34c4",
+  "sectorPage": "https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+  "marker": {
+    "ordinal": 1,
+    "name": "Ravina do Abrigo",
+    "point": [
+      -9.490703,
+      38.794778
+    ],
+    "descriptionSha256": "96d4d687dc82c4a5330fdde91f32863ee020db3eeb3f1fd0802d8b802140a38a"
+  },
+  "requestUrlSha256": "d9735ca6ca721cfee7cf4ba850a3a01ff780bb205dd4c9bbd98eec98dc32347d",
+  "observed": [
+    {
+      "requestAt": "2026-12-04T18:52:36.347786+00:00",
+      "http": 200,
+      "contentType": "image/png",
+      "finalOrigin": "mymaps.usercontent.google.com",
+      "size": [
+        3713,
+        2752
+      ],
+      "bytes": 14035599,
+      "acquiredSha256": "791b466b099dd9d07272bb25d84cc49635bff68dd1a12171d521f082c0b3bbd4"
+    },
+    {
+      "requestAt": "2026-12-04T19:02:45.686095+00:00",
+      "http": 200,
+      "contentType": "image/png",
+      "finalOrigin": "mymaps.usercontent.google.com",
+      "size": [
+        3713,
+        2752
+      ],
+      "bytes": 14035599,
+      "acquiredSha256": "791b466b099dd9d07272bb25d84cc49635bff68dd1a12171d521f082c0b3bbd4"
+    }
+  ],
+  "retainedSupplement": {
+    "file": "rockingest-ravina-placemark-attachment-2026-12-04.zip",
+    "sha256": "1167fd525f6706d4eae0ef3e818c3e4178c3e0d764642f34dab2c0eb2ce139d4",
+    "bytes": 14037468,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "While used as a versioned source component or cited by qualification."
+  },
+  "comparisons": [
+    {
+      "galleryOriginalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+      "dimensions": [
+        3711,
+        2750
+      ],
+      "wholeFrame": {
+        "meanRgbErrorOutOf255": 3.134,
+        "ninetyFifthPercentileChannelError": 11.0,
+        "luminanceCorrelation": 0.996019
+      },
+      "worstOf16TileCorrelations": 0.97102,
+      "greatestOf16TileMeanErrors": 5.937
+    },
+    {
+      "galleryOriginalSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+      "dimensions": [
+        720,
+        540
+      ],
+      "wholeFrame": {
+        "meanRgbErrorOutOf255": 61.29,
+        "ninetyFifthPercentileChannelError": 143.0,
+        "luminanceCorrelation": 0.241366
+      },
+      "worstOf16TileCorrelations": -0.158147,
+      "greatestOf16TileMeanErrors": 83.377
+    },
+    {
+      "galleryOriginalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+      "dimensions": [
+        959,
+        719
+      ],
+      "wholeFrame": {
+        "meanRgbErrorOutOf255": 62.501,
+        "ninetyFifthPercentileChannelError": 148.0,
+        "luminanceCorrelation": 0.174746
+      },
+      "worstOf16TileCorrelations": -0.088141,
+      "greatestOf16TileMeanErrors": 82.898
+    }
+  ],
+  "method": "Independently decoded the acquired map PNG and each original in the frozen archive, respected encoded orientation, and compared the full frame and all 16 equal subdivisions after a 896 by 664 Lanczos resize. Both original byte identities are retained. The KML attaches this picture to its sector placemark.",
+  "assessment": "The publisher linked a higher resolution copy of the modern gallery topo to the sector pin. The original KML route ends at the sector. Neither gives the position of an individual cliff or the start of Linha de tiro. The independent measurement covered image correspondence only.",
+  "newOwnerReceipts": 0
+}

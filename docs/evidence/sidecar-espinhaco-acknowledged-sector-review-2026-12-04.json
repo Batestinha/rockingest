@@ -1,0 +1,139 @@
+{
+  "schema": "rockingest.qualification.acknowledged-sector-review.v1",
+  "date": "2026-12-04",
+  "implementation": "f2649b66012580be1379b853e0d9d89bc1d9bacb",
+  "guide": "Espinhaço",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "editionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "inventoryId": "36652717-7687-56b2-aa5a-70edf9e249e9",
+  "scope": "One sector in the ordinary URL edition. Read-only API, archived source coverage, two independently saved receiver snapshots and a persistent observer history. The clock values in the migration distinguish the observation epochs.",
+  "oldGuidebookReceipts": 76,
+  "currentGuidebookReceipts": 88,
+  "guidebookRows": 102,
+  "previousReleasedReviewer": {
+    "revision": "00eac4e1",
+    "mismatchesOnTheHistoricalRecords": {}
+  },
+  "sourceCoverage": {
+    "capturedKinds": {
+      "gallery": 86,
+      "tableRow": 202,
+      "uncataloguedImage": 52,
+      "sectionText": 32
+    },
+    "publisherBoundRowsIncluded": 192,
+    "publisherGalleryDocumentaryProofs": 16
+  },
+  "independentlyConfirmedHistoricalOmissions": {
+    "type": 68,
+    "style": 68,
+    "documentaryPlacement": 5,
+    "grade": 2
+  },
+  "historicalOmissionsResolvedOnTheCurrentAcceptedRecords": 143,
+  "adventure": {
+    "caught": 14,
+    "historicallyMissing": 20,
+    "uncaught": [
+      {
+        "place": "Espinhaço",
+        "number": "10",
+        "cause": "archived_publisher_identity_unverified"
+      },
+      {
+        "place": "Espinhaço",
+        "number": "11",
+        "cause": "ambiguous_native_subject"
+      },
+      {
+        "place": "Espinhaço",
+        "number": "13",
+        "cause": "ambiguous_native_subject"
+      },
+      {
+        "place": "Espinhaço",
+        "number": "14",
+        "cause": "archived_publisher_identity_unverified"
+      },
+      {
+        "place": "Espinhaço",
+        "number": "16",
+        "cause": "archived_publisher_identity_unverified"
+      },
+      {
+        "place": "Espinhaço",
+        "number": "7",
+        "cause": "ambiguous_native_subject"
+      }
+    ]
+  },
+  "actionPhotos": {
+    "independentlyKnownPhotos": 12,
+    "photosWithBilingualSourceProof": 8,
+    "missingPhotosFlaggedAgainstOldReceiver": [
+      {
+        "slot": 28,
+        "name": "Transatlântica",
+        "number": "4",
+        "originalSha256": "530138f607ae39f015ad5c2ff121dedfeeb4d17bf6e74436e787d37852944283"
+      },
+      {
+        "slot": 35,
+        "name": "Palácio da lua",
+        "number": "5",
+        "originalSha256": "f7ea0cdf5858a195cf21dae741ff3297c592bbf9c71375592cc20a103f398444"
+      },
+      {
+        "slot": 37,
+        "name": "Palácio da lua",
+        "number": "5",
+        "originalSha256": "a4090568a1962ecb28fe7cf7aee2430de72508b0127c4948614562e94e0e9ca2"
+      },
+      {
+        "slot": 38,
+        "name": "Palácio da lua",
+        "number": "5",
+        "originalSha256": "574ccb1a2aa804f4bf6b70d1cee33f6dc7708a4dbdf391e3d9981b1426bbfb34"
+      },
+      {
+        "slot": 39,
+        "name": "Palácio da lua",
+        "number": "5",
+        "originalSha256": "77a0488756858c49ec475b0fc47d45b581048a72d714cd002eaa6964fd67cd65"
+      }
+    ],
+    "olderComparisonHadMirroredFindings": 8
+  },
+  "currentConfirmedMismatches": {},
+  "currentUnverifiedComparisons": 1914,
+  "fieldVersionMigration": {
+    "previousIncorrectlyOpen": {
+      "pitchCount": 1,
+      "grade": 2
+    },
+    "gradeFindingsResolvedFromBothCurrentPrintedReadings": 2,
+    "unsupportedPitchCountDisputed": 1,
+    "disputedReason": "conflicting_source_pitch_readings",
+    "allThreeOriginalAgesPreserved": true,
+    "unresolvedAfterMigration": {
+      "unresolved": 1,
+      "overdue": 1,
+      "disputed": 1
+    }
+  },
+  "independentSnapshotSha256s": {
+    "reference-fields": "b850ea430fc9ee150ec2f9371d30a5fe200f49162fd610f83926e0b410f9f2a2",
+    "old-accepted-receipts": "0379f196ad75e8436327211276cff412f2b3a31c26bdc250e7a25694624b60ee",
+    "old-effective-records": "9d560f864a592a331742b569eb50dbccf1fd6567d0e571fd4eaa936767bcc0b3",
+    "new-effective-records": "e070f9d8daea30599e4e6d31d4b4d2dc77bbdcde4d5c188206201e24df8a1dfa",
+    "new-receipts": "c4ac20121ddfc3383bfb9cb607739478e3d02a98115e3a5bed20e4c27fd0757e"
+  },
+  "newOwnerReceipts": 0,
+  "rawEvidence": {
+    "file": "rockingest-espinhaco-acknowledged-sector-review-2026-12-04.tar.gz",
+    "sha256": "6ce64d9b5f4131b4dabd2e670356c10a34ae01c24cf5af7bde96707efed45e99",
+    "bytes": 122256,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "While cited by the qualification record."
+  }
+}

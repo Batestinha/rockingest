@@ -1,0 +1,63 @@
+{
+  "schema": "rockingest.qualification.original-historical-image-contract.v1",
+  "date": "2026-12-04",
+  "guide": "Ravina",
+  "implementation": "bcb8f4f44c818928c423ef26213076bcfa126c68",
+  "editionSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+  "scope": "Six targeted, native read-only re-readings of the original held questions, using exactly the previous signed frame and source scopes. The independent scorer retained the seventh earlier partial reading.",
+  "sourceTextAndInkByKind": {
+    "historical_key_row": {
+      "registered": 3,
+      "assertions": 1,
+      "printedValueAndInkSupported": 1,
+      "fullyClearedByProduct": 0
+    },
+    "photo_panel_name": {
+      "registered": 4,
+      "assertions": 4,
+      "printedValueAndInkSupported": 4,
+      "fullyClearedByProduct": 0
+    }
+  },
+  "proof": {
+    "registeredCasesSha256": "91b71f87ee74a0bf48a3c36005ff39c096687e6b98955500cfa970903213af6d",
+    "registeredTextRegionsSha256": "9082a45eeb450976f5b226ae152d247196892290282b66fe9aea4553cbb18e85",
+    "nativeLedgerTotalCalls": 112,
+    "newCanaries": 1,
+    "newQuestions": 6,
+    "reusedPriorPartial": 1,
+    "ordinarySourceReceiptsIssued": 0
+  },
+  "commissioned": [
+    {
+      "canaryId": "7e742a19-54b7-42ff-9f11-6845bbc6de71",
+      "model": "gpt-6.1-sol",
+      "provider": "openai"
+    }
+  ],
+  "replay": {
+    "after": {
+      "byKind": {
+        "canary": 8,
+        "historical_canary": 1,
+        "line_canary": 1,
+        "proposal": 102
+      },
+      "newCalls": 7,
+      "broker": "running",
+      "feed": "running"
+    },
+    "sameNativeAttempt": "ae64ec1f-2726-46ef-86e4-18f6b6f13d7a",
+    "sameReading": true,
+    "previousContractAttempt": "7334b84f-67b7-46ce-9613-a3fbc0aa989b"
+  },
+  "remaining": "Both rejected legend boxes extended outside the signed row area. Four supported panel headings still await a product-level association check. A title alone does not establish a physical parent.",
+  "legacyScorer": "The earlier 84-case scoring command recognizes only the older request-key format. The separate audit recomputed the release-specific request key, matched every durable native receipt and its predecessor, and applied the unchanged registered source-text and ink tests. The earlier published score is preserved.",
+  "rawEvidence": {
+    "file": "rockingest-ravina-historical-image-contract-2026-12-04.tar.gz",
+    "sha256": "54dfa585849689de1c489204dbdbb45f0be29656c691e4d90f567341a5ba2d59",
+    "bytes": 34439,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "While cited by the qualification record."
+  }
+}

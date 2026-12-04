@@ -36,6 +36,10 @@ The complete Espinhaço gallery is now available through the scoped observer API
 
 On the retained Espinhaço URL edition, the standalone observer discovered 21 sectors. Pausing and restarting it preserved the same 732 holds and nine completed sector scans. On resume it reached 14 completed scans and 994 holds. The private source API stayed up throughout. [Read-only service and pause evidence](evidence/sidecar-espinhaco-supervised-observer-2026-12-04.json).
 
+The Espinhaço reviewer recovered 143 independently confirmed omissions from older accepted records. The later records contained all 143. The reviewer caught 14 of 20 historically missing Adventure styles, and 1,914 comparisons on the current records still lacked verification. This replay issued zero receipts. [Historical and current owner records](evidence/sidecar-espinhaco-acknowledged-sector-review-2026-12-04.json).
+
+On the Ravina historical photo, four of four reread panel headings matched the frozen text and glyph positions. The numbered legend remained at one supported reading out of three. A separate capture recovered the full-resolution image linked from the publisher’s map. Its pixels identify the same modern topo as gallery photo 1, attached to the sector pin. The attachment supplies no individual cliff coordinates. Keep the newly captured bytes as a separate versioned source component. Ravina remained at zero of 16 receipts in these trials. [Historical image check](evidence/sidecar-ravina-historical-image-contract-2026-12-04.json) and [linked map source and three-photo comparison](evidence/sidecar-ravina-linked-map-attachment-2026-12-04.json).
+
 The read-only stage scores Baía, Espinhaço and Ravina separately, by hold kind.
 Preserve the expected, attempted, correct, wrong, abstained and unscorable
 counts. Compare each proposal with the original evidence and its independent
