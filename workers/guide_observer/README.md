@@ -46,6 +46,8 @@ The local status `not_reported` means a complete newer inventory stopped reporti
 
 `GET /editions/{sourceId}/{editionId}/sections/{inventoryId}/coverage` follows the same scope, pagination and signed-evidence contract. It enumerates the archived table cells in column and captured pagination order, exact gallery titles and captions, scoped prose, and native PDF pages. It reports gallery entries whose original is missing or ambiguous. A ready sector can be inspected while source-wide capture remains open.
 
+Website gallery evidence follows the importer's current sector association for separately registered companion captures. The parent edition and caption locators retain their own digests. A verified preview reports the archive that supplied the image in `originalProvenance` and `X-Evidence-Archive-Sha256`. Conflicting placements retain `originalVariants`, and available variants can be read separately under their signed `source-variant-preview` descriptors. Refresh coverage to renew an expired website evidence handle or to obtain a handle for a changed gallery.
+
 Run the proposal broker separately from the importer and observer. Use the existing native-client image in an isolated runtime and include the observer package on its Python import path. The image's normal native-client credential isolation still applies. Mount only the broker configuration and state, its authorized importer read token, the commissioned settings projection, and the admitted provider credential directory. The observer and proposal runner never receive this directory or any account management credentials.
 
 Set `GUIDE_PROPOSAL_BROKER_CONFIG_FILE` for the broker. Its private JSON file has the keys below.

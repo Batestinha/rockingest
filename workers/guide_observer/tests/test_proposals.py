@@ -58,9 +58,10 @@ class CaptureCases(unittest.TestCase):
         received = {**entry('2'*64),'name':'Sun','number':'8','holds':[],
                     'ownerReceipt':{'revision':1,'payloadSha256':'e'*64},'allViewsChecked':True}
         self.store('A',page('A',A,[hold,received]))
+        variant = signed('conflicting-original','source-variant-preview',originalSha256='7'*64)
         gallery = {'kind':'gallery','key':'c'*64,'slot':1,'caption':'7 - Moon','status':'captured','originalStatus':'bound',
                    'evidence':[signed('gallery','capture-block'),signed('preview','source-preview',
-                                                                      originalSha256=held_view['originalSha256'])]}
+                                                                      originalSha256=held_view['originalSha256']),variant]}
         prose = {'kind':'sectionText','key':'6'*64,'role':'text','text':'Routes start midway up one wall.','status':'captured',
                  'evidence':[signed('prose','capture-block')]}
         second = {'kind':'gallery','key':'d'*64,'slot':3,'caption':'old caption','status':'captured',
@@ -79,6 +80,7 @@ class CaptureCases(unittest.TestCase):
         self.assertIn(gallery['key'],{ref['itemKey'] for ref in refs})
         self.assertIn(prose['key'],{ref['itemKey'] for ref in refs})
         self.assertNotIn(second['key'],{ref['itemKey'] for ref in refs})
+        self.assertNotIn(variant['id'],{ref['evidenceId'] for ref in refs})
         self.assertEqual(sum(ref['evidenceId'] in {signed('preview','source-preview')['id'],
                                                    signed('native-original','source-preview')['id']} for ref in refs),1)
 

@@ -71,8 +71,8 @@ def install_pending_scans(db):
 def same_completed_capture(db,row,page):
     if row['cursor'] or not row['complete_snapshot'] or page['snapshot']!=row['complete_snapshot']:
         return False
-    # Capabilities have no time-varying nonce. Observe one returned capability
-    # before skipping a warm scan so a signing-key rotation refreshes every page.
+    # Observe one returned capability before skipping a warm scan so a
+    # signing-key rotation or website grant renewal refreshes every page.
     for item in page['items']:
         for spec in item['evidence']:
             known = db.execute("""SELECT snapshot,capability FROM observed_evidence
@@ -433,7 +433,7 @@ def selection(db,row,case):
         sparse.sort(key=lambda ref:ref['kind'] in ('source-image','source-preview','source-crop','page-image'))
     output, chosen, images = [],set(),set()
     for ref in sparse:
-        if (ref['evidenceId'] in chosen or ref['kind'] in ('unavailable','source-image') or
+        if (ref['evidenceId'] in chosen or ref['kind'] in ('unavailable','source-image','source-variant-preview') or
                 capture_key and ref['snapshot']!=active['complete_snapshot']):
             continue
         if ref['kind'] in ('source-preview','source-crop','page-image'):

@@ -238,6 +238,12 @@ def evidence_bytes(db, edition, spec):
         # snapshot as the whole original selector.
         scope={key:spec[key] for key in ('field','slot','number','accountingKey','originalSha256','basis','numbering','candidateAreas')}
         return canonical({'kind':kind,**scope}),'application/json',scope['originalSha256']
+    if provenance:=spec.get('galleryProvenance'):
+        from .guide_capture_companions import VARIANT_PREVIEW, reopen
+        if kind not in ('source-preview',VARIANT_PREVIEW) or provenance['originalSha256']!=spec['originalSha256']:
+            raise HTTPException(409,'evidence_capture_digest_mismatch')
+        ref = spec['originalSha256']
+        return preview(reopen(provenance),ref),'image/jpeg',ref
     if kind=='source-preview':
         ref = spec['originalSha256']
         raw = source_image(edition,ref,MAX_SOURCE_IMAGE)
