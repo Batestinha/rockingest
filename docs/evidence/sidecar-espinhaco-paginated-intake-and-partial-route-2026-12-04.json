@@ -1,0 +1,370 @@
+{
+  "schema": "rockingest.independent.paginated-intake-and-partial-route.v1",
+  "date": "2026-12-04",
+  "scope": "Ordinary isolated file upload of frozen publisher website captures. The source archive peer checked every byte. These comparisons used separate fresh databases and had no receiving climbing owner or model.",
+  "wholeSourceCheckpoint": {
+    "guidebookClimbs": 102,
+    "deliveryReceipts": 88,
+    "withEveryViewChecked": 17,
+    "newOwnerReceiptsInTheseTrials": 0,
+    "unattendedWindowStarted": false
+  },
+  "input": {
+    "retainedStudyReference": "b563674fb2bfa80cc86bd856879434829da6a45760373dd9f94e11aac975d12d",
+    "sourceArchive": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "modifiedPriorMembers": 0,
+    "originalMemberCount": 24,
+    "newMemberCount": 35,
+    "identicalManifestSha256": "decb83a4b6ce66c1a43b2140cceb4b5a639f59194ac72fae0ccc44b5f72815e4",
+    "archiveSha256": "5bf76fa8dccfe1c2d41698938a472abe5f5f740d0f3b3225430e16cddcad6013",
+    "bytes": 27970011
+  },
+  "additionalOriginalStateFragments": {
+    "distinctBodies": 11,
+    "bytes": 176261,
+    "publisherLocales": [
+      "en",
+      "pt"
+    ]
+  },
+  "baselineError": "incomplete_frozen_sector_page",
+  "ordinaryIntakes": {
+    "old-full": {
+      "head": "49568acd1cf6570baae1fc340fecdb0ba2c3bc8e",
+      "archive": "5bf76fa8dccfe1c2d41698938a472abe5f5f740d0f3b3225430e16cddcad6013",
+      "archiveBytes": 27970011,
+      "identified": 0,
+      "outboxReceipts": 0,
+      "terminalReason": {
+        "reason": "incomplete_frozen_sector_page",
+        "retryOn": "source_or_reader_change",
+        "firstFailure": {
+          "type": "ValueError",
+          "reason": "incomplete_frozen_sector_page",
+          "attempt": 1,
+          "observedAt": "2026-12-04T20:17:24.081743+00:00"
+        },
+        "latestFailure": {
+          "type": "ValueError",
+          "reason": "incomplete_frozen_sector_page",
+          "attempt": 1,
+          "observedAt": "2026-12-04T20:17:24.081743+00:00"
+        }
+      }
+    },
+    "new-partial": {
+      "head": "438c45d117580de8e0698370c024f1b9f816c511",
+      "archive": "b563674fb2bfa80cc86bd856879434829da6a45760373dd9f94e11aac975d12d",
+      "archiveBytes": 27791352,
+      "identified": 102,
+      "outboxReceipts": 0,
+      "scopeHoldCounts": {
+        "sector_capture_missing_browser_state": 22,
+        "sector_capture_unread_link": 6,
+        "sector_capture_missing_image": 44,
+        "sector_capture_invalid_image": 1
+      },
+      "activatedOnReplay": 0,
+      "unchangedRevisionsOnReplay": 2458,
+      "unchangedRequirementsOnReplay": 172
+    },
+    "new-full": {
+      "head": "438c45d117580de8e0698370c024f1b9f816c511",
+      "archive": "5bf76fa8dccfe1c2d41698938a472abe5f5f740d0f3b3225430e16cddcad6013",
+      "archiveBytes": 27970011,
+      "identified": 102,
+      "outboxReceipts": 0,
+      "scopeHoldCounts": {
+        "sector_capture_unread_link": 6,
+        "sector_capture_missing_image": 44,
+        "sector_capture_invalid_image": 1
+      },
+      "activatedOnReplay": 0,
+      "unchangedRevisionsOnReplay": 2458,
+      "unchangedRequirementsOnReplay": 172
+    },
+    "project-full": {
+      "head": "2d2665e169edcb36b1345c425ec095e6d786ea9a",
+      "archive": "5bf76fa8dccfe1c2d41698938a472abe5f5f740d0f3b3225430e16cddcad6013",
+      "archiveBytes": 27970011,
+      "identified": 102,
+      "outboxReceipts": 0,
+      "scopeHoldCounts": {
+        "sector_capture_unread_link": 6,
+        "sector_capture_missing_image": 44,
+        "sector_capture_invalid_image": 1
+      },
+      "activatedOnReplay": 0,
+      "unchangedRevisionsOnReplay": 2458,
+      "unchangedRequirementsOnReplay": 172
+    },
+    "large-original-full": {
+      "head": "869a40c37ae20588c24eb470991128ec549d9a06",
+      "archive": "5bf76fa8dccfe1c2d41698938a472abe5f5f740d0f3b3225430e16cddcad6013",
+      "archiveBytes": 27970011,
+      "identified": 102,
+      "outboxReceipts": 0,
+      "scopeHoldCounts": {
+        "sector_capture_unread_link": 6,
+        "sector_capture_missing_image": 44
+      },
+      "activatedOnReplay": 0,
+      "unchangedRevisionsOnReplay": 2458,
+      "unchangedRequirementsOnReplay": 172
+    }
+  },
+  "partialLanguageControls": {
+    "without-pt": {
+      "sha256": "952f7989340fb402d126cb30832a41343a1ed05ed2485049e8bfec9339dbe27c",
+      "identified": 102,
+      "sourceRowCounts": 101,
+      "ownerRows": 0,
+      "modelAttempts": 0,
+      "pageFailureEvidence": [
+        {
+          "code": "sector_capture_missing_page_evidence",
+          "sha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+          "pageUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+          "language": "pt",
+          "component": "originalHtml",
+          "inventorySha256": "f2a410d0ffc9fa08124f5224cadb1b2da13f380c7c1b6c89ddef1bbd524d965d"
+        }
+      ]
+    },
+    "without-en": {
+      "sha256": "30765de51bfdc4ac39ea7d4dda5d53180043bbc592ab672ef65891553fa5e2d0",
+      "identified": 102,
+      "sourceRowCounts": 101,
+      "ownerRows": 0,
+      "modelAttempts": 0,
+      "pageFailureEvidence": [
+        {
+          "code": "sector_capture_missing_page_evidence",
+          "sha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+          "pageUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+          "language": "en",
+          "component": "originalHtml",
+          "inventorySha256": "098167c0adf8131a442511d68672faaf9165434c9bd9d67c9f266e3bc678b8f2"
+        }
+      ]
+    },
+    "without-either": {
+      "sha256": "bf2372c870716763cb13f96ac26c5ce4f70adc419548f8b9dc975f727c3c5cc4",
+      "identified": 0,
+      "sourceRowCounts": 0,
+      "ownerRows": 0,
+      "modelAttempts": 0,
+      "pageFailureEvidence": [
+        {
+          "code": "sector_capture_missing_page_evidence",
+          "sha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+          "pageUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+          "language": "en",
+          "component": "originalHtml",
+          "inventorySha256": "098167c0adf8131a442511d68672faaf9165434c9bd9d67c9f266e3bc678b8f2"
+        },
+        {
+          "code": "sector_capture_missing_page_evidence",
+          "sha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+          "pageUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+          "language": "pt",
+          "component": "originalHtml",
+          "inventorySha256": "f2a410d0ffc9fa08124f5224cadb1b2da13f380c7c1b6c89ddef1bbd524d965d"
+        }
+      ]
+    }
+  },
+  "largerPhoto": {
+    "previousHold": {
+      "code": "sector_capture_invalid_image",
+      "originalSha256s": [
+        "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c"
+      ],
+      "pageUrls": [
+        "https://www.cabodaroca.pt/en/sectores/espinhaco",
+        "https://www.cabodaroca.pt/sectores/espinhaco"
+      ],
+      "url": "https://static.wixstatic.com/media/d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg/v1/fit/w_6589,h_4392,q_90,enc_avif,quality_auto/d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg"
+    },
+    "images": [
+      {
+        "sha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+        "bytes": 3742775,
+        "width": 6587,
+        "height": 4392,
+        "mediaType": "image/jpeg",
+        "originalBytesVerified": true,
+        "nativePreview": "eligible",
+        "validation": "reduced_jpeg_decode"
+      },
+      {
+        "sha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+        "bytes": 3809523,
+        "width": 4798,
+        "height": 3845,
+        "mediaType": "image/jpeg",
+        "originalBytesVerified": true,
+        "nativePreview": "eligible",
+        "validation": "reduced_jpeg_decode"
+      }
+    ],
+    "remainingScope": {
+      "sector_capture_unread_link": 6,
+      "sector_capture_missing_image": 44
+    },
+    "sectorComplete": false,
+    "unchangedEntries": 102,
+    "unchangedTraceRequirements": 172,
+    "unchangedStagedDrawings": 83
+  },
+  "registeredPixelControlsSha256": "67e41abbd4cb70f2351303428aece677aff5be7f0f16f50bf02733f33bc36239",
+  "heldRoute": {
+    "name": "Já não há heróis",
+    "number": "2",
+    "sector": "Espinhaço",
+    "candidateReader": "9b0f04bcb91410eecd8d5298bf1853fb83a22bc1",
+    "comparisonTree": "2d2665e169edcb36b1345c425ec095e6d786ea9a",
+    "comparison": {
+      "sectorHoldsAddedByGeometry": 0,
+      "cataloguedEntries": 102,
+      "entriesUnchanged": 101,
+      "tableEntries": 101,
+      "distinctLegendOnly": 1,
+      "photographedAppearances": 172,
+      "unchangedAppearances": 170,
+      "verifiedTracesUnchanged": 43,
+      "stagedDrawingFactsCompared": 83,
+      "allStagedDrawingContentAndSubjectGroupsUnchanged": true,
+      "newPartialIssueOccurrences": 2,
+      "targetHoldsCleared": 0,
+      "stateHoldsClearedByRestoringFragments": 22,
+      "otherScopeHoldsPreservedOnRestoration": 51,
+      "priorThreeNumberMarkersPerTargetViewUnchanged": true
+    },
+    "photos": {
+      "6": {
+        "source": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+        "pixels": [
+          6587,
+          4392
+        ],
+        "vertices": 11,
+        "startToIndependentNumeralPx": 3.88,
+        "endToIndependentStationPx": 2.23,
+        "manualInteriorErrorsPx": [
+          3.35,
+          4.24,
+          2.82,
+          11.54,
+          3.7
+        ],
+        "maximumInteriorErrorPx": 11.54,
+        "manualPointsWithin12px": 5,
+        "allControlsWithin12px": true,
+        "reverseVertexDistancesToSparseManualPolylinePx": [
+          2.45,
+          2.73,
+          0.51,
+          4.67,
+          1.65,
+          1.55,
+          7.23,
+          15.79,
+          6.97,
+          4.36,
+          1.22
+        ],
+        "nearestCompetingAnchorPx": 362.99,
+        "projectPrintedMarkBox": [
+          3457,
+          2831,
+          3475,
+          2865
+        ],
+        "verifiedTrace": false,
+        "publicationAccepted": false
+      },
+      "7": {
+        "source": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+        "pixels": [
+          4798,
+          3845
+        ],
+        "vertices": 21,
+        "startToIndependentNumeralPx": 3.82,
+        "endToIndependentStationPx": 1.54,
+        "manualInteriorErrorsPx": [
+          2.64,
+          9.96,
+          10.48,
+          5.31,
+          9.68,
+          2.54,
+          1.99,
+          1.32,
+          4.36,
+          6.24
+        ],
+        "maximumInteriorErrorPx": 10.48,
+        "manualPointsWithin12px": 10,
+        "allControlsWithin12px": true,
+        "reverseVertexDistancesToSparseManualPolylinePx": [
+          0.61,
+          0.48,
+          6.65,
+          10.95,
+          6.39,
+          1.31,
+          0.72,
+          10.87,
+          2.85,
+          4.35,
+          0.28,
+          5.13,
+          0.33,
+          11.33,
+          4.13,
+          2.94,
+          3.38,
+          1.53,
+          1.04,
+          11.12,
+          1.06
+        ],
+        "nearestCompetingAnchorPx": 255.68,
+        "projectPrintedMarkBox": [
+          753,
+          2673,
+          779,
+          2721
+        ],
+        "verifiedTrace": false,
+        "publicationAccepted": false
+      }
+    },
+    "decision": "Withheld. The lower numbered project interval on both originals matched all fifteen independently registered interior controls and both station controls. Two new partial observations preserved the connections as unresolved. No target trace requirement cleared, no staged drawing changed and 41 of the 43 gallery originals were outside the two-photo input.",
+    "filePolicy": "reader file policy passed",
+    "sourceConflict": "Both current photos print V on an upper interval. The current website and the publisher-linked historical PDF give different sequences. The observation specifies no itinerary pitch or complete line."
+  },
+  "pdfReaderCatchup": {
+    "markedExamples": [
+      "Ritual Inicial",
+      "Factor Solar"
+    ],
+    "finding": "Both allowed current PDF readers already emit the independently read paragraphs. The strict comparison with pdftotext -layout sees two additional spaces at one displaced text object in each file. Sixteen neighboring descriptions pass. No reader change was proposed for this difference.",
+    "historicalReading": "On the original full Baía PDF, reader 993a8a02 added the source-supported description of the unnumbered Americanóide variant that f6838d64 omitted. Its owner receipt exists. All 121 complete primary numbered observer scopes agreed on both revisions. The current marked endpoint accepts numbered primary fields and excludes this named variant. No automatic mark-to-verified transfer was observed on these originals."
+  },
+  "regressionSuite": {
+    "paginationAndSingleLanguage": 233,
+    "combinedWithPhysicalObserverAndLargerImage": 242,
+    "skipped": 0
+  },
+  "privateEvidence": {
+    "owner": "Rockingest engineering qualification",
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-paginated-intake-and-partial-route-2026-12-04.tar.gz",
+    "bytes": 2492105,
+    "sha256": "7e2545e0ecb8573ca90ee70fd977f599fadf1c5ea487d0c914e07bc8a85aa105",
+    "members": 76,
+    "retainUntil": "Retain with the underlying publisher capture and any qualification claim depending on this comparison."
+  }
+}
