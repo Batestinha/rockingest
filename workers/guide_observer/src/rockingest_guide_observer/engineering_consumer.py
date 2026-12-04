@@ -23,7 +23,12 @@ REFERENCES = ('source-preview','page-image','captured-dom','page-text','source-c
 WORK_FIELDS = ('contract','workId','claimant','generation','offerSha256')
 JOURNAL = '''CREATE TABLE IF NOT EXISTS native_runs (
     key TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES work(id), phase TEXT NOT NULL,
-    candidate TEXT, result_sha TEXT);'''
+    candidate TEXT, result_sha TEXT);
+CREATE TABLE IF NOT EXISTS native_recovery_scans (
+    kind TEXT PRIMARY KEY, basis TEXT NOT NULL, after_id TEXT NOT NULL, complete INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS native_no_code_reason ON work(json_extract(submission,'$.reason'),id)
+    WHERE state='no_code' AND available=1;
+'''
 
 
 class WorkBlocked(Exception):
@@ -95,8 +100,52 @@ def scope_registry(path,gate):
     return scopes
 
 
+class ScopeSource:
+    def __init__(self,path,gate):
+        self.path,self.gate = path,gate
+        self.stamp,self.scopes = None,None
+
+    def current(self):
+        try:
+            info = self.path.stat()
+            stamp = (info.st_dev,info.st_ino,info.st_mtime_ns,info.st_size)
+            if stamp!=self.stamp:
+                self.scopes = scope_registry(self.path,self.gate)
+                self.stamp = stamp
+        except (OSError,ValueError,TypeError,state.EngineeringError):
+            raise BrokerUnavailable('reader_engineering_scope_registry_unavailable') from None
+        return self.scopes
+
+
 def scope_identity(item, format_name):
     return (*[item[key] for key in ('sourceId','editionId','originalSha256','section')],format_name)
+
+
+def recover_scope(db, scopes, now, limit=64):
+    """Reopen prior scope prerequisite outcomes once for each registry revision."""
+    basis = wire.digest(sorted(scopes.items()))
+    scan = db.execute("SELECT * FROM native_recovery_scans WHERE kind='scope'").fetchone()
+    if scan is not None and scan['basis']==basis and scan['complete']:
+        return
+    after = scan['after_id'] if scan is not None and scan['basis']==basis else ''
+    with state.transaction(db):
+        rows = db.execute('''SELECT w.id,w.observation,w.submission FROM work w JOIN work_profiles p ON p.work_id=w.id
+            WHERE w.state='no_code' AND w.available=1 AND p.triage='reader_ready'
+              AND json_extract(w.submission,'$.reason')='independent_scope_unavailable' AND w.id>?
+            ORDER BY w.id LIMIT ?''',(after,limit)).fetchall()
+        for row in rows:
+            observed = json.loads(row['observation'])
+            scope = scopes.get(scope_identity(observed,observed['triage']['format']))
+            if scope is None:
+                continue
+            previous = json.loads(row['submission'])
+            db.execute("""UPDATE work SET state='queued',claimant=NULL,lease_until=NULL,offer=NULL,submission=NULL
+                WHERE id=?""",(row['id'],))
+            state.event(db,row['id'],now,'native_prerequisite_changed',{'prerequisite':'independent_scope',
+                'scope':scope,'priorSubmissionSha256':previous['submissionSha256']})
+        db.execute("""INSERT INTO native_recovery_scans VALUES('scope',?,?,?) ON CONFLICT(kind) DO UPDATE SET
+            basis=excluded.basis,after_id=excluded.after_id,complete=excluded.complete""",
+            (basis,rows[-1]['id'] if rows else after,len(rows)<limit))
 
 
 def hold_summary(seen, scope):
@@ -331,6 +380,7 @@ def record_native(db,offer,request,now,phase,*,candidate=None,reply=None):
 def consume(db,ledger,repo,scopes,broker,worker,lease,paused):
     if paused():
         return None
+    recover_scope(db,scopes,int(time.time()))
     offer = state.claim(db,ledger,worker,int(time.time()),lease)
     if not offer:
         return None
@@ -394,7 +444,7 @@ def main():
         signal.signal(signum,lambda *_:stop.set())
     try:
         gate = wire.gate_module(args.gate,args.gate_sha256)
-        scopes = scope_registry(args.scope_file,gate)
+        scopes = ScopeSource(args.scope_file,gate)
         repo = CandidateRepo(args.git_dir,args.baseline,gate,args.state.absolute().parent)
         broker = Broker(args.broker_origin,args.broker_token_file,args.request_seconds,gate)
         with args.state.with_name(args.state.name+'.native.lock').open('ab') as lock:
@@ -405,7 +455,8 @@ def main():
                 while not stop.is_set():
                     paused = lambda: stop.is_set() or args.pause_file.exists()
                     try:
-                        result = consume(db,ledger,repo,scopes,broker,args.worker,args.lease_seconds,paused)
+                        current_scopes = {} if paused() else scopes.current()
+                        result = consume(db,ledger,repo,current_scopes,broker,args.worker,args.lease_seconds,paused)
                         status = {'status':'reader_engineering_consumer_paused' if paused() else 'idle'}
                         if result:
                             status = {key:result[key] for key in ('workId','outcome','reviewStatus')}
