@@ -6,6 +6,8 @@ from hashlib import sha256
 from io import BytesIO
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -268,6 +270,81 @@ class GuideObserverAPI(unittest.TestCase):
         with Image.open(BytesIO(value)) as shown:
             self.assertEqual(shown.size,(1200,900))
         self.assertLess(len(value),evidence.MAX_EVIDENCE_BYTES)
+
+
+    def test_accounting_upgrade_refreshes_coverage_without_changing_capture_or_evidence_ids(self):
+        from rockingest_engine import guide_capture_accounting, guide_capture_coverage
+        from rockingest_engine.db import digest
+
+        entry={'key':'7'*64,'kind':'gallery','locator':{},'slot':5,'originalSha256':'a'*64,
+               'status':'captured','caption':'7 Cedar','title':'Example'}
+        original={'kind':'source-preview','originalSha256':'a'*64,'slot':5}
+        manifests=[(entry,[original])]
+        reading_basis='b'*64
+        path=self.section+f'/{INVENTORY}/coverage'
+        older=digest([INVENTORY,guide_capture_coverage.RECIPE,manifests,reading_basis])
+        with patch.object(guide_capture_coverage,'coverage',return_value=manifests), patch.object(
+                guide_capture_accounting,'current_inputs',return_value=({},reading_basis,False)), patch.object(
+                guide_capture_accounting,'account',return_value={**entry,'accounting':[{'field':'routeLine'}]}):
+            self.assertEqual(self.get(path,snapshot=older).json()['error'],'guide_observer_snapshot_changed')
+            current=self.get(path).json()
+            self.assertNotEqual(current['snapshot'],older)
+            self.assertEqual(current['items'][0]['key'],entry['key'])
+            self.assertEqual(current['items'][0]['evidence'][0]['id'],digest([entry['key'],original]))
+            self.assertEqual(current['items'][0]['accounting'],[{'field':'routeLine'}])
+
+
+    def test_importer_capture_modules_load_without_the_sidecar_package(self):
+        top=Path(__file__).resolve().parents[2]
+        paths=('engine','workers/ingestion/src','workers/web_capture/src')
+        env={**os.environ,'PYTHONPATH':os.pathsep.join(str(top/p) for p in paths)}
+        code="""
+import sys
+class NoObserverInImage:
+    def find_spec(self,name,*other):
+        if name.partition('.')[0]=='rockingest_guide_observer':
+            raise ModuleNotFoundError(name)
+sys.meta_path.insert(0,NoObserverInImage())
+from rockingest_engine import guide_capture_accounting, guide_capture_coverage, guide_historical_questions
+assert guide_capture_accounting.LINE_FIELD=='routeLine'
+assert guide_historical_questions.KIND=='numbered-visual-scope'
+"""
+        result=subprocess.run([sys.executable,'-B','-c',code],cwd=top,env=env,text=True,capture_output=True,timeout=10)
+        self.assertEqual(result.returncode,0,result.stderr)
+
+
+    def test_signed_visual_number_scope_contains_only_the_question_and_binds_the_original(self):
+        from rockingest_engine import guide_capture_accounting, guide_capture_coverage, guide_historical_questions
+        from test_guide_capture_accounting import scoped
+
+        original=blobs.put(png())
+        origin={'sourceUrl':'https://publisher.test/sector','sourceSha256':'f'*64,'block':'3','domPath':'img'}
+        photo={'key':'7'*64,'kind':'gallery','locator':origin,'slot':2,'originalSha256':original,'originalStatus':'bound',
+               'status':'captured','caption':'','title':''}
+        spec={'kind':'source-preview','originalSha256':original,'slot':2}
+        issue={'source':origin,'slot':2,'originalSha256':original,'pixels':[16,12],
+               'legendBox':[9,2,16,10],'printedLegendRow':{'box':[9,3,16,5],'number':'12','text':'Untrusted OCR word'},
+               'panelId':'left','panelBox':[0,0,9,12],'code':'printed_key_row_unverified'}
+        projection=scoped([photo],{'unresolved':[issue]})
+        path=self.section+f'/{INVENTORY}'
+        with patch.object(guide_capture_coverage,'coverage',return_value=[(photo,[spec])]), patch.object(
+                guide_capture_accounting,'current_inputs',return_value=(projection,'b'*64,False)):
+            response=self.get(path+'/coverage').json()
+        item=response['items'][0]
+        refs={r['kind']:r for r in item['evidence'] if r['kind']=='source-preview' or
+              (r['kind']==guide_historical_questions.KIND and r['field']=='legendRowForNumber')}
+        question=refs[guide_historical_questions.KIND]
+        sought=next(r for r in item['accounting'] if r['field']=='legendRowForNumber')
+        self.assertEqual(question['accountingKey'],sought['key'])
+        def reopen(ref):
+            return self.evidence(path+'/evidence/'+ref['id'],ref,item['key'],response['snapshot'])
+        signed=reopen(question)
+        self.assertEqual(signed.json()['number'],'12')
+        self.assertEqual(signed.headers['X-Evidence-Source-Sha256'],original)
+        self.assertNotIn('Untrusted OCR word',signed.text)
+        self.assertEqual(reopen(refs['source-preview']).headers['X-Evidence-Source-Sha256'],original)
+        self.assertEqual(self.evidence(path+'/evidence/'+refs['source-preview']['id'],question,item['key'],
+                                       response['snapshot']).status_code,404)
 
 
 class ReadbackFixtures(unittest.TestCase):

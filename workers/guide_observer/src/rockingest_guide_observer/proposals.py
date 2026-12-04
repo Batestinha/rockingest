@@ -13,7 +13,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import proposal_protocol as protocol
+from . import admission, historical_protocol, line_protocol, proposal_protocol as protocol
 from .__main__ import Feed, FeedError, bounded, cursor_after, database, packed, scope
 
 SCHEMA = """
@@ -38,15 +38,12 @@ CREATE INDEX IF NOT EXISTS proposal_target_due ON proposal_targets(next_at,last_
 CREATE TABLE IF NOT EXISTS proposal_results(
  key TEXT PRIMARY KEY, target_key TEXT NOT NULL, observed_at INTEGER NOT NULL, record TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS proposal_results_target ON proposal_results(target_key,observed_at);
-CREATE TABLE IF NOT EXISTS selected_samples(
-  source TEXT NOT NULL,edition TEXT NOT NULL,section TEXT NOT NULL,seed TEXT NOT NULL,
-  basis TEXT NOT NULL, PRIMARY KEY(source,edition,section,seed,basis));
 """
 
 
 def proposal_db(path):
     db = database(path)
-    db.executescript(SCHEMA)
+    db.executescript(SCHEMA+admission.SCHEMA)
     with db:
         # Legacy malformed receipts were terminal without a validation reason.
         # Allow their one explicitly linked follow-up without discarding history.
@@ -82,9 +79,9 @@ def store_capture_page(db,row,page,now,interval):
         raise FeedError(422,'proposal_coverage_scope_changed')
     basis = page['snapshot']
     if same_completed_capture(db,row,page):
-        db.execute("""UPDATE capture_scans SET next_at=?,last_scan=?,error=NULL
-                      WHERE (source,edition,section)=(?,?,?)""",(now+interval,now,*scope(row)))
-        return
+        if row['error']:
+            db.execute('UPDATE capture_scans SET error=NULL WHERE (source,edition,section)=(?,?,?)',scope(row))
+        return True
     if not row['cursor']:
         db.execute('DELETE FROM capture_pending WHERE (source,edition,section)=(?,?,?)',scope(row))
     elif row['snapshot']!=basis:
@@ -125,16 +122,22 @@ def store_capture_page(db,row,page,now,interval):
       WHERE (source,edition,section)=(?,?,?)""",(cursor,snapshot,after,now,cursor,basis,*scope(row)))
 
 
-def scan_step(db,feed,now,interval):
-    row = db.execute("""SELECT c.* FROM capture_scans c JOIN sections s USING(source,edition,section)
-         WHERE s.status='active' AND c.next_at<=? ORDER BY c.last_scan,c.source,c.edition,c.section LIMIT 1""",(now,)).fetchone()
+def scan_step(db,feed,now,interval,warm_due):
+    for key in [key for key,deadline in warm_due.items() if deadline<=now]:
+        del warm_due[key]
+    due=db.execute("""SELECT c.* FROM capture_scans c JOIN sections s USING(source,edition,section)
+         WHERE s.status='active' AND c.next_at<=? ORDER BY c.last_scan,c.source,c.edition,c.section""",(now,))
+    row=next((r for r in due if warm_due.get((*scope(r),r['inventory']),0)<=now),None)
+    due.close()
     if not row:
         return
     path = f'/editions/{row["source"]}/{row["edition"]}/sections/{row["inventory"]}/coverage'
     try:
         page = feed.page(path,row['cursor'],row['snapshot'],20)
         with db:
-            store_capture_page(db,row,page,now,interval)
+            unchanged=store_capture_page(db,row,page,now,interval)
+        if unchanged:
+            warm_due[(*scope(row),row['inventory'])]=now+interval
     except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
         issue = error if isinstance(error,FeedError) else FeedError(422,'proposal_coverage_invalid')
         reset = issue.status==409
@@ -203,22 +206,25 @@ def choose_targets(db,now,seed,samples):
         if case['inventoryId']==hold['inventory']:
             target(db,candidate(case,*scope(hold),kind='held',field=field_from(case['hold']['code']),
                                 key=hold['key'],inventory=hold['inventory']),now)
-    ready = db.execute("""SELECT s.*,c.complete_snapshot FROM sections s JOIN capture_scans c USING(source,edition,section)
+    ready = db.execute("""SELECT s.*,c.complete_snapshot,p.basis AS planned
+      FROM sections s JOIN capture_scans c USING(source,edition,section)
+      LEFT JOIN proposal_admission_plans p USING(source,edition,section)
       WHERE s.status='active' AND c.complete_snapshot IS NOT NULL AND s.last_complete IS NOT NULL
       AND c.inventory=s.inventory ORDER BY s.source,s.edition,s.section""").fetchall()
-    scope_bases = [(row,protocol.digest([row['inventory'],row['complete_snapshot'],samples,'accounting-v1'])) for row in ready]
-    scopes = [(row,basis) for row,basis in scope_bases if not db.execute("""SELECT 1 FROM selected_samples
-           WHERE (source,edition,section,seed,basis)=(?,?,?,?,?)""",(*scope(row),seed,basis)).fetchone()]
-    for row,basis in scopes[:1]:
+    for row in ready:
+        basis=protocol.digest([row['inventory'],row['complete_snapshot'],samples,seed,admission.POLICY])
+        if row['planned']==basis:
+            continue
         inventory = row['inventory']
         accounted = capture_rows(db,row,('tableRow','gallery','pdfPage','uncataloguedImage','captureHold','sectionText'))
+        db.execute("""INSERT INTO proposal_admission_plans VALUES(?,?,?,?)
+            ON CONFLICT(source,edition,section) DO UPDATE SET basis=excluded.basis
+            WHERE proposal_admission_plans.basis<>excluded.basis""",(*scope(row),basis))
         if any('accounting' in item for item in accounted):
             capture_targets(db,row,accounted,now,seed,samples)
-            db.execute('INSERT INTO selected_samples VALUES(?,?,?,?,?)',(*scope(row),seed,basis))
-            continue
+            break
         if not samples:
-            db.execute('INSERT INTO selected_samples VALUES(?,?,?,?,?)',(*scope(row),seed,basis))
-            continue
+            break
         # Older feed snapshots did not carry field-level accounting. Keep their
         # existing replay behavior until the current representation is fetched.
         inputs = db.execute("""SELECT o.item_key,o.document FROM observed_items o
@@ -232,7 +238,6 @@ def choose_targets(db,now,seed,samples):
             selected=json.loads(entry['document'])
             key = protocol.digest(['checked-entry-sample-v1',seed,*scope(row),entry['item_key'],'grade'])
             target(db,candidate(selected,*scope(row),kind='sample',field='grade',key=key,inventory=inventory),now)
-        db.execute('INSERT INTO selected_samples VALUES(?,?,?,?,?)',(*scope(row),seed,basis))
         # Keep a sample of independently inventoried table rows absent from the
         # reader's item list. A missing row is a source-coverage question.
         coverage = capture_rows(db,row,('tableRow',))
@@ -245,27 +250,20 @@ def choose_targets(db,now,seed,samples):
         for item in skipped[:samples]:
             key = protocol.digest(['unmatched-capture-row-v1',seed,*scope(row),item['key']])
             target(db,candidate(item,*scope(row),kind='sample',field='sourceCoverage',key=key,inventory=inventory),now)
+        break
+    admission.refill(db,now,samples,target)
 
 
 def capture_targets(db,row,items,now,seed,samples):
-    families = {}
-    seen = set()
+    placements={}
     for item in items:
         locator = item.get('locator') or {}
         for reading in item.get('accounting',[]):
             status,field = reading['status'],reading['field']
             if status=='ignore' or field not in protocol.FIELDS:
                 continue
-            if (item['kind']=='sectionText' or not item.get('evidence') or
-                    (field=='pageLiteral' and not reading.get('line')) or
-                    (field in protocol.VISUAL and not any(
-                         ref['kind'] in ('source-preview','source-crop','page-image') for ref in item['evidence']))):
-                continue  # Still reported through captureAccounting.
             kind = 'sample' if status=='read' else 'held'
-            # Avoid requesting the same unresolved field on every persisted inventory replay.
-            if kind=='sample' and not samples:
-                continue
-            location = {key:reading[key] for key in ('column','label','line','byteSpan','box','printedLabel','entryLine','omission')
+            location = {key:reading[key] for key in ('column','label','line','byteSpan','box','printedLabel','entryLine','endLine','omission')
                         if reading.get(key) is not None}
             location['captureItemKey'] = item['key']
             location['accountingKey'] = reading['key']
@@ -273,6 +271,9 @@ def capture_targets(db,row,items,now,seed,samples):
                 location['language'] = language
             if location.get('printedLabel') is not None:
                 location['printedLabel'] = str(location['printedLabel'])
+            if field==line_protocol.FIELD or field in historical_protocol.FIELDS:
+                if item.get('originalSha256'):
+                    location['originalSha256']=item['originalSha256']
             if field=='documentaryAttribution':
                 companions,overflow = documentary_context(item,items)
                 location.update(companionItemKeys=companions,companionTruncated=overflow)
@@ -282,54 +283,41 @@ def capture_targets(db,row,items,now,seed,samples):
                                 'panelId':reading.get('panelId')},
                       'hold':{'code':reading['reason']} if kind=='held' else {}}
             key = protocol.digest(['capture-reading-case-v1',*scope(row),reading['key'],kind,seed if kind=='sample' else None])
-            if key in seen:
-                continue
-            seen.add(key)
             case = candidate(source,*scope(row),kind=kind,field=field,key=key,inventory=row['inventory'])
             if field in ('printedKey','printedNumber') and not case['number'] and reading.get('printedLabel'):
                 case['number'] = str(reading['printedLabel'])
             case['sourceLocation'] = location
-            family = kind,field
-            families.setdefault(family,[]).append(case)
-    # Bound one poll's extra targets while representing each available field.
-    # An unselected placement remains accounted for, with its exact reason.
-    for (kind,field),cases in sorted(families.items()):
-        chosen = sorted(cases,key=lambda case:protocol.digest([seed,case['targetKey']]))
-        semantic_all = field in protocol.SEMANTIC and field not in protocol.PDF_FIELDS
-        for case in chosen if semantic_all else chosen[:(samples if kind=='sample' else max(1,samples))]:
-            target(db,case,now)
+            placement=admission.Placement(case,item,reading)
+            placements.setdefault(placement.identity,placement)
+    admission.plan(db,row,list(placements.values()),now,seed,samples,target)
 
 
 def documentary_context(item,items):
     """Offer exact name candidates without declaring one the correct answer."""
-    caption=protocol.normalized(item.get('caption') or '')
-    caption=re.split(r'(?:foto(?:grafia)? (?:de|por)|photo(?:graph)? by|photo credit:)',caption,maxsplit=1)[0]
-    matches = {}
-    peers = []
+    peers=[other for other in items if other['key']!=item['key'] and other['kind']=='gallery'
+           and item.get('slot')==other.get('slot') and item.get('slug')
+           and (item['slug'],item.get('binding'))==(other.get('slug'),other.get('binding'))]
+    captions=[re.split(r'(?:foto(?:grafia)? (?:de|por)|photo(?:graph)? by|photo credit:)',
+                       protocol.normalized(p.get('caption') or ''),maxsplit=1)[0] for p in (item,*peers)]
+    named=[]
     for other in items:
-        if other['key']==item['key']:
-            continue
-        if other['kind']=='gallery' and item.get('slot')==other.get('slot') and item.get('slug') and (
-                item['slug'],item.get('binding'))==(other.get('slug'),other.get('binding')):
-            peers.append(other['key'])
         if other['kind']!='tableRow' or not other.get('name'):
             continue
         name=protocol.normalized(other['name'])
-        if name and re.search(r'(?<!\w)'+re.escape(name)+r'(?!\w)',caption):
-            identity=(other.get('place'),other.get('number'),name, (other.get('locator') or {}).get('language'))
-            matches.setdefault(identity,[]).append(other['key'])
-    named=[key for found in matches.values() for key in found]
-    combined=[*sorted(peers),*sorted(named)]
+        if name and any(re.search(r'(?<!\w)'+re.escape(name)+r'(?!\w)',caption) for caption in captions):
+            named.append(other['key'])
+    combined=[*(p['key'] for p in sorted(peers,key=lambda p:p['key'])),*sorted(named)]
     return combined[:4],len(combined)>4
 
 
-def capture_rows(db,row,kinds):
+def capture_rows(db,row,kinds,*,keys=()):
     if not row['complete_snapshot']:
         return []
     placeholders = ','.join('?' for _ in kinds)
+    only = 'AND key IN ('+','.join('?' for _ in keys)+')' if keys else ''
     entries = db.execute(f"""SELECT item FROM capture_items WHERE (source,edition,section,inventory,snapshot)=(?,?,?,?,?)
-          AND kind IN ({placeholders}) ORDER BY key LIMIT 2200""",
-          (*scope(row),row['inventory'],row['complete_snapshot'],*kinds))
+          AND kind IN ({placeholders}) {only} ORDER BY key LIMIT 2200""",
+          (*scope(row),row['inventory'],row['complete_snapshot'],*kinds,*keys))
     return [json.loads(entry['item']) for entry in entries]
 
 
@@ -366,7 +354,8 @@ def selection(db,row,case):
         return [],'awaiting_current_inventory'
     if not active['complete_snapshot']:
         return [],'awaiting_independent_capture_inventory'
-    capture = capture_rows(db,active,('tableRow','gallery','sectionText','pdfPage','uncataloguedImage','captureHold'))
+    capture = capture_rows(db,active,('tableRow','gallery','sectionText','pdfPage','uncataloguedImage','captureHold'),
+                           keys=(capture_key,*location.get('companionItemKeys',[])) if capture_key else ())
     own = [(data['itemKey'],spec['id']) for spec in data.get('evidence',[])]
     matches = [item for item in capture if (
         item['kind']=='tableRow' and case['number'] and item.get('number')==case['number'] and
@@ -383,6 +372,26 @@ def selection(db,row,case):
         # PDF page or photo merely because its route number or slot agrees.
         selected = set(location.get('companionItemKeys',[]))
         matches = [*direct,*(item for item in capture if item['key'] in selected)]
+    if case['field']=='photoMembership':
+        if len(direct)!=1 or len(admission.original_previews(direct[0]))!=1:
+            return [],'visual_membership_original_not_retained'
+        preview=admission.original_previews(direct[0])[0]
+        caption=[ref for ref in direct[0]['evidence'] if ref['kind']=='capture-block']
+        picked=read_refs(db,row,[(direct[0]['key'],ref['id']) for ref in (preview,*caption)])
+        if len(picked)!=2 or {r['snapshot'] for r in picked}!={active['complete_snapshot']}:
+            return [],'visual_membership_original_or_caption_unavailable'
+        return [{k:v for k,v in ref.items() if k not in ('kind','visualIdentity')} for ref in picked],None
+    if case['field']==line_protocol.FIELD or case['field'] in historical_protocol.FIELDS:
+        scope_kind='capture-block' if case['field']==line_protocol.FIELD else historical_protocol.KIND
+        selectors=[(item['key'],ref['id']) for item in direct for ref in item['evidence']
+                   if ref['kind']=='source-preview' or ref['kind']==scope_kind and
+                   (scope_kind=='capture-block' or ref['accountingKey']==location['accountingKey'])]
+        selected=read_refs(db,row,selectors)
+        if len(selected)!=2 or {ref['kind'] for ref in selected}!={'source-preview',scope_kind} or len(
+                {ref['snapshot'] for ref in selected})!=1:
+            return [],'line_full_frame_or_caption_evidence_unavailable' if scope_kind=='capture-block' else (
+                'numbered_visual_original_or_scope_unavailable')
+        return [{k:v for k,v in ref.items() if k not in ('kind','visualIdentity')} for ref in selected],None
     if not data and not matches:
         # The sample's subject can be unknown to captured tables (e.g. a
         # completed PDF with a page number absent from its older item summary).
@@ -421,6 +430,8 @@ def selection(db,row,case):
         chosen.add(ref['evidenceId'])
         if len(output)==protocol.MAX_REFERENCES:
             break
+    if case['field'] in admission.VISUAL and not images:
+        return [],'visual_source_evidence_not_retained'
     return [{key:value for key,value in ref.items() if key not in ('kind','visualIdentity')} for ref in output],None if output else 'source_context_unavailable'
 
 
@@ -454,14 +465,35 @@ class Broker(Feed):
 
 
 def fair_target(db,now):
-    return db.execute("""SELECT p.* FROM proposal_targets p JOIN sections s USING(source,edition,section)
-         WHERE p.next_at<=? AND p.result_key IS NULL AND p.runs<3 AND s.status='active'
-         ORDER BY (SELECT coalesce(max(other.last_attempt),0) FROM proposal_targets other
-                   WHERE (other.source,other.edition,other.section)=(p.source,p.edition,p.section)),
-                  p.last_attempt IS NOT NULL,
+    return db.execute("""WITH activity AS (
+        SELECT source,edition,section,max(last_attempt) AS last_attempt FROM proposal_targets GROUP BY source,edition,section)
+        SELECT p.*,s.inventory AS active_inventory,c.complete_snapshot,h.seen_snapshot AS hold_snapshot
+        FROM proposal_targets p JOIN sections s USING(source,edition,section)
+        LEFT JOIN activity a USING(source,edition,section)
+        LEFT JOIN capture_scans c USING(source,edition,section)
+        LEFT JOIN holds h ON h.key=p.key
+        WHERE p.next_at<=? AND p.result_key IS NULL AND p.runs<3 AND s.status='active'
+          AND (json_extract(p.case_json,'$.sourceLocation.captureItemKey') IS NULL OR EXISTS(
+             SELECT 1 FROM proposal_admission d WHERE d.target_key=p.key AND d.state='eligible'
+               AND d.inventory=s.inventory AND d.capture_snapshot=c.complete_snapshot))
+          AND NOT EXISTS(SELECT 1 FROM proposal_waiting w WHERE w.target_key=p.key AND w.inventory=s.inventory
+                       AND w.capture_snapshot IS c.complete_snapshot AND w.hold_snapshot IS h.seen_snapshot)
+        ORDER BY (p.last_attempt IS NULL AND p.evidence_state IS NOT NULL),
+                  coalesce(a.last_attempt,0),p.last_attempt IS NOT NULL,
                   json_extract(p.case_json,'$.field') NOT IN ('captionName','photoMembership','documentaryAttribution',
-                      'panelHeading','printedKey','pdfName','pdfGrade','pdfDescription','pdfSourceOmission'),
+                      'panelHeading','printedKey','pdfName','pdfGrade','pdfDescription','pdfSourceOmission','routeLine',
+                      'legendRowForNumber','panelHeadingForNumber'),
                   p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,)).fetchone()
+
+
+def unavailable(db,row,reason):
+    with db:
+        db.execute("""INSERT INTO proposal_waiting VALUES(?,?,?,?,?)
+            ON CONFLICT(target_key) DO UPDATE SET inventory=excluded.inventory,capture_snapshot=excluded.capture_snapshot,
+            hold_snapshot=excluded.hold_snapshot,reason=excluded.reason""",
+            (row['key'],row['active_inventory'],row['complete_snapshot'],row['hold_snapshot'],reason))
+        db.execute('UPDATE proposal_targets SET evidence_state=? WHERE key=? AND evidence_state IS NOT ?',
+                   (reason,row['key'],reason))
 
 
 def run_one(db,broker,now,interval):
@@ -471,10 +503,10 @@ def run_one(db,broker,now,interval):
     case = json.loads(row['case_json'])
     refs, reason = selection(db,row,case)
     if reason:
-        with db:
-            db.execute('UPDATE proposal_targets SET evidence_state=?,next_at=? WHERE key=?',(reason,now+max(60,interval),row['key']))
+        unavailable(db,row,reason)
         return
     with db:
+        db.execute('DELETE FROM proposal_waiting WHERE target_key=?',(row['key'],))
         db.execute('UPDATE proposal_targets SET last_attempt=?,next_at=?,runs=runs+1,evidence_state=NULL WHERE key=?',
                    (now,now+max(60,interval),row['key']))
         if row['kind']=='held':
@@ -492,10 +524,24 @@ def run_one(db,broker,now,interval):
         with db:
             db.execute('UPDATE proposal_targets SET evidence_state=? WHERE key=?',(reason,row['key']))
         return
+    if (case['field']=='photoMembership' and receipt['status']=='visual_membership_original_unavailable'
+            and not receipt.get('provider')):
+        # The broker reopened the scoped frame before inference. A failed
+        # evidence read is not a native attempt, even if it recovers on replay.
+        with db:
+            db.execute('UPDATE proposal_targets SET runs=?,last_attempt=?,evidence_state=? WHERE key=?',
+                       (row['runs'],row['last_attempt'],receipt['status'],row['key']))
+        return
     recorded = {**receipt,'case':case}
     malformed = receipt['status']=='provider_structured_output_invalid'
     attempt = (receipt.get('provider') or {}).get('attemptId')
-    attempt_key = protocol.digest([receipt['key'],attempt]) if malformed else receipt['key']
+    attempt_key=receipt['key']
+    if malformed:
+        attempt_key=protocol.digest([receipt['key'],attempt])
+    else:
+        retained=db.execute('SELECT record FROM proposal_results WHERE key=?',(attempt_key,)).fetchone()
+        if retained and json.loads(retained['record'])!=recorded:
+            attempt_key=protocol.digest([receipt['key'],attempt,receipt['status']])
     due = (malformed and row['runs']<2 and receipt.get('checks',{}).get('retryable') is True and attempt
            and retry!=attempt)
     with db:
@@ -505,7 +551,7 @@ def run_one(db,broker,now,interval):
                    (None if due else attempt_key,receipt['status'],row['key']))
 
 
-def export(db,after,limit):
+def export(db,after,limit,admission_after=0):
     conditions = db.execute("""SELECT code,count(*) AS count FROM (
       SELECT coalesce(evidence_state,'awaiting_evidence_or_attempt') AS code FROM proposal_targets
       ) GROUP BY code ORDER BY code""")
@@ -524,9 +570,64 @@ def export(db,after,limit):
         WHERE i.inventory=c.inventory AND i.snapshot=c.complete_snapshot GROUP BY i.kind,field,status,reason
         ORDER BY i.kind,field,status,reason""")]
     return {'contract':protocol.CONTRACT,'targetStates':[dict(r) for r in conditions],'captureCoverage':coverage,
-            'captureAccounting':accounting,
+            'captureAccounting':accounting,**export_admission(db,admission_after,limit),
             'records':[json.loads(r['record']) for r in window],
             'nextAfter':window[-1]['rowid'] if window else after}
+
+
+def export_admission(db,after,limit):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='proposal_admission'").fetchone():
+        return {}
+    window=db.execute("""SELECT a.rowid,a.*,t.result_key AS prior_result,
+                 t.last_attempt AS native_attempt,p.result_key AS own_result,p.evidence_state,p.runs,
+                 (s.status='active' AND a.inventory=s.inventory AND a.capture_snapshot=c.complete_snapshot) AS current
+          FROM proposal_admission a JOIN sections s USING(source,edition,section)
+          LEFT JOIN capture_scans c USING(source,edition,section)
+          LEFT JOIN proposal_targets t ON t.key=a.reference_key LEFT JOIN proposal_targets p ON p.key=a.target_key
+          WHERE a.rowid>? ORDER BY a.rowid LIMIT ?""",(after,limit)).fetchall()
+    counts={r['state']:r['n'] for r in db.execute("""SELECT state,count(*) AS n FROM (
+          SELECT CASE WHEN a.state='eligible' AND p.result_key IS NOT NULL THEN 'completed'
+                      WHEN a.state='eligible' AND p.runs>=3 THEN 'attempt_budget_exhausted'
+                      WHEN a.state='eligible' AND (w.target_key IS NOT NULL OR p.evidence_state LIKE 'visual_membership_original%')
+                           THEN 'held_without_evidence'
+                      ELSE a.state END AS state
+          FROM proposal_admission a JOIN sections s USING(source,edition,section)
+          JOIN capture_scans c USING(source,edition,section)
+          LEFT JOIN proposal_targets p ON p.key=a.target_key
+          LEFT JOIN proposal_waiting w ON w.target_key=a.target_key AND w.inventory=s.inventory
+                                        AND w.capture_snapshot IS c.complete_snapshot
+          WHERE s.status='active' AND a.inventory=s.inventory AND a.capture_snapshot=c.complete_snapshot
+        ) GROUP BY state""")}
+    holds=db.execute("""SELECT count(*) FROM proposal_waiting w JOIN proposal_targets p ON p.key=w.target_key
+       JOIN sections s USING(source,edition,section) LEFT JOIN capture_scans c USING(source,edition,section)
+       LEFT JOIN holds h ON h.key=w.target_key WHERE s.status='active' AND w.inventory=s.inventory
+          AND w.capture_snapshot IS c.complete_snapshot AND w.hold_snapshot IS h.seen_snapshot
+          AND json_extract(p.case_json,'$.sourceLocation.captureItemKey') IS NULL""").fetchone()[0]
+    normal_jobs=db.execute("""SELECT count(*) FROM proposal_targets p JOIN sections s USING(source,edition,section)
+       LEFT JOIN capture_scans c USING(source,edition,section) LEFT JOIN holds h ON h.key=p.key
+       WHERE p.result_key IS NULL AND p.runs<3 AND s.status='active' AND h.state='open'
+         AND c.complete_snapshot IS NOT NULL AND c.inventory=s.inventory AND s.inventory=json_extract(p.case_json,'$.inventoryId')
+         AND json_extract(p.case_json,'$.sourceLocation.captureItemKey') IS NULL AND NOT EXISTS(
+           SELECT 1 FROM proposal_waiting w WHERE w.target_key=p.key AND w.inventory=s.inventory
+             AND w.capture_snapshot IS c.complete_snapshot AND w.hold_snapshot IS h.seen_snapshot)""").fetchone()[0]
+    prior_references=db.execute("""SELECT count(*) FROM proposal_admission a JOIN sections s USING(source,edition,section)
+       JOIN capture_scans c USING(source,edition,section)
+       JOIN proposal_targets p ON p.key=a.reference_key
+       JOIN proposal_results r ON r.key=p.result_key
+       WHERE s.status='active' AND a.inventory=s.inventory AND a.capture_snapshot=c.complete_snapshot
+         AND a.state IN ('prior_observation','identical_observation')
+         AND json_extract(r.record,'$.provider.attemptId') IS NOT NULL""").fetchone()[0]
+    now=int(time.time())
+    return {'proposalAdmission':{'eligibleModelJobs':counts.get('eligible',0)+normal_jobs,
+            'heldWithoutEvidence':counts.get('held_without_evidence',0)+holds,
+            'identicalObservationReferences':counts.get('identical_observation',0)+counts.get('prior_observation',0),
+            'referencesWithPriorNativeResult':prior_references,
+            'byState':counts,'placements':[{'key':r['key'],'case':json.loads(r['case_json']),'firstSeen':r['first_seen'],
+                'ageSeconds':max(0,now-r['first_seen']),'state':r['state'],'reason':r['reason'],'sourceReason':r['source_reason'],
+                'current':bool(r['current']),
+                'resultKey':r['own_result'],'referenceTargetKey':r['reference_key'],'referenceResultKey':r['prior_result'],
+                'lastReferencedAttemptAt':r['native_attempt'],'currentEvidenceState':r['evidence_state']} for r in window],
+            'nextAfter':window[-1]['rowid'] if window else after}}
 
 
 def main():
@@ -543,11 +644,12 @@ def main():
     parser.add_argument('--export',action='store_true')
     parser.add_argument('--after',type=bounded(0,2**31-1),default=0)
     parser.add_argument('--limit',type=bounded(1,100),default=30)
+    parser.add_argument('--admission-after',type=bounded(0,2**31-1),default=0)
     args = parser.parse_args()
     if args.export:
         with closing(sqlite3.connect(args.state.resolve().as_uri()+'?mode=ro',uri=True)) as db:
             db.row_factory = sqlite3.Row
-            print(packed(export(db,args.after,args.limit)))
+            print(packed(export(db,args.after,args.limit,args.admission_after)))
         return
     if not all((args.feed_origin,args.feed_token_file,args.broker_origin,args.broker_token_file)):
         parser.error('proposal execution requires the separate feed and broker origins and token files')
@@ -563,12 +665,13 @@ def main():
             parser.error('another proposal runner owns this state file')
         feed = Feed(args.feed_origin,args.feed_token_file,8)
         broker = Broker(args.broker_origin,args.broker_token_file,2000)
+        warm_due={}
         with closing(proposal_db(args.state)) as db:
             while not stop.is_set():
                 now = int(time.time())
                 with db:
                     install_pending_scans(db)
-                scan_step(db,feed,now,args.poll_seconds)
+                scan_step(db,feed,now,args.poll_seconds,warm_due)
                 with db:
                     choose_targets(db,now,args.seed,args.samples_per_section)
                 run_one(db,broker,now,args.poll_seconds)

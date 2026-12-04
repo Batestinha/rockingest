@@ -83,7 +83,10 @@ class Accounting(unittest.TestCase):
         report=accounting.account(item,scoped([item],data),False)['accounting']
         self.assertEqual([(r['field'],r['status']) for r in report], [
             ('attachment','read'),('photoCaption','read'),('photoCaption','coverage_hold'),('photoCaption','coverage_hold'),
-            ('captionName','read'),('photoMembership','read'),('captionName','coverage_hold'),('photoMembership','coverage_hold'),
+            ('captionName','read'),('photoMembership','read'),('routeLine','read'),
+            ('captionName','coverage_hold'),('photoMembership','coverage_hold'),('routeLine','coverage_hold'),
+            ('legendRowForNumber','parked'),('panelHeadingForNumber','parked'),
+            ('legendRowForNumber','parked'),('panelHeadingForNumber','parked'),
             ('galleryTitle','coverage_hold'),('panel','read'),('printedKey','parked')])
         self.assertEqual(report[-1]['printedLabel'],'8')
         for change in ({'originalSha256':'f'*64},{'slot':3},{'locator':{**CITE,'block':'foreign'}}):

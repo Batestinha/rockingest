@@ -4,13 +4,14 @@ from functools import lru_cache
 
 from fastapi import HTTPException
 
+from . import guide_historical_questions as historical
 from .db import digest
 from .guide_observer_evidence import MAX_TEXT, read_blob, sha
-from .guide_proposal_semantics import located_caption_rows, pdf_fields
+from .guide_proposal_semantics import LINE_FIELD, located_caption_rows, native_pdf_lines, pdf_fields
 
+ACCOUNTING_VERSION = 'guide-capture-source-scopes-v1'
 MAX_FACTS = 8192
 MAX_PLACEMENTS = 80
-MAX_PAGE_LINES = 180
 FIELDS = {
     '#': ('printedNumber','source_label'), 'Sub Sector': ('place','location_description'),
     'Route Name': ('name','name'), 'Name': ('name','name'), 'Grade': ('grade','source_table_grade'),
@@ -30,7 +31,7 @@ def block_key(cite):
 
 
 def disposition(item,field,status,reason,**location):
-    return {'key':digest([item['key'],field,{k:v for k,v in location.items() if k not in ('readingIds','details')}]),
+    return {'key':digest([item['key'],field,{k:v for k,v in location.items() if k not in ('readingIds','details','visualScope')}]),
             'field':field,'status':status,'reason':reason,**location}
 
 
@@ -163,7 +164,7 @@ def view_key(locator,slot,original):
 
 
 def source_placements(entries,inventory):
-    views,keys = defaultdict(dict),defaultdict(dict)
+    views,keys,questions = defaultdict(dict),defaultdict(dict),defaultdict(list)
     for row in entries:
         for view in row.get('appearances',[]):
             panel = view.get('panel') or {}
@@ -175,11 +176,26 @@ def source_placements(entries,inventory):
                            'subject':subject_for(row),'box':panel.get('panelBox'),'trace':view.get('trace'),
                            'id':view.get('traceRequirementId'),'quote':view.get('quote')}
                 views[anchor][digest(reading)] = reading
-    for issue in (*inventory.get('unresolved',[]),*inventory.get('documentaryMediaHolds',[])):
+                if panel.get('legendBox') or panel.get('printedLegendRow') or panel.get('printedKeyRow'):
+                    label=historical.number(view.get('number')) or historical.number(row.get('number'))
+                    catalogue=label if not view.get('number') else None
+                    observed={**panel,'number':label} if label else panel
+                    frames,numbers,known,key=historical.observation(observed,catalogue=catalogue)
+                    if label and not catalogue:
+                        known.add(label)
+                    questions[anchor].append((frames,numbers,known,key,catalogue))
+    row_holds=[(issue,row) for row in entries for issue in row.get('appearanceHolds',[])]
+    section_holds=[(issue,None) for issue in (*inventory.get('unresolved',[]),*inventory.get('documentaryMediaHolds',[]))]
+    for issue,row in [*section_holds,*row_holds]:
         field = 'printedKey' if any(k in issue for k in ('printedLegendRow','printedKeyRow','legendBox')) else 'attachment'
         printed = issue.get('printedLegendRow') or issue.get('printedKeyRow') or {}
         for cite in (issue.get('source'),*(issue.get('galleryCitations') or [])):
             if anchor := view_key(cite,issue.get('slot'),issue.get('originalSha256')):
+                if field=='printedKey' or issue.get('code','').startswith('composite_'):
+                    catalogue=historical.number(row.get('number')) if row else None
+                    questions[anchor].append((*historical.observation(issue,catalogue=catalogue),catalogue))
+                if row is not None:
+                    continue
                 reading = {'field':field,'slot':issue['slot'],'panelId':issue.get('panelId'),
                            'box':printed.get('box') or issue.get('legendBox'),'printedLabel':printed.get('number'),
                            'code':issue.get('code') or 'source_placement_unresolved'}
@@ -193,7 +209,7 @@ def source_placements(entries,inventory):
                                 'box':heading.get('box') if len(panels)==1 and heading.get('box') else box,
                                 'printedLabel':None,'code':'historical_panel_heading_unchecked'}
                         keys[anchor][digest(item)] = item
-    return views,keys
+    return views,keys,questions
 
 
 def gallery(item,index):
@@ -235,9 +251,12 @@ def gallery(item,index):
         entries = located_caption_rows(item['caption'])
         for printed in entries[:MAX_PLACEMENTS]:
             valid = [v for v in views if v['quote']==printed['quote']]
-            for field in ('captionName','photoMembership'):
-                result.append(disposition(item,field,'read' if valid else 'coverage_hold',
-                    'numbered_caption_reading_present' if valid else 'numbered_caption_binding_not_recorded',
+            for field in ('captionName','photoMembership',*((LINE_FIELD,) if anchor else ())):
+                available = valid if field!=LINE_FIELD else [v for v in valid if v['trace']=='verified' and v['id']]
+                result.append(disposition(item,field,'read' if available else 'coverage_hold',
+                    ('numbered_caption_reading_present' if available else 'numbered_caption_binding_not_recorded')
+                    if field!=LINE_FIELD else ('source_trace_available_for_independent_sampling' if available
+                                               else 'numbered_photo_path_requires_independent_read'),
                     slot=slot,line=printed['line'],printedLabel=printed['label'],
                     subject={'number':printed['label']},readingIds=sorted({v['id'] for v in valid if v['id']})))
         if not entries:
@@ -248,6 +267,14 @@ def gallery(item,index):
                 result.append(disposition(item,'documentaryAttribution','read' if docs else 'coverage_hold',
                     'documentary_caption_has_current_binding' if docs else 'documentary_caption_not_attributed',
                     slot=slot,readingIds=sorted({r['id'] for r in docs})))
+    native_caption_numbers = [printed['label'] for printed in located_caption_rows(item['caption'] or '')]
+    if anchor and (available:=index['visual_questions'].get(anchor)):
+        scoped,limited=historical.scopes(available,[n for n in native_caption_numbers if historical.number(n)])
+        for label,field,visual_scope in scoped:
+            result.append(disposition(item,field,'parked','historical_numbered_source_reading_unverified',
+                slot=slot,subject={'number':label},visualScope=visual_scope))
+        if limited:
+            result.append(disposition(item,'sourceCoverage','coverage_hold','historical_numbered_question_limit',slot=slot))
     if item.get('title'):
         result.append(disposition(item,'galleryTitle','coverage_hold','published_gallery_title_not_independently_bound',slot=slot))
     elif item.get('title')=='':
@@ -287,17 +314,7 @@ def nearby(a,b):
 
 @lru_cache(maxsize=32)
 def native_lines(ref):
-    raw = read_blob(ref,MAX_TEXT)
-    offset = 0
-    lines = []
-    for number,line in enumerate(raw.decode('utf-8').splitlines(keepends=True),1):
-        content = line.rstrip('\r\n')
-        size = len(content.encode())
-        if number>MAX_PAGE_LINES:
-            return tuple(lines),True
-        lines.append((number,content.strip(),[offset,offset+size]))
-        offset += len(line.encode())
-    return tuple(lines),False
+    return native_pdf_lines(read_blob(ref,MAX_TEXT))
 
 
 def pdf(item,index):
@@ -313,25 +330,36 @@ def pdf(item,index):
         except (HTTPException,UnicodeDecodeError):
             result.append(disposition(item,'pageLiteral','coverage_hold','pdf_page_text_unavailable_or_unverified'))
         else:
-            counts = Counter(text for _,text,_ in lines if text)
+            counts = Counter(raw.strip() for _,raw,_ in lines if raw.strip())
             facts = index['quotes'].get((locator['pageId'],ref),{})
             if not lines:
                 result.append(disposition(item,'pageLiteral','ignore','pdf_captured_native_text_empty'))
-            for line,text,span in lines:
+            for line,raw,span in lines:
+                text=raw.strip()
                 matched = sorted(facts.get(text,())) if counts[text]==1 else []
                 result.append(disposition(item,'pageLiteral','read' if matched else 'coverage_hold' if text else 'ignore',
                     'unique_pdf_native_line_cited_in_current_fact' if matched else
                     'pdf_native_line_not_bound_to_current_reading' if text else 'pdf_native_text_line_blank',
                     line=line,byteSpan=span,readingIds=matched))
             if not truncated:
-                for reading in pdf_fields(lines):
+                readings=list(pdf_fields(lines))
+                paragraph_counts=Counter(' '.join(r['quote'].split()) for r in readings
+                                         if r['field']=='pdfDescription' and r['quote'])
+                for reading in readings:
                     field,quote=reading['field'],reading['quote']
                     accepted={'pdfGrade':'grade','pdfName':'name','pdfDescription':'description'}.get(field)
-                    matched=sorted(index['pdf_fields'].get((locator['pageId'],ref,quote,accepted,reading['value']),())) if counts[quote]==1 else []
-                    loc={key:reading[key] for key in ('entryLine','line','byteSpan','subject','omission') if reading[key] is not None}
+                    value=reading['value']
+                    count=counts[quote]
+                    if field=='pdfDescription' and quote:
+                        value=quote=' '.join(quote.split())
+                        count=paragraph_counts[quote]
+                    matched=sorted(index['pdf_fields'].get((locator['pageId'],ref,quote,accepted,value),())) if count==1 else []
+                    loc={key:reading[key] for key in ('entryLine','line','endLine','byteSpan','subject','omission') if reading[key] is not None}
                     result.append(disposition(item,field,'read' if matched else 'coverage_hold',
-                        'scoped_pdf_entry_reading_retained' if matched else 'native_pdf_entry_reading_unchecked',**loc,
-                        readingIds=matched, details={'meaning':'printed_grade_uncertain'} if reading['uncertain'] else {}))
+                        'scoped_pdf_entry_reading_retained' if matched else
+                        'native_pdf_paragraph_exceeds_proposal_limit' if reading.get('limited') else 'native_pdf_entry_reading_unchecked',
+                        **loc,readingIds=matched,details={'meaning':'printed_grade_uncertain'} if reading.get('uncertain') else
+                        {'meaning':'printed_project_marker'} if reading.get('projectMarker') else {}))
             if truncated:
                 result.append(disposition(item,'pageLiteral','coverage_hold','pdf_native_line_accounting_limit'))
     regions = meta['regions']
@@ -383,7 +411,7 @@ def current_inputs(db,edition,inventory,found):
     for item in table_rows:
         if (group:=item.get('publisherLanguageGroup')) and (identity:=publisher_id(item.get('publisherRecord'))):
             index['publisher_rows'][group,identity].append(item)
-    index['views'],index['keys'] = source_placements(entries,data)
+    index['views'],index['keys'],index['visual_questions'] = source_placements(entries,data)
     for row in entries:
         if key := block_key(row.get('source')):
             index['rows'][key].append(row)
