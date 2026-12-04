@@ -1,0 +1,276 @@
+{
+  "scope": "Fresh isolated intake of the two frozen language pages, their publisher datasets and the single archived magazine original. The archive transport was controlled and the downstream owner was unavailable.",
+  "baseline": "279d700b",
+  "firstCandidate": "d3292ead",
+  "integratedBeforeErasureCorrection": "b9f9b1ef",
+  "candidate": "ec5e681f8597b274a4dc842cfe43dc80ee50cc7f",
+  "reference": {
+    "file": "cabo-espinhaco-magazine-photo-key-v1.json",
+    "sha256": "29c4e47b13d6d9889d33f4c08e1864144dcaf18479ae0021c02680562904eb80"
+  },
+  "sourceEdition": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "inputSubset": {
+    "bytes": 2282395,
+    "sha256": "f33ae8cffa878a535b6d3b8e3a83ec39839581638ed90674a54c04c4c1ec8997",
+    "members": 21
+  },
+  "printedKeyRows": 36,
+  "transcriptions": [
+    {
+      "namespace": "number",
+      "id": "1",
+      "observed": "Cavalgar 0 tigre",
+      "printed": "Cavalgar o tigre",
+      "exact": false
+    },
+    {
+      "namespace": "number",
+      "id": "6",
+      "observed": "Tás-me cegando",
+      "printed": "Tás-me cegando",
+      "exact": true
+    },
+    {
+      "namespace": "number",
+      "id": "8",
+      "observed": "Mancha branca",
+      "printed": "Mancha branca",
+      "exact": true
+    },
+    {
+      "namespace": "number",
+      "id": "9",
+      "observed": "Nómadas do vento",
+      "printed": "Nómadas do vento",
+      "exact": true
+    },
+    {
+      "namespace": "number",
+      "id": "13",
+      "observed": "Imaginária",
+      "printed": "Imaginária",
+      "exact": true
+    },
+    {
+      "namespace": "number",
+      "id": "15",
+      "observed": "Cuba livre",
+      "printed": "Cuba livre",
+      "exact": true
+    },
+    {
+      "namespace": "number",
+      "id": "16",
+      "observed": "Miradouro",
+      "printed": "Miradouro",
+      "exact": true
+    },
+    {
+      "namespace": "number",
+      "id": "17",
+      "observed": "Le vagabound",
+      "printed": "Le vagabound",
+      "exact": true
+    },
+    {
+      "namespace": "letter",
+      "id": "M",
+      "observed": "Espums brança",
+      "printed": "Espuma branca",
+      "exact": false
+    },
+    {
+      "namespace": "letter",
+      "id": "O",
+      "observed": "Aresta sem nome",
+      "printed": "Aresta sem nome",
+      "exact": true
+    },
+    {
+      "namespace": "letter",
+      "id": "P",
+      "observed": "Fendinha",
+      "printed": "Fendinha",
+      "exact": true
+    },
+    {
+      "namespace": "letter",
+      "id": "Q",
+      "observed": "Diedro",
+      "printed": "Diedro",
+      "exact": true
+    },
+    {
+      "namespace": "letter",
+      "id": "R",
+      "observed": "Palacete",
+      "printed": "Palacete",
+      "exact": true
+    },
+    {
+      "namespace": "letter",
+      "id": "S",
+      "observed": "Palácio da Lua",
+      "printed": "Palácio da Lua",
+      "exact": true
+    },
+    {
+      "namespace": "letter",
+      "id": "T",
+      "observed": "É balente",
+      "printed": "É balente",
+      "exact": true
+    }
+  ],
+  "exactReadings": 13,
+  "publishedClimbBindings": 0,
+  "registeredSourceAppearances": [
+    {
+      "place": "Espinhaço",
+      "number": "6",
+      "name": "Tás-me cegando",
+      "trace": "blocked",
+      "visibility": "unresolved",
+      "reason": "overlaid_photo_key_glyph_unlocated",
+      "original": "1300f04665b6f035a3cafe0cde19da3793a88711a5924e8c9ae1fc12a090dfea",
+      "observedNumerals": []
+    },
+    {
+      "place": "Espinhaço",
+      "number": "8",
+      "name": "Mancha branca",
+      "trace": "blocked",
+      "visibility": "unresolved",
+      "reason": "overlaid_photo_key_glyph_unlocated",
+      "original": "1300f04665b6f035a3cafe0cde19da3793a88711a5924e8c9ae1fc12a090dfea",
+      "observedNumerals": []
+    },
+    {
+      "place": "Espinhaço",
+      "number": "9",
+      "name": "Nómadas do vento",
+      "trace": "blocked",
+      "visibility": "unresolved",
+      "reason": "overlaid_photo_key_glyph_unlocated",
+      "original": "1300f04665b6f035a3cafe0cde19da3793a88711a5924e8c9ae1fc12a090dfea",
+      "observedNumerals": []
+    },
+    {
+      "place": "Espinhaço",
+      "number": "13",
+      "name": "Imaginária",
+      "trace": "blocked",
+      "visibility": "unresolved",
+      "reason": "overlaid_photo_key_glyph_unlocated",
+      "original": "1300f04665b6f035a3cafe0cde19da3793a88711a5924e8c9ae1fc12a090dfea",
+      "observedNumerals": []
+    },
+    {
+      "place": "Espinhaço",
+      "number": "15",
+      "name": "Cuba livre",
+      "trace": "blocked",
+      "visibility": "visible",
+      "reason": "overlaid_photo_key_stroke_unverified",
+      "original": "1300f04665b6f035a3cafe0cde19da3793a88711a5924e8c9ae1fc12a090dfea",
+      "observedNumerals": [
+        {
+          "box": [
+            623,
+            454,
+            634,
+            463
+          ],
+          "label": "15",
+          "pigment": "magenta",
+          "namespace": "number",
+          "observations": [
+            {
+              "text": "15",
+              "confidence": 95.763184,
+              "segmentationMode": 7,
+              "contrastThreshold": 19
+            },
+            {
+              "text": "15",
+              "confidence": 96.172417,
+              "segmentationMode": 8,
+              "contrastThreshold": 24
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "place": "Espinhaço",
+      "number": "16",
+      "name": "Miradouro",
+      "trace": "blocked",
+      "visibility": "unresolved",
+      "reason": "overlaid_photo_key_glyph_unlocated",
+      "original": "1300f04665b6f035a3cafe0cde19da3793a88711a5924e8c9ae1fc12a090dfea",
+      "observedNumerals": []
+    },
+    {
+      "place": "Espinhaço",
+      "number": "17",
+      "name": "Le vagabound",
+      "trace": "blocked",
+      "visibility": "unresolved",
+      "reason": "overlaid_photo_key_glyph_unlocated",
+      "original": "1300f04665b6f035a3cafe0cde19da3793a88711a5924e8c9ae1fc12a090dfea",
+      "observedNumerals": []
+    }
+  ],
+  "ordinaryImport": {
+    "priorTraceRequirements": 172,
+    "firstCandidateTraceRequirements": 178,
+    "candidateTraceRequirements": 179,
+    "identified": 102,
+    "modelAttempts": 0,
+    "ownerReceipts": 0,
+    "holds": 10
+  },
+  "damagedOriginal": {
+    "changedNativePixels": 111,
+    "nativeBounds": [
+      49,
+      561,
+      87,
+      568
+    ],
+    "priorOtherRowsBefore": [
+      "6",
+      "8",
+      "13",
+      "16",
+      "17"
+    ],
+    "priorOtherRowsAfter": [
+      "6",
+      "9",
+      "13",
+      "16",
+      "17"
+    ],
+    "fixedOtherRowsUnchanged": true,
+    "separateNumeralUnchanged": true,
+    "affectedRouteRemoved": true
+  },
+  "replay": {
+    "activeJobs": 0,
+    "editions": 1,
+    "stableRequirements": 179,
+    "stableFactRevisions": 2083
+  },
+  "testResult": "36 focused tests passed with archived originals. All seven source appearances still require complete line and clean-photo evidence.",
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-magazine-photo-key-2026-12-04.tar.gz",
+    "sha256": "61f7e7592c5b01ea8aebcfe2d7d24357906e157ab3807804cfb95f33c37312d1",
+    "bytes": 3976560,
+    "members": 39,
+    "memberManifestSha256": "d2b218cbd2fb826b692f4ffdbe07043c166655a3498885d0f9319e21b2ee4b21",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}
