@@ -203,11 +203,11 @@ def stroke_word_distance(path, box, radius):
     return None
 
 
-def grade_boundary_is_clear(pale, inner, em):
+def grade_boundary_is_clear(pale, inner, em, *, strict=False):
     """Check that the measured word neither cuts a glyph nor omits adjacent type."""
     x,y,end,bottom = inner
     _,ids,stats,_ = cv2.connectedComponentsWithStats(pale)
-    tolerance = max(1,round(.055*em))
+    tolerance = 0 if strict else max(1,round(.055*em))
     for i,(left,top,width,height,area) in enumerate(stats[1:],1):
         if area<.017*em**2:
             continue
@@ -232,6 +232,50 @@ def grade_boundary_is_clear(pale, inner, em):
     return True
 
 
+def right_open_bowl(glyph):
+    """Require a wide, sustained opening between two painted right-hand tips."""
+    h,w = glyph.shape
+    if h<9 or w<7 or not .42<=w/h<=1.05:
+        return False
+    middle = glyph[round(.29*h):round(.71*h)]
+    if (middle[:,round(.60*w):].any() or
+            middle[:,:round(.53*w)].sum(axis=1).min()<max(2,.12*w)):
+        return False
+    tip = round(.27*h)
+    return all(end[:,round(.48*w):].sum(axis=1).max()>=.32*w for end in (glyph[:tip],glyph[-tip:]))
+
+
+def intact_plus(glyph):
+    """Require both crossing bars and their opposing arms on the original."""
+    h,w = glyph.shape
+    if min(h,w)<7 or not .77<=w/h<=1.30:
+        return False
+    y,x = round(.32*h),round(.32*w)
+    row = y+glyph[y:round(.68*h)].sum(axis=1).argmax()
+    col = x+glyph[:,x:round(.68*w)].sum(axis=0).argmax()
+    return bool(glyph[row,col] and glyph[row].sum()>=.80*w and glyph[:,col].sum()>=.80*h)
+
+
+def corroborates_open_c(light, neutral, inner, em, specimens):
+    for surroundings,ids,parts in specimens:
+        if len(parts)!=3 or not grade_boundary_is_clear(surroundings,inner,em,strict=True):
+            return False
+        glyphs = []
+        for (x,y,w,h,_),i in parts[1:]:
+            glyphs.append(ids[y:y+h,x:x+w]==i)
+        if not right_open_bowl(glyphs[0]) or not intact_plus(glyphs[1]):
+            return False
+    # A faint return stroke can disappear above the OCR thresholds. Look for
+    # that ink directly in the wider bowl's opening, before choosing a letter.
+    _,_,parts = specimens[0]
+    (x,y,w,h,_),_ = parts[1]
+    sign_left = parts[2][0][0]
+    gap = (sign_left-x-w)//2
+    left,top,*_ = inner
+    opening = np.s_[top+y+round(.31*h):top+y+round(.69*h),left+x+round(.60*w):left+x+w+gap]
+    return not ((light[opening]>=175)&neutral[opening]).any()
+
+
 def isolated_grade(rgb, box):
     """Re-read complete, separate source glyphs without a grade whitelist."""
     x,y,end,bottom = box
@@ -249,7 +293,7 @@ def isolated_grade(rgb, box):
     region = np.s_[inner[1]:inner[3],inner[0]:inner[2]]
     light = patch.min(axis=2)
     neutral = np.ptp(patch,axis=2)<37
-    reads = []
+    reads,specimens = [],[]
     for level,mode in ((191,"7"),(205,"13")):
         surroundings = ((light>=level)&neutral).astype(np.uint8)
         if not grade_boundary_is_clear(surroundings,inner,em):
@@ -276,14 +320,19 @@ def isolated_grade(rgb, box):
         except (subprocess.TimeoutExpired,subprocess.CalledProcessError):
             return None
         text = call.stdout.decode().strip()
-        if len(text)!=len(parts) or not re.fullmatch(r"[1-9][abc][+-]?",text,re.I):
+        if len(text)!=len(parts) or not re.fullmatch(r"[1-9][abco][+-]?",text,re.I):
             return None
         if ((text.endswith("+") and not .35*em<=height[-1]<=.90*em) or
                 (text.endswith("-") and height[-1]>.31*em)):
             return None
         reads.append(text)
-    if reads[0].casefold()==reads[1].casefold():
+        specimens.append((surroundings,ids,parts))
+    first,second = (text.casefold() for text in reads)
+    if first==second and GRADE.fullmatch(first):
         return reads
+    if re.fullmatch(r"[1-9][co]\+",first) and {first,second}=={first[0]+"c+",first[0]+"o+"}:
+        if corroborates_open_c(light,neutral,inner,em,specimens):
+            return reads
     return None
 
 
@@ -322,8 +371,14 @@ def grade_recheck(rgb, words):
             if pixels not in checked:
                 checked[pixels] = isolated_grade(rgb,pixels)
             if (reads:=checked[pixels]) and (len(fragments)==1 or len(reads[0])==3):
-                results.append({"grade":reads[0],"box":(np.array(pixels)/scales).tolist(),
-                                "isolatedReadings":reads,"batchFragments":fragments})
+                grade = next(text for text in reads if GRADE.fullmatch(text))
+                result = {"grade":grade,"box":(np.array(pixels)/scales).tolist(),
+                          "isolatedReadings":reads,"batchFragments":fragments}
+                if reads[0].casefold()!=reads[1].casefold():
+                    if len(fragments)>1 and fragments[-1]!=grade[-1]:
+                        continue
+                    result["isolatedGlyphCheck"] = "right_open_bowl_with_complete_plus"
+                results.append(result)
         return results[0] if len(results)==1 else None
     return recheck
 

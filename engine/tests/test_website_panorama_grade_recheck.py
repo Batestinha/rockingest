@@ -3,7 +3,9 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import subprocess
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -17,6 +19,8 @@ from website_station_spans import observe_station_spans, register_station_spans
 
 
 ROOT = Path(__file__).resolve().parents[2]
+PACKAGED_DIAGNOSTIC = os.environ.get("ROCKINGEST_GRADE_RUNTIME_DIAGNOSTIC")
+FORCA_INPUTS = tuple(os.environ.get("ROCKINGEST_GRADE_RUNTIME_"+part) for part in ("FORCA_ORIGINAL","FORCA_REFERENCE"))
 
 
 def printed(rgb, text, origin):
@@ -91,6 +95,39 @@ class IsolatedGradeTests(unittest.TestCase):
                 self.assertIsNone(self.read_grade([observation(self.rgb,"",np.array(box))]))
         self.assertEqual(self.read_grade([observation(self.rgb,"",bounds)])["grade"],"5b")
 
+    def test_a_real_closed_bowl_or_other_letter_is_not_an_open_c(self):
+        readings = {"7":b"7C+\n","13":b"7o+\n"}
+        def ocr(command, **_):
+            return subprocess.CompletedProcess(command,0,readings[command[-1]])
+        from website_repeated_pitches import corroborates_open_c
+        for text in ("7o+","7b+","7a+","7G+","7c-"):
+            with self.subTest(text=text), patch("website_repeated_pitches.subprocess.run",side_effect=ocr):
+                self.rgb[:] = 91
+                bounds = printed(self.rgb,text,(16,80))
+                with patch("website_repeated_pitches.corroborates_open_c",wraps=corroborates_open_c) as physical:
+                    self.assertIsNone(self.read_grade([observation(self.rgb,"?",bounds)]))
+                if text in ("7o+","7b+","7a+"):
+                    physical.assert_called_once()
+
+    def test_open_glyph_does_not_override_two_valid_conflicting_grades(self):
+        readings = {"7":b"7C+\n","13":b"7b+\n"}
+        def ocr(command, **_):
+            return subprocess.CompletedProcess(command,0,readings[command[-1]])
+        bounds = printed(self.rgb,"7c+",(16,80))
+        with patch("website_repeated_pitches.subprocess.run",side_effect=ocr):
+            self.assertIsNone(self.read_grade([observation(self.rgb,"?",bounds)]))
+
+    def test_partial_signs_and_core_glyphs_remain_held_during_disagreement(self):
+        readings = {"7":b"7C+\n","13":b"7o+\n"}
+        def ocr(command, **_):
+            return subprocess.CompletedProcess(command,0,readings[command[-1]])
+        for text in ("7c+","7c-"):
+            self.rgb[:] = 91
+            x,y,X,Y = printed(self.rgb,text,(16,80))
+            for crop in ([x,y,X-4,Y],[x+5,y,X,Y]):
+                with self.subTest(text=text,crop=crop), patch("website_repeated_pitches.subprocess.run",side_effect=ocr):
+                    self.assertIsNone(self.read_grade([observation(self.rgb,"?",np.array(crop))]))
+
 
 @unittest.skipUnless(all(os.environ.get("ROCKINGEST_GRADE_RUNTIME_"+part) for part in ("IMAGES","READINGS","CONTROL")),
                      "requires the original JPEGs and preserved gallery readings")
@@ -99,6 +136,20 @@ class OriginalRuntimeGradeRecoveryTests(unittest.TestCase):
         source = Path(os.environ["ROCKINGEST_GRADE_RUNTIME_IMAGES"])
         captured = Path(os.environ["ROCKINGEST_GRADE_RUNTIME_READINGS"])
         prior = Path(os.environ["ROCKINGEST_GRADE_RUNTIME_CONTROL"])
+        if PACKAGED_DIAGNOSTIC:
+            diagnostic = json.loads(Path(PACKAGED_DIAGNOSTIC).read_bytes())
+            captured_calls = {(row["psm"],row["inputSha256"]):row["read"] for row in diagnostic["directOCR"]}
+            self.assertEqual(list(captured_calls.values()),["7C+","7o+"])
+        else:
+            captured_calls = {}
+        reached = []
+        run = subprocess.run
+        def packaged_observation(command, **kwargs):
+            key = (command[-1],sha256(kwargs["input"]).hexdigest())
+            if key in captured_calls:
+                reached.append(key)
+                return subprocess.CompletedProcess(command,0,captured_calls[key].encode())
+            return run(command,**kwargs)
         targets = {ref["sourceNumber"]:ref for key in ("numbered-grade-intervals-5","station-span-23")
                    for ref in [json.loads((ROOT/"scripts/qualification/gold"/f"cabo-espinhaco-{key}-v1.json").read_bytes())]}
         cv2.setNumThreads(1)
@@ -125,8 +176,28 @@ class OriginalRuntimeGradeRecoveryTests(unittest.TestCase):
             gallery = json.loads((source/f"reading-{slot}.json").read_bytes())
             legend = list(caption_rows(gallery["caption"]))
             checked["gradeIntervalCandidates"] = observe_intervals(originals[slot],checked,legend,sha)
-            checked["stationSpanCandidates"] = observe_station_spans(originals[slot],checked,legend,sha)
+            with patch("website_repeated_pitches.subprocess.run",side_effect=packaged_observation):
+                spans = observe_station_spans(originals[slot],checked,legend,sha)
+                if captured_calls and slot==6:
+                    from website_repeated_pitches import isolated_grade
+                    x,y,X,Y = diagnostic["box"]
+                    crop = originals[slot][y-30:Y+30,x-40:X+40].copy()
+                    bounds = [40,30,40+X-x,30+Y-y]
+                    self.assertEqual(isolated_grade(crop,bounds),["7C+","7o+"])
+                    # A dim return stroke is invisible to the two OCR inputs.
+                    # Its presence in the original opening must still block recovery.
+                    crop[49:59,78:81] = 182
+                    before = len(reached)
+                    self.assertIsNone(isolated_grade(crop,bounds))
+                    self.assertEqual(len(reached),before+2)
+                    with patch("website_repeated_pitches.corroborates_open_c",return_value=False):
+                        previous = observe_station_spans(originals[slot],checked,legend,sha)
+                    self.assertEqual(
+                        [line for line in spans["lines"] if line["label"]!="23"],previous["lines"])
+                checked["stationSpanCandidates"] = spans
             readings[slot] = {"gallery":gallery,"reading":checked}
+        if captured_calls:
+            self.assertTrue(captured_calls.keys()<=set(reached))
         register_station_spans(rows,readings)
         self.assertEqual(register_grade_intervals(rows,readings),[6,7])
         for number,reference in targets.items():
@@ -146,6 +217,10 @@ class OriginalRuntimeGradeRecoveryTests(unittest.TestCase):
                                  [p["printedGrade"].casefold() for p in expected])
                 if slot==6:
                     self.assertTrue(any(v["photographedGrade"].get("isolatedReadings") for v in annotated))
+                    if captured_calls and "stationSpanProof" in cite["locator"]:
+                        grade = annotated[0]["photographedGrade"]
+                        self.assertEqual(grade["isolatedReadings"],["7C+","7o+"])
+                        self.assertEqual(grade["isolatedGlyphCheck"],"right_open_bowl_with_complete_plus")
                 for observation,known in zip(annotated,expected,strict=True):
                     path = observation.get("points")
                     if path is None:
@@ -154,7 +229,34 @@ class OriginalRuntimeGradeRecoveryTests(unittest.TestCase):
                     error = max(float(cKDTree(a).query(b)[0].max()),float(cKDTree(b).query(a)[0].max()))
                     self.assertLess(error*1000/frame["pixels"][0],reference["toleranceAtWidth1000"])
         for slot,plate in readings.items():
-            self.assertEqual([line for line in plate["reading"]["lines"] if line["label"] not in targets],incumbent[slot])
+            self.assertEqual(plate["reading"]["lines"][:len(incumbent[slot])],incumbent[slot])
+
+
+@unittest.skipUnless(all(FORCA_INPUTS),"requires the original transfer photograph and independent grade controls")
+class OriginalGradeTransferTests(unittest.TestCase):
+    def test_publisher_printed_letters_and_missing_suffix_controls(self):
+        from website_repeated_pitches import grade_recheck
+        image,reference = map(Path,FORCA_INPUTS)
+        known = json.loads(reference.read_bytes())
+        self.assertEqual(sha256(image.read_bytes()).hexdigest(),known["sourcePhoto"])
+        cv2.setNumThreads(1)
+        with Image.open(image) as photographed:
+            rgb = np.asarray(photographed.convert("RGB"))
+
+        def recheck(box):
+            word = observation(rgb,"",np.array(box))
+            x,y = np.array(box).reshape(2,2).mean(axis=0)
+            path = np.array([[x,y+offset] for offset in (-130,-55,0,55,130)])
+            return grade_recheck(rgb,[word])(path,55)
+
+        for mark in known["marks"]:
+            with self.subTest(label=mark["label"]):
+                self.assertEqual(recheck(mark["box"])["grade"].casefold(),mark["printed"].casefold())
+                parts = mark["glyphBoxes"]
+                if len(parts)==3:
+                    first,second,sign = parts
+                    self.assertIsNone(recheck([first[0],min(first[1],second[1]),second[2],max(first[3],second[3])]))
+                    self.assertIsNone(recheck(sign))
 
 
 def dense(points):
