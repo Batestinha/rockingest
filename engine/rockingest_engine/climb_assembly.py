@@ -1010,7 +1010,8 @@ def persist_candidate(db, version, candidate, raw_rows, owner, *, schedule_deliv
     head = next((h for h in owner['heads'] if h['climb_id'] == candidate['id']), None)
     if head:
         # The places a delivered climb sits in keep their records: checked before any revision is written.
-        delivered = db.execute('''SELECT payload->'records' records,payload,payload_sha256,receipt,version_id
+        columns = ',payload,payload_sha256,receipt,version_id' if website_photo_stability else ''
+        delivered = db.execute(f'''SELECT payload->'records' records{columns}
             FROM climb_outbox WHERE source_id=%s AND climb_id=%s
             AND state='delivered' AND payload->>'operation'='UPSERT' ORDER BY revision DESC LIMIT 1''',
             (version['source_id'], candidate['id'])).fetchone()

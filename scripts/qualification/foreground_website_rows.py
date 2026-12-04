@@ -437,6 +437,19 @@ def assemble(version, owner, rows, evidence, settled, photos, pending, subjects=
     return candidates, current
 
 
+def record_retained_photo_preparations(entry, candidate, revision):
+    """Keep the inventory aligned with the actual current owner proof after a no-op."""
+    retained = candidate.get("retainedPhotoPreparations")
+    previous = (candidate.get("deliveryUnchanged") or {}).get("revisionId")
+    if not (retained and previous and previous==revision and entry["subjectId"]==candidate["subjectId"]):
+        return
+    by_photo = {(item["assetId"],item["from"]):item["verificationId"] for item in retained}
+    for view in entry["appearances"]:
+        photo = view.get("cleanPhoto")
+        if photo and (verification:=by_photo.get((photo["assetId"],photo["verificationId"]))):
+            photo["verificationId"] = verification
+
+
 def check_approaches(edition, attempted):
     with connect() as db:
         units = db.execute("""SELECT * FROM units WHERE version_id=%s AND kind='climb_approach_route'
@@ -1118,16 +1131,7 @@ def run(args):
                 own=next((r for r in candidate["records"] if r["id"]==candidate["id"]),None)
                 if entry.get("rock") and own:
                     entry["rock"]={**entry["rock"],"recordId":own["fields"].get("parentId")}
-                # The inventory follows the actual accepted proof only after
-                # the ordinary assembly path established an exact no-op.
-                retained = candidate.get("retainedPhotoPreparations",())
-                revision = (candidate.get("deliveryUnchanged") or {}).get("revisionId")
-                if retained and revision==heads.get(candidate["id"]):
-                    by_photo = {(item["assetId"],item["from"]):item["verificationId"] for item in retained}
-                    for view in entry["appearances"]:
-                        photo = view.get("cleanPhoto")
-                        if photo and (verification:=by_photo.get((photo["assetId"],photo["verificationId"]))):
-                            photo["verificationId"] = verification
+                record_retained_photo_preparations(entry,candidate,heads.get(candidate["id"]))
         record_single_number_rock_holds(inventory,[doc for _,doc in docs],checked,plates,named_boulders,map_rosters,
                                         (map_audit or {}).get("sha256"),owner=after)
         save_inventory(db,3)
