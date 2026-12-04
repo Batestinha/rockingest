@@ -5,7 +5,7 @@ import json
 from itertools import islice
 import re
 
-from . import line_protocol, proposal_protocol as protocol
+from . import line_protocol, pdf_recheck, proposal_protocol as protocol
 from .__main__ import packed, scope
 
 POLICY = 'guide-model-admission-v2'
@@ -173,7 +173,8 @@ def reused_result(placement,rows):
         result=json.loads(row['record'])
         old=result['case']
         oldloc=old.get('sourceLocation',{})
-        if (result.get('status') not in USABLE_RESULTS or not (result.get('provider') or {}).get('attemptId')
+        if ((result.get('status') not in USABLE_RESULTS and not pdf_recheck.verified_derivation(result))
+                or not (result.get('provider') or {}).get('attemptId')
                 or any(old.get(k)!=case.get(k) for k in ('sourceId','editionId','editionSha256','section','field','place','number',
                                                          'name','page','slot','panelId'))
                 or {k:v for k,v in oldloc.items() if k!='language'}!={k:v for k,v in loc.items() if k!='language'}):

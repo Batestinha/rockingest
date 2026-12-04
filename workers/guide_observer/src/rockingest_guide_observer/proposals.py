@@ -13,7 +13,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import admission, historical_protocol, line_protocol, marked_delivery, proposal_protocol as protocol
+from . import admission, historical_protocol, line_protocol, marked_delivery, pdf_recheck, proposal_protocol as protocol
 from .__main__ import Feed, FeedError, bounded, cursor_after, database, packed, scope
 
 SCHEMA = """
@@ -38,6 +38,12 @@ CREATE INDEX IF NOT EXISTS proposal_target_due ON proposal_targets(next_at,last_
 CREATE TABLE IF NOT EXISTS proposal_results(
  key TEXT PRIMARY KEY, target_key TEXT NOT NULL, observed_at INTEGER NOT NULL, record TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS proposal_results_target ON proposal_results(target_key,observed_at);
+CREATE INDEX IF NOT EXISTS proposal_failed_paragraphs ON proposal_results(target_key)
+  WHERE json_extract(record,'$.status')='failed_deterministic_check'
+    AND json_extract(record,'$.case.field')='pdfDescription';
+CREATE TABLE IF NOT EXISTS proposal_source_rechecks(
+ result_key TEXT NOT NULL, policy TEXT NOT NULL, target_key TEXT NOT NULL, attempts INTEGER NOT NULL,
+ next_at INTEGER, state TEXT NOT NULL, reason TEXT, PRIMARY KEY(result_key,policy));
 """
 
 
@@ -446,10 +452,12 @@ def selection(db,row,case):
 
 class Broker(Feed):
     """Fixed sole-purpose transport with no redirects or proxy inheritance."""
-    def propose(self,case,refs,retry_of=None):
+    def propose(self,case,refs,retry_of=None,recheck_of=None):
         body = {'contract':protocol.CONTRACT,'case':case,'evidence':refs}
         if retry_of:
             body['retryOf'] = retry_of
+        if recheck_of:
+            body['recheckOf'] = recheck_of
         data = protocol.canonical(body)
         request = Request(self.origin+protocol.BROKER_PATH,data=data,
                           headers={'X-Guide-Proposal-Token':self.header['X-Guide-Observer-Token'],
@@ -506,7 +514,84 @@ def unavailable(db,row,reason):
                    (reason,row['key'],reason))
 
 
+def recheck_one(db,broker,now,interval,retain_marked):
+    row=db.execute("""SELECT p.*,s.inventory AS active_inventory,c.complete_snapshot,
+        a.case_json AS current_case,r.record,x.attempts AS rechecks
+        FROM proposal_results r JOIN proposal_targets p ON p.key=r.target_key AND p.result_key=r.key
+        JOIN sections s USING(source,edition,section) JOIN capture_scans c USING(source,edition,section)
+        JOIN proposal_admission a ON a.target_key=p.key AND a.inventory=s.inventory AND a.capture_snapshot=c.complete_snapshot
+        LEFT JOIN proposal_source_rechecks x ON x.result_key=r.key AND x.policy=?
+        WHERE json_extract(r.record,'$.status')='failed_deterministic_check'
+          AND json_extract(r.record,'$.case.field')='pdfDescription'
+          AND json_extract(r.record,'$.checks.citations[0].check')='field_binding_mismatch'
+          AND instr(json_extract(r.record,'$.output.value'),char(10))>0
+          AND json_type(r.record,'$.sourceDerivation') IS NULL
+          AND s.status='active' AND c.inventory=s.inventory AND s.last_complete IS NOT NULL
+          AND a.state IN ('eligible','completed') AND p.kind='held'
+          AND (x.state IS NULL OR x.state='retrying' AND x.attempts<? AND x.next_at<=?)
+        ORDER BY p.first_seen,p.key LIMIT 1""",(pdf_recheck.POLICY,pdf_recheck.MAX_RECHECKS,now)).fetchone()
+    if not row:
+        return False
+    original=json.loads(row['record'])
+    old_case=original.pop('case')
+    case=json.loads(row['current_case'])
+    identity=(row['result_key'],pdf_recheck.POLICY,row['key'])
+    attempts=row['rechecks'] or 0
+
+    def save(state,reason=None,next_at=None):
+        db.execute("""INSERT INTO proposal_source_rechecks(result_key,policy,target_key,attempts,next_at,state,reason)
+            VALUES(?,?,?,?,?,?,?) ON CONFLICT(result_key,policy) DO UPDATE SET
+            attempts=excluded.attempts,next_at=excluded.next_at,state=excluded.state,reason=excluded.reason""",
+            (*identity,attempts,next_at,state,reason))
+
+    attempt=pdf_recheck.predecessor(original)
+    if (not attempt or not pdf_recheck.scoped(case) or
+            {k:v for k,v in old_case.items() if k!='inventoryId'}!={k:v for k,v in case.items() if k!='inventoryId'}):
+        with db:
+            save('held','proposal_retained_scope_unverified')
+        return False
+    if db.execute("SELECT 1 FROM marked_offers WHERE json_extract(body,'$.offer.jobKey')=? LIMIT 1",
+                  (original['key'],)).fetchone():
+        with db:
+            save('held','proposal_retained_offer_exists')
+        return False
+    refs,reason=selection(db,row,case)
+    if reason or protocol.proposal_key(case,refs)!=original['key']:
+        with db:
+            save('held',reason or 'proposal_retained_evidence_changed')
+        return False
+    attempts+=1
+    next_at=now+min(600,max(60,interval)*2**(attempts-1))
+    with db:
+        save('retrying',next_at=next_at)
+    try:
+        receipt=broker.propose(case,refs,recheck_of=attempt)
+    except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
+        reason=error.reason if isinstance(error,FeedError) else 'proposal_retained_receipt_invalid'
+        retry=isinstance(error,FeedError) and error.status in marked_delivery.TRANSIENT and attempts<pdf_recheck.MAX_RECHECKS
+        with db:
+            save('retrying' if retry else 'held',reason,next_at if retry else None)
+        return True
+    if not pdf_recheck.verified_derivation(receipt,original):
+        with db:
+            save('held','proposal_retained_source_derivation_unverified')
+        return True
+    with db:
+        if retain_marked and (offer:=receipt.get('markedOffer')):
+            marked_delivery.retain(db,offer,case,receipt,now)
+        derived={k:v for k,v in receipt.items() if k!='markedOffer'}
+        result=protocol.digest([row['result_key'],pdf_recheck.POLICY])
+        db.execute('INSERT OR IGNORE INTO proposal_results VALUES(?,?,?,?)',
+                   (result,row['key'],now,packed({**derived,'case':case})))
+        db.execute("""UPDATE proposal_targets SET result_key=?,evidence_state='source_literal_derived'
+            WHERE key=? AND result_key=?""",(result,row['key'],row['result_key']))
+        save('derived')
+    return True
+
+
 def run_one(db,broker,now,interval,*,retain_marked=False):
+    if recheck_one(db,broker,now,interval,retain_marked):
+        return
     row = fair_target(db,now)
     if not row:
         return
@@ -566,6 +651,8 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
         db.execute('INSERT OR IGNORE INTO proposal_results(key,target_key,observed_at,record) VALUES(?,?,?,?)',
                    (attempt_key,row['key'],int(time.time()),packed(recorded)))
         condition=admission.unread_reason(receipt,failures) if failures else receipt['status']
+        if pdf_recheck.verified_derivation(receipt):
+            condition='source_literal_derived'
         db.execute('UPDATE proposal_targets SET result_key=?,evidence_state=? WHERE key=?',
                    (None if due else attempt_key,condition,row['key']))
         if failures:
@@ -592,9 +679,15 @@ def export(db,after,limit,admission_after=0,marked_after=0):
         JOIN json_each(i.item,'$.accounting') a
         WHERE i.inventory=c.inventory AND i.snapshot=c.complete_snapshot GROUP BY i.kind,field,status,reason
         ORDER BY i.kind,field,status,reason""")]
+    rechecks=[]
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='proposal_source_rechecks'").fetchone():
+        rechecks=[{'originalResultKey':row['result_key'],'policy':row['policy'],'targetKey':row['target_key'],
+                   'attempts':row['attempts'],'state':row['state'],'reason':row['reason'],'nextAt':row['next_at']}
+                  for row in db.execute('SELECT * FROM proposal_source_rechecks ORDER BY rowid DESC LIMIT ?',(limit,))]
     return {'contract':protocol.CONTRACT,'targetStates':[dict(r) for r in conditions],'captureCoverage':coverage,
             **marked_delivery.export(db,int(time.time()),limit,marked_after),
             'captureAccounting':accounting,**export_admission(db,admission_after,limit),
+            'sourceRechecks':rechecks,
             'records':[json.loads(r['record']) for r in window],
             'nextAfter':window[-1]['rowid'] if window else after}
 

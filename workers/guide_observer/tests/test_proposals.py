@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID
 
-from rockingest_guide_observer import __main__ as observer, marked_delivery, proposals, proposal_protocol as protocol
+from rockingest_guide_observer import __main__ as observer, marked_delivery, pdf_recheck, proposals, proposal_protocol as protocol
 from test_observer import SOURCE, EDITION, A, B, ORIGINAL, HOLD1, catalog, entry, page, sectors
 
 
@@ -893,13 +893,13 @@ class CaptureCases(unittest.TestCase):
                 'evidence':[signed([label,'text'],'page-text'),signed([label,'image'],'page-image')]
                 if with_evidence else []}
 
-    def set_pdf_capture(self,inventory,snapshot,items,now):
+    def set_pdf_capture(self,inventory,snapshot,items,now,section='A'):
         actor=self.db.execute('SELECT * FROM discovery WHERE source=?',(SOURCE,)).fetchone()
         with self.db:
-            observer.discover_sections(self.db,actor,sectors(('A',inventory),('B',B)))
+            observer.discover_sections(self.db,actor,sectors((section,inventory),('B',B)))
             proposals.install_pending_scans(self.db)
-        self.store('A',page('A',inventory,[]),now)
-        self.capture('A',{**coverage(items,inventory=inventory),'snapshot':snapshot})
+        self.store(section,page(section,inventory,[]),now)
+        self.capture(section,{**coverage(items,section=section,inventory=inventory),'snapshot':snapshot})
         with self.db:
             proposals.choose_targets(self.db,now,'fixed',4)
 
@@ -988,3 +988,106 @@ class CaptureCases(unittest.TestCase):
             proposals.choose_targets(self.db,550,'fixed',4)
         proposals.run_one(self.db,broker,550,30)
         self.assertEqual(self.db.total_changes,writes)
+
+    def retained_paragraph(self):
+        item=self.pdf_description('Spur')
+        self.set_pdf_capture(A,'a'*64,[item],120,'numbered PDF')
+        row=proposals.fair_target(self.db,120)
+        case=json.loads(row['case_json'])
+        refs,_=proposals.selection(self.db,row,case)
+        key=protocol.proposal_key(case,refs)
+        text=refs[0]['evidenceId']
+        quote='Follow the ridge \r\nfrom the narrow saddle.'
+        output={'value':'Follow the ridge\nfrom the narrow saddle.','reason':'The numbered description.',
+                'decision':'propose','citations':[{'evidenceId':text,'quote':quote,'box':None}]}
+        failed={'key':key,'status':'failed_deterministic_check','output':output,
+                'checks':{'status':'failed_deterministic_check','conflictingValues':[],
+                          'citations':[{'check':'field_binding_mismatch','representation':'page-text',
+                                        'evidenceId':text,'quote':quote}]},
+                'evidence':[{'evidenceId':text,'itemKey':item['key'],'readSha256':'d'*64,
+                             'sourceSha256':'d'*64,'representation':'page-text'}],
+                'provider':{'attemptId':str(UUID(int=81)),'canaryId':str(UUID(int=82)),'costBasis':'subscription_no_api_charge'}}
+        with self.db:
+            self.db.execute('INSERT INTO proposal_results VALUES(?,?,?,?)',
+                            (key,row['key'],121,observer.packed({**failed,'case':case})))
+            self.db.execute("""UPDATE proposal_targets SET result_key=?,evidence_state='failed_deterministic_check',
+                              runs=1,last_attempt=121,next_at=181 WHERE key=?""",(key,row['key']))
+            self.db.execute("UPDATE proposal_admission SET state='completed' WHERE target_key=?",(row['key'],))
+        return item,case,failed,quote
+
+    def test_retained_pdf_field_recheck_survives_restart_and_keeps_native_attempt(self):
+        item,case,failed,quote=self.retained_paragraph()
+        newer=str(UUID(int=83))
+        self.set_pdf_capture(newer,'b'*64,[item],200,'numbered PDF')
+        current={**case,'inventoryId':newer}
+        signed_offer={'offer':{**{k:current[k] for k in ('sourceId','editionId','editionSha256','inventoryId','section','field')},
+                               'contract':marked_delivery.CONTRACT,'jobKey':failed['key'],
+                               'native':{'attemptId':failed['provider']['attemptId']}},'signature':'7'*64}
+        derivative={'policy':pdf_recheck.POLICY,'originalReceiptSha256':protocol.digest(failed),
+                    'nativeAttemptId':failed['provider']['attemptId'],
+                    'output':{**failed['output'],'value':quote},'checks':{'status':'literal_supported'}}
+        calls=[]
+        class Broker:
+            def propose(the,selected,refs,*,recheck_of):
+                self.assertEqual(selected,current)
+                self.assertEqual(recheck_of,failed['provider']['attemptId'])
+                self.assertEqual(protocol.proposal_key(selected,refs),failed['key'])
+                calls.append(recheck_of)
+                if len(calls)==1:
+                    raise SystemExit(137)
+                return {**failed,'sourceDerivation':derivative,'markedOffer':signed_offer}
+        broker=Broker()
+        with self.assertRaises(SystemExit):
+            proposals.run_one(self.db,broker,200,30,retain_marked=True)
+        self.db.close()
+        self.db=proposals.proposal_db(self.path)
+        proposals.run_one(self.db,broker,201,30,retain_marked=True)
+        self.assertEqual(len(calls),1)
+        proposals.run_one(self.db,broker,260,30,retain_marked=True)
+        proposals.run_one(self.db,broker,500,30,retain_marked=True)
+        self.assertEqual(len(calls),2)
+        exported=proposals.export(self.db,0,20)
+        self.assertEqual(exported['records'],[{**failed,'case':case},
+                                             {**failed,'case':current,'sourceDerivation':derivative}])
+        self.assertEqual(exported['sourceRechecks'][0]['state'],'derived')
+        target=self.db.execute('SELECT first_seen,runs,evidence_state FROM proposal_targets').fetchone()
+        self.assertEqual(tuple(target),(120,1,'source_literal_derived'))
+        self.assertEqual(self.db.execute('SELECT count(*) FROM marked_offers').fetchone()[0],1)
+        self.assertNotIn(signed_offer['signature'],json.dumps(exported))
+        item['accounting'][0]['status']='read'
+        self.set_pdf_capture(str(UUID(int=85)),'c'*64,[item],600,'numbered PDF')
+        self.assertIsNone(proposals.fair_target(self.db,600))
+        self.assertEqual(proposals.export(self.db,0,20)['proposalAdmission']['referencesWithPriorNativeResult'],1)
+
+    def test_retained_pdf_field_with_changed_ref_never_submits_inference(self):
+        item,case,failed,_=self.retained_paragraph()
+        item['evidence'][0]=signed('changed-text','page-text')
+        self.set_pdf_capture(str(UUID(int=83)),'b'*64,[item],200,'numbered PDF')
+        class Broker:
+            def propose(the,*args,**kwargs):
+                self.fail('Changed evidence must not reach the broker.')
+        proposals.run_one(self.db,Broker(),200,30)
+        observed=proposals.export(self.db,0,20)
+        self.assertEqual(observed['records'],[{**failed,'case':case}])
+        [failed_check]=observed['sourceRechecks']
+        self.assertEqual((failed_check['attempts'],failed_check['state'],failed_check['reason']),
+                         (0,'held','proposal_retained_evidence_changed'))
+
+    def test_retained_pdf_recheck_honors_bounded_backoff_without_increasing_native_budget(self):
+        _,case,failed,_=self.retained_paragraph()
+        calls=[]
+        class Busy:
+            def propose(the,selected,refs,*,recheck_of):
+                self.assertEqual(selected,case)
+                self.assertEqual(recheck_of,failed['provider']['attemptId'])
+                calls.append(recheck_of)
+                raise observer.FeedError(503,'proposal_broker_unavailable')
+        for now in (200,201,260,261,380,381,5000):
+            proposals.run_one(self.db,Busy(),now,30)
+        self.assertEqual(len(calls),pdf_recheck.MAX_RECHECKS)
+        snapshot=proposals.export(self.db,0,20)
+        self.assertEqual(snapshot['records'],[{**failed,'case':case}])
+        [unavailable]=snapshot['sourceRechecks']
+        self.assertEqual((unavailable['attempts'],unavailable['state'],unavailable['nextAt']),
+                         (pdf_recheck.MAX_RECHECKS,'held',None))
+        self.assertEqual(self.db.execute('SELECT runs FROM proposal_targets').fetchone()[0],1)
