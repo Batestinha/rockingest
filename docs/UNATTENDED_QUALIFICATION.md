@@ -200,6 +200,17 @@ resolution. The last unattended run recorded 87 deliveries and 21 climbs
 checked on every numbered view.
 [Public-card selection, all 18 drawings and the ten marking comparisons](evidence/cabo-espinhaco-current-public-cards-and-eighteen-lines-2026-12-04.json).
 
+The private owner subsequently exposed the current public photo through its
+authenticated service. All 12 route-card responses matched the independent
+Rockexplorer readings. Submitting the same delivery under a different source
+hash returned no card. The ordinary verifier attached new appearance proofs
+for Tomatada and Heróis da BD on photo 6. Three more views on that panorama
+stopped at grade verification. All five on photo 7 stopped at an earlier
+whole-image comparison. Restarting both verifier selections preserved their
+two proofs and eight failures. The receiver still had 87 guidebook deliveries
+and 21 climbs checked on every numbered view.
+[Authenticated owner responses, stored proofs and restart results](evidence/cabo-espinhaco-authenticated-public-verifier-2026-12-04.json).
+
 Two independently constructed PDF guides used lettered rows, different grade
 systems and different column orders. The earlier reader recognized zero rows.
 On fresh multipart uploads the candidate identified all eight climbs on their

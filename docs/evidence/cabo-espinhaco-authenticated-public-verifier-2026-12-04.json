@@ -1,0 +1,202 @@
+{
+  "scope": "Ordinary independent website appearance verifier on a stopped, retained ordinary URL receiver with the actual private owner HTTPS ledger. No new import or draw worker ran.",
+  "sourceId": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "versionId": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "sourceEdition": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "windowEligible": false,
+  "observerRevision": "0ae1d2a73ddd140ade39e7895c01441d38aa64d3",
+  "ownerRevision": "40b825247bd8f791d7bf2896b08f4625b5207290",
+  "publicCards": [
+    {
+      "guideNumber": "5",
+      "slot": 6,
+      "publicLabel": 7,
+      "revision": "82bb61d9-2e94-4470-942f-7005f77e9ab7"
+    },
+    {
+      "guideNumber": "5",
+      "slot": 7,
+      "publicLabel": 3,
+      "revision": "abccfe76-e59e-4cd3-bf98-28817bd57aa8"
+    },
+    {
+      "guideNumber": "12",
+      "slot": 6,
+      "publicLabel": 38,
+      "revision": "82bb61d9-2e94-4470-942f-7005f77e9ab7"
+    },
+    {
+      "guideNumber": "12",
+      "slot": 7,
+      "publicLabel": 35,
+      "revision": "abccfe76-e59e-4cd3-bf98-28817bd57aa8"
+    },
+    {
+      "guideNumber": "15.a",
+      "slot": 6,
+      "publicLabel": 46,
+      "revision": "82bb61d9-2e94-4470-942f-7005f77e9ab7"
+    },
+    {
+      "guideNumber": "15.a",
+      "slot": 7,
+      "publicLabel": 43,
+      "revision": "abccfe76-e59e-4cd3-bf98-28817bd57aa8"
+    },
+    {
+      "guideNumber": "23",
+      "slot": 6,
+      "publicLabel": 12,
+      "revision": "82bb61d9-2e94-4470-942f-7005f77e9ab7"
+    },
+    {
+      "guideNumber": "23",
+      "slot": 7,
+      "publicLabel": 8,
+      "revision": "abccfe76-e59e-4cd3-bf98-28817bd57aa8"
+    },
+    {
+      "guideNumber": "24",
+      "slot": 6,
+      "publicLabel": 20,
+      "revision": "82bb61d9-2e94-4470-942f-7005f77e9ab7"
+    },
+    {
+      "guideNumber": "24",
+      "slot": 7,
+      "publicLabel": 14,
+      "revision": "abccfe76-e59e-4cd3-bf98-28817bd57aa8"
+    },
+    {
+      "guideNumber": "25",
+      "slot": 6,
+      "publicLabel": 16,
+      "revision": "82bb61d9-2e94-4470-942f-7005f77e9ab7"
+    },
+    {
+      "guideNumber": "25",
+      "slot": 7,
+      "publicLabel": 18,
+      "revision": "abccfe76-e59e-4cd3-bf98-28817bd57aa8"
+    }
+  ],
+  "sameRequestWrongSourceSha256": "delivery_not_current",
+  "sourceFields": {
+    "identified": 102,
+    "delivered": 87,
+    "fullyCheckedOnNumberedViews": 21
+  },
+  "proofs": {
+    "before": 112,
+    "after": 114,
+    "attached": 2,
+    "selected": 10,
+    "rows": [
+      {
+        "guideNumber": "24",
+        "slot": 6,
+        "status": "attached",
+        "reason": null,
+        "proofId": "534355ad-1b85-56cc-b973-cfb60c660e7c",
+        "publishedRevision": "82bb61d9-2e94-4470-942f-7005f77e9ab7",
+        "payloadSha256": "c7b2eedaae958d24f7bfd7c5dd8ba064d3c7b6c3512fc1a9506f6203eaab015a",
+        "publicCardSha256": "be1605e73629913b5a73331c2afc47493ee76a3a065fdc9d7735b9e4edd69f00",
+        "renderedInkError": 3.728,
+        "nativePassed": true
+      },
+      {
+        "guideNumber": "24",
+        "slot": 7,
+        "status": "comparison_failed",
+        "reason": "Projected, prepared or published background differs from the frozen source photograph"
+      },
+      {
+        "guideNumber": "5",
+        "slot": 6,
+        "status": "attached",
+        "reason": null,
+        "proofId": "7691ae6b-0c08-5b17-9def-20ea98233153",
+        "publishedRevision": "82bb61d9-2e94-4470-942f-7005f77e9ab7",
+        "payloadSha256": "e6157dd78fd6d0b4e35a90d6ab49b5415e2972e1f8c70c7a172abf737b766e14",
+        "publicCardSha256": "d2647e40ec791d809f9b6894f72fab34de35b9875495a3623ae836b5ebe45c07",
+        "renderedInkError": 3.932,
+        "nativePassed": true
+      },
+      {
+        "guideNumber": "12",
+        "slot": 6,
+        "status": "comparison_failed",
+        "reason": "Frozen source marking checks failed for gradeRemoved"
+      },
+      {
+        "guideNumber": "23",
+        "slot": 6,
+        "status": "comparison_failed",
+        "reason": "Frozen printed grade has insufficient distinguishable ink"
+      },
+      {
+        "guideNumber": "25",
+        "slot": 6,
+        "status": "comparison_failed",
+        "reason": "Frozen source marking checks failed for gradeRemoved"
+      },
+      {
+        "guideNumber": "5",
+        "slot": 7,
+        "status": "comparison_failed",
+        "reason": "Projected, prepared or published background differs from the frozen source photograph"
+      },
+      {
+        "guideNumber": "12",
+        "slot": 7,
+        "status": "comparison_failed",
+        "reason": "Projected, prepared or published background differs from the frozen source photograph"
+      },
+      {
+        "guideNumber": "23",
+        "slot": 7,
+        "status": "comparison_failed",
+        "reason": "Projected, prepared or published background differs from the frozen source photograph"
+      },
+      {
+        "guideNumber": "25",
+        "slot": 7,
+        "status": "comparison_failed",
+        "reason": "Projected, prepared or published background differs from the frozen source photograph"
+      }
+    ]
+  },
+  "remainingHolds": {
+    "photo6": "The verifier counted printed grade ink on 12 and 25 after rendering, and could not distinguish the original grade on 23 at width 1000.",
+    "photo7": "All five stopped at the whole-frame image difference limit before the grade check. Prior pixel readings include a genuine surviving b on Tomatada.",
+    "repeat": "Both selections ended with unresolved views. A process restart returned that saved result and wrote no duplicate. This run contains no successful whole-selection restart."
+  },
+  "unchangedAcrossFirstAndSecondAttempts": {
+    "editions": 3,
+    "ownerEnvelopes": 801,
+    "nativeRevisions": 421,
+    "sourceJobs": 464,
+    "modelAttempts": 0
+  },
+  "localTests": {
+    "passed": 29,
+    "skipped": 1,
+    "reason": "The repository retains its full archive control behind a separate test environment. The registered service trial used the actual private receiver."
+  },
+  "trialInfrastructure": {
+    "firstAttempt": "Stopped before any private service started. ext4 had allocated 53,248 more physical bytes since shutdown with identical PostgreSQL control hash, inode, logical file size and mount. The next preflight kept those identity checks and bounded physical block drift to one MiB.",
+    "closedPeers": 6,
+    "durationSeconds": 122.07,
+    "allocatedGrowth": 299008,
+    "durableStoppedControl": "7ca9604c2b977d9d2e4f81ace69751bb186313b1cb6df3a4079cc09d611562cc"
+  },
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-authenticated-public-verifier-2026-12-04.tar.gz",
+    "sha256": "995212f35ae2b31659cc0aa892e475870e98c3ad1fa0a2982a2b9536d38e7027",
+    "bytes": 1458818,
+    "members": 57,
+    "memberManifestSha256": "f19732e658e43c2c252a581def3c7fce1880d0fe6570ff542087a3ae7261cd83",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}
