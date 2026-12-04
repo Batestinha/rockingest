@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import sqlite3
@@ -264,7 +265,7 @@ def capture_targets(db,row,items,now,seed,samples):
             # Avoid requesting the same unresolved field on every persisted inventory replay.
             if kind=='sample' and not samples:
                 continue
-            location = {key:reading[key] for key in ('column','label','line','byteSpan','box','printedLabel')
+            location = {key:reading[key] for key in ('column','label','line','byteSpan','box','printedLabel','entryLine','omission')
                         if reading.get(key) is not None}
             location['captureItemKey'] = item['key']
             location['accountingKey'] = reading['key']
@@ -272,6 +273,9 @@ def capture_targets(db,row,items,now,seed,samples):
                 location['language'] = language
             if location.get('printedLabel') is not None:
                 location['printedLabel'] = str(location['printedLabel'])
+            if field=='documentaryAttribution':
+                companions,overflow = documentary_context(item,items)
+                location.update(companionItemKeys=companions,companionTruncated=overflow)
             ident = reading.get('subject') or item
             source = {**ident,'editionSha256':item['editionSha256'],
                       'source':{'page':locator.get('page'),'slot':reading.get('slot') or item.get('slot'),
@@ -289,10 +293,34 @@ def capture_targets(db,row,items,now,seed,samples):
             families.setdefault(family,[]).append(case)
     # Bound one poll's extra targets while representing each available field.
     # An unselected placement remains accounted for, with its exact reason.
-    for (kind,_),cases in sorted(families.items()):
+    for (kind,field),cases in sorted(families.items()):
         chosen = sorted(cases,key=lambda case:protocol.digest([seed,case['targetKey']]))
-        for case in chosen[:(samples if kind=='sample' else max(1,samples))]:
+        semantic_all = field in protocol.SEMANTIC and field not in protocol.PDF_FIELDS
+        for case in chosen if semantic_all else chosen[:(samples if kind=='sample' else max(1,samples))]:
             target(db,case,now)
+
+
+def documentary_context(item,items):
+    """Offer exact name candidates without declaring one the correct answer."""
+    caption=protocol.normalized(item.get('caption') or '')
+    caption=re.split(r'(?:foto(?:grafia)? (?:de|por)|photo(?:graph)? by|photo credit:)',caption,maxsplit=1)[0]
+    matches = {}
+    peers = []
+    for other in items:
+        if other['key']==item['key']:
+            continue
+        if other['kind']=='gallery' and item.get('slot')==other.get('slot') and item.get('slug') and (
+                item['slug'],item.get('binding'))==(other.get('slug'),other.get('binding')):
+            peers.append(other['key'])
+        if other['kind']!='tableRow' or not other.get('name'):
+            continue
+        name=protocol.normalized(other['name'])
+        if name and re.search(r'(?<!\w)'+re.escape(name)+r'(?!\w)',caption):
+            identity=(other.get('place'),other.get('number'),name, (other.get('locator') or {}).get('language'))
+            matches.setdefault(identity,[]).append(other['key'])
+    named=[key for found in matches.values() for key in found]
+    combined=[*sorted(peers),*sorted(named)]
+    return combined[:4],len(combined)>4
 
 
 def capture_rows(db,row,kinds):
@@ -353,7 +381,8 @@ def selection(db,row,case):
             return [],'source_accounting_target_no_longer_current'
         # Use the signed exact placement. Never substitute another language row,
         # PDF page or photo merely because its route number or slot agrees.
-        matches = direct
+        selected = set(location.get('companionItemKeys',[]))
+        matches = [*direct,*(item for item in capture if item['key'] in selected)]
     if not data and not matches:
         # The sample's subject can be unknown to captured tables (e.g. a
         # completed PDF with a page number absent from its older item summary).
@@ -369,10 +398,10 @@ def selection(db,row,case):
         prose.sort(key=lambda item:(place not in protocol.normalized(' '.join([item['text'],*item.get('headings',[])])),
                                    -len(item['text']),item['key']))
     already = []
-    for item in [*matches[:2],*galleries[:2]]:
+    for item in [*matches[:5 if case['field']=='documentaryAttribution' else 2],*galleries[:2]]:
         already.extend((item['key'],ref['id']) for ref in item['evidence'])
     context = [(item['key'],ref['id']) for item in prose[:2] for ref in item['evidence']] if not capture_key else []
-    if case['field'] in protocol.VISUAL:
+    if case['field'] in (protocol.VISUAL|{'photoMembership'}):
         sparse = read_refs(db,row,[*already,*context,*own])
         sparse.sort(key=lambda ref:{'source-preview':0,'source-crop':1,'page-image':2,'capture-block':3,
                                     'page-text':4,'captured-dom':5}.get(ref['kind'],6))
@@ -429,7 +458,10 @@ def fair_target(db,now):
          WHERE p.next_at<=? AND p.result_key IS NULL AND p.runs<3 AND s.status='active'
          ORDER BY (SELECT coalesce(max(other.last_attempt),0) FROM proposal_targets other
                    WHERE (other.source,other.edition,other.section)=(p.source,p.edition,p.section)),
-                  p.last_attempt IS NOT NULL,p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,)).fetchone()
+                  p.last_attempt IS NOT NULL,
+                  json_extract(p.case_json,'$.field') NOT IN ('captionName','photoMembership','documentaryAttribution',
+                      'panelHeading','printedKey','pdfName','pdfGrade','pdfDescription','pdfSourceOmission'),
+                  p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,)).fetchone()
 
 
 def run_one(db,broker,now,interval):

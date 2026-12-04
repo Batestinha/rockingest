@@ -157,6 +157,43 @@ def gallery_rows(archive,inventory,page):
     return recovered_gallery(path,(metadata.st_size,metadata.st_mtime_ns,metadata.st_ino),inventory)
 
 
+def publisher_rows(archive,page,record):
+    from .web_sector_reading import published_rows
+
+    browser = page.get('coverage',{}).get('browser',{})
+    declared = record.get('coverage',{}).get('browser',{})
+    sources = browser.get('datasets') or []
+    if not sources or len(sources)>24 or sources!=declared.get('datasets'):
+        return {}
+    refs = {item.get('blob') for item in sources}
+    if not all(sha(ref) for ref in refs):
+        return {}
+    budget = 8*1024**2
+    data = []
+    for ref in sorted(refs):
+        body = member_bytes(archive,'sha256/'+ref,budget)
+        budget -= len(body)
+        data.append((ref,json.loads(body)))
+    return published_rows(data)
+
+
+def publisher_binding(item,rows):
+    from .web_sector_reading import CATALOGUE_FIELDS
+
+    if item.get('kind')!='tableRow' or not item.get('cells'):
+        return None
+    cells = {c['label']:c['text'] for c in item['cells']}
+    if len(cells)!=len(item['cells']) or not CATALOGUE_FIELDS.keys()<=cells.keys():
+        return None
+    matches = [proof for values,proof in rows.get((item.get('place'),item.get('number')),())
+               if all(cells[k]==values[k].strip() for k in CATALOGUE_FIELDS)]
+    identities = {(p['collection'],p['sourceSectorId'],p['sourceRowId']) for p in matches}
+    if len(identities)!=1:
+        return None
+    proof = dict(zip(('collection','sourceSectorId','sourceRowId'),next(iter(identities)),strict=True))
+    return {**proof,'datasetShas':sorted({p['datasetSha256'] for p in matches})}
+
+
 def website(edition,section):
     path = blobs.path(edition['original_blob'])
     marker = stat(path)
@@ -173,6 +210,10 @@ def website_capture(edition,section,path,archive_marker):
             if record.get('alias') or not same_sector(record['url'],section):
                 continue
             inventory,page = document(archive,record)
+            try:
+                publisher = publisher_rows(archive,page,record)
+            except (HTTPException,OSError,ValueError,TypeError,KeyError,AttributeError):
+                publisher = {}
             try:
                 recovered = gallery_rows(archive,inventory,page)
             except (HTTPException,OSError,ValueError,TypeError,KeyError):
@@ -197,6 +238,10 @@ def website_capture(edition,section,path,archive_marker):
                                          'representation':{'frame':'full-original','maximumEdge':1280}})
                     report['originalStatus'] = 'bound' if original else ('capture_original_ambiguous' if matches else 'capture_original_not_retained')
                 entry = {'key':key,'kind':kind,'locator':loc,'originalSha256':original,**report}
+                if proof:=publisher_binding(entry,publisher):
+                    entry['publisherRecord'] = proof
+                    entry['publisherLanguageGroup'] = next((alt['url'] for alt in page.get('alternates',[])
+                                                             if alt.get('language')=='x-default'),None)
                 result.append((entry,evidence))
                 if len(result)>MAX_ITEMS:
                     raise HTTPException(422,'coverage_item_limit')

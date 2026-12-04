@@ -83,6 +83,7 @@ class Accounting(unittest.TestCase):
         report=accounting.account(item,scoped([item],data),False)['accounting']
         self.assertEqual([(r['field'],r['status']) for r in report], [
             ('attachment','read'),('photoCaption','read'),('photoCaption','coverage_hold'),('photoCaption','coverage_hold'),
+            ('captionName','read'),('photoMembership','read'),('captionName','coverage_hold'),('photoMembership','coverage_hold'),
             ('galleryTitle','coverage_hold'),('panel','read'),('printedKey','parked')])
         self.assertEqual(report[-1]['printedLabel'],'8')
         for change in ({'originalSha256':'f'*64},{'slot':3},{'locator':{**CITE,'block':'foreign'}}):
@@ -168,3 +169,55 @@ class Accounting(unittest.TestCase):
             self.assertEqual(raw[slice(*reading['byteSpan'])].decode().strip(),current)
             self.assertEqual(len([r for r in result if r['field']=='panel']),len(regions))
             accounting.native_lines.cache_clear()
+
+    def test_native_row_key_survives_reenumeration_and_cross_language_requires_dataset_proof(self):
+        publisher={'collection':'SectorTable','sourceSectorId':'sector','sourceRowId':'r-7','datasetSha256':'4'*64}
+        primary={'kind':'tableRow','key':'pt','locator':{**CITE,'language':'pt','block':'regenerated'},
+                 'cells':[{'column':1,'label':'Grade','text':'?','status':'captured'},
+                          {'column':2,'label':'Bolt Conditions','text':'Unknown','status':'captured'}],
+                 'publisherRecord':{**publisher,'datasetShas':['4'*64]},'publisherLanguageGroup':'group'}
+        peer={**primary,'key':'en','locator':{**CITE,'language':'en','sourceSha256':'b'*64,'block':'different'},
+              'publisherRecord':{**publisher,'datasetShas':['5'*64]}}
+        readings=[fact('grade','source_table_grade','?',publisher=publisher),
+                  fact('equip','equipment_condition','Bolt Conditions: Unknown',publisher=publisher)]
+        idx=scoped([primary,peer],{},readings)
+        one=accounting.account(primary,idx,False)['accounting']
+        other=accounting.account(peer,idx,False)['accounting']
+        self.assertEqual([r['reason'] for r in one],['native_witness_current_cell_reading']*2)
+        self.assertEqual([r['reason'] for r in other],['independent_publisher_language_counterpart']*2)
+        self.assertEqual(one[0]['details']['meaning'],'printed_grade_uncertain')
+        self.assertEqual(one[1]['details']['meaning'],'printed_equipment_condition_unknown')
+        duplicate={**peer,'key':'another'}
+        negative=accounting.account(peer,scoped([primary,peer,duplicate],{},readings),False)['accounting']
+        self.assertTrue(all(r['status']=='coverage_hold' for r in negative))
+        alien={**peer,'publisherRecord':{**peer['publisherRecord'],'sourceRowId':'looks the same'}}
+        negative=accounting.account(alien,scoped([primary,alien],{},readings),False)['accounting']
+        self.assertTrue(all(r['status']=='coverage_hold' for r in negative))
+
+    @unittest.skipUnless(os.environ.get('GUIDE_ESP_FACTS') and os.environ.get('GUIDE_CAPTURE_ESPINHACO'),
+                         'requires the ordinary exported current facts and retained archive')
+    def test_actual_espinhaco_current_facts_survive_regenerated_inventory_ids(self):
+        raw=json.loads(Path(os.environ['GUIDE_ESP_FACTS']).read_bytes())
+        with patch.object(capture.blobs,'path',return_value=Path(os.environ['GUIDE_CAPTURE_ESPINHACO'])):
+            items=[item for item,_ in capture.website({'id':'real','original_blob':'fixture'},
+                'https://www.cabodaroca.pt/sectores/espinhaco')]
+        facts=[]
+        for r in raw:
+            loc=r['citation']['locator']
+            facts.append(fact(r['id'],r['field'],r['value'],subject=r['subject_key'],block=loc.get('sourceBlock'),
+                publisher=loc.get('publisherRecord'),source_column=loc.get('sourceColumn'),photo=loc.get('documentaryPhoto')))
+        index=scoped(items,{},facts)
+        counts=Counter()
+        unknown=[]
+        for item in items:
+            if item['kind']!='tableRow':
+                continue
+            accounted=accounting.account(item,index,False)['accounting']
+            counts.update((item['locator']['language'],r['status'],r['reason']) for r in accounted)
+            grade=next(cell for cell in item['cells'] if cell['label']=='Grade')
+            if grade['text']=='?':
+                unknown.append(next(r for r in accounted if r['field']=='grade'))
+        self.assertGreater(counts['pt','read','native_witness_current_cell_reading'],1000)
+        self.assertGreater(counts['en','read','independent_publisher_language_counterpart'],900)
+        self.assertEqual(len(unknown),22)
+        self.assertTrue(all(r['status']!='ignore' and r['details']['meaning']=='printed_grade_uncertain' for r in unknown))

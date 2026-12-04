@@ -6,6 +6,7 @@ from fastapi import HTTPException
 
 from .db import digest
 from .guide_observer_evidence import MAX_TEXT, read_blob, sha
+from .guide_proposal_semantics import located_caption_rows, pdf_fields
 
 MAX_FACTS = 8192
 MAX_PLACEMENTS = 80
@@ -50,6 +51,59 @@ def exact_cell(label,value,fact):
     return fact['column'] in (None,label) and fact['value']==value
 
 
+def native_key(locator):
+    complete=block_key(locator)
+    if not complete or not locator.get('domPath') or not sha(locator.get('stateSha256')) or type(locator.get('stateRow')) is not int:
+        return None
+    return (complete[0],complete[1],*complete[3:])
+
+
+def publisher_id(record):
+    if not isinstance(record,dict):
+        return None
+    identity=tuple(record.get(k) for k in ('collection','sourceSectorId','sourceRowId'))
+    return identity if all(isinstance(value,str) and value for value in identity) else None
+
+
+def verified_publisher(item,record):
+    proof=item.get('publisherRecord')
+    identity=publisher_id(proof)
+    return bool(identity and identity==publisher_id(record) and record.get('datasetSha256') in proof['datasetShas'])
+
+
+def belongs_to_cell(fact,label):
+    field=FIELDS[label][1]
+    return (fact['field']==field and fact['column'] in (None,label)
+            and (field!='equipment_condition' or
+                 isinstance(fact['value'],str) and fact['value'].startswith(f'{label}: ')))
+
+
+def row_facts(item,index):
+    source=item['locator']
+    exact=index['blocks'].get(block_key(source),())
+    native=native_key(source)
+    if exact:
+        yield exact,'exact_current_cell_reading'
+    if native and index['native_rows'][native]==1:
+        corroborated=[f for f in index['native_facts'].get(native,()) if verified_publisher(item,f['publisher'])]
+        if corroborated:
+            yield corroborated,'native_witness_current_cell_reading'
+    group=item.get('publisherLanguageGroup')
+    identity=publisher_id(item.get('publisherRecord'))
+    if group and identity and native and index['native_rows'][native]==1 and source.get('language'):
+        peers=index['publisher_rows'].get((group,identity),())
+        languages=Counter(peer['locator'].get('language') for peer in peers)
+        if languages and all(lang and count==1 for lang,count in languages.items()):
+            for peer in peers:
+                if peer['key']==item['key']:
+                    continue
+                other=native_key(peer['locator'])
+                if other and index['native_rows'][other]==1:
+                    proven=[f for f in index['native_facts'].get(other,()) if verified_publisher(peer,f['publisher'])]
+                    if proven:
+                        yield proven,'independent_publisher_language_counterpart'
+
+
 def table(item,index):
     if not item.get('cells'):
         return [disposition(item,'sourceCoverage','coverage_hold','capture_table_cells_unverified')]
@@ -57,34 +111,41 @@ def table(item,index):
     rows = index['rows'].get(key,())
     row = rows[0] if len(rows)==1 else {}
     field_holds = {hold.get('element') for hold in row.get('pendingWork',[])}
-    facts = index['blocks'].get(key,())
-    selected = {fact['subject'] for fact in facts}
-    if row.get('subjectId'):
-        selected.add(str(row['subjectId']))
+    candidates = list(row_facts(item,index))
     columns = Counter(c['label'] for c in item['cells'])
     result = []
     for cell in item['cells']:
         label,value = cell['label'],cell['text']
         field = FIELDS.get(label,('sourceCoverage',None))[0]
         location = {'column':cell['column'],'label':label}
+        if field=='grade' and value and value.strip().startswith('?'):
+            location['details'] = {'meaning':'printed_grade_uncertain'}
+        if field=='equipment' and value and value.strip().casefold()=='unknown':
+            location['details'] = {'meaning':'printed_equipment_condition_unknown'}
         if cell['status']!='captured':
             status,reason = 'coverage_hold','captured_cell_text_unavailable'
         elif not value or not value.strip():
             status,reason = 'ignore','printed_cell_blank'
-        elif field!='printedNumber' and value.strip() in ('?','—','-','–'):
+        elif field not in ('printedNumber','grade') and value.strip() in ('?','—','-','–'):
             status,reason = 'ignore','printed_cell_placeholder'
         elif not label or columns[label]>1:
             status,reason = 'coverage_hold','captured_column_unlabelled_or_repeated'
         elif label not in FIELDS:
             status,reason = 'coverage_hold','reader_column_not_mapped'
-        elif len(selected)>1 or len(rows)>1:
+        elif len(rows)>1:
             status,reason = 'coverage_hold','reading_row_subject_ambiguous'
         else:
-            matches = sorted({f['id'] for f in facts if exact_cell(label,value,f)})
-            alternatives = [f for f in facts if f['field']==FIELDS[label][1] and f['column'] in (None,label)
-                            and (field!='equipment' or isinstance(f['value'],str) and f['value'].startswith(f'{label}: '))]
+            per_cell = [(reason,[f for f in facts if belongs_to_cell(f,label)]) for facts,reason in candidates]
+            source_reason,alternatives=next(((reason,facts) for reason,facts in per_cell if facts),(None,[]))
+            subjects={f['subject'] for f in alternatives}
+            if row.get('subjectId'):
+                subjects.add(str(row['subjectId']))
+            matches = sorted({f['id'] for f in alternatives if exact_cell(label,value,f)})
+            if len(subjects)>1:
+                result.append(disposition(item,field,'coverage_hold','reading_row_subject_ambiguous',**location))
+                continue
             if len(matches)==1 and len(alternatives)==1:
-                result.append(disposition(item,field,'read','exact_current_cell_reading',**location,readingIds=matches))
+                result.append(disposition(item,field,'read',source_reason,**location,readingIds=matches))
                 continue
             if matches or alternatives:
                 status,reason = 'coverage_hold','conflicting_current_cell_reading'
@@ -124,6 +185,14 @@ def source_placements(entries,inventory):
                            'code':issue.get('code') or 'source_placement_unresolved'}
                 # The observed OCR string can change without changing this source placement.
                 keys[anchor][digest(reading)] = reading
+                panels = issue.get('panels') or ([issue] if issue.get('panelId') else [])
+                heading = (issue.get('coverageScope') or {}).get('printedHeading') or {}
+                for panel in panels:
+                    if box:=panel.get('panelBox'):
+                        item = {'field':'panelHeading','slot':issue['slot'],'panelId':panel.get('panelId'),
+                                'box':heading.get('box') if len(panels)==1 and heading.get('box') else box,
+                                'printedLabel':None,'code':'historical_panel_heading_unchecked'}
+                        keys[anchor][digest(item)] = item
     return views,keys
 
 
@@ -162,6 +231,23 @@ def gallery(item,index):
                 readingIds=sorted({v['id'] for v in bound if v['id']})))
         if len(item['caption'].splitlines())>MAX_PLACEMENTS:
             result.append(disposition(item,'photoCaption','coverage_hold','caption_line_accounting_limit',slot=slot))
+    if item['status']=='captured' and item['caption'].strip():
+        entries = located_caption_rows(item['caption'])
+        for printed in entries[:MAX_PLACEMENTS]:
+            valid = [v for v in views if v['quote']==printed['quote']]
+            for field in ('captionName','photoMembership'):
+                result.append(disposition(item,field,'read' if valid else 'coverage_hold',
+                    'numbered_caption_reading_present' if valid else 'numbered_caption_binding_not_recorded',
+                    slot=slot,line=printed['line'],printedLabel=printed['label'],
+                    subject={'number':printed['label']},readingIds=sorted({v['id'] for v in valid if v['id']})))
+        if not entries:
+            # Even scene-only captions can yield a documented unassigned result.
+            # Ambiguous numbered rows never enter the documentary classifier.
+            from .web_sector_reading import caption_rows
+            if not any(caption_rows(item['caption'])):
+                result.append(disposition(item,'documentaryAttribution','read' if docs else 'coverage_hold',
+                    'documentary_caption_has_current_binding' if docs else 'documentary_caption_not_attributed',
+                    slot=slot,readingIds=sorted({r['id'] for r in docs})))
     if item.get('title'):
         result.append(disposition(item,'galleryTitle','coverage_hold','published_gallery_title_not_independently_bound',slot=slot))
     elif item.get('title')=='':
@@ -237,6 +323,15 @@ def pdf(item,index):
                     'unique_pdf_native_line_cited_in_current_fact' if matched else
                     'pdf_native_line_not_bound_to_current_reading' if text else 'pdf_native_text_line_blank',
                     line=line,byteSpan=span,readingIds=matched))
+            if not truncated:
+                for reading in pdf_fields(lines):
+                    field,quote=reading['field'],reading['quote']
+                    accepted={'pdfGrade':'grade','pdfName':'name','pdfDescription':'description'}.get(field)
+                    matched=sorted(index['pdf_fields'].get((locator['pageId'],ref,quote,accepted,reading['value']),())) if counts[quote]==1 else []
+                    loc={key:reading[key] for key in ('entryLine','line','byteSpan','subject','omission') if reading[key] is not None}
+                    result.append(disposition(item,field,'read' if matched else 'coverage_hold',
+                        'scoped_pdf_entry_reading_retained' if matched else 'native_pdf_entry_reading_unchecked',**loc,
+                        readingIds=matched, details={'meaning':'printed_grade_uncertain'} if reading['uncertain'] else {}))
             if truncated:
                 result.append(disposition(item,'pageLiteral','coverage_hold','pdf_native_line_accounting_limit'))
     regions = meta['regions']
@@ -269,6 +364,7 @@ def current_inputs(db,edition,inventory,found):
     facts = db.execute("""SELECT f.field,f.value,r.id,r.payload->>'sourceSubjectId' AS subject,
            f.citation->>'pageId' AS page_id,f.citation->>'sourceText' AS quote,
            f.citation#>'{locator,sourceBlock}' AS block,f.citation#>>'{locator,sourceColumn}' AS source_column,
+           f.citation#>'{locator,publisherRecord}' AS publisher,
            f.citation#>>'{locator,sourceSha256}' AS text_sha,f.citation#>'{locator,documentaryPhoto}' AS photo
        FROM facts f JOIN source_fact_revisions r ON r.id=f.delivery_revision_id AND r.fact_id=f.id
        WHERE f.version_id=%s AND f.ready AND NOT f.removed AND NOT f.superseded AND NOT f.uncertain
@@ -281,7 +377,12 @@ def current_inputs(db,edition,inventory,found):
        ORDER BY r.id LIMIT %s""",(edition['id'],str(edition['id']),pdf_input,urls,urls,MAX_FACTS+1)).fetchall()
     limit = len(facts)>MAX_FACTS
     index = {name:defaultdict(dict if name=='quotes' else list)
-             for name in ('rows','blocks','documentary','quotes','panels')}
+             for name in ('rows','blocks','documentary','quotes','panels','pdf_fields','native_facts','publisher_rows')}
+    table_rows=[item for item,_ in found if item['kind']=='tableRow']
+    index['native_rows']=Counter(native_key(item['locator']) for item in table_rows)
+    for item in table_rows:
+        if (group:=item.get('publisherLanguageGroup')) and (identity:=publisher_id(item.get('publisherRecord'))):
+            index['publisher_rows'][group,identity].append(item)
     index['views'],index['keys'] = source_placements(entries,data)
     for row in entries:
         if key := block_key(row.get('source')):
@@ -289,14 +390,20 @@ def current_inputs(db,edition,inventory,found):
     for f in facts[:MAX_FACTS]:
         identity = str(f['id'])
         if key := block_key(f['block']):
-            index['blocks'][key].append({'id':identity,'field':f['field'],'value':f['value'],'column':f['source_column'],
-                                         'subject':f['subject']})
+            reading={'id':identity,'field':f['field'],'value':f['value'],'column':f['source_column'],
+                     'subject':f['subject'],'publisher':f.get('publisher')}
+            index['blocks'][key].append(reading)
+            if native:=native_key(f['block']):
+                index['native_facts'][native].append(reading)
         if proof := f['photo']:
             for placement in proof.get('placements',[]):
                 if key := view_key(placement.get('citation'),proof.get('slot'),proof.get('originalSha256')):
                     index['documentary'][key].append({'id':identity,'caption':placement.get('caption')})
         if pdf_input and sha(f['text_sha']) and (quote := f['quote']):
             index['quotes'][f['page_id'],f['text_sha']].setdefault(quote,set()).add(identity)
+            if isinstance(f['value'],str):
+                key=f['page_id'],f['text_sha'],quote,f['field'],f['value']
+                index['pdf_fields'][key].append(identity)
     traces = {v['traceRequirementId']:v for row in entries for v in row.get('appearances',[])
               if v.get('traceRequirementId') and v.get('trace')=='verified'} if pdf_input else {}
     if traces:

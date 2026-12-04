@@ -527,7 +527,9 @@ def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evi
             raise HTTPException(404, 'guide_observer_evidence_unknown')
         verify_receipt(db,edition,value)
         data,mime,source_digest = evidence_bytes(db,row,value['evidence'])
+    spec=value['evidence']
+    location={f'X-Evidence-{key.capitalize()}':str(spec[key]) for key in ('page','slot') if type(spec.get(key)) is int}
     return Response(data,media_type=mime,headers={'X-Evidence-Sha256':sha256(data).hexdigest(),
                     'X-Evidence-Source-Sha256':source_digest,'X-Evidence-Id':evidence_id,
                     'X-Evidence-Edition-Sha256':row['sha256'],
-                    'X-Evidence-Representation':value['evidence']['kind']})
+                    'X-Evidence-Representation':spec['kind'],**location})

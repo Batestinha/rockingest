@@ -239,3 +239,40 @@ class CaptureCases(unittest.TestCase):
         self.assertEqual(attempts,[None,predecessor])
         self.assertEqual([r['status'] for r in proposals.export(self.db,0,10)['records']],
                          ['provider_structured_output_invalid','literal_supported'])
+
+    def test_typed_caption_and_documentary_targets_are_independently_addressable_in_cli_export(self):
+        self.store('A',page('A',A,[]))
+        # Two caption numbers use the same picture and distinct literal rows.
+        first={'kind':'gallery','key':'a'*64,'slot':2,'caption':'1 One\n2 Two','locator':{'language':'pt'},
+               'evidence':[signed('numbered','capture-block'),signed('marked','source-preview',slot=2)],
+               'accounting':[{'key':protocol.digest([field,number]),'field':field,'status':'coverage_hold',
+                              'reason':'source_reading_unchecked','subject':{'number':str(number)},'line':number,'slot':2}
+                             for field in ('captionName','photoMembership') for number in (1,2)]}
+        photo={'kind':'gallery','key':'b'*64,'slot':3,'caption':'Ana climbing Far Ridge.',
+               'evidence':[signed('documentary','capture-block')],
+               'accounting':[{'key':'c'*64,'status':'coverage_hold','field':'documentaryAttribution',
+                              'reason':'not_attributed','slot':3}]}
+        named=capture_row('supported','9',place='Crag',name='Far Ridge')
+        foreign=capture_row('foreign','9',place='Crag',name='Elsewhere')
+        self.capture('A',coverage([first,photo,named,foreign]))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',1)
+        cases=[json.loads(r['case_json']) for r in self.db.execute('SELECT case_json FROM proposal_targets')]
+        self.assertEqual(len(cases),5)
+        class Broker:
+            def propose(the,case,refs):
+                keys={r['itemKey'] for r in refs}
+                if case['field']=='documentaryAttribution':
+                    self.assertEqual(keys,{photo['key'],named['key']})
+                else:
+                    self.assertEqual(keys,{first['key']})
+                return {'key':protocol.proposal_key(case,refs),'status':'partial_requires_independent_review','provider':None}
+        for tick in range(120,126):
+            proposals.run_one(self.db,Broker(),tick,30)
+        exported=subprocess.run([sys.executable,'-B','-m','rockingest_guide_observer.proposals','--state',str(self.path),
+                                 '--export'],text=True,capture_output=True,timeout=5,check=True)
+        results=json.loads(exported.stdout)['records']
+        self.assertEqual(len(results),5)
+        self.assertEqual({(r['case']['field'],r['case']['number']) for r in results},
+                         {('captionName','1'),('captionName','2'),('photoMembership','1'),('photoMembership','2'),
+                          ('documentaryAttribution',None)})

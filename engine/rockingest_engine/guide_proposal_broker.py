@@ -28,7 +28,7 @@ from climbing_ingest_worker.codex_environment import (
 from rockingest_guide_observer.__main__ import Feed, FeedError
 from rockingest_guide_observer import proposal_protocol as protocol
 
-from . import connection_health, inference_capture
+from . import connection_health, guide_proposal_semantics, inference_capture
 from .subscription_client import openai_subscription
 
 CONFIG = 'GUIDE_PROPOSAL_BROKER_CONFIG_FILE'
@@ -180,6 +180,16 @@ def acquire_evidence(config,case,refs):
         if case['field']=='pageLiteral' and kind=='pdfText':
             parts = (protocol.pdf_literal_part(raw,location) if
                      location.get('captureItemKey')==ref['itemKey'] else [])
+        if case['field'] in (guide_proposal_semantics.CAPTION_FIELDS|protocol.PDF_FIELDS):
+            if (case['field'] in protocol.PDF_FIELDS and headers.get('X-Evidence-Page')!=str(case['page'])
+                    or case['field'] in ('captionName','photoMembership') and
+                       (attributes.get('slot') if kind=='gallery' else headers.get('X-Evidence-Slot')) not in
+                       (case['slot'],str(case['slot']))):
+                skips.append({'evidenceId':ref['evidenceId'],'reason':'semantic_evidence_wrong_page_or_slot'})
+                continue
+            parts,selected = guide_proposal_semantics.selected_evidence(case,raw,kind,parts)
+            if selected and location.get('captureItemKey')==ref['itemKey']:
+                attributes['selectedSemantic']=selected
         if kind=='image' and (len(images)>=protocol.MAX_IMAGES or len(raw)>protocol.MAX_IMAGE_BYTES):
             skips.append({'evidenceId':ref['evidenceId'],'reason':'proposal_image_budget'})
             continue
@@ -210,6 +220,8 @@ def acquire_evidence(config,case,refs):
         if not skips:
             raise Refusal(409,'proposal_evidence_unavailable')
         return [],[],skips
+    if case['field']=='documentaryAttribution':
+        guide_proposal_semantics.documentary_evidence(case,result)
     return result,images,skips
 
 
