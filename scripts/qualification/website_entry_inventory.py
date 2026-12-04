@@ -1,6 +1,6 @@
 """Carry each numbered entry and its distinct gallery placements through assembly."""
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from rockingest_engine import source_appearances
 from rockingest_engine.db import digest
@@ -307,6 +307,72 @@ def inventory_composite_panels(rows, entries, plates, documents, primary):
     return unresolved
 
 
+def inventory_overlaid_keys(rows, entries, plates, documents, primary):
+    """Keep the observed key placement and numeric glyph separate from a complete path."""
+    inventory={(row["place"],row["number"],row["name"]):row for row in rows if not row.get("sourceRowKey")}
+    places={entry["place"] for entry in entries}
+    holds=[]
+    for slot,plate in plates.items():
+        photo=plate["reading"]
+        if not (key:=photo.get("overlaidKey")):
+            continue
+        gallery=plate["gallery"]
+        base={"slot":slot,"originalSha256":key["originalSha256"],"pixels":key["pixels"],
+              "recipe":key["recipe"],"imageUrl":plate["original"]["url"]}
+        sources={}
+        scopes=[]
+        for doc in documents:
+            matching=[block for block in doc["blocks"] if (item:=block.get("galleryItem")) and
+                      all(item.get(k)==gallery.get(k) for k in ("index","slug","assetUrl"))]
+            if len(matching)!=1:
+                continue
+            block,=matching
+            citation=cited(block,doc)
+            if citation.get("sourceUrl")!=doc["url"] or not citation.get("sourceSha256"):
+                continue
+            sources[doc["url"]]=citation
+            title=f" {normalized(block['galleryItem'].get('title') or '')} "
+            scopes.append({place for place in places if f" {normalized(place)} " in title})
+        base["placements"]=list(sources.values())
+        if (plate["original"]["original"]!=key["originalSha256"] or photo["pixels"]!=key["pixels"]
+                or primary not in sources or len(sources)!=len(documents)
+                or len({source["language"] for source in sources.values()})!=len(documents)):
+            holds.append({**base,"code":"overlaid_photo_key_placement_unverified"})
+            continue
+        shared=set.intersection(*scopes)
+        if len(shared)!=1 or any(scope!=shared for scope in scopes):
+            holds.append({**base,"code":"overlaid_photo_key_sector_unverified"})
+            continue
+        place,=shared
+        id_count=Counter((row["namespace"],row["label"]) for col in key["columns"] for row in col["rows"])
+        name_count=Counter(normalized(row["name"]) for col in key["columns"] for row in col["rows"])
+        for col in key["columns"]:
+            origin={**base,"columnBox":col["box"],"namespace":col.get("namespace")}
+            if col["unreadRows"]:
+                holds.append({**origin,"code":"overlaid_photo_key_rows_unreadable","rows":col["unreadRows"]})
+            for printed in col["rows"]:
+                printed_id=(printed["namespace"],printed["label"])
+                name=normalized(printed["name"])
+                matches=[entry for entry in entries if entry["place"]==place and normalized(entry["name"] or "")==name
+                         and {row["citation"]["sourceUrl"] for row in entry["table"]}==sources.keys()
+                         and (printed["namespace"]=="letter" or entry["label"]==printed["label"])]
+                if id_count[printed_id]!=1 or name_count[name]!=1 or len(matches)!=1:
+                    holds.append({**origin,"code":"overlaid_photo_key_entry_unverified","printedKeyRow":printed})
+                    continue
+                entry,=matches
+                target=inventory.get((entry["place"],entry["label"],entry["name"]))
+                if target is None:
+                    holds.append({**origin,"code":"overlaid_photo_key_entry_unverified","printedKeyRow":printed})
+                    continue
+                glyphs=[glyph for glyph in key["numerals"] if (glyph["namespace"],glyph["label"])==printed_id
+                        and glyph["pigment"]==printed["pigment"]]
+                target["appearances"].append({"slot":slot,"number":printed["label"],
+                    "quote":printed["observations"][0]["text"],"source":sources[primary],"trace":"awaiting_reader",
+                    "overlaidKey":{**origin,"printedKeyRow":printed,"catalogueCitations":[row["citation"] for row in entry["table"]],
+                                  "photoGlyphs":glyphs,**({"numeralIssue":key["numeralIssue"]} if key.get("numeralIssue") else {})}})
+    return holds
+
+
 def inventory_swatch_numerals(rows, checked, plates):
     """Bind new optical observations to the same checked entry in every captured edition."""
     entries = defaultdict(list)
@@ -368,6 +434,26 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                 if geometry:
                     view["photoHold"] = {"reason":"historical_panel_clean_background_unverified",
                                          "inputSha256":digest([basis,geometry])}
+                continue
+            if key_reading:=view.get("overlaidKey"):
+                glyphs=key_reading["photoGlyphs"]
+                visible=len(glyphs)==1
+                if visible:
+                    reason="overlaid_photo_key_stroke_unverified"
+                elif len(glyphs)>1:
+                    reason="overlaid_photo_key_glyph_ambiguous"
+                else:
+                    reason=key_reading.get("numeralIssue") or "overlaid_photo_key_glyph_unlocated"
+                issues=[{"code":reason,"originalSha256":key_reading["originalSha256"],
+                         "namespace":key_reading["namespace"],"printedKeyRow":key_reading["printedKeyRow"],
+                         "photoGlyphs":glyphs}]
+                basis={**key_reading,"source":view["source"],"subjectId":row["subjectId"]}
+                proof=source_appearances.trace(db,version,digest([key,slot,key_reading["namespace"],number]),
+                                               basis,None,issues)
+                view.update(originalSha256=basis["originalSha256"],trace="blocked",traceRequirementId=proof,
+                            visibility="visible" if visible else "unresolved",issues=issues,
+                            photoHold={"reason":"overlaid_photo_key_clean_background_unverified",
+                                       "inputSha256":digest(basis)})
                 continue
             photo=plates.get(slot,{}).get("reading",{})
             if evidence:=view.get("unregisteredPanorama"):
@@ -457,7 +543,7 @@ def record_preparations(rows, preparations):
     held={p["slot"]:p for p in preparations.get("held",[])}
     for row in rows:
         for view in row["appearances"]:
-            if view.get("panel"):
+            if view.get("panel") or view.get("overlaidKey"):
                 continue
             slot=view["slot"]
             if slot in ready:
