@@ -1,0 +1,402 @@
+{
+  "schema": "rockingest.qualification.photographed-boulder-identities.v1",
+  "scope": "The four Espinhaço guidebook climbs currently held on physical rock identity. The two measured single-number traces and the older paired-face path reference are independent of intake.",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "sector": "Espinhaço",
+  "subsector": "Moedinhas",
+  "sourcePages": [
+    {
+      "language": "pt",
+      "url": "https://www.cabodaroca.pt/sectores/espinhaco",
+      "sha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2"
+    },
+    {
+      "language": "en",
+      "url": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+      "sha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07"
+    }
+  ],
+  "climbs": {
+    "10": {
+      "slot": 12,
+      "printedFields": {
+        "#": "10",
+        "Sub Sector": "Moedinhas",
+        "Route Name": "?",
+        "Grade": "?",
+        "Quality": "0",
+        "Style": "Boulder",
+        "Type": "Boulder",
+        "Rock Type": "Granite",
+        "Opened by": "?",
+        "Date": "?",
+        "Bolt Conditions": "No bolts",
+        "Rebolted": "No"
+      },
+      "galleryTitle": "Moedinhas - travessia",
+      "galleryCaption": "10\t?\t?",
+      "originalSha256": "2f808ba5b3d8799464bd3b0109989f9c52c179167fbdaa35eeb655a3bec35423",
+      "pixels": [
+        2076,
+        1683
+      ],
+      "nativePhotographPath": [
+        [
+          663.0,
+          1218.0
+        ],
+        [
+          651.0,
+          1186
+        ],
+        [
+          647.0,
+          1162
+        ],
+        [
+          652.5,
+          1142
+        ],
+        [
+          666.0,
+          1127
+        ],
+        [
+          695.0,
+          1102
+        ],
+        [
+          724.5,
+          1073
+        ],
+        [
+          752.5,
+          1043
+        ],
+        [
+          789.0,
+          1003
+        ],
+        [
+          826.0,
+          961
+        ],
+        [
+          854.5,
+          924
+        ],
+        [
+          878.0,
+          890
+        ],
+        [
+          908.5,
+          843
+        ],
+        [
+          936.5,
+          801
+        ],
+        [
+          961.5,
+          774
+        ],
+        [
+          997.0,
+          741
+        ],
+        [
+          1017.5,
+          714
+        ],
+        [
+          1026.0,
+          682
+        ],
+        [
+          1025.0,
+          647
+        ],
+        [
+          1020.5,
+          613
+        ],
+        [
+          1017.5,
+          592
+        ]
+      ],
+      "maximumCrossThresholdErrorAt1000": 0.341,
+      "physicalObservation": "On the tilted foreground slab beside the known overhang. The photograph shows the traverse on the slab. The background landmarks on the principal boulder can be matched on another frame.",
+      "releaseEvidence": "A caption naming the foreground physical rock, or a registered view of this same climbing surface on an identified rock."
+    },
+    "11": {
+      "slot": 13,
+      "printedFields": {
+        "#": "11",
+        "Sub Sector": "Moedinhas",
+        "Route Name": "?",
+        "Grade": "?",
+        "Quality": "0",
+        "Style": "Boulder",
+        "Type": "Boulder",
+        "Rock Type": "Granite",
+        "Opened by": "João Pedro Pena",
+        "Date": "?",
+        "Bolt Conditions": "No bolts",
+        "Rebolted": "No"
+      },
+      "galleryTitle": "Moedinhas- highball",
+      "galleryCaption": "11\t?\t?",
+      "originalSha256": "c6a2e08c41d64b40dedf6cf4f0b448534a1420659091d77dc0c775bc27a6ac24",
+      "pixels": [
+        2276,
+        1698
+      ],
+      "nativePhotographPath": [
+        [
+          1087.5,
+          1138.5
+        ],
+        [
+          1090.0,
+          1108
+        ],
+        [
+          1085.0,
+          1056
+        ],
+        [
+          1078.0,
+          1007
+        ],
+        [
+          1068.0,
+          953
+        ],
+        [
+          1051.0,
+          902
+        ],
+        [
+          1026.5,
+          853
+        ],
+        [
+          999.5,
+          804
+        ],
+        [
+          975.5,
+          758
+        ],
+        [
+          956.5,
+          718
+        ],
+        [
+          938.5,
+          674
+        ],
+        [
+          925.5,
+          636
+        ],
+        [
+          908.0,
+          582
+        ],
+        [
+          892.0,
+          536
+        ],
+        [
+          877.0,
+          498
+        ],
+        [
+          858.0,
+          447
+        ]
+      ],
+      "maximumCrossThresholdErrorAt1000": 0.22,
+      "physicalObservation": "An annotated line on the face in the highball photograph. Its photograph title describes the climb.",
+      "releaseEvidence": "A source attribution of this face to a physical boulder or a match on the climbed face to a positively identified rock."
+    },
+    "12": {
+      "slot": 14,
+      "printedFields": {
+        "#": "12",
+        "Sub Sector": "Moedinhas",
+        "Route Name": "Aresta do cão",
+        "Grade": "6C",
+        "Quality": "0",
+        "Style": "Boulder",
+        "Type": "Boulder",
+        "Rock Type": "Granite",
+        "Opened by": "João Pedro Pena",
+        "Date": "?",
+        "Bolt Conditions": "No bolts",
+        "Rebolted": "No"
+      },
+      "galleryTitle": "Moedinhas - aresta de cão",
+      "galleryCaption": "12\tAresta de cão\t6C\n13\t?\t?",
+      "originalSha256": "7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9",
+      "priorMeasuredPath": {
+        "reference": "cabo-espinhaco-rocks-and-sheets-v1.json",
+        "sha256": "1ef32dcd951d3b14b8f5c455092203d8f3a721d22f29528fd5d2586b1ae7bc14",
+        "slot": 14,
+        "number": "12",
+        "measurementWidth": 1000
+      },
+      "physicalObservation": "The left of two marked climbs on the same granite edge. The table names the problem and the photograph names the edge.",
+      "releaseEvidence": "Positive evidence identifying the boulder supporting this photographed edge."
+    },
+    "13": {
+      "slot": 14,
+      "printedFields": {
+        "#": "13",
+        "Sub Sector": "Moedinhas",
+        "Route Name": "?",
+        "Grade": "?",
+        "Quality": "0",
+        "Style": "Boulder",
+        "Type": "Boulder",
+        "Rock Type": "Granite",
+        "Opened by": "?",
+        "Date": "?",
+        "Bolt Conditions": "No bolts",
+        "Rebolted": "No"
+      },
+      "galleryTitle": "Moedinhas - aresta de cão",
+      "galleryCaption": "12\tAresta de cão\t6C\n13\t?\t?",
+      "originalSha256": "7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9",
+      "priorMeasuredPath": {
+        "reference": "cabo-espinhaco-rocks-and-sheets-v1.json",
+        "sha256": "1ef32dcd951d3b14b8f5c455092203d8f3a721d22f29528fd5d2586b1ae7bc14",
+        "slot": 14,
+        "number": "13",
+        "measurementWidth": 1000
+      },
+      "physicalObservation": "The right-hand climb on the same face as number 12. Both its table name and grade are question marks.",
+      "releaseEvidence": "Positive evidence identifying the boulder supporting the same photographed edge as number 12."
+    }
+  },
+  "map": {
+    "kmlSha256": "746d18f44dea592f9abc5f4a7b7b714d7e9d7fa61215b8f5340263361a262cd8",
+    "placemark": "Boulder Moedinhas",
+    "coordinatesAsPrinted": "-9.493569,38.76982,0",
+    "scope": "One placemark lists the 23 identifiers from 1 through 19, including the decimal variants and the six climbs on the separately titled warm-up boulder.",
+    "photoComparisons": [
+      {
+        "mapPhoto": 1,
+        "mapOriginalSha256": "a4d1277048d8e198ecf3b008c13b38fee11cc1c15c566fd64bd475149acb4cca",
+        "gallery": 11,
+        "galleryOriginalSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+        "matchedTextureLandmarks": 498,
+        "coveredCellsOf16": [
+          16,
+          16
+        ],
+        "blueInkP95AtWidth1000": 0.398
+      },
+      {
+        "mapPhoto": 2,
+        "mapOriginalSha256": "ef71b374608f44dc99f1ce726774e20580a5a019262292683223b1c25d689a04",
+        "gallery": 12,
+        "galleryOriginalSha256": "2f808ba5b3d8799464bd3b0109989f9c52c179167fbdaa35eeb655a3bec35423",
+        "matchedTextureLandmarks": 533,
+        "coveredCellsOf16": [
+          16,
+          16
+        ],
+        "blueInkP95AtWidth1000": 0.418
+      },
+      {
+        "mapPhoto": 3,
+        "mapOriginalSha256": "a0b120c839bcfa28f06b82070439e41eacfaeef0c946e01a116f8daddfc7ddc3",
+        "gallery": 13,
+        "galleryOriginalSha256": "c6a2e08c41d64b40dedf6cf4f0b448534a1420659091d77dc0c775bc27a6ac24",
+        "matchedTextureLandmarks": 536,
+        "coveredCellsOf16": [
+          14,
+          14
+        ],
+        "blueInkP95AtWidth1000": 0.51
+      },
+      {
+        "mapPhoto": 4,
+        "mapOriginalSha256": "6f029702ee9cefb8c027bb72507fa9893b4317c40d8ed72359448a5a885b52ed",
+        "gallery": 14,
+        "galleryOriginalSha256": "7b6ac02f168799391d102e4934de747ff82c495791195a6b112f6d1877cba8d9",
+        "matchedTextureLandmarks": 517,
+        "coveredCellsOf16": [
+          12,
+          12
+        ],
+        "blueInkP95AtWidth1000": 0.572
+      },
+      {
+        "mapPhoto": 5,
+        "mapOriginalSha256": "a830ef81b0e1f80ef46c253caf49674cc30392496d2f2b4ba0508e3ae13a5f83",
+        "gallery": 15,
+        "galleryOriginalSha256": "60eb2fec25fcae56ded762c94c40262ecee4f86c13d0e6fb9da0ae326b767e47",
+        "matchedTextureLandmarks": 475,
+        "coveredCellsOf16": [
+          15,
+          15
+        ],
+        "blueInkP95AtWidth1000": 0.354
+      },
+      {
+        "mapPhoto": 6,
+        "mapOriginalSha256": "c297224c6b00ca3febdfbebd9ffec8fcd1553a677575c676991c459ed422f61d",
+        "gallery": 10,
+        "galleryOriginalSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+        "matchedTextureLandmarks": 429,
+        "coveredCellsOf16": [
+          16,
+          16
+        ],
+        "blueInkP95AtWidth1000": 0.479
+      },
+      {
+        "mapPhoto": 7,
+        "mapOriginalSha256": "809cb791ff8865040a9ab6765e59533e2c61a0241abef0b5093d9a4cfd72f535",
+        "gallery": 9,
+        "galleryOriginalSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+        "matchedTextureLandmarks": 430,
+        "coveredCellsOf16": [
+          15,
+          15
+        ],
+        "blueInkP95AtWidth1000": 0.586
+      }
+    ],
+    "allSevenExactPhotoPairsWithoutGps": true,
+    "crossComparisons": 49
+  },
+  "competingIdentityControl": {
+    "principalBoulderSlots": [
+      9,
+      10,
+      11
+    ],
+    "separatelyTitledWarmupSlot": 15,
+    "warmupTitle": "Moedinhas - bloco de aquecimento",
+    "registeredBackground": {
+      "slots": [
+        11,
+        12
+      ],
+      "reciprocalDistinct": 105,
+      "inliers": 66,
+      "coveredFractions": [
+        0.1222,
+        0.0689
+      ],
+      "feature": "The distinctive fissures of the overhanging rock behind route 10. The tilted slab with its blue stroke occupies the foreground."
+    }
+  },
+  "measurement": "Every map photo was registered against every frozen gallery photo 9–15. Reciprocal texture landmarks were measured outside coloured ink, then the independent blue ink was compared in both directions. The original source frames and the map copies have distinct file identities. The two single-number lines were followed from their discs to their tips and measured at three blue-pigment thresholds."
+}

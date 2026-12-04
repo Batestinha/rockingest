@@ -1,0 +1,47 @@
+{
+  "scope": "Independent check of Moedinhas 10–13 using the original bilingual guide and all seven photographs linked from its map placemark.",
+  "reference": "scripts/qualification/gold/cabo-moedinhas-four-physical-identities-v1.json",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "measuredGuidePaths": {
+    "10": 21,
+    "11": 16,
+    "12": "Original paired-face measurement on plate 14",
+    "13": "Original paired-face measurement on plate 14"
+  },
+  "mapPhotoOrderInGallerySlots": [
+    11,
+    12,
+    13,
+    14,
+    15,
+    10,
+    9
+  ],
+  "photoPairChecks": 49,
+  "sameViews": 7,
+  "minimumMatchedTextureLandmarks": 429,
+  "maximumBlueInkErrorP95AtWidth1000": 0.586,
+  "receiverStateAtAudit": {
+    "expected": 102,
+    "received": 81,
+    "fourPhysicalIdentityHolds": [
+      "Moedinhas 10",
+      "Moedinhas 11",
+      "Moedinhas 12",
+      "Moedinhas 13"
+    ],
+    "fourHeldClimbsWithVerifiedSourceTrace": 4,
+    "singleNumberPlatesWithASpecificPhysicalIdentityHold": 0,
+    "pairedFaceClimbsWithASpecificPhysicalIdentityHold": 2
+  },
+  "identification": "The map pin covers the principal boulder and a separately titled warm-up boulder. On gallery 12 the registered background is the principal overhang. Number 10 climbs a tilted slab in front of it. Number 11 has a labelled highball photo. Numbers 12 and 13 occupy the same photographed edge. The source leaves their relationship to the two established physical boulders open.",
+  "archive": {
+    "referenceSha256": "cdee867cc44ea258dfcc74f2418788445eade576d66e4c5de7d0cd442f0f30c7",
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-moedinhas-four-physical-identities-2026-12-04.tar.gz",
+    "bytes": 55174286,
+    "sha256": "47cca0f29923ad11fe5a3c63f234b957446644e1ab9f480941f38b6adabca06d",
+    "members": 33,
+    "owner": "Rockingest qualification",
+    "retention": "Retain with the measurements for this source edition and the trials that depend on them."
+  }
+}

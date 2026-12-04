@@ -332,6 +332,15 @@ wrong branch must stay unresolved. Another 49 climbs already had receipts
 and still needed verification on all expected views.
 [Station trial and retained per-climb ledger](evidence/cabo-espinhaco-station-branches-2026-12-03.json).
 
+The publisher’s Boulder Moedinhas map pin linked seven photographs. All
+seven matched gallery views, including the separately named warm-up boulder.
+On gallery 12 the principal overhang appeared behind the tilted slab that
+carried climb 10. The independent measurement followed 10 and 11 from
+their numbered starts to their tips. Climbs 12 and 13 shared a photographed
+edge. All four had verified source lines and awaited physical rock identity
+at 81 guidebook receipts.
+[Four source traces, map photographs and rock identity evidence](evidence/cabo-moedinhas-four-physical-identities-2026-12-04.json).
+
 An independent field audit compared those 76 deliveries to the bilingual
 source tables. All 76 retained the printed quality and granite rock type.
 Twenty had the source style Adventure. Rockexplorer reported unknown
