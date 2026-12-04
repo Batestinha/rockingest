@@ -5,12 +5,12 @@ import cv2
 import numpy as np
 from scipy.spatial import cKDTree
 
-from numbered_web_photo import verified_number
+from numbered_web_photo import HUES, colour_mask, verified_number
 from rockingest_engine import semantics
 from rockingest_engine.web_sector_reading import cited, normalized, place_name
 from solid_web_lines import dense_path
 from website_printed_grades import grade_key
-from website_swatch_numbers import glyph_atlas
+from website_swatch_numbers import bitmap_crops, glyph_atlas, placed_disc
 from website_wall_paint import native_paths, numbered_marks, printed_grades
 
 RECIPE = 'photographed-wall-local-correspondence-v1'
@@ -57,7 +57,7 @@ def reciprocal(a, b):
     return [(x[i],y[j]) for i,j in forward.items() if reverse.get(j)==i]
 
 
-def terrain_fit(pairs, source_width, target_width, minimum):
+def terrain_consensus(pairs, source_width, target_width, minimum):
     if len(pairs)<minimum:
         return None
     a,b=np.float32(pairs).transpose(1,0,2)
@@ -66,10 +66,17 @@ def terrain_fit(pairs, source_width, target_width, minimum):
         return None
     good=mask.ravel()!=0
     spread=np.ptp(b[good],axis=0) if good.any() else np.zeros(2)
-    if (good.sum()<minimum or np.ptp(a[good],axis=0).min()<.18*source_width or
-            spread.min()<.10*target_width or spread.max()<.17*target_width):
+    if (good.sum()<minimum or np.ptp(a[good],axis=0).min()<.18*source_width or spread.min()<.10*target_width):
         return None
     return a,b,fit,good
+
+
+def terrain_fit(pairs, source_width, target_width, minimum):
+    accepted=terrain_consensus(pairs,source_width,target_width,minimum)
+    if accepted is None:
+        return None
+    _,target,_,good=accepted
+    return accepted if np.ptp(target[good],axis=0).max()>=.17*target_width else None
 
 
 def project(points, fit):
@@ -79,14 +86,29 @@ def project(points, fit):
 def register_wall(close, wide, first, last, hull):
     af,bf=pixels(close),pixels(wide)
     initial=reciprocal(texture(close,first,1850,hull=hull),texture(wide,last,2600))
-    coarse=terrain_fit(initial,af[0],bf[0],18)
+    coarse=terrain_consensus(initial,af[0],bf[0],18)
     if not coarse:
         return None
-    _,_,fit,_=coarse
+    _,points,fit,inliers=coarse
     boundary=project(hull,fit)
     if (not np.isfinite(boundary).all() or np.ptp(boundary,axis=0).min()<.10*bf[0] or
             np.ptp(boundary,axis=0).max()>.54*bf[0]):
         return None
+    span=np.ptp(points[inliers],axis=0)
+    bootstrap=None
+    if span.max()<.17*bf[0]:
+        # A small wall can occupy a tight part of an otherwise wide frame. Use
+        # a two-dimensional texture footprint to localize a crop, then fit that
+        # crop again with the ordinary, stricter terrain gate below.
+        if not cv2.isContourConvex(boundary):
+            return None
+        area=cv2.contourArea(boundary)
+        inlier_hull=cv2.convexHull(points[inliers])
+        overlap,_=cv2.intersectConvexConvex(inlier_hull,boundary)
+        if not area or overlap<.30*area:
+            return None
+        bootstrap={'inliers':int(inliers.sum()),'correspondences':len(initial),
+                   'targetSpanPixels':span.round(2).tolist(),'wallHullCoverage':round(overlap/area,4)}
     lo=np.maximum(0,(boundary.min(0)-.048*bf).astype(int))
     hi=np.minimum(bf,(boundary.max(0)+.044*bf).astype(int))
     x,y=lo
@@ -126,8 +148,12 @@ def register_wall(close, wide, first, last, hull):
         local=(delta[ids]*weights[:,:,None]).sum(1)/weights.sum(1)[:,None]
         return project(points,fit)+local+lo,distances[:,0]/af[0]
 
-    return estimate, [*lo.tolist(),*hi.tolist()], {'coreMatches':core,'localMatches':int(good.sum()),
-        'cropPixels':[*lo.tolist(),*hi.tolist()], 'relativeCoreScale':round(float(np.ptp(source[good],axis=0).min()/af[0]),4)}
+    limits=[*lo.tolist(),*hi.tolist()]
+    evidence={'coreMatches':core,'localMatches':int(good.sum()),'cropPixels':limits,
+              'relativeCoreScale':round(float(np.ptp(source[good],axis=0).min()/af[0]),4)}
+    if bootstrap is not None:
+        evidence['bootstrap']=bootstrap
+    return estimate,limits,evidence
 
 
 def terrain_path(line, frame, estimate):
@@ -238,6 +264,36 @@ def close_paths(reading, roster):
     return marks,paths,qualified
 
 
+def photographed_disc_centre(rgb, mark, frame, hull):
+    """Measure a painted, upward-starting disc without certifying its numeral."""
+    label=mark['label']
+    colour=mark['colour']
+    if (colour not in HUES or mark.get('ocr')!=label or mark.get('glyph')!=label or
+            mark.get('singleOcr')!=label or mark.get('contourGlyph')!=label):
+        return None
+    x,y=np.rint(np.array([mark['x'],mark['y']])*frame).astype(int).tolist()
+    radius=round(mark['radiusPixels'])
+    if (not 8<=radius<=.03*frame[0] or not(radius<=x<frame[0]-radius and radius<=y<frame[1]-radius) or
+            cv2.pointPolygonTest(hull,(x,y),True)<-.11*frame[0]):
+        return None
+    crop=rgb[y-radius:y+radius+1,x-radius:x+radius+1]
+    dy,dx=np.ogrid[-radius:radius+1,-radius:radius+1]
+    distance=np.hypot(dx,dy)/radius
+    ring=(.60<=distance)&(distance<=.81)
+    paint=ring&(colour_mask(cv2.cvtColor(crop,cv2.COLOR_RGB2HSV),colour)!=0)
+    if paint.sum()<.8*ring.sum():
+        return None
+    pigment=tuple(np.rint(np.median(crop[paint],axis=0)).astype(int))
+    measured=placed_disc(rgb,pigment,x,y,radius)
+    if not measured:
+        return None
+    cx,cy,r,_,_,exits=measured
+    if (np.hypot(cx-x,cy-y)>.3*radius or len(exits)!=1 or exits[0]['outerPoint'][1]>=cy-.5*r or
+            sum(len(pieces)==len(label) for _,_,pieces in bitmap_crops(rgb,cx,cy,r))<2):
+        return None
+    return [cx,cy]
+
+
 def registered_mark(mark, predicted, gaps, competitors):
     distance=np.linalg.norm(predicted-np.asarray(mark['centre']),axis=1)
     order=distance.argsort()
@@ -259,6 +315,12 @@ def read_wall(close, wide, first, last, roster):
     if len(places)<8 or min(np.ptp(places,axis=0))<.12:
         return {},{},'close_wall_has_too_few_independent_landmarks'
     hull=cv2.convexHull(np.float32(places)*np.float32(source_size)).reshape(-1,2)
+    # Other physically located discs can frame the wall and disambiguate a
+    # neighbouring wall's mark. They never enter close_paths or certify a row.
+    situated=[point for mark in first['marks'] if mark.get('label') in roster and not marks.get(mark['label'])
+              and (point:=photographed_disc_centre(close,mark,source_size,hull)) is not None]
+    if situated:
+        hull=cv2.convexHull(np.float32([*hull,*situated])).reshape(-1,2)
     result=register_wall(close,wide,first,last,hull)
     if not result:
         return {},{},'terrain_registration_unverified'
@@ -297,6 +359,8 @@ def read_wall(close, wide, first, last, roster):
                 reason='wide_stroke_belay_or_grade_unverified'
             holds[number]={'code':reason,'candidateNumbers':sorted(set(signs))}
     marker_points=np.array([[m[0]['x'],m[0]['y']] for m in marks.values() if len(m)==1])*source_size
+    if situated:
+        marker_points=np.vstack([marker_points,situated])
     predicted,gaps=estimate(marker_points)
     claimed=[mark for mark in observed if registered_mark(mark,predicted,gaps,len(pairs))]
     return {number:{'mark':target_paths[alias]['mark'],'grade':grades[alias],'finish':target_paths[alias]['finish'],
