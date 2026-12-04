@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import time
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -29,6 +30,7 @@ MAX_ITEMS = 1200
 MAX_PAGE_BYTES = 512 * 1024
 MAX_ITEM_BYTES = 96 * 1024
 MAX_CAPABILITY = 7000
+WEBSITE_CAPABILITY_WINDOW = 4 * 60 * 60
 router = APIRouter(prefix=PREFIX)
 
 
@@ -233,7 +235,13 @@ def open_capability(request):
         key = request.state.guide_observer_grant['signingKey']
         if not sha(mac) or not hmac.compare_digest(hmac.digest(key,data,'sha256').hex(),mac):
             raise ValueError('bad signature')
-        return json.loads(data)
+        value = json.loads(data)
+        if not isinstance(value,dict):
+            raise ValueError('invalid capability')
+        expires = value.get('expiresAt')
+        if expires is not None and (type(expires) is not int or expires<=time.time()):
+            raise HTTPException(403,'guide_observer_evidence_capability_expired')
+        return value
     except (ValueError,TypeError,Base64Error):
         raise HTTPException(403,'guide_observer_evidence_capability_invalid') from None
 
@@ -242,12 +250,14 @@ def evidence_scope(row,inventory,item,evidence_ref,snapshot):
     return [str(row['source_id']),str(row['id']),row['sha256'],str(inventory),item,evidence_ref,snapshot]
 
 
-def signed_item(request,row,inventory,snapshot,item):
+def signed_item(request,row,inventory,snapshot,item,*,expires=None):
     output = dict(item)
     refs = []
     for spec in item['evidence']:
         bound = evidence_scope(row,inventory,item['key'],spec['id'],snapshot)
         value = {'scope':bound,'evidence':spec,'climbId':item.get('climbId'),'ownerReceipt':item.get('ownerReceipt')}
+        if expires is not None:
+            value['expiresAt'] = expires
         capability = sign(request,value)
         if len(capability)>MAX_CAPABILITY:
             raise HTTPException(422,'guide_observer_evidence_locator_limit')
@@ -506,11 +516,12 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
     if (offset and snapshot is None) or snapshot is not None and snapshot!=basis:
         raise HTTPException(409,'guide_observer_snapshot_changed')
     selected,size = [],0
+    expires = (int(time.time())//WEBSITE_CAPABILITY_WINDOW+2)*WEBSITE_CAPABILITY_WINDOW if row['media_type']=='application/zip' else None
     for entry,specs in found[offset:offset+limit]:
         item = account(entry,index,limited)
         selectors=[*specs,*question_evidence(item)]
         item['evidence']=[{'id':digest([entry['key'],spec]),**spec} for spec in selectors]
-        signed = signed_item(request,row,inventory,basis,item)
+        signed = signed_item(request,row,inventory,basis,item,expires=expires)
         size += len(canonical(signed))+1
         if size>MAX_PAGE_BYTES:
             if not selected:
@@ -533,9 +544,20 @@ def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evi
         if value['scope']!=evidence_scope(row,inventory,item,evidence_id,snapshot):
             raise HTTPException(404, 'guide_observer_evidence_unknown')
         verify_receipt(db,edition,value)
-        data,mime,source_digest = evidence_bytes(db,row,value['evidence'])
-    spec=value['evidence']
+        spec = value['evidence']
+        if (row['media_type']=='application/zip' and spec['kind']=='source-preview' and
+                'appearanceKey' not in spec and 'galleryProvenance' not in spec):
+            raise HTTPException(409,'coverage_gallery_evidence_stale')
+        if spec.get('galleryProvenance'):
+            from .guide_capture_coverage import current_gallery_evidence
+            if not value.get('expiresAt'):
+                raise HTTPException(403,'guide_observer_evidence_capability_invalid')
+            bound = bound_inventory(db,edition,inventory)
+            current_gallery_evidence(db,row,bound['section'],item,spec)
+        data,mime,source_digest = evidence_bytes(db,row,spec)
     location={f'X-Evidence-{key.capitalize()}':str(spec[key]) for key in ('page','slot') if type(spec.get(key)) is int}
+    if provenance:=spec.get('galleryProvenance'):
+        location['X-Evidence-Archive-Sha256'] = provenance['archiveSha256']
     return Response(data,media_type=mime,headers={'X-Evidence-Sha256':sha256(data).hexdigest(),
                     'X-Evidence-Source-Sha256':source_digest,'X-Evidence-Id':evidence_id,
                     'X-Evidence-Edition-Sha256':row['sha256'],

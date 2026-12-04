@@ -65,9 +65,11 @@ class Q:
                   (FRESH,FRESH_EDITION):ACTOR,(OUTSIDER,OUTSIDER_EDITION):uid(71)}
         if ids not in owners:
             return None
-        sha = SOURCE_SHA if ids[0] in (SOURCE,SUBMITTED) else 'a'*64
+        sha = self.test.website_sha if ids[0]==SOURCE and self.test.website_sha else (
+            SOURCE_SHA if ids[0] in (SOURCE,SUBMITTED) else 'a'*64)
         return {'id':ids[1],'source_id':ids[0],'current':ids[1]!=OLD,'sha256':sha,'original_blob':sha,
-                'actor_id':owners[ids],'parent_id':None,'capture_closed':self.test.capture_closed,'media_type':'application/pdf',
+                'actor_id':owners[ids],'parent_id':None,'capture_closed':self.test.capture_closed,
+                'media_type':'application/zip' if ids[0]==SOURCE and self.test.website_sha else 'application/pdf',
                 'retired_at':None,'inventoried':self.test.inventoried}
 
     def execute(self,sql,params=()):
@@ -83,9 +85,9 @@ class Q:
             row = self.edition(tuple(map(str,params)))
             rows = [row] if row else []
         elif 'SELECT i.section,i.inventory_id,i.updated_at' in sql:
-            rows = [{'section':'Arches','inventory_id':INVENTORY,'updated_at':datetime.now(timezone.utc)}]
+            rows = [{'section':self.test.website_section,'inventory_id':INVENTORY,'updated_at':datetime.now(timezone.utc)}]
         elif 'octet_length(u.input' in sql:
-            rows = [{'section':'Arches','basis':'f'*64,'stage':3,'count':2,'bytes':1000}] if str(params[1])==INVENTORY else []
+            rows = [{'section':self.test.website_section,'basis':'f'*64,'stage':3,'count':2,'bytes':1000}] if str(params[1])==INVENTORY else []
         elif 'SELECT 1 FROM units' in sql:
             rows = [{'exists':1}] if str(params[0])==OLD else []
         elif 'SELECT 1 FROM source_import_sections' in sql:
@@ -95,6 +97,13 @@ class Q:
             rows = [{'payload_sha256':ack['payloadSha256'],'revision':ack['revision']}]
         elif 'FROM pages p' in sql:
             rows = [{'id':uid(30),'number':5,'sha256':self.test.text_sha,'blob':self.test.text_sha,'captured_sha':self.test.text_sha}]
+        elif 'source_capture_companion' in sql:
+            assert str(params[1])==EDITION and params[0]==params[2]==self.test.website_sha
+            rows = self.test.companions
+        elif sql.startswith('SELECT input FROM units') and self.test.website_sha:
+            rows = [{'input':{'entries':[]}}]
+        elif 'FROM facts f JOIN' in sql and self.test.website_sha:
+            rows = []
         else:
             raise AssertionError(sql)
         return SimpleNamespace(fetchone=lambda:next(iter(rows),None),fetchall=lambda:rows)
@@ -113,6 +122,9 @@ class GuideObserverAPI(unittest.TestCase):
         self.enterContext(patch.dict(os.environ,{'ENGINE_GUIDE_OBSERVER_GRANT_FILE':str(grant),'ENGINE_TOKEN_FILE':str(admin),
             'ENGINE_EVIDENCE_DIR':self.temp,'ROCKINGEST_DETERMINISTIC_IMPORTS':'qualification'}))
         self.lane = 'foreground'
+        self.website_sha = None
+        self.website_section = 'Arches'
+        self.companions = []
         self.capture_closed = self.inventoried = True
         self.text_sha = blobs.put(b'Corner 6A moves right\n')
         self.original = 'd'*64
@@ -292,6 +304,78 @@ class GuideObserverAPI(unittest.TestCase):
             self.assertEqual(current['items'][0]['key'],entry['key'])
             self.assertEqual(current['items'][0]['evidence'][0]['id'],digest([entry['key'],original]))
             self.assertEqual(current['items'][0]['accounting'],[{'field':'routeLine'}])
+
+    def test_scoped_gallery_evidence_from_the_separate_registered_capture(self):
+        from rockingest_engine import guide_capture_companions
+        from test_guide_capture_coverage import SECTOR, original_capture, supplement
+
+        self.website_sha, frozen = original_capture()
+        self.website_section = SECTOR
+        companion,original = supplement(self.website_sha)
+        rival,_ = supplement(self.website_sha,color='purple')
+        self.companions = [{'sha256':companion,'sections':[SECTOR]}]
+        p = self.section+f'/{INVENTORY}'
+        response = self.get(p+'/coverage').json()
+        photos = [x for x in response['items'] if x['kind']=='gallery' and x['locator']['sourceUrl']==SECTOR]
+        found,saved = photos
+        def reopen(ref, *, selected=found, basis=response['snapshot'], capability=None):
+            return self.evidence(p+'/evidence/'+ref['id'],ref,selected['key'],basis,capability)
+        photo = next(ref for ref in found['evidence'] if ref['kind']=='source-preview')
+        frozen_ref = next(ref for ref in saved['evidence'] if ref['kind']=='source-preview')
+        from_companion = reopen(photo)
+        self.assertEqual(from_companion.status_code,200)
+        self.assertEqual(from_companion.headers['X-Evidence-Archive-Sha256'],companion)
+        self.assertEqual(from_companion.headers['X-Evidence-Edition-Sha256'],self.website_sha)
+        self.assertEqual(from_companion.headers['X-Evidence-Source-Sha256'],original)
+        from_parent = reopen(frozen_ref,selected=saved)
+        self.assertEqual((from_parent.status_code,from_parent.headers['X-Evidence-Archive-Sha256'],
+                          from_parent.headers['X-Evidence-Source-Sha256']),(200,self.website_sha,frozen))
+        altered = photo['capability'][:-1]+('1' if photo['capability'].endswith('0') else '0')
+        self.assertEqual(reopen(photo,capability=altered).status_code,403)
+        with patch.object(guide_observer.time,'time',return_value=10**11):
+            self.assertEqual(reopen(photo).json()['error'],'guide_observer_evidence_capability_expired')
+
+        # A second receipt parks this placement even before the importer can
+        # admit its ambiguous association. The old grant cannot read through it.
+        self.companions.append({'sha256':rival,'sections':[]})
+        self.assertEqual(reopen(photo).json()['error'],'coverage_gallery_evidence_stale')
+        conflict = self.get(p+'/coverage').json()
+        held = next(x for x in conflict['items'] if x['key']==found['key'])
+        self.assertEqual(held['originalStatus'],'capture_original_ambiguous')
+        variant = next(ref for ref in held['evidence'] if ref['kind']==guide_capture_companions.VARIANT_PREVIEW)
+        self.assertEqual(reopen(variant,selected=held,basis=conflict['snapshot']).status_code,200)
+        self.companions = [{'sha256':companion,'sections':[SECTOR]}]
+        # A loose copy with the correct digest is not the selected companion.
+        raw = guide_capture_companions.reopen(photo['galleryProvenance'])
+        self.assertEqual(blobs.put(raw),original)
+        blobs.path(companion).unlink()
+        self.assertEqual(reopen(photo).json()['error'],'coverage_gallery_evidence_stale')
+
+    def test_exact_publisher_gif_rendition_has_separate_authenticated_preview(self):
+        from test_guide_capture_coverage import SECTOR, image, original_capture
+
+        obj = 'https://static.wixstatic.com/media/object.gif'
+        acquired = obj+'/v1/fit/w_873,h_617,q_90,enc_avif,quality_auto/object.gif'
+        raw = image('navy','GIF')
+        self.website_sha,normalized = original_capture(object_url=obj,renditions=[(acquired,raw)])
+        self.website_section = SECTOR
+        url = self.section+f'/{INVENTORY}'
+        response = self.get(url+'/coverage').json()
+        item = next(i for i in response['items'] if i['kind']=='gallery' and i['slot']==1)
+        self.assertIsNone(item['originalSha256'])
+        self.assertEqual(item['originalStatus'],'capture_original_not_retained')
+        self.assertEqual(item['renditionStatus'],'bound')
+        self.assertFalse(any(r['kind']=='source-preview' for r in item['evidence']))
+        rendition = next(r for r in item['evidence'] if r['kind']=='source-rendition-preview')
+        readback = self.evidence(url+'/evidence/'+rendition['id'],rendition,item['key'],response['snapshot'])
+        self.assertEqual(readback.status_code,200)
+        self.assertEqual(readback.headers['X-Evidence-Archive-Sha256'],self.website_sha)
+        self.assertEqual(readback.headers['X-Evidence-Source-Sha256'],sha256(raw).hexdigest())
+        self.assertEqual(rendition['galleryProvenance']['normalizedArchiveSha256s'],[normalized])
+        self.assertEqual(rendition['galleryProvenance']['publisherTransform']['publisherObjectUrl'],obj)
+        self.assertEqual(rendition['galleryProvenance']['sourceUrl'],acquired)
+        with Image.open(BytesIO(readback.content)) as shown:
+            self.assertEqual((shown.format,shown.size),('JPEG',(16,12)))
 
 
     def test_importer_capture_modules_load_without_the_sidecar_package(self):
