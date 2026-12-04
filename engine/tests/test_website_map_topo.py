@@ -138,23 +138,31 @@ class MapTopoAcquisitionTests(unittest.TestCase):
                       'mapSha256':linked['sha256'],'images':[receipt]}
         supplement = blobs.bundle(canonical(attachment),[image_sha])
         db = Mock()
-        db.execute.return_value.fetchall.return_value = [{'id':VERSION,'source_id':'source-test'}]
-        db.execute.return_value.fetchone.return_value = None
-        with (patch.object(source_readers,'foreground_unit') as unit,patch.object(source_readers,'submit_current'),
+        active = {'id':'old-job','input':{'reader':'pinned','sha256':source,'section':PRIMARY},
+                  'state':'blocked','due_at':None}
+        def result(rows):
+            return Mock(fetchall=Mock(return_value=rows))
+        observed = [result([{'id':VERSION}]),Mock(),result([]),result([active])]
+        db.execute.side_effect = [*observed,Mock(rowcount=1),*observed]
+        with (patch.object(source_readers,'foreground_unit') as unit,
+              patch.object(source_readers,'submit',return_value='new-job') as submit,
               patch.object(source_readers,'sections',return_value=({PRIMARY:[PRIMARY,ENGLISH]},[],[])),
               patch.object(capture,'fetch',side_effect=AssertionError('went online'))):
-            self.assertEqual(source_readers.companion(db,supplement,attachment),('completed',{'attachedTo':[VERSION]}))
+            with ZipFile(blobs.path(supplement)) as selected:
+                state, registered = source_readers.sector_component(db,selected,supplement,attachment,'uploader-actor')
+            self.assertEqual((state,registered['sectorJobId']),('completed','new-job'))
             registration = unit.call_args.args[-1]
-            self.assertEqual(registration['role'],'linkedMapTopo')
+            self.assertEqual(registration['role'],'linkedMapTopoSupplement')
             wrong = {**attachment,'images':[{**receipt,'marker':{**mark,'ordinal':2}}]}
             wrong_sha = blobs.bundle(canonical(wrong),[image_sha])
-            self.assertEqual(source_readers.companion(db,wrong_sha,wrong)[1]['reason'],
-                             'linked_map_topo_supplement_placement_mismatch')
+            with ZipFile(blobs.path(wrong_sha)) as selected:
+                self.assertEqual(source_readers.sector_component(db,selected,wrong_sha,wrong,'uploader-actor')[1]['reason'],
+                                 'linked_map_topo_supplement_placement_mismatch')
             unit.assert_called_once()
-            with ZipFile(blobs.path(source)) as archive:
-                scoped = source_readers.section_companions(archive,original,[PRIMARY],[registration])
-                [handoff] = website_map_capture.frozen_companions(archive,original,source,{PRIMARY:[PRIMARY,ENGLISH]},
-                    topo_supplements={PRIMARY:scoped[PRIMARY]['linkedMapTopo']}).values()
+            submit.assert_called_once()
+            self.assertEqual(submit.call_args.args[-1],'website:'+PRIMARY)
+            self.assertEqual(submit.call_args.kwargs['linkedMapTopoSupplement'],supplement)
+            handoff = submit.call_args.kwargs
             with ZipFile(blobs.path(handoff['linkedMap'])) as archive:
                 result = json.loads(archive.read('manifest.json'))
                 self.assertEqual(result['topoImageHolds'],[])

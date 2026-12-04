@@ -160,22 +160,22 @@ class SectorOverviewSchedulingTests(TestCase):
         meta = {'schema':overview.SCHEMA, 'sourceArchiveSha256':SOURCE,'section':SECTION}
         db = MagicMock()
         generic = MagicMock(); generic.rowcount=1
-        db.execute.side_effect=[MagicMock(fetchall=lambda:[parent]),MagicMock(fetchall=lambda:[job]),generic]
+        db.execute.side_effect=[MagicMock(fetchall=lambda:[parent]),generic,MagicMock(fetchall=lambda:[]),MagicMock(fetchall=lambda:[job]),generic]
         with patch.object(source_readers,'ZipFile'), patch.object(source_readers,'json_member',return_value={
                 'recipe':source_readers.WEBSITE,'documents':[{'url':SECTION},{'url':OTHER_SECTION}]}), \
              patch.object(source_readers,'sections',return_value=({SECTION:[SECTION],OTHER_SECTION:[OTHER_SECTION]},[],[])), \
              patch.object(overview,'read_supplement',return_value=[{'sha256':'4'*64}]) as validate, \
              patch.object(source_readers,'foreground_unit'), patch.object(source_readers,'submit',return_value='new') as submit:
-            state, result = source_readers.sector_overview_companion(db,object(),UPLOAD,meta,actor)
+            state, result = source_readers.sector_component(db,object(),UPLOAD,meta,actor)
         self.assertEqual((state,result['sectorJobId']),('completed','new'))
         self.assertEqual(validate.call_args.args[3],[{'url':SECTION}])
         submit.assert_called_once_with(db,version,'website:'+SECTION,section=SECTION,overviews=[],
                                        linkedMap='unchanged',sectorOverviewSupplement=UPLOAD)
         replay = deepcopy(job)
         replay['input']['sectorOverviewSupplement'] = UPLOAD
-        db.execute.side_effect=[MagicMock(fetchall=lambda:[parent]),MagicMock(fetchall=lambda:[replay])]
+        db.execute.side_effect=[MagicMock(fetchall=lambda:[parent]),generic,MagicMock(fetchall=lambda:[{'input_key':UPLOAD}]),MagicMock(fetchall=lambda:[replay])]
         with patch.object(source_readers,'submit') as submit:
-            state, _ = source_readers.sector_overview_companion(db,object(),UPLOAD,meta,actor)
+            state, _ = source_readers.sector_component(db,object(),UPLOAD,meta,actor)
         self.assertEqual(state,'completed')
         submit.assert_not_called()
 
@@ -184,12 +184,64 @@ class SectorOverviewSchedulingTests(TestCase):
         parent = {'id':uuid4(),'actor_id':actor}
         meta = {'schema':overview.SCHEMA,'section':SECTION,'sourceArchiveSha256':SOURCE}
         db = MagicMock()
-        db.execute.side_effect=[MagicMock(fetchall=lambda:[parent])]
-        state, reason = source_readers.sector_overview_companion(db,None,UPLOAD,meta,uuid4())
-        self.assertEqual((state,reason['reason']),('blocked','sector_overview_parent_scope_unavailable'))
-        job = {'id':uuid4(),'input':{'sourceArchiveSha256':SOURCE,'sha256':SOURCE,'section':SECTION,
-                                    'sectorOverviewSupplement':'1'*64},'state':'blocked','due_at':None}
-        db.execute.side_effect=[MagicMock(fetchall=lambda:[parent]),MagicMock(fetchall=lambda:[job])]
-        state, reason = source_readers.sector_overview_companion(db,None,UPLOAD,meta,actor)
+        other = uuid4()
+        db.execute.side_effect=[MagicMock(fetchall=lambda:[])]
+        state, reason = source_readers.sector_component(db,None,UPLOAD,meta,other)
+        self.assertEqual((state,reason['reason']),('blocked','companion_source_missing'))
+        self.assertIn('s.actor_id=%s',db.execute.call_args.args[0])
+        self.assertEqual(db.execute.call_args.args[1][-1],other)
+        db.execute.side_effect=[MagicMock(fetchall=lambda:[parent]),MagicMock(),
+                                MagicMock(fetchall=lambda:[{'input_key':'1'*64}])]
+        state, reason = source_readers.sector_component(db,None,UPLOAD,meta,actor)
         self.assertEqual((state,reason['reason']),('blocked','sector_overview_supplement_conflict'))
         self.assertEqual((reason['previousSha256'],reason['submittedSha256']),('1'*64,UPLOAD))
+
+    def test_map_capture_preserves_authored_overview_and_is_validated_before_queue(self):
+        from rockingest_engine import website_map_capture, website_map_topo
+
+        actor, version = uuid4(), uuid4()
+        parent = {'id':version}
+        job = {'id':uuid4(),'input':{'sha256':SOURCE,'section':SECTION,
+                                    'sectorOverviewSupplement':'4'*64,'linkedMapHold':{'code':'old'}},
+               'state':'blocked','due_at':None}
+        meta = {'schema':website_map_topo.SUPPLEMENT,'sectorPage':SECTION,'sourceArchiveSha256':SOURCE}
+        db = MagicMock()
+        updated = MagicMock(rowcount=1)
+        db.execute.side_effect=[MagicMock(fetchall=lambda:[parent]),MagicMock(),MagicMock(fetchall=lambda:[]),
+                                MagicMock(fetchall=lambda:[job]),updated]
+        with patch.object(source_readers,'ZipFile'), patch.object(source_readers,'json_member',return_value={
+                'recipe':source_readers.WEBSITE}), \
+             patch.object(source_readers,'sections',return_value=({SECTION:[SECTION],OTHER_SECTION:[OTHER_SECTION]},[],[])), \
+             patch.object(source_readers,'foreground_unit'), \
+             patch.object(website_map_capture,'frozen_companions',return_value={SECTION:{'linkedMap':'5'*64}}) as check, \
+             patch.object(source_readers,'submit',return_value='target') as submit:
+            state, result = source_readers.sector_component(db,None,UPLOAD,meta,actor)
+        self.assertEqual((state,result['sectorJobId']),('completed','target'))
+        self.assertEqual(check.call_args.kwargs,{'topo_supplements':{SECTION:UPLOAD}})
+        submit.assert_called_once_with(db,version,'website:'+SECTION,section=SECTION,
+                                       linkedMapTopoSupplement=UPLOAD,sectorOverviewSupplement='4'*64,linkedMap='5'*64)
+        self.assertEqual(db.execute.call_args_list[1].args[1],(str(version)+'website:'+SECTION,))
+        self.assertIn('FOR SHARE OF v,s',db.execute.call_args_list[0].args[0])
+
+    def test_normal_sector_refresh_loads_both_components_under_the_submit_lock(self):
+        from rockingest_engine import source_imports
+
+        db = MagicMock()
+        version = uuid4()
+        row = {'id':version,'source_id':uuid4(),'sha256':SOURCE,'media_type':'application/zip'}
+        overlays = [
+            {'input':{'role':'linkedMapTopoSupplement'},'receipt':{'inputs':{'linkedMapTopoSupplement':UPLOAD,
+                                                                          'linkedMap':'5'*64}}},
+            {'input':{'role':'sectorOverviewSupplement'},'receipt':{'inputs':{'sectorOverviewSupplement':'4'*64}}},
+        ]
+        db.execute.side_effect=[MagicMock(fetchone=lambda:row),MagicMock(),MagicMock(fetchall=lambda:overlays),
+                                MagicMock(fetchone=lambda:None),MagicMock(),MagicMock(),MagicMock()]
+        with patch.object(source_imports,'reader_revision',return_value='pinned'):
+            source_imports.submit(db,version,'website:'+SECTION,section=SECTION,linkedMapHold={'code':'before'})
+        calls=db.execute.call_args_list
+        self.assertIn('pg_advisory_xact_lock',calls[1].args[0])
+        self.assertEqual(calls[2].args[1],(version,SECTION,SOURCE))
+        bound = calls[5].args[1][3].obj
+        self.assertEqual(bound['sectorOverviewSupplement'],'4'*64)
+        self.assertEqual(bound['linkedMapTopoSupplement'],UPLOAD)
+        self.assertNotIn('linkedMapHold',bound)
