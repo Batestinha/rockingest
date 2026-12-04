@@ -230,6 +230,9 @@ def evidence_bytes(db, edition, spec):
         return pdf_page_image(db,edition,spec)
     if kind=='captured-dom':
         return captured_dom(db,edition,spec)
+    if kind=='capture-block':
+        from .guide_capture_coverage import block_evidence
+        return block_evidence(edition,spec)
     if kind=='source-preview':
         ref = spec['originalSha256']
         raw = source_image(edition,ref,MAX_SOURCE_IMAGE)
