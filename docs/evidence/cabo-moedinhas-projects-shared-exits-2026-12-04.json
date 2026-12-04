@@ -1,0 +1,266 @@
+{
+  "scope": "Ordinary multipart archive upload of the two frozen language pages and three Moedinhas gallery photographs, privately installed managed Rockingest, real Rockexplorer, and real RockDB photo and source-transport modules over PostgreSQL. The archive and Platform issuer were fixtures. The reduced archive lacked the linked map.",
+  "candidate": "63b736783da4bfcf5d1ca9721c3302dbc5b02070",
+  "previousCandidate": "28314f1feae8361fadc0da9b8b59a21ceede6f08",
+  "owner": "7da0dffef513a9f742d156ac93e4dd3dd0798fa1",
+  "catalog": "0ed439ad412fce0725b318340c3c9808b3412343",
+  "frozenWebsiteEdition": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "archiveSubmitted": "a61d6d365f50330115c313cefef41114e7e6b39b804b4d780dfd763dbf835312",
+  "previousIndependentReference": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-moedinhas-unnamed-projects-and-catalog-intake-2026-12-04.tar.gz",
+    "sha256": "cb926b6199ca47c0bfd8b099a2102b8714549e4d20a780e51a0f9062aa140fa5",
+    "bytes": 4688164,
+    "members": 35,
+    "memberManifestSha256": "e368744a88741aa84585fdd18f3e885684a746b0c40b714346249f1124e9a8a3",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  },
+  "earlierDiagnostic": "The implementation worktree advanced while the earlier unpinned observer was running. That observation was excluded. The scored attempt started fresh from a detached checkout pinned to the candidate.",
+  "result": {
+    "ordinaryArchiveSha256": "a61d6d365f50330115c313cefef41114e7e6b39b804b4d780dfd763dbf835312",
+    "currentReceiverReceiptCount": 0,
+    "identified": 102,
+    "approvedFields": 2178,
+    "fields": 2184,
+    "requirements": 172,
+    "modelAttempts": 0,
+    "catalogIndependentlyReadBytes": 9061661,
+    "catalogImages": 6,
+    "priorStagedLinesByteEqual": 12,
+    "totalStagedLines": 14,
+    "newFullSourcePaths": [
+      {
+        "number": "5",
+        "slot": 9,
+        "printedExtent": "full",
+        "trace": "verified",
+        "nativePhotoSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+        "cleanCatalogAsset": "1312c7850b04227acda284c3919790a6e7e82e472bcd4f27740c68c3c22e8cd1",
+        "orderedSourcePoints": 21,
+        "maxStationDistanceAtWidth1000": 2.155,
+        "maxOffReferenceAtWidth1000": 2.726,
+        "endpointDistancesAtWidth1000": [
+          1.015,
+          2.155
+        ],
+        "minWrongAnchorClearanceAtWidth1000": 34.832,
+        "nativeOriginalBlueInMeasuredCorridor": 6933,
+        "catalogBlueInSameCorridor": 0,
+        "acceptedFactSha256": "64042b780298986a6fa7a140bebe145de183a03984acb00624d7ae26a8ecc94a",
+        "sharedPeer": "2"
+      },
+      {
+        "number": "5",
+        "slot": 10,
+        "printedExtent": "full",
+        "trace": "verified",
+        "nativePhotoSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+        "cleanCatalogAsset": "7e041bf38d2a29403c927e984c35e8da8344b23476db38dc6e6150b97246dae0",
+        "orderedSourcePoints": 18,
+        "maxStationDistanceAtWidth1000": 1.898,
+        "maxOffReferenceAtWidth1000": 2.637,
+        "endpointDistancesAtWidth1000": [
+          0.961,
+          0.364
+        ],
+        "minWrongAnchorClearanceAtWidth1000": 26.337,
+        "nativeOriginalBlueInMeasuredCorridor": 5215,
+        "catalogBlueInSameCorridor": 0,
+        "acceptedFactSha256": "99cea82a63d41b0c2754f966b3b5453b53fcb03116b99ab6339ebf3346ebba79",
+        "sharedPeer": "2"
+      }
+    ],
+    "partialSourcePaths": [
+      {
+        "number": "6",
+        "slot": 9,
+        "printedExtent": "partial",
+        "trace": "blocked",
+        "nativePhotoSha256": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+        "cleanCatalogAsset": "1312c7850b04227acda284c3919790a6e7e82e472bcd4f27740c68c3c22e8cd1",
+        "hold": "independent_terminal_foot_unverified",
+        "retainedIntervals": [
+          {
+            "direction": "upper",
+            "sampleCount": 96,
+            "maxToManuallyConfirmedInkAt1000": 2.28,
+            "medianToReferenceAt1000": 1.38,
+            "maxToOriginalBlueAt1000": 0.61,
+            "fractionWithin7OfReference": 1.0,
+            "mostlyFootToTop": true
+          }
+        ],
+        "unresolvedForks": [
+          {
+            "direction": "level",
+            "alternatives": 1,
+            "originalPixelPoint": [
+              1777,
+              724
+            ]
+          },
+          {
+            "direction": "level",
+            "alternatives": 1,
+            "originalPixelPoint": [
+              1777,
+              724
+            ]
+          }
+        ]
+      },
+      {
+        "number": "6",
+        "slot": 10,
+        "printedExtent": "partial",
+        "trace": "blocked",
+        "nativePhotoSha256": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+        "cleanCatalogAsset": "7e041bf38d2a29403c927e984c35e8da8344b23476db38dc6e6150b97246dae0",
+        "hold": "independent_terminal_foot_unverified",
+        "retainedIntervals": [
+          {
+            "direction": "upper",
+            "sampleCount": 214,
+            "maxToManuallyConfirmedInkAt1000": 1.9,
+            "medianToReferenceAt1000": 1.08,
+            "maxToOriginalBlueAt1000": 0.88,
+            "fractionWithin7OfReference": 1.0,
+            "mostlyFootToTop": true
+          },
+          {
+            "direction": "lower",
+            "sampleCount": 167,
+            "maxToManuallyConfirmedInkAt1000": 2.74,
+            "medianToReferenceAt1000": 0.93,
+            "maxToOriginalBlueAt1000": 0.62,
+            "fractionWithin7OfReference": 1.0,
+            "mostlyFootToTop": true
+          }
+        ],
+        "unresolvedForks": [
+          {
+            "direction": "lower",
+            "alternatives": 2,
+            "originalPixelPoint": [
+              1700,
+              782
+            ]
+          }
+        ]
+      },
+      {
+        "number": "5",
+        "slot": 11,
+        "printedExtent": "partial",
+        "trace": "blocked",
+        "nativePhotoSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+        "cleanCatalogAsset": "20521642986e377d8fa0e8836d8727a03668818620e8f8093e228ca645ff044c",
+        "hold": "independent_terminal_foot_unverified",
+        "retainedIntervals": [
+          {
+            "direction": "upper",
+            "sampleCount": 107,
+            "maxToManuallyConfirmedInkAt1000": 1.91,
+            "medianToReferenceAt1000": 0.92,
+            "maxToOriginalBlueAt1000": 0.88,
+            "fractionWithin7OfReference": 1.0,
+            "mostlyFootToTop": true
+          },
+          {
+            "direction": "lower",
+            "sampleCount": 109,
+            "maxToManuallyConfirmedInkAt1000": 4.51,
+            "medianToReferenceAt1000": 2.13,
+            "maxToOriginalBlueAt1000": 0.44,
+            "fractionWithin7OfReference": 1.0,
+            "mostlyFootToTop": true
+          }
+        ],
+        "unresolvedForks": [
+          {
+            "direction": "lower",
+            "alternatives": 2,
+            "originalPixelPoint": [
+              984,
+              1016
+            ]
+          },
+          {
+            "direction": "upper",
+            "alternatives": 2,
+            "originalPixelPoint": [
+              1205,
+              817
+            ]
+          }
+        ]
+      },
+      {
+        "number": "6",
+        "slot": 11,
+        "printedExtent": "partial",
+        "trace": "blocked",
+        "nativePhotoSha256": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+        "cleanCatalogAsset": "20521642986e377d8fa0e8836d8727a03668818620e8f8093e228ca645ff044c",
+        "hold": "independent_terminal_foot_unverified",
+        "retainedIntervals": [
+          {
+            "direction": "upper",
+            "sampleCount": 192,
+            "maxToManuallyConfirmedInkAt1000": 2.28,
+            "medianToReferenceAt1000": 0.55,
+            "maxToOriginalBlueAt1000": 1.24,
+            "fractionWithin7OfReference": 1.0,
+            "mostlyFootToTop": true
+          },
+          {
+            "direction": "lower",
+            "sampleCount": 153,
+            "maxToManuallyConfirmedInkAt1000": 2.52,
+            "medianToReferenceAt1000": 1.33,
+            "maxToOriginalBlueAt1000": 0.88,
+            "fractionWithin7OfReference": 1.0,
+            "mostlyFootToTop": true
+          }
+        ],
+        "unresolvedForks": [
+          {
+            "direction": "lower",
+            "alternatives": 2,
+            "originalPixelPoint": [
+              910,
+              1039
+            ]
+          }
+        ]
+      }
+    ],
+    "duplicateUploadAllMaterialStable": true,
+    "sourceJobs": [
+      [
+        "discover",
+        "completed",
+        1,
+        null
+      ],
+      [
+        "website:https://www.cabodaroca.pt/sectores/espinhaco",
+        "blocked",
+        1,
+        "source_requirements_outstanding"
+      ]
+    ],
+    "issues": []
+  },
+  "genuineOwnerReceiptsInThisReducedTrial": 0,
+  "unattendedGateSourcesAdded": 0,
+  "archive": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-moedinhas-projects-shared-exits-2026-12-04.tar.gz",
+    "sha256": "1b00ac87ef3eeda9d645c21eff7cf0b659b5701e322463daaabe457a8cb2f51a",
+    "bytes": 12814961,
+    "members": 36,
+    "memberManifestSha256": "b8b3ba5fece4b458e935f5d4b99ac5a774d5afd86bebcd130034a50475d23f4c",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}
