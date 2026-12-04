@@ -1,0 +1,135 @@
+{
+  "schema": "rockingest.independent.numbered-aid-stations-optical.v2",
+  "baseSha256": "614409298691a5170936b9536fd114cd02502c22b658cdcb075794dcb5e38023",
+  "exteriorControlsSourceSha256": "f4c6250776f5711f9e719001726ce1fa1a97c879733f37b477c0b5ae0f4a5133",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "printedNumber": "25",
+  "printedName": "Paralelismos",
+  "coordinates": "Original frame scaled to a width of 1000 on both axes. Coordinates identify complete printed words.",
+  "measurement": "Independent enlarged originals show A2 directly on the orange upper pitch in both photographs. The distant view also prints V+/A1 to the right on green. A different A2 lies on the neighbouring orange climb below its intermediate station. The lower pitch of number 25 has no unambiguously assigned free-grade word in these views.",
+  "wordCentreToleranceAt1000": 3.5,
+  "remnantFractionLimit": 0.15,
+  "cleaningScope": "The six original hand samples are retained in the first measurement. Five seven-pixel windows included or abutted other overlay pigment or its inpainting region, including the green 9 disc on gallery 6 and an unrelated orange grade and a green line on gallery 7. Use the five pre-existing bare-rock controls for the same original from the earlier route 22 reference to test exterior preservation in each view.",
+  "plates": {
+    "6": {
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "upperPitchGrade": "A2",
+      "photographicBoxes": {
+        "upperA2": [
+          672.702,
+          265.374,
+          681.655,
+          271.528
+        ],
+        "foreignLowerA2": [
+          679.951,
+          306.751,
+          687.835,
+          314.38
+        ],
+        "foreignRightWord": [
+          681.985,
+          263.009,
+          695.21,
+          269.621
+        ]
+      },
+      "originalHandSamples": [
+        [
+          650.45,
+          295.56
+        ],
+        [
+          705.64,
+          261.99
+        ],
+        [
+          687.58,
+          229.19
+        ]
+      ],
+      "exteriorRockControls": [
+        [
+          808.18,
+          321.0
+        ],
+        [
+          846.82,
+          323.72
+        ],
+        [
+          847.27,
+          296.44
+        ],
+        [
+          860.45,
+          295.08
+        ],
+        [
+          859.55,
+          284.62
+        ]
+      ]
+    },
+    "7": {
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "upperPitchGrade": "A2",
+      "photographicBoxes": {
+        "upperA2": [
+          425.551,
+          265.497,
+          442.281,
+          276.825
+        ],
+        "foreignLowerA2": [
+          423.809,
+          356.995,
+          441.236,
+          369.195
+        ],
+        "foreignRightWord": [
+          453.435,
+          268.808,
+          492.82,
+          283.796
+        ]
+      },
+      "originalHandSamples": [
+        [
+          436.7,
+          332.25
+        ],
+        [
+          386.52,
+          293.21
+        ],
+        [
+          414.05,
+          210.95
+        ]
+      ],
+      "exteriorRockControls": [
+        [
+          878.64,
+          360.29
+        ],
+        [
+          822.73,
+          363.47
+        ],
+        [
+          860.45,
+          374.38
+        ],
+        [
+          897.27,
+          376.19
+        ],
+        [
+          880.91,
+          336.67
+        ]
+      ]
+    }
+  }
+}
