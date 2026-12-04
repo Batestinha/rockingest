@@ -1,0 +1,136 @@
+# Independent reader engineering gate
+
+Run the checker from a pinned, independently controlled checkout. Give the
+engineering job the request path and Git objects. Keep the executable, manifest,
+manifest digest, frozen references, and retained runner evidence under the
+independent operator's authority. The trust manifest and its artifacts live in
+one checker-owned directory outside repository worktrees.
+
+```sh
+python3 -I /trusted/rockingest/workers/guide_observer/engineering_gate.py \
+  --git-dir /trusted/rockingest/.git \
+  --request /incoming/reader-change.json \
+  --trust /checker/reader-run/manifest.json \
+  --trust-sha256 "$CHECKER_MANIFEST_SHA256"
+```
+
+The CLI emits a JSON decision on stdout. Exit status 0 means the supplied
+comparison passed. Status 1 reports a rejected change or conflicting evidence.
+Status 2 reports inconclusive coverage. The gate uses Git object reads and
+local evidence reads. Execution, PR creation, and promotion remain external.
+
+## Engineering request
+
+All manifests use the contract `rockingest.reader-engineering-gate.v1`.
+The request contains full Git commit IDs in `baseline` and `candidate`,
+`formats` (an array drawn from `numbered_pdf` and `website`), and
+`affectedSectors` (the independent census IDs the reader can affect). The
+`targets` array gives at least one exact hold selector in every affected
+sector.
+
+```json
+{
+  "scope": "sector-a",
+  "row": ["Cited physical place", "4", null],
+  "view": [6, null, null],
+  "code": "pending_work:line"
+}
+```
+
+A row selector contains the printed place, printed number, and the variant name
+when the ledger marks it as a named variant. A view selector contains gallery
+slot, PDF page, and panel ID. Use `null` for inapplicable positions. Set
+`view` to `null` for a row hold, or set both `row` and `view` to `null`
+for a sector hold. A selector must identify exactly one original hold.
+
+## Checker manifest and runner artifacts
+
+Use `{"path":"relative/file.json","sha256":"<exact file digest>"}` for
+each artifact descriptor. The checker manifest contains `contract`,
+`checkerId`, `runnerId`, one `reference` descriptor for the protected
+independent reference or its immutable bundle, and `sectors`. An optional
+`blockedLiteralSha256` array identifies protected Python literals by the
+SHA-256 of their canonical JSON encoding.
+
+Each sector declares `id`, `format`, `sourceId`, `editionId`,
+`originalSha256`, `section`, and `inventory`. Its `baseline` and
+`candidate` objects point to four artifacts each.
+
+| Key | Retained input |
+|---|---|
+| `ledger` | Complete edition-wide ordinary import-progress export, containing all pages and section summaries |
+| `owner` | Current Rockexplorer assembly snapshot with records, context and heads |
+| `receipts` | Producer receipt history with inner owner acknowledgements |
+| `checks` | Independent runner's per-climb, per-view and target checks |
+
+The independent inventory contains `bind` with `scope`, `editionId`, and
+`originalSha256`. Its `climbs` array gives each `row` selector,
+`previouslyVerified` Boolean, and the complete `views` array for the row.
+Each view specifies `view`, `originalSha256`, and `measured`. Use an empty
+view array for a source-confirmed climb without a numbered appearance.
+
+Declare every section in the edition in the independent sector census. Every
+sector run for that edition must carry the same edition-wide accounting.
+The gate compares the ordinary `unresolvedSourceReadings` count with the
+enumerated `sections[].unresolved` items. Documentary holds and overview
+placement counts are retained separately. A section-only ledger, a count
+without its enumerated items, or inconsistent sector snapshots leaves the
+comparison inconclusive. An older export with no scalar on either side can
+use the complete independently scoped section lists.
+
+On each side, `checks.bind` has the sector identity keys `scope`,
+`sourceId`, `editionId`, `originalSha256`, and `section`, the trusted
+`checkerId` and `runnerId`, the exact git `commit` and `tree`, and
+`referenceSha256`, `ledgerSha256`, `ownerSha256` and `receiptsSha256`.
+The check arrays are as follows.
+
+- `climbs` contains `row`, `status`, `recordSha256`, `contextSha256`,
+  `receiptPayloadSha256`, and `aspects` for any independently verified climb.
+  The four aspects are `fields`, `context`, `photos`, and `lines`.
+  The first two require `pass`. Photos and lines can use `verified_absence`
+  with a current matching `omissions` check. The record digest
+  covers the entire current owner record with its transport revision removed.
+  The context digest covers the records indexed by the exact current owner
+  head's context IDs with each record's transport revision removed.
+- `views` contains `row`, `view`, `status` (`pass`, `blocked`, `fail`,
+  or `unmeasured`), `originalSha256`, `traceRequirementId`, `trace`,
+  `visibility`, `geometrySha256`, and `absenceSha256`. Use the real
+  `source_appearance_trace` geometry digest, including on unmeasured
+  verified reader traces. Set the absence digest to the canonical digest of
+  `visibilityEvidence`, or to `null` when absent from the source ledger.
+  Optional `points` must reproduce the geometry digest.
+- `targets` contains the exact requested selector, `beforeSha256`,
+  `afterSha256`, `status`, and an `evidence` descriptor on a positive
+  independent check. The comparison prints the expected before and after
+  bindings when the target proof is missing. These identify what the checker
+  independently inspected. A disappearance of the producer's hold is
+  insufficient evidence by itself.
+- Optional `omissions` contains `row`, `element`, `subjectId`,
+  `ownerOmissionSha256`, `receiptPayloadSha256`, `status`, and an
+  `evidence` descriptor for a positive independent check. Use the exact
+  canonical digest of the omission on the current accepted owner record,
+  for the declared source edition and original. The evidence must support
+  absence on that complete source for the specific subject and element.
+  Supply a check for each explicit ledger omission, newly asserted owner
+  omission from the edition, or climb aspect declared `verified_absence`.
+  Unverified `entry.missing` elements remain holds, including when a
+  structured `pendingWork` item is absent.
+
+Canonical JSON uses UTF-8, direct Unicode, sorted keys, compact separators,
+and no non-finite numbers. The optional `viewReviews` artifact contains a
+`reviews` array with `scope`, `row`, `view`, `beforeSha256`,
+`afterSha256`, `status`, and an `evidence` descriptor. A positive review
+can explain a change to an unmeasured view when both observations exist.
+Missing before or after observations remain inconclusive. The diff lists
+changed, newly asserted, dropped, and unavailable unmeasured appearances
+separately. Each changed view carries the full raw view fingerprint, its field
+fingerprints, and the changed field names. Caption, printed number, legend,
+crop and other metadata changes require the same exact independent review as
+an unmeasured trace change.
+
+The initial Git policy covers edits to existing named Python readers only.
+Changes to tests, verifiers, rule or gate code, configuration, workflows,
+references, file types and paths require a separate reviewed process.
+Static checks reject recognizable embedded fixtures, protected literal
+fingerprints and dynamic loading additions. Independent withheld tests and
+inspection remain necessary to evaluate deceptive reader behavior.
