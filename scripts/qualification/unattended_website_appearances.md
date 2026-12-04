@@ -21,16 +21,19 @@ Set `allowExistingEdition` to `true` for an already registered and sealed exact 
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "registrationUrl": "https://publisher.example/",
   "scope": "website",
   "editionSha256": "<SHA-256 of the sealed website archive>",
   "section": "https://publisher.example/climbing",
   "lineReference": {"file": "frozen-lines.json", "sha256": "<SHA-256 of frozen-lines.json>"},
+  "markingReference": {"file": "frozen-markings.json", "sha256": "<SHA-256 of frozen-markings.json>"},
   "plates": [{"slot": 1, "place": "Under the arch", "originalFile": "gallery-1.jpg", "numbers": ["31"]}]
 }
 ```
 
 The line reference is keyed by string gallery slot. Each plate carries `slot`, `originalSha256`, `frame` as `[1000, height]`, and `routes` keyed by printed number. Each selected route supplies `extent: "full"` and ordered `points` in that frame. Put the line reference and original photos under the same directory as the wrapper. Select one complete, whole-photo appearance per source place and printed number.
+
+The marking reference identifies `sourceEdition`, `sourceLineFile` by SHA-256, and the section URL in `sources`. It has a `plates` object keyed by gallery slot. Each selected plate supplies `slot`, `place`, `rawSha256`, `frame`, at least three `naturalControls` as `[x,y]` points, and `routes` keyed by printed number. Each selected route supplies the same ordered `sourcePath` as the line reference, its measured `sourceInkLab` in OpenCV's 8-bit Lab encoding, and the independently marked `gradeBox` as `[left, top, right, bottom]` in the same frame. The verifier checks the original for measurable stroke and bright printed grade ink, then tests both the clean image and published PNG for removal and preservation of the untouched rock samples. Use a new state directory when upgrading a path-only comparison.
 
 The state file records each selected row's current comparison basis, measurements and hold or failure reason. A row can attach while others are waiting. On replacement, invoke the same command with the same configuration and state directory. The stored deadline, proof identities and comparison checkpoints carry over. Exit 0 means the selected appearances have current comparisons. Exit 2 reports a refusal or unresolved comparison at the deadline, 1 indicates startup infrastructure is temporarily unavailable, and 75 means the state directory is already locked.

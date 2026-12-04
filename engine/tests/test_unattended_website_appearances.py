@@ -12,6 +12,8 @@ import unittest
 from unittest.mock import patch
 from uuid import UUID
 
+import cv2
+import numpy as np
 from PIL import Image, ImageDraw
 
 from record_publication_checks import PublicationChanged
@@ -24,6 +26,8 @@ FRAME = (240,150)
 PATH = ((45,110),(118,60),(175,25))
 OTHER = ((164,110),(115,77),(54,26))
 PLACE = 'Under the arch'
+PRINTED_INK = (12,160,40)
+GRADE_POSITION = (159,108)
 
 
 def uid(n):
@@ -32,7 +36,8 @@ def uid(n):
 
 def image_bytes(image, kind):
     stream = io.BytesIO()
-    image.save(stream,format=kind)
+    options = {'quality':97,'subsampling':0} if kind=='JPEG' else {}
+    image.save(stream,format=kind,**options)
     return stream.getvalue()
 
 
@@ -74,10 +79,17 @@ class Fixture:
         self.edition_sha = f'{seed:064x}'
         rock = Image.new('RGB',FRAME,(72,77,83))
         ImageDraw.Draw(rock).rectangle((13,25,26,135),fill=(124,108,74))
-        self.original = image_bytes(rock,'JPEG')
+        marked = rock.copy()
+        painter = ImageDraw.Draw(marked)
+        painter.line(PATH,fill=PRINTED_INK,width=2)
+        painter.text(GRADE_POSITION,'6c+',fill=(245,245,245))
+        grade_box = painter.textbbox(GRADE_POSITION,'6c+')
+        self.marked = marked
+        self.clean_image = rock
+        self.original = image_bytes(marked,'JPEG')
         (self.root/'original.jpg').write_bytes(self.original)
         self.original_sha = sha256(self.original).hexdigest()
-        projected = image_bytes(rock,'PNG')
+        projected = image_bytes(marked,'PNG')
         drawn = rock.copy()
         ImageDraw.Draw(drawn).line(PATH,fill='#ff0000',width=4)
         png = image_bytes(drawn,'PNG')
@@ -90,7 +102,7 @@ class Fixture:
 
         self.projected = asset(seed+30,projected)
         self.projected['imageView'] = {'id':self.projected['assetId'],'role':'ORIGINAL'}
-        self.clean = asset(seed+31,projected)
+        self.clean = asset(seed+31,image_bytes(rock,'PNG'))
         self.prepared_lines = [{'subjectId':self.subject,'label':'31','points':norm(PATH)}]
         self.clean['preparation'] = {'sourceId':self.source,'sourceDocumentId':self.version,'verificationId':self.preparation,
             'owner':'ROCKINGEST','sourcePages':[18],'outputSha256':self.clean['sha256'],
@@ -98,6 +110,7 @@ class Fixture:
             'lineMatchingSha256':verifier.wire_digest(self.prepared_lines)}
         self.clean['imageView'] = {'id':self.projected['assetId'],'role':'CLEANED','originalSha256':self.projected['sha256']}
         self.png = asset(seed+32,png)
+        self.publication_image = drawn
         self.png.update(versionId=self.cut_id,publication={'photoSha256':self.clean['sha256'],
             'expectedClimbIds':[self.climb],'routes':[{'climbId':self.climb,'labelDrawn':True,'number':1,
                                                       'start':PATH[0],'color':'#ff0000'}]})
@@ -125,9 +138,21 @@ class Fixture:
             routes['39'] = deepcopy(routes['31'])
         paths = self.root/'paths.json'
         paths.write_text(json.dumps({'1':{'slot':1,'originalSha256':self.original_sha,'frame':[1000,625],'routes':routes}}))
-        self.ref.write_text(json.dumps({'schemaVersion':1,'registrationUrl':self.example+'/',
+        line_sha = sha256(paths.read_bytes()).hexdigest()
+        frame_scale = 1000/FRAME[0]
+        self.grade_box = grade_box
+        self.marking_file = self.root/'markings.json'
+        colour = cv2.cvtColor(np.array([[PRINTED_INK]],dtype=np.uint8),cv2.COLOR_RGB2LAB)[0,0].tolist()
+        self.marking_file.write_text(json.dumps({'sourceEdition':self.edition_sha,'sourceLineFile':line_sha,
+            'sources':{'en':{'url':self.section}},
+            'plates':{'1':{'slot':1,'place':PLACE,'rawSha256':self.original_sha,'frame':[1000,625],
+                'naturalControls':[[90,100],[900,90],[900,520]],'routes':{
+                    number:{'sourcePath':route['points'],'gradeBox':[x*frame_scale for x in grade_box],
+                            'sourceInkLab':colour} for number,route in routes.items()}}}}))
+        self.ref.write_text(json.dumps({'schemaVersion':2,'registrationUrl':self.example+'/',
             'scope':'website','editionSha256':self.edition_sha,'section':self.section,
-            'lineReference':{'file':paths.name,'sha256':sha256(paths.read_bytes()).hexdigest()},
+            'lineReference':{'file':paths.name,'sha256':line_sha},
+            'markingReference':{'file':self.marking_file.name,'sha256':sha256(self.marking_file.read_bytes()).hexdigest()},
             'plates':[{'slot':1,'place':PLACE,'originalFile':'original.jpg','numbers':list(routes)}]}))
         self.config.write_text(json.dumps({'stateDirectory':str(self.state),'reference':str(self.ref),
             'referenceSha256':sha256(self.ref.read_bytes()).hexdigest(),'allowExistingEdition':existing,
@@ -240,8 +265,111 @@ class Fixture:
         observer.arm()
         return observer
 
+    def replace_media(self, peer, image):
+        body = image_bytes(image,'PNG')
+        checksum = sha256(body).hexdigest()
+        self.media[checksum] = body
+        if peer=='catalog':
+            self.clean.update(sha256=checksum,byteSize=len(body))
+            self.clean['preparation']['outputSha256'] = checksum
+            self.png['publication']['photoSha256'] = checksum
+            self.record['climb']['drawings'][0]['photoSha256'] = checksum
+        else:
+            self.png.update(sha256=checksum,byteSize=len(body))
+
+    def replace_frozen_controls(self,edit):
+        controls = verifier.load(self.marking_file)
+        edit(controls)
+        self.marking_file.write_text(json.dumps(controls))
+        wrapper = verifier.load(self.ref)
+        wrapper['markingReference']['sha256'] = sha256(self.marking_file.read_bytes()).hexdigest()
+        self.ref.write_text(json.dumps(wrapper))
+        config = verifier.load(self.config)
+        config['referenceSha256'] = sha256(self.ref.read_bytes()).hexdigest()
+        self.config.write_text(json.dumps(config))
+
 
 class WebsiteAppearanceTests(unittest.TestCase):
+    def test_restoring_grade_on_clean_or_publication_refuses_attachment(self):
+        for peer in ('catalog','rockdev'):
+            with self.subTest(peer=peer):
+                f = Fixture(self)
+                observer = f.start()
+                f.register()
+                restored = (f.clean_image if peer=='catalog' else f.publication_image).copy()
+                restored.paste(f.marked.crop(f.grade_box),f.grade_box[:2])
+                f.replace_media(peer,restored)
+                self.assertFalse(observer.step(1000))
+                row = observer.state['rows']['0']
+                self.assertIsNotNone(row['comparison'],row['reason'])
+                self.assertFalse(row['comparison']['sourceMarkings']['checks']['gradeRemoved'])
+                self.assertFalse(row['comparison']['passed'])
+                self.assertFalse(f.proofs)
+
+    def test_restoring_a_segment_or_the_whole_stroke_fails_while_minority_noise_passes(self):
+        for area,expected in [((39,54,123,116),False),((0,0,*FRAME),False),((44,110,45,111),True)]:
+            with self.subTest(area=area):
+                f = Fixture(self)
+                observer = f.start()
+                f.register()
+                dirty = f.clean_image.copy()
+                dirty.paste(f.marked.crop(area),area[:2])
+                f.replace_media('catalog',dirty)
+                observer.step(1000)
+                marks = observer.state['rows']['0']['comparison']['sourceMarkings']
+                self.assertEqual(marks['checks']['strokeRemoved'],expected)
+                self.assertEqual(bool(f.proofs),expected)
+
+    def test_damage_to_untouched_rock_refuses_a_cut_with_clean_stroke_and_grade(self):
+        f = Fixture(self)
+        observer = f.start()
+        f.register()
+        damaged = f.publication_image.copy()
+        ImageDraw.Draw(damaged).rectangle((18,20,25,29),fill=(165,90,90))
+        f.replace_media('rockdev',damaged)
+        self.assertFalse(observer.step(1000))
+        checks = observer.state['rows']['0']['comparison']['sourceMarkings']['checks']
+        self.assertEqual(checks,{'strokeRemoved':True,'gradeRemoved':True,'rockPreserved':False})
+        self.assertFalse(f.proofs)
+
+    def test_incomplete_or_foreign_controls_are_refused_at_arm(self):
+        for edit,reason in (
+            (lambda c:c['plates']['1']['routes']['31'].pop('gradeBox'),'printed grade box'),
+            (lambda c:c['plates']['1'].update(naturalControls=[[10,20]]),'at least three'),
+            (lambda c:c['sources']['en'].update(url='https://publisher.test/other'),'different website section'),
+            (lambda c:c.update(sourceEdition='b'*64),'different edition'),
+        ):
+            with self.subTest(reason=reason):
+                f = Fixture(self)
+                f.replace_frozen_controls(edit)
+                with self.assertRaisesRegex(ValueError,reason):
+                    f.start()
+                self.assertFalse(f.proofs)
+                self.assertEqual(f.native_requests,0)
+
+    def test_unmeasurable_source_marks_refuse_a_comparison(self):
+        for edit,reason in (
+            (lambda c:c['plates']['1']['routes']['31'].update(sourceInkLab=[255,255,255]),'stroke colour is unmeasurable'),
+            (lambda c:c['plates']['1']['routes']['31'].update(gradeBox=[500,140,540,170]),'grade has insufficient'),
+        ):
+            with self.subTest(reason=reason):
+                f = Fixture(self)
+                f.replace_frozen_controls(edit)
+                observer = f.start()
+                f.register()
+                self.assertFalse(observer.step(1000))
+                self.assertIn(reason,observer.state['rows']['0']['reason'])
+                self.assertFalse(f.proofs)
+
+    def test_path_only_checkpoint_is_not_replayed_as_a_marking_comparison(self):
+        f = Fixture(self)
+        observer = f.start()
+        checkpoint = verifier.load(observer.state_path)
+        checkpoint.pop('comparisonPolicy')
+        verifier.save(observer.state_path,checkpoint)
+        with self.assertRaisesRegex(ValueError,'different inputs'):
+            f.start()
+        self.assertFalse(f.proofs)
     def test_partial_section_attaches_ready_row_before_unrelated_row_is_available(self):
         f = Fixture(self,extra=True)
         observer = f.start()

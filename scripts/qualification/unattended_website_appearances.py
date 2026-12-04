@@ -33,6 +33,7 @@ from record_publication_checks import PublicationChanged, record_views
 from unattended_registered_pdf import (DB_CREDENTIAL_ERRORS, MAX_TEMPORARY_RETRIES, DeadlineExceeded,
                                       PeerRefused, PeerUnavailable, database_identity, expired, load, read_peer, save)
 from verify_website_receiver import publication_check
+from verify_website_source_markings import compare_source_markings, marking_controls
 from website_photo_reference import ordered_line_error
 
 
@@ -43,6 +44,7 @@ MAX_SECTION_ROWS = 1024
 MAX_COMPARISONS = 4
 TOLERANCE = 9  # Reference width is 1000.
 SCOPE = 'website_appearance_comparison'
+COMPARISON_POLICY = 'frozen_source_markings_v1'
 
 
 class ObservationPending(ValueError):
@@ -67,18 +69,24 @@ def points(value, frame):
     return path
 
 
-def photo_preview(data):
+def photo_samples(data, frame=None):
     with Image.open(io.BytesIO(data)) as original:
         if original.width*original.height>MAX_PIXELS or original.format not in ('JPEG','PNG','WEBP'):
             raise ValueError('Photograph exceeds its pixel bound or uses an unsupported format')
         size = original.size
-        sample = np.asarray(original.convert('RGB').resize((256,256),Image.Resampling.LANCZOS),dtype=np.int16)
-        return size,sample,original.format
+        image = original.convert('RGB')
+        sample = np.asarray(image.resize((256,256),Image.Resampling.LANCZOS),dtype=np.int16)
+        measured = np.asarray(image.resize(tuple(frame),Image.Resampling.LANCZOS)) if frame else None
+        return size,sample,original.format,measured
+
+
+def photo_preview(data):
+    return photo_samples(data)[:3]
 
 
 def frozen_reference(path, expected):
     ref = json.loads(hashed_bytes(path,1024**2,expected))
-    if ref['schemaVersion']!=1 or not valid_sha(ref['editionSha256']) or ref['scope'] not in ('website','section','page'):
+    if ref['schemaVersion']!=2 or not valid_sha(ref['editionSha256']) or ref['scope'] not in ('website','section','page'):
         raise ValueError('Unsupported website appearance reference')
     try:
         url = capture.normalized_url(ref['registrationUrl'])
@@ -100,12 +108,19 @@ def frozen_reference(path, expected):
 
     controls = ref['lineReference']
     gold = json.loads(hashed_bytes(relative(controls['file']),8*1024**2,controls['sha256']))
+    marking_file = ref['markingReference']
+    markings = json.loads(hashed_bytes(relative(marking_file['file']),8*1024**2,marking_file['sha256']))
+    if (markings['sourceEdition'],markings['sourceLineFile'])!=(ref['editionSha256'],controls['sha256']):
+        raise ValueError('Frozen source marking controls identify a different edition or path reference')
+    if not any(item.get('url')==section for item in markings['sources'].values()):
+        raise ValueError('Frozen source marking controls identify a different website section')
     rows = {}
     if not isinstance(ref['plates'],list) or not 1<=len(ref['plates'])<=MAX_APPEARANCES:
         raise ValueError('The frozen reference must list a bounded set of gallery plates')
     for selected in ref['plates']:
         slot = selected['slot']
         plate = gold[str(slot)]
+        measured = markings['plates'][str(slot)]
         frame = plate['frame']
         original = plate['originalSha256']
         if (type(slot) is not int or slot<1 or plate['slot']!=slot or not valid_sha(original) or
@@ -117,14 +132,23 @@ def frozen_reference(path, expected):
         size,preview,_ = photo_preview(hashed_bytes(image,MAX_BYTES,original))
         if abs((size[0]/size[1])/(frame[0]/frame[1])-1)>.004:
             raise ValueError('Frozen original and ordered path use different frames')
+        if (measured['slot'],measured['place'],measured['rawSha256'],measured['frame'])!=(
+                slot,selected['place'],original,frame):
+            raise ValueError('Frozen source marking controls identify a different gallery placement')
         for number in selected['numbers']:
             route = plate['routes'][number]
             key = (selected['place'],number)
             if (not isinstance(number,str) or not 0<len(number)<=32 or key in rows or
                     route['extent']!='full' or len(rows)>=MAX_APPEARANCES):
                 raise ValueError('One complete photographed appearance is required per source place and number')
+            marks = measured['routes'][number]
+            if marks['sourcePath']!=route['points']:
+                raise ValueError('Frozen source marking controls identify a different ordered path')
+            control = {'sourceInkLab':marks.get('sourceInkLab'),'gradeBox':marks.get('gradeBox'),
+                       'naturalControls':measured.get('naturalControls')}
+            marking_controls(control,frame)
             rows[key] = {'slot':slot,'original':original,'frame':frame,'path':points(route['points'],frame),
-                         'size':size,'preview':preview}
+                         'size':size,'preview':preview,'originalFile':image,**control}
     if not rows:
         raise ValueError('The frozen reference identifies no appearances')
     return ref,rows
@@ -299,9 +323,10 @@ def compare_appearance(reference, selected, producer, raw, tape, args):
     raw_photo = raw('catalog',original)
     repaired_photo = raw('catalog',clean)
     rendered = raw('rockdev',publication)
-    size,source_preview,_ = photo_preview(raw_photo)
-    repaired_size,repaired_preview,_ = photo_preview(repaired_photo)
-    png_size,png_preview,png_format = photo_preview(rendered)
+    frame = reference['frame']
+    size,source_preview,_,original_frame = photo_samples(raw_photo,frame)
+    repaired_size,repaired_preview,_,cleaned_frame = photo_samples(repaired_photo,frame)
+    png_size,png_preview,png_format,published_frame = photo_samples(rendered,frame)
     if size!=repaired_size or size!=png_size or size!=producer['size'] or png_format!='PNG':
         raise ValueError('Projected, prepared and published photographs use different frames')
     if abs((size[0]/size[1])/(reference['size'][0]/reference['size'][1])-1)>.004:
@@ -311,7 +336,13 @@ def compare_appearance(reference, selected, producer, raw, tape, args):
     published_error = float(np.abs(png_preview-repaired_preview).mean())
     if source_error>3.5 or clean_error>5 or published_error>5:
         raise ValueError('Projected, prepared or published background differs from the frozen source photograph')
-    frame = np.array(reference['frame'])
+    marking_reference = reference
+    if 'originalFile' in reference:
+        original_bytes = hashed_bytes(reference['originalFile'],MAX_BYTES,reference['original'])
+        _,_,_,source_pixels = photo_samples(original_bytes,frame)
+        marking_reference = {**reference,'sourcePixels':source_pixels}
+    marking_check = compare_source_markings(marking_reference,original_frame,cleaned_frame,published_frame)
+    frame = np.array(frame)
     hand = reference['path']
     stored = points(np.asarray([[p['x'],p['y']] for p in drawing['points']])*frame,frame)
     markup, = tape['markup']['strokes']
@@ -321,17 +352,23 @@ def compare_appearance(reference, selected, producer, raw, tape, args):
         raise ValueError('Stored receiver line differs from the full ordered source path')
     result = {k:basis[k] for k in ('sourceView','payloadSha256','preparation','originalSha256')}
     result.update(climbId=cut['climb'],number=drawing['label'],cleanedSha256=clean['sha256'],storedLineError=error,
+                  sourceMarkings=marking_check,
                   frameComparison={'projectedOriginalError':round(source_error,3),'cleanError':round(clean_error,3),
                                    'publicationBackgroundError':round(published_error,3)})
     publication_check(result,args,lambda *_:rendered,{publication['id']:publication},clean,cut['climb'],size,hand,frame,
                       TOLERANCE,{cut_identity(cut):tape})
     actual = result.get('publication',{})
     recording = result.get('nativeRecording',{})
-    result['passed'] = bool((actual.get('revisionId'),actual.get('sha256'))==(cut['revision'],cut['png']) and
+    result['passed'] = bool(marking_check['passed'] and
+                            (actual.get('revisionId'),actual.get('sha256'))==(cut['revision'],cut['png']) and
                             actual.get('inkError') is not None and actual['inkError']<=TOLERANCE and
                             actual['bottomAnchorError']<=TOLERANCE and recording.get('passed'))
     if not result['passed']:
-        result['issue'] = recording.get('issue') or result.get('publicationIssue') or 'The own-layer native or published ink differs from the ordered source appearance'
+        if not marking_check['passed']:
+            failed = ', '.join(check for check,passed in marking_check['checks'].items() if not passed)
+            result['issue'] = 'Frozen source marking checks failed for '+failed
+        else:
+            result['issue'] = recording.get('issue') or result.get('publicationIssue') or 'The own-layer native or published ink differs from the ordered source appearance'
     return result
 
 
@@ -387,8 +424,8 @@ class Verifier:
             identity = database_identity(db)
             if self.state_path.exists():
                 state = load(self.state_path)
-                if (state['schemaVersion'],state['scope'],state['configurationSha256'],state['database'])!=(
-                        1,SCOPE,digest(self.cfg),identity) or state['referenceSha256']!=ref_sha or [
+                if (state['schemaVersion'],state['scope'],state.get('comparisonPolicy'),state['configurationSha256'],state['database'])!=(
+                        1,SCOPE,COMPARISON_POLICY,digest(self.cfg),identity) or state['referenceSha256']!=ref_sha or [
                             (row['place'],row['number']) for row in state['rows'].values()]!=list(self.references):
                     raise ValueError('The saved verifier attempt belongs to different inputs or another database')
                 for row in state['rows'].values():
@@ -402,7 +439,7 @@ class Verifier:
         self.state = {}
         rows = {str(i):{'place':place,'number':number,'status':'waiting','reason':'waiting_for_intake'}
                 for i,(place,number) in enumerate(self.references)}
-        self.checkpoint(schemaVersion=1,scope=SCOPE,attemptId=str(uuid4()),configurationSha256=digest(self.cfg),
+        self.checkpoint(schemaVersion=1,scope=SCOPE,comparisonPolicy=COMPARISON_POLICY,attemptId=str(uuid4()),configurationSha256=digest(self.cfg),
                         referenceSha256=ref_sha,database=identity,armedAt=armed_at,deadlineUnix=time.time()+self.timeout,
                         registrationUrl=self.ref['registrationUrl'],section=self.ref['section'],
                         editionSha256=self.ref['editionSha256'],stage='waiting_for_intake',rows=rows)
@@ -485,6 +522,8 @@ class Verifier:
             staging.unlink(missing_ok=True)
 
     def attach(self, audited, basis, snapshot, observed):
+        if not (audited.get('passed') and audited.get('sourceMarkings',{}).get('passed')):
+            raise ValueError('The current appearance lacks passing frozen source marking checks')
         source = snapshot['sourceId']
         row,view,producer = observed
         def recheck(source_id):
@@ -523,7 +562,9 @@ class Verifier:
         basis = selected[0]
         saved = self.state['rows'][key]
         same = saved.get('basis')==basis
-        if same and saved.get('comparison') and saved['comparison']['passed'] and self.comparison_recorded(view,saved['comparison']):
+        prior = saved.get('comparison') or {}
+        if (same and prior.get('passed') and prior.get('sourceMarkings',{}).get('passed') and
+                self.comparison_recorded(view,prior)):
             self.save_row(key,status='attached',reason=None,retries=0,retryAfterUnix=0)
             return
         if same and saved['status']=='comparison_failed':
