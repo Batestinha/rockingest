@@ -79,3 +79,30 @@ PYTHONPATH=workers/guide_observer/src python -B -m rockingest_guide_observer.pro
 The proposal worker shares only the observer's own SQLite state. Run it beside the observer for continuing intake. It retains a seeded sample of received entries without open holds and flags selected archived rows absent from the reader's inventory. One sector's missing evidence backs off without stopping others. The requested value is withheld from the prompt while the model can still read the selected source. A bounded image box remains a partial reading with the line pending.
 
 Use the same proposal module with `--state … --export` to read results without contacting either service. `--after` and `--limit` page by the returned `nextAfter`. A record contains the natural subject and source scope in `case`, a decision/value or abstention, deterministic `checks`, exact evidence IDs and source/read-byte SHA-256 values, source spans or read-frame boxes, skips, and provider, route, attempt and canary provenance. Capture status counts include unretained originals. Exports exclude signed read handles and contain no reference answers, owner changes, or promotion decisions.
+
+The proposal runner also compares independent coverage and current acknowledged
+output per sector. Keep the ordinary observer running against the same SQLite
+ledger so it can refresh the output inventory. For comparison without a broker
+or marked-delivery credentials, run the proposal module with `--review-only`,
+`--state`, `--feed-origin` and `--feed-token-file`.
+
+The comparison supports exact archived catalogue fields, explicit multipitch
+grade lists, independently inventoried catalogue rows, uniquely bound native
+PDF literals and documentary placements backed by a retained photo and a unique
+authored caption reference. Matching uses the scoped, acknowledged producer
+record. A missing comparison or rejected model proposal leaves the relevant
+reading unverified. A sector can make progress after both of its own snapshots
+complete while other sectors are pending.
+
+A confirmed mismatch adds one `independentReview` hold to the ordinary
+engineering intake. It retains the cited source assertion, current record and
+revision, capture and output snapshots, checks and first-observed age. The
+independent review alarm also counts disputed findings. A newer snapshot
+without a comparable field preserves the existing finding as disputed. A current
+positive comparison is required for resolution. The engineering coordinator
+applies its own intake, pause and triage rules.
+
+Use `--export --findings-after CURSOR` for the paged
+`independentReview.events` feed. The ordinary observer's `--status` includes
+`independentReviewAlarm`, and `--evidence HOLD_KEY EVIDENCE_ID` reopens
+evidence for a current finding through the existing read grant.

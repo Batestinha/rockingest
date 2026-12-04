@@ -18,7 +18,7 @@ from uuid import UUID
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from rockingest_engine import api, blobs, guide_observer, guide_observer_evidence as evidence
+from rockingest_engine import api, blobs, guide_observer, guide_observer_evidence as evidence, guide_review_source
 
 
 def uid(n):
@@ -93,6 +93,8 @@ class Q:
         elif 'SELECT payload_sha256,revision FROM climb_outbox' in sql:
             ack = self.test.source['entries'][0]['ownerReceipt']
             rows = [{'payload_sha256':ack['payloadSha256'],'revision':ack['revision']}]
+        elif 'SELECT DISTINCT ON (o.climb_id)' in sql:
+            rows = [self.test.review_record] if self.test.review_record else []
         elif 'FROM pages p' in sql:
             rows = [{'id':uid(30),'number':5,'sha256':self.test.text_sha,'blob':self.test.text_sha,'captured_sha':self.test.text_sha}]
         else:
@@ -119,6 +121,7 @@ class GuideObserverAPI(unittest.TestCase):
         self.raw = png()
         self.crop = blobs.put(self.raw)
         self.source = retained(self.original,self.crop)
+        self.review_record = None
         self.db = Q(self)
 
         @contextmanager
@@ -139,6 +142,37 @@ class GuideObserverAPI(unittest.TestCase):
     def evidence(self,target,spec,item,snapshot,capability=None):
         return self.client.get(target,headers={**self.headers,'X-Guide-Evidence-Capability':
             spec['capability'] if capability is None else capability},params={'item':item,'snapshot':snapshot})
+
+    def test_scoped_output_fields_follow_the_receipted_record(self):
+        source = self.source['entries'][0]
+        self.review_record = {'climb_id':source['climbId'],'revision':3,'payload_sha256':'e'*64,'revision_id':uid(89),
+                              'operation':'UPSERT','root':{'fields':{'name':'Corner','grade':{'value':'6c'},
+            'sources':[{'sourceId':SOURCE,'subjectId':source['subjectId']}],
+            'information':{'classifications':[{'sourceId':SOURCE,'kind':'STYLE','text':'Adventure'}]},'media':[]}}}
+        result = self.get(self.items).json()
+        item = next(i for i in result['items'] if i.get('climbId')==source['climbId'])
+        self.assertEqual(item['reviewOutput']['classifications'],[{'kind':'STYLE','text':'Adventure'}])
+        self.assertEqual(item['reviewOutput']['documentaryOriginals'],[])
+        self.assertEqual(item['reviewOutput']['grade'],'6c')
+        self.assertEqual(item['reviewOutput']['revisionId'],uid(89))
+        self.review_record['revision'] = 2
+        changed = self.get(self.items).json()
+        self.assertNotEqual(changed['snapshot'],result['snapshot'])
+        self.assertFalse(any('reviewOutput' in i for i in changed['items']))
+
+    def test_documentary_witness_requires_the_original_and_unique_authored_subject(self):
+        row = {'key':'a'*64,'kind':'tableRow','name':'Far Ridge','number':'7','place':'Spur','publisherRecord':{'id':7},
+               'locator':{'language':'en'},'cells':[{'label':'Name','text':'Far Ridge','column':2,'status':'captured'}]}
+        photo = {'key':'b'*64,'kind':'gallery','caption':'Ana climbing Far Ridge.','status':'captured','slot':3,
+                 'slug':'far-ridge','binding':['photo-scope'],'originalSha256':'6'*64,'locator':{'language':'en'}}
+        indexed = guide_review_source.index([(row,()),(photo,())])
+        result = guide_review_source.documentary(photo,indexed)
+        self.assertEqual(result['subject'],{'place':'Spur','number':'7','name':'Far Ridge'})
+        self.assertEqual({check['role'] for check in result['checks']},{'caption','catalogue'})
+        ambiguous = {**row,'key':'c'*64,'number':'8'}
+        indexed = guide_review_source.index([(row,()),(ambiguous,()),(photo,())])
+        self.assertIsNone(guide_review_source.documentary(photo,indexed))
+        self.assertIsNone(guide_review_source.documentary({**photo,'originalSha256':None},indexed))
 
     def test_only_dedicated_get_boundary_and_dynamic_scope(self):
         for headers in ({},{'X-Engine-Token':ADMIN,'X-Engine-Actor':SOURCE}):

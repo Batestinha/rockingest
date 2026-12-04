@@ -1,0 +1,201 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from rockingest_guide_observer import __main__ as observer, proposals, review
+
+from test_observer import A, B, EDITION, NEXT_A, ORIGINAL, SOURCE, FeedQueue, catalog, entry, page, sectors
+from test_proposals import capture_row, coverage, signed
+
+
+def published_row(number='7', *, style='Adventure', grade='6a, 6b', name='Moon'):
+    row = capture_row(f'publisher-{number}',number,name=name)
+    row.update(locator={'language':'en','sourceUrl':'https://example.test/sector',
+                        'block':f'row-{number}','sourceSha256':'5'*64},
+               publisherRecord={'collection':'routes','sourceSectorId':'A','sourceRowId':number})
+    row['cells'] = [{'column':i,'label':label,'status':'captured','text':text} for i,(label,text) in enumerate(
+        (('#',number),('Route Name',name),('Type','Multipitch'),('Style',style),('Grade',grade)),1)]
+    return row
+
+
+def published_output(row, **projection):
+    observed = entry(row['key'])
+    observed.update(source=row['locator'],number=row['number'],name=row['name'],holds=[],sourceSubjectId='known-subject')
+    observed['reviewOutput'] = {'recordId':'known-climb','revisionId':'revision','revision':1,'payloadSha256':'9'*64,
+        'name':row['name'],'classifications':[{'kind':'STYLE','text':'Adventure'},{'kind':'TYPE','text':'Multipitch'}],
+        'pitchCount':2,'pitches':[{'recordId':'known-pitch-1','grade':'6a'},{'recordId':'known-pitch-2','grade':'6b'}],
+        **projection}
+    return observed
+
+
+class ReviewState(unittest.TestCase):
+    def setUp(self):
+        scratch = Path(self.enterContext(TemporaryDirectory(prefix='rockingest-sector-review-')))
+        self.path = scratch/'state.sqlite'
+        self.db = proposals.proposal_db(self.path)
+        self.addCleanup(lambda:self.db.close())
+        with self.db:
+            observer.discover_editions(self.db,catalog(),0)
+            self.discover(A)
+
+    def discover(self,inventory):
+        observer.discover_sections(self.db,self.db.execute("SELECT * FROM discovery WHERE source IS NOT NULL").fetchone(),
+                                   sectors(('A',inventory),('B',B)))
+        proposals.install_pending_scans(self.db)
+
+    def output(self,items, *, inventory=A, snapshot='b'*64, now=100):
+        state = self.db.execute("SELECT * FROM sections WHERE section='A'").fetchone()
+        observed = {**page('A',inventory,items,snapshot=snapshot),'stage':3}
+        observer.section_step(self.db,FeedQueue(observed),state,now,10)
+
+    def capture(self,items, *, inventory=A, snapshot='f'*64, now=100, **extra):
+        capture = self.db.execute("SELECT * FROM capture_scans WHERE section='A'").fetchone()
+        contents = {**coverage(items,inventory=inventory),'snapshot':snapshot,**extra}
+        with self.db:
+            proposals.store_capture_page(self.db,capture,contents,now,10)
+
+    def reconcile(self,now=100):
+        with self.db:
+            review.step(self.db,now)
+        rows = self.db.execute('SELECT * FROM holds WHERE key IN (SELECT key FROM review_findings)').fetchall()
+        return {json.loads(row['observation'])['hold']['detail']['field']:row for row in rows}
+
+    def test_exact_missing_style_and_pitch_values_independently_open_and_alarm(self):
+        row = published_row()
+        self.capture([row])
+        self.output([published_output(row,classifications=[{'kind':'TYPE','text':'Multipitch'}],pitchCount=None,
+                                     pitches=[{'grade':'6a'},{'grade':'6c'}])])
+        findings = self.reconcile()
+        self.assertEqual(set(findings),{'style','pitchCount','pitchGrade:2'})
+        style = findings['style']
+        data = json.loads(style['observation'])
+        self.assertEqual(data['hold']['detail']['sourceAssertion']['value'],'Adventure')
+        self.assertEqual(data['hold']['detail']['currentAssertion']['value'],[])
+        self.assertEqual(data['hold']['detail']['currentAssertion']['payloadSha256'],'9'*64)
+        self.assertTrue(review.current_evidence(self.db,style,data))
+        self.assertEqual(observer.report(self.db,200,90)['independentReviewAlarm'],
+                         {'unresolved':3,'overdue':3,'disputed':0})
+        exported = proposals.export(self.db,0,2)['independentReview']
+        self.assertEqual(len(exported['events']),2)
+        self.assertNotIn('capability',json.dumps(exported))
+        self.assertEqual(len(review.export(self.db,exported['nextAfter'],2)['events']),1)
+
+    def test_pending_field_and_ambiguous_publisher_rows_cannot_make_a_clean_result(self):
+        row = published_row()
+        possible_skip = published_row('8')
+        ambiguous = {**possible_skip,'key':'2'*64,
+                     'publisherRecord':{**possible_skip['publisherRecord'],'sourceRowId':'competing'}}
+        self.capture([row,possible_skip,ambiguous])
+        unknown = published_output(row)
+        unknown['reviewOutput'].pop('classifications')
+        self.output([unknown])
+        self.assertEqual(self.reconcile(),{})
+        summary = json.loads(self.db.execute("SELECT summary FROM review_plans WHERE section='A'").fetchone()[0])
+        self.assertEqual(summary['confirmedMatches'],5)
+        self.assertEqual(summary['confirmedMismatches'],0)
+        self.assertEqual(summary['unverifiedComparisons'],3)  # unavailable style/type and ambiguous skipped row
+
+    def test_unique_skipped_row_reappears_with_positive_current_record(self):
+        present,skipped = published_row(),published_row('8')
+        self.capture([present,skipped])
+        self.output([published_output(present)])
+        findings = self.reconcile()
+        self.assertEqual(set(findings),{'rowPresence'})
+        key = findings['rowPresence']['key']
+        self.assertEqual(json.loads(findings['rowPresence']['observation'])['number'],'8')
+        self.output([published_output(present),published_output(skipped)],snapshot='2'*64,now=130)
+        resolved = self.reconcile(130)['rowPresence']
+        self.assertEqual((resolved['key'],resolved['state'],resolved['first_seen']),(key,'resolved',100))
+
+    def test_review_ages_survive_replay_sibling_changes_and_inventory_rollover(self):
+        row = published_row()
+        self.capture([row])
+        bad = published_output(row,classifications=[{'kind':'TYPE','text':'Multipitch'}])
+        self.output([bad])
+        held = self.reconcile()['style']
+        key = held['key']
+        changes = self.db.total_changes
+        self.reconcile(110)
+        self.assertEqual(self.db.total_changes,changes)
+        self.output([bad],snapshot='2'*64,now=120)
+        self.assertEqual(self.db.execute('SELECT state FROM holds WHERE key=?',(key,)).fetchone()[0],'open')
+        self.assertFalse(review.current_evidence(self.db,held,json.loads(held['observation'])))
+        reobserved = self.reconcile(120)['style']
+        self.assertEqual((reobserved['first_seen'],reobserved['last_progress']),(100,100))
+        with self.db:
+            self.discover(NEXT_A)
+        self.assertFalse(review.current_evidence(self.db,reobserved,json.loads(reobserved['observation'])))
+        self.output([bad],inventory=NEXT_A,snapshot='3'*64,now=130)
+        self.capture([row],inventory=NEXT_A,snapshot='4'*64,now=130)
+        self.assertEqual(self.reconcile(130)['style']['key'],key)
+        unknown = published_output(row)
+        unknown['reviewOutput'].pop('classifications')
+        self.output([unknown],inventory=NEXT_A,snapshot='6'*64,now=140)
+        disputed = self.reconcile(140)['style']
+        self.assertEqual((disputed['state'],disputed['first_seen']),('review_pending',100))
+        self.output([published_output(row)],inventory=NEXT_A,snapshot='7'*64,now=150)
+        resolved = self.reconcile(150)['style']
+        self.assertEqual((resolved['state'],resolved['first_seen']),('resolved',100))
+        self.assertEqual([x['event'] for x in review.export(self.db,0,20)['events']],
+                         ['observed','reobserved','reobserved','disputed','resolved'])
+
+    def test_incomplete_sibling_capture_does_not_stop_ready_section(self):
+        row = published_row()
+        self.capture([row])
+        self.output([published_output(row,pitchCount=1)])
+        other = self.db.execute("SELECT * FROM capture_scans WHERE section='B'").fetchone()
+        pending = {**coverage([published_row('8')],section='B',inventory=B),'nextOffset':1,'total':2}
+        with self.db:
+            proposals.store_capture_page(self.db,other,pending,100,10)
+        self.assertEqual(set(self.reconcile()),{'pitchCount'})
+        self.assertIsNone(self.db.execute("SELECT summary FROM review_plans WHERE section='B'").fetchone())
+
+    def test_exact_sample_needed_before_a_proposal_becomes_a_finding(self):
+        source = {'key':'a'*64,'kind':'pdfPage','locator':{'page':5,'pageId':'native-page','expectedTextSha256':'5'*64},
+                  'evidence':[signed('native-page-text','page-text')],
+                  'accounting':[{'key':'1'*64,'field':'pdfGrade','status':'read','subject':{'place':'Spur','number':'7'}}]}
+        row = published_row()
+        observed = published_output(row,grade='6c')
+        observed['source'] = {'pageId':'native-page'}
+        self.capture([source])
+        self.output([observed])
+        case = {'targetKey':'2'*64,'sourceId':SOURCE,'editionId':EDITION,'editionSha256':ORIGINAL,'section':'A',
+                'inventoryId':A,'kind':'sample','field':'pdfGrade','place':'Spur','number':'7',
+                'sourceLocation':{'captureItemKey':source['key'],'accountingKey':'1'*64,'byteSpan':[0,11]}}
+        claim = {'case':case,'output':{'decision':'propose','value':'6a'},'status':'failed_deterministic_check',
+                 'checks':{'status':'failed_deterministic_check'},'provider':{'confidence':'high'}}
+        with self.db:
+            proposals.target(self.db,case,100)
+            self.db.execute('INSERT INTO proposal_results VALUES(?,?,?,?)',
+                            ('3'*64,case['targetKey'],100,observer.packed(claim)))
+        self.assertEqual(self.reconcile(),{})
+        claim.update(status='literal_supported',checks={'status':'literal_supported','citations':[
+            {'itemKey':source['key'],'evidenceId':source['evidence'][0]['id'],'sourceSha256':'5'*64,
+             'readSha256':'5'*64,'check':'semantic_literal_bound','subject':'matched','quote':'7. Moon - 6a','byteSpan':[0,11]}]})
+        with self.db:
+            self.db.execute('INSERT INTO proposal_results VALUES(?,?,?,?)',
+                            ('4'*64,case['targetKey'],111,observer.packed(claim)))
+        grade = self.reconcile(111)['grade']
+        self.assertEqual((grade['state'],grade['first_seen']),('open',111))
+        self.assertEqual(json.loads(grade['observation'])['hold']['detail']['currentAssertion']['value'],['6c'])
+
+    def test_archived_documentary_placement_is_independent_of_native_calls(self):
+        row = published_row(name='Far Ridge')
+        original = '6'*64
+        matching = {'key':'3'*64,'kind':'gallery','originalSha256':original,'slot':3,'caption':'Ana climbing Far Ridge.',
+                    'locator':{'sourceUrl':'https://example.test/sector','sourceSha256':'5'*64},
+                    'evidence':[signed('action-caption','capture-block'),
+                                signed('action-original','source-preview',originalSha256=original)],
+                    'reviewSource':{'field':'documentaryPlacement',
+                       'subject':{key:row[key] for key in ('place','number','name')},
+                       'checks':[{'itemKey':row['key'],'role':'catalogue','value':'Far Ridge'},
+                                 {'itemKey':'3'*64,'role':'caption','phrases':['climbing Far Ridge']}]}}
+        self.capture([row,matching])
+        self.output([published_output(row,documentaryOriginals=[])])
+        hold = self.reconcile()['documentaryPlacement']
+        seen = json.loads(hold['observation'])
+        self.assertEqual(seen['appearance']['originalSha256'],original)
+        self.assertEqual({cite['kind'] for cite in seen['evidence']},{'capture-block','source-preview'})
+        self.output([published_output(row,documentaryOriginals=[original])],snapshot='2'*64,now=130)
+        self.assertEqual(self.reconcile(130)['documentaryPlacement']['state'],'resolved')
