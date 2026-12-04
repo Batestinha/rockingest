@@ -1,0 +1,623 @@
+{
+  "schema": "rockingest.independent.interior-aid-number.v1",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "place": "Espinhaço",
+  "printedNumber": "24",
+  "printedName": "Heróis da BD",
+  "method": "Follow the orange overlay in each publisher original from its lowest visible contact through the split orange disc to the top green belay. The PT and EN rows and captions give two intervals. The number changes pitch between photographs. A green 10 disc covers the start on the closer view. The distant view shows the orange ink ends against a solid green node with a downward green arrow. Follow the orange extent at that boundary.",
+  "sourceNotes": [
+    "A short dashed orange branch leaves the upper orange line on the near view. Its dashed marking supplies no separate climb identity.",
+    "Slot 6 prints A2+ farther up beside the upper orange line and A3 lower down. Retain the distinct visible readings and their exact boxes. The projection of a lexical grade onto a pitch requires positive optical evidence.",
+    "The parenthesized 8C+? occurs in the printed table and caption. It is an uncertain free alternative and must keep the question mark. The photographs alone do not establish it as a climbed grade."
+  ],
+  "frame": "Both coordinates measured in the width-1000 original.",
+  "toleranceAtWidth1000": 9,
+  "table": [
+    {
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+        "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(49)",
+        "stateSha256": "6e1ff2b213c52a3a41c40bf7c3704e74b4e08b15745fac222676ffc9316cee0a",
+        "stateRow": 8,
+        "block": "107",
+        "language": "en"
+      },
+      "fields": {
+        "#": "24",
+        "Sub Sector": "Espinhaço",
+        "Route Name": "Heróis da BD",
+        "Grade": "6a+/A2, A3 (8C+?)",
+        "Quality": "2",
+        "Style": "Aid",
+        "Type": "Multipitch",
+        "Rock Type": "Granite",
+        "Opened by": "José Carlos Sousa, João Garcia, João Gaspar",
+        "Date": "6/18/05",
+        "Bolt Conditions": "Unknown",
+        "Rebolted": "No"
+      },
+      "rowId": "c2c00d9e-955b-494a-b578-66f0a148213d"
+    },
+    {
+      "citation": {
+        "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+        "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(49)",
+        "stateSha256": "6e1ff2b213c52a3a41c40bf7c3704e74b4e08b15745fac222676ffc9316cee0a",
+        "stateRow": 8,
+        "block": "107",
+        "language": "pt"
+      },
+      "fields": {
+        "#": "24",
+        "Sub Sector": "Espinhaço",
+        "Route Name": "Heróis da BD",
+        "Grade": "6a+/A2, A3 (8C+?)",
+        "Quality": "2",
+        "Style": "Aid",
+        "Type": "Multipitch",
+        "Rock Type": "Granite",
+        "Opened by": "José Carlos Sousa, João Garcia, João Gaspar",
+        "Date": "6/18/05",
+        "Bolt Conditions": "Unknown",
+        "Rebolted": "No"
+      },
+      "rowId": "c2c00d9e-955b-494a-b578-66f0a148213d"
+    }
+  ],
+  "plates": {
+    "6": {
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "pixels": [
+        6587,
+        4392
+      ],
+      "lowerContact": [
+        704.37,
+        367.28
+      ],
+      "intermediateOrangeBelay": [
+        670.03,
+        286.66
+      ],
+      "upperBelay": [
+        659.35,
+        184.43
+      ],
+      "numberCentre": [
+        660.37,
+        273.18
+      ],
+      "numberOnPitch": 2,
+      "pitchPaths": [
+        [
+          [
+            704.37,
+            367.28
+          ],
+          [
+            701.31,
+            363.21
+          ],
+          [
+            696.74,
+            358.12
+          ],
+          [
+            690.63,
+            352.02
+          ],
+          [
+            687.07,
+            347.7
+          ],
+          [
+            685.04,
+            343.37
+          ],
+          [
+            684.02,
+            338.29
+          ],
+          [
+            683.0,
+            333.96
+          ],
+          [
+            682.75,
+            328.37
+          ],
+          [
+            682.49,
+            322.77
+          ],
+          [
+            682.49,
+            315.14
+          ],
+          [
+            682.49,
+            310.06
+          ],
+          [
+            681.73,
+            305.48
+          ],
+          [
+            680.46,
+            300.39
+          ],
+          [
+            678.68,
+            296.07
+          ],
+          [
+            676.14,
+            292.51
+          ],
+          [
+            673.08,
+            289.71
+          ],
+          [
+            670.03,
+            286.66
+          ]
+        ],
+        [
+          [
+            670.03,
+            286.66
+          ],
+          [
+            666.22,
+            284.63
+          ],
+          [
+            664.18,
+            280.05
+          ],
+          [
+            661.38,
+            273.44
+          ],
+          [
+            659.86,
+            268.6
+          ],
+          [
+            658.33,
+            264.28
+          ],
+          [
+            658.59,
+            260.47
+          ],
+          [
+            659.1,
+            257.92
+          ],
+          [
+            661.38,
+            255.89
+          ],
+          [
+            663.17,
+            253.85
+          ],
+          [
+            663.67,
+            250.8
+          ],
+          [
+            662.66,
+            246.22
+          ],
+          [
+            662.15,
+            241.65
+          ],
+          [
+            661.38,
+            236.56
+          ],
+          [
+            660.88,
+            230.97
+          ],
+          [
+            660.37,
+            225.88
+          ],
+          [
+            660.37,
+            219.78
+          ],
+          [
+            659.86,
+            213.93
+          ],
+          [
+            659.6,
+            208.33
+          ],
+          [
+            659.6,
+            202.74
+          ],
+          [
+            659.35,
+            196.12
+          ],
+          [
+            659.35,
+            190.02
+          ],
+          [
+            659.35,
+            184.43
+          ]
+        ]
+      ],
+      "exclude": {
+        "adjacentMid": [
+          665.45,
+          286.91
+        ],
+        "alternativeTop": [
+          674.61,
+          188.5
+        ],
+        "alternativeBottom": [
+          698.26,
+          307.51
+        ]
+      },
+      "printedPositions": {
+        "lowerA2": [
+          682.75,
+          309.29
+        ],
+        "upperA3": [
+          658.08,
+          260.97
+        ],
+        "additionalUpperWord": [
+          656.04,
+          234.02
+        ]
+      },
+      "fractionWithin6CropPixelsOfOrange": [
+        0.975,
+        0.9718
+      ],
+      "sourceCaptions": [
+        {
+          "grade": "6a+/A2, A3 (8C+?)",
+          "quote": "24\tHeróis da BD\t6a+/A2, A3 (8C+?)",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(6) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "21",
+            "language": "en"
+          }
+        },
+        {
+          "grade": "6a+/A2, A3 (8C+?)",
+          "quote": "24\tHeróis da BD\t6a+/A2, A3 (8C+?)",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(6) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "21",
+            "language": "pt"
+          }
+        }
+      ]
+    },
+    "7": {
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "pixels": [
+        4798,
+        3845
+      ],
+      "lowerContact": [
+        448.56,
+        462.26
+      ],
+      "intermediateOrangeBelay": [
+        416.49,
+        319.7
+      ],
+      "upperBelay": [
+        361.07,
+        116.83
+      ],
+      "numberCentre": [
+        427.64,
+        335.04
+      ],
+      "numberOnPitch": 1,
+      "pitchPaths": [
+        [
+          [
+            448.56,
+            462.26
+          ],
+          [
+            441.93,
+            456.34
+          ],
+          [
+            437.75,
+            450.06
+          ],
+          [
+            434.26,
+            442.39
+          ],
+          [
+            432.52,
+            435.77
+          ],
+          [
+            431.13,
+            427.75
+          ],
+          [
+            430.43,
+            419.74
+          ],
+          [
+            430.78,
+            411.37
+          ],
+          [
+            431.83,
+            401.26
+          ],
+          [
+            432.87,
+            392.9
+          ],
+          [
+            433.22,
+            383.49
+          ],
+          [
+            433.92,
+            375.12
+          ],
+          [
+            434.26,
+            364.66
+          ],
+          [
+            434.96,
+            356.3
+          ],
+          [
+            434.61,
+            349.68
+          ],
+          [
+            432.87,
+            343.05
+          ],
+          [
+            430.08,
+            337.82
+          ],
+          [
+            427.29,
+            335.04
+          ],
+          [
+            422.76,
+            328.41
+          ],
+          [
+            419.97,
+            324.23
+          ],
+          [
+            416.49,
+            319.7
+          ]
+        ],
+        [
+          [
+            416.49,
+            319.7
+          ],
+          [
+            411.61,
+            314.82
+          ],
+          [
+            405.68,
+            308.89
+          ],
+          [
+            399.41,
+            302.27
+          ],
+          [
+            392.44,
+            295.3
+          ],
+          [
+            385.82,
+            288.33
+          ],
+          [
+            381.64,
+            284.49
+          ],
+          [
+            376.76,
+            278.57
+          ],
+          [
+            371.88,
+            274.73
+          ],
+          [
+            370.83,
+            271.25
+          ],
+          [
+            372.92,
+            267.41
+          ],
+          [
+            376.41,
+            263.58
+          ],
+          [
+            378.5,
+            259.4
+          ],
+          [
+            378.5,
+            254.52
+          ],
+          [
+            376.06,
+            249.99
+          ],
+          [
+            370.83,
+            245.45
+          ],
+          [
+            366.3,
+            242.32
+          ],
+          [
+            362.47,
+            238.48
+          ],
+          [
+            360.72,
+            231.86
+          ],
+          [
+            360.03,
+            225.24
+          ],
+          [
+            359.68,
+            220.01
+          ],
+          [
+            358.98,
+            211.99
+          ],
+          [
+            357.93,
+            202.93
+          ],
+          [
+            356.54,
+            195.26
+          ],
+          [
+            355.5,
+            185.5
+          ],
+          [
+            354.8,
+            177.48
+          ],
+          [
+            354.1,
+            168.42
+          ],
+          [
+            354.1,
+            161.45
+          ],
+          [
+            353.4,
+            152.74
+          ],
+          [
+            354.45,
+            146.46
+          ],
+          [
+            356.19,
+            137.75
+          ],
+          [
+            357.93,
+            129.38
+          ],
+          [
+            359.33,
+            122.06
+          ],
+          [
+            361.07,
+            116.83
+          ]
+        ]
+      ],
+      "exclude": {
+        "adjacentMid": [
+          406.38,
+          319.35
+        ],
+        "alternativeTop": [
+          409.17,
+          115.44
+        ],
+        "alternativeBottom": [
+          489.33,
+          378.95
+        ]
+      },
+      "printedPositions": {
+        "lowerA2": [
+          432.87,
+          362.22
+        ],
+        "upperA3": [
+          383.73,
+          283.8
+        ]
+      },
+      "fractionWithin6CropPixelsOfOrange": [
+        0.9054,
+        0.9773
+      ],
+      "sourceCaptions": [
+        {
+          "grade": "6a+/A2, A3 (8C+?)",
+          "quote": "24\tHeróis da BD\t6a+/A2, A3 (8C+?)",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(7) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "22",
+            "language": "en"
+          }
+        },
+        {
+          "grade": "6a+/A2, A3 (8C+?)",
+          "quote": "24\tHeróis da BD\t6a+/A2, A3 (8C+?)",
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(4) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(7) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > picture:nth-of-type(1) > img:nth-of-type(1)",
+            "block": "22",
+            "language": "pt"
+          }
+        }
+      ]
+    }
+  }
+}
