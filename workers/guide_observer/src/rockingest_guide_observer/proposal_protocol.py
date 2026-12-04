@@ -11,6 +11,7 @@ BROKER_PATH = '/guide-proposals/v1/propose'
 BUDGET_REASON = 'proposal_provider_attempt_budget'
 ROUTE_WAIT_REASON = 'proposal_routes_temporarily_throttled'
 DEFERRED = 'proposal_deferred'
+UNCONFIRMED = 'proposal_native_attempt_unconfirmed'
 MAX_REFERENCES = 6
 MAX_TEXT = 18_000
 MAX_IMAGES = 2

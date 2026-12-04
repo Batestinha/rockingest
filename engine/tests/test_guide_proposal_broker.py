@@ -1,6 +1,6 @@
 """Exercise the actual auth and proposal broker with a deterministic native stand-in."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Event, Thread
 from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import ProxyHandler, Request, build_opener
@@ -27,7 +27,7 @@ from PIL import Image
 
 from rockingest_engine import guide_capture_accounting, guide_literal_offer, guide_observer_evidence
 from rockingest_engine import guide_proposal_broker as broker
-from rockingest_guide_observer import historical_native, pdf_recheck, proposals, supervision, website_assessment as website
+from rockingest_guide_observer import historical_native, pdf_recheck, proposal_liveness, proposals, supervision, website_assessment as website
 from rockingest_guide_observer import proposal_protocol as protocol
 
 
@@ -119,6 +119,164 @@ class ProposalBroker(unittest.TestCase):
     def post(self,value=None):
         value = value or {'contract':protocol.CONTRACT,'case':SCOPE,'evidence':[REF]}
         return self.client.post(protocol.BROKER_PATH,headers=self.headers,json=value)
+
+    @contextmanager
+    def loopback_worker_broker(self):
+        import uvicorn
+
+        token = Path(self.config['state']).with_name('broker-token')
+        token.write_text(TOKEN)
+        token.chmod(0o600)
+        with socket.socket() as sock:
+            sock.bind(('127.0.0.1',0))
+            address,port = sock.getsockname()
+            server = uvicorn.Server(uvicorn.Config(broker.app,lifespan='off',log_level='critical',access_log=False))
+            thread = Thread(target=server.run,kwargs={'sockets':[sock]},daemon=True)
+            thread.start()
+            try:
+                until = monotonic()+5
+                while not server.started and thread.is_alive() and monotonic()<until:
+                    sleep(.015)
+                self.assertTrue(server.started)
+                yield proposals.Broker(f'http://{address}:{port}',token,8)
+            finally:
+                server.should_exit = True
+                thread.join(5)
+                self.assertFalse(thread.is_alive())
+
+    def install_provider_target(self,worker,case,now):
+        key = case['targetKey']
+        scope = tuple(case[k] for k in ('sourceId','editionId','section'))
+        inv = case['inventoryId']
+        view = {'inventoryId':inv,'itemKey':REF['itemKey'],'evidence':[{'id':REF['evidenceId']}]}
+        with worker:
+            worker.execute('INSERT OR IGNORE INTO sections(source,edition,section,inventory,last_complete) VALUES (?,?,?,?,?)',
+                           (*scope,inv,now))
+            worker.execute('INSERT OR IGNORE INTO capture_scans(source,edition,section,inventory,complete_snapshot) VALUES (?,?,?,?,?)',
+                           (*scope,inv,REF['snapshot']))
+            worker.execute('INSERT INTO holds VALUES (?,?,?,?,?,?,NULL,?,\'open\',?,?)',
+                           (key,*scope,now,now,now,protocol.canonical(view).decode(),REF['snapshot']))
+            worker.execute('INSERT OR IGNORE INTO observed_evidence VALUES (?,?,?,?,?,?,?,?,?)',
+                           (*scope,REF['itemKey'],REF['evidenceId'],'entry',REF['snapshot'],'{"kind":"capture-block"}',REF['capability']))
+            proposals.target(worker,case,now)
+
+    def enable_both_subscriptions(self,now):
+        policy = Path(self.config['commissionedFile'])
+        config = json.loads(policy.read_bytes())
+        for connection in config['connections']:
+            connection['enabled'] = True
+        policy.write_bytes(protocol.canonical(config))
+        key = protocol.proposal_key(SCOPE,[REF])
+        routes = broker.routing(broker.commissioned(self.config,now),key)
+        self.assertEqual({route['provider'] for route in routes},{'openai','anthropic'})
+        return key,[r['provider'] for r in routes]
+
+    def test_worker_http_fallback_after_definite_pre_dispatch_refusal_preserves_budget_on_restart(self):
+        from climbing_ingest_worker.agent_runtime import request_settings
+        from types import SimpleNamespace
+
+        now = int(broker.time())+1
+        key,order = self.enable_both_subscriptions(now)
+        self.config['dailyAttempts'] = 4
+        calls = []
+        path = Path(self.config['state']).with_name('observer.sqlite')
+        def native(route,prompt,schema,images,config,identifier):
+            purpose = 'canary' if schema==broker.CANARY_SCHEMA else 'proposal'
+            calls.append((route['provider'],purpose))
+            if purpose=='canary':
+                return protocol.canonical(self.canary_answer).decode(),{}
+            if route['provider']==order[0]:
+                request_settings(route['credential'],route['model'],SimpleNamespace(reasoning_settings={'unknownSetting':True}))
+                self.fail('expected a local pre-dispatch refusal')
+            return protocol.canonical(ANSWER).decode(),{}
+        with patch.object(broker,'time',return_value=now),patch.object(broker,'native',side_effect=native):
+            with self.loopback_worker_broker() as http, closing(proposals.proposal_db(path)) as worker:
+                self.install_provider_target(worker,SCOPE,now)
+                self.assertEqual(proposals.run_one(worker,http,now,30),'literal_supported')
+                record, = proposals.export(worker,0,10)['records']
+                self.assertEqual(record['key'],key)
+                proposals_only = [a for a in record['attempts'] if a['kind']=='proposal']
+                self.assertTrue(any(a.get('dispatch')=='not_dispatched' and a.get('outcome')=='agent_reasoning_effort_invalid'
+                                    for a in proposals_only))
+                self.assertEqual(record['provider']['provider'],order[1])
+                self.assertTrue(protocol.checksum(record['provider']['nativeResponseSha256']))
+            self.assertEqual(calls,[(provider,purpose) for provider in order for purpose in ('canary','proposal')])
+            with self.loopback_worker_broker() as http, closing(proposals.proposal_db(path)) as worker:
+                self.assertIsNone(proposals.run_one(worker,http,now+60,30))
+                self.assertEqual(http.propose(SCOPE,[REF]),{k:v for k,v in record.items() if k!='case'})
+                self.install_provider_target(worker,{**SCOPE,'targetKey':'9'*64},now+60)
+                self.assertEqual(proposals.run_one(worker,http,now+60,30),protocol.DEFERRED)
+                self.assertEqual(proposal_liveness.alarm(worker,now+3700,3600)['open'],0)
+            with closing(broker.db_state(self.config)) as state:
+                self.assertEqual(state.execute('SELECT count(*) FROM calls').fetchone()[0],4)
+            self.assertEqual(len(calls),4)
+
+    def test_worker_http_stops_after_unconfirmed_subscription_failure_and_exposes_age(self):
+        self.worker_http_reserved_refusal('agent_subscription_unavailable')
+
+    def test_worker_http_does_not_switch_subscriptions_to_bypass_reported_quota(self):
+        self.worker_http_reserved_refusal('subscription_rate_limited')
+
+    def worker_http_reserved_refusal(self,reason):
+        from climbing_ingest_worker.agent_runtime import AgentError
+
+        now = int(broker.time())+1
+        key,order = self.enable_both_subscriptions(now)
+        path = Path(self.config['state']).with_name('observer.sqlite')
+        calls = []
+        def native(route,prompt,schema,images,config,identifier):
+            purpose = 'canary' if schema==broker.CANARY_SCHEMA else 'proposal'
+            calls.append((route['provider'],purpose))
+            if purpose=='canary':
+                return protocol.canonical(self.canary_answer).decode(),{}
+            if route['provider']==order[0]:
+                raise AgentError(reason,retryable=True)
+            return protocol.canonical(ANSWER).decode(),{}
+        with patch.object(broker,'time',return_value=now),patch.object(broker,'native',side_effect=native):
+            with self.loopback_worker_broker() as http, closing(proposals.proposal_db(path)) as worker:
+                self.install_provider_target(worker,SCOPE,now)
+                self.assertEqual(proposals.run_one(worker,http,now,30),'provider_unavailable')
+                record, = proposals.export(worker,0,10)['records']
+                self.assertEqual(record['key'],key)
+                self.assertIsNone(record['provider'])
+                dispatched, = [a for a in record['attempts'] if a['kind']=='proposal']
+                self.assertEqual(dispatched['dispatch'],'unconfirmed')
+                self.assertNotIn('nativeResponseSha256',dispatched)
+            with self.loopback_worker_broker() as http, closing(proposals.proposal_db(path)) as worker:
+                self.assertEqual(http.propose(SCOPE,[REF]),{k:v for k,v in record.items() if k!='case'})
+                self.assertIsNone(proposals.run_one(worker,http,now+3700,30))
+                alarm = proposal_liveness.alarm(worker,now+3700,3600)
+                self.assertEqual((alarm['open'],alarm['overdue'],alarm['oldestAgeSeconds']),(1,1,3700))
+                item, = alarm['items']
+                self.assertEqual(item['nextTrigger'],'reconcile_reserved_native_attempt')
+                self.assertEqual(item['lastAttempt']['attemptId'],dispatched['attemptId'])
+                self.assertEqual(item['reasons'],[reason])
+                self.assertEqual(item['evidence'][0]['evidenceId'],REF['evidenceId'])
+                self.assertNotIn(REF['capability'],json.dumps(alarm))
+            with closing(broker.db_state(self.config)) as state:
+                self.assertEqual(state.execute('SELECT count(*) FROM calls').fetchone()[0],2)
+        self.assertEqual(calls,[(order[0],'canary'),(order[0],'proposal')])
+
+    def test_worker_http_journals_unfinished_native_reservation_without_another_request(self):
+        now = int(broker.time())+1
+        key,_ = self.enable_both_subscriptions(now)
+        path = Path(self.config['state']).with_name('observer.sqlite')
+        with closing(broker.db_state(self.config)) as state, state:
+            state.execute('INSERT INTO jobs(key,started,input_sha,status) VALUES (?,?,?,?)',(key,now,'a'*64,'running'))
+            state.execute('INSERT INTO calls(id,job,route,started,kind,reserved) VALUES (?,?,?,?,?,?)',
+                          (uid(123),key,'b'*64,now,'proposal',0))
+        with self.loopback_worker_broker() as http, closing(proposals.proposal_db(path)) as worker:
+            self.install_provider_target(worker,SCOPE,now)
+            self.assertEqual(proposals.run_one(worker,http,now,30),protocol.UNCONFIRMED)
+        with self.loopback_worker_broker() as http, closing(proposals.proposal_db(path)) as worker:
+            self.assertIsNone(proposals.run_one(worker,http,now+3601,30))
+            item, = proposal_liveness.alarm(worker,now+3601,3600)['items']
+            self.assertEqual(item['nextTrigger'],'reconcile_reserved_native_attempt')
+            self.assertEqual(item['requestedEvidenceIds'],[REF['evidenceId']])
+            self.assertIsNone(item['lastAttempt'])
+        with closing(broker.db_state(self.config)) as state:
+            self.assertEqual(state.execute('SELECT count(*) FROM calls').fetchone()[0],1)
+        self.assertEqual(self.calls,[])
 
     def test_managed_broker_leases_entire_native_call_and_refuses_new_work_while_paused(self):
         directory = Path(self.config['state']).parent

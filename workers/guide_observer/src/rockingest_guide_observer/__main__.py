@@ -379,7 +379,7 @@ def section_step(db,feed,row,now,interval):
 
 
 def report(db,now,overdue):
-    from . import marked_delivery, review
+    from . import marked_delivery, proposal_liveness, review
 
     totals = [dict(row) for row in db.execute('SELECT state,count(*) AS count FROM holds GROUP BY state ORDER BY state')]
     opened = db.execute("SELECT count(*) FROM holds WHERE state='open' AND first_seen<=?",(now-overdue,)).fetchone()[0]
@@ -396,7 +396,8 @@ def report(db,now,overdue):
         coalesce(sum(item_count),0) AS observedItems FROM sections WHERE status='active'""").fetchone())
     return {'at':now,'totals':totals,'overdueUnclaimed':opened,'overdue':overdue_holds,'stalledOpen':stalled,'coverage':coverage,
             'feedIssues':scopes,'catalogIssues':catalogs,'markedDeliveryAlarm':marked_delivery.alarm(db,now,overdue),
-            'independentReviewAlarm':review.alarm(db,now,overdue)}
+            'independentReviewAlarm':review.alarm(db,now,overdue),
+            'providerLivenessAlarm':proposal_liveness.alarm(db,now,overdue)}
 
 
 def run(db,feed,stop,*,interval,batch,overdue,once,runtime=None):

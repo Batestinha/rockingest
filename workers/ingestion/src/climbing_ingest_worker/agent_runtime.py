@@ -54,6 +54,10 @@ class AgentError(RuntimeError):
         super().__init__(code)
 
 
+class AgentNotDispatched(AgentError):
+    """The controller refused the request before starting a model client."""
+
+
 WAITING_CODES={'agent_auth_unavailable','agent_provider_unavailable','agent_subscription_unavailable','agent_model_unavailable',
     'agent_connection_disabled','agent_workspace_paused','agent_assignment_unavailable',
     'subscription_rate_limited','agent_test_waiting','agent_account_cooldown','agent_account_busy','agent_credential_busy',
@@ -383,7 +387,7 @@ def request_settings(connection:dict[str,Any],model:str,request:AgentRequest)->d
     settings=request.reasoning_settings if request.reasoning_settings is not None else {}
     entry=next((v for v in connection.get('capabilities',{}).get('modelCatalog',{}).get('entries',[]) if v['model']==model),{})
     if native_reasoning.settings_error(connection['provider'],model,connection['access_type'],entry,settings):
-        raise AgentError('agent_reasoning_effort_invalid')
+        raise AgentNotDispatched('agent_reasoning_effort_invalid')
     return settings
 
 
@@ -841,7 +845,7 @@ _native_client = threading.Lock()
 @contextmanager
 def native_client_slot():
     if not _native_client.acquire(blocking=False):
-        raise AgentError('agent_native_client_busy', retryable=True, retry_after_seconds=5)
+        raise AgentNotDispatched('agent_native_client_busy', retryable=True, retry_after_seconds=5)
     try:
         yield
     finally:

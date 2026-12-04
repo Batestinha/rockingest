@@ -13,7 +13,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import admission, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_recheck, physical_rock, review, supervision
+from . import admission, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_recheck, physical_rock, proposal_liveness, review, supervision
 from . import proposal_protocol as protocol
 from .__main__ import Feed, FeedError, bounded, cursor_after, database, packed, scope
 
@@ -902,6 +902,19 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
             if (deadline:=transport_deferral(error,now,interval)) is not None:
                 defer({'key':protocol.proposal_key(case,refs),'status':protocol.DEFERRED,'reason':reason,
                        'nextEligibleAt':deadline,'provider':None,'attempts':[]},deadline)
+            elif isinstance(error,FeedError) and (error.status,error.reason)==(409,protocol.UNCONFIRMED):
+                # The durable broker already fenced this key. Keep the refusal
+                # separate from any provider record and stop polling the job.
+                key = protocol.proposal_key(case,refs)
+                result_key = protocol.digest([key,protocol.UNCONFIRMED])
+                record = {'key':key,'status':protocol.UNCONFIRMED,'case':case,
+                          'requestedEvidenceIds':[ref['evidenceId'] for ref in refs]}
+                db.execute('INSERT OR IGNORE INTO proposal_results VALUES(?,?,?,?)',
+                           (result_key,row['key'],now,packed(record)))
+                db.execute('UPDATE proposal_targets SET result_key=?,evidence_state=? WHERE key=?',
+                           (result_key,reason,row['key']))
+                if row['kind']=='held':
+                    attempted_hold()
             else:
                 db.execute('UPDATE proposal_targets SET evidence_state=? WHERE key=?',(reason,row['key']))
                 if row['kind']=='held' and case['field']!='physicalRock':
@@ -968,6 +981,7 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
 
 
 def export(db,after,limit,admission_after=0,marked_after=0,findings_after=0):
+    now = int(time.time())
     conditions = db.execute("""SELECT code,count(*) AS count FROM (
       SELECT coalesce(evidence_state,'awaiting_evidence_or_attempt') AS code FROM proposal_targets
       ) GROUP BY code ORDER BY code""")
@@ -991,8 +1005,9 @@ def export(db,after,limit,admission_after=0,marked_after=0,findings_after=0):
                    'attempts':row['attempts'],'state':row['state'],'reason':row['reason'],'nextAt':row['next_at']}
                   for row in db.execute('SELECT * FROM proposal_source_rechecks ORDER BY rowid DESC LIMIT ?',(limit,))]
     return {'contract':protocol.CONTRACT,'targetStates':[dict(r) for r in conditions],'captureCoverage':coverage,
-            **marked_delivery.export(db,int(time.time()),limit,marked_after),
+            **marked_delivery.export(db,now,limit,marked_after),
             'independentReview':review.export(db,findings_after,limit),
+            'providerLivenessAlarm':proposal_liveness.alarm(db,now,3600,limit),
             'captureAccounting':accounting,**export_admission(db,admission_after,limit),
             'sourceRechecks':rechecks,
             'records':[json.loads(r['record']) for r in window],
