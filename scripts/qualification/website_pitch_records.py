@@ -18,7 +18,9 @@ def stage_photographed_grade(db,version,unit,entity,child,cite,line,ordinal,grad
         words=[aid["upperPhotographedGrade"]] if ordinal==2 else []
         reference=grade
     else:
-        words=[proof["photographedGrades"][ordinal-1]] if proof else []
+        named=line.get("namedExitProof")
+        words=([proof["photographedGrades"][ordinal-1]] if proof else
+               [named["pitchObservations"][ordinal-1]["photographedGrade"]] if named else [])
         reference=grade
     for observed in filter(None,words):
         left,top,right,bottom = observed["box"]
@@ -67,6 +69,10 @@ def stage(db,version,unit,routes,proofs,counts,fields_for):
             structured=sequence(table["Grade"])
             if structured and structured[2] and not structured[1]:
                 expected=structured[0]
+            elif any(v[3].get("namedExitProof") for v in views):
+                from website_named_exit import named_exit
+                if choice:=named_exit(table["Grade"]):
+                    expected=choice["grades"]
         verified=[v for v in views if [x.replace(" ","").lower() for x in v[3]["printedPitchGrades"]]==
                   [x.replace(" ","").lower() for x in expected] and
                   (not (aid:=v[3].get("aidStationProof")) or (both_pitch_grades(aid["pairedViews"],expected)

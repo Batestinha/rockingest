@@ -397,6 +397,8 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                         view["commonExitProof"]=line["commonExitProof"]
                     if line["label"]==number and line.get("repeatedBoulderProof"):
                         view["repeatedBoulderProof"]=line["repeatedBoulderProof"]
+                    if line["label"]==number and line.get("namedExitProof"):
+                        view["namedExitProof"]=line["namedExitProof"]
             swatch = view.get("swatchNumerals") if not geometry else None
             issues=[issue for issue in photo.get("sourceHolds",[]) if issue.get("label")==number and
                     (swatch or not issue.get("code","").startswith("panorama_swatch_"))]
@@ -406,6 +408,8 @@ def record_traces(db, version, rows, plates, bindings, subjects):
             visible=bool(swatch) or visible or any(issue.get("code","").startswith("graded_join_") and
                                    issue.get("originalSha256")==photo.get("originalSha256") and
                                    verified_number(issue.get("numeralEvidence",{})) for issue in issues)
+            visible=visible or any(issue.get("code","").startswith("named_exit_") and issue.get("ground") and
+                                   issue.get("originalSha256")==photo.get("originalSha256") for issue in issues)
             sibling=next((other for other in row["appearances"] if other["slot"]!=slot and
                           (peer:=plates.get(other["slot"],{}).get("reading",{})).get("caption")==photo.get("caption") and
                           peer.get("originalSha256")!=photo.get("originalSha256") and
@@ -441,13 +445,15 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                 basis["commonExitProof"]=common
             if repeated:=view.get("repeatedBoulderProof"):
                 basis["repeatedBoulderProof"]=repeated
+            if named:=view.get("namedExitProof"):
+                basis["namedExitProof"]=named
             proof=source_appearances.trace(db,version,digest([key,slot,number]),basis,geometry,issues)
             view.update(originalSha256=basis["originalSha256"],trace="verified" if geometry else "blocked",
                         visibility="visible" if geometry or visible else "unresolved",
                         traceRequirementId=proof,issues=issues)
             if visible and not geometry and any(issue.get("originalSha256")==basis["originalSha256"] and
                     (issue.get("code") in ("ambiguous_junction","panorama_swatch_trace_unverified") or
-                     issue.get("code","").startswith(("station_span_","grade_intervals_","aid_station_","aid_contact_","boulder_common_exit_"))) and issue.get("point")
+                     issue.get("code","").startswith(("station_span_","grade_intervals_","aid_station_","aid_contact_","boulder_common_exit_","named_exit_"))) and issue.get("point")
                     for issue in issues):
                 view["extent"]="partial"
 
