@@ -313,6 +313,59 @@ class CaptureCases(unittest.TestCase):
         self.assertEqual([tuple(row) for row in self.db.execute('SELECT key,first_seen,state FROM holds ORDER BY key')],holds)
         self.assertTrue(all(age==91 and state=='open' for _,age,state in holds))
 
+    def test_commissioned_physical_strategy_reopens_one_legacy_attempt_and_keeps_hold_age(self):
+        from rockingest_guide_observer import physical_rock
+
+        held = {**entry(HOLD1,'physical_rock_unresolved'),'evidence':[]}
+        self.store('A',page('A',A,[held]),now=91)
+        item = {'kind':website_assessment.KIND,'key':'a'*64,'field':physical_rock.FIELD,'targeted':True,
+                'questionKey':'b'*64,'place':'Spur','name':'Moon','number':'4','slot':2,'panelId':'4'*64,
+                'evidence':[signed('sealed-sheet','website-assessment-image'),signed('seal','website-assessment-manifest')]}
+        self.capture('A',coverage([item]))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',0)
+        row = self.db.execute("""SELECT p.* FROM proposal_targets p WHERE json_extract(p.case_json,'$.field')=?""",
+                              (physical_rock.FIELD,)).fetchone()
+        case=json.loads(row['case_json'])
+        refs,reason=proposals.selection(self.db,row,case)
+        self.assertIsNone(reason)
+        attempt = str(UUID(int=20))
+        old_key=protocol.proposal_key(case,refs,legacy_physical=True)
+        old={'key':old_key,'status':'website_assessment_invalid_reading','provider':{
+            'attemptId':attempt,'nativeResponseSha256':'1'*64},'inputSha256':'2'*64}
+        with self.db:
+            self.db.execute('INSERT INTO proposal_results(key,target_key,observed_at,record) VALUES(?,?,?,?)',
+                            (old_key,row['key'],112,observer.packed({**old,'case':case})))
+            self.db.execute('UPDATE proposal_targets SET result_key=?,evidence_state=? WHERE key=?',
+                            (old_key,old['status'],row['key']))
+        paid=[]
+        commissioned=False
+        requests=[]
+
+        class Broker:
+            def propose(the,selected,evidence,physical_upgrade_of=None):
+                requests.append(physical_upgrade_of)
+                self.assertEqual((selected,evidence,physical_upgrade_of),(case,refs,attempt))
+                if not commissioned:
+                    raise observer.FeedError(503,'proposal_physical_strategy_uncommissioned')
+                paid.append(attempt)
+                return {'key':protocol.proposal_key(case,refs),'status':'website_assessment_observed','provider':None,
+                        'physicalStrategy':physical_rock.STRATEGY,'physicalUpgrade':{
+                            'previousJobKey':old_key,'previousAttemptId':attempt,'previousReceiptSha256':protocol.digest(old)}}
+
+        self.assertEqual(proposals.run_one(self.db,Broker(),120,30),'visual_source_evidence_not_retained')
+        self.assertEqual(requests,[attempt])
+        self.assertEqual(paid,[])
+        self.assertIsNone(proposals.run_one(self.db,Broker(),121,30))
+        commissioned=True
+        self.assertEqual(proposals.run_one(self.db,Broker(),180,30),'website_assessment_observed')
+        self.assertIsNone(proposals.run_one(self.db,Broker(),410,30))
+        self.assertEqual(requests,[attempt,attempt])
+        self.assertEqual(paid,[attempt])
+        self.assertEqual(tuple(self.db.execute('SELECT first_seen,state FROM holds WHERE key=?',(HOLD1,)).fetchone()),(91,'open'))
+        self.assertEqual([r['status'] for r in proposals.export(self.db,0,10)['records']],
+                         ['website_assessment_invalid_reading','website_assessment_observed'])
+
     def test_blinds_the_requested_answer_keeps_literal_source_and_box_is_partial(self):
         case={'field':'name','place':'Spur','name':'Inferred wrong name','number':'4'}
         selected=[{'evidenceId':'f'*64,'kind':'tableRow','parts':[

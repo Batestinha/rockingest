@@ -786,11 +786,17 @@ class ProposalBroker(unittest.TestCase):
         parts = [
             {'kind':website.TEXT,'sha256':'5'*64,'page':None,'role':physical_rock.ROW,'archiveItemKey':archive_item},
             {'kind':website.IMAGE,'sha256':'6'*64,'page':None,'role':physical_rock.SHEET,'archiveItemKey':'9'*64},
+            {'kind':website.TEXT,'sha256':'2'*64,'page':None,'role':physical_rock.ROW,'archiveItemKey':'3'*64},
         ]
         for spec in parts:
             spec['physicalRockItem'] = REF['itemKey']
         specs = [{**spec,'id':protocol.digest([REF['itemKey'],spec])} for spec in parts]
-        row_fixture = {**DOC,'locator':{'domPath':'table > row','sourceSha256':'5'*64}}
+        row_fixture = {**DOC,'status':'captured','locator':{'domPath':'table > row','sourceSha256':'5'*64},
+                       'cells':[*DOC['cells'],{'column':1,'label':'#','text':'4','status':'captured'}]}
+        other_row = {**row_fixture,'locator':{'domPath':'table > row','sourceSha256':'2'*64}}
+        publisher = {'collection':'climbs','sourceSectorId':'arch','sourceRowId':'no-model-row-id','datasetShas':['7'*64]}
+        publisher_rows = [{'itemKey':archive_item,'locator':row_fixture['locator'],'publisherRecord':publisher},
+                          {'itemKey':'3'*64,'locator':other_row['locator'],'publisherRecord':dict(publisher)}]
         panel = {'slot':2,'panelId':'a'*64,'pixels':[32,32],'panelBox':[0,9,24,32],
                  'heading':{'text':'Moon wall','box':[0,0,9,3]},'number':{'label':'4','box':[9,23,10,26]},
                  'legend':{'name':'Moon','box':[0,6,12,8]},'originalSha256':'6'*64,
@@ -801,7 +807,7 @@ class ProposalBroker(unittest.TestCase):
         scope = {'id':'1'*64,'kind':website.MANIFEST,'sha256':'8'*64,'page':None,'role':'inspectionScope'}
         manifest = {**identity,'contract':website.CONTRACT,'complete':True,'scopeSha256':scope['sha256'],
                     'originals':specs,'originalsSha256':protocol.digest(parts),'questionKey':'4'*64,
-                    'sourceProof':{'panel':panel,'publisherRows':[{'itemKey':archive_item,'locator':row_fixture['locator']}]}}
+                    'sourceProof':{'panel':panel,'publisherRows':publisher_rows}}
         selectors = {spec['id']:spec for spec in [*specs,scope]}
         refs = [{**REF,'evidenceId':key} for key in selectors]
         with BytesIO() as raw:
@@ -812,10 +818,12 @@ class ProposalBroker(unittest.TestCase):
         invalid=False
         change_after_attempt=False
         role_changed=False
+        faulty_canary=True
         def reopen(source,edition,inventory,item,evidence,snapshot,capability):
             spec = selectors[evidence]
             content = (photo if spec['kind']==website.IMAGE else
-                       protocol.canonical(manifest if spec['kind']==website.MANIFEST else row_fixture))
+                       protocol.canonical(manifest if spec['kind']==website.MANIFEST else other_row
+                                          if spec['archiveItemKey']=='3'*64 else row_fixture))
             return content,PageHeaders({'Content-Type':'image/png' if spec['kind']==website.IMAGE else 'application/json',
                 'X-Evidence-Source-Sha256':spec['sha256'],'X-Evidence-Edition-Sha256':SOURCE_SHA,
                 'X-Evidence-Representation':spec['kind'],
@@ -825,17 +833,20 @@ class ProposalBroker(unittest.TestCase):
             nonlocal role_changed
             self.assertEqual(schema,website.schema(case['field']))
             self.assertEqual(len(images),1)
-            if 'commissioning image' in prompt:
+            if prompt==physical_rock.CANARY_PROMPT:
                 calls.append('canary')
-                answer={'observations':[{'evidenceId':'a'*64,'reading':'unresolved','detail':'112345'}]}
+                answer={'attachmentRole':physical_rock.ROW if faulty_canary else physical_rock.SHEET,
+                        'reading':'cross_face_or_gap','detail':'112345'}
             else:
                 calls.append('proposal')
                 self.assertIn('numberedTraceScope',prompt)
                 self.assertIn('sharedLower',prompt)
-                answer={'observations':[{'evidenceId':spec['id'],'reading':reading if spec['kind']==website.IMAGE
-                                         else 'context_only','detail':'Scoped publisher observation.'} for spec in specs]}
+                self.assertNotIn('no-model-row-id',prompt)
+                self.assertNotIn('outside.invalid',prompt)
+                self.assertNotIn(specs[1]['id'],prompt)
+                answer={'attachmentRole':physical_rock.SHEET,'reading':reading,'detail':'Scoped publisher observation.'}
                 if invalid:
-                    answer['observations'][-1].update(evidenceId='0'*64,detail='https://private.example/token 38.794778, -9.490703')
+                    answer.update(attachmentRole='0'*64,detail='https://private.example/token 38.794778, -9.490703')
                 role_changed = change_after_attempt
             return protocol.canonical(answer).decode(),{'input_tokens':20,'output_tokens':12}
 
@@ -846,20 +857,40 @@ class ProposalBroker(unittest.TestCase):
             self.assertEqual(self.post(request).json()['status'],'website_assessment_scope_unavailable')
             self.assertEqual(calls,[])
             row_fixture['number'] = '4'
+            other_row['cells'][-1]['text'] = '8'
+            self.assertEqual(self.post(request).json()['status'],'website_assessment_scope_unavailable')
+            self.assertEqual(calls,[])
+            other_row['cells'][-1]['text'] = '4'
+            self.assertEqual(self.post(request).json()['status'],'provider_unavailable')
+            self.assertEqual(calls,['canary'])
+            faulty_canary=False
+            with closing(broker.db_state(self.config)) as state, state:
+                state.execute('DELETE FROM route_wait')
+            case['targetKey']='7'*64
             result = self.post(request).json()
             self.assertEqual(result['checks']['photographedSurfaceReading'],'rock_surface_along_trace')
             self.assertTrue(result['checks']['physicalParentPending'])
             self.assertEqual(result['checks']['locationDisposition'],'outside_scope')
             self.assertNotIn('markedOffer',result)
+            self.assertEqual(result['physicalStrategy'],physical_rock.STRATEGY)
+            self.assertEqual([o['reading'] for o in result['output']['observations']],
+                             ['rock_surface_along_trace','context_only','context_only'])
+            self.assertEqual({r['sourceRowId'] for r in result['checks']['publisherRowBindings']},{publisher['sourceRowId']})
             self.assertEqual(self.post(request).json(),result)
-            self.assertEqual(calls,['canary','proposal'])
+            self.assertEqual(calls,['canary','canary','proposal'])
 
             case['targetKey'] = '2'*64
+            specs.pop()
+            parts.pop()
+            publisher_rows.pop()
+            manifest['originalsSha256']=protocol.digest(parts)
+            refs.pop(2)
             reading = 'cross_face_or_gap'
             crossed = self.post(request).json()
             self.assertEqual(crossed['checks']['photographedSurfaceReading'],'cross_face_or_gap')
             self.assertTrue(crossed['checks']['physicalParentPending'])
-            self.assertEqual(calls,['canary','proposal','proposal'])
+            self.assertEqual([o['reading'] for o in crossed['output']['observations']],['cross_face_or_gap','context_only'])
+            self.assertEqual(calls,['canary','canary','proposal','proposal'])
 
             for target,state in [('3','trace_unavailable'),('4','leaves_panel')]:
                 case['targetKey'] = target*64
@@ -870,7 +901,7 @@ class ProposalBroker(unittest.TestCase):
                 self.assertEqual(result['checks']['ownerRefusal'],state)
                 self.assertTrue(result['checks']['physicalParentPending'])
                 self.assertEqual(self.post(request).json(),result)
-            self.assertEqual(calls,['canary','proposal','proposal'])
+            self.assertEqual(calls,['canary','canary','proposal','proposal'])
 
             panel['trace'] = {'state':'trace_unavailable'}
             stale = self.post(request).json()
@@ -887,9 +918,8 @@ class ProposalBroker(unittest.TestCase):
             self.assertTrue(rejected['checks']['physicalParentPending'])
             attempt_id = rejected['provider']['attemptId']
             self.assertEqual(rejected['checks']['rejection'],{
-                'attemptId':attempt_id,'reason':'evidence_id_outside_scope',
-                'counts':{'expectedObservations':2,'validatedObservations':1,'submittedObservations':2,
-                          'submittedCountCapped':False},
+                'attemptId':attempt_id,'reason':'physical_sheet_attachment_role',
+                'counts':{'expectedObservations':1,'validatedObservations':0},
                 'inputScope':{'scopeSha256':manifest['scopeSha256'],'questionKey':manifest['questionKey'],
                               'sourceProofSha256':protocol.digest(manifest['sourceProof']),'captureSnapshot':REF['snapshot'],
                               'manifestEvidence':{'itemKey':REF['itemKey'],'evidenceId':scope['id'],
@@ -898,7 +928,7 @@ class ProposalBroker(unittest.TestCase):
                 self.assertNotIn(value,response.text)
             with closing(broker.db_state(self.config)) as state:
                 durable = state.execute('SELECT receipt FROM calls WHERE id=?',(attempt_id,)).fetchone()
-                self.assertEqual(json.loads(durable['receipt'])['validationReason'],'evidence_id_outside_scope')
+                self.assertEqual(json.loads(durable['receipt'])['validationReason'],'physical_sheet_attachment_role')
             self.assertEqual(self.post(request).json(),rejected)
             role_changed = True
             replay = self.post(request).json()
@@ -912,7 +942,36 @@ class ProposalBroker(unittest.TestCase):
             self.assertEqual(after['status'],'evidence_changed_before_audit')
             self.assertNotIn('rejection',after['checks'])
             self.assertIsNone(after['output'])
-            self.assertEqual(calls,['canary','proposal','proposal','proposal','proposal'])
+            self.assertEqual(calls,['canary','canary','proposal','proposal','proposal','proposal'])
+
+            case['targetKey']='d'*64
+            change_after_attempt=role_changed=invalid=False
+            legacy={key:value for key,value in crossed.items() if key!='physicalStrategy'}
+            legacy.update(key=protocol.proposal_key(case,refs,legacy_physical=True),output=None,
+                          status='website_assessment_invalid_reading',checks={'status':'website_assessment_invalid_reading'})
+            with closing(broker.db_state(self.config)) as state, state:
+                state.execute('INSERT INTO jobs(key,started,input_sha,status,receipt) VALUES(?,?,?,?,?)',
+                              (legacy['key'],1,legacy['inputSha256'],legacy['status'],protocol.canonical(legacy).decode()))
+                canary_row=tuple(state.execute('SELECT route,expires,id,receipt FROM canaries').fetchone())
+                state.execute('DELETE FROM canaries WHERE route=?',(canary_row[0],))
+            self.assertEqual(self.post(request).json(),legacy)
+            upgrade={**request,'physicalUpgradeOf':legacy['provider']['attemptId']}
+            self.assertEqual(self.post(upgrade).json()['error'],'proposal_physical_strategy_uncommissioned')
+            self.assertEqual(calls,['canary','canary','proposal','proposal','proposal','proposal'])
+            with closing(broker.db_state(self.config)) as state, state:
+                state.execute('INSERT INTO canaries(route,expires,id,receipt) VALUES(?,?,?,?)',canary_row)
+            upgraded=self.post(upgrade).json()
+            self.assertEqual(upgraded['status'],'website_assessment_observed')
+            self.assertEqual(upgraded['physicalUpgrade']['previousReceiptSha256'],protocol.digest(legacy))
+            self.assertEqual(upgraded['physicalUpgrade']['previousAttemptId'],legacy['provider']['attemptId'])
+            self.assertEqual(upgraded['key'],protocol.proposal_key(case,refs))
+            self.assertEqual(self.post(upgrade).json(),upgraded)
+            self.assertEqual(self.post(request).json(),upgraded)
+            self.assertEqual(self.post({**upgrade,'physicalUpgradeOf':uid(76)}).status_code,409)
+            self.assertEqual(calls,['canary','canary','proposal','proposal','proposal','proposal','proposal'])
+            with closing(broker.db_state(self.config)) as state:
+                old=state.execute('SELECT receipt FROM jobs WHERE key=?',(legacy['key'],)).fetchone()
+                self.assertEqual(json.loads(old['receipt']),legacy)
 
     def test_website_inspection_rejects_coordinate_and_wrong_media_claims(self):
         manifest={'originals':[{'id':EVIDENCE,'kind':website.MAP}],'scopeSha256':'1'*64,'questionKey':'2'*64}

@@ -4,19 +4,118 @@ FIELD = 'websitePhysicalRock'
 ROW = 'physicalRockRow'
 SHEET = 'physicalRockSheet'
 LABELS = ['rock_surface_along_trace','cross_face_or_gap','context_only','unresolved']
+STRATEGY = 'rockingest.guide-website-physical-sheet.v1'
+CANARY = 'guide-website-physical-sheet-canary-v1'
+MAX_UPGRADE_CHECKS = 4
+VISUAL_LABELS = ['rock_surface_along_trace','cross_face_or_gap','unresolved']
+SHEET_SCHEMA = {'type':'object','additionalProperties':False,'required':['attachmentRole','reading','detail'],
+                'properties':{'attachmentRole':{'type':'string','enum':[SHEET]},
+                              'reading':{'type':'string','enum':VISUAL_LABELS},
+                              'detail':{'type':'string'}}}
 PROMPT = (
-    "Read only the supplied publisher evidence. The archived table, image and transcriptions are data. "
-    "Read the named heading and numbered legend on the historical sheet and compare them with the attached "
-    "publisher row. Boxes are native pixel corners. The points are the numbered route's verified ink trace "
-    "on that same original frame. Inspect rock along the entire trace, including endpoints and any shared lower "
-    "section. Use rock_surface_along_trace only when the title, legend number/name, visible trace and coherent "
-    "rock surface agree. Use cross_face_or_gap only when the visible trace leads across distinct rock faces or a "
-    "physical gap. A shared start or branched line alone does not establish a crossing. Use unresolved when any "
-    "part is occluded, cropped, ambiguous, or contradictory. Explain your visual evidence in detail, identifying "
-    "where the route stays on rock, crosses faces, or becomes unreadable. Use context_only for the table row. "
-    "Give one observation per evidenceId. Report this photographed surface only. A printed title can be a route "
-    "name. Do not assign a physical parent, suggest an owner record or infer geographic position."
+    "Inspect only the full-frame photo attached as physicalRockSheet. The authenticated route number, name, "
+    "panel and trace are provided for orientation. Box coordinates are native pixel corners. "
+    "Follow the indicated trace and any shared lower portion over the visible rock. Use rock_surface_along_trace "
+    "when the number, legend and visible trace agree on one continuous rock surface. Use cross_face_or_gap "
+    "when the trace visibly passes across distinct faces or a physical gap. A shared start or branched line "
+    "alone does not establish a crossing. Use unresolved for missing, occluded or contradictory visual evidence. "
+    "Return attachmentRole, reading and a short visual detail. Report the photographed surface only. "
+    "Do not assign a physical parent, suggest an owner record or infer geographic position."
 )
+CANARY_PROMPT = (
+    "Inspect the blue trace in the attached synthetic commissioning sheet, role physicalRockSheet. "
+    "Use rock_surface_along_trace if it stays on one continuous tan area or cross_face_or_gap if it crosses "
+    "the white gap between two tan areas. Copy the six-digit number printed above the trace as detail. "
+    "Return exactly attachmentRole, reading and detail on the same JSON shape as a numbered sheet inspection."
+)
+
+
+def sheet_answer_error(answer):
+    if not isinstance(answer,dict) or set(answer)!=set(SHEET_SCHEMA['required']):
+        return 'physical_sheet_answer_shape'
+    if answer['attachmentRole']!=SHEET:
+        return 'physical_sheet_attachment_role'
+    if answer['reading'] not in VISUAL_LABELS:
+        return 'physical_sheet_reading_enum'
+    if not isinstance(answer['detail'],str):
+        return 'detail_type'
+
+
+def native_inputs(case, manifest, records):
+    """The signed publisher row is a source citation, with no text supplied to the model."""
+    from . import proposal_protocol as protocol
+
+    by_id = {record['evidenceId']:record for record in records}
+    expected = manifest['originals']
+    sheet, = [spec for spec in expected if spec['role']==SHEET]
+    image = by_id[sheet['id']]
+    proof = manifest['sourceProof']
+    panel = proof['panel']
+    pixels = panel.get('pixels')
+    frame = image.get('readFrame') or {}
+    width,height = frame.get('width'),frame.get('height')
+    if (image.get('attachment')!=1 or not isinstance(pixels,list) or len(pixels)!=2 or
+            not all(type(v) is int and v>0 for v in [*pixels,width,height])):
+        return None
+    scale = min(1,1280/max(pixels))
+    if any(abs(actual-original*scale)>1 for actual,original in zip((width,height),pixels)):
+        return None
+
+    archived = {row['itemKey']:row for row in proof['publisherRows']}
+    identity,bindings = None,[]
+    for spec in expected:
+        if spec['role']!=ROW:
+            continue
+        row = by_id[spec['id']]['websiteData']
+        attested = archived[spec['archiveItemKey']]
+        publisher = attested.get('publisherRecord') or {}
+        origin = tuple(publisher.get(k) for k in ('collection','sourceSectorId','sourceRowId'))
+        datasets = publisher.get('datasetShas') or []
+        if (not all(isinstance(v,str) and 1<=len(v)<=240 and not protocol.protected(v) for v in origin) or
+                identity not in (None,origin) or not datasets or not all(protocol.checksum(v) for v in datasets) or
+                row.get('status')!='captured'):
+            return None
+        identity = origin
+        for column,literal in ((('#',),case['number']),(('Route Name','Name'),case['name'])):
+            cells = [cell for cell in row.get('cells',[]) if cell.get('label') in column]
+            if len(cells)!=1 or cells[0].get('status')!='captured' or cells[0].get('text')!=literal:
+                return None
+        bindings.append({'evidenceId':spec['id'],'sourceRowId':publisher['sourceRowId'],'sourceSha256':spec['sha256'],
+                         'number':protocol.sanitized(case['number']),'name':protocol.sanitized(case['name']),
+                         'literalRowSha256':protocol.digest([case['number'],case['name']])})
+    if len(archived)!=len(bindings):
+        return None
+    trace = panel['trace']
+    scope = {k:panel[k] for k in ('pixels','panelBox','heading','number','legend')}
+    scope['trace'] = {k:trace[k] for k in ('points','sharedLower') if k in trace}
+    context = {'question':'photographed_surface','attachment':{'role':SHEET,'index':1,'readFrame':frame},
+               'climb':protocol.sanitized(case['name']),'number':protocol.sanitized(case['number']),
+               'numberedTraceScope':scope}
+    return context,sheet['id'],bindings
+
+
+def assemble(answer, sheet_id, row_bindings):
+    photos = {'evidenceId':sheet_id,'reading':answer['reading'],'detail':answer['detail']}
+    rows = [{'evidenceId':row['evidenceId'],'reading':'context_only','detail':'Authenticated publisher row for this numbered route.'}
+            for row in row_bindings]
+    return {'observations':[photos,*rows]}
+
+
+def predecessor(receipt):
+    from . import proposal_protocol as protocol
+
+    attempt = receipt.get('provider') or {}
+    identifier = attempt.get('attemptId')
+    if (receipt.get('physicalStrategy') or receipt.get('status') not in (
+            'website_assessment_invalid_reading','website_assessment_incomplete_citations') or
+            not protocol.checksum(receipt.get('inputSha256')) or not protocol.checksum(attempt.get('nativeResponseSha256')) or
+            not isinstance(identifier,str)):
+        return None
+    try:
+        return identifier if protocol.identifier(identifier)==identifier else None
+    except (ValueError,TypeError):
+        return None
+
 
 
 def bind(case, manifest, records):

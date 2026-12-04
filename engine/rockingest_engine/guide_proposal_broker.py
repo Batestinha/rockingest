@@ -333,7 +333,10 @@ def call(db,config,job,route,prompt,schema,images,kind):
 
 
 def profile_route(route,line=False,historical=False,website_field=None):
-    if website_field:
+    if website_field==physical_rock.FIELD:
+        key=protocol.digest([physical_rock.STRATEGY,physical_rock.CANARY,route['route'],route['provider'],route['model'],
+                             physical_rock.PROMPT,physical_rock.CANARY_PROMPT,physical_rock.SHEET_SCHEMA])
+    elif website_field:
         key=protocol.digest([website.CONTRACT,route['route'],route['provider'],route['model'],
                              website_field,website.prompt(website_field),website.schema(website_field)])
     elif historical:
@@ -420,14 +423,37 @@ def historical_canary_matches(value,expected):
 
 
 
-def canary(db,config,key,route,*,line=False,historical=False,website_field=None):
+def physical_canary_fixture(nonce):
+    crossing = int(nonce)%2==1
+    with Image.new('RGB',(320,142),'white') as image, BytesIO() as raw:
+        draw = ImageDraw.Draw(image)
+        draw.text((40,9),nonce,fill='black',font_size=32)
+        draw.rectangle((38,53,282,123),fill='#c9a073')
+        if crossing:
+            draw.rectangle((143,53,175,123),fill='white')
+        draw.line(((54,108),(127,97),(193,80),(264,70)),fill='#1758d6',width=6)
+        image.save(raw,format='PNG')
+        fixture = raw.getvalue()
+    answer = {'attachmentRole':physical_rock.SHEET,
+              'reading':'cross_face_or_gap' if crossing else 'rock_surface_along_trace','detail':nonce}
+    return fixture,answer
+
+
+def canary(db,config,key,route,*,line=False,historical=False,website_field=None,require_commissioned=False):
     route=profile_route(route,line,historical,website_field)
     now = int(time())
     accepted = db.execute('SELECT id FROM canaries WHERE route=? AND expires>?',(route['route'],now)).fetchone()
     if accepted:
         return accepted['id']
+    if require_commissioned:
+        raise Refusal(503,'proposal_physical_strategy_uncommissioned')
     expected = str(100000+secrets.randbelow(900000))
-    if historical:
+    if website_field==physical_rock.FIELD:
+        fixture,physical_expected=physical_canary_fixture(expected)
+        prompt=physical_rock.CANARY_PROMPT
+        schema=physical_rock.SHEET_SCHEMA
+        kind='website_physical_sheet_canary'
+    elif historical:
         prompt,fixture,historical_expected=historical_canary_prompt(expected)
         schema=historical_native.SCHEMA
         kind='historical_canary'
@@ -454,7 +480,9 @@ def canary(db,config,key,route,*,line=False,historical=False,website_field=None)
         recognized = strict_json(answer)
     except (AgentError,ValueError,TypeError):
         recognized = None
-    if website_field:
+    if website_field==physical_rock.FIELD:
+        valid=recognized==physical_expected
+    elif website_field:
         valid=recognized=={'observations':[{'evidenceId':'a'*64,'reading':'unresolved','detail':expected}]}
     elif historical:
         valid=historical_canary_matches(recognized,historical_expected)
@@ -470,7 +498,9 @@ def canary(db,config,key,route,*,line=False,historical=False,website_field=None)
     value = protocol.canonical({**receipt,'imageSha256':sha256(fixture).hexdigest(),'visionAndStructured':True,
                                 **({'lineContract':line_protocol.CONTRACT} if line else {}),
                                 **({'historicalContract':historical_native.CONTRACT} if historical else {}),
-                                **({'websiteContract':website.CONTRACT,'websiteField':website_field} if website_field else {})}).decode()
+                                **({'websiteContract':website.CONTRACT,'websiteField':website_field} if website_field else {}),
+                                **({'physicalStrategy':physical_rock.STRATEGY,'physicalCanary':physical_rock.CANARY}
+                                   if website_field==physical_rock.FIELD else {})}).decode()
     with db:
         db.execute("""INSERT INTO canaries VALUES(?,?,?,?) ON CONFLICT(route) DO UPDATE SET expires=excluded.expires,
             id=excluded.id,receipt=excluded.receipt""",(route['route'],now+CANARY_SECONDS,receipt['attemptId'],value))
@@ -636,14 +666,14 @@ def park_physical_rock(db,key,manifest,records):
     input_sha = protocol.digest([manifest,evidence_identity(records)])
     receipt = {'key':key,'status':status,'output':None,'checks':checks,'inputSha256':input_sha,
                'provider':None,'attempts':[],'evidence':evidence_receipt(records),'skippedEvidence':[],
-               'websiteAssessment':website.CONTRACT}
+               'websiteAssessment':website.CONTRACT,'physicalStrategy':physical_rock.STRATEGY}
     with db:
         db.execute('INSERT INTO jobs(key,started,input_sha,status,receipt) VALUES(?,?,?,?,?)',
                    (key,int(time()),input_sha,status,protocol.canonical(receipt).decode()))
     return receipt
 
 
-def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
+def run_proposal(config,case,refs,retry_of=None,recheck_of=None,physical_upgrade_of=None):
     key = protocol.proposal_key(case,refs)
     line=case['field']==line_protocol.FIELD
     numbered_visual=case['field'] in historical_protocol.FIELDS
@@ -653,11 +683,32 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
     hosted_rock = generic_rock and not case['page'] and (case['section'] or '').startswith(('https://','http://'))
     if website_field and (retry_of or recheck_of):
         raise Refusal(409,'website_assessment_retry_not_available')
+    if physical_upgrade_of and not physical:
+        raise Refusal(409,'proposal_physical_upgrade_unavailable')
     if not _WORK.acquire(blocking=False):
         raise Refusal(429,'proposal_broker_busy')
     try:
         with closing(db_state(config)) as db:
             prior = db.execute('SELECT * FROM jobs WHERE key=?',(key,)).fetchone()
+            physical_upgrade = None
+            legacy = None
+            if physical:
+                previous_key = protocol.proposal_key(case,refs,legacy_physical=True)
+                previous = db.execute('SELECT * FROM jobs WHERE key=?',(previous_key,)).fetchone()
+                if previous and not prior and not physical_upgrade_of:
+                    prior,key = previous,previous_key
+                if physical_upgrade_of:
+                    if prior:
+                        if not prior['receipt'] or (json.loads(prior['receipt']).get('physicalUpgrade') or {}).get(
+                                'previousAttemptId')!=physical_upgrade_of:
+                            raise Refusal(409,'proposal_physical_upgrade_unavailable')
+                    else:
+                        legacy = json.loads(previous['receipt']) if previous and previous['receipt'] else None
+                        if (not legacy or legacy['key']!=previous_key or previous['input_sha']!=legacy.get('inputSha256') or
+                                physical_rock.predecessor(legacy)!=physical_upgrade_of):
+                            raise Refusal(409,'proposal_physical_upgrade_unavailable')
+                        physical_upgrade = {'previousJobKey':previous_key,'previousAttemptId':physical_upgrade_of,
+                                            'previousReceiptSha256':protocol.digest(legacy)}
             if recheck_of:
                 if (not pdf_recheck.scoped(case) or not prior or not prior['receipt'] or
                         prior['status']!='failed_deterministic_check'):
@@ -702,6 +753,8 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                 raise Refusal(409,'proposal_retry_predecessor_unavailable')
             records,images,skips = acquire_evidence(config,case,refs)
             website_manifest=website.binding(case,records) if website_field and not skips else None
+            if legacy and (not website_manifest or evidence_identity(records)!=evidence_identity(legacy['evidence'])):
+                raise Refusal(409,'proposal_physical_upgrade_evidence_changed')
             if website_field and not website_manifest:
                 return {'key':key,'status':'website_assessment_scope_unavailable','provider':None,
                         'checks':physical_rock.pending('source_inspection_scope_unavailable') if physical else
@@ -709,6 +762,10 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                         'skippedEvidence':skips}
             if physical and website_manifest['sourceProof']['panel']['trace']['state']!='confined_to_panel':
                 return park_physical_rock(db,key,website_manifest,records)
+            physical_inputs = physical_rock.native_inputs(case,website_manifest,records) if physical else None
+            if physical and (not physical_inputs or len(images)!=1):
+                return {'key':key,'status':'website_assessment_scope_unavailable','provider':None,
+                        'checks':physical_rock.pending('source_inspection_scope_unavailable'),'skippedEvidence':skips}
             if hosted_rock and (skips or not physical_rock.reopened_context(case,records)):
                 return {'key':key,'status':'physical_rock_evidence_not_current','provider':None,
                         'checks':physical_rock.pending('photo_and_native_row_reopen_required'),'skippedEvidence':skips}
@@ -730,7 +787,8 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
             if line and not binding:
                 return {'key':key,'status':'line_full_frame_or_caption_evidence_unavailable','provider':None,
                         'checks':{'linePending':True},'skippedEvidence':skips}
-            context = website.context(case,website_manifest,records) if website_field else protocol.prompt_context(case,records)
+            context = (physical_inputs[0] if physical else website.context(case,website_manifest,records) if website_field
+                       else protocol.prompt_context(case,records))
             if binding:
                 context.pop('task',None)
                 context['lineEvidence']=binding
@@ -753,8 +811,16 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
             now = int(time())
             available = routing(commissioned(config,time()),key)
             rested = {row['route'] for row in db.execute('SELECT route FROM route_wait WHERE next_at>?',(now,))}
+            if physical_upgrade:
+                commissioned_profiles = {row['route'] for row in db.execute('SELECT route FROM canaries WHERE expires>?',(now,))}
+                available = [route for route in available if profile_route(route,website_field=website_field)['route']
+                             in commissioned_profiles]
+                if not available:
+                    raise Refusal(503,'proposal_physical_strategy_uncommissioned')
             available = [route for route in available if
                          profile_route(route,line,numbered_visual,website_field)['route'] not in rested][:MAX_ROUTE_TRIES]
+            if physical_upgrade:
+                available = available[:1]
             if not available:
                 raise Refusal(503,'proposal_commissioned_route_unavailable')
             input_sha = protocol.digest([context,[(d['evidenceId'],d['readSha256']) for d in records]])
@@ -772,6 +838,8 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                 active=profile_route(route,line,numbered_visual,website_field)
                 try:
                     route_options={'website_field':website_field} if website_field else {}
+                    if physical_upgrade:
+                        route_options['require_commissioned'] = True
                     canary_id = canary(db,config,key,route,line=line,historical=numbered_visual,**route_options)
                     if numbered_visual and not started:
                         # Keep the legacy result authoritative until a compatible canary passes.
@@ -782,14 +850,22 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                     failures.append({'route':active['route'],'reason':error.reason})
                     continue
                 if website_field:
+                    expected_answers = 1 if physical else len(website_manifest['originals'])
                     try:
-                        answer,checks = website.audit(case,strict_json(raw),website_manifest)
+                        submitted = strict_json(raw)
+                        reason = physical_rock.sheet_answer_error(submitted) if physical else None
+                        if reason:
+                            answer,checks = website.rejected(reason,expected_answers)
+                        else:
+                            if physical:
+                                submitted = physical_rock.assemble(submitted,physical_inputs[1],physical_inputs[2])
+                            answer,checks = website.audit(case,submitted,website_manifest)
                     except AgentError as error:
                         reason = {'agent_output_too_large':'native_json_size_limit',
                                   'agent_duplicate_json_key':'native_json_duplicate_key'}.get(error.error_code,'native_json_invalid')
-                        answer,checks = website.rejected(reason,len(website_manifest['originals']))
+                        answer,checks = website.rejected(reason,expected_answers)
                     except (ValueError,TypeError):
-                        answer,checks = website.rejected('reading_structure_invalid',len(website_manifest['originals']))
+                        answer,checks = website.rejected('reading_structure_invalid',expected_answers)
                     if not answer:
                         checks.update(ownerDisposition='refused',ownerRefusal='source_inspection_incomplete')
                         if physical:
@@ -808,6 +884,8 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                         meta.update(outcome=checks['status'],validationReason=checks['rejection']['reason'])
                         with db:
                             db.execute('UPDATE calls SET receipt=? WHERE id=?',(protocol.canonical(meta).decode(),meta['attemptId']))
+                    elif physical:
+                        checks['publisherRowBindings'] = physical_inputs[2]
                 else:
                     answer,checks = validated_answer(raw,records,structured_attempt,line=line,
                                                     historical_field=case['field'] if numbered_visual else None)
@@ -861,6 +939,10 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                     receipt['historicalUpgrade']=upgrade
             if website_field:
                 receipt['websiteAssessment']=website.CONTRACT
+            if physical:
+                receipt['physicalStrategy']=physical_rock.STRATEGY
+                if physical_upgrade:
+                    receipt['physicalUpgrade']=physical_upgrade
             receipt['attempts'] = [json.loads(row['receipt']) if row['receipt'] else
                                    {'attemptId':row['id'],'kind':row['kind'],'status':'unconfirmed'}
                                    for row in db.execute('SELECT * FROM calls WHERE job=? ORDER BY started,id',(key,))]
@@ -894,13 +976,13 @@ def commissioned_operation(config, runtime):
             yield
 
 
-def serve_proposal(config,case,refs,retry_of,recheck_of,runtime):
+def serve_proposal(config,case,refs,retry_of,recheck_of,runtime,physical_upgrade_of=None):
     with commissioned_operation(config,runtime):
         if runtime:
             runtime.update('proposing',active=True)
         status = 'proposal_broker_unavailable'
         try:
-            result = run_proposal(config,case,refs,retry_of,recheck_of)
+            result = run_proposal(config,case,refs,retry_of,recheck_of,physical_upgrade_of)
             attestable=result
             if derived:=result.get('sourceDerivation'):
                 attestable={**result,'status':derived['checks']['status'],'output':derived['output'],'checks':derived['checks']}
@@ -941,11 +1023,11 @@ async def propose(request: Request):
         recheck_of=None
         if isinstance(submitted,dict) and 'recheckOf' in submitted:
             recheck_of=submitted.pop('recheckOf')
-            if not guide_literal_offer.identifier(recheck_of) or 'retryOf' in submitted:
+            if not guide_literal_offer.identifier(recheck_of) or {'retryOf','physicalUpgradeOf'} & submitted.keys():
                 raise Refusal(400,'proposal_recheck_identity_invalid')
         case,refs = protocol.request(submitted)
         result = await anyio.to_thread.run_sync(serve_proposal,config,case,refs,protocol.retry_of(submitted),
-                                                 recheck_of,getattr(app.state,'runtime',None))
+                                                 recheck_of,getattr(app.state,'runtime',None),submitted.get('physicalUpgradeOf'))
         return JSONResponse(result,headers={'Cache-Control':'private, no-store'})
     except Refusal as error:
         return JSONResponse({'error':error.reason},error.status)
@@ -1025,7 +1107,10 @@ def run_canary_cli(config,options):
                 field=getattr(options,'website_assessment',None)
                 identifier = canary(db,config,'commissioning',route,line=options.line,historical=options.historical,
                                     **({'website_field':field} if field else {}))
-                checked.append({'provider':route['provider'],'model':route['model'],'canaryId':identifier})
+                receipt = {'provider':route['provider'],'model':route['model'],'canaryId':identifier}
+                if field==physical_rock.FIELD:
+                    receipt.update(physicalStrategy=physical_rock.STRATEGY,physicalCanary=physical_rock.CANARY)
+                checked.append(receipt)
                 if not options.sweep:
                     break
             except Refusal as error:

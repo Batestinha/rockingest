@@ -503,12 +503,14 @@ def selection(db,row,case):
 
 class Broker(Feed):
     """Fixed sole-purpose transport with no redirects or proxy inheritance."""
-    def propose(self,case,refs,retry_of=None,recheck_of=None):
+    def propose(self,case,refs,retry_of=None,recheck_of=None,physical_upgrade_of=None):
         body = {'contract':protocol.CONTRACT,'case':case,'evidence':refs}
         if retry_of:
             body['retryOf'] = retry_of
         if recheck_of:
             body['recheckOf'] = recheck_of
+        if physical_upgrade_of:
+            body['physicalUpgradeOf'] = physical_upgrade_of
         data = protocol.canonical(body)
         request = Request(self.origin+protocol.BROKER_PATH,data=data,
                           headers={'X-Guide-Proposal-Token':self.header['X-Guide-Observer-Token'],
@@ -527,7 +529,10 @@ class Broker(Feed):
         except (URLError,TimeoutError,OSError):
             raise FeedError(0,'proposal_broker_unreachable') from None
         result = json.loads(raw)
-        if result.get('key')!=protocol.proposal_key(case,refs):
+        expected = {protocol.proposal_key(case,refs)}
+        if case['field']==physical_rock.FIELD and not physical_upgrade_of:
+            expected.add(protocol.proposal_key(case,refs,legacy_physical=True))
+        if result.get('key') not in expected:
             raise FeedError(409,'proposal_receipt_wrong_target')
         return result
 
@@ -727,14 +732,87 @@ def historical_upgrade_one(db,broker,now,interval):
     return reason
 
 
+def physical_upgrade_one(db,broker,now,interval):
+    row=db.execute("""SELECT p.*,s.inventory AS active_inventory,c.complete_snapshot,a.case_json AS current_case,
+        r.key AS previous_key,r.record,x.attempts AS rechecks
+        FROM proposal_targets p JOIN sections s USING(source,edition,section)
+        JOIN capture_scans c USING(source,edition,section)
+        JOIN proposal_admission a ON a.target_key=p.key AND a.inventory=s.inventory AND a.capture_snapshot=c.complete_snapshot
+        JOIN proposal_results r ON r.key=p.result_key
+        LEFT JOIN proposal_source_rechecks x ON x.result_key=r.key AND x.policy=?
+        WHERE json_extract(r.record,'$.status') IN ('website_assessment_invalid_reading','website_assessment_incomplete_citations')
+          AND json_type(r.record,'$.physicalStrategy') IS NULL
+          AND json_extract(r.record,'$.case.field')=?
+          AND s.status='active' AND c.inventory=s.inventory AND s.last_complete IS NOT NULL
+          AND a.state IN ('eligible','completed')
+          AND (x.state IS NULL AND p.next_at<=? OR x.state='retrying' AND x.attempts<? AND x.next_at<=?)
+        ORDER BY p.first_seen,p.key LIMIT 1""",(physical_rock.STRATEGY,physical_rock.FIELD,now,
+                                              physical_rock.MAX_UPGRADE_CHECKS,now)).fetchone()
+    if not row:
+        return None
+    prior=json.loads(row['record'])
+    old_case=prior.pop('case')
+    case=json.loads(row['current_case'])
+    identity=(row['previous_key'],physical_rock.STRATEGY,row['key'])
+    attempts=row['rechecks'] or 0
+
+    def save(state,reason=None,next_at=None):
+        db.execute("""INSERT INTO proposal_source_rechecks(result_key,policy,target_key,attempts,next_at,state,reason)
+            VALUES(?,?,?,?,?,?,?) ON CONFLICT(result_key,policy) DO UPDATE SET
+            attempts=excluded.attempts,next_at=excluded.next_at,state=excluded.state,reason=excluded.reason""",
+            (*identity,attempts,next_at,state,reason))
+
+    attempt=physical_rock.predecessor(prior)
+    if not attempt or {k:v for k,v in old_case.items() if k!='inventoryId'}!={k:v for k,v in case.items() if k!='inventoryId'}:
+        with db:
+            save('held','proposal_physical_upgrade_scope_unavailable')
+        return 'proposal_physical_upgrade_scope_unavailable'
+    refs,reason=selection(db,row,case)
+    if reason or protocol.proposal_key(case,refs,legacy_physical=True)!=prior['key']:
+        reason=reason or 'proposal_physical_upgrade_evidence_changed'
+        with db:
+            save('held',reason)
+        return reason
+
+    attempts+=1
+    next_at=now+min(3600,max(60,interval)*2**(attempts-1))
+    with db:
+        save('retrying',next_at=next_at)
+    try:
+        receipt=broker.propose(case,refs,physical_upgrade_of=attempt)
+    except (FeedError,ValueError,TypeError,KeyError,AttributeError) as error:
+        reason = error.reason if isinstance(error,FeedError) else 'proposal_physical_upgrade_receipt_invalid'
+        retry = isinstance(error,FeedError) and error.status in marked_delivery.TRANSIENT and attempts<physical_rock.MAX_UPGRADE_CHECKS
+        with db:
+            save('retrying' if retry else 'held',reason,next_at if retry else None)
+        return reason
+
+    linkage={'previousJobKey':prior['key'],'previousAttemptId':attempt,'previousReceiptSha256':protocol.digest(prior)}
+    if (receipt.get('physicalStrategy')!=physical_rock.STRATEGY or receipt.get('physicalUpgrade')!=linkage or
+            receipt.get('key')!=protocol.proposal_key(case,refs) or receipt.get('markedOffer')):
+        with db:
+            save('held','proposal_physical_upgrade_receipt_unverified')
+        return 'proposal_physical_upgrade_receipt_unverified'
+    with db:
+        db.execute('INSERT OR IGNORE INTO proposal_results(key,target_key,observed_at,record) VALUES(?,?,?,?)',
+                   (receipt['key'],row['key'],now,packed({**receipt,'case':case})))
+        db.execute('UPDATE proposal_targets SET result_key=?,evidence_state=? WHERE key=? AND result_key=?',
+                   (receipt['key'],receipt['status'],row['key'],row['previous_key']))
+        save('complete',receipt['status'])
+    return receipt['status']
+
+
 def run_one(db,broker,now,interval,*,retain_marked=False):
     if recheck_one(db,broker,now,interval,retain_marked):
         return 'retained_attempt_rechecked'
     if result:=historical_upgrade_one(db,broker,now,interval):
         return result
+    physical_upgrade=physical_upgrade_one(db,broker,now,interval)
+    if physical_upgrade and physical_upgrade!='proposal_physical_strategy_uncommissioned':
+        return physical_upgrade
     row = fair_target(db,now)
     if not row:
-        return
+        return physical_upgrade
     case = json.loads(row['case_json'])
     refs, reason = selection(db,row,case)
     if reason:
