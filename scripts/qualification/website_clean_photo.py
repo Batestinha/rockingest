@@ -235,7 +235,8 @@ def registered_original(reading, owner_sha, load_original):
         span = line.get("stationSpanProof")
         aid = line.get("aidStationProof")
         named = line.get("namedExitProof")
-        if not (line.get("stationBranch") or span or aid or named) or line.get("originalSha256") != reading["originalSha256"]:
+        wall = line.get("crossViewWall")
+        if not (line.get("stationBranch") or span or aid or named or wall) or line.get("originalSha256") != reading["originalSha256"]:
             return False
         native = frame()
         if native is None:
@@ -270,6 +271,12 @@ def registered_original(reading, owner_sha, load_original):
         marks = [m for m in reading["marks"] if m.get("label") == line["label"] and m["colour"] == line["colour"]]
         if span:
             marks = [m for m in reading.get("swatchNumerals",()) if m == span["numeral"]]
+        if wall:
+            stroke=wall['stroke']
+            if (wall['originalSha256']!=reading['originalSha256'] or stroke['points']!=line['points'] or
+                    stroke['mark']['label']!=line['label']):
+                return False
+            marks=[stroke['mark']]
         if not marks:
             return False
         radius = float(np.median([m["radiusPixels"] for m in marks]))

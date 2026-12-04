@@ -26,6 +26,7 @@ from foreground_verified_text import approve, persist, register_entities
 from read_sector_website import captured
 from read_website_photos import body
 from website_photo_sources import checked_plates, composite_fields, matched_views, register_photo, visual_fields
+from website_cross_view_wall import cleaning_input, recover_cross_view_walls, visual_fields as wall_fields
 from website_illustrations import printed_access_map
 from website_printed_grades import grade_key, registered_grades
 from website_clean_photo import full_photo_frame, prepare as prepare_photos
@@ -51,7 +52,7 @@ from website_documentary_photos import documentary_captions, stage_documentary
 from website_unnamed import check_names, name_evidence
 from website_unlocated import check_locations, location_evidence
 from rockingest_engine import source_appearances
-from website_entry_inventory import (inventory_composite_panels, inventory_overlaid_keys, inventory_rows, inventory_side_legends, inventory_swatch_numerals,
+from website_entry_inventory import (inventory_composite_panels, inventory_cross_view_walls, inventory_overlaid_keys, inventory_rows, inventory_side_legends, inventory_swatch_numerals,
                                      inventory_uncaptioned_panoramas, record_preparations, record_traces)
 
 
@@ -597,6 +598,8 @@ def run(args):
         for item in inventory:
             if refs:=sheets.get((item["place"],item["number"])):
                 item["descriptionSheets"]=refs
+        recover_cross_view_walls(checked,plates,[d for _,d in docs],original_rgb)
+        inventory_cross_view_walls(inventory,plates,args.sector_url)
         inventory_uncaptioned_panoramas(inventory,plates,[d for _,d in docs],args.sector_url)
         inventory_swatch_numerals(inventory,checked,plates)
         if composite_plates or any(plate["reading"].get("overlaidKey") or plate["reading"].get("sideLegend")
@@ -680,6 +683,10 @@ def run(args):
                                    counts, parent, sector_id)
             subjects.append(subject)
             key = (entry["place"],entry["label"],entry["name"])
+            for view in inventory_by_key[key]['appearances']:
+                if (proof:=view.get('crossViewWall')) and proof.get('stroke'):
+                    ref={**view,'label':view['number'],'citation':view['source']}
+                    evidence_by_slot.setdefault(view['slot'],[]).append((e,subject,ref,[proof['stroke']['mark']]))
             stage_composite_views(db,version,e,subject,inventory_by_key[key]["appearances"],composite_plates,
                                   photo_archive,composite_pages,geometry,counts)
             for photo in documentary_by_row.get(key,()):
@@ -793,11 +800,24 @@ def run(args):
             grades = {}
             if not plate["reading"].get("embeddedKey") and (plate["reading"].get("lines") or plate["reading"].get("locatedGrades")):
                 grades = registered_grades(blobs.read(photo["sha256"]), plate)
-            if plate["reading"].get("lines"):
-                complete_plates[photo["number"]] = (plate, grades)
+            preparation_plate=cleaning_input(plate)
+            if preparation_plate["reading"].get("lines"):
+                complete_plates[photo["number"]] = (preparation_plate, grades)
             with Image.open(io.BytesIO(blobs.read(photo["image_blob"]))) as im:
                 rgb = np.asarray(im.convert("RGB"))
             for e, subject, ref, marks in by_subject:
+                if proof:=ref.get('crossViewWall'):
+                    cite,values=wall_fields(photo,ref,plate)
+                    geometry[(subject,slot,ref['label'])]=values['topo_line']['geometry']
+                    fields_for(db,version,image_unit,e,subject,cite,values,counts,placement=photo['sha256'])
+                    label=proof['stroke']['grade']
+                    x,y,X,Y=label['box']
+                    grade_cite=semantics.citation(photo,label['grade'],{'x':x,'y':y,'width':X-x,'height':Y-y})
+                    grade_cite['locator'].update(crossViewWall=proof,gallerySlot=slot,
+                                                 sourceOriginalSha256=proof['originalSha256'],printedLabel=ref['label'])
+                    fields_for(db,version,image_unit,e,subject,grade_cite,{'source_photo_grade':label['grade']},counts,
+                               placement=photo['sha256'])
+                    continue
                 cite, values = (scan_fields(photo,plate,ref,marks) if ref.get("embeddedKey")
                                 else visual_fields(photo,plate,ref,marks,rgb))
                 for line in plate["reading"]["lines"]:
