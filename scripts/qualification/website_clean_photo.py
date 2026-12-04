@@ -415,6 +415,11 @@ def preparation_key(asset, group, reading, grades):
     return climb_topos.wire_digest([recipe,asset,group["pages"],group["lines"],basis,grades])
 
 
+def full_photo_frame(association):
+    crop=association.get("originalPage",{}).get("crop")
+    return not crop or tuple(crop)==(0,0,1,1)
+
+
 def prepare(version, associations, plates_by_page, *, historical=None, inventory=()):
     import website_historical_photo as panels
 
@@ -430,7 +435,8 @@ def prepare(version, associations, plates_by_page, *, historical=None, inventory
             identity={name:panel[name] for name in ("slot","panelId","sourceOriginalSha256")}
             key=climb_topos.wire_digest([panels.RECIPE,asset,group["lines"],panel])
         else:
-            if len(group["pages"])!=1 or group["pages"][0] not in plates_by_page:
+            if (not full_photo_frame(group) or len(group["pages"])!=1
+                    or group["pages"][0] not in plates_by_page):
                 continue
             plate,grades=plates_by_page[group["pages"][0]]
             identity={"slot":plate["reading"]["slot"]}

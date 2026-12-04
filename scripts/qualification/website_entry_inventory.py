@@ -469,6 +469,7 @@ def record_preparations(rows, preparations):
                 view["cleanPhoto"]={"verificationId":result["verificationId"],"assetId":result["cleanedAsset"]}
                 view.pop("photoHold",None)
             elif result:=held.get(key(view)):
+                view.pop("cleanPhoto",None)
                 view["photoHold"]={"reason":result["reason"],"inputSha256":result["basis"]}
                 if result.get("panelPixelBoxes"):
                     view["photoHold"]["panelPixelBoxes"]=result["panelPixelBoxes"]

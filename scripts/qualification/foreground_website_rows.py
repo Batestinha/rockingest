@@ -28,7 +28,7 @@ from read_website_photos import body
 from website_photo_sources import checked_plates, composite_fields, matched_views, register_photo, visual_fields
 from website_illustrations import printed_access_map
 from website_printed_grades import grade_key, registered_grades
-from website_clean_photo import prepare as prepare_photos
+from website_clean_photo import full_photo_frame, prepare as prepare_photos
 from website_rock_faces import captioned_boulders, marked_faces
 from website_ascending_stations import add_dashed_drawing
 from website_description_sheets import bind_sheets
@@ -463,6 +463,30 @@ def main():
     return run(args)
 
 
+def delivery_photos(db, version, assets, preparations, checked_drawings):
+    """Use this run's cleanup only for the original asset it verified."""
+    from website_single_pitch import unchecked_subjects
+
+    prepared={photo["originalAsset"]:photo for photo in preparations.get("prepared",())}
+    selections={asset:photo["verificationId"] for asset,photo in prepared.items()}
+    selections.update((photo["originalAsset"],None) for photo in preparations.get("held",())
+                      if photo.get("originalAsset"))
+    photos,pending=climb_assets.photos(db,version,selections=selections)
+    if not checked_drawings:
+        return photos,pending
+    expected={}
+    for asset in assets:
+        # The modern station measurements use the full projected frame. A
+        # historical crop (or any other crop from that page) has its own basis.
+        if not full_photo_frame(asset):
+            continue
+        for page in asset.get("sourcePages",()):
+            if drawing:=checked_drawings.get((asset["subjectId"],page)):
+                expected[asset["subjectId"],asset["assetId"]]=drawing
+    cleaned={asset:photo["cleanedAsset"] for asset,photo in prepared.items() if selections[asset]}
+    return photos,sorted(set(pending)|unchecked_subjects(photos,expected,cleaned))
+
+
 def run(args):
     target = urlsplit(args.sector_url)
     base = f"{target.scheme}://{target.netloc.removeprefix('www.')}/"
@@ -849,7 +873,7 @@ def run(args):
             source_maps.build(db, version, {sector["key"]:{"kind":"sector", "subject":sector["sourceSubjectId"],
                               "maps":[{"page":m["pageNumber"],"crop":None,"markers":[]} for m in printed_maps]}},
                               only={sector["key"]})
-    asset_receipts, preparations = [], {}
+    assets, asset_receipts, preparations = [], [], {}
     if plates or composite_pages:
         with connect() as db:
             assets = climb_assets.attachments(db, args.version_id, plan=True)
@@ -866,21 +890,7 @@ def run(args):
     with connect() as db:
         rows = climb_assembly.approved_rows(db, args.version_id)
         settled = sorted(settled_subjects(db, args.version_id))
-        selections={p["originalAsset"]:p.get("verificationId") for group in preparations.values() for p in group
-                    if p.get("originalAsset")}
-        photos, pending = climb_assets.photos(db, args.version_id, selections=selections)
-    if checked_drawings:
-        from website_single_pitch import unchecked_subjects
-        clean_by_page={plates[p["slot"]]["pageNumber"]:p["cleanedAsset"] for p in preparations["prepared"]}
-        expected,prepared={},{}
-        for asset in assets:
-            for page_number in asset.get("sourcePages",[]):
-                key=(asset["subjectId"],page_number)
-                if key in checked_drawings:
-                    expected[(asset["subjectId"],asset["assetId"])]=checked_drawings[key]
-                    if page_number in clean_by_page:
-                        prepared[asset["assetId"]]=clean_by_page[page_number]
-        pending=sorted(set(pending)|unchecked_subjects(photos,expected,prepared))
+        photos,pending = delivery_photos(db,args.version_id,assets,preparations,checked_drawings)
     evidence = [{"sequence": i, "receivedAt": r["created_at"].isoformat(), "fact": {**r["payload"],
                  "approval": {"kind": "system_derivation" if r["automatic"] else "fact_decision"}}}
                 for i, r in enumerate(rows, 1)]

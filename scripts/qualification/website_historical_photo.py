@@ -9,10 +9,11 @@ from PIL import Image
 
 from rockingest_engine import blobs, climb_assets, climb_topos
 from rockingest_engine.db import digest
+from solid_web_lines import dense_path
 from website_composite_panels import colour_contrasts
 
 
-RECIPE = "historical-panel-localized-ink-v1"
+RECIPE = "historical-panel-localized-ink-v2"
 
 
 class UnverifiedPanel(ValueError):
@@ -83,28 +84,44 @@ def painting(rgb, panel, origin):
     h,w=rgb.shape[:2]
     fields=colour_contrasts(rgb)
     fields["magenta"]=np.minimum(rgb[:,:,0],rgb[:,:,2]).astype(np.int16)-rgb[:,:,1]
-    marks=panel["numerals"]
+    keyed={(row["number"],row["pigment"],tuple(row["box"])) for row in panel["colourKeyRows"]}
+    marks=[mark for mark in panel["numerals"] if (key:=mark.get("colourKey")) and
+           (mark["number"],mark["pigment"],tuple(key["box"])) in keyed]
     if not marks or not panel["solidStrokes"]:
         raise UnverifiedPanel("historical_panel_overlay_inventory_unverified")
+    if len(marks)!=len(keyed) or len({mark["number"] for mark in marks})!=len(marks):
+        raise UnverifiedPanel("historical_panel_required_key_numeral_unlocated")
     em=float(np.median([mark["box"][3]-mark["box"][1] for mark in marks]))
     radius=max(2,round(em*.26))
-    known=np.zeros((h,w),np.uint8)
-    numbered=np.zeros_like(known)
-    def rectangle(mark):
-        x,y,X,Y=np.array(mark["box"])-np.tile(origin,2)
-        cv2.rectangle(numbered,(x-1,y-1),(X+1,Y+1),1,-1)
+    shape=(h,w)
+    known={paint:np.zeros(shape,np.uint8) for paint in fields}
+    numbered=np.zeros(shape,np.uint8)
     for mark in marks:
-        rectangle(mark)
+        x,y,X,Y=np.array(mark["box"])-np.tile(origin,2)
+        for mask in (numbered,known[mark["pigment"]]):
+            cv2.rectangle(mask,(x-1,y-1),(X+1,Y+1),1,-1)
+    by_number={mark["number"]:mark for mark in marks}
     for stroke in panel["solidStrokes"]:
-        points=np.rint(np.asarray(stroke["points"])-origin).astype(np.int32)
-        cv2.polylines(known,[points],False,1,2*radius+1)
+        mark=by_number.get(stroke["number"])
+        if (not mark or (stroke["pigment"],stroke["numeralBox"],stroke["printedKeyBox"])!=
+                (mark["pigment"],mark["box"],mark["colourKey"]["box"])):
+            raise UnverifiedPanel("historical_panel_stroke_pigment_unverified")
+        points=np.asarray(stroke["points"])-origin
+        # A shared lower section carries the peer's measured paint. This
+        # stroke's pigment is supported only from the actual junction upwards.
+        if shared:=stroke.get("sharedLower"):
+            path=dense_path(points)
+            distance=np.linalg.norm(path-(np.asarray(shared["point"])-origin),axis=1)
+            index=int(distance.argmin())
+            if distance[index]>1.5 or index==len(path)-1:
+                raise UnverifiedPanel("historical_panel_shared_pigment_boundary_unverified")
+            points=path[index:]
+        cv2.polylines(known[stroke["pigment"]],[np.rint(points).astype(np.int32)],False,1,2*radius+1)
         for terminal in (stroke["stationStart"],stroke["stationFinish"]):
             point=tuple(np.rint(np.asarray(terminal["centre"])-origin).astype(int))
-            cv2.circle(known,point,max(radius,round(terminal["width"])),1,-1)
-    keyed={row["pigment"] for row in panel["colourKeyRows"]}
-    if any(row["number"] not in {mark["number"] for mark in marks if mark.get("colourKey")}
-           for row in panel["colourKeyRows"]):
-        raise UnverifiedPanel("historical_panel_required_key_numeral_unlocated")
+            cv2.circle(known[terminal["pigment"]],point,max(radius,round(terminal["width"])),1,-1)
+    localized=np.logical_or.reduce([mask!=0 for mask in known.values()])
+    keyed_colours={paint for _,paint,_ in keyed}
     low,high={},{}
     for paint,raw in fields.items():
         ridge=raw-cv2.morphologyEx(raw,cv2.MORPH_OPEN,np.ones((7,7),np.uint8))
@@ -112,21 +129,21 @@ def painting(rgb, panel, origin):
         high[paint]=(raw>=65)&(ridge>=18)
     # A compact, detached graphic using a second ink family is preserved.
     # Its broad colour fields differ from the fine painted routes and symbols.
-    artwork=np.zeros_like(known)
+    artwork=np.zeros(shape,np.uint8)
     large=[(paint,(x,y,X,Y)) for paint,raw in fields.items()
            for x,y,X,Y,area in rectangles(raw>=95,max(40,round(em*em*.55)))
            if max(X-x,Y-y)<5*em and .45<(X-x)/(Y-y)<2.2 and area>(X-x)*(Y-y)*.25]
     for paint,box in large:
         x,y,X,Y=box
-        mates=[other for colour,other in large if colour!=paint and (paint not in keyed or colour not in keyed)
+        mates=[other for colour,other in large if colour!=paint and (paint not in keyed_colours or colour not in keyed_colours)
                and max(0,other[0]-X,x-other[2])<radius and max(0,other[1]-Y,y-other[3])<radius]
         for a,b,A,B in mates:
             left,top,right,bottom=min(a,x),min(b,y),max(A,X),max(B,Y)
-            if not (known|numbered)[top:bottom,left:right].any():
+            if not localized[top:bottom,left:right].any():
                 cv2.rectangle(artwork,(left-2,top-2),(right+2,bottom+2),1,-1)
     # A clipped flat band belongs to the publisher's frame. Leave its exact
     # raster and antialiasing outside the painting mask.
-    border=np.zeros_like(known)
+    border=np.zeros(shape,np.uint8)
     for paint,mask in high.items():
         for x,y,X,Y,_ in rectangles(mask,10):
             if y<=1 and Y<=radius and X-x>=.8*w:
@@ -148,20 +165,15 @@ def painting(rgb, panel, origin):
         raise UnverifiedPanel("historical_panel_unaccounted_neutral_or_access_ink",
                               [box[:4] for box in sorted(neutral_groups,key=lambda box:-box[4])])
     mask=numbered!=0
-    for paint in keyed:
-        mask |= low[paint] & (known!=0)
     for paint,ink in high.items():
-        outside=ink&~protected&(numbered==0)
-        if paint in keyed:
-            outside &= known==0
-        # Strong paint not read as a route can still be cleaned if the local
-        # key identifies its colour and its connected ink is a narrow glyph or
-        # stroke. This has no bearing on the completeness of that itinerary.
-        for x,y,X,Y,area in rectangles(outside,3):
-            if paint not in keyed or min(X-x,Y-y)>1.65*em or area>.6*em*em*max(1,max(X-x,Y-y)/em):
-                raise UnverifiedPanel("historical_panel_unaccounted_colour_ink",[(x,y,X,Y)])
-        if paint in keyed:
-            mask |= outside
+        # The legend defines a glyph's pigment. Detached paint still needs
+        # its own localized observation before the pixels can be removed.
+        outside=ink&~protected&(known[paint]==0)
+        groups=rectangles(outside,3)
+        if groups:
+            raise UnverifiedPanel("historical_panel_unaccounted_colour_ink",
+                                  [box[:4] for box in sorted(groups,key=lambda box:-box[4])])
+        mask |= low[paint] & (known[paint]!=0)
     mask=cv2.dilate(mask.astype(np.uint8),cv2.getStructuringElement(cv2.MORPH_ELLIPSE,(3,3)))!=0
     if (mask&protected).any() or not .001<mask.mean()<.12:
         raise UnverifiedPanel("historical_panel_repair_mask_unbounded_or_overlaps_preserved_artwork")
