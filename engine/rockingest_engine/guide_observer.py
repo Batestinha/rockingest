@@ -635,7 +635,7 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
     from .guide_capture_coverage import RECIPE, coverage
     from .guide_capture_accounting import ACCOUNTING_VERSION, account, current_inputs
     from .guide_historical_questions import evidence as question_evidence
-    from . import guide_physical_rock as physical, guide_website_assessment as website
+    from . import guide_pdf_name_review as pdf_names, guide_physical_rock as physical, guide_website_assessment as website
 
     with reading() as db:
         row = current(db,request,source,edition)
@@ -647,16 +647,22 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
             found = [*found,*((item,specs) for item,specs,_ in physical_packets)]
         if bound.get('website_scope_ready'):
             found = [*found,*((item,specs) for item,specs,_ in website.packets(db,row,inventory))]
+        if row['media_type']=='application/pdf':
+            found = [*found,*pdf_names.packets(row,bound['section'],index.get('pdf_name_inventory',{}),found)]
     basis = digest([str(inventory),RECIPE,ACCOUNTING_VERSION,found,reading_basis])
     if (offset and snapshot is None) or snapshot is not None and snapshot!=basis:
         raise HTTPException(409,'guide_observer_snapshot_changed')
     selected,size = [],0
-    expires = (int(time.time())//WEBSITE_CAPABILITY_WINDOW+2)*WEBSITE_CAPABILITY_WINDOW if row['media_type']=='application/zip' else None
+    renewal = (int(time.time())//WEBSITE_CAPABILITY_WINDOW+1)*WEBSITE_CAPABILITY_WINDOW
+    expires = renewal+WEBSITE_CAPABILITY_WINDOW if row['media_type']=='application/zip' else None
+    pdf_name_grants = any(item['kind']==pdf_names.KIND and specs for item,specs in found)
     for entry,specs in found[offset:offset+limit]:
-        item = dict(entry) if entry['kind']==website.KIND else account(entry,index,limited)
-        selectors = specs if entry['kind']==website.KIND else [*specs,*question_evidence(item)]
+        dedicated = entry['kind'] in (website.KIND,pdf_names.KIND)
+        item = dict(entry) if dedicated else account(entry,index,limited)
+        selectors = specs if dedicated else [*specs,*question_evidence(item)]
         item['evidence']=[{'id':digest([entry['key'],spec]),**spec} for spec in selectors]
-        signed = signed_item(request,row,inventory,basis,item,expires=expires)
+        until = renewal+WEBSITE_CAPABILITY_WINDOW if entry['kind']==pdf_names.KIND else expires
+        signed = signed_item(request,row,inventory,basis,item,expires=until)
         size += len(canonical(signed))+1
         if size>MAX_PAGE_BYTES:
             if not selected:
@@ -666,6 +672,7 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
     stop = offset+len(selected)
     return {**identity(source,edition),'originalSha256':row['sha256'],'inventoryId':str(inventory),'section':bound['section'],
             'captureClosed':row['capture_closed'],'coverageRecipe':RECIPE,'snapshot':basis,'items':selected,
+            **({'pdfNameGrantRenewal':renewal,'pdfNameGrantWindowSeconds':WEBSITE_CAPABILITY_WINDOW} if pdf_name_grants else {}),
             'total':len(found),'nextOffset':stop if stop<len(found) else None}
 
 
@@ -680,6 +687,15 @@ def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evi
             raise HTTPException(404, 'guide_observer_evidence_unknown')
         verify_receipt(db,edition,value)
         spec = value['evidence']
+        if packet := spec.get('pdfNameItem'):
+            if not value.get('expiresAt') or packet!=item:
+                raise HTTPException(403,'guide_observer_evidence_capability_invalid')
+            from .guide_pdf_name_review import read
+            data,mime,source_digest = read(db,row,inventory,bound_inventory(db,edition,inventory)['section'],item,spec)
+            return Response(data,media_type=mime,headers={'X-Evidence-Sha256':sha256(data).hexdigest(),
+                'X-Evidence-Source-Sha256':source_digest,'X-Evidence-Id':evidence_id,
+                'X-Evidence-Edition-Sha256':row['sha256'],'X-Evidence-Representation':spec['kind'],
+                'X-Evidence-Role':spec['role'],'X-Evidence-Page':str(spec['page'])})
         if packet := spec.get('websiteItem') or spec.get('physicalRockItem'):
             if not value.get('expiresAt') or packet!=item:
                 raise HTTPException(403,'guide_observer_evidence_capability_invalid')

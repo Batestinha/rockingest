@@ -741,6 +741,9 @@ def assess(db,row,now):
         if type(placement[1]) is int:
             doubt = doubts.get((*placement,field)) or doubts.get((*placement,field.split(':')[0]))
         readback = document.get('currentReview',{})
+        if (field=='pdfTableName' and document['inventoryId']==row['inventory'] and
+                (detail['captureSnapshot'],detail['outputSnapshot'])==(row['capture_snapshot'],row['output_snapshot'])):
+            continue
         if hold['state']=='review_pending' and (not doubt or (readback.get('reason'),readback.get('evidence'))==(
                 doubt['reason'],doubt['evidence'])):
             continue

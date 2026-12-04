@@ -158,6 +158,19 @@ def pdf_page(db, edition, spec):
         (edition['id'],spec['page'],spec['pageId'],spec['pageId']))
 
 
+def pdf_name_page(db, edition, spec):
+    if edition['media_type']!='application/pdf':
+        raise HTTPException(409,'evidence_locator_wrong_format')
+    return unique(db,"""SELECT p.id,p.number,p.sha256,p.blob,p.image_blob,p.width,p.height,p.geometry,
+        u.receipt->>'imageSha256' AS image_sha,u.receipt->>'textSha256' AS captured_sha,u.kind AS capture_kind,
+        CASE WHEN jsonb_typeof(p.geometry->'layers')='array'
+             THEN jsonb_array_length(p.geometry->'layers')=1 AND p.geometry->>'imageSha256'=p.image_blob
+             ELSE false END AS native_geometry
+        FROM pages p JOIN units u ON u.id=p.unit_id AND u.version_id=p.version_id
+        WHERE p.version_id=%s AND p.number=%s AND p.id=%s LIMIT 2""",
+        (edition['id'],spec['page'],spec['pageId']))
+
+
 def page_text(db, edition, spec):
     page = pdf_page(db,edition,spec)
     expected = spec['expectedTextSha256']

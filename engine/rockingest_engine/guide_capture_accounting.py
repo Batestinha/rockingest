@@ -518,6 +518,8 @@ def current_inputs(db,edition,inventory,found):
              for name in ('rows','blocks','documentary','quotes','panels','pdf_fields','native_facts','native_entries','publisher_rows')}
     table_rows=[item for item,_ in found if item['kind']=='tableRow']
     index['entries']=entries
+    if pdf_input:
+        index['pdf_name_inventory'] = data
     index['review_galleries']=guide_review_source.index(found)
     index['native_rows']=Counter(native_key(item['locator']) for item in table_rows)
     index['classification_rows']=Counter((item['locator']['sourceUrl'],publisher_id(proof['publisherRecord']))

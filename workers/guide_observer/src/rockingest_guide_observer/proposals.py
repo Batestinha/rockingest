@@ -13,7 +13,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import admission, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_recheck, physical_rock, proposal_liveness, review, supervision
+from . import admission, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_name_review, pdf_recheck, physical_rock, proposal_liveness, review, supervision
 from . import proposal_protocol as protocol
 from .__main__ import Feed, FeedError, bounded, cursor_after, database, packed, scope
 
@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS proposal_budget_reopens(result_key TEXT PRIMARY KEY);
 
 def proposal_db(path):
     db = database(path)
-    db.executescript(SCHEMA+admission.SCHEMA+marked_delivery.SCHEMA)
+    db.executescript(SCHEMA+admission.SCHEMA+marked_delivery.SCHEMA+pdf_name_review.SCHEMA)
     with db:
         marked_delivery.resume_legacy(db,int(time.time()))
         # Legacy malformed receipts were terminal without a validation reason.
@@ -84,6 +84,9 @@ def install_pending_scans(db):
 
 def same_completed_capture(db,row,page):
     if row['cursor'] or not row['complete_snapshot'] or page['snapshot']!=row['complete_snapshot']:
+        return False
+    renewal,window = page.get('pdfNameGrantRenewal'),page.get('pdfNameGrantWindowSeconds')
+    if type(renewal) is int and type(window) is int and row['last_scan']<renewal-window:
         return False
     # Observe one returned capability before skipping a warm scan so a
     # signing-key rotation or website grant renewal refreshes every page.
@@ -1007,6 +1010,7 @@ def export(db,after,limit,admission_after=0,marked_after=0,findings_after=0):
     return {'contract':protocol.CONTRACT,'targetStates':[dict(r) for r in conditions],'captureCoverage':coverage,
             **marked_delivery.export(db,now,limit,marked_after),
             'independentReview':review.export(db,findings_after,limit),
+            'pdfTableNameReview':pdf_name_review.export(db,limit),
             'providerLivenessAlarm':proposal_liveness.alarm(db,now,3600,limit),
             'captureAccounting':accounting,**export_admission(db,admission_after,limit),
             'sourceRechecks':rechecks,
@@ -1143,6 +1147,7 @@ def main():
                 return result
 
             def compare_acknowledged_output():
+                pdf_name_review.step(db,feed,int(time.time()))
                 with db:
                     review.step(db,int(time.time()))
 

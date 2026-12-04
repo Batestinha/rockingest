@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from . import blobs, guide_capture_companions as companions
 from .db import canonical, digest
 from .guide_observer_evidence import MAX_SOURCE_HTML, MAX_TEXT, sha
+from .guide_pdf_name_review import captured_page
 
 RECIPE = 'guide-capture-coverage-v1'
 MAX_MANIFEST = 4 * 1024**2
@@ -489,7 +490,10 @@ def website_capture(edition,section,path,archive_marker,parent,registrations,ove
 def pdf(db,edition):
     records = db.execute("""SELECT p.id,p.number,p.sha256,p.blob,p.image_blob,
         p.geometry->'imageRegions' AS regions,u.receipt->>'imageSha256' AS image_sha,
-        u.receipt->>'textSha256' AS captured_sha
+        u.receipt->>'textSha256' AS captured_sha,u.kind AS capture_kind,
+        CASE WHEN jsonb_typeof(p.geometry->'layers')='array'
+             THEN jsonb_array_length(p.geometry->'layers')=1 AND p.geometry->>'imageSha256'=p.image_blob
+             ELSE false END AS native_geometry
         FROM pages p JOIN units u ON u.id=p.unit_id AND u.version_id=p.version_id
         WHERE p.version_id=%s ORDER BY p.number LIMIT %s""",(edition['id'],MAX_PDF_PAGES)).fetchall()
     if not records:
@@ -503,7 +507,7 @@ def pdf(db,edition):
         evidence = [{'kind':'page-text',**locator,'quote':None,'region':None}]
         if image_bound:
             evidence.append({'kind':'page-image',**locator,'quote':None,'region':None})
-        capture = {key:row[key] for key in ('blob','captured_sha','regions')}
+        capture = {**captured_page(row)['_capture'],'regions':row['regions']}
         result.append(({'kind':'pdfPage','key':digest([str(edition['id']),RECIPE,locator]),'locator':locator,
                         'status':'captured','imageStatus':'bound' if image_bound else 'capture_page_render_unverified',
                         '_capture':capture},evidence))
