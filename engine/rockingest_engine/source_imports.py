@@ -36,7 +36,7 @@ SHARED_MODULES=('rockingest_engine.source_readers','rockingest_engine.source_app
     'rockingest_engine.climb_assembly','rockingest_engine.climb_assets','rockingest_engine.climb_topos',
     'rockingest_engine.climb_assessment','rockingest_engine.climb_omission_evidence','rockingest_engine.climb_preparation',
     'foreground_delivery','foreground_verified_text','foreground_media','numbered_photo_lines','dashed_line_graph')
-PDF_MODULES=('rockingest_engine.source_pdf_reader','rockingest_engine.climb_pdf_resume','foreground_boulder_guide','numbered_boulder_pdf',
+PDF_MODULES=('rockingest_engine.source_pdf_reader','rockingest_engine.source_pdf_scan_resume','rockingest_engine.climb_pdf_resume','foreground_boulder_guide','numbered_boulder_pdf',
     'lettered_boulder_pdf','lettered_pdf_absence','shared_route_sections','numbered_guide_map','rockingest_engine.pdf_map_ocr','foreground_context','foreground_pdf_inventory','source_route_graph')
 WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','website_photo_sources','website_composite_panels','website_composite_strokes',
     'website_pitch_topo','website_repeated_pitches','website_pitch_views','website_single_pitch','website_panorama','website_swatch_numbers','website_station_symbols','website_station_forks',
@@ -315,6 +315,7 @@ def once(execute=None):
     from .climb_assembly import AssemblerTimeout
     from .guide_literal_offer import STEP as MARKED_STEP
     from .pdf_map_ocr import GuideMapOcrTimeout
+    from . import source_pdf_scan_resume as scan_resume
     from .source_readers import run as read
     with closing(psycopg.connect(database_url(),autocommit=True,row_factory=dict_row)) as guard:
         check_lane(guard)
@@ -355,8 +356,11 @@ def once(execute=None):
                     (restored,restored,restored,row['id']))
                 return True
             previous=row['outcome'] or {}
+            attempts=row['attempts']
             if row['state']=='running':
-                exhausted=row['attempts']>=MAX_ATTEMPTS
+                if scan_resume.progressed_after(db,row):
+                    attempts=0
+                exhausted=attempts>=MAX_ATTEMPTS
                 reason={'reason':'worker_exited_repeatedly' if exhausted else 'worker_exited'}
                 observed=failure_observation(reason,row['attempts'])
                 if exhausted:
@@ -366,10 +370,10 @@ def once(execute=None):
                         WHERE id=%s""",(Jsonb(outcome),row['id']))
                     return True
                 previous=keep_failures(previous,previous,observed)
-            db.execute("""UPDATE source_import_runs SET state='running',due_at=NULL,attempts=attempts+1,
+            attempts+=1
+            db.execute("""UPDATE source_import_runs SET state='running',due_at=NULL,attempts=%s,
                 updated_at=now(),outcome=coalesce(%s,outcome) WHERE id=%s""",
-                (Jsonb(previous) if row['state']=='running' else None,row['id']))
-        attempts=row['attempts']+1
+                (attempts,Jsonb(previous) if row['state']=='running' else None,row['id']))
         exception_type=None
         try:
             step=row['input']['step']
@@ -390,6 +394,9 @@ def once(execute=None):
             exception_type=type(error).__name__
             logging.getLogger(__name__).exception('Source reader %s for %s',state,row['id'])
         retry_on=outcome.get('retryOn')
+        scan_wait=(state=='waiting' and row['input']['step']=='numbered_pdf' and outcome.get('reason')==scan_resume.PENDING)
+        if scan_wait:
+            outcome['advanced']=scan_resume.advanced(previous,outcome)
         errors=outcome.get('errors')
         pdf_failure=(row['input']['step']=='numbered_pdf' and state=='waiting' and retry_on=='service_recovery'
                      and not outcome.get('advanced') and isinstance(errors,dict))
@@ -410,14 +417,15 @@ def once(execute=None):
             if assembler_timeout or map_ocr_timeout:
                 outcome['retryOn']='source_or_reader_change'
         probe_later=state=='blocked' and bool(outcome.get('disconnectedPeer'))
+        retry_seconds=(0 if scan_wait and outcome.get('advanced') else
+                       max(min(300,10*2**min(attempts,5)),min(86400,outcome.get('retryAfterSeconds',0))))
         with connect() as db:
             saved=db.execute("""UPDATE source_import_runs SET state=%s,outcome=%s,
                 attempts=CASE WHEN %s THEN 0 ELSE attempts END,
                 due_at=CASE WHEN %s='waiting' THEN now()+make_interval(secs=>%s)
                             WHEN %s THEN now()+interval '5 minutes' END,updated_at=now()
                 WHERE id=%s AND state='running'""",
-                (state,Jsonb(outcome),bool(outcome.get('advanced')),state,
-                 max(min(300,10*2**min(attempts,5)),min(86400,outcome.get('retryAfterSeconds',0))),probe_later,row['id']))
+                (state,Jsonb(outcome),bool(outcome.get('advanced')),state,retry_seconds,probe_later,row['id']))
             if (assembler_timeout or map_ocr_timeout) and saved.rowcount:
                 # The current outcome is replaced when the retry succeeds.
                 # Keep the timed-out attempt and its sealed report address.

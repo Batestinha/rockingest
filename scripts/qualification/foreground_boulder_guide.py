@@ -24,6 +24,7 @@ from rockingest_engine.climb_publication import verified_omissions
 from rockingest_engine.db import canonical, connect, digest, stable_id
 from rockingest_engine.delivery import owner_deliveries_paused, source_copy
 from rockingest_engine.pdf_map_ocr import GuideMapOcrTimeout, MAP_CONTEXT_PHASE
+from rockingest_engine.source_pdf_scan_resume import PENDING as SCAN_PENDING_REASON, ScanPending
 from rockingest_engine.source_topos import _image_bytes
 from numbered_boulder_pdf import PRIMES, UNPANELLED_ROUTE, entity, lines, read_panels, shared_sections, structure
 import lettered_boulder_pdf as lettered
@@ -93,13 +94,14 @@ def captured_pages(original, version):
     total = capture.file_info(original, "application/pdf")["pages"]
     if not 1 <= total <= 200:
         raise ValueError("the guide exceeds the foreground page limit")
+    with connect() as db:
+        retained = {page["number"]:page for page in db.execute(
+            "SELECT * FROM pages WHERE version_id=%s AND number BETWEEN 1 AND %s",(version,total))}
     for number in range(1, total+1):
-        unit = stable_id(version, "foreground-page", number)
-        with connect() as db:
-            saved = db.execute("SELECT * FROM pages WHERE version_id=%s AND number=%s", (version,number)).fetchone()
-        if saved:
+        if saved:=retained.get(number):
             yield saved
             continue
+        unit = stable_id(version, "foreground-page", number)
         result = capture.render_page(original, "application/pdf", number, recognize_text=False)
         blob = blobs.put(result["text"].encode())
         page_id = stable_id(version, "page", number)
@@ -141,6 +143,16 @@ def topo_photos(document, number, panels):
         return result
 
 
+def optical_page(page, measured, consumed, table_panels, scanned_page, reader):
+    scanned, holds, scan_consumed = lettered.scan_panels(page,measured,reader,consumed)
+    fading = []
+    if scanned_page and not (table_panels or scanned) and (image:=lettered.rendered_page(page,'RGB')):
+        fading, fading_holds = lettered.read_fading_tables(image,reader)
+        holds.extend({**hold,"pageImageSha256":page["image_blob"]} for hold in fading_holds)
+    anchor, has_anchor = lettered.scan_context(page,measured,reader)
+    return scanned, fading, holds, sorted(scan_consumed), anchor, has_anchor
+
+
 def read_source(args):
     pages = list(captured_pages(args.sha256, args.version_id))
     area = sector = None
@@ -151,6 +163,8 @@ def read_source(args):
     table_count = 0
     scanned_sector = sector_proof = None
     scan_budget = lettered.ScanReads()
+    scan_resume = getattr(args,"scan_resume",None)
+    next_page = None
     scanned_area = None
     with pdfium.PdfDocument(str(args.pdf)) as document:
         for page in pages:
@@ -169,15 +183,26 @@ def read_source(args):
             sector_page = any(lettered.declares_scan_sector(line) for line in content)
             measured = lettered.rows(page) if classic_page or scanned_page or sector_page else []
             table_panels, table_holds, consumed = lettered.parse(measured) if classic_page else ([],[],set())
-            scanned, scan_holds, scan_consumed = lettered.scan_panels(page,measured,scan_budget,consumed)
-            fading = []
-            if scanned_page and not (table_panels or scanned) and (image:=lettered.rendered_page(page,'RGB')):
-                fading, fading_holds = lettered.read_fading_tables(image,scan_budget)
-                scan_holds.extend({**hold,"pageImageSha256":page["image_blob"]} for hold in fading_holds)
+            def measure(reader):
+                return optical_page(page,measured,consumed,table_panels,scanned_page,reader)
+            try:
+                optical = (scan_resume.page(page,"table",scan_budget.read,measure)
+                           if scan_resume and (scanned_page or sector_page) else measure(scan_budget))
+                scanned, fading, scan_holds, consumed_pages, scan_anchor, has_anchor = optical
+                scan_consumed = set(consumed_pages)
+                if (scanned or fading) and area and scanned_area is None:
+                    area_page = pages[area["citation"]["pageNumber"]-1]
+                    def measure_area(reader):
+                        return lettered.scan_context(area_page,lettered.rows(area_page),reader,lettered.SCAN_AREA)
+                    anchor,_ = (scan_resume.page(area_page,"area_caption",scan_budget.read,measure_area)
+                                if scan_resume else measure_area(scan_budget))
+                    scanned_area = bool(anchor and anchor["quote"]==area["citation"]["quote"])
+            except ScanPending:
+                next_page = n
+                break
             def reported(issue):
                 return {**issue,"page":n,"pageId":str(page["id"]),"textSha256":page["blob"]}
             issues.extend(reported(item) for item in [*table_holds,*scan_holds])
-            scan_anchor, has_anchor = lettered.scan_context(page,measured,scan_budget)
             if has_anchor:
                 scanned_sector = sector_proof = None
                 if scan_anchor:
@@ -195,10 +220,6 @@ def read_source(args):
                     raster = panel.get("layout") in (lettered.SCAN_LAYOUT,lettered.FADING_LAYOUT)
                     accepted = ({entry["number"] for entry in panel["entries"]} if raster else
                                 lettered.verify_panel(panel,secondary_text[n-1] if n<=len(secondary_text) else ''))
-                    if raster and area and scanned_area is None:
-                        area_page = pages[area["citation"]["pageNumber"]-1]
-                        anchor,_ = lettered.scan_context(area_page,lettered.rows(area_page),scan_budget,lettered.SCAN_AREA)
-                        scanned_area = bool(anchor and anchor["quote"]==area["citation"]["quote"])
                     if raster_proof:
                         panel["sectorEvidence"] = raster_proof
                     retained=[]
@@ -299,6 +320,10 @@ def read_source(args):
     source=dict(pages=len(pages),maps=maps,observations=compiled,problems=problems,photos=photos,issues=issues)
     if unassigned:
         source["unassignedTableRows"] = unassigned
+    if next_page:
+        source["scanReading"] = scan_resume.progress(next_page-1,len(pages))
+        source["sharedRouteChecks"] = {"policy":POLICY,"code":SCAN_PENDING_REASON}
+        return source
     if table_contexts:
         source["letteredSectors"]=sorted(table_contexts)
         classic_sectors={e["name"] for g in compiled if g.get("layout")!=lettered.LAYOUT
@@ -580,13 +605,17 @@ def run(args):
               "originalSha256":args.sha256, "status":"incomplete"}
     phase = "bind original"
     reader_basis = getattr(args,"reader_basis",None)
+    scan_resume = getattr(args,"scan_resume",None)
     resumed = None
     try:
         if args.pdf.stat().st_size > MAX_PDF_BYTES:
             raise ValueError("source exceeds the foreground input bound")
-        with args.pdf.open("rb") as stream:
-            if hashlib.file_digest(stream,"sha256").hexdigest()!=args.sha256:
-                raise ValueError("supplied PDF does not match frozen digest")
+        if scan_resume:
+            original_identity,retained_original = scan_resume.verify_original(args.pdf)
+        else:
+            with args.pdf.open("rb") as stream:
+                if hashlib.file_digest(stream,"sha256").hexdigest()!=args.sha256:
+                    raise ValueError("supplied PDF does not match frozen digest")
         phase = "receiver baseline"
         before = climb_assembly.snapshot(args.source_id)
         save(args.output/"owner-before.json",before)
@@ -603,6 +632,16 @@ def run(args):
         report["archiveReceipt"] = receipt
         phase = "read original"
         observations = read_source(args)
+        if scan_resume:
+            scan_resume.assert_original(args.pdf,original_identity)
+            if observations.get("scanReading"):
+                scan_resume.retain_original(args.pdf,original_identity)
+            elif retained_original:
+                # The retained file identity avoids streaming the full input on
+                # each provisional turn. Verify the bytes again before facts.
+                final_identity,_ = scan_resume.verify_original(args.pdf,force=True)
+                if final_identity!=original_identity:
+                    raise ValueError("pdf_scan_original_changed")
         save(args.output/"source-reading.json",observations)
         register_inventory(version,observations)
         report["sharedRouteChecks"]=observations["sharedRouteChecks"]
@@ -615,6 +654,9 @@ def run(args):
             report["sourceReading"]["unassignedTableRows"] = len(unassigned)
             report["sourceReading"]["numberedEntries"] += len(unassigned)
             report["sourceReading"]["unassignedPhysicalLabels"] = len({(e['page'],e['panel'],e['rock']) for e in unassigned})
+        if scan_reading:=observations.get("scanReading"):
+            report.update(status="reading",scanReading=scan_reading)
+            return report
         unrecognized_pages = sum(issue.get("code") == UNPANELLED_ROUTE for issue in observations["issues"])
         if unrecognized_pages:
             report["sourceReading"]["unrecognizedRoutePages"] = unrecognized_pages
@@ -687,29 +729,30 @@ def run(args):
                                "detail":getattr(error,"detail",None)}
     finally:
         try:
-            census = report.get("sourceReading", {})
-            expected=census.get("numberedEntries",0)+census.get("namedInlineVariants",0)
-            accepted=("error" not in report and not args.deliver_climb and expected and
-                      not census.get("unrecognizedRoutePages") and
-                      len(holds)==expected and not report["assembly"]["assemblyErrors"] and
-                      not report["delivery"]["refusals"])
-            expected_ids={h["climbId"] for h in holds} if accepted else set()
-            after,outcome=publication_outcome(args,expected_ids,time.monotonic()+args.publication_timeout)
-            save(args.output/"owner-after.json",after)
-            report["owner"]={"before":len(before["imports"]) if "before" in locals() else None,**outcome}
-            with connect() as db:
-                if "version" in locals():
-                    climb_assembly.reconcile_inventory(db,version,after)
-                report["provider"] = db.execute("""SELECT (SELECT count(*) FROM agent_attempts a JOIN units u ON u.id=a.unit_id
-                    WHERE u.version_id=%s) AS attempts, count(*) AS entries, coalesce(sum(e.settled_microusd),0)::bigint AS "settledMicroUsd",
-                    count(*) FILTER(WHERE e.settled_microusd IS NULL) AS unsettled
-                    FROM provider_spend_entries e JOIN agent_attempts a ON a.id=e.attempt_id JOIN units u ON u.id=a.unit_id
-                    WHERE u.version_id=%s""",(args.version_id,args.version_id)).fetchone()
-            if expected_ids and {v["id"] for v in after["imports"]}==expected_ids and outcome["awaitingVerification"]:
-                report["awaitingPublicationIds"]=sorted(expected_ids)
-            if (expected_ids and report["owner"]["after"]==expected and not report["owner"]["awaitingVerification"]
-                    and {v["id"] for v in after["imports"]}==expected_ids):
-                report["status"] = "delivered"
+            if "scanReading" not in report:
+                census = report.get("sourceReading", {})
+                expected=census.get("numberedEntries",0)+census.get("namedInlineVariants",0)
+                accepted=("error" not in report and not args.deliver_climb and expected and
+                          not census.get("unrecognizedRoutePages") and
+                          len(holds)==expected and not report["assembly"]["assemblyErrors"] and
+                          not report["delivery"]["refusals"])
+                expected_ids={h["climbId"] for h in holds} if accepted else set()
+                after,outcome=publication_outcome(args,expected_ids,time.monotonic()+args.publication_timeout)
+                save(args.output/"owner-after.json",after)
+                report["owner"]={"before":len(before["imports"]) if "before" in locals() else None,**outcome}
+                with connect() as db:
+                    if "version" in locals():
+                        climb_assembly.reconcile_inventory(db,version,after)
+                    report["provider"] = db.execute("""SELECT (SELECT count(*) FROM agent_attempts a JOIN units u ON u.id=a.unit_id
+                        WHERE u.version_id=%s) AS attempts, count(*) AS entries, coalesce(sum(e.settled_microusd),0)::bigint AS "settledMicroUsd",
+                        count(*) FILTER(WHERE e.settled_microusd IS NULL) AS unsettled
+                        FROM provider_spend_entries e JOIN agent_attempts a ON a.id=e.attempt_id JOIN units u ON u.id=a.unit_id
+                        WHERE u.version_id=%s""",(args.version_id,args.version_id)).fetchone()
+                if expected_ids and {v["id"] for v in after["imports"]}==expected_ids and outcome["awaitingVerification"]:
+                    report["awaitingPublicationIds"]=sorted(expected_ids)
+                if (expected_ids and report["owner"]["after"]==expected and not report["owner"]["awaitingVerification"]
+                        and {v["id"] for v in after["imports"]}==expected_ids):
+                    report["status"] = "delivered"
         except climb_assembly.AssemblerTimeout as error:
             report["readbackError"] = error.evidence("receiver publication readback")
         except Exception as error:

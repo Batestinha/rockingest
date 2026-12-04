@@ -2,6 +2,7 @@
 from rockingest_engine import climb_assets, source_appearances
 from rockingest_engine.db import connect, digest
 from rockingest_engine.source_imports import reader_revision
+from rockingest_engine.source_pdf_scan_resume import PENDING
 from numbered_boulder_pdf import PRIMES
 
 
@@ -114,5 +115,17 @@ def register_inventory(version, source, fields=(), verified=(), holds=(), stage=
                     view['cleanPhoto']={'assetId':asset,'verificationId':preparation['verificationId']}
                 views.append(view)
             row['appearances']=views
-        source_appearances.inventory(db,version['id'],'numbered PDF',list(entries.values()),source['issues'],
-                                     basis=digest([version['sha256'],reader_revision('application/pdf')]),stage=stage)
+        basis = digest([version['sha256'],reader_revision('application/pdf')])
+        issues = source['issues']
+        if progress:=source.get('scanReading'):
+            previous = db.execute('''SELECT u.input->>'basis' basis,
+                jsonb_path_query_first(u.input,'$.unresolved[*] ? (@.code == $kind)', jsonb_build_object('kind', %s::text)) pending
+                FROM source_import_sections s JOIN units u ON u.id=s.inventory_id
+                WHERE s.version_id=%s AND s.section='numbered PDF' FOR UPDATE OF s''',(PENDING,version['id'])).fetchone()
+            # Only refine this reader's provisional prefix. An earlier complete
+            # snapshot stays current until the new reader has finished its scan.
+            if previous and (previous['basis']!=basis or not previous['pending'] or
+                    previous['pending']['scanReading']['processedPageThrough']>progress['processedPageThrough']):
+                return
+            issues = [*issues,{'code':PENDING,'scanReading':progress}]
+        source_appearances.inventory(db,version['id'],'numbered PDF',list(entries.values()),issues,basis=basis,stage=stage)
