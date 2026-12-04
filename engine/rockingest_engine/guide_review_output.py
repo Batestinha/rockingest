@@ -1,7 +1,9 @@
 """Narrow review projection of acknowledged output, under the observer grant."""
 
 from .documentary_publication import plain_media
+from .guide_capture_accounting import native_key
 from .guide_observer_evidence import page_id, sha
+from . import guide_review_information as information
 
 
 def records(db, edition, ids):
@@ -16,12 +18,13 @@ def records(db, edition, ids):
         o.receipt->>'operation' AS operation,o.receipt->>'revisionId' AS revision_id,
         CASE WHEN o.payload->>'revisionId'=o.receipt->>'revisionId'
              AND o.payload->>'operation'='UPSERT' AND o.payload->>'climbId'=o.climb_id
-             AND o.payload->>'sourceDocumentId'=%s AND o.payload->>'sourceSha256'=%s
+             AND o.payload->>'sourceDocumentId'=%s AND o.payload->>'sourceSha256'=%s AND o.payload->>'sourceId'=%s
              AND o.receipt->>'climbId'=o.climb_id AND o.receipt->>'revision'=o.revision::text
-             THEN (SELECT record FROM jsonb_array_elements(o.payload->'records') AS root(record)
-                   WHERE root.record->>'id'=o.climb_id LIMIT 1) END AS root
+             THEN (SELECT CASE WHEN count(*)=1 THEN jsonb_agg(record)->0 END
+                   FROM jsonb_array_elements(o.payload->'records') AS root(record)
+                   WHERE root.record->>'id'=o.climb_id) END AS root
         FROM acknowledged a JOIN climb_outbox o ON o.id=a.id""",
-        (edition['id'],sorted(ids),str(edition['id']),edition['sha256'])).fetchall()
+        (edition['id'],sorted(ids),str(edition['id']),edition['sha256'],str(edition['source_id']))).fetchall()
     return {r['climb_id']:r for r in rows if r['operation']=='UPSERT' and isinstance(r['root'],dict)}
 
 
@@ -107,7 +110,7 @@ def projected(db, edition, entries):
     # Keep one sector's linked-pitch reads bounded. An unavailable child
     # remains a missing comparison, never a successful grade observation.
     pitches = records(db,edition,children) if len(children)<=1024 else {}
-    result = {}
+    bound, evidence_ids = [], set()
     for row in entries:
         snapshot = roots.get(row.get('climbId'))
         if not snapshot or row['ownerReceipt']!={'payloadSha256':snapshot['payload_sha256'],'revision':snapshot['revision']}:
@@ -119,6 +122,16 @@ def projected(db, edition, entries):
                 s.get('sourceId')==str(edition['source_id']) and s.get('subjectId')==subject
                 for s in fields.get('sources',[]) if isinstance(s,dict)):
             continue
+        claims = None
+        if edition.get('media_type')=='application/zip' and native_key(row.get('source') or {}):
+            claims = information.claims(root,str(edition['source_id']))
+            wanted = information.root_refs(root)
+            evidence_ids.update(ref for readings in claims.values() if len(readings)<=information.MAX_CLAIMS
+                                for claim in readings for ref in information.claim_refs(claim,wanted))
+        bound.append((row,snapshot,root,fields,subject,claims))
+    facts = information.accepted_facts(db,edition,evidence_ids)
+    result = {}
+    for row,snapshot,root,fields,subject,claims in bound:
         out = {**basis(snapshot),**grade_projection(root,edition),'name':fields.get('name'),
                'description':fields.get('description')}
         if linked:=linked_pitch_context(row):
@@ -126,6 +139,8 @@ def projected(db, edition, entries):
         info = fields.get('information') or {}
         out['classifications'] = [{k:entry.get(k) for k in ('kind','text')} for entry in info.get('classifications',[])
                                   if isinstance(entry,dict) and entry.get('sourceId')==str(edition['source_id'])]
+        if claims is not None:
+            out['publisherInformation'] = information.projection(root,subject,claims,facts)
         if (media:=documentary_originals(fields,edition,subject)) is not None:
             out['documentaryOriginals'] = media
         route = fields.get('route')

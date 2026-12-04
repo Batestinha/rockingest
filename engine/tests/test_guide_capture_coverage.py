@@ -96,7 +96,8 @@ class IndependentCoverage(unittest.TestCase):
         from rockingest_engine.web_sector_reading import CATALOGUE_FIELDS
 
         values = dict.fromkeys(CATALOGUE_FIELDS,'') | {'#':'7','Sub Sector':'South Wall','Route Name':'Normal',
-            'Style':'Adventure','Type':'Multipitch','Rebolted':'Yes:  titanium'}
+            'Style':'Adventure','Type':'Multipitch','Opened by':'M. Lopes, P. Ramos','Date':'6/24/05',
+            'Bolt Conditions':'No bolts','Rebolted':'Yes:  titanium'}
         proof = dict(collection='routes',sourceSectorId='local sector',sourceRowId='row-7',datasetSha256='1'*64)
         cells = [{'column':i,'label':label,'text':value.replace('  ',' '),'status':'captured'}
                  for i,(label,value) in enumerate(values.items(),1)]
@@ -106,6 +107,9 @@ class IndependentCoverage(unittest.TestCase):
         assert coverage.publisher_binding(item,rows) is None
         found = coverage.publisher_classifications(item,rows)
         assert {c['label']:c['quote'] for c in found['columns']}=={'Style':'Adventure','Type':'Multipitch'}
+        info = coverage.publisher_classifications(item,rows,columns=coverage.INFORMATION_COLUMNS)
+        self.assertEqual({c['label']:c['quote'] for c in info['columns']},
+                         {'Opened by':'M. Lopes, P. Ramos','Date':'6/24/05','Bolt Conditions':'No bolts'})
         assert coverage.publisher_classifications(item,{key:[(values,proof),(values,proof | {'sourceSectorId':'other'})]}) is None
         assert coverage.publisher_classifications(item,{key:[(values | {'Rebolted':'No'},proof)]}) is None
         assert coverage.publisher_classifications(item,{key:[(values | {'Rebolted':'Yes:\xa0titanium'},proof)]}) is None

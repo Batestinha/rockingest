@@ -9,13 +9,20 @@ from .__main__ import packed, scope
 KIND = 'independentReview'
 CODE = 'independent_review_mismatch'
 CONTRACT = 'rockingest.guide-sector-findings.v1'
-POLICY = 'sector-output-comparison-v5'
+POLICY = 'sector-output-comparison-v7'
 GRADE_TEXT = r'(?:[3-9][abc][+-]?|[IVX]+[+-]?)'
 GRADE = re.compile(GRADE_TEXT,re.I)
 PITCH_NUMBER = r'(?:100|[1-9][0-9]?)'
 PITCH_TOTAL = re.compile(rf'(?P<count>{PITCH_NUMBER})\s+(?:pitch(?:es)?|enfiadas?)(?:\s*:\s*(?P<grades>.+))?',re.I)
 PITCH_GRADE = re.compile(rf'(?:P(?:itch)?|L)\s*(?P<ordinal>{PITCH_NUMBER})(?:\s*[:=]\s*|\s+)(?P<grade>{GRADE_TEXT})',re.I)
 PLACEHOLDER = re.compile(r'(?:[-–—?]+|unknown|unnamed|sem nome|x{2,})', re.I)
+PUBLISHER_INFORMATION = ('Opened by','Date','Bolt Conditions','Rebolted')
+UNCERTAIN_INFORMATION = re.compile(r'\?|(?:^|\b)(?:unknown|uncertain|desconhecid[oa]|incert[oa]|undated|'
+                                  r'circa|approx\.?|aprox\.?|maybe|talvez)(?:$|\b)|^c\.\s*\d|^(?:n/a|não sei)$',re.I)
+INFORMATION_HOLDS = {'Opened by':'firstAscentCredit','Date':'firstAscentDate',
+                     'Bolt Conditions':'equipment','Rebolted':'equipment'}
+MAX_INFORMATION_LITERAL = 512
+READING_ID = re.compile(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}')
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS review_item_scans(
@@ -104,6 +111,13 @@ def table_binding(item,by_block,by_native):
 
 def classification_binding(item,witness,by_native):
     proof = item.get('reviewClassifications') or {}
+    name = item.get('name')
+    if not isinstance(name,str) or not name.strip() or PLACEHOLDER.fullmatch(name.strip()):
+        return None,{}
+    return acknowledged_publisher_binding(item,witness,by_native,proof,'same_native_climb_and_archived_publisher_classification')
+
+
+def acknowledged_publisher_binding(item,witness,by_native,proof,check):
     publisher = proof.get('publisherRecord') or {}
     source,ordinary = item['locator'],proof.get('ordinaryLocator') or {}
     native = native_locator(source)
@@ -117,14 +131,13 @@ def classification_binding(item,witness,by_native):
     target, = matches
     output = target.get('reviewOutput') or {}
     receipt = target.get('ownerReceipt')
-    name = item.get('name')
-    if (not isinstance(name,str) or not name.strip() or PLACEHOLDER.fullmatch(name.strip()) or
-            identity(item)!=identity(target) or not target.get('climbId') or target['climbId']!=output.get('recordId') or
+    if (not identity(item) or identity(item)!=identity(target) or not target.get('climbId') or
+            target['climbId']!=output.get('recordId') or not protocol.checksum(output.get('payloadSha256')) or
             not proof.get('sourceSubjectId') or target.get('sourceSubjectId')!=proof['sourceSubjectId'] or
             block_locator(ordinary)!=block_locator(target['source']) or not receipt or
             receipt!={key:output.get(key) for key in ('payloadSha256','revision')}):
         return None,{}
-    return target,{'check':'same_native_climb_and_archived_publisher_classification',**proof}
+    return target,{'check':check,**proof}
 
 
 def documentary_binding(anchors,by_block,by_native):
@@ -263,7 +276,7 @@ def current(target,field,expected):
 
 
 def assessment(row,item,witness,*,field,placement,source_value,target=None,absent=False,checks=(),appearance=None,
-               additional_evidence=()):
+               additional_evidence=(),comparison=None):
     if not witness or item.get('editionSha256')!=row['original_sha'] or (
             target is not None and target.get('editionSha256')!=row['original_sha']):
         return None
@@ -271,7 +284,7 @@ def assessment(row,item,witness,*,field,placement,source_value,target=None,absen
         compared = ({'value':False,'reviewedOutputSnapshot':row['output_snapshot'],
                      'sectorInventoryStage':row['stage'],'entriesScanned':row['total']},False)
     elif target:
-        compared = current(target,field,source_value)
+        compared = comparison if comparison is not None else current(target,field,source_value)
     else:
         compared = None
     if compared is None:
@@ -327,7 +340,7 @@ def table_assessments(row,item,possible_targets,by_block,by_native,primary,uniqu
     by_label={c['label']:c['text'] for c in row_cells if counts[c['label']]==1 and c.get('status')=='captured'}
     for cell in row_cells:
         label,value,column = (cell[k] for k in ('label','text','column'))
-        if label=='#':
+        if label=='#' or label in PUBLISHER_INFORMATION:
             continue
         field = {'Route Name':'name','Name':'name','Style':'style','Type':'type','Grade':'grade'}.get(label,label or 'unlabelled')
         if not isinstance(value,str) or not value.strip() or PLACEHOLDER.fullmatch(value):
@@ -380,6 +393,128 @@ def table_assessments(row,item,possible_targets,by_block,by_native,primary,uniqu
             yield grade_doubt(item,witness,column,value,target,field,reason)
         else:
             yield {'field':field,'reason':'current_output_field_unverified'}
+
+
+def unqualified_literal(value):
+    if not isinstance(value,str) or len(value)>MAX_INFORMATION_LITERAL:
+        return None
+    text = ' '.join(value.split())
+    if text and not PLACEHOLDER.fullmatch(text) and not UNCERTAIN_INFORMATION.search(text):
+        return text
+
+
+def information_comparison(output,column,expected,anchors):
+    selected = (output.get('publisherInformation') or {}).get(column) or {}
+    claims = selected.get('claims')
+    if selected.get('complete') is not True or not isinstance(claims,list):
+        return None,'accepted_information_evidence_unverified'
+    values = []
+    for claim in claims:
+        actual = unqualified_literal(claim.get('value'))
+        if not actual or not claim.get('citations'):
+            return None,'accepted_information_value_unverified'
+        for citation in claim['citations']:
+            locator = native_locator(citation.get('locator') or {})
+            publisher = citation.get('publisherRecord') or {}
+            if not any(locator==native and publisher_identity(citation)==identity and
+                       publisher.get('datasetSha256') in datasets for native,identity,datasets in anchors):
+                return None,'accepted_information_citation_outside_publisher_cell'
+            quote = unqualified_literal(citation.get('quote'))
+            if not quote or actual==expected and quote!=expected:
+                return None,'accepted_information_conflicts_with_cited_reading'
+        values.append(actual)
+    basis = {k:output[k] for k in ('recordId','revision','revisionId','payloadSha256') if k in output}
+    return ({**basis,'value':values,'sourceOwnedClaims':claims},bool(values) and all(v==expected for v in values)),None
+
+
+def publisher_cell_hold(peers,proofs,literals,column,subject):
+    conflicts = False
+    agreed = []
+    for item,proof,literal in zip(peers,proofs,literals,strict=True):
+        scoped = [reading for reading in item.get('accounting',()) if reading.get('column')==literal['column']]
+        if INFORMATION_HOLDS[column] in proof.get('parkedFields',()) or any(
+                reading.get('status')=='parked' or reading.get('reason')=='reading_row_subject_ambiguous' for reading in scoped):
+            return 'reported_current_publisher_field_hold',[]
+        if any(reading.get('reason')=='conflicting_current_cell_reading' for reading in scoped):
+            equivalent = []
+            for check in proof.get('equivalentCurrentReadings',()):
+                refs = check.get('readingIds')
+                if (subject and check.get('sourceSubjectId')==subject and
+                        all(check.get(key)==value for key,value in literal.items()) and isinstance(refs,list)
+                        and 2<=len(refs)<=8 and all(isinstance(ref,str) and READING_ID.fullmatch(ref) for ref in refs)
+                        and len(set(refs))==len(refs)):
+                    equivalent.append(check)
+            if len(equivalent)!=1:
+                conflicts = True
+            else:
+                agreed.append({'check':'equivalent_current_publisher_cell_readings','itemKey':item['key'],**equivalent[0]})
+    return ('conflicting_current_publisher_cell_reading',[]) if conflicts else (None,agreed)
+
+
+def publisher_information_assessments(row,siblings,by_native):
+    if not any(cell['label'] in PUBLISHER_INFORMATION for item in siblings for cell in item.get('cells',())):
+        return
+    peers = sorted(siblings,key=lambda item:(item['locator'].get('sourceUrl')!=row['section'],item['key']))
+    proofs = [item.get('reviewPublisherInformation') or {} for item in peers]
+    publishers = {publisher_identity(proof) for proof in proofs}
+    languages = {item['locator'].get('language') for item in peers}
+    unambiguous = (len(publishers)==1 and None not in publishers and 1<=len(peers)<=4 and
+                   len(languages)==len(peers) and None not in languages and
+                   len({item['locator'].get('sourceUrl') for item in peers})==len(peers))
+    witnesses = [cite(item,'capture-block') for item in peers]
+    matched = [acknowledged_publisher_binding(item,witness,by_native,proof,'same_native_climb_and_archived_publisher_row')
+               for item,witness,proof in zip(peers,witnesses,proofs,strict=True)] if unambiguous else []
+    matched = [(target,check) for target,check in matched if target]
+    targets = {target['itemKey'] for target,_ in matched}
+    subjects = {proof.get('sourceSubjectId') for proof in proofs if proof.get('status')=='bound'}
+    subject = next(iter(subjects)) if len(subjects)==1 else None
+    for column in PUBLISHER_INFORMATION:
+        cells = [[c for c in item.get('cells',()) if c['label']==column] for item in peers]
+        if not any(cells):
+            continue
+        if not all(len(variants)==1 and variants[0]['status']=='captured' for variants in cells):
+            yield {'field':column,'reason':'exact_archived_cell_unverified'}
+            continue
+        if not unambiguous or not all(witnesses) or any(proof.get('status') not in ('bound','native_output_row_unavailable')
+                                                       for proof in proofs):
+            yield {'field':column,'reason':'archived_publisher_information_unverified'}
+            continue
+        literals = [{'column':c['column'],'label':column,'quote':c['text']} for (c,) in cells]
+        if not all(literal in proof.get('columns',()) for literal,proof in zip(literals,proofs,strict=True)):
+            yield {'field':column,'reason':'exact_archived_cell_unverified'}
+            continue
+        if any(isinstance(literal['quote'],str) and len(literal['quote'])>MAX_INFORMATION_LITERAL for literal in literals):
+            yield {'field':column,'reason':'source_cell_exceeds_comparison_limit'}
+            continue
+        values = {unqualified_literal(literal['quote']) for literal in literals}
+        if None in values or len(values)!=1:
+            yield {'field':column,'reason':'source_cell_blank_or_uncertain' if values=={None} else 'publisher_language_cells_disagree'}
+            continue
+        blocked,agreement = publisher_cell_hold(peers,proofs,literals,column,subject)
+        if blocked:
+            yield {'field':column,'reason':blocked}
+            continue
+        if len(targets)!=1 or len(subjects)!=1:
+            yield {'field':column,'reason':'current_publisher_output_unverified'}
+            continue
+        anchors = [(native_locator(item['locator']),publisher_identity(proof),proof['publisherRecord'].get('datasetShas',()))
+                   for item,proof in zip(peers,proofs,strict=True)]
+        if any(not native or not datasets or not all(protocol.checksum(ds) for ds in datasets) or
+               item.get('editionSha256')!=row['original_sha'] for (native,_,datasets),item in zip(anchors,peers,strict=True)):
+            yield {'field':column,'reason':'archived_publisher_information_unverified'}
+            continue
+        target,binding = matched[0]
+        expected, = values
+        compared,reason = information_comparison(target['reviewOutput'],column,expected,anchors)
+        if compared is None:
+            yield {'field':column,'reason':reason}
+            continue
+        checks = [{**literal,'itemKey':item['key'],'locator':item['locator'],'evidenceId':witness['id']}
+                  for literal,item,witness in zip(literals,peers,witnesses,strict=True)]
+        found = assessment(row,peers[0],witnesses[0],field=column,placement=literals[0]['column'],
+                source_value=literals[0]['quote'],target=target,checks=(binding,'exact_archived_publisher_cells',*checks,*agreement),
+                additional_evidence=witnesses[1:],comparison=compared)
+        yield found or {'field':column,'reason':'current_publisher_output_unverified'}
 
 
 def persist(db,row,found,now):
@@ -569,6 +704,7 @@ def assess(db,row,now):
                   and len({clean(item.get('name')) for item in siblings})==1)
         for index,item in enumerate(siblings):
             collect(table_assessments(row,item,targets[ids],by_block,by_native,not index,unique))
+        collect(publisher_information_assessments(row,siblings,by_native))
     for item in items.values():
         if item['kind']=='pdfPage':
             collect(pdf_assessments(row,item,targets))

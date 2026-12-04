@@ -104,6 +104,9 @@ class Q:
             rows = [{'payload_sha256':ack['payloadSha256'],'revision':ack['revision']}]
         elif 'SELECT DISTINCT ON (o.climb_id)' in sql:
             rows = [self.test.review_record] if self.test.review_record else []
+        elif 'SELECT r.id,r.payload,r.sha256 FROM source_fact_revisions r' in sql:
+            self.test.assertEqual(params[1:],(SOURCE,EDITION))
+            rows = [row for row in self.test.review_fact_rows if row['id'] in params[0]]
         elif 'FROM pages p' in sql:
             rows = [{'id':uid(30),'number':5,'sha256':self.test.text_sha,'blob':self.test.text_sha,'captured_sha':self.test.text_sha}]
         elif 'source_capture_companion' in sql:
@@ -148,6 +151,7 @@ class GuideObserverAPI(unittest.TestCase):
         self.crop = blobs.put(self.raw)
         self.source = retained(self.original,self.crop)
         self.review_record = None
+        self.review_fact_rows = []
         self.db = Q(self)
 
         @contextmanager
@@ -211,6 +215,59 @@ class GuideObserverAPI(unittest.TestCase):
         self.assertEqual(output['gradeFindings'],findings)
         self.assertEqual(output['linkedPitchContext'],[{'originalSha256':'5'*64,'printedOrdinals':[1,2,3],
                         'quotedGradeSummaries':[{'page':5,'quote':'6b, 7a+, 6c'}],'jointlyDescribedOrdinals':[[1,2]]}])
+
+    def test_receipted_publisher_history_and_equipment_require_exact_source_revisions(self):
+        from test_guide_capture_coverage import SECTOR,original_capture
+        from rockingest_engine.db import stable_id
+        from rockingest_engine.fact_revisions import wire_digest
+
+        row = self.source['entries'][0]
+        self.website_section = SECTOR
+        self.website_sha,_ = original_capture()
+        locator = {'sourceUrl':SECTOR,'sourceSha256':'7'*64,'block':'53','domPath':'table:nth-of-type(1) > tr:nth-of-type(1)',
+                   'stateSha256':'8'*64,'stateRow':2}
+        row['source'] = locator
+        dataset = {'collection':'publisher','sourceSectorId':'A','sourceRowId':'route-2','datasetSha256':'a'*64}
+        cite = {'pageId':str(stable_id(EDITION,'published-page',SECTOR)),
+                'locator':{'sourceUrl':SECTOR,'sourceSha256':locator['sourceSha256'],
+                                           'sourceBlock':locator,'publisherRecord':dataset}}
+        actor,date,wall,retro,independent,outside = (uid(i) for i in range(80,86))
+        history = 'Ana Costa, Manuel Alves'
+        for ref,field,value in ((actor,'opened_by',history),(date,'opened_at','6/24/05'),
+                                (wall,'equipment_condition','Bolt Conditions: No bolts'),
+                                (retro,'equipment_condition','Rebolted: Yes (titanium; 2022 MB)'),
+                                (outside,'equipment_condition','Rebolted: Yes')):
+            fact = {'revisionId':ref,'sourceSubjectId':row['subjectId'],'sourceVersionId':EDITION,
+                    'field':field,'value':value,'operation':'upsert','uncertain':False,'citation':cite}
+            self.review_fact_rows.append({'id':ref,'payload':fact,'sha256':wire_digest(fact)})
+        def claim(value,ref,**fields):
+            return {'text':value,'sourceId':SOURCE,'evidenceIds':[ref],**fields}
+        self.review_record = {'climb_id':row['climbId'],'revision':3,'payload_sha256':'e'*64,'revision_id':uid(89),
+            'operation':'UPSERT','root':{'evidenceIds':[actor,date,wall,retro],'fields':{'name':'Corner',
+            'sources':[{'sourceId':SOURCE,'subjectId':row['subjectId']}], 'information':{
+                'history':[claim(history,actor,kind='OPENED'),claim('6/24/05',date,kind='OPENED',dateText='6/24/05'),
+                           claim('Independent owner history',independent,kind='OPENED',sourceId=FOREIGN),
+                           claim('Same name, different event',actor,kind='REBOLTED')],
+                'equipment':[claim('Bolt Conditions: No bolts',wall),claim('Rebolted: Yes (titanium; 2022 MB)',retro)]}}}}
+        def read():
+            target = next(i for i in self.get(self.items).json()['items'] if i.get('climbId')==row['climbId'])
+            return target['reviewOutput']['publisherInformation']
+        result = read()
+        self.assertEqual({label:entries['claims'][0]['value'] for label,entries in result.items()},
+                         {'Opened by':history,'Date':'6/24/05','Bolt Conditions':'No bolts','Rebolted':'Yes (titanium; 2022 MB)'})
+        self.assertTrue(all(entry['complete'] for entry in result.values()))
+        self.assertEqual(result['Opened by']['claims'][0]['citations'][0]['factRevisionId'],actor)
+        self.assertEqual(result['Date']['claims'][0]['citations'][0]['publisherRecord'],dataset)
+        self.review_record['root']['fields']['information']['equipment'][1]['evidenceIds'] = [outside]
+        self.review_fact_rows[0]['sha256'] = '0'*64
+        condition = self.review_fact_rows[2]
+        condition['payload']['citation'] = {**cite,'pageId':uid(31)}
+        condition['sha256'] = wire_digest(condition['payload'])
+        result = read()
+        self.assertFalse(result['Rebolted']['complete'])
+        self.assertFalse(result['Opened by']['complete'])
+        self.assertFalse(result['Bolt Conditions']['complete'])
+        self.assertTrue(result['Date']['complete'])
 
     def test_documentary_witness_requires_the_original_and_unique_authored_subject(self):
         place = 'https://publisher.test/sector'

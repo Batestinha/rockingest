@@ -38,6 +38,29 @@ def published_output(row, **projection):
     return observed
 
 
+def publisher_information_fixture():
+    primary = published_row('2',grade='6a')
+    primary.update(located_publisher_row(primary))
+    values = {'Opened by':'Paulo Ramos, Maria Lopes','Date':'6/24/05',
+              'Bolt Conditions':'No bolts','Rebolted':'No'}
+    primary['cells'].extend({'column':i,'label':label,'status':'captured','text':value}
+                            for i,(label,value) in enumerate(values.items(),6))
+    ordinary = {**primary['locator'],'block':'71'}
+    primary['reviewPublisherInformation'] = {'status':'bound','ordinaryLocator':ordinary,
+        'sourceSubjectId':'known-subject','publisherRecord':primary['publisherRecord'],
+        'columns':[{'column':c['column'],'label':c['label'],'quote':c['text']} for c in primary['cells'][5:]]}
+    alternate = {**primary,'key':'5'*64,'locator':{**primary['locator'],'language':'en','sourceUrl':'https://example.test/en/sector',
+                                                 'sourceSha256':'3'*64,'stateSha256':'2'*64},
+                 'evidence':[signed('independent-en-row','capture-block')]}
+    alternate['reviewPublisherInformation'] = {**primary['reviewPublisherInformation'],'status':'native_output_row_unavailable'}
+    scope = {'publisherRecord':{**primary['publisherRecord'],'datasetSha256':'6'*64},'locator':alternate['locator']}
+    observed_info = {label:{'complete':True,'claims':[
+        {'value':value,'citations':[{**scope,'factRevisionId':label+'-fact','quote':value}]}]} for label,value in values.items()}
+    observed = published_output(primary,publisherInformation=observed_info)
+    observed.update(source=ordinary,climbId='known-climb',ownerReceipt={'payloadSha256':'9'*64,'revision':1})
+    return primary,alternate,observed
+
+
 class ReviewState(unittest.TestCase):
     def setUp(self):
         scratch = Path(self.enterContext(TemporaryDirectory(prefix='rockingest-sector-review-')))
@@ -287,7 +310,7 @@ class ReviewState(unittest.TestCase):
         summary = json.loads(self.db.execute("SELECT summary FROM review_plans WHERE section='A'").fetchone()[0])
         self.assertEqual(summary['confirmedMatches'],0)
         self.assertIn({'field':'style','reason':'ambiguous_native_subject','count':1},summary['unverified'])
-        self.assertIn({'field':'Opened by','reason':'output_comparison_unsupported','count':1},summary['unverified'])
+        self.assertIn({'field':'Opened by','reason':'archived_publisher_information_unverified','count':1},summary['unverified'])
 
         row['reviewRow'] = {'status':'bound','sourceSubjectId':'known-subject','publisherRecord':row['publisherRecord'],
                             'ordinaryLocator':{**row['locator'],'block':'71'}}
@@ -295,6 +318,91 @@ class ReviewState(unittest.TestCase):
         self.assertEqual(self.reconcile(),{})
         summary = json.loads(self.db.execute("SELECT summary FROM review_plans WHERE section='A'").fetchone()[0])
         self.assertIn({'field':'style','reason':'current_native_output_unverified','count':1},summary['unverified'])
+
+    def test_publisher_information_faults_have_one_hold_per_column_and_resolve_on_current_read(self):
+        primary,alternate,correct = publisher_information_fixture()
+        current = correct['reviewOutput']['publisherInformation']
+        wrong = {**current, 'Opened by':{'complete':True,'claims':[
+            {**current['Opened by']['claims'][0],'value':'Paulo Ramos'}]},'Rebolted':{'complete':True,'claims':[]}}
+        fault = {**correct,'reviewOutput':{**correct['reviewOutput'],'publisherInformation':wrong}}
+        self.capture([primary,alternate])
+        self.output([fault])
+        findings = self.reconcile()
+        self.assertEqual(set(findings),{'Opened by','Rebolted'})
+        history = json.loads(findings['Opened by']['observation'])['hold']['detail']
+        self.assertEqual(history['sourceAssertion']['value'],'Paulo Ramos, Maria Lopes')
+        self.assertEqual(history['currentAssertion']['value'],['Paulo Ramos'])
+        self.assertEqual(history['currentAssertion']['sourceOwnedClaims'][0]['citations'][0]['factRevisionId'],'Opened by-fact')
+        self.assertEqual(sum(isinstance(c,dict) and 'evidenceId' in c for c in history['checks']),2)
+        changes = self.db.total_changes
+        self.reconcile(110)
+        self.assertEqual(self.db.total_changes,changes)
+        self.output([correct],snapshot='7'*64,now=130)
+        resolved = self.reconcile(130)
+        self.assertEqual({field:(h['state'],h['first_seen']) for field,h in resolved.items()},
+                         {'Opened by':('resolved',100),'Rebolted':('resolved',100)})
+
+    def test_publisher_information_keeps_foreign_citations_conflicting_mirrors_and_stale_receipts_unverified(self):
+        primary,alternate,correct = publisher_information_fixture()
+        current = correct['reviewOutput']['publisherInformation']
+        date = current['Date']['claims'][0]
+        cite = date['citations'][0]
+        current['Date']['claims'][0] = {**date,'citations':[{**cite,'locator':{**cite['locator'],'stateRow':88}}]}
+        current['Bolt Conditions'] = {'complete':False,'claims':[]}
+        no = alternate['cells'][-1]
+        alternate['cells'] = [*alternate['cells'][:-1],{**no,'text':'Yes'}]
+        proof = alternate['reviewPublisherInformation']
+        proof['columns'] = [*proof['columns'][:-1],{**proof['columns'][-1],'quote':'Yes'}]
+        self.capture([primary,alternate])
+        self.output([correct])
+        self.assertEqual(self.reconcile(),{})
+        summary = json.loads(self.db.execute('SELECT summary FROM review_plans WHERE section=?',('A',)).fetchone()[0])
+        self.assertTrue({'Date':'accepted_information_citation_outside_publisher_cell',
+                         'Bolt Conditions':'accepted_information_evidence_unverified','Rebolted':'publisher_language_cells_disagree'}.items()
+                        <= {(d['field'],d['reason']) for d in summary['unverified']})
+        self.output([{**correct,'ownerReceipt':{**correct['ownerReceipt'],'revision':2}}],snapshot='6'*64,now=140)
+        self.assertEqual(self.reconcile(140),{})
+        summary = json.loads(self.db.execute('SELECT summary FROM review_plans WHERE section=?',('A',)).fetchone()[0])
+        self.assertIn({'field':'Opened by','reason':'current_publisher_output_unverified','count':1},summary['unverified'])
+
+    def test_publisher_information_keeps_uncertain_blank_and_long_source_cells_unverified(self):
+        item,_,current = publisher_information_fixture()
+        cells = {'Opened by':'Complete printed actor note '*24,'Date':'c. 2005','Bolt Conditions':''}
+        for cell,proof in zip(item['cells'][5:],item['reviewPublisherInformation']['columns'],strict=True):
+            if cell['label'] in cells:
+                cell['text'] = proof['quote'] = cells[cell['label']]
+        self.capture([item])
+        self.output([current])
+        self.assertEqual(self.reconcile(),{})
+        summary = json.loads(self.db.execute('SELECT summary FROM review_plans WHERE section=?',('A',)).fetchone()[0])
+        self.assertTrue({'Opened by':'source_cell_exceeds_comparison_limit','Date':'source_cell_blank_or_uncertain',
+                         'Bolt Conditions':'source_cell_blank_or_uncertain'}.items()
+                        <= {(d['field'],d['reason']) for d in summary['unverified']})
+
+    def test_publisher_equipment_equivalence_is_exact_and_cannot_override_a_pending_field(self):
+        primary,alternate,observed = publisher_information_fixture()
+        proof = primary['reviewPublisherInformation']
+        literal = next(v for v in proof['columns'] if v['label']=='Rebolted')
+        current = observed['reviewOutput']['publisherInformation']
+        current['Rebolted'] = {'complete':True,'claims':[]}
+        primary['accounting'] = [{'key':'4'*64,'column':literal['column'],'field':'equipment',
+                                  'reason':'conflicting_current_cell_reading','status':'coverage_hold'}]
+        agreement = {**literal,'sourceSubjectId':'known-subject',
+                     'readingIds':['11111111-0000-0000-0000-111111111111','22222222-0000-0000-0000-222222222222']}
+        proof['equivalentCurrentReadings'] = [{**agreement,'sourceSubjectId':'adjacent-problem'}]
+        self.capture([primary,alternate])
+        self.output([observed])
+        self.assertEqual(self.reconcile(),{})
+        summary = json.loads(self.db.execute('SELECT summary FROM review_plans WHERE section=?',('A',)).fetchone()[0])
+        self.assertIn({'field':'Rebolted','reason':'conflicting_current_publisher_cell_reading','count':1},summary['unverified'])
+        proof['equivalentCurrentReadings'] = [agreement]
+        self.capture([primary,alternate],snapshot='4'*64,now=110)
+        found = self.reconcile(110)['Rebolted']
+        self.assertEqual(found['state'],'open')
+        proof['parkedFields'] = ['equipment']
+        self.capture([primary,alternate],snapshot='3'*64,now=120)
+        disputed = self.reconcile(120)['Rebolted']
+        self.assertEqual((disputed['state'],disputed['first_seen']),('review_pending',110))
 
     def test_acknowledged_classification_witness_detects_historic_omission_and_tracks_correction(self):
         row = published_row('2',grade='6a')
