@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from rockingest_guide_observer import __main__ as observer, proposals, proposal_protocol as protocol
+from rockingest_guide_observer import __main__ as observer, marked_delivery, proposals, proposal_protocol as protocol
 from test_observer import SOURCE, EDITION, A, B, ORIGINAL, HOLD1, catalog, entry, page, sectors
 
 
@@ -408,6 +408,43 @@ class CaptureCases(unittest.TestCase):
             proposals.choose_targets(self.db,401,'stable',2)
         self.assertIsNone(proposals.fair_target(self.db,401))
         self.assertEqual(self.db.total_changes,changes)
+
+    def test_scoped_delivery_outbox_retries_same_offer_without_exporting_credential(self):
+        self.store('A',page('A',A,[]))
+        question={'kind':'pdfPage','key':protocol.digest('markable-page'),'locator':{'page':4},
+                  'status':'captured','evidence':[signed('markable-native-text','page-text')],
+                  'accounting':[{'key':protocol.digest('markable-paragraph'),'status':'coverage_hold',
+                                 'reason':'native_pdf_entry_reading_unchecked','subject':{'place':'P','number':'4'},
+                                 'field':'pdfDescription','entryLine':2,'line':3,'endLine':4,'byteSpan':[40,92]}]}
+        self.capture('A',coverage([question]))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',1)
+        class Broker:
+            def propose(the,case,refs):
+                key=protocol.proposal_key(case,refs)
+                attempt='model-attempt'
+                offer={**{k:case[k] for k in ('sourceId','editionId','editionSha256','inventoryId','section','field')},
+                       'native':{'attemptId':attempt},'jobKey':key,'contract':marked_delivery.CONTRACT}
+                return {'key':key,'status':'literal_supported','provider':{'attemptId':attempt},
+                        'markedOffer':{'offer':offer,'signature':'d'*64}}
+        proposals.run_one(self.db,Broker(),120,30,retain_marked=True)
+        self.assertNotIn('d'*64,json.dumps(proposals.export(self.db,0,20)))
+        calls=[]
+        class Submitter:
+            def submit(the,key,body):
+                calls.append((key,body))
+                if len(calls)==1:
+                    raise observer.FeedError(503,'guide_marked_delivery_unavailable')
+                return {'offerKey':key,'jobId':'queued-by-producer','state':'queued'}
+        client=Submitter()
+        marked_delivery.step(self.db,client,121)
+        self.db.close()
+        self.db=proposals.proposal_db(self.path)
+        for now in (122,150,182,300):
+            marked_delivery.step(self.db,client,now)
+        self.assertEqual(len(calls),2)
+        self.assertEqual(calls[0],calls[1])
+        self.assertEqual(proposals.export(self.db,0,20)['markedDeliveryStates'],[{'count':1,'state':'queued'}])
 
     def test_dedup_never_crosses_translations_originals_slot_or_number_row_scope(self):
         self.store('A',page('A',A,[]))

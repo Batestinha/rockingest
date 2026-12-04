@@ -1,0 +1,278 @@
+"""Scoped marked description admission and its ordinary envelope fence."""
+from contextlib import contextmanager
+from copy import deepcopy
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+from uuid import UUID
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+from psycopg.types.json import Jsonb
+
+from rockingest_engine import api, blobs, guide_capture_accounting, guide_proposal_semantics, pending_delivery
+from rockingest_engine import guide_literal_offer as wire, guide_marked_delivery as marked
+from rockingest_engine.db import digest
+
+
+def uid(n):
+    return str(UUID(int=n))
+
+
+RAW=('Boulder X′\r\n1. Crossing - 6a+\r\n  Start on the ledge and exit with\r\n'
+     '  crimps. EXPO!\r\n2. Clear - 5a\r\nStand on the left.\r\n3. Walk - 4\r\n').encode()
+KEY=b'a'*32
+TOKEN='marked-write-qualification-only-aaaa'
+
+
+def offer(raw=RAW,quote=None):
+    lines,_=guide_proposal_semantics.native_pdf_lines(raw)
+    selected=next(r for r in guide_proposal_semantics.pdf_fields(lines) if r['field']=='pdfDescription')
+    loc={k:selected[k] for k in ('line','entryLine','endLine','byteSpan')}
+    quote=quote if quote is not None else raw[slice(*loc['byteSpan'])].decode()
+    item='d'*64
+    accounting=guide_capture_accounting.disposition({'key':item},wire.FIELD,'coverage_hold',wire.HOLD,
+                                                   **loc,subject=selected['subject'])
+    return {'contract':wire.CONTRACT,'sourceId':uid(1),'editionId':uid(2),'editionSha256':'b'*64,
+            'inventoryId':uid(3),'section':wire.SECTION,'field':wire.FIELD,'holdCode':wire.HOLD,'place':"X'",
+            'number':'1','page':4,'location':{**loc,'captureItemKey':item,'accountingKey':accounting['key']},
+            'pageSha256':sha256(raw).hexdigest(),'evidenceId':'f'*64,'jobKey':'e'*64,'quote':quote,
+            'native':{'attemptId':uid(4),'canaryId':uid(5),'startedAt':int(time()),'provider':'anthropic',
+                      'access':'api','route':'e'*64,'model':'test-model','nativeResponseSha256':'c'*64}}
+
+
+class LiteralTests(unittest.TestCase):
+    def test_prose_punctuation_keeps_whole_description(self):
+        body=offer()
+        self.assertEqual(marked.literal(RAW,body,'d'*64),'Start on the ledge and exit with crimps. EXPO!')
+        with self.assertRaisesRegex(HTTPException,'guide_marked_literal_mismatch'):
+            marked.literal(RAW,{**body,'quote':'Start on the ledge and exit with'},'d'*64)
+
+    def test_unbounded_or_ambiguous_source_and_wrong_span_fail(self):
+        for raw in (RAW.split(b'2. Clear')[0],RAW+b"Boulder X'\r\n1. Same - 6a+\r\nAgain\r\n2. Other - 6a"):
+            with self.subTest(raw=raw), self.assertRaisesRegex(HTTPException,'guide_marked_description_extent_unverified'):
+                marked.literal(raw,offer(raw),'d'*64)
+        with self.assertRaisesRegex(HTTPException,'guide_marked_byte_span_changed'):
+            marked.literal(RAW,offer(),'c'*64)
+
+    def test_producer_reopens_native_page_in_frozen_original(self):
+        import pypdfium2
+        from test_lettered_boulder_pdf import small_pdf
+
+        with TemporaryDirectory(prefix='guide-marked-original-') as name,patch.dict(os.environ,ENGINE_EVIDENCE_DIR=name):
+            text_rows=[(30,740-i*20,line) for i,line in enumerate(RAW.decode().replace('′',"'").splitlines())]
+            original_sha=blobs.put(small_pdf([text_rows]))
+            with pypdfium2.PdfDocument(str(blobs.path(original_sha))) as pdf:
+                page=pdf[0]
+                text=page.get_textpage()
+                raw=text.get_text_range().encode()
+                text.close()
+                page.close()
+            row={'sha256':original_sha,'original_blob':original_sha}
+            witness={'page':1,'pageSha256':sha256(raw).hexdigest()}
+            self.assertEqual(marked.original(row,witness),blobs.path(original_sha))
+            with self.assertRaisesRegex(HTTPException,'guide_marked_original_native_text_changed'):
+                marked.original(row,{**witness,'pageSha256':'b'*64})
+            with self.assertRaisesRegex(HTTPException,'guide_marked_original_digest_mismatch'):
+                marked.original({**row,'sha256':'e'*64},witness)
+
+    def test_broker_covers_native_attempt_and_exact_quote_with_signature(self):
+        data=offer()
+        case={k:data[k] for k in ('sourceId','editionId','editionSha256','inventoryId','section','holdCode','field','place','number','page')}
+        case.update(kind='held',sourceLocation=data['location'])
+        test = {'status':'literal_supported','key':data['jobKey'],'provider':data['native'],
+                'output':{'decision':'propose','value':data['quote']},
+                'checks':{'citations':[{'check':'semantic_literal_bound','subject':'matched','quote':data['quote'],
+                'representation':'page-text','readSha256':data['pageSha256'],'sourceSha256':data['pageSha256'],
+                'evidenceId':data['evidenceId'],'itemKey':data['location']['captureItemKey'],'byteSpan':data['location']['byteSpan']}]}}
+        with patch.dict(os.environ,{'GUIDE_MARKED_BROKER_SIGNING_KEY_FILE':'key'}),patch.object(wire,'key_file',return_value=KEY):
+            signed=wire.from_receipt(case,test)
+            self.assertEqual(wire.unwrap(signed,KEY),(data,digest(data)))
+            for change in ({'provider':None},{'checks':{}},{'status':'partial_requires_independent_review'}):
+                self.assertIsNone(wire.from_receipt(case,{**test,**change}))
+        signed['offer']['quote']='another value'
+        with self.assertRaisesRegex(ValueError,'guide_marked_signature_invalid'):
+            wire.unwrap(signed,KEY)
+
+    def test_post_credential_scope_and_signature_are_separate(self):
+        item=offer()
+        signed=wire.signed(KEY,item)
+        with TemporaryDirectory(prefix='guide-marked-test-') as name:
+            path=Path(name)
+            key=path/'key'
+            key.write_text(KEY.hex())
+            config=path/'grant'
+            config.write_text(json.dumps({'token':TOKEN,'signingKeyFile':str(key),'editions':[
+                {**{k:item[k] for k in ('sourceId','editionId')},'originalSha256':item['editionSha256']}],
+                'routes':[{k:item['native'][k] for k in ('provider','model','route')}]}))
+            env={'ENGINE_GUIDE_MARKED_GRANT_FILE':str(config),'ROCKINGEST_DETERMINISTIC_IMPORTS':'qualification'}
+            expected={'offerKey':digest(item),'state':'queued','jobId':uid(16),'reason':None}
+            with patch.dict(os.environ,env),patch.object(marked,'admit',return_value=expected) as admit:
+                client=TestClient(api.app)
+                self.assertEqual(client.post(wire.PATH,json=signed,headers={'x-guide-observer-token':TOKEN}).status_code,403)
+                self.assertEqual(client.post(wire.PATH,json=signed,headers={'x-engine-token':TOKEN}).status_code,403)
+                self.assertEqual(client.get(wire.PATH,headers={wire.TOKEN:TOKEN}).status_code,403)
+                self.assertEqual(client.post(wire.PATH,json={'offer':item,'signature':'0'*64},
+                                             headers={wire.TOKEN:TOKEN}).status_code,400)
+                disallowed=deepcopy(item)
+                disallowed['native']['route']='different'
+                self.assertEqual(client.post(wire.PATH,json=wire.signed(KEY,disallowed),
+                                             headers={wire.TOKEN:TOKEN}).status_code,403)
+                self.assertFalse(admit.called)
+                response=client.post(wire.PATH,json=signed,headers={wire.TOKEN:TOKEN})
+                self.assertEqual(response.status_code,202)
+                self.assertEqual(response.json(),expected)
+                self.assertEqual(admit.call_args.args[:2],(item,digest(item)))
+            with patch.dict(os.environ,{**env,'ENGINE_GUIDE_MARKED_GRANT_FILE':''}):
+                self.assertEqual(TestClient(api.app).post(wire.PATH,json=signed,
+                                                         headers={wire.TOKEN:TOKEN}).status_code,503)
+
+    def test_expired_exact_replay_returns_durable_job_receipt_first(self):
+        item=offer()
+        item['native']['startedAt']=0
+        key=digest(item)
+        receipt={'deliveryId':uid(22),'payloadSha256':'a'*64,'revisionId':uid(23),'factRevisionId':uid(24)}
+        job={'state':'completed','outcome':{'reason':'guide_marked_owner_acknowledged',**receipt}}
+        answer={'offerKey':key,'state':'queued','reason':None,'jobId':uid(19)}
+        cfg=(TOKEN,KEY,{(item['sourceId'],item['editionId'],item['editionSha256'])},set(),set())
+        @contextmanager
+        def db():
+            yield SimpleNamespace(execute=lambda *_:SimpleNamespace(fetchone=lambda:job))
+        with patch.object(marked,'connect',db),patch.object(marked,'existing',return_value={'input':{'response':answer}}), (
+                patch.object(marked,'active',side_effect=AssertionError('replay may not enter write lane'))):
+            self.assertEqual(marked.admit(item,key,cfg),{**answer,'jobState':'completed',
+                'jobReason':'guide_marked_owner_acknowledged','receipt':receipt,'replay':True})
+
+
+class MarkTests(unittest.TestCase):
+    def test_cited_exact_value_is_marked_but_unmarkable_cannot_leave(self):
+        payload={'field':'description','value':'Arête.','uncertain':True,'operation':'upsert',
+                 'sourceSubjectId':uid(1),'revisionId':uid(2),'verificationNote':wire.NOTE,
+                 'derivation':{'recipe':wire.RECIPE+'/normal-wire-v1'}}
+        root={'id':uid(4),'fields':{'kind':'PROBLEM','description':'Arête.'},'evidenceIds':[uid(2)]}
+        make=lambda record: {'id':uid(4),'subjectId':uid(1),'errors':[],'records':[deepcopy(record)]}
+        db=SimpleNamespace(execute=lambda *_:SimpleNamespace(fetchone=lambda:{'automatic':True}))
+        version={'id':uid(3)}
+        with patch.object(marked.operation_modes,'approves_doubts',return_value=True):
+            candidate=make(root)
+            pending_delivery.apply(db,version,candidate,[{'payload':payload}])
+            self.assertEqual(candidate['humanReview'],'REQUIRED')
+            self.assertTrue(pending_delivery.exact_mark(candidate['records'],uid(4),uid(2),'Arête.'))
+            for changed in ({'evidenceIds':[]},{'fields':{'kind':'PROBLEM','description':'Arête. Plus more.'}},
+                            {'fields':{'kind':'BOULDER','description':'Arête.'}}):
+                held=make({**root,**changed})
+                pending_delivery.apply(db,version,held,[{'payload':payload}])
+                self.assertEqual(held['errors'],['awaiting_unverified_marking'])
+                self.assertNotIn('humanReview',held)
+        with patch.object(marked.operation_modes,'approves_doubts',return_value=False):
+            held=make(root)
+            pending_delivery.apply(db,version,held,[{'payload':payload}])
+            self.assertEqual(held['errors'],['awaiting_unverified_marking'])
+
+
+@unittest.skipUnless(os.environ.get('ROCKINGEST_MARKED_TEST_DSN'),'requires an empty private PostgreSQL database')
+class MarkedWorkerTests(unittest.TestCase):
+    def test_scoped_intake_worker_and_normal_approval_preserve_technical_hold(self):
+        from contextlib import closing
+
+        import pypdfium2
+        import foreground_boulder_guide
+        from test_lettered_boulder_pdf import small_pdf
+        from rockingest_engine import climb_assembly, db, fact_revisions, review, source_appearances, source_imports
+        from rockingest_engine import system_submitter
+        from rockingest_engine.guide_capture_coverage import RECIPE
+
+        source,version,subject,climb,actor,page_id,capture_id=(uid(i) for i in range(71,78))
+        with TemporaryDirectory(prefix='guide-marked-worker-') as name,patch.dict(os.environ,{
+                'ENGINE_DATABASE_URL':os.environ['ROCKINGEST_MARKED_TEST_DSN'],'ENGINE_DATABASE_POOL':'off',
+                'PGOPTIONS':'-c rockingest.qualification=foreground','ROCKINGEST_DETERMINISTIC_IMPORTS':'qualification',
+                'ENGINE_EVIDENCE_DIR':name}),patch.object(source_imports,'reader_revision',return_value='fixture-reader'):
+            with db.connect() as conn:
+                self.assertIsNone(conn.execute("SELECT to_regclass('engine_schema') initial").fetchone()['initial'])
+            db.migrate()
+            text_rows=[(30,740-i*20,line) for i,line in enumerate(RAW.decode().replace('′',"'").splitlines())]
+            source_sha=blobs.put(small_pdf([text_rows]))
+            with pypdfium2.PdfDocument(str(blobs.path(source_sha))) as pdf:
+                with closing(pdf[0]) as leaf,closing(leaf.get_textpage()) as layer:
+                    text=layer.get_text_range()
+            text_sha=blobs.put(text.encode())
+            with db.connect() as conn:
+                conn.execute("INSERT INTO sources(id,identity,kind,display_name,actor_id) VALUES(%s,'fixture','file','Fixture',%s)",
+                             (source,actor))
+                conn.execute("""INSERT INTO versions(id,source_id,number,sha256,original_blob,media_type,capture_closed)
+                    VALUES(%s,%s,1,%s,%s,'application/pdf',true)""",(version,source,source_sha,source_sha))
+                conn.execute("""INSERT INTO settings(id,configuration,operation_mode,paused,proposal_review)
+                    VALUES(1,'{}','automatic',false,false) ON CONFLICT(id) DO UPDATE SET operation_mode='automatic',paused=false""")
+                conn.execute("INSERT INTO units(id,version_id,kind,input_key,input,receipt) VALUES(%s,%s,'pdf_capture','leaf','{}',%s)",
+                             (capture_id,version,Jsonb({'textSha256':text_sha})))
+                conn.execute("""INSERT INTO pages(id,version_id,unit_id,number,title,text,blob,sha256)
+                    VALUES(%s,%s,%s,1,'Fixture',%s,%s,%s)""",(page_id,version,capture_id,text,text_sha,text_sha))
+                conn.execute("""INSERT INTO entities(key,version_id,kind,name,source_label,parent_key,identity_path,citation) VALUES
+                    ('rock',%s,'boulder','Rock','X''',NULL,'[]','{}'),('climb',%s,'problem','Crossing','1','rock','[]','{}')""",
+                    (version,version))
+                conn.execute("INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)",(subject,source))
+                conn.execute("INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES('climb',%s)",(subject,))
+                source_appearances.inventory(conn,version,wire.SECTION,[{'place':"X'",'number':'1','source':{'page':1},
+                    'subjectId':subject,'climbId':climb,'appearances':[]}],[],basis='fixture',stage=3)
+                inventory=str(conn.execute('SELECT inventory_id FROM source_import_sections').fetchone()['inventory_id'])
+                base=source_imports.submit(conn,version,'numbered_pdf')
+                conn.execute("UPDATE source_import_runs SET state='blocked',due_at=NULL WHERE id=%s",(base,))
+
+            item=offer(text.encode())
+            locator={'page':1,'pageId':page_id,'expectedTextSha256':text_sha}
+            page_key=digest([version,RECIPE,locator])
+            loc={k:item['location'][k] for k in ('line','entryLine','endLine','byteSpan')}
+            parsed,_=guide_proposal_semantics.native_pdf_lines(text.encode())
+            printed=next(r['subject'] for r in guide_proposal_semantics.pdf_fields(parsed) if r['field']==wire.FIELD)
+            accounting=guide_capture_accounting.disposition({'key':page_key},wire.FIELD,'coverage_hold',wire.HOLD,
+                                                           **loc,subject=printed)
+            item.update(sourceId=source,editionId=version,inventoryId=inventory,editionSha256=source_sha,page=1,
+                        evidenceId=digest([page_key,{'kind':'page-text',**locator,'quote':None,'region':None}]),
+                        location={**loc,'captureItemKey':page_key,'accountingKey':accounting['key']})
+            routes={tuple(item['native'][k] for k in ('provider','model','route'))}
+            cfg=(TOKEN,KEY,set(),routes,{actor})
+            empty_owner={'records':[],'heads':[]}
+            with self.assertRaisesRegex(HTTPException,'guide_marked_scope_denied'):
+                marked.admit(item,digest(item),(TOKEN,KEY,set(),routes,{uid(66)}))
+            different={**item,'quote':'Start on the ledge'}
+            with self.assertRaisesRegex(HTTPException,'guide_marked_literal_mismatch'):
+                marked.admit(different,digest(different),cfg)
+            job=marked.admit(item,digest(item),cfg)
+            self.assertEqual(job['state'],'queued')
+            self.assertTrue(marked.admit(item,digest(item),cfg)['replay'])
+
+            def normal(args):
+                self.assertEqual(args.deliver_climb,climb)
+                with db.connect() as conn:
+                    fact=conn.execute('SELECT * FROM facts').fetchone()
+                    self.assertTrue(fact['uncertain'])
+                    exact=fact_revisions.exact_revision(conn,fact)
+                    delivery=conn.execute('SELECT * FROM deliveries').fetchone()
+                    review.proof(conn,{'idempotencyKey':str(delivery['id']),'payloadSha256':delivery['payload_sha256'],
+                                       'authorizationId':uid(81)})
+                    root={'id':climb,'fields':{'kind':'PROBLEM','description':fact['value']},
+                          'evidenceIds':[str(exact['id'])]}
+                    candidate={'id':climb,'subjectId':subject,'records':[root],'errors':[]}
+                    pending_delivery.apply(conn,{'id':version},candidate,[{'payload':exact['payload']}])
+                    self.assertEqual(candidate['humanReview'],'REQUIRED')
+                    self.assertTrue(pending_delivery.exact_mark([root],climb,str(exact['id']),fact['value']))
+                return {'assembly':{'assemblyErrors':{'pending_work:line':1}}}
+            with (patch.object(marked,'grant',return_value=cfg),patch.object(climb_assembly,'snapshot',return_value=empty_owner),
+                  patch.object(foreground_boulder_guide,'run',side_effect=normal) as invoke,
+                  patch.object(system_submitter,'principal',return_value=uid(80)),
+                  patch.object(system_submitter,'authorize',return_value=uid(81))):
+                self.assertTrue(source_imports.once())
+                self.assertFalse(source_imports.once())
+                self.assertEqual(invoke.call_count,1)
+            replay=marked.admit(item,digest(item),cfg)
+            self.assertEqual((replay['jobState'],replay['jobReason']),('blocked','guide_marked_ordinary_assembly_held'))
+            with db.connect() as conn:
+                self.assertEqual(conn.execute('SELECT count(*) AS n FROM facts').fetchone()['n'],1)
+                self.assertEqual(conn.execute('SELECT count(*) AS n FROM decisions').fetchone()['n'],1)
+                self.assertEqual(conn.execute('SELECT count(*) AS n FROM climb_outbox').fetchone()['n'],0)

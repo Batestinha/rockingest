@@ -243,6 +243,7 @@ def proof(db, body):
                                                        (sorted({f['revisionId'] for f in facts}),)).fetchall()} if revised else {}
     pages = {str(r['id']): r for r in db.execute('SELECT id,version_id FROM pages WHERE id=ANY(%s::uuid[])',
                                                    (sorted({f['citation']['pageId'] for f in facts}),)).fetchall()}
+    from .pending_delivery import marked_literal
     for fact in facts:
         approved = decisions.get(str(fact['approval']['id']))
         # Old automatic withdrawal receipts retained the previous candidate's
@@ -263,6 +264,9 @@ def proof(db, body):
         page = pages.get(str(fact['citation']['pageId']))
         if not page or str(page['version_id']) != fact['citation']['sourceDocumentId']:
             fail('approval_seal_invalid')
+        if revised and marked_literal(fact):
+            from .guide_marked_delivery import check_approval
+            check_approval(db,version,fact)
     ids = {payload['sourceDocumentId'], *[fact['citation']['sourceDocumentId'] for fact in payload['facts']]}
     if revised:
         ids.update(fact['sourceVersionId'] for fact in payload['facts'])

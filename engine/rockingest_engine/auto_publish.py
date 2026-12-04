@@ -109,6 +109,7 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
     can mark it (operation_modes.DOUBTS_MARKED). Technical holds apply in every mode."""
     from .interpretation_publish import PUBLICATION_RECIPE, READINESS_POLICY
     from .current_publications import active_sql
+    from .pending_delivery import disagreeing_literal_sql
     from .retired_reviewers import lapsed
     return db.execute(f'''WITH RECURSIVE {held_subjects_cte('%(version)s')},
         unreviewed AS MATERIALIZED (
@@ -136,7 +137,8 @@ def clean_facts(db, version_id, limit=BATCH, *, subjects=None):
                 AND d.decision='approved' AND NOT {lapsed('d')} WHERE later.observation_id=r.observation_id
                 AND later.id IS DISTINCT FROM (r.payload->>'previousRevisionId')::uuid AND later.revision>=r.revision)
             -- A person sent this statement back: their answer stands until the correction they asked for.
-            AND NOT {sent_back('r')}),
+            AND NOT {sent_back('r')}
+            AND NOT {disagreeing_literal_sql()}),
         current_native_roots AS MATERIALIZED (
             SELECT i.id FROM interpretation_units i WHERE i.version_id=%(version)s
             AND i.revision_id IS NOT NULL AND i.state<>'excluded'

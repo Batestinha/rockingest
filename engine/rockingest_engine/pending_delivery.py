@@ -19,6 +19,8 @@ in the owner). A path that is not in it is a hold, never a guess.
 """
 import re
 
+from .guide_literal_offer import NOTE as LITERAL_NOTE, RECIPE as LITERAL_RECIPE
+
 # Fact field -> delivered paths (field, key or None). Several facts share one text.
 _PATHS = {
     'name': (('name', None),),
@@ -234,15 +236,49 @@ def correction_pending(db, version_id, subjects):
         ''' + scope + ' AND ' + sent_back('r') + ' LIMIT 1', (version_id, list(subjects), ids)).fetchone() is not None
 
 
+def marked_literal(fact):
+    recipe=(fact.get('derivation') or {}).get('recipe','')
+    return recipe.split('/',1)[0]==LITERAL_RECIPE
+
+
+def exact_mark(records,climb,revision,value):
+    return sum(record['id']==climb and record.get('fields',{}).get('kind')=='PROBLEM'
+               and record['fields'].get('description')==value and revision in record.get('evidenceIds',[])
+               and any(mark=={'field':'description','reason':'DOUBTFUL','note':LITERAL_NOTE}
+                       for mark in record.get('unverified',[])) for record in records)==1
+
+
+def disagreeing_literal_sql(fact='f'):
+    """Keep an independent disagreement for review. An exact approval can supersede the mark."""
+    return f"""({fact}.field='description' AND EXISTS (
+        SELECT 1 FROM facts m JOIN source_fact_revisions p ON p.id=m.delivery_revision_id AND p.fact_id=m.id
+        JOIN decisions d ON d.fact_id=m.id AND d.fact_sha256=p.sha256 AND d.decision='approved'
+        JOIN decision_requests q ON q.id=d.request_id AND q.state='committed'
+        WHERE m.subject_key={fact}.subject_key AND m.version_id={fact}.version_id AND m.recipe='{LITERAL_RECIPE}'
+          AND NOT m.removed AND NOT m.superseded AND m.value IS DISTINCT FROM {fact}.value
+          AND NOT EXISTS(SELECT 1 FROM deliveries old WHERE old.id=q.id AND old.state='revoked')
+          AND NOT EXISTS(SELECT 1 FROM source_fact_revisions newer JOIN decisions a
+              ON a.fact_id=newer.fact_id AND a.fact_sha256=newer.sha256 AND a.decision='approved'
+              JOIN decision_requests latest ON latest.id=a.request_id AND latest.state='committed'
+              WHERE newer.observation_id=p.observation_id AND newer.revision>p.revision
+              AND NOT EXISTS(SELECT 1 FROM deliveries old WHERE old.id=latest.id AND old.state='revoked'))))"""
+
+
 def apply(db, version, candidate, rows):
     """Stamp marks and the review flag. No-op unless automatic mode is delivering doubts."""
     from .climb_proposals import CORRECTION_PENDING, UNVERIFIED_HELD
     from .operation_modes import approves_doubts, source_automatic_sql
+    literals=[row['payload'] for row in rows if marked_literal(row['payload'])
+              and row['payload']['sourceSubjectId']==candidate.get('subjectId')]
     if not approves_doubts(db):
+        if literals:
+            candidate['errors']=sorted({*candidate.get('errors',[]),UNVERIFIED_HELD})
         return
-    marked, held = stamp_unverified(candidate.get('records') or [], rows)
+    records=candidate.get('records') or []
+    marked, held = stamp_unverified(records, rows)
     errors = set(candidate.get('errors') or [])
-    if held:
+    if held or any(p.get('field')!='description' or not p.get('uncertain') or
+                   not exact_mark(records,candidate['id'],p['revisionId'],p['value']) for p in literals):
         errors.add(UNVERIFIED_HELD)
     if correction_pending(db, version['id'], candidate.get('dependencies') or []):
         errors.add(CORRECTION_PENDING)

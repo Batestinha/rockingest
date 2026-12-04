@@ -274,6 +274,9 @@ def once(execute=None):
         attempts=row['attempts']+1
         exception_type=None
         try:
+            if execute is None and row['input']['step'].startswith('guide_marked_literal:'):
+                from .guide_marked_delivery import process
+                execute=process
             state,outcome=(execute or read)(row)
             if state not in ('completed','blocked','waiting'):
                 raise ValueError('invalid_import_outcome')

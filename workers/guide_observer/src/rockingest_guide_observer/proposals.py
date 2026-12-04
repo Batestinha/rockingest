@@ -13,7 +13,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import admission, historical_protocol, line_protocol, proposal_protocol as protocol
+from . import admission, historical_protocol, line_protocol, marked_delivery, proposal_protocol as protocol
 from .__main__ import Feed, FeedError, bounded, cursor_after, database, packed, scope
 
 SCHEMA = """
@@ -43,7 +43,7 @@ CREATE INDEX IF NOT EXISTS proposal_results_target ON proposal_results(target_ke
 
 def proposal_db(path):
     db = database(path)
-    db.executescript(SCHEMA+admission.SCHEMA)
+    db.executescript(SCHEMA+admission.SCHEMA+marked_delivery.SCHEMA)
     with db:
         # Legacy malformed receipts were terminal without a validation reason.
         # Allow their one explicitly linked follow-up without discarding history.
@@ -496,7 +496,7 @@ def unavailable(db,row,reason):
                    (reason,row['key'],reason))
 
 
-def run_one(db,broker,now,interval):
+def run_one(db,broker,now,interval,*,retain_marked=False):
     row = fair_target(db,now)
     if not row:
         return
@@ -532,6 +532,8 @@ def run_one(db,broker,now,interval):
             db.execute('UPDATE proposal_targets SET runs=?,last_attempt=?,evidence_state=? WHERE key=?',
                        (row['runs'],row['last_attempt'],receipt['status'],row['key']))
         return
+    signed=receipt.get('markedOffer')
+    receipt={key:value for key,value in receipt.items() if key!='markedOffer'}
     recorded = {**receipt,'case':case}
     malformed = receipt['status']=='provider_structured_output_invalid'
     attempt = (receipt.get('provider') or {}).get('attemptId')
@@ -545,6 +547,8 @@ def run_one(db,broker,now,interval):
     due = (malformed and row['runs']<2 and receipt.get('checks',{}).get('retryable') is True and attempt
            and retry!=attempt)
     with db:
+        if retain_marked and signed:
+            marked_delivery.retain(db,signed,case,receipt,now)
         db.execute('INSERT OR IGNORE INTO proposal_results(key,target_key,observed_at,record) VALUES(?,?,?,?)',
                    (attempt_key,row['key'],int(time.time()),packed(recorded)))
         db.execute('UPDATE proposal_targets SET result_key=?,evidence_state=? WHERE key=?',
@@ -569,7 +573,12 @@ def export(db,after,limit,admission_after=0):
         JOIN json_each(i.item,'$.accounting') a
         WHERE i.inventory=c.inventory AND i.snapshot=c.complete_snapshot GROUP BY i.kind,field,status,reason
         ORDER BY i.kind,field,status,reason""")]
+    marked=[]
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='marked_offers'").fetchone():
+        marked=[dict(r) for r in db.execute("""SELECT coalesce(json_extract(receipt,'$.state'),'awaiting_submission')
+            AS state,count(*) AS count FROM marked_offers GROUP BY state ORDER BY state""")]
     return {'contract':protocol.CONTRACT,'targetStates':[dict(r) for r in conditions],'captureCoverage':coverage,
+            'markedDeliveryStates':marked,
             'captureAccounting':accounting,**export_admission(db,admission_after,limit),
             'records':[json.loads(r['record']) for r in window],
             'nextAfter':window[-1]['rowid'] if window else after}
@@ -637,6 +646,8 @@ def main():
     parser.add_argument('--feed-token-file',type=Path)
     parser.add_argument('--broker-origin')
     parser.add_argument('--broker-token-file',type=Path)
+    parser.add_argument('--marked-delivery-origin')
+    parser.add_argument('--marked-delivery-token-file',type=Path)
     parser.add_argument('--poll-seconds',type=bounded(10,3600),default=30)
     parser.add_argument('--seed',default='guide-quality-sample-v1')
     parser.add_argument('--samples-per-section',type=bounded(0,8),default=2)
@@ -653,6 +664,8 @@ def main():
         return
     if not all((args.feed_origin,args.feed_token_file,args.broker_origin,args.broker_token_file)):
         parser.error('proposal execution requires the separate feed and broker origins and token files')
+    if bool(args.marked_delivery_origin)!=bool(args.marked_delivery_token_file):
+        parser.error('marked delivery requires its separate producer origin and token file')
     os.umask(0o077)
     args.state.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
     stop = Event()
@@ -665,6 +678,8 @@ def main():
             parser.error('another proposal runner owns this state file')
         feed = Feed(args.feed_origin,args.feed_token_file,8)
         broker = Broker(args.broker_origin,args.broker_token_file,2000)
+        submitter = (marked_delivery.Submitter(args.marked_delivery_origin,args.marked_delivery_token_file,12)
+                     if args.marked_delivery_origin else None)
         warm_due={}
         with closing(proposal_db(args.state)) as db:
             while not stop.is_set():
@@ -674,7 +689,9 @@ def main():
                 scan_step(db,feed,now,args.poll_seconds,warm_due)
                 with db:
                     choose_targets(db,now,args.seed,args.samples_per_section)
-                run_one(db,broker,now,args.poll_seconds)
+                run_one(db,broker,now,args.poll_seconds,retain_marked=bool(submitter))
+                if submitter:
+                    marked_delivery.step(db,submitter,int(time.time()))
                 if args.once:
                     return
                 stop.wait(args.poll_seconds)
