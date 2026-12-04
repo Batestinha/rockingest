@@ -31,6 +31,7 @@ from website_illustrations import printed_access_map
 from website_printed_grades import grade_key, registered_grades
 from website_clean_photo import full_photo_frame, prepare as prepare_photos
 from website_rock_faces import captioned_boulders, marked_faces
+from website_authored_cliff import authored_cliffs
 from website_ascending_stations import add_dashed_drawing
 from website_description_sheets import bind_sheets
 from website_embedded_legend import bind_keys, register_scans, additional_views, scan_fields
@@ -231,7 +232,7 @@ def restriction_readings(archive, docs, sector_id):
     return readings
 
 
-def physical_context(db, version, page, unit, doc, counts, source_names, photographed, named_boulders=(), observed=()):
+def physical_context(db, version, page, unit, doc, counts, source_names, photographed, named_boulders=(), observed=(), authored=()):
     headings = [b for b in doc["blocks"] if b["kind"] == "heading" and len(b["headings"]) == 1]
     if len(headings) != 1:
         return {}, None
@@ -241,8 +242,10 @@ def physical_context(db, version, page, unit, doc, counts, source_names, photogr
     if len(binding_ids) != 1:
         return {}, None
     this_sector = next(iter(binding_ids))
-    def place(kind, original, parent=None, *, name=name, key=None, locator=None, describe=True, whereabouts=None):
-        cite = semantics.citation(page, original["text"])
+    def place(kind, original, parent=None, *, name=name, key=None, locator=None, describe=True, whereabouts=None,
+              visual=None):
+        evidence_page,evidence_unit,region = visual if visual else (page,unit,None)
+        cite = semantics.citation(evidence_page, original["text"], region)
         cite["locator"].update(domPath=original["domPath"], publishedSectorRecord=this_sector)
         if locator:
             cite["locator"].update(locator)
@@ -259,7 +262,7 @@ def physical_context(db, version, page, unit, doc, counts, source_names, photogr
             values["source_description"] = original["text"]
         if parent:
             values["subject_relation"] = parent_relation(parent)
-        fields_for(db, version, unit, entity, subject, cite, values, counts)
+        fields_for(db, version, evidence_unit, entity, subject, cite, values, counts)
         return {**entity, "sourceSubjectId": subject}
     sector = place("sector", heading)
     cliff_words = re.compile(r"\b(?:falésia d[oa]|cliff (?:of )?)\s*" + re.escape(name) + r"\b", re.I)
@@ -301,6 +304,17 @@ def physical_context(db, version, page, unit, doc, counts, source_names, photogr
                        locator={"photographedRock":proof},whereabouts=proof["whereabouts"])
         for number in proof["routes"]:
             by_route[group,number]=rock
+    for proof,photo,photo_unit in authored:
+        panel = proof["panel"]
+        x,y,X,Y = panel["heading"]["box"]
+        w,h = panel["pixels"]
+        region = {"x":x/w,"y":y/h,"width":(X-x)/w,"height":(Y-y)/h}
+        primary = next(source for source in panel["sources"] if source["sourceUrl"]==doc["url"])
+        original = {"domPath":primary["domPath"],"text":panel["heading"]["text"]}
+        rock = place("cliff",original,sector,name=proof["name"],key=proof["sourceKey"],describe=False,
+                     locator={"photographedCliff":proof},visual=(photo,photo_unit,region))
+        for number in proof["routes"]:
+            by_route[proof["subsection"],number]=rock
     return {"sector":sector,"mainCliff":cliff,"rocks":places,"photographedFaces":photographed,"captionedBoulders":by_route},this_sector
 
 
@@ -520,15 +534,15 @@ def run(args):
         raise ValueError("Missing primary-language page")
     linked_map = args.linked_map
     checked_map = None
-    if linked_map and map_capture:
+    if linked_map:
         from website_linked_map import MapEvidenceError, check_map
         headings = [b["text"] for b in primary[1]["blocks"] if b["kind"]=="heading" and len(b["headings"])==1]
         with ZipFile(blobs.path(args.sha256)) as archive:
             try:
                 checked_map = check_map(linked_map,version,archive,docs,args.sector_url,
-                                        headings[0] if len(headings)==1 else None,readings["tableClimbs"])
+                                        headings[0] if len(headings)==1 else None,readings["tableClimbs"],allow_sector_access=True)
             except MapEvidenceError as error:
-                map_hold = {**map_capture,"code":error.code,"reason":str(error)}
+                map_hold = {**(map_capture or {}),"code":error.code,"reason":str(error)}
                 linked_map = None
     if map_hold:
         readings["unresolvedLegends"].append(map_hold)
@@ -634,7 +648,8 @@ def run(args):
                 continue
             supplemental_pages.append({"slot":slot, "pageId":str(staged["id"]), "sha256":staged["sha256"],
                                        "sourceUrl":staged["url"], **plate["supplementReceipt"]})
-        photographed = marked_faces(linked_map, photo_archive, args.sha256, primary[1], checked, plates)
+        rock_map = None if checked_map and checked_map[1].get("scope")=="sector_access" else linked_map
+        photographed = marked_faces(rock_map, photo_archive, args.sha256, primary[1], checked, plates)
         named_boulders=captioned_boulders([d for _,d in docs],checked,plates)
         named_boulders.extend(standalone_boulders([d for _,d in docs],checked,plates))
         observed,shared=observed_rocks([d for _,d in docs],checked,plates,sheets,named_boulders,photographed,original_rgb)
@@ -657,9 +672,21 @@ def run(args):
         for row in inventory:
             if proof:=unnamed.get((row["place"],row["number"])):
                 row["sourceNameOmission"]=proof
-        unlocated = location_evidence(docs, photographed, linked_map,boulders=named_boulders,names=unnamed,observed=observed)
+        established = {(rock["subsection"],number) for rock in [*named_boulders,*observed] for number in rock["routes"]}
+        established.update((name,e["label"]) for name,proof in photographed.items() for e in checked if e["place"]==name and
+                           ("routes" not in proof or e["label"] in proof["routes"]))
+        authored = authored_cliffs([d for _,d in docs],checked,inventory,plates,composite_plates,args.sector_url,
+                                  original_rgb,established=established)
+        authored_sources = []
+        for proof in authored:
+            plate = composite_plates[proof["panel"]["slot"]]
+            photo, photo_unit = register_photo(db,version,photo_archive(plate),plate)
+            authored_sources.append((proof,photo,photo_unit))
+        unlocated = location_evidence(docs, photographed, linked_map,boulders=named_boulders,names=unnamed,
+                                      observed=observed,authored=authored,checked_map=checked_map)
         context, sector_id = physical_context(db, version, page, unit, primary[1], counts,
-                                              {entry["place"] for entry in readings["tableClimbs"]},photographed,named_boulders,observed)
+                                              {entry["place"] for entry in readings["tableClimbs"]},photographed,named_boulders,observed,
+                                              authored_sources)
         restrictions = restriction_readings(archive, docs, sector_id)
         if restrictions:
             original = restrictions[args.sector_url]

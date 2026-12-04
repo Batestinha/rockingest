@@ -18,7 +18,17 @@ class MapEvidenceError(ValueError):
         self.code = code
 
 
-def check_map(bundle, version, archive, docs, sector_url, sector_name, table_entries):
+def sector_access_only(found, sector_name):
+    """A map can explicitly place its sector and access without placing any rock."""
+    points = [marker for marker in found["markers"] if marker["kind"] != "parking"]
+    return (len(points) == 1 and sector_marker(points[0]["name"], sector_name) and
+            linked_maps.climb_name(points[0]["name"]) == linked_maps.climb_name(sector_name) and
+            any(marker["kind"] == "parking" for marker in found["markers"]) and
+            any(len(line["points"]) >= 2 and map_access.TRAIL_WORDS.search(line["name"]) and
+                map_access.trail_key(line["name"]) == map_access.trail_key(sector_name) for line in found["lines"]))
+
+
+def check_map(bundle, version, archive, docs, sector_url, sector_name, table_entries, *, allow_sector_access=False):
     """Verify edition, links and title/place evidence before using map measurements."""
     with ZipFile(bundle) as supplement:
         capture = json.loads(supplement.read("manifest.json"))
@@ -36,10 +46,12 @@ def check_map(bundle, version, archive, docs, sector_url, sector_name, table_ent
     inventories = {e["url"]:e["inventory"] for e in json.loads(archive.read("manifest.json"))["documents"]
                    if not e.get("alias")} if proofs is not None else {}
     primary_link = None
+    sole_link = True
     for _, doc in docs:
         html_sha = doc.get("assembledHtmlSha256") or doc["originalSha256"]
         html = body(archive, html_sha).decode("utf-8","replace")
         links = my_maps(html, doc["url"])
+        sole_link = sole_link and {link["mapId"] for link in links} == {identifier}
         if proofs is not None:
             proof = proofs[doc["url"]]
             if (proof["htmlSha256"] != html_sha or proof["inventorySha256"] != inventories.get(doc["url"])
@@ -76,7 +88,9 @@ def check_map(bundle, version, archive, docs, sector_url, sector_name, table_ent
             unique_agreements.setdefault(place_name(name),name)
         agreements = list(unique_agreements.values())
     if (len(agreements) < linked_maps.MINIMUM_MATCHES or len(agreements)/max(1,len(nonparking)) < linked_maps.MINIMUM_SHARE):
-        raise MapEvidenceError("linked_map_places_uncorroborated", "Too few distinct places named in the guide corroborate this map")
+        if not (allow_sector_access and sole_link and sector_access_only(found, sector_name)):
+            raise MapEvidenceError("linked_map_places_uncorroborated", "Too few distinct places named in the guide corroborate this map")
+        found["scope"] = "sector_access"
     for point in [m["point"] for m in found["markers"]] + [p for line in found["lines"] for p in line["points"]]:
         if len(point) != 2 or not all(math.isfinite(n) for n in point) or abs(point[0]) > 180 or abs(point[1]) > 90:
             raise MapEvidenceError("linked_map_invalid_features", "Invalid WGS84 feature in source map")
@@ -105,7 +119,7 @@ def read_map(bundle, version, archive, docs, page, context, table_entries, db, *
     automatic = "capturedSourceVersionId" in capture
     sector_name = context["sector"]["name"]
     for marker in nonparking:
-        if automatic and sector_marker(marker["name"],sector_name):
+        if (automatic or found.get("scope") == "sector_access") and sector_marker(marker["name"],sector_name):
             if linked_maps.climb_name(marker["name"]) == linked_maps.climb_name(sector_name):
                 positions[context["sector"]["key"]].append(marker)
             continue
@@ -145,6 +159,8 @@ def read_map(bundle, version, archive, docs, page, context, table_entries, db, *
              "capturedAt":capture["capturedAt"],"name":found["name"], "matchedTablePlaceNames":agreements,
              "parkings":[p["parking"]["name"] for p in plan["parkings"]], "approaches":[t["name"] for t in plan["approaches"]],
              "positions":matched, "skippedTrails":plan["skipped"]}
+    if scope := found.get("scope"):
+        audit["scope"] = scope
     if "capturedSourceVersionId" in capture:
         audit["capture"] = {key:capture[key] for key in ("downloadUrl","finalUrl","capturedSourceVersionId","pages")}
     return facts, audit
