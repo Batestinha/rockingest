@@ -10,7 +10,7 @@ from rockingest_engine.web_sector_reading import caption_rows, normalized
 from website_panorama import GRADE, source_ink
 from website_pitch_topo import ink_graph, pitch_grades, segment_options, simplified
 from website_printed_grades import grade_key
-from website_repeated_pitches import direct_leg, stroke_words
+from website_repeated_pitches import direct_leg, grade_recheck, stroke_words
 from website_station_spans import through_directions
 
 
@@ -38,7 +38,7 @@ def grade_alignment(observed, catalogue):
     return matches[0]+1 if len(matches)==1 else None
 
 
-def station_options(rgb, net, number, height, words, foreign):
+def station_options(rgb, net, number, height, words, foreign, recheck=None):
     nodes = net[0]
     radius = nodes[number][2]
     stations = [[station for station,_ in segment_options(net,number,height,descending=descending)]
@@ -60,7 +60,7 @@ def station_options(rgb, net, number, height, words, foreign):
         if not through_directions(bottom,top,radius):
             continue
         path = np.vstack((bottom[::-1],top[1:]))
-        [word] = stroke_words(rgb,[path],words,radius)
+        [word] = stroke_words(rgb,[path],words,radius,recheck=recheck)
         if word:
             result.append((start,finish,path,word))
     return result
@@ -141,6 +141,10 @@ def read_intervals(rgb, reading, marks, numerals, catalogue, original_sha):
     choices = [station_options(rgb,net,number,frame[1],words,foreign) for number in ordered]
     if any(option is None for option in choices):
         return None,"grade_intervals_station_sequence_ambiguous",proof
+    if not all(choices):
+        recheck = grade_recheck(rgb,words)
+        choices = [option or station_options(rgb,net,number,frame[1],words,foreign,recheck)
+                   for number,option in zip(ordered,choices,strict=True)]
     if not all(choices):
         return None,"grade_intervals_station_or_grade_unverified",{
             **proof,"unverifiedIntervalOrdinals":[i for i,options in enumerate(choices,1) if not options]}
