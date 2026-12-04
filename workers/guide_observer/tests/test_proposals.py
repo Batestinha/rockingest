@@ -276,3 +276,36 @@ class CaptureCases(unittest.TestCase):
         self.assertEqual({(r['case']['field'],r['case']['number']) for r in results},
                          {('captionName','1'),('captionName','2'),('photoMembership','1'),('photoMembership','2'),
                           ('documentaryAttribution',None)})
+
+    def test_ordinary_line_case_exports_ordered_geometry_and_its_exact_frame(self):
+        self.store('A',page('A',A,[]))
+        key,source='a'*64,'b'*64
+        display=signed('display','source-preview',slot=3,originalSha256=source)
+        caption=signed('caption','capture-block')
+        first={'kind':'gallery','key':key,'slot':3,'originalSha256':source,
+               'evidence':[display,caption,signed('crop','source-crop',originalSha256=source)],
+               'accounting':[{'key':'c'*64,'field':'routeLine','status':'coverage_hold','reason':'path_requires_independent_read',
+                              'subject':{'number':'4'},'line':2,'slot':3}]}
+        unrelated={'kind':'gallery','key':'d'*64,'slot':3,'originalSha256':'e'*64,'evidence':[signed('foreign','source-preview')]}
+        self.capture('A',coverage([first,unrelated]))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',1)
+        class Broker:
+            def propose(the,case,refs):
+                self.assertEqual(case['field'],'routeLine')
+                self.assertEqual(case['number'],'4')
+                self.assertEqual(case['sourceLocation']['originalSha256'],source)
+                self.assertEqual({r['evidenceId'] for r in refs},{display['id'],caption['id']})
+                protocol.request({'contract':protocol.CONTRACT,'case':case,'evidence':refs})
+                return {'key':protocol.proposal_key(case,refs),'status':'partial_line_proposed_pending_verification',
+                        'output':{'extent':'visible_partial','points':[[.1,.2],[.4,.8]]},
+                        'checks':{'linePending':True,'lineEvidence':{'frame':{'originalSha256':source}}}}
+        proposals.run_one(self.db,Broker(),120,30)
+        raw=subprocess.run([sys.executable,'-B','-m','rockingest_guide_observer.proposals','--state',str(self.path),
+                             '--export'],text=True,capture_output=True,timeout=5,check=True)
+        proof=json.loads(raw.stdout)['records'][0]
+        self.assertEqual(proof['checks']['lineEvidence']['frame']['originalSha256'],source)
+        self.assertEqual(proof['output']['points'],[[.1,.2],[.4,.8]])
+        self.assertEqual(proof['output']['extent'],'visible_partial')
+        self.assertTrue(proof['checks']['linePending'])
+        self.assertNotIn('capability',raw.stdout)

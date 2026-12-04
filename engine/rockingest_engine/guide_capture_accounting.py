@@ -6,8 +6,9 @@ from fastapi import HTTPException
 
 from .db import digest
 from .guide_observer_evidence import MAX_TEXT, read_blob, sha
-from .guide_proposal_semantics import located_caption_rows, pdf_fields
+from .guide_proposal_semantics import LINE_FIELD, located_caption_rows, pdf_fields
 
+ACCOUNTING_VERSION = "guide-capture-line-accounting-v1"
 MAX_FACTS = 8192
 MAX_PLACEMENTS = 80
 MAX_PAGE_LINES = 180
@@ -235,9 +236,12 @@ def gallery(item,index):
         entries = located_caption_rows(item['caption'])
         for printed in entries[:MAX_PLACEMENTS]:
             valid = [v for v in views if v['quote']==printed['quote']]
-            for field in ('captionName','photoMembership'):
-                result.append(disposition(item,field,'read' if valid else 'coverage_hold',
-                    'numbered_caption_reading_present' if valid else 'numbered_caption_binding_not_recorded',
+            for field in ('captionName','photoMembership',*((LINE_FIELD,) if anchor else ())):
+                available = valid if field!=LINE_FIELD else [v for v in valid if v['trace']=='verified' and v['id']]
+                result.append(disposition(item,field,'read' if available else 'coverage_hold',
+                    ('numbered_caption_reading_present' if available else 'numbered_caption_binding_not_recorded')
+                    if field!=LINE_FIELD else ('source_trace_available_for_independent_sampling' if available
+                                               else 'numbered_photo_path_requires_independent_read'),
                     slot=slot,line=printed['line'],printedLabel=printed['label'],
                     subject={'number':printed['label']},readingIds=sorted({v['id'] for v in valid if v['id']})))
         if not entries:

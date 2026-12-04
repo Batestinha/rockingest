@@ -490,14 +490,14 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
                       offset: int = Query(0,ge=0,le=2200), limit: int = Query(12,ge=1,le=32),
                       snapshot: str | None = Query(None,pattern='^[a-f0-9]{64}$')):
     from .guide_capture_coverage import RECIPE, coverage
-    from .guide_capture_accounting import account, current_inputs
+    from .guide_capture_accounting import ACCOUNTING_VERSION, account, current_inputs
 
     with reading() as db:
         row = current(db,request,source,edition)
         bound = bound_inventory(db,edition,inventory)
         found = coverage(db,row,bound['section'])
         index,reading_basis,limited = current_inputs(db,row,inventory,found)
-    basis = digest([str(inventory),RECIPE,found,reading_basis])
+    basis = digest([str(inventory),RECIPE,ACCOUNTING_VERSION,found,reading_basis])
     if (offset and snapshot is None) or snapshot is not None and snapshot!=basis:
         raise HTTPException(409,'guide_observer_snapshot_changed')
     selected,size = [],0

@@ -4,7 +4,9 @@ import re
 
 from .web_sector_reading import caption_rows
 
-CAPTION_FIELDS = {'captionName','photoMembership','documentaryAttribution'}
+from rockingest_guide_observer.line_protocol import FIELD as LINE_FIELD
+
+CAPTION_FIELDS = {'captionName','photoMembership','documentaryAttribution',LINE_FIELD}
 PDF_FIELDS = {'pdfName','pdfGrade','pdfDescription','pdfSourceOmission'}
 HEADING = re.compile(r'^Boulder\s+([A-Z]+[’′\x27]?)(?:\s+[-–—]\s+.+)?$',re.I)
 NUMBERED = re.compile(r"^(?P<label>[0-9]+[’′']?)\.\s*(?P<name>.*?)\s*[-–—]\s*(?P<grade>"
@@ -87,7 +89,7 @@ def selected_evidence(case,raw,kind,parts):
     """Return only the natural subject's exact signed text slice."""
     location=case.get('sourceLocation',{})
     field=case['field']
-    if kind=='gallery' and field in ('captionName','photoMembership'):
+    if kind=='gallery' and field in ('captionName','photoMembership',LINE_FIELD):
         caption = next((p['text'] for p in parts if p['key']=='caption'),'')
         record=caption_attributes(caption,location.get('line'),case.get('number'))
         if not record or field=='captionName' and not record['name'] or caption.count(record['quote'])!=1:
@@ -95,7 +97,7 @@ def selected_evidence(case,raw,kind,parts):
         quote=record['quote']
         offset=len(caption[:caption.index(quote)].encode())
         part={'key':f'captionLine:{record["line"]}','label':'numbered caption row','text':quote,'pageByteOffset':offset}
-        return [part],{'part':part['key'],'value':record['name']}
+        return [part],{'part':part['key'],'value':record['name'],'printedNumber':record['label'],'line':record['line']}
     if kind=='pdfText' and field in PDF_FIELDS:
         from rockingest_guide_observer.proposal_protocol import pdf_literal_part
 

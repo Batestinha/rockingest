@@ -270,6 +270,28 @@ class GuideObserverAPI(unittest.TestCase):
         self.assertLess(len(value),evidence.MAX_EVIDENCE_BYTES)
 
 
+    def test_accounting_upgrade_refreshes_coverage_without_changing_capture_or_evidence_ids(self):
+        from rockingest_engine import guide_capture_accounting, guide_capture_coverage
+        from rockingest_engine.db import digest
+
+        entry={'key':'7'*64,'kind':'gallery','locator':{},'slot':5,'originalSha256':'a'*64,
+               'status':'captured','caption':'7 Cedar','title':'Example'}
+        original={'kind':'source-preview','originalSha256':'a'*64,'slot':5}
+        manifests=[(entry,[original])]
+        reading_basis='b'*64
+        path=self.section+f'/{INVENTORY}/coverage'
+        older=digest([INVENTORY,guide_capture_coverage.RECIPE,manifests,reading_basis])
+        with patch.object(guide_capture_coverage,'coverage',return_value=manifests), patch.object(
+                guide_capture_accounting,'current_inputs',return_value=({},reading_basis,False)), patch.object(
+                guide_capture_accounting,'account',return_value={**entry,'accounting':[{'field':'routeLine'}]}):
+            self.assertEqual(self.get(path,snapshot=older).json()['error'],'guide_observer_snapshot_changed')
+            current=self.get(path).json()
+            self.assertNotEqual(current['snapshot'],older)
+            self.assertEqual(current['items'][0]['key'],entry['key'])
+            self.assertEqual(current['items'][0]['evidence'][0]['id'],digest([entry['key'],original]))
+            self.assertEqual(current['items'][0]['accounting'],[{'field':'routeLine'}])
+
+
 class ReadbackFixtures(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('ROCKINGEST_GUIDE_OBSERVER_LEDGERS'),'requires retained ordinary ledgers')
     def test_ordinary_ledger_shapes(self):

@@ -4,6 +4,7 @@ import json
 import re
 import unicodedata
 from uuid import UUID
+from . import line_protocol
 
 CONTRACT = 'rockingest.guide-proposal.v1'
 BROKER_PATH = '/guide-proposals/v1/propose'
@@ -22,9 +23,9 @@ VISUAL = frozenset(('appearance','physicalRock','attachment','panel','printedKey
 PDF_FIELDS = frozenset(('pdfName','pdfGrade','pdfDescription','pdfSourceOmission'))
 SEMANTIC = frozenset(('captionName','photoMembership','documentaryAttribution','panelHeading','printedKey',
                       'pdfName','pdfGrade','pdfDescription','pdfSourceOmission'))
-FIELDS = frozenset((*FIELD_LABELS,*VISUAL,*SEMANTIC,'photoCaption','galleryTitle','sourceCoverage','pageLiteral'))
+FIELDS = frozenset((*FIELD_LABELS,*VISUAL,*SEMANTIC,'photoCaption','galleryTitle','sourceCoverage','pageLiteral',line_protocol.FIELD))
 LOCATION = frozenset(('captureItemKey','accountingKey','column','label','line','byteSpan','box','printedLabel','language',
-                       'entryLine','omission','companionItemKeys','companionTruncated'))
+                       'entryLine','omission','companionItemKeys','companionTruncated','originalSha256'))
 TASKS = {
          'captionName':'Transcribe only the climb name in the exact numbered caption row. Quote that complete row, or abstain if none is printed.',
          'photoMembership':'For the specified number and photo, use listed_only for a caption listing alone, wait for a visible matching numeral or attributable path before proposing visible, or abstain. Cite the numbered caption row. Cite a separate image box if you claim visible.',
@@ -144,6 +145,13 @@ def request(value):
             text(value_at,2048 if key=='section' else 240)
     if any(item[key] is not None and not slot(item[key]) for key in ('page','slot')):
         raise ValueError('proposal_placement_invalid')
+    if item['field']==line_protocol.FIELD:
+        if (not checksum(loc.get('originalSha256')) or not checksum(loc.get('captureItemKey')) or
+                not slot(loc.get('line')) or not slot(item['slot']) or
+                not isinstance(item['number'],str) or not 0<len(item['number'])<=24 or companions):
+            raise ValueError('proposal_line_scope_invalid')
+    elif 'originalSha256' in loc:
+        raise ValueError('proposal_locator_invalid')
     refs = value['evidence']
     if not isinstance(refs,list) or not 1<=len(refs)<=MAX_REFERENCES:
         raise ValueError('proposal_evidence_limit')
@@ -155,6 +163,9 @@ def request(value):
                 ref['evidenceId'] in seen):
             raise ValueError('proposal_evidence_invalid')
         seen.add(ref['evidenceId'])
+    if item['field']==line_protocol.FIELD and (len(refs)!=2 or
+            {ref['itemKey'] for ref in refs}!={loc['captureItemKey']} or len({ref['snapshot'] for ref in refs})!=1):
+        raise ValueError('proposal_line_scope_invalid')
     return item,refs
 
 
@@ -249,7 +260,7 @@ def prompt_context(case,extracted):
               'place':('place',),'printedKey':('number','name'),'attachment':('name',),'panel':('name',),
               'captionName':('name',),'photoMembership':('name',),'documentaryAttribution':('name','place','number'),
               'panelHeading':('name','place','number'),'pdfName':('name',),'pdfDescription':('name',),
-              'pdfSourceOmission':('name',)}
+              'pdfSourceOmission':('name',),line_protocol.FIELD:('name',)}
     for key in hidden.get(case['field'],()):
         context.pop(key,None)
     location = {key:sanitized(value) if isinstance(value,str) else value

@@ -13,7 +13,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import proposal_protocol as protocol
+from . import line_protocol, proposal_protocol as protocol
 from .__main__ import Feed, FeedError, bounded, cursor_after, database, packed, scope
 
 SCHEMA = """
@@ -273,6 +273,10 @@ def capture_targets(db,row,items,now,seed,samples):
                 location['language'] = language
             if location.get('printedLabel') is not None:
                 location['printedLabel'] = str(location['printedLabel'])
+            if field==line_protocol.FIELD:
+                if not item.get('originalSha256') or not any(ref['kind']=='source-preview' for ref in item['evidence']):
+                    continue
+                location['originalSha256']=item['originalSha256']
             if field=='documentaryAttribution':
                 companions,overflow = documentary_context(item,items)
                 location.update(companionItemKeys=companions,companionTruncated=overflow)
@@ -383,6 +387,14 @@ def selection(db,row,case):
         # PDF page or photo merely because its route number or slot agrees.
         selected = set(location.get('companionItemKeys',[]))
         matches = [*direct,*(item for item in capture if item['key'] in selected)]
+    if case['field']==line_protocol.FIELD:
+        selectors=[(item['key'],ref['id']) for item in direct for ref in item['evidence']
+                   if ref['kind'] in ('source-preview','capture-block')]
+        selected=read_refs(db,row,selectors)
+        if len(selected)!=2 or {ref['kind'] for ref in selected}!={'source-preview','capture-block'} or len(
+                {ref['snapshot'] for ref in selected})!=1:
+            return [],'line_full_frame_or_caption_evidence_unavailable'
+        return [{k:v for k,v in ref.items() if k not in ('kind','visualIdentity')} for ref in selected],None
     if not data and not matches:
         # The sample's subject can be unknown to captured tables (e.g. a
         # completed PDF with a page number absent from its older item summary).
@@ -460,7 +472,7 @@ def fair_target(db,now):
                    WHERE (other.source,other.edition,other.section)=(p.source,p.edition,p.section)),
                   p.last_attempt IS NOT NULL,
                   json_extract(p.case_json,'$.field') NOT IN ('captionName','photoMembership','documentaryAttribution',
-                      'panelHeading','printedKey','pdfName','pdfGrade','pdfDescription','pdfSourceOmission'),
+                      'panelHeading','printedKey','pdfName','pdfGrade','pdfDescription','pdfSourceOmission','routeLine'),
                   p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,)).fetchone()
 
 
