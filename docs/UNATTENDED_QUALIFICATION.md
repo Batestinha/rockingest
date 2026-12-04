@@ -98,6 +98,16 @@ Aerolines in the action photograph on page 125. The reference preserved
 both readings for later comparison.
 [Parking table, map and photograph reference](evidence/heldout-albarracin-parking-reference-2026-12-03.json).
 
+The Entreaguas chapter had 34 mapped boulders and 143 catalogue entries,
+including an unlettered traverse. Its printed sector total was 151. On page
+142 the table used E and F twice for four named climbs. The second photograph
+instead drew E, F, G and H. The reference preserves both readings and includes
+ten independently traced paths across the two views of that boulder. It also
+records 11 alternate starts, seven direction-only markers and four named
+action photographs. The complete held-out guide still needs further line
+measurements and an ordinary intake.
+[Entreaguas source inventory and original scans](evidence/heldout-albarracin-entreaguas-reference-2026-12-04.json).
+
 The campaign proceeds through these acceptance checks.
 
 1. **Baía recovery control.** Run the known guide from an empty receiver.

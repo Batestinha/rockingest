@@ -1,0 +1,54 @@
+{
+  "scope": "All printed sector catalogue rows, starts, names, grades, descriptions, bylines, star symbols, individual photo letters, direction-only and route QR letters, heights, access, map labels and four action captions. Ten complete hand-measured paths on one boulder. Independent of importer output.",
+  "sourceSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+  "printedPages": [
+    130,
+    147
+  ],
+  "counts": {
+    "tables": 34,
+    "mappedBoulders": 34,
+    "namedAndProjectRows": 143,
+    "letteredRows": 142,
+    "namedUnlettered": 1,
+    "ungradedProjects": 3,
+    "alternateStarts": 11,
+    "panelsIncludingInset": 36,
+    "lineLetters": 137,
+    "directionOnly": 7,
+    "routeQrBadges": 39,
+    "namedActionPhotos": 4,
+    "independentlyMeasuredFullPaths": 10
+  },
+  "printedSummary": 151,
+  "histogram": [
+    39,
+    79,
+    31,
+    2
+  ],
+  "sourceDifferences": [
+    "The orange circuit header gives 151 and its four histogram bars read 39, 79, 31 and 2. A histogram does not identify an additional named climb.",
+    "Boulder 3 A is an ungraded Project with an explicit no-photo annotation on page 133. The mapped boulder has no topo panel.",
+    "The table on page 135 skips I and lists J and K after H. The photograph on page 134 instead points to I and J beyond the photographed face. The reference leaves their identity open.",
+    "The boulder 22 table on page 142 uses E and F twice for four named rows. The second photo labels the last two lines G, 3+, and H, 6B. Preserve both pairs of printed identifiers. The named action photo identifies Elige vida by an exact name and grade.",
+    "Page 144 prints a separate unlettered named traverse, Travesía del mesías, 7c. Its description connects E to B. The panel prints no separate route letter for it.",
+    "Readable table/photo grade differences include 18C (7b+ / 7B), 27B (7a+ / 7A), 28B (6b / 6C) and 31A (6a+ / 6A). The individual readings remain available.",
+    "The inset on page 136 shows 9B. Its direction marker also appears in the main panel. The page 140 squares for 19 are visible line ends; a direction-only H points farther right.",
+    "Each distinct printed table position has its own identity within a boulder. Repeated angles and direction-only references have separate rows in the photo census. The photographed ungraded projects use black ink."
+  ],
+  "observations": [
+    "The 34 map entries are printed blue boulder labels. The approach is 100 metres in five minutes from P4.",
+    "Ten original paths on Boulder 22 cover four routes on the first photograph and six on the second. C and D occur on both photos. Printed grade, square or arrow endpoint and the source frame are recorded independently.",
+    "The signed-in receiver has not been scored against this reference. Other Entreaguas path geometry, the other chapters and the complete held-out qualification are still pending."
+  ],
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-heldout-entreaguas-reference-2026-12-04.tar.gz",
+    "sha256": "c17cda11bb2e08c552ea151df2049c230c01dc720ebe57c1bb96beb4e9cf57c4",
+    "bytes": 42394704,
+    "members": 29,
+    "referenceSha256": "680850c91ea44a0ddcf3d1b512394a80daf28530fd90e7c71bbad92b7c4ceabd",
+    "owner": "Rockingest independent qualification reference",
+    "retention": "Keep with this frozen Albarracín source edition and all scores against the reference."
+  }
+}
