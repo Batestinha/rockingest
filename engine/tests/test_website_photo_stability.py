@@ -63,7 +63,7 @@ class WebsitePhotoStabilityTests(unittest.TestCase):
                 'preparation':receipt['preparation']}
 
     def receive_prior(self, fixture, photo):
-        version,subject,climb,*_ = fixture
+        version,_subject,climb,*_ = fixture
         source = str(version['source_id'])
         record = {'id':climb,'fields':{'name':'Invented route','kind':'PROBLEM','climb':{'omissions':[]},
                                       'parentId':None,'media':[photo]},'aliases':[],'evidenceIds':[],
@@ -134,9 +134,10 @@ class WebsitePhotoStabilityTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT revision FROM climb_record_revisions WHERE source_id=%s',
                                         (fixture[0]['source_id'],)).fetchall(),[{'revision':1}])
 
-    def test_changed_drawing_pixels_policy_and_climb_content_send_current_proof(self):
+    def test_changed_drawing_pixels_policy_provenance_and_climb_content_send_current_proof(self):
         cases = {'line':{'moved':True},'pixels':{'pixels':self.image((63,128,64))},
-                 'policy':{'recipe':'cleanup-fixture-v2'},'name':{},'crop':{},'missing_native':{}}
+                 'policy':{'recipe':'cleanup-fixture-v2'},'name':{},'crop':{},'citation':{},
+                 'owner_drift':{},'missing_native':{}}
         for cause,arguments in cases.items():
             with self.subTest(cause=cause):
                 fixture = self.new_source()
@@ -148,6 +149,10 @@ class WebsitePhotoStabilityTests(unittest.TestCase):
                     record['fields']['name'] = 'Corrected name'
                 if cause == 'crop':
                     fresh['imageView']['crop'] = [0,0,0.9,1]
+                if cause == 'citation':
+                    record['evidenceIds'] = [uid()]
+                if cause == 'owner_drift':
+                    owner['records'][0]['contributions'][0]['fields']['name'] = 'New owner contribution'
                 if cause == 'missing_native':
                     with connect() as db:
                         db.execute('UPDATE units SET completed_at=NULL WHERE id=%s',

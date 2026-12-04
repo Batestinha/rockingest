@@ -35,7 +35,9 @@ def photo_proof(db, version, photo):
     original = photo.get('imageView') or {}
     if not (receipt.get('preparation')==proof and receipt.get('assetId')==photo.get('assetId') and
             receipt.get('outcome')==proof.get('outcome')=='CLEANED' and receipt.get('linesRegistered') is True and
-            receipt.get('rockPhotograph') is True and receipt.get('remainingInk')==[] and receipt.get('reason')==proof.get('reason') and
+            receipt.get('rockPhotograph') is True and receipt.get('remainingInk')==[] and
+            all(isinstance(receipt.get(key),str) and receipt[key] for key in ('reason','repairRecipe')) and
+            receipt['reason']==proof.get('reason') and
             proof.get('sourceId')==str(version['source_id']) and proof.get('sourceDocumentId')==str(version['id']) and
             proof.get('owner')=='ROCKINGEST' and proof.get('recipe')=='topo-cleanup-v1' and
             data.get('assetId')==original.get('id') and original.get('role')=='CLEANED' and
