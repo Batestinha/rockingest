@@ -14,13 +14,14 @@ from rockingest_engine.db import digest
 from rockingest_engine.web_sector_reading import normalized
 
 
-RECIPE = "bordered-composite-photo-panels-v1"
+RECIPE = "bordered-composite-photo-panels-v2"
 MAX_FRAME = 1100
 MAX_NATIVE_PIXELS = 24_000_000
 OCR_SECONDS = 40
 NUMBERED_LINE = re.compile(r"^(\d{1,3})\s*[-–—.:)]\s*(.*)$")
 INK_THRESHOLDS = (39, 34, 20)
 MAX_GLYPHS = 72
+MAX_COLOUR_KEY_ROWS = 8
 
 
 def background_coverage(rgb):
@@ -128,7 +129,7 @@ def box_match(a, b):
     return (w > 0 and h > 0 and w*h >= .49*max((p[2]-p[0])*(p[3]-p[1]) for p in (a, b)))
 
 
-def nearby_pigment(contrast, glyph):
+def nearby_pigment(contrast, glyph, *, nearest=False):
     x, y, X, Y = glyph
     glyph_height = Y-y
     radius = round(glyph_height*2.7)
@@ -139,7 +140,19 @@ def nearby_pigment(contrast, glyph):
     _, _, stats, _ = cv2.connectedComponentsWithStats(ink)
     measured = [(max(w, h), [left+a, top+b, left+a+w, top+b+h]) for a, b, w, h, area in stats[1:]
                 if max(w, h) >= glyph_height*1.6 and area <= max(w, h)*glyph_height*.34]
+    if nearest and measured:
+        def distance(item):
+            _, (a, c, u, v) = item
+            return (max(0, x-u, a-X)**2 + max(0, y-v, c-Y)**2, -item[0])
+
+        return min(measured, key=distance)[1]
     return max(measured, default=(0, None))[1]
+
+
+def colour_contrasts(image):
+    r, g, b = np.moveaxis(image.astype(np.int16), 2, 0)
+    return {"green": g-np.maximum(r, b), "red": r-np.maximum(g, b), "blue": b-np.maximum(r, g),
+            "cyan": np.minimum(g, b)-r, "yellow": np.minimum(r, g)-b}
 
 
 def panel_numerals(rgb, box, height, deadline):
@@ -147,9 +160,7 @@ def panel_numerals(rgb, box, height, deadline):
     from numbered_web_photo import ocr_discs
 
     left, top, right, bottom = box
-    r, g, b = np.moveaxis(rgb[top:bottom, left:right].astype(np.int16), 2, 0)
-    pigments = {"green": g-np.maximum(r, b), "red": r-np.maximum(g, b), "blue": b-np.maximum(r, g),
-                "cyan": np.minimum(g, b)-r, "yellow": np.minimum(r, g)-b}
+    pigments = colour_contrasts(rgb[top:bottom, left:right])
     sizes = max(8, round(height*.011)), max(19, round(height*.044))
     marks, holds = [], []
     for pigment, contrast in pigments.items():
@@ -202,6 +213,176 @@ def panel_numerals(rgb, box, height, deadline):
     if len(holds) > 24 or len(result) > 32:
         holds = holds[:24]+[{"code": "composite_panel_observation_limit", "box": box}]
     return result[:32], holds
+
+
+def colour_key_rows(rgb, legend):
+    """Use a distinguishable printed paint only for its unique numbered key row."""
+    if not legend["heading"] or not 2 <= len(legend["rows"]) <= MAX_COLOUR_KEY_ROWS:
+        return {}
+    found = defaultdict(list)
+    for row in legend["rows"]:
+        a, b, c, d = row["box"]
+        counts = sorted((int(np.count_nonzero(channel >= 28)), colour)
+                        for colour, channel in colour_contrasts(rgb[b:d, a:c]).items())
+        (count, colour), (runner, _) = counts[-1], counts[-2]
+        if count >= max(18, .07*(d-b)*(c-a)) and count >= 4*runner:
+            found[colour].append(row)
+    if len(found) < 2:
+        return {}
+    return {colour: rows[0] for colour, rows in found.items() if len(rows) == 1 and
+            sum(row["number"] == rows[0]["number"] for row in legend["rows"]) == 1 and
+            re.fullmatch(r"[1-9]\d", rows[0]["number"])}
+
+
+def panel_ink_candidates(contrast, min_height, max_height, deadline):
+    """Form whole numerals on different local contrast masks at the source resolution."""
+    from numbered_web_photo import ocr_discs
+
+    narrow, wide = (contrast-cv2.morphologyEx(contrast, cv2.MORPH_OPEN, np.ones((size, size), np.uint8))
+                    for size in (5, 7))
+    candidates = []
+    masks = ((narrow, 30, False), (narrow, 36, False), (wide, 36, False), (wide, 45, True),
+             (contrast, 45, False), (narrow, 56, False), (wide, 56, False))
+    for index, (channel, level, join) in enumerate(masks):
+        mask = (channel >= level).astype(np.uint8)
+        if join:
+            mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((2, 2), np.uint8))
+        tiles = numeral_tiles(mask, (min_height, max_height))
+        if tiles is None:
+            continue
+        tiles = [(bounds, bitmap) for bounds, bitmap in tiles if 1.15 <= bitmap.shape[1]/bitmap.shape[0] <= 2.35]
+        reads = ocr_discs([bitmap for _, bitmap in tiles], deadline=deadline)
+        for offset, (bounds, _) in enumerate(tiles):
+            text, confidence = reads.get(offset, ("", 0.))
+            if re.fullmatch(r"[1-9]\d", text) and confidence >= 76:
+                candidates.append({"number": text, "confidence": confidence, "box": bounds, "mask": index})
+    return candidates, narrow
+
+
+def isolated_panel_number(contrast, bounds):
+    """Reject the numeric prefix of a longer on-image note."""
+    x, y, X, Y = bounds
+    h = Y-y
+    a, b = max(0, x-round(.65*h)), min(contrast.shape[1], X+round(.65*h))
+    if a == x or b == X:
+        return False
+    mask = (contrast[y:Y, a:b] >= 22).astype(np.uint8)
+    mask[:, x-a:X-a] = 0
+    _, _, stats, _ = cv2.connectedComponentsWithStats(mask)
+    return not any(.45*h <= t <= .96*h and .26*h <= w <= 1.2*h and area >= .19*w*t
+                   and top+t >= .72*h for _, top, w, t, area in stats[1:])
+
+
+def colour_key_numerals(rgb, panel, height, deadline):
+    """Recheck a locally keyed colour without substituting the key for photo ink."""
+    legend = panel["legend"]
+    keyed = colour_key_rows(rgb, legend)
+    if not keyed:
+        return []
+    panel["colourKeyRows"] = [{"number": row["number"], "box": row["box"], "pigment": colour}
+                              for colour, row in keyed.items()]
+    left, top, right, bottom = panel["box"]
+    contrasts = colour_contrasts(rgb[top:bottom, left:right])
+    marks = []
+    for colour, row in keyed.items():
+        number = row["number"]
+        candidates, detail = panel_ink_candidates(contrasts[colour], max(6, round(.010*height)),
+                                                  max(18, round(.044*height)), deadline)
+        possible = []
+        for seen in candidates:
+            if seen["number"] != number:
+                continue
+            overlaps = [match for match in candidates if box_match(seen["box"], match["box"])]
+            same = [match for match in overlaps if match["number"] == number]
+            if len({match["mask"] for match in same}) < 2 or max(match["confidence"] for match in same) < 82 or any(
+                    len({match["mask"] for match in overlaps if match["number"] == another}) >= 2
+                    for another in {match["number"] for match in overlaps}-{number}):
+                continue
+            box = seen["box"]
+            if not isolated_panel_number(detail, box):
+                continue
+            near = nearby_pigment(detail, box, nearest=True)
+            if near is None:
+                continue
+            if not any(box_match(box, existing[0]) for existing in possible):
+                possible.append((box, near, same))
+        if len(possible) != 1:
+            continue
+        box, near, votes = possible[0]
+
+        def original(bounds):
+            return [int(value)+offset for value, offset in zip(bounds, (left, top, left, top))]
+
+        marks.append({"number": number, "box": original(box), "pigment": colour, "nearbyPigmentBox": original(near),
+                      "colourKey": {"box": row["box"], "number": number},
+                      "observations": [{**{k: vote[k] for k in ("mask", "number", "confidence")},
+                                        "box": original(vote["box"])} for vote in votes]})
+        reread_colour_key_name(rgb, legend, row, colour, deadline)
+    return marks
+
+
+def reread_colour_key_name(rgb, legend, row, colour, deadline):
+    """Retain corroborated optical text separately from the original OCR."""
+    from website_description_sheets import source_languages, words
+
+    bands = {"cyan": (1, 2), "yellow": (0, 1)}.get(colour)
+    if not bands:
+        return
+    a, b, c, d = row["box"]
+    left, top, right, bottom = legend["box"]
+    box = [max(left, a-5), max(top, b-2), min(right, c+5), min(bottom, d+3)]
+    a, b, c, d = box
+    observations = []
+    for band in bands:
+        ink = 255-rgb[b:d, a:c, band]
+        levels = np.percentile(ink, (5, 95))
+        if levels[1]-levels[0] < 25:
+            return
+        ink = ((ink.astype(float)-levels[0])*255/(levels[1]-levels[0])).clip(0, 255).astype(np.uint8)
+        enlarged = cv2.resize(ink, None, fx=4, fy=4, interpolation=cv2.INTER_CUBIC)
+        padded = cv2.copyMakeBorder(enlarged, 15, 15, 15, 15, cv2.BORDER_CONSTANT, value=255)
+        tokens = words(padded, 7, source_languages(), timeout=min(6, max(0, deadline-monotonic())))
+        text = " ".join(token["text"] for token in tokens)
+        matched = NUMBERED_LINE.match(text)
+        if not matched or matched[1] != row["number"]:
+            return
+        name, separator, _ = matched[2].partition(",")
+        name = name.strip()
+        if not separator or not re.fullmatch(r"[^\W\d_][^\d]{1,110}", name):
+            return
+        confidence = min(max((token["confidence"] for token in tokens if normalized(token["text"]) == word), default=0.)
+                         for word in normalized(name).split())
+        observations.append({"name": name, "text": text[:240], "channel": band, "nameConfidence": round(confidence, 2)})
+    if (normalized(observations[0]["name"]) == normalized(observations[1]["name"])
+            and min(obs["nameConfidence"] for obs in observations) >= 60
+            and max(obs["nameConfidence"] for obs in observations) >= 85):
+        row["colourKeyName"] = {"name": observations[0]["name"], "box": box, "observations": observations}
+
+
+def contained_prefix(fragment, numeral):
+    a, b = fragment["box"], numeral["box"]
+    width = min(a[2], b[2])-max(a[0], b[0])
+    height = min(a[3], b[3])-max(a[1], b[1])
+    numbers = {vote["number"] for vote in fragment.get("observations", ()) if "number" in vote}
+    return (fragment["pigment"] == numeral["pigment"] and len(numbers) == 1
+            and len(next(iter(numbers))) == 1 and numeral["number"].startswith(next(iter(numbers)))
+            and width > 0 and height > 0 and width*height >= .85*(a[2]-a[0])*(a[3]-a[1]))
+
+
+def merge_key_numerals(panel, supplemental):
+    for mark in supplemental:
+        overlaps = [m for m in panel["numerals"] if box_match(m["box"], mark["box"])]
+        if overlaps and any(old["number"] != mark["number"] or old["pigment"] != mark["pigment"] for old in overlaps):
+            panel["numerals"] = [old for old in panel["numerals"] if old not in overlaps]
+            panel["holds"].append({"code": "composite_panel_numeral_ambiguous", "box": mark["box"],
+                                   "observations": [*overlaps, mark]})
+            continue
+        superseded = [issue for issue in panel["holds"] if issue["code"] == "composite_numeral_context_unverified"
+                      and contained_prefix(issue, mark)]
+        if superseded:
+            mark["partialObservations"] = superseded
+            panel["holds"] = [issue for issue in panel["holds"] if issue not in superseded]
+        panel["numerals"] = [old for old in panel["numerals"] if old not in overlaps]+[mark]
 
 
 def legend_text(rgb, box, title, deadline):
@@ -275,6 +456,13 @@ def read_sheet(raw, original_sha, gallery_title):
                 panel["legend"] = legend_text(rgb, panel["legend"], None, deadline)
             panel["numerals"], panel["holds"] = panel_numerals(rgb, panel["box"], working_height, deadline)
             completed.append(panel)
+        # Preserve the measurements from the ordinary pass even if the bounded
+        # second pass exhausts the page-wide OCR deadline.
+        for panel in completed:
+            if "legend" not in panel:
+                continue
+            interrupted_box = panel["box"]
+            merge_key_numerals(panel, colour_key_numerals(rgb, panel, working_height, deadline))
     except (FileNotFoundError, subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
         frame["holds"].append({"code": "composite_optical_reader_unavailable", "box": interrupted_box,
                                "candidateBoxes": [p["box"] for p in frame.get("panels", ())[len(completed):]],

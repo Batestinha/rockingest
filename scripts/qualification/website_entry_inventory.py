@@ -124,6 +124,27 @@ def hold_composite_key_rows(rows_by_number, legend, observed, scope, basis, unre
             row.setdefault("appearanceHolds", []).append({**issue, "possibleSourceRow": row["source"]})
 
 
+def composite_key_identity(entry, line, mark, scope, urls):
+    """Keep the original OCR and require exact source-table agreement for a re-read."""
+    name = normalized(entry["name"])
+    if line.get("name") and normalized(line["name"]) == name:
+        return {"printedLegendRow": line}
+    rereading = line.get("colourKeyName")
+    key = mark.get("colourKey")
+    if (not rereading or normalized(rereading["name"]) != name or key != {"number": line["number"], "box": line["box"]}
+            or len(scope["places"]) != 1 or scope["basis"] not in ("printed_subsector_heading", "captured_gallery_title")
+            or entry.get("identityHold")):
+        return None
+    table = entry.get("table", ())
+    if len(table) != len(urls) or {row["citation"]["sourceUrl"] for row in table} != urls:
+        return None
+    if any((fields := row.get("fields", {})).get("#") != line["number"] or
+           normalized(fields.get("Sub Sector", "")) != normalized(entry["place"]) or
+           normalized(fields.get("Route Name", "")) != name for row in table):
+        return None
+    return {"printedLegendRow": line, "sourceNameCitations": [row["citation"] for row in table]}
+
+
 def inventory_composite_panels(rows, entries, plates, documents, primary):
     """Keep local keys separate and corroborate a shared number within the published gallery."""
     targets = defaultdict(list)
@@ -196,13 +217,18 @@ def inventory_composite_panels(rows, entries, plates, documents, primary):
             by_number = defaultdict(list)
             for mark in panel["numerals"]:
                 by_number[mark["number"]].append(mark)
+            colour_rows = {row["number"]: row for row in panel.get("colourKeyRows", ())}
             bound_numbers = set()
             observed = []
-            for number, marks in by_number.items():
+            for number, observed_marks in by_number.items():
+                colour_row = colour_rows.get(number)
+                marks = observed_marks if not colour_row else [mark for mark in observed_marks
+                        if mark["pigment"] == colour_row["pigment"]
+                        and mark.get("colourKey") == {"number": number, "box": colour_row["box"]}]
                 printed = [v for v in legend["rows"] if v["number"] == number]
-                matched = [(entry, {"printedLegendRow": line}, line["text"])
+                matched = [] if not marks else [(entry, binding, line["text"])
                            for entry in scoped_entries if entry["label"] == number and entry["name"]
-                           for line in printed if line.get("name") and normalized(line["name"]) == normalized(entry["name"])]
+                           for line in printed if (binding := composite_key_identity(entry, line, marks[0], scope, urls))]
                 if not matched and not any(line.get("name") for line in printed) and shared and heading and len(repeated[number]) == 2:
                     for entry in scoped_entries:
                         if entry["label"] != number or not entry["name"]:
@@ -223,7 +249,7 @@ def inventory_composite_panels(rows, entries, plates, documents, primary):
                             matched.append((entry, {"companionCaptions": references}, ref["quote"]))
                 if len(marks) != 1 or len(matched) != 1:
                     unresolved.append({**panel_basis, "code": "composite_panel_number_unbound", "number": number,
-                                       "numerals": marks, "legendBox": legend["box"]})
+                                       "numerals": observed_marks, "legendBox": legend["box"]})
                     if shared:
                         unbound_shared.add(number)
                     continue
@@ -311,6 +337,9 @@ def record_traces(db, version, rows, plates, bindings, subjects):
             if panel := view.get("panel"):
                 issue = {"code": "composite_panel_trace_unverified", "panelId": panel["panelId"],
                          "panelBox": panel["panelBox"], "numeralBox": panel["numeral"]["box"]}
+                if panel["numeral"].get("colourKey"):
+                    issue.update(reason="complete_stroke_and_endpoints_unverified",
+                                 nearbyPigmentBox=panel["numeral"]["nearbyPigmentBox"], legendBox=panel["legendBox"])
                 basis = {**panel, "source": view["source"], "subjectId": row["subjectId"], "number": number}
                 proof = source_appearances.trace(db, version, digest([key, slot, panel["panelId"], number]),
                                                 basis, None, [issue])
