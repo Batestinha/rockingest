@@ -7,7 +7,7 @@ import re
 from collections import Counter, defaultdict
 from contextlib import nullcontext
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urldefrag, urlsplit
 from uuid import UUID
 from zipfile import BadZipFile, ZipFile
 
@@ -528,8 +528,10 @@ def run(args):
         raise ValueError("No sector pages found")
     readings = read_sector([d for _, d in docs], [d for _, d in overviews])
     from website_linked_pitches import read_linked_pitches
+    linked_pitch_layouts = {}
     with ZipFile(blobs.path(args.sha256)) as archive:
-        linked_pitch_holds = read_linked_pitches(archive, manifest, [d for _, d in docs], readings["tableClimbs"])
+        linked_pitch_holds = read_linked_pitches(archive, manifest, [d for _, d in docs], readings["tableClimbs"],
+                                                layouts=linked_pitch_layouts)
     primary = next((pair for pair in docs if pair[1]["url"] == args.sector_url), None)
     if not primary:
         raise ValueError("Missing primary-language page")
@@ -912,7 +914,11 @@ def run(args):
             if rock:=source_rocks.get(entry["subjectId"]):
                 entry["rock"]=rock
         save_inventory(db,1)
-        pitch_parents,pitch_names=stage_pitches(db,version,unit,multipitch,pitch_views,counts,fields_for)
+        linked_documents = [(item['sha256'],urldefrag(item['finalUrl'])[0]) for item in manifest.get('linkedPitchDocuments', [])
+                            if isinstance(item,dict) and isinstance(item.get('sha256'),str) and
+                            re.fullmatch(r'[0-9a-f]{64}',item['sha256']) and isinstance(item.get('finalUrl'),str)]
+        pitch_parents,pitch_names=stage_pitches(db,version,unit,multipitch,pitch_views,counts,fields_for,
+                                               linked_layouts=linked_pitch_layouts,linked_documents=linked_documents)
         unnamed_by_subject.update(pitch_names)
         for slot, plate in plates.items():
             guide_map = printed_access_map(photo_archive(plate), plate, {e["place"] for e in readings["tableClimbs"]})
