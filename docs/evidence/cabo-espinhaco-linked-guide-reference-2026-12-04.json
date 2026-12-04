@@ -1,0 +1,195 @@
+{
+  "scope": "Independent reference supplement from links inside the frozen publisher dataset. This produced no delivery or production score.",
+  "frozenEdition": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "publisherResources": {
+    "espinhaco.pdf": {
+      "url": "https://d3d2052d-474d-4ec5-8029-0fad6323396d.usrfiles.com/ugd/d3d205_c9ba3936791a454099c5ecc84500f0b3.pdf",
+      "sha256": "bc7383038952240506d094942fbffb6cb6398507d3af973b9c5008a257c4a24b",
+      "bytes": 107992,
+      "utc": "2026-12-04T06:32:41.447045+00:00",
+      "boundTableRowsPerLanguage": {
+        "en": 24,
+        "pt": 24
+      },
+      "bindingFields": [
+        "maisInfoVias"
+      ],
+      "content": "Six text pages. Page 4 describes both Cuba livre itineraries. The Long life, Guantanamo and Telefunken headings and the separate upper anchor appear on page 5."
+    },
+    "cabreira.pdf": {
+      "url": "https://d3d2052d-474d-4ec5-8029-0fad6323396d.usrfiles.com/ugd/d3d205_11a3350f66284c7da10ce503899cd6ef.pdf",
+      "sha256": "21ef89adf93e6259d0f6ccdabe0b1771dc409ee2f5548be3264dc4ff1d213158",
+      "bytes": 5371680,
+      "utc": "2026-12-04T06:32:41.855914+00:00",
+      "boundTableRowsPerLanguage": {
+        "en": 32,
+        "pt": 32
+      },
+      "bindingFields": [
+        "maisInfoVias"
+      ],
+      "content": "Eight scanned pages contain routes, lines, keys, a map and historical photographs. The original scan requires optical reading."
+    },
+    "older-main.pdf": {
+      "url": "https://d3d2052d-474d-4ec5-8029-0fad6323396d.usrfiles.com/ugd/d3d205_8a238894c82e43bca03b068cf2e65677.pdf",
+      "sha256": "3add47051328e44810340d25f10267e41104e2cceebe8226bdc6fea47520b072",
+      "bytes": 195062,
+      "utc": "2026-12-04T06:32:43.187063+00:00",
+      "boundTableRowsPerLanguage": {
+        "en": 8,
+        "pt": 8
+      },
+      "bindingFields": [
+        "maisInfoVias"
+      ],
+      "content": "One archival photograph with numbered lines and its printed key. The eight-page scan also reproduces a similar plate."
+    },
+    "espinhaco-ii.html": {
+      "url": "https://fartomedepenar.blogspot.com/2019/07/espinhaco-ii.html",
+      "sha256": "d422df74e356e3d1137fc9f7a2ec1ed59741237ab970dba101050e473323be0d",
+      "bytes": 134927,
+      "utc": "2026-12-04T06:32:43.725040+00:00",
+      "boundTableRowsPerLanguage": {
+        "en": 2,
+        "pt": 2
+      },
+      "bindingFields": [
+        "linksRoutes"
+      ],
+      "content": "The publisher linked the 2019 account from Moedinhas 1 and 12. It identifies Aresta do cão in the narrative and describes a neighbouring unclimbed line. A shared URL alone cannot assign a physical rock to either row."
+    }
+  },
+  "initialWordingsRetained": {
+    "file": "cabo-espinhaco-cuba-variant-stations-v1.json",
+    "sha256": "dc55c1d6cbffdf3e216068dcb55cbf92032f5471bb18b1b398802d398555e91f",
+    "scope": "Extend the main route to the ground along Long life. Preserve the independent image measurements and record all finishes and the first-pitch grade discrepancy described in the linked guide."
+  },
+  "newReference": {
+    "file": "scripts/qualification/gold/cabo-espinhaco-cuba-variant-stations-v2.json",
+    "sha256": "336b95e59ffa4c539b3ea03bfa7e0b35a42d8f538bd5d2f49137aff5bb0c822c"
+  },
+  "routeCorrection": {
+    "15": {
+      "publisherName": "Cuba livre",
+      "type": "aid",
+      "gradeByPitch": [
+        "6c/A2+",
+        "A3",
+        "A4"
+      ],
+      "sourcePage": 4,
+      "firstPitch": "Follow Long life from its foot before joining the left-curving crack to the Via da Direita belay. The two pigments meet on the lower pitch.",
+      "secondPitch": "Reach the Miradouro belay on the platform.",
+      "thirdPitch": "Continue up the overhang. Both photographs show the finish at the red station shared with number 27."
+    },
+    "15.a": {
+      "publisherName": "Cuba livre (variante)",
+      "type": "free",
+      "sourcePage": 4,
+      "firstPitch": "Start at the separate green 15.A marker in the crack right of Long life. The guide and table identify Via da Direita as the belay below the second pitch.",
+      "secondPitch": "Finish at the second Miradouro belay.",
+      "firstPitchGradeReadings": [
+        {
+          "source": "publisher table and photo captions in both languages",
+          "grade": "7a+"
+        },
+        {
+          "source": "linked PDF page 4 route heading",
+          "grade": "7a+"
+        },
+        {
+          "source": "linked PDF page 4 first-pitch paragraph",
+          "grade": "7b+"
+        }
+      ],
+      "thirdPitchOptions": [
+        {
+          "climb": "Miradouro",
+          "grade": "V+",
+          "tableSelection": false
+        },
+        {
+          "climb": "Espuma Branca",
+          "grade": "6b",
+          "tableSelection": false
+        },
+        {
+          "climb": "Telefuncken",
+          "grade": "7b",
+          "tableSelection": true
+        }
+      ],
+      "tableSelectedThirdPitch": "Follow Telefuncken all the way to its own upper anchor. The PDF spells the heading of route 28 TELEFUNKEN on page 5 and uses Telefuncken in the route text."
+    }
+  },
+  "fullGeometryScored": false,
+  "groundMarker21": {
+    "6": {
+      "sourceSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "pigment": "red",
+      "printedNumber": "21",
+      "centreBounds": [
+        5236,
+        2699,
+        5240,
+        2704
+      ],
+      "nativeCentre": [
+        5237.5,
+        2701.0
+      ],
+      "radiusRange": [
+        32,
+        35
+      ],
+      "supportOf360": [
+        349,
+        349,
+        349
+      ],
+      "thresholds": [
+        35,
+        46,
+        57
+      ]
+    },
+    "7": {
+      "sourceSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "pigment": "red",
+      "printedNumber": "21",
+      "centreBounds": [
+        3452,
+        2801,
+        3457,
+        2806
+      ],
+      "nativeCentre": [
+        3454.0,
+        2803.0
+      ],
+      "radiusRange": [
+        33,
+        36
+      ],
+      "supportOf360": [
+        348,
+        350,
+        350
+      ],
+      "thresholds": [
+        35,
+        46,
+        57
+      ]
+    }
+  },
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-linked-guide-reference-2026-12-04.tar.gz",
+    "sha256": "9e69cbc4e62d65178df8f753f6debf9e92127cda503121dc9fafb491ecd246f5",
+    "bytes": 16310840,
+    "members": 32,
+    "memberManifestSha256": "066c89dcf36ae90974c549bff0541502fefa42520956c6066e5296d7539977a6",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}
