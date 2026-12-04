@@ -18,9 +18,9 @@ USABLE_RESULTS = frozenset(('literal_supported','partial_requires_independent_re
 DIRECT_REUSE = REUSABLE_FIELDS|protocol.PDF_FIELDS|protocol.FIELD_LABELS.keys()|{'pageLiteral'}
 UNAVAILABLE_RESULTS = frozenset(('evidence_unavailable','visual_membership_original_unavailable',
                                  'line_full_frame_or_caption_evidence_unavailable',
-                                 'numbered_visual_original_or_scope_unavailable'))
+                                 'numbered_visual_original_or_scope_unavailable','website_assessment_scope_unavailable'))
 REFRESHABLE_EVIDENCE = frozenset(('inventory_superseded','guide_observer_snapshot_changed',
-                                 'feed_transport_error','feed_response_deadline'))
+                                 'feed_transport_error','feed_response_deadline','website_assessment_scope_stale'))
 MAX_TARGET_ATTEMPTS = 3
 
 

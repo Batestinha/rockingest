@@ -143,6 +143,10 @@ The broker commissions this schema as part of normal operation. An operator can 
 
 Use the same proposal module with `--state … --export` to read results without contacting either service. `--after` and `--limit` page by the returned `nextAfter`. A record contains the natural subject and source scope in `case`, a decision/value or abstention, deterministic `checks`, exact evidence IDs and source/read-byte SHA-256 values, source spans or read-frame boxes, skips, and provider, route, attempt and canary provenance. Capture status counts include unretained originals. Exports exclude signed read handles and contain no reference answers, owner changes, or promotion decisions.
 
+Frozen website sectors can supply separate location and original map-image inspection packets from an ordinary current sector inventory. Location uses only the independently bound named cliff and printed route. Each packet preserves signed publisher pages, the linked digital map and full-frame previews of captured image originals with separate acquisition digests. The broker requires every role before starting inference and rechecks the packet afterward. Results retain one observation per original and an explicit refusal to issue an owner mark. A missing original or a stale scope holds the review. The existing worker samples settled questions and uses the ordinary backlog for targeted work.
+
+Commission these two read-only schemas separately with `canary --website-assessment websiteLocation` and `canary --website-assessment websiteGuideMapImage` under the same supervised control directory. An earlier inventory without signed page and authored-cliff scope inputs needs an ordinary reader replay before it can supply the packets.
+
 The proposal runner also compares independent coverage and current acknowledged
 output per sector. Keep the ordinary observer running against the same SQLite
 ledger so it can refresh the output inventory. For comparison without a broker

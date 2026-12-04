@@ -213,6 +213,22 @@ def target(db,case,now,*,capture_snapshot=None):
                 WHERE key=? AND result_key=?""",(max(now,old['next_at']),case['targetKey'],old['result_key']))
 
 
+def website_targets(db,row,now,seed,samples):
+    from . import website_assessment as website
+
+    items = capture_rows(db,row,(website.KIND,))
+    placements = []
+    for item in items:
+        kind = 'held' if item['targeted'] else 'sample'
+        key = protocol.digest([website.CONTRACT,*scope(row),item['key']])
+        case = candidate(item,*scope(row),kind=kind,field=item['field'],key=key,inventory=row['inventory'])
+        case['holdCode'] = 'website_'+website.FIELDS[item['field']]+'_review_pending' if item['targeted'] else None
+        case['sourceLocation'] = {'captureItemKey':item['key'],'accountingKey':item['questionKey']}
+        placements.append(admission.Placement(case,item,{'reason':case['holdCode'] or 'website_inspection_sample'}))
+    if placements:
+        admission.plan(db,row,placements,now,seed,samples,target)
+
+
 def choose_targets(db,now,seed,samples):
     open_holds = db.execute("""SELECT h.*,s.inventory FROM holds h JOIN sections s USING(source,edition,section)
          WHERE s.status='active' AND h.state='open' AND NOT EXISTS(SELECT 1 FROM proposal_targets t WHERE t.key=h.key
@@ -234,6 +250,7 @@ def choose_targets(db,now,seed,samples):
         if row['planned']==basis:
             continue
         inventory = row['inventory']
+        website_targets(db,row,now,seed,samples)
         accounted = capture_rows(db,row,('tableRow','gallery','pdfPage','uncataloguedImage','captureHold','sectionText'))
         db.execute("""INSERT INTO proposal_admission_plans VALUES(?,?,?,?)
             ON CONFLICT(source,edition,section) DO UPDATE SET basis=excluded.basis
@@ -353,6 +370,8 @@ def read_refs(db,row,selectors):
 
 
 def selection(db,row,case):
+    from . import website_assessment as website
+
     location = case.get('sourceLocation') or {}
     capture_key = location.get('captureItemKey')
     if row['kind']=='held' and not capture_key:
@@ -372,6 +391,15 @@ def selection(db,row,case):
         return [],'awaiting_current_inventory'
     if not active['complete_snapshot']:
         return [],'awaiting_independent_capture_inventory'
+    if case['field'] in website.FIELDS:
+        items = capture_rows(db,active,(website.KIND,),keys=(capture_key,))
+        if len(items)!=1 or items[0]['questionKey']!=location['accountingKey'] or items[0]['field']!=case['field']:
+            return [],'website_assessment_scope_stale'
+        expected=items[0]['evidence']
+        refs=read_refs(db,row,[(capture_key,ref['id']) for ref in expected])
+        if len(refs)!=len(expected) or not refs or {ref['snapshot'] for ref in refs}!={active['complete_snapshot']}:
+            return [],'website_assessment_scope_unavailable'
+        return [{k:v for k,v in ref.items() if k not in ('kind','visualIdentity')} for ref in refs],None
     capture = capture_rows(db,active,('tableRow','gallery','sectionText','pdfPage','uncataloguedImage','captureHold'),
                            keys=(capture_key,*location.get('companionItemKeys',[])) if capture_key else ())
     own = [(data['itemKey'],spec['id']) for spec in data.get('evidence',[])]

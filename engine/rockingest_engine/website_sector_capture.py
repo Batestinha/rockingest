@@ -90,7 +90,7 @@ def build(archive, manifest, version, section, docs, checked_map, *, map_bundle=
     captured_urls = {doc['url'] for _,doc in docs}
     maps = {checked_map[1]['id']:checked_map[1]} if checked_map else {}
     expected_images = defaultdict(set)
-    for _, doc in docs:
+    for number, doc in docs:
         url = doc['url']
         ref = records[url]['inventory']
         if origin(url) != origin(section) or sector_identity(doc) != section:
@@ -120,7 +120,9 @@ def build(archive, manifest, version, section, docs, checked_map, *, map_bundle=
             shown.append(signal)
         if any((link.get('map') or {}).get('truncated') for link in shown):
             holds.append({'code':'sector_capture_link_features_truncated','pageUrl':url})
-        pages.append({'url':url,'sha256':doc['originalSha256'],'assembledHtmlSha256':html_sha,
+        text = '\n'.join(block['text'] for block in doc['blocks'])
+        pages.append({'url':url,'language':doc['language'],'page':number,'textSha256':sha256(text.encode()).hexdigest(),
+                      'sha256':doc['originalSha256'],'assembledHtmlSha256':html_sha,
                       'inventorySha256':ref,'links':shown})
     if section not in captured_urls or len(captured_urls) != len(docs):
         raise ValueError('missing_or_ambiguous_sector_capture_primary')
@@ -220,6 +222,30 @@ def build(archive, manifest, version, section, docs, checked_map, *, map_bundle=
             'mapSha256':checked_map[0]['sha256'] if checked_map else None,
             'mapAttachments':list(map_attachments),'complete':not holds,'holds':holds}
     return {**body,'evidenceSha256':digest(body)}
+
+
+def location_proof(scope, entry, authored, gap, parent):
+    """Bind the actual face even when the deterministic location reading found competing signals."""
+    if not scope or not scope['complete'] or not scope['mapSha256'] or not authored or not parent:
+        return None
+    title = authored['panel']
+    photo = authored['rows'][entry['label']]['photo']['originalSha256']
+    sheet = title['originalSha256']
+    images = {image['sha256'] for image in scope['images']}
+    pages = {page['language']:page['sha256'] for page in scope['pages']}
+    if (set(pages)!={'pt','en'} or len(scope['pages'])!=2 or not {photo,sheet}<=images or
+            authored['rows'][entry['label']]['name']!=entry['name'] or
+            parent['kind']!='cliff' or parent['name']!=authored['name']):
+        return None
+    sources = [reading['publisherRecord']['sourceRowId'] for reading in entry['table']]
+    if len(set(sources))!=1:
+        return None
+    body = {**pages,'map':scope['mapSha256'],'photo':photo,'sheet':sheet,'rockName':authored['name'],
+            'nativeReading':'text_map_gap_observed' if gap and gap.get('authoredCliff') else 'unresolved'}
+    body.update(routeName=entry['name'],printedNumber=entry['label'],sourceRowId=sources[0],
+                rockSubjectId=parent['sourceSubjectId'],headingBox=title['heading']['box'],
+                imageSize=title['pixels'],scopeSha256=scope['evidenceSha256'])
+    return {**body,'proofSha256':digest(body)}
 
 
 def stage_images(db, version, scope):

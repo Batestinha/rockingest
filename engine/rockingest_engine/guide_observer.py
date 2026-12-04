@@ -193,6 +193,7 @@ def sections(request: Request, source: UUID, edition: UUID, offset: int = Query(
 def bound_inventory(db, edition, inventory):
     bound = db.execute("""SELECT s.section,s.updated_at,octet_length(u.input::text) AS bytes,
           u.input->>'basis' AS basis,u.input->'stage' AS stage,
+          u.input->'captureScope'->>'complete'='true' AS website_scope_ready,
           jsonb_array_length(u.input->'entries') AS count
         FROM source_import_sections s JOIN units u ON u.id=s.inventory_id AND u.version_id=s.version_id
         WHERE s.version_id=%s AND s.inventory_id=%s AND u.kind='source_entry_inventory' AND u.input->>'section'=s.section""",
@@ -513,20 +514,23 @@ def captured_coverage(request: Request, source: UUID, edition: UUID, inventory: 
     from .guide_capture_coverage import RECIPE, coverage
     from .guide_capture_accounting import ACCOUNTING_VERSION, account, current_inputs
     from .guide_historical_questions import evidence as question_evidence
+    from . import guide_website_assessment as website
 
     with reading() as db:
         row = current(db,request,source,edition)
         bound = bound_inventory(db,edition,inventory)
         found = coverage(db,row,bound['section'])
         index,reading_basis,limited = current_inputs(db,row,inventory,found)
+        if bound.get('website_scope_ready'):
+            found = [*found,*((item,specs) for item,specs,_ in website.packets(db,row,inventory))]
     basis = digest([str(inventory),RECIPE,ACCOUNTING_VERSION,found,reading_basis])
     if (offset and snapshot is None) or snapshot is not None and snapshot!=basis:
         raise HTTPException(409,'guide_observer_snapshot_changed')
     selected,size = [],0
     expires = (int(time.time())//WEBSITE_CAPABILITY_WINDOW+2)*WEBSITE_CAPABILITY_WINDOW if row['media_type']=='application/zip' else None
     for entry,specs in found[offset:offset+limit]:
-        item = account(entry,index,limited)
-        selectors=[*specs,*question_evidence(item)]
+        item = dict(entry) if entry['kind']==website.KIND else account(entry,index,limited)
+        selectors = specs if entry['kind']==website.KIND else [*specs,*question_evidence(item)]
         item['evidence']=[{'id':digest([entry['key'],spec]),**spec} for spec in selectors]
         signed = signed_item(request,row,inventory,basis,item,expires=expires)
         size += len(canonical(signed))+1
@@ -552,6 +556,15 @@ def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evi
             raise HTTPException(404, 'guide_observer_evidence_unknown')
         verify_receipt(db,edition,value)
         spec = value['evidence']
+        if spec.get('websiteItem'):
+            from .guide_website_assessment import read
+            if not value.get('expiresAt') or spec['websiteItem']!=item:
+                raise HTTPException(403,'guide_observer_evidence_capability_invalid')
+            data,mime,source_digest = read(db,row,inventory,item,spec)
+            return Response(data,media_type=mime,headers={'X-Evidence-Sha256':sha256(data).hexdigest(),
+                'X-Evidence-Source-Sha256':source_digest,'X-Evidence-Id':evidence_id,
+                'X-Evidence-Edition-Sha256':row['sha256'],'X-Evidence-Representation':spec['kind'],
+                'X-Evidence-Role':spec['role'],'X-Evidence-Page':str(spec['page'] or 0)})
         if (row['media_type']=='application/zip' and spec['kind']=='source-preview' and
                 'appearanceKey' not in spec and 'galleryProvenance' not in spec):
             raise HTTPException(409,'coverage_gallery_evidence_stale')

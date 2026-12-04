@@ -4,7 +4,7 @@ import json
 import re
 import unicodedata
 from uuid import UUID
-from . import historical_protocol, line_protocol
+from . import historical_protocol, line_protocol, website_assessment
 
 CONTRACT = 'rockingest.guide-proposal.v1'
 BROKER_PATH = '/guide-proposals/v1/propose'
@@ -23,7 +23,8 @@ VISUAL = frozenset(('appearance','physicalRock','attachment','panel','printedKey
 PDF_FIELDS = frozenset(('pdfName','pdfGrade','pdfDescription','pdfSourceOmission'))
 SEMANTIC = frozenset(('captionName','photoMembership','documentaryAttribution','panelHeading','printedKey',
                       'pdfName','pdfGrade','pdfDescription','pdfSourceOmission',*historical_protocol.FIELDS))
-FIELDS = frozenset((*FIELD_LABELS,*VISUAL,*SEMANTIC,'photoCaption','galleryTitle','sourceCoverage','pageLiteral',line_protocol.FIELD))
+FIELDS = frozenset((*FIELD_LABELS,*VISUAL,*SEMANTIC,'photoCaption','galleryTitle','sourceCoverage','pageLiteral',
+                    line_protocol.FIELD,*website_assessment.FIELDS))
 LOCATION = frozenset(('captureItemKey','accountingKey','column','label','line','byteSpan','box','printedLabel','language',
                        'entryLine','endLine','omission','companionItemKeys','companionTruncated','originalSha256'))
 TASKS = {
@@ -162,7 +163,9 @@ def request(value):
     elif 'originalSha256' in loc:
         raise ValueError('proposal_locator_invalid')
     refs = value['evidence']
-    if not isinstance(refs,list) or not 1<=len(refs)<=MAX_REFERENCES:
+    website = item['field'] in website_assessment.FIELDS
+    limit = website_assessment.MAX_REFS if website else MAX_REFERENCES
+    if not isinstance(refs,list) or not 1<=len(refs)<=limit:
         raise ValueError('proposal_evidence_limit')
     seen = set()
     for ref in refs:
@@ -177,12 +180,21 @@ def request(value):
                          or len({ref['snapshot'] for ref in refs})!=1):
         raise ValueError('proposal_line_scope_invalid' if item['field']==line_protocol.FIELD else
                          'proposal_numbered_visual_scope_invalid')
+    if website and (set(loc)!={'captureItemKey','accountingKey'} or
+                    {ref['itemKey'] for ref in refs}!={loc['captureItemKey']} or
+                    len({ref['snapshot'] for ref in refs})!=1 or 'retryOf' in value):
+        raise ValueError('proposal_website_assessment_scope_invalid')
     return item,refs
 
 
 def proposal_key(item, refs, *, legacy_historical=False):
     stable = {key:value for key,value in item.items() if key!='inventoryId'}
+    if item['field'] in website_assessment.FIELDS:
+        stable.pop('kind')
+        stable.pop('holdCode')
     identity = [CONTRACT,stable,sorted((ref['itemKey'],ref['evidenceId']) for ref in refs)]
+    if item['field'] in website_assessment.FIELDS:
+        identity.append(website_assessment.CONTRACT)
     if not legacy_historical and item['field'] in historical_protocol.FIELDS:
         from . import historical_native
         identity.append(historical_native.CONTRACT)

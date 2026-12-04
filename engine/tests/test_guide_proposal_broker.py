@@ -27,7 +27,7 @@ from PIL import Image
 
 from rockingest_engine import guide_capture_accounting, guide_literal_offer, guide_observer_evidence
 from rockingest_engine import guide_proposal_broker as broker
-from rockingest_guide_observer import historical_native, pdf_recheck, supervision
+from rockingest_guide_observer import historical_native, pdf_recheck, supervision, website_assessment as website
 from rockingest_guide_observer import proposal_protocol as protocol
 
 
@@ -641,6 +641,68 @@ class ProposalBroker(unittest.TestCase):
         self.assertNotIn('fixture.',response.text)
         with open(self.config['state'],'rb') as raw:
             self.assertNotIn(b'fixture.',raw.read())
+
+    def test_website_packet_requires_every_attested_role_and_never_issues_mark(self):
+        case={**SCOPE,'name':None,'number':None,'field':'websiteGuideMapImage',
+              'sourceLocation':{'captureItemKey':REF['itemKey'],'accountingKey':'4'*64}}
+        specs=[{'id':'1'*64,'kind':website.TEXT,'sha256':'5'*64,'page':1,'role':'publisherPage'},
+               {'id':'2'*64,'kind':website.MAP,'sha256':'6'*64,'page':None,'role':'linkedMap'},
+               {'id':'3'*64,'kind':website.IMAGE,'sha256':'7'*64,'page':1,'role':'publisherImage'}]
+        identity={key:case[key] for key in ('sourceId','editionId','editionSha256','inventoryId','section','field','name','number','place')}
+        manifest={**identity,'contract':website.CONTRACT,'complete':True,'scopeSha256':'8'*64,'originals':specs,'questionKey':'4'*64}
+        scope_id='9'*64
+        selectors={s['id']:s for s in [*specs,{'id':scope_id,'kind':website.MANIFEST,'sha256':'8'*64,
+                                             'page':None,'role':'inspectionScope'}]}
+        refs=[{**REF,'evidenceId':key} for key in selectors]
+        with BytesIO() as raw:
+            Image.new('RGB',(16,12),'green').save(raw,format='PNG')
+            photo=raw.getvalue()
+        calls=[]
+        changed=False
+        def reopen(source,edition,inventory,item,evidence,snapshot,capability):
+            spec=selectors[evidence]
+            role='differentRole' if changed and spec['kind']==website.IMAGE else spec['role']
+            content=photo if spec['kind']==website.IMAGE else protocol.canonical(manifest if evidence==scope_id else {'notes':'publisher source'})
+            return content,PageHeaders({'Content-Type':'image/png' if spec['kind']==website.IMAGE else 'application/json',
+                'X-Evidence-Source-Sha256':spec['sha256'],'X-Evidence-Edition-Sha256':SOURCE_SHA,
+                'X-Evidence-Representation':spec['kind'],'X-Evidence-Role':role,'X-Evidence-Page':str(spec['page'] or 0)})
+        def native(route,prompt,schema,images,config,identifier):
+            self.assertEqual(schema,website.schema(case['field']))
+            self.assertEqual(len(images),1)
+            if 'commissioning image' in prompt:
+                calls.append('canary')
+                answer={'observations':[{'evidenceId':'a'*64,'reading':'unresolved','detail':'112345'}]}
+            else:
+                calls.append('proposal')
+                answer={'observations':[{'evidenceId':s['id'],'reading':'other_source_image' if s['kind']==website.IMAGE
+                                         else 'context_only','detail':'Publisher evidence reviewed.'} for s in specs]}
+            return protocol.canonical(answer).decode(),{'input_tokens':20,'output_tokens':12}
+        with (patch.object(self,'evidence',side_effect=reopen),patch.object(broker,'native',side_effect=native),
+              patch.object(guide_literal_offer,'from_receipt',side_effect=AssertionError('mark path entered'))):
+            result = self.post({'contract':protocol.CONTRACT,'case':case,'evidence':refs[:-1]}).json()
+            self.assertEqual(result['status'],'website_assessment_scope_unavailable')
+            self.assertEqual(calls,[])
+            request={'contract':protocol.CONTRACT,'case':case,'evidence':refs}
+            result=self.post(request).json()
+            self.assertEqual(result['status'],'website_assessment_observed')
+            self.assertEqual(result['checks']['ownerRefusal'],'ai_absence_cannot_authorize_owner_mark')
+            self.assertNotIn('markedOffer',result)
+            self.assertEqual(self.post(request).json(),result)
+            changed=True
+            stale=self.post(request).json()
+            self.assertEqual(stale['status'],'evidence_changed_before_replay')
+            self.assertIsNone(stale['output'])
+            self.assertEqual(calls,['canary','proposal'])
+
+    def test_website_inspection_rejects_coordinate_and_wrong_media_claims(self):
+        manifest={'originals':[{'id':EVIDENCE,'kind':website.MAP}],'scopeSha256':'1'*64,'questionKey':'2'*64}
+        observation={'observations':[{'evidenceId':EVIDENCE,'reading':'applicable_map_image','detail':'A linked map.'}]}
+        result,checks=website.audit({'field':'websiteGuideMapImage'},observation,manifest)
+        self.assertIsNone(result)
+        self.assertEqual(checks['status'],'website_assessment_invalid_reading')
+        observation['observations'][0].update(reading='individual_position_evidence',detail='Position 38.794778, -9.490703')
+        result,_=website.audit({'field':'websiteLocation'},observation,manifest)
+        self.assertIsNone(result)
 
     def test_independent_canary_must_pass_and_vision_is_required(self):
         self.canary_answer={'code':'000000'}

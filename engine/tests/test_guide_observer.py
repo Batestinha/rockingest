@@ -87,7 +87,14 @@ class Q:
         elif 'SELECT i.section,i.inventory_id,i.updated_at' in sql:
             rows = [{'section':self.test.website_section,'inventory_id':INVENTORY,'updated_at':datetime.now(timezone.utc)}]
         elif 'octet_length(u.input' in sql:
-            rows = [{'section':self.test.website_section,'basis':'f'*64,'stage':3,'count':2,'bytes':1000}] if str(params[1])==INVENTORY else []
+            rows = [{'section':self.test.website_section,'basis':'f'*64,'stage':3,'count':2,'bytes':1000,
+                     'website_scope_ready':bool(self.test.assessment)}] if str(params[1])==INVENTORY else []
+        elif "AS sector_subject FROM source_import_sections" in sql and self.test.assessment:
+            rows = [self.test.assessment]
+        elif "input->'climb'->>'name' AS name" in sql and self.test.assessment:
+            rows = self.test.assessment['jobs']
+        elif sql.startswith('SELECT url,sha256,text,number FROM pages') and self.test.assessment:
+            rows = [self.test.assessment['page']]
         elif 'SELECT 1 FROM units' in sql:
             rows = [{'exists':1}] if str(params[0])==OLD else []
         elif 'SELECT 1 FROM source_import_sections' in sql:
@@ -127,6 +134,7 @@ class GuideObserverAPI(unittest.TestCase):
         self.website_sha = None
         self.website_section = 'Arches'
         self.companions = []
+        self.assessment = None
         self.capture_closed = self.inventoried = True
         self.text_sha = blobs.put(b'Corner 6A moves right\n')
         self.original = 'd'*64
@@ -449,6 +457,50 @@ class GuideObserverAPI(unittest.TestCase):
         self.assertEqual(rendition['galleryProvenance']['sourceUrl'],acquired)
         with Image.open(BytesIO(readback.content)) as shown:
             self.assertEqual((shown.format,shown.size),('JPEG',(16,12)))
+
+    def test_scoped_website_assessment_signs_exact_page_map_and_image_roles(self):
+        from test_guide_capture_coverage import SECTOR, original_capture
+        from rockingest_engine import guide_website_assessment as assessment, website_sector_capture
+        from rockingest_engine.db import digest
+        from rockingest_guide_observer import website_assessment
+
+        self.website_section = SECTOR
+        self.website_sha,_ = original_capture()
+        self.capture_closed = False
+        self.assertEqual(assessment.CONTRACT,website_assessment.CONTRACT)
+        text = 'Author’s sector description.'
+        html = blobs.put(b'<p>Author s sector description.</p>')
+        kml = blobs.put(b'<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Guide access</name>'
+                        b'<Placemark><name>Guide cliff</name><Point><coordinates>-8,40</coordinates></Point></Placemark>'
+                        b'</Document></kml>')
+        page = {'page':9,'url':SECTOR,'textSha256':sha256(text.encode()).hexdigest(),'sha256':html,'language':'pt',
+                'inventorySha256':'a'*64,'links':[{'kind':'view','point':[-8,40],'text':'Independent view'}]}
+        scope = {'schema':website_sector_capture.SCHEMA,'section':SECTOR,'complete':True,'holds':[],
+                 'originalSha256':self.website_sha,'pages':[page],'images':[{'sha256':self.crop,'url':SECTOR+'/original.png'}],
+                 'mapSha256':kml}
+        scope['evidenceSha256']=digest(scope)
+        self.assessment={'section':SECTOR,'capture':scope,'entries':[],'sector_subject':uid(20),
+                         'page':{'number':9,'url':SECTOR,'sha256':html,'text':text},
+                         'jobs':[{'element':'guidebook_map','name':'Arches','subjects':[uid(20)],'dependency':'d'*64,'pending':True}]}
+        url = self.section+f'/{INVENTORY}'
+        listing = self.get(url+'/coverage').json()
+        item = next(item for item in listing['items'] if item['kind']==assessment.KIND)
+        roles = {ref['role']:ref for ref in item['evidence']}
+        self.assertEqual(set(roles),{'publisherPage','linkedMap','publisherImage','inspectionScope'})
+        def reopen(role):
+            ref=roles[role]
+            return self.evidence(url+'/evidence/'+ref['id'],ref,item['key'],listing['snapshot'])
+        manifest=reopen('inspectionScope').json()
+        self.assertEqual(manifest['scopeSha256'],scope['evidenceSha256'])
+        replay=reopen('publisherPage')
+        self.assertEqual((replay.headers['X-Evidence-Role'],replay.headers['X-Evidence-Page']),('publisherPage','9'))
+        self.assertEqual(replay.json()['originalLinks'],page['links'])
+        self.assertEqual(reopen('linkedMap').json()['markers'][0]['name'],'Guide cliff')
+        self.assertEqual(reopen('publisherImage').headers['X-Evidence-Source-Sha256'],self.crop)
+        self.assessment['page']['text']='altered page text'
+        self.assertEqual(reopen('publisherPage').json()['error'],'website_assessment_page_stale')
+        self.assessment['jobs']=[]
+        self.assertEqual(reopen('publisherImage').json()['error'],'website_assessment_scope_stale')
 
 
     def test_importer_capture_modules_load_without_the_sidecar_package(self):

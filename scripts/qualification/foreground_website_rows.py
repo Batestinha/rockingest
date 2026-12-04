@@ -717,6 +717,7 @@ def run(args):
             authored_sources.append((proof,photo,photo_unit))
         unlocated = location_evidence(docs, photographed, linked_map,boulders=named_boulders,names=unnamed,
                                       observed=observed,authored=authored,checked_map=checked_map)
+        authored_by_route = {(rock['subsection'],number):rock for rock in authored for number in rock['rows']}
         context, sector_id = physical_context(db, version, page, unit, primary[1], counts,
                                               {entry["place"] for entry in readings["tableClimbs"]},photographed,named_boulders,observed,
                                               authored_sources)
@@ -803,8 +804,13 @@ def run(args):
             if proof := unnamed.get((entry["place"], entry["label"])):
                 unnamed_by_subject[subject] = proof
             table_grades[subject] = reading["fields"]["Grade"]
-            if scoped:=unlocated.get((entry["place"],entry["label"])):
+            reading_key = entry["place"],entry["label"]
+            scoped = unlocated.get(reading_key)
+            if scoped:
                 scoped.update(subjectId=subject,rockSubjectId=parent["sourceSubjectId"])
+            if capture_scope and (source_proof:=website_sector_capture.location_proof(
+                    capture_scope,entry,authored_by_route.get(reading_key),scoped,parent)):
+                inventory_by_key[key]['websiteLocationProof'] = source_proof
             for sheet in sheets.get((entry["place"],entry["label"]),[]):
                 if not sheet["grade"] or grade_key(sheet["grade"])==grade_key(table_grades[subject]):
                     continue

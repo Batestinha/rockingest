@@ -30,6 +30,7 @@ from climbing_ingest_worker.codex_environment import (
 from rockingest_guide_observer.__main__ import Feed, FeedError
 from rockingest_guide_observer import historical_native, historical_protocol, line_protocol, pdf_recheck
 from rockingest_guide_observer import proposal_protocol as protocol, supervision
+from rockingest_guide_observer import website_assessment as website
 
 from . import connection_health, guide_literal_offer, guide_pdf_description_derivation, guide_proposal_semantics, inference_capture
 from .subscription_client import openai_subscription
@@ -177,6 +178,7 @@ def acquire_evidence(config,case,refs):
     read = Feed(config['feedOrigin'],Path(config['feedTokenFile']),min(8,config['callSeconds']))
     result,images,skips = [],[],[]
     bundle_size = 0
+    website_field = case['field'] in website.FIELDS
     for ref in refs:
         try:
             raw,headers = read.evidence(case['sourceId'],case['editionId'],case['inventoryId'],ref['itemKey'],
@@ -191,7 +193,13 @@ def acquire_evidence(config,case,refs):
             skips.append({'evidenceId':ref['evidenceId'],'reason':'semantic_evidence_wrong_page_or_slot'})
             continue
         mime = headers.get_content_type()
-        kind,parts,attributes = protocol.representation(raw,mime)
+        representation = headers['X-Evidence-Representation']
+        website_data = None
+        if website_field and representation in (website.MANIFEST,website.TEXT,website.MAP):
+            website_data = strict_json(raw.decode()) if mime=='application/json' else None
+            kind,parts,attributes = ('websiteData',[],{})
+        else:
+            kind,parts,attributes = protocol.representation(raw,mime)
         location = case.get('sourceLocation',{})
         if case['field']=='pageLiteral' and kind=='pdfText':
             parts = (protocol.pdf_literal_part(raw,location) if
@@ -206,17 +214,22 @@ def acquire_evidence(config,case,refs):
             parts,selected = guide_proposal_semantics.selected_evidence(case,raw,kind,parts)
             if selected and location.get('captureItemKey')==ref['itemKey']:
                 attributes['selectedSemantic']=selected
-        if kind=='image' and (len(images)>=protocol.MAX_IMAGES or len(raw)>protocol.MAX_IMAGE_BYTES):
+        if kind=='image' and (len(images)>=(website.MAX_IMAGES if website_field else protocol.MAX_IMAGES) or len(raw)>protocol.MAX_IMAGE_BYTES):
             skips.append({'evidenceId':ref['evidenceId'],'reason':'proposal_image_budget'})
             continue
-        chars = sum(len(part['text']) for part in parts)
-        if bundle_size+chars>protocol.MAX_TEXT:
+        chars = len(raw) if website_data is not None else sum(len(part['text']) for part in parts)
+        if bundle_size+chars>(40_000 if website_field else protocol.MAX_TEXT):
             skips.append({'evidenceId':ref['evidenceId'],'reason':'proposal_text_budget'})
             continue
         bundle_size += chars
         item = {'evidenceId':ref['evidenceId'],'itemKey':ref['itemKey'],'readSha256':sha256(raw).hexdigest(),
-                'sourceSha256':headers['X-Evidence-Source-Sha256'],'representation':headers['X-Evidence-Representation'],
+                'sourceSha256':headers['X-Evidence-Source-Sha256'],'representation':representation,
                 'kind':kind,'parts':parts,'attributes':attributes}
+        if website_field:
+            page = headers.get('X-Evidence-Page','')
+            item.update(websiteRole=headers.get('X-Evidence-Role'),websitePage=int(page) or None if page.isdigit() else None)
+            if website_data is not None:
+                item['websiteData'] = website_data
         if kind=='pdfText' and item['representation']=='page-text' and pdf_recheck.scoped(case):
             item['nativePageText']=raw
         if kind=='image':
@@ -230,7 +243,7 @@ def acquire_evidence(config,case,refs):
                 continue
             images.append((mime,raw))
             item['attachment'] = len(images)
-        if kind in ('image',historical_protocol.KIND) or parts:
+        if kind in ('image',historical_protocol.KIND) or parts or isinstance(website_data,dict):
             result.append(item)
         else:
             skips.append({'evidenceId':ref['evidenceId'],'reason':'proposal_evidence_representation_empty'})
@@ -319,8 +332,11 @@ def call(db,config,job,route,prompt,schema,images,kind):
     return answer,meta
 
 
-def profile_route(route,line=False,historical=False):
-    if historical:
+def profile_route(route,line=False,historical=False,website_field=None):
+    if website_field:
+        key=protocol.digest([website.CONTRACT,route['route'],route['provider'],route['model'],
+                             website_field,website.PROMPT,website.schema(website_field)])
+    elif historical:
         key=protocol.digest([HISTORICAL_CANARY_VERSION,route['route'],route['provider'],route['model'],
                              historical_native.CONTRACT,historical_native.PROMPT,historical_native.SCHEMA])
     elif line:
@@ -404,8 +420,8 @@ def historical_canary_matches(value,expected):
 
 
 
-def canary(db,config,key,route,*,line=False,historical=False):
-    route=profile_route(route,line,historical)
+def canary(db,config,key,route,*,line=False,historical=False,website_field=None):
+    route=profile_route(route,line,historical,website_field)
     now = int(time())
     accepted = db.execute('SELECT id FROM canaries WHERE route=? AND expires>?',(route['route'],now)).fetchone()
     if accepted:
@@ -424,15 +440,23 @@ def canary(db,config,key,route,*,line=False,historical=False):
             ImageDraw.Draw(image).text((40,27),expected,fill='black',font_size=45)
             image.save(raw,format='PNG')
             fixture = raw.getvalue()
-        prompt='Read the six-digit code in the attached image. Return the code as JSON.'
-        schema=CANARY_SCHEMA
-        kind='canary'
+        if website_field:
+            prompt=('Read the six-digit code in the attached commissioning image. Return one observation with '
+                    'evidenceId '+('a'*64)+', reading unresolved, and the six digits alone as detail.')
+            schema=website.schema(website_field)
+            kind='website_assessment_canary'
+        else:
+            prompt='Read the six-digit code in the attached image. Return the code as JSON.'
+            schema=CANARY_SCHEMA
+            kind='canary'
     answer,receipt = call(db,config,key,route,prompt,schema,[('image/png',fixture)],kind)
     try:
         recognized = strict_json(answer)
     except (AgentError,ValueError,TypeError):
         recognized = None
-    if historical:
+    if website_field:
+        valid=recognized=={'observations':[{'evidenceId':'a'*64,'reading':'unresolved','detail':expected}]}
+    elif historical:
         valid=historical_canary_matches(recognized,historical_expected)
     elif line:
         valid=line_canary_matches(recognized,line_expected)
@@ -442,10 +466,11 @@ def canary(db,config,key,route,*,line=False,historical=False):
         with db:
             db.execute("""INSERT INTO route_wait VALUES(?,?) ON CONFLICT(route) DO UPDATE SET next_at=excluded.next_at""",
                        (route['route'],now+3600))
-        raise Refusal(503,'proposal_'+('historical' if historical else 'line' if line else 'vision')+'_canary_failed')
+        raise Refusal(503,'proposal_'+('website_assessment' if website_field else 'historical' if historical else 'line' if line else 'vision')+'_canary_failed')
     value = protocol.canonical({**receipt,'imageSha256':sha256(fixture).hexdigest(),'visionAndStructured':True,
                                 **({'lineContract':line_protocol.CONTRACT} if line else {}),
-                                **({'historicalContract':historical_native.CONTRACT} if historical else {})}).decode()
+                                **({'historicalContract':historical_native.CONTRACT} if historical else {}),
+                                **({'websiteContract':website.CONTRACT,'websiteField':website_field} if website_field else {})}).decode()
     with db:
         db.execute("""INSERT INTO canaries VALUES(?,?,?,?) ON CONFLICT(route) DO UPDATE SET expires=excluded.expires,
             id=excluded.id,receipt=excluded.receipt""",(route['route'],now+CANARY_SECONDS,receipt['attemptId'],value))
@@ -591,6 +616,9 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
     key = protocol.proposal_key(case,refs)
     line=case['field']==line_protocol.FIELD
     numbered_visual=case['field'] in historical_protocol.FIELDS
+    website_field=case['field'] if case['field'] in website.FIELDS else None
+    if website_field and (retry_of or recheck_of):
+        raise Refusal(409,'website_assessment_retry_not_available')
     if not _WORK.acquire(blocking=False):
         raise Refusal(429,'proposal_broker_busy')
     try:
@@ -619,10 +647,13 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                 reopened,skips=[],[]
                 if saved.get('evidence'):
                     reopened,_,skips = acquire_evidence(config,case,refs)
-                    if evidence_identity(reopened)!=evidence_identity(saved['evidence']):
+                    if (evidence_identity(reopened)!=evidence_identity(saved['evidence']) or
+                            website_field and (skips or not website.binding(case,reopened))):
                         return {**saved,'status':'evidence_changed_before_replay','skippedEvidence':skips,
-                                **({'output':None} if numbered_visual else {})}
-                if numbered_visual:
+                                **({'output':None} if numbered_visual or website_field else {}),
+                                **({'checks':{'ownerDisposition':'refused','ownerRefusal':'source_inspection_scope_changed'}}
+                                   if website_field else {})}
+                if numbered_visual or website_field:
                     return saved
                 prior_attempt = (saved.get('provider') or {}).get('attemptId')
                 prior_number = saved.get('structuredAttempt',1)
@@ -633,6 +664,11 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
             elif retry_of and not numbered_visual:
                 raise Refusal(409,'proposal_retry_predecessor_unavailable')
             records,images,skips = acquire_evidence(config,case,refs)
+            website_manifest=website.binding(case,records) if website_field and not skips else None
+            if website_field and not website_manifest:
+                return {'key':key,'status':'website_assessment_scope_unavailable','provider':None,
+                        'checks':{'ownerDisposition':'refused','ownerRefusal':'source_inspection_scope_unavailable'},
+                        'skippedEvidence':skips}
             if structured_attempt>1 and evidence_identity(records)!=evidence_identity(saved['evidence']):
                 return {**saved,'status':'evidence_changed_before_replay','skippedEvidence':skips}
             historical=historical_native.binding(case,records) if numbered_visual else None
@@ -651,11 +687,14 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
             if line and not binding:
                 return {'key':key,'status':'line_full_frame_or_caption_evidence_unavailable','provider':None,
                         'checks':{'linePending':True},'skippedEvidence':skips}
-            context = protocol.prompt_context(case,records)
+            context = website.context(case,website_manifest,records) if website_field else protocol.prompt_context(case,records)
             if binding:
                 context.pop('task',None)
                 context['lineEvidence']=binding
-            if historical:
+            if website_field:
+                instructions=website.PROMPT
+                schema=website.schema(website_field)
+            elif historical:
                 context.pop('task',None)
                 context['visualQuestion']=historical
                 instructions=historical_native.PROMPT
@@ -672,7 +711,7 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
             available = routing(commissioned(config,time()),key)
             rested = {row['route'] for row in db.execute('SELECT route FROM route_wait WHERE next_at>?',(now,))}
             available = [route for route in available if
-                         profile_route(route,line,numbered_visual)['route'] not in rested][:MAX_ROUTE_TRIES]
+                         profile_route(route,line,numbered_visual,website_field)['route'] not in rested][:MAX_ROUTE_TRIES]
             if not available:
                 raise Refusal(503,'proposal_commissioned_route_unavailable')
             input_sha = protocol.digest([context,[(d['evidenceId'],d['readSha256']) for d in records]])
@@ -687,9 +726,10 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
             reviewed=[]
             started=False
             for route in available:
-                active=profile_route(route,line,numbered_visual)
+                active=profile_route(route,line,numbered_visual,website_field)
                 try:
-                    canary_id = canary(db,config,key,route,line=line,historical=numbered_visual)
+                    route_options={'website_field':website_field} if website_field else {}
+                    canary_id = canary(db,config,key,route,line=line,historical=numbered_visual,**route_options)
                     if numbered_visual and not started:
                         # Keep the legacy result authoritative until a compatible canary passes.
                         begin_job()
@@ -698,9 +738,23 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                 except Refusal as error:
                     failures.append({'route':active['route'],'reason':error.reason})
                     continue
-                answer,checks = validated_answer(raw,records,structured_attempt,line=line,
-                                                historical_field=case['field'] if numbered_visual else None)
-                if checks:
+                if website_field:
+                    try:
+                        answer,checks = website.audit(case,strict_json(raw),website_manifest)
+                    except (AgentError,ValueError,TypeError):
+                        answer,checks = None,{'status':'website_assessment_invalid_reading','retryable':False}
+                    if not answer:
+                        checks.update(ownerDisposition='refused',ownerRefusal='source_inspection_incomplete')
+                    reopened,_,fresh_skips = acquire_evidence(config,case,refs)
+                    if (fresh_skips or not website.binding(case,reopened) or
+                            evidence_identity(reopened)!=evidence_identity(records)):
+                        answer,checks = None,{'status':'evidence_changed_before_audit','ownerDisposition':'refused',
+                                             'ownerRefusal':'source_inspection_scope_changed'}
+                        skips.extend(fresh_skips)
+                else:
+                    answer,checks = validated_answer(raw,records,structured_attempt,line=line,
+                                                    historical_field=case['field'] if numbered_visual else None)
+                if checks and not website_field:
                     if line or numbered_visual:
                         checks={**checks,'linePending':True}
                     if numbered_visual:
@@ -709,7 +763,7 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                                 rejectedReading=checks['submitted'],structuredAttempt=structured_attempt)
                     with db:
                         db.execute('UPDATE calls SET receipt=? WHERE id=?',(protocol.canonical(meta).decode(),meta['attemptId']))
-                else:
+                elif not website_field:
                     # Check the durable bytes and owner/import cut again after inference.
                     reopened,_,fresh_skips = acquire_evidence(config,case,refs)
                     if evidence_identity(reopened)!=evidence_identity(records):
@@ -731,7 +785,8 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                         reviewed=reopened
                 receipt = {'key':key,'status':checks['status'],'output':answer,'checks':checks,'inputSha256':input_sha,
                            'structuredAttempt':structured_attempt,
-                           'evidence':[ {k:r[k] for k in ('evidenceId','itemKey','readSha256','sourceSha256','representation','readFrame') if k in r}
+                           'evidence':[ {k:r[k] for k in ('evidenceId','itemKey','readSha256','sourceSha256','representation',
+                                                        'readFrame','websiteRole','websitePage') if k in r}
                                         for r in records],'skippedEvidence':skips,'provider':{**meta,'canaryId':canary_id}}
                 break
             if receipt is None:
@@ -743,6 +798,8 @@ def run_proposal(config,case,refs,retry_of=None,recheck_of=None):
                 receipt['historicalStrategy']=historical_native.CONTRACT
                 if upgrade:
                     receipt['historicalUpgrade']=upgrade
+            if website_field:
+                receipt['websiteAssessment']=website.CONTRACT
             receipt['attempts'] = [json.loads(row['receipt']) if row['receipt'] else
                                    {'attemptId':row['id'],'kind':row['kind'],'status':'unconfirmed'}
                                    for row in db.execute('SELECT * FROM calls WHERE job=? ORDER BY started,id',(key,))]
@@ -786,7 +843,7 @@ def serve_proposal(config,case,refs,retry_of,recheck_of,runtime):
             attestable=result
             if derived:=result.get('sourceDerivation'):
                 attestable={**result,'status':derived['checks']['status'],'output':derived['output'],'checks':derived['checks']}
-            if offer:=guide_literal_offer.from_receipt(case,attestable):
+            if case['field'] not in website.FIELDS and (offer:=guide_literal_offer.from_receipt(case,attestable)):
                 result={**result,'markedOffer':offer}
             status = result['status']
             return result
@@ -850,6 +907,7 @@ def main():
     selection=parser.add_mutually_exclusive_group()
     selection.add_argument('--line',action='store_true',help='Commission the independent line geometry schema and image canary')
     selection.add_argument('--historical',action='store_true',help='Commission the numbered historical image schema')
+    selection.add_argument('--website-assessment',choices=tuple(website.FIELDS),help='Commission one read-only website assessment schema')
     options = parser.parse_args()
     os.umask(0o077)
     config = configuration()
@@ -902,7 +960,9 @@ def run_canary_cli(config,options):
     with closing(db_state(config)) as db:
         for route in routing(commissioned(config,time()),'0'*64):
             try:
-                identifier = canary(db,config,'commissioning',route,line=options.line,historical=options.historical)
+                field=getattr(options,'website_assessment',None)
+                identifier = canary(db,config,'commissioning',route,line=options.line,historical=options.historical,
+                                    **({'website_field':field} if field else {}))
                 checked.append({'provider':route['provider'],'model':route['model'],'canaryId':identifier})
                 if not options.sweep:
                     break
