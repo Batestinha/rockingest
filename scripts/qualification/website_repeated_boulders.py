@@ -189,12 +189,12 @@ def observe(rgb, reading, roster):
 def independent_view(a, b):
     if a["originalSha256"]==b["originalSha256"] or (a["crossings"] and b["crossings"]):
         return False
-    def anchor_vector(view):
+    def anchor_spacing(view):
         foot,upper = view["numerals"]
         displacement = np.asarray([upper["x"]-foot["x"],upper["y"]-foot["y"]])*view["pixels"]
-        return displacement/np.mean([foot["radiusPixels"],upper["radiusPixels"]])
-    # A translated or resized copy can move both marks without providing a different view.
-    return bool(np.linalg.norm(anchor_vector(a)-anchor_vector(b))>2)
+        return np.linalg.norm(displacement)/np.mean([foot["radiusPixels"],upper["radiusPixels"]])
+    # Moving, rotating or uniformly resizing the same overlay preserves spacing in numeral radii.
+    return bool(abs(anchor_spacing(a)-anchor_spacing(b))>2)
 
 
 def recover_repeated_boulders(entries, plates, original_rgb):

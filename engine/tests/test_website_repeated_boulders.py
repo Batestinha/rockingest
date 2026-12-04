@@ -19,7 +19,7 @@ from website_boulder_exits import recover_common_exits
 from website_entry_inventory import inventory_rows, record_traces
 from website_photo_sources import matched_views, visual_fields
 from website_plate_evidence import refine_plates
-from website_repeated_boulders import between_numbers, recover_repeated_boulders
+from website_repeated_boulders import between_numbers, independent_view, recover_repeated_boulders
 
 
 PRIMARY = "https://publisher.test/en/rock"
@@ -39,17 +39,19 @@ def specimens(mode=None, *, label="64", grade="Proj."):
     plates,originals = {},{}
     for slot,shift in ((1,0),(2,54)):
         upper_shift = 0 if slot==1 or mode=="translated_copy" else 35
-        upper = (167-upper_shift,234)
+        upper = (167-upper_shift,234-upper_shift)
         rgb = np.full((height,width,3),92,np.uint8)
         branches = [
             [(180,474),(180,430),(195,386),(224,340),(230,306)],
-            [(230,306),(185-upper_shift,258),upper,(144-upper_shift,191),(124-upper_shift,113)],
+            [(230,306),(185-upper_shift,258-upper_shift//2),upper,(144-upper_shift,191-upper_shift),
+             (124-upper_shift,113-upper_shift)],
             [(230,306),(277,263),(301,207)],
         ]
         if mode=="foot_interior":
             branches.append([(180,474),(176,522)])
         if mode=="competing_exit":
-            branches.append([(147-upper_shift,196),(196-upper_shift,151),(216-upper_shift,101)])
+            branches.append([(147-upper_shift,196-upper_shift),(196-upper_shift,151-upper_shift),
+                             (216-upper_shift,101-upper_shift)])
         for branch in branches:
             cv2.polylines(rgb,[np.asarray(branch)+[shift,0]],False,paint,6)
         if mode=="disconnected":
@@ -151,6 +153,13 @@ class RepeatedBoulderRulesTests(unittest.TestCase):
         neighbours = {point:[i for i,path in edges.items() if point in path]
                       for point in (foot,branch,left,right,upper)}
         self.assertEqual(between_numbers(edges,neighbours,foot,upper,10),(None,"competing_paths_between_numbers"))
+
+    def test_rotated_copy_does_not_provide_independent_crossing_evidence(self):
+        first = {"originalSha256":"a"*64,"pixels":[500,500],"crossings":[],
+                 "numerals":[{"x":.3,"y":.8,"radiusPixels":10},{"x":.4,"y":.4,"radiusPixels":10}]}
+        rotated = {"originalSha256":"b"*64,"pixels":[600,600],"crossings":[],
+                   "numerals":[{"x":.6,"y":.6,"radiusPixels":12},{"x":.2,"y":.5,"radiusPixels":12}]}
+        self.assertFalse(independent_view(first,rotated))
 
     def test_partial_project_annotation_requires_two_agreeing_original_reads(self):
         from website_plate_evidence import project_annotation
@@ -298,12 +307,21 @@ class OriginalRepeatedBoulderTests(unittest.TestCase):
                                 for v in plates[slot]["reading"]["sourceHolds"]))
         for slot,plate in plates.items():
             self.assertEqual([v for v in plate["reading"]["lines"] if v["label"]!=number],before[slot]["reading"]["lines"])
-        inventory = [r for r in inventory_rows(rows,primary) if r["place"]==place and r["number"]==number]
+        inventory = [r for r in inventory_rows(rows,primary) if r["place"]==place and r["number"] in (number,"3")]
+        subjects = {(r["place"],r["number"],r["name"]):r["number"] for r in inventory}
         with (patch("website_entry_inventory.source_appearances.absent",return_value="absence") as absent,
               patch("website_entry_inventory.source_appearances.trace",return_value="trace") as trace):
-            record_traces(None,"edition",inventory,plates,bindings,{(place,number,entry["name"]):number})
-        self.assertEqual((trace.call_count,absent.call_count),(2,1))
-        self.assertEqual([v["trace"] for v in inventory[0]["appearances"]],["verified","verified","absent"])
+            record_traces(None,"edition",inventory,plates,bindings,subjects)
+        measured,unresolved = (next(r["appearances"] for r in inventory if r["number"]==label) for label in (number,"3"))
+        self.assertEqual((trace.call_count,absent.call_count),(4,2))
+        self.assertEqual([v["trace"] for v in measured],["verified","verified","absent"])
+        self.assertEqual([v["trace"] for v in unresolved],["blocked","blocked","absent"])
+        for appearance in unresolved[:2]:
+            hold, = [v for v in appearance["issues"] if v["code"]=="repeated_boulder_lower_number_is_not_a_foot"]
+            self.assertEqual(hold["originalSha256"],appearance["originalSha256"])
+            self.assertEqual(len(hold["numberCentres"]),2)
+            self.assertNotIn("foot",hold)
+        self.assertEqual([call.args[4] for call in trace.call_args_list if call.args[3]["number"]=="3"],[None,None])
         for slot in (9,10):
             self.check_cleanup(original_bytes[slot],before[slot],plates[slot],number)
 
