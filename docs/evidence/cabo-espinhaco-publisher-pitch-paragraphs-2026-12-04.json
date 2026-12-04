@@ -1,0 +1,56 @@
+{
+  "baseline": "a45af6fc3a1511ea07e52958446911520c8168b4",
+  "candidate": "02816336569cfcdfec5a7d8cea756a518c297c2d",
+  "archiveSha256": "b563674fb2bfa80cc86bd856879434829da6a45760373dd9f94e11aac975d12d",
+  "publisherPdfSha256": "bc7383038952240506d094942fbffb6cb6398507d3af973b9c5008a257c4a24b",
+  "sourcePages": 6,
+  "bytes": 107992,
+  "publisherRecordLinks": {
+    "en": 24,
+    "pt": 24
+  },
+  "scope": "Fresh ordinary multipart archive upload, source registry, separate durable database and repeat upload on both revisions. The receiver accepted all archive bytes. Downstream catalogue delivery was unavailable on both arms.",
+  "actualWebCaptureTest": "The implementation suite also tested ordinary sealing with an HTTP-transport replay of recorded publisher PDF bytes. The separately run parent comparison here starts with the sealed bytes supplied through /uploads.",
+  "sourceResults": {
+    "identified": 102,
+    "previousChapters": 0,
+    "chapters": 21,
+    "direct": 10,
+    "indirect": 11,
+    "sourceBoundPitchParagraphs": 69,
+    "originalCitedLines": 181,
+    "independentlyComparedPitchParagraphs": 19,
+    "modelCalls": 0,
+    "deliveryReceipts": 0
+  },
+  "separatelyVerified": {
+    "Cavalgar o tigre": "P4 specified an 8 m left traverse. P5 specified straight up, left to the arête and a slab finish. The wide image supports an initial upward direction. Neither view has a confirmed route to the final station.",
+    "Kamikaze": "P4 shares the final pitch with Mancha Branca.",
+    "Tás-me cegando": "P2 shares part of Kamikaze. At the dike the two lines separate. The suggested belay gear on P1 and the join after P3 describe different relationships.",
+    "Cuba livre (variante)": "The pitch summary said 7a+ and the P1 paragraph said 7b+. The P3 paragraph named Miradouro V+, Espuma Branca 6b and Telefuncken 7b."
+  },
+  "openReadings": {
+    "Tomatada5": "The original page 2 line 5 describes a combined first and second pitch shared with Transatlântica. Expected ordinals 1 and 2 have no separate importer reading.",
+    "JoinsAndStations": "The linked excerpts preserve the exact text. The importer has no structured relation for the common start of #2, its P2/P3 joins, the P1 shared belay of #3, or the after-pitch join of #6."
+  },
+  "replay": {
+    "base": {
+      "sameRevisions": 2431,
+      "sameTraceRequirements": 172
+    },
+    "candidate": {
+      "sameRevisions": 2431,
+      "sameTraceRequirements": 172
+    }
+  },
+  "limits": "Only the identified route clauses and source coordinates were compared here. The candidate does not yet publish these excerpts as independently verified Rockexplorer pitch fields. The original source includes additional combined pitches and relationships.",
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-publisher-pitch-paragraphs-2026-12-04.tar.gz",
+    "sha256": "a68455c16e105ab22ef81e50268ca6a39ff435b90b62fb7221187058cc5e3b38",
+    "bytes": 22988407,
+    "members": 28,
+    "memberManifestSha256": "a95a136e06e9deff49367ed109a90bb0c798edb5c4d65e8533714f0227bbc850",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}

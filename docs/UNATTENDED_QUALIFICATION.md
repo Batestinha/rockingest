@@ -139,6 +139,22 @@ cliff’s unrelated 34. This comparison ended before delivery. Repeating the
 upload preserved all 198 trace requirements and 2,483 fact revisions.
 [Originals, measured paths, negative control and repeat upload](evidence/cabo-espinhaco-four-wide-perdido-lines-2026-12-04.json).
 
+The publisher linked a six-page pitch guide from 24 Espinhaço catalogue
+records in each language. An ordinary archive upload containing the PDF
+produced 21 route chapters and 69 pitch paragraphs. Ten chapters had their
+own catalogue link. Eleven matched their printed number and name within the
+same independently identified sector. All 181 cited text lines matched the
+original page coordinates. Nineteen pitch paragraphs on five routes also
+matched the independent reading word for word. The earlier reader produced
+zero chapters from the same upload.
+
+The PDF narrowed the initial ascent on Cavalgar o tigre's fifth pitch.
+Both photo views still needed a verified finish. Tomatada's combined first
+and second pitches were missing from the reading. Several joins and shared
+belays survived only in the quoted descriptions. The comparison ended at
+source reading, before Rockexplorer delivery.
+[Linked PDF, original panoramas, source citations and ordinary uploads](evidence/cabo-espinhaco-publisher-pitch-paragraphs-2026-12-04.json).
+
 The managed Baía trial on December 3 recovered the unacknowledged 71st
 Rockexplorer delivery. The service manager replaced the killed worker. Its
 new process acknowledged the same owner revision 2.03 seconds after reentry.
