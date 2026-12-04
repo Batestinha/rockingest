@@ -41,6 +41,12 @@ TRAVEL_UNIT = (r'(?<![^\W\d_])(?:min(?:s?|utes?|utos?)|seconds?|segundos?|hours?
 TRAVEL_ORIGIN = r'\b(?:from|away|outside|beyond|desde|de|dos?|das?|del|a partir de|até|hasta)\b'
 TRAVEL_CLUE = re.compile(rf'(?:{TRAVEL_UNIT}\.?\s+{TRAVEL_ORIGIN}|{TRAVEL_ORIGIN}.{{1,60}}{TRAVEL_UNIT})',re.I)
 QUALIFIED_HEADING = re.compile(r'\s+[-–—]\s+|[;:|()]')
+# Only the standalone area/sector labels use this grammar. Table columns
+# already assign a role, and their climbing names and notes have their own rules.
+NAME_PARTICLES = frozenset('a al à and au aux d da das de del des di do dos du e el et i la las le les los of o the y'.split())
+HEADING_CLAUSE = re.compile(
+    r'\b(?:is|are|was|were|has|have|had|can|must|should|will|shall|é|são|está|estão|es|son|hay)\s+\S+|'
+    r'\bse\s+(?:chega\w*|accede\w*|llega\w*|encontra\w*)\b',re.I)
 NOTE_WORDS = frozenset('sit seated stand standing low crouch start starts finish topout top out left right edge wall face slab arete arête corner mantle compression traverse overhang lip direct from on the high heel hook feet match middle central sloper jug ledge'.split())
 SAFE_FONTS = {f'Helvetica{s}' for s in ('','-Bold','-Oblique','-BoldOblique')} | {
     f'Courier{s}' for s in ('','-Bold','-Oblique','-BoldOblique')} | {
@@ -58,19 +64,34 @@ EXPECTED = {'photograph':'rock photograph','location':'measured or estimated pos
             ACCESS:'parking, approach directions or connection from a parking origin to this sector'}
 
 
+def place_label(text):
+    """A standalone title is a bounded proper label or remains unaccounted source prose."""
+    if not plain(text) or HEADING_CLAUSE.search(text,text.find(' ')+1):
+        return False
+    labels = [word.strip("'’") for word in re.split(r"[ \-–]+",text)]
+    def named(word):
+        return word[0].isupper() or (len(word)>2 and word[:2] in ("d'","d’","l'","l’") and word[2].isupper())
+    return bool(labels and all(labels) and len(labels)<=12 and named(labels[-1]) and
+                all(named(word) or word in NAME_PARTICLES for word in labels))
+
+
 def access_clue(pages):
     """Potential access wording in any native source role, including titles and table cells."""
     for page in pages[:MAX_PAGES]:
         lines=[line.strip() for line in page['text'].splitlines() if line.strip()]
         for line in lines:
             match=ACCESS_CLUE.search(line) or TRAVEL_CLUE.search(line)
+            code='lettered_pdf_access_clue_unresolved'
             if not match and len(lines)==1:
                 # The text-only heading grammar does not interpret qualifiers.
                 # Keep any such statement as context still needing a reading.
                 match=QUALIFIED_HEADING.search(line)
-            if match:
-                start=max(0,match.start()-80)
-                return {'code':'lettered_pdf_access_clue_unresolved','page':page['number'],'pageId':str(page['id']),
+                title=line[5:] if page['number']==1 and line.startswith('AREA ') else line
+                if not match and not place_label(title):
+                    code='lettered_pdf_access_heading_unaccounted'
+            if match or code=='lettered_pdf_access_heading_unaccounted':
+                start=max(0,match.start()-80) if match else 0
+                return {'code':code,'page':page['number'],'pageId':str(page['id']),
                         'textSha256':sha256(page['text'].encode()).hexdigest(),'quote':line[start:start+200]}
     return None
 

@@ -5,7 +5,7 @@ import unittest
 
 from test_lettered_boulder_pdf import read, small_pdf
 from lettered_boulder_pdf import secondary_pages
-from lettered_pdf_absence import ACCESS, assess, examine, sector_access_omission
+from lettered_pdf_absence import ACCESS, assess, examine, place_label, sector_access_omission
 
 
 TITLE = [(43,744,'AREA Orchard Basin')]
@@ -16,6 +16,29 @@ TABLE = [(69,714,'Boulder 72'), (62,650,'Name'),(295,650,'Grade'),(393,650,'Lett
 
 
 class ExhaustiveTextEvidence(unittest.TestCase):
+    def test_standalone_role_accepts_proper_labels_and_holds_prose(self):
+        for heading in ("Sierra de la Luna","Serra da Estrela","Col du Vent","Côte d’Azur",
+                        "la Gorge du Loup","Upper Orchard","Granite Steps East"):
+            self.assertTrue(place_label(heading),heading)
+        for heading in ("Granite Steps is reached through the village","Granite Steps Is Reached Through The Village",
+                        "Approaching through olive groves","Village You Can See From Here","Pared se llega desde la aldea"):
+            self.assertFalse(place_label(heading),heading)
+        with TemporaryDirectory(prefix='lettered-heading-test-') as folder:
+            path=Path(folder)/'survey.pdf'
+            for name,hold in (("Granite Steps is reached through the village",True),("Sierra de la Luna",False)):
+                with self.subTest(heading=name):
+                    path.write_bytes(small_pdf([TITLE,[(39,747,name)],TABLE]))
+                    reading,_=read(path)
+                    self.assertEqual(len(reading['problems']),2)
+                    if hold:
+                        finding=reading['letteredAccessHold']
+                        self.assertEqual((finding['code'],finding['page'],finding['quote']),
+                                         ('lettered_pdf_access_heading_unaccounted',2,name))
+                        self.assertEqual(finding['originalSha256'],sha256(path.read_bytes()).hexdigest())
+                    else:
+                        self.assertNotIn('letteredAccessHold',reading)
+                        self.assertEqual(reading['letteredTextEvidence']['accessCoverage'],{'status':'NO_ACCESS_CLUE'})
+
     def test_existing_sector_access_and_unfinished_connections_cannot_use_whole_source_absence(self):
         sector={'id':'sector','fields':{'kind':'SECTOR'}}
         candidate={'_letteredTextOnly':True,'records':[sector],

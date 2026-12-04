@@ -596,6 +596,20 @@ def run(args):
                                                                    "originalSha256":args.sha256})
         else:
             report["context"]=prepare_context(args.pdf,version,observations)
+        if reader_basis and not args.deliver_climb and before["heads"] and report["context"].get("accessHold"):
+            from rockingest_engine import pdf_access_correction
+            phase="correct contradicted source access omission"
+            with connect() as db:
+                correction=pdf_access_correction.queue(db,version,before,report["context"]["accessHold"])
+            report["sourceAccessCorrection"]=correction
+            if correction["queued"]:
+                selected={item["climbId"]:item["assemblyId"] for item in correction["queued"].values()}
+                corrected=deliver(version["id"],climb_ids=selected,current=selected)
+                correction["delivery"]=corrected
+                if corrected["refusals"]:
+                    report["delivery"]=corrected
+                    raise RuntimeError("source_access_correction_pending")
+                before=climb_assembly.snapshot(args.source_id)
         phase = "prepare original and cleaned assets at RockDB"
         report["media"]=prepare_assets(args.version_id)
         phase = "assemble approved source observations"

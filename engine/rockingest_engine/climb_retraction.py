@@ -520,7 +520,11 @@ def is_retraction(db, assembly_id):
 def verify(db, row, candidate):
     """At seal: the queued payload is still exactly its base delivery minus values that are still held."""
     from .climb_assembly import EvidenceChanged
+    from . import pdf_access_correction
     retraction = candidate['retraction']
+    if retraction.get('policy')==pdf_access_correction.POLICY:
+        pdf_access_correction.verify(db,row,candidate)
+        return
     base = db.execute("SELECT payload FROM climb_outbox WHERE id=%s AND state='delivered'", (retraction['baseOutboxId'],)).fetchone()
     if not base or str(base['payload']['revisionId']) != retraction['baseRevisionId']:
         raise EvidenceChanged('retraction_base')

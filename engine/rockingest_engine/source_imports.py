@@ -30,6 +30,7 @@ SHARED_MODULES=('rockingest_engine.source_readers','rockingest_engine.source_app
     'rockingest_engine.climb_assessment','rockingest_engine.climb_omission_evidence','rockingest_engine.climb_preparation',
     'foreground_delivery','foreground_verified_text','foreground_media','numbered_photo_lines','dashed_line_graph')
 PDF_MODULES=('rockingest_engine.source_pdf_reader','rockingest_engine.climb_pdf_resume','rockingest_engine.pdf_source_coverage',
+    'rockingest_engine.pdf_access_correction',
     'foreground_boulder_guide','numbered_boulder_pdf',
     'lettered_boulder_pdf','lettered_pdf_absence','shared_route_sections','numbered_guide_map','rockingest_engine.pdf_map_ocr','foreground_context','foreground_pdf_inventory','source_route_graph')
 WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','website_photo_sources','website_composite_panels','website_composite_strokes',
@@ -53,8 +54,11 @@ def reader_revision(media_type):
     from hashlib import file_digest
     with BUNDLE.open('rb') as stream:
         compiler=file_digest(stream,'sha256').hexdigest()
-    specific=PDF_MODULES if media_type=='application/pdf' else WEB_MODULES
-    return digest([compiler,module_revision(SHARED_MODULES+specific)])
+    if media_type!='application/pdf':
+        return digest([compiler,module_revision(SHARED_MODULES+WEB_MODULES)])
+    with BUNDLE.with_name('pdf-grade-projection.mjs').open('rb') as stream:
+        projection=file_digest(stream,'sha256').hexdigest()
+    return digest([compiler,module_revision(SHARED_MODULES+PDF_MODULES),projection])
 
 
 @lru_cache(maxsize=8)
