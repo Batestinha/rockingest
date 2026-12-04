@@ -198,7 +198,8 @@ class NamedExitTests(unittest.TestCase):
             reading=json.loads((root/f"reading-{slot}.json").read_bytes())
             plates[slot]={"reading":reading,"gallery":{"caption":reading["caption"],"slug":reading["slug"]}}
         incumbents={slot:p["reading"]["lines"][:] for slot,p in plates.items()}
-        self.assertEqual(refine_named_exits(entries,plates,rgb),[6,7])
+        without_companion=[e for e in entries if not (e['label']=='15' and e['place']=='Espinhaço')]
+        self.assertEqual(refine_named_exits(without_companion,plates,rgb),[6,7])
         expected={6:([5292.5,2644.5],[4818.5,1995],[4698,1181.5]),7:([3530.5,2744],[2956,1633.5],[2775,329.5])}
         measured=[]
         for slot,plate in plates.items():

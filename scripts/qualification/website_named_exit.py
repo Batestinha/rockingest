@@ -11,6 +11,7 @@ from numbered_web_photo import glyph_bitmap, verified_number
 from rockingest_engine.web_sector_reading import normalized
 from solid_web_lines import dense_path
 from website_description_sheets import words
+from website_disc_occlusion import occluding_discs, photographed_free_grade
 from website_pitch_topo import ink_graph, pitch_grades, segment_options, station_rings
 from website_panorama import paint_core, source_ink
 from website_swatch_numbers import placed_disc, same_disc
@@ -168,7 +169,7 @@ def station_at(rgb, swatch, guess, radius):
             "rimSupport":round(float(rim[i,j]),3),"eyeSupport":round(float(eyes[i,j]),3)}
 
 
-def native_route(rgb, reading, foot, interior, partner, grades):
+def native_route(rgb, reading, foot, interior, partner, grades, *, family=None):
     """Measure same-pigment spans between original source marks and stations."""
     colour=foot["colour"]
     swatch=foot["swatch"]
@@ -237,15 +238,16 @@ def native_route(rgb, reading, foot, interior, partner, grades):
         matched=[index for index,ring in enumerate(rings) if np.linalg.norm(np.asarray(ring[:2])-local(point))<=.54*local_radius]
         return matched[0] if len(matched)==1 else None
 
-    def observed(path,start,end):
+    def observed(path,start,end,cover=None):
         length=len(path)
         x,y=path.T
         strong=distances[y,x]<=1.43
         bounded=(np.linalg.norm(path-nodes[start][:2],axis=1)<=nodes[start][2]+2) | (
                  np.linalg.norm(path-nodes[end][:2],axis=1)<=nodes[end][2]+2)
-        missing=np.flatnonzero(~(strong|bounded))
+        accounted=strong|bounded if cover is None else strong|bounded|cover[y,x]
+        missing=np.flatnonzero(~accounted)
         gaps=np.split(missing,np.flatnonzero(np.diff(missing)>1)+1)
-        return (length>=5*local_radius and strong.mean()>=.82 and
+        return (length>=5*local_radius and (strong if cover is None else strong|cover[y,x]).mean()>=.82 and
                 len(missing)<=.12*length and max(map(len,gaps))<=max(3,.55*local_radius))
 
     def passes_station(path, start, end):
@@ -309,14 +311,48 @@ def native_route(rgb, reading, foot, interior, partner, grades):
     points=[lower,*sorted(initial[1:],key=lambda i:-nodes[i][1]),shared]
     if any(nodes[a][1]<=nodes[b][1] for a,b in zip(points,points[1:])):
         return evidence,"named_exit_intermediate_numeral_order_unverified"
-    segments=[]
-    broken=[]
-    for a,b in zip(points,points[1:]):
-        path,ambiguous=direct_leg(net,a,b)
-        if (path is None or ambiguous or not observed(path,a,b) or passes_station(path,a,b)):
-            broken.append({"from":native(nodes[a][:2]),"to":native(nodes[b][:2]),"ambiguous":ambiguous})
-        else:
-            segments.append(path)
+    def intermediate(graph, cover=None):
+        pieces,gaps=[],[]
+        for a,b in zip(points,points[1:]):
+            path,ambiguous=direct_leg(graph,a,b)
+            if path is None or ambiguous or not observed(path,a,b,cover) or passes_station(path,a,b):
+                gaps.append({"from":native(nodes[a][:2]),"to":native(nodes[b][:2]),"ambiguous":ambiguous})
+            else:
+                pieces.append(path)
+        return pieces,gaps
+
+    segments,broken=intermediate(net)
+    occlusion=None
+    if broken and family and not any(gap["ambiguous"] for gap in broken):
+        try:
+            candidates=occluding_discs(rgb,reduced,lo,scale,radius,colour,reading["panorama"]["pigments"],
+                                       reading["marks"],family)
+        except TimeoutExpired:
+            return evidence,"named_exit_foreign_disc_ocr_timeout"
+        repaired=[]
+        for candidate in candidates:
+            endpoints=[local(rim["rim"]) for rim in candidate["strokeRims"]]
+            midpoint=np.mean(endpoints,axis=0)
+            cover=np.zeros(paint.shape,np.uint8)
+            cv2.line(cover,tuple(np.rint(endpoints[0]).astype(int)),tuple(np.rint(endpoints[1]).astype(int)),1,2)
+            cover=cover!=0
+            graph=ink_graph(reduced,colour,discs,printing=printing,observed_ink=paint|cover,
+                            observed_overprint=overprint,stations=rings)
+            if not graph:
+                continue
+            pieces,gaps=intermediate(graph,cover)
+            if gaps or not any(
+                np.linalg.norm(path-midpoint,axis=1).min()<=2 and
+                all(np.linalg.norm(path-rim,axis=1).min()<=.28*local_radius for rim in endpoints)
+                for path in pieces
+            ):
+                continue
+            repaired.append((pieces,{**candidate,"companion":family}))
+        if len(repaired)==1:
+            segments,occlusion=repaired[0]
+            broken=[]
+        elif candidates:
+            evidence["foreignDiscCandidates"]=candidates
     if broken:
         evidence["intermediateGaps"]=broken
         if segments:
@@ -324,7 +360,14 @@ def native_route(rgb, reading, foot, interior, partner, grades):
                                                for path in segments]
         return evidence,"named_exit_intermediate_pigment_connection_unverified"
     middle=np.vstack([segments[0],*[part[1:] for part in segments[1:]]])
-    word,=stroke_words(rgb,[middle],words,local_radius)
+    if occlusion:
+        evidence["middlePitchOcclusion"]=occlusion
+        try:
+            word=photographed_free_grade(rgb,middle,words,local_radius,family["middleGrade"])
+        except TimeoutExpired:
+            return evidence,"named_exit_intermediate_grade_ocr_timeout"
+    else:
+        word,=stroke_words(rgb,[middle],words,local_radius)
     if not grade_matches(word,2):
         return evidence,"named_exit_intermediate_grade_unverified"
     evidence["pitchObservations"].append(proof(2,middle,lower,shared,word))
@@ -367,6 +410,30 @@ def named_partner(entries, entry, slot, gallery, variant):
             len(caption)!=1 or grade_key(caption[0]["grade"]).casefold()!=grade or normalized(caption[0]["name"] or "")!=identity["exit"]):
         return None
     return {"label":label,"name":name,"captions":[ref["citation"] for ref in refs],"tables":[row["citation"] for row in table]}
+
+
+def cited_family(entries, entry, plates, slot, scope):
+    from website_grade_intervals import published_views
+
+    source_number=entry["label"].split(".",1)[0]
+    matches=[row for row in entries if row["place"]==entry["place"] and row["label"]==source_number]
+    if len(matches)!=1:
+        return None
+    original,=matches
+    name=original.get("name")
+    if not name or normalized(entry["name"]) not in {f"{normalized(name)} variant",f"{normalized(name)} variante"}:
+        return None
+    counterpart=published_views(original,plates,grammar=pitch_grades).get(slot)
+    if not counterpart:
+        return None
+    def sources(cites):
+        return {(c["language"],c["sourceUrl"],c["sourceSha256"]) for c in cites}
+    grades=counterpart["catalogueGrades"]
+    if (len(grades)!=3 or not re.fullmatch(r"A[0-5][+-]?",grades[1]) or
+            sources(counterpart["tables"])!=sources(scope["tables"])):
+        return None
+    return {"label":source_number,"name":name,"middleGrade":grades[1],"tableCitations":counterpart["tables"],
+            "captionCitations":counterpart["captions"]}
 
 
 def refine_named_exits(entries, plates, read_rgb):
@@ -421,7 +488,9 @@ def refine_named_exits(entries, plates, read_rgb):
                 if len(candidates)!=1:
                     issue="named_exit_partner_trace_unverified"
                 else:
-                    own,issue=native_route(rgb,reading,ground,[v for v in sightings if v is not ground],candidates[0],grades)
+                    family=cited_family(entries,entry,plates,slot,scope)
+                    own,issue=native_route(rgb,reading,ground,[v for v in sightings if v is not ground],candidates[0],grades,
+                                           family=family)
                     evidence.update(own)
             observed[index].append((slot,evidence,issue))
     for results in observed.values():

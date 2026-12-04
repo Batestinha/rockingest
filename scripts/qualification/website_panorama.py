@@ -489,6 +489,18 @@ def aid_grade_words(reading):
     return result
 
 
+def named_exit_words(reading):
+    for line in reading.get("lines",()):
+        proof=line.get("namedExitProof")
+        if not proof or proof["originalSha256"]!=reading.get("originalSha256"):
+            continue
+        for pitch in proof["pitchObservations"]:
+            grade=pitch["photographedGrade"]
+            yield {**grade,"recognized":True}
+            if heading:=grade.get("aidHeading"):
+                yield {**heading,"recognized":True}
+
+
 def panorama_mask(rgb, reading, requested, *, original_support=None):
     h,w = rgb.shape[:2]
     marks = reading["marks"]
@@ -520,7 +532,17 @@ def panorama_mask(rgb, reading, requested, *, original_support=None):
                 cv2.drawContours(mask,[contour],0,255,-1)
     repeated = [word for line in reading.get("lines",()) if (proof := line.get("repeatedPitchProof")) and
                 proof["originalSha256"]==reading.get("originalSha256") for word in proof["photographedGrades"]]
-    for word in [*reading["printing"],*repeated,*aid_grade_words(reading)]:
+    for line in reading.get("lines",()):
+        if not (proof:=line.get("namedExitProof")) or proof["originalSha256"]!=reading.get("originalSha256"):
+            continue
+        if occlusion:=proof.get("middlePitchOcclusion"):
+            x,y=np.rint(np.asarray(occlusion["centre"])*np.array([w,h])/reading["pixels"]).astype(int)
+            r=round(occlusion["radiusPixels"]*w/reading["pixels"][0])
+            sample=rgb[max(0,y-r):y+r+1,max(0,x-r):x+r+1]
+            if np.mean(paint_core(sample,occlusion["swatch"])!=0)<.30:
+                raise ValueError("Measured foreign numeral is absent from the source image")
+            cv2.circle(mask,(x,y),round(1.05*r),255,-1)
+    for word in [*reading["printing"],*repeated,*aid_grade_words(reading),*named_exit_words(reading)]:
         region, bright = word_pixels(rgb,word["box"],radius)
         mask[region] |= cv2.dilate(bright*255,ellipse(max(2,round(.22*radius))))
     matched = {l["label"]:l for l in reading["lines"]}
@@ -539,6 +561,18 @@ def panorama_mask(rgb, reading, requested, *, original_support=None):
         registered = native & (cv2.dilate(source,ellipse(2))!=0)
         covered = cv2.dilate(registered.astype(np.uint8),ellipse(max(3,round(.7*radius))))
         direct = np.mean(covered[path!=0]!=0)
+        if line.get("namedExitProof",{}).get("middlePitchOcclusion"):
+            # The exact JPEG projection can attenuate narrow strokes. Check
+            # each pitch against the native source and the actual repair mask.
+            for segment in line["pitchSegments"]:
+                path.fill(0)
+                pitch=np.rint(np.asarray(segment)*[w,h]).astype(np.int32)
+                cv2.polylines(path,[pitch],False,255,1)
+                if np.mean(mask[path!=0]!=0)<.98:
+                    raise ValueError("Repair mask does not cover the measured occluded path for route "+number)
+            if not original_support or not original_support(line,pigment):
+                raise ValueError("Cannot reproduce the occluded path from the exact publisher original for route "+number)
+            continue
         if line.get("aidStationProof"):
             # Some printed discs cross this stroke and hide its own pigment.
             # Verify the exact original path again and keep the rendition in
@@ -569,7 +603,7 @@ def verify_clean(rgb, decoded, mask, reading):
     radius = np.median([m["radiusPixels"] for m in reading["marks"]])*rgb.shape[1]/reading["pixels"][0]
     gray = rgb.min(axis=2)
     new_gray = decoded.min(axis=2)
-    for word in [*reading["printing"],*aid_grade_words(reading)]:
+    for word in [*reading["printing"],*aid_grade_words(reading),*named_exit_words(reading)]:
         if not (word["recognized"] or word.get("printedLabel")):
             continue
         region, bright = word_pixels(rgb,word["box"],radius)
