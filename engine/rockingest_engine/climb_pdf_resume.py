@@ -7,12 +7,22 @@ class LegacyTimeoutBasis(NamedTuple):
     previous: str
 
 
+class TextOnlyReaderBasis(NamedTuple):
+    current: str
+    previous: str
+    whole_source_sha256: str
+
+
 def evidence_bases(reader, candidate):
     from .fact_revisions import wire_digest
     proof = [candidate['evidenceRevisionIds'],candidate['mediaSha256'],
              candidate.get('requirementProofs'),candidate.get('humanReview')]
     if isinstance(reader,LegacyTimeoutBasis):
         return wire_digest([reader.current,*proof]),wire_digest([reader.previous,*proof])
+    if isinstance(reader,TextOnlyReaderBasis):
+        source=(candidate.get('_letteredTextOnly') or {}).get('sha256')
+        previous=wire_digest([reader.previous,*proof]) if source==reader.whole_source_sha256 else None
+        return wire_digest([reader.current,*proof]),previous
     return wire_digest([reader,*proof]),None
 
 

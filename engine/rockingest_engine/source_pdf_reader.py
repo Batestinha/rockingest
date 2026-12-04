@@ -3,7 +3,7 @@ import json
 import time
 
 from . import blobs, climb_assembly
-from .climb_pdf_resume import LegacyTimeoutBasis
+from .climb_pdf_resume import LegacyTimeoutBasis, TextOnlyReaderBasis
 from .db import connect
 from .pdf_map_ocr import GuideMapOcrTimeout
 from .source_imports import submit
@@ -42,6 +42,31 @@ def legacy_timeout_basis(db,row,reader_basis):
     return LegacyTimeoutBasis(reader_basis,previous['basis'])
 
 
+def unchanged_text_basis(db,row,reader_basis):
+    """Keep accepted heads across a reader change only when the exact whole-text proof is reproduced."""
+    previous=db.execute("""SELECT basis,outcome FROM source_import_runs
+        WHERE version_id=%s AND state='superseded' AND input->>'step'='numbered_pdf' AND input->>'sha256'=%s
+        AND outcome->>'readerStatus' IN ('delivered_to_owner','delivered') AND basis<>%s
+        ORDER BY updated_at DESC,id DESC LIMIT 1""",(row['id'],row['sha256'],reader_basis)).fetchone()
+    if not previous or not isinstance(artifact:=(previous['outcome'].get('artifacts') or {}).get('run.json'),str):
+        return reader_basis
+    try:
+        if blobs.path(artifact).stat().st_size>ARTIFACT_LIMIT:
+            return reader_basis
+        report=json.loads(blobs.read(artifact))
+    except (OSError,ValueError,RuntimeError):
+        return reader_basis
+    if (not isinstance(report,dict) or report.get('error') or report.get('readbackError')
+            or report.get('versionId')!=str(row['id']) or report.get('sourceId')!=str(row['source_id'])
+            or report.get('originalSha256')!=row['sha256']):
+        return reader_basis
+    context=report.get('context') or {}
+    proof=(context.get('letteredTextOnly') or {}).get('sha256')
+    if proof and not context.get('accessHold'):
+        return TextOnlyReaderBasis(reader_basis,previous['basis'],proof)
+    return reader_basis
+
+
 def publication(row,job):
     data=job['input']
     sha=row['sha256']
@@ -74,6 +99,8 @@ def read(row,args,path,out,*,reader_basis=None):
     if reader_basis:
         with connect() as db:
             args.reader_basis=legacy_timeout_basis(db,row,reader_basis)
+            if args.reader_basis==reader_basis:
+                args.reader_basis=unchanged_text_basis(db,row,reader_basis)
     args.output=out/'result'
     args.deliver_climb=None
     args.publication_timeout=0

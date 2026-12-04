@@ -6,7 +6,7 @@ COPY vendor/rockexplorer /assembly-input/vendor/rockexplorer
 COPY packages/climb-assembly/package*.json ./
 RUN npm ci --no-audit --no-fund
 COPY packages/climb-assembly/src ./src
-RUN npm run build
+RUN npm run build && npm run build:pdf-grade-projection
 FROM python@sha256:2fe5997d249a808b8eeea52c58a1dbffbba28754dc11699ef5c029f2d818ce79
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends chromium bubblewrap libseccomp2 ca-certificates 7zip-standalone tesseract-ocr tesseract-ocr-eng tesseract-ocr-por libpango-1.0-0 libpangoft2-1.0-0 fonts-dejavu-core poppler-utils && rm -rf /var/lib/apt/lists/*
@@ -29,6 +29,7 @@ COPY scripts/qualification/foreground_*.py scripts/qualification/numbered_*.py s
 COPY scripts/qualification/lettered_boulder_pdf.py scripts/qualification/lettered_pdf_absence.py /app/readers/
 COPY scripts/qualification/website_*.py /app/readers/
 COPY --from=climb-assembly /assembly-input/packages/climb-assembly/dist/assembler.mjs /app/engine/rockingest_engine/assembly/assembler.mjs
+COPY --from=climb-assembly /assembly-input/packages/climb-assembly/dist/pdf-grade-projection.mjs /app/engine/rockingest_engine/assembly/pdf-grade-projection.mjs
 COPY workers/ingestion/src/climbing_ingest_worker /app/adapters/climbing_ingest_worker
 COPY workers/web_capture/src/climbing_web_capture /app/adapters/climbing_web_capture
 COPY packages/core/src/providerRegistry.json /app/providerRegistry.json

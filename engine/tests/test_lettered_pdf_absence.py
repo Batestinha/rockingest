@@ -31,6 +31,9 @@ class ExhaustiveTextEvidence(unittest.TestCase):
             ([[(43,744,'AREA Orchard Road')],SECTOR,TABLE],1,'Road'),
             ([TITLE,SECTOR,TABLE,[(47,730,'Walk from the old bridge')]],4,'Walk'),
             ([TITLE,SECTOR,[(x,y,'Footpath Edge' if s=='Amber Edge' else s) for x,y,s in TABLE]],3,'Footpath'),
+            ([TITLE,[(39,747,'Upper Orchard - ten minutes from the village')],TABLE],2,'ten minutes'),
+            ([TITLE,[(39,747,'Upper Orchard dois quilometros da aldeia')],TABLE],2,'quilometros'),
+            ([TITLE,[(39,747,'Upper Orchard - By the Village')],TABLE],2,'By the Village'),
         ]
         with TemporaryDirectory(prefix='lettered-absence-test-') as folder:
             path=Path(folder)/'survey.pdf'

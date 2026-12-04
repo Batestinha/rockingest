@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "esbuild src/cli.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/assembler.mjs",
+    "build:pdf-grade-projection": "esbuild src/pdf-grade-projection.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/pdf-grade-projection.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

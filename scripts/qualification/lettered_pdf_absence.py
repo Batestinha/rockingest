@@ -36,6 +36,11 @@ ACCESS_CLUE = re.compile(
     r'(?:follow|turn|head|go|cross|continue) (?:left|right|north|south|east|west|along|toward\w*|past|the)|'
     r'acessos?|accesos?|aproxima(?:ç|c|ci)\w*|estacion\w*|parque|percursos?|senderos?|trilhos?|'
     r'caminh\w*|caminos?|puertas?|portões?|port[aã]o|entradas?|saídas?|estradas?|carreteras?)\b',re.I)
+TRAVEL_UNIT = (r'(?<![^\W\d_])(?:min(?:s?|utes?|utos?)|seconds?|segundos?|hours?|horas?|'
+               r'kilomet(?:re|er)s?|kil[oó]metros?|km|met(?:re|er|ro)s?|m|mi|miles?)\b')
+TRAVEL_ORIGIN = r'\b(?:from|away|outside|beyond|desde|de|dos?|das?|del|a partir de|até|hasta)\b'
+TRAVEL_CLUE = re.compile(rf'(?:{TRAVEL_UNIT}\.?\s+{TRAVEL_ORIGIN}|{TRAVEL_ORIGIN}.{{1,60}}{TRAVEL_UNIT})',re.I)
+QUALIFIED_HEADING = re.compile(r'\s+[-–—]\s+|[;:|()]')
 NOTE_WORDS = frozenset('sit seated stand standing low crouch start starts finish topout top out left right edge wall face slab arete arête corner mantle compression traverse overhang lip direct from on the high heel hook feet match middle central sloper jug ledge'.split())
 SAFE_FONTS = {f'Helvetica{s}' for s in ('','-Bold','-Oblique','-BoldOblique')} | {
     f'Courier{s}' for s in ('','-Bold','-Oblique','-BoldOblique')} | {
@@ -56,8 +61,14 @@ EXPECTED = {'photograph':'rock photograph','location':'measured or estimated pos
 def access_clue(pages):
     """Potential access wording in any native source role, including titles and table cells."""
     for page in pages[:MAX_PAGES]:
-        for line in page['text'].splitlines():
-            if match:=ACCESS_CLUE.search(line):
+        lines=[line.strip() for line in page['text'].splitlines() if line.strip()]
+        for line in lines:
+            match=ACCESS_CLUE.search(line) or TRAVEL_CLUE.search(line)
+            if not match and len(lines)==1:
+                # The text-only heading grammar does not interpret qualifiers.
+                # Keep any such statement as context still needing a reading.
+                match=QUALIFIED_HEADING.search(line)
+            if match:
                 start=max(0,match.start()-80)
                 return {'code':'lettered_pdf_access_clue_unresolved','page':page['number'],'pageId':str(page['id']),
                         'textSha256':sha256(page['text'].encode()).hexdigest(),'quote':line[start:start+200]}

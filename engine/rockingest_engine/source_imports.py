@@ -29,7 +29,8 @@ SHARED_MODULES=('rockingest_engine.source_readers','rockingest_engine.source_app
     'rockingest_engine.climb_assembly','rockingest_engine.climb_assets','rockingest_engine.climb_topos',
     'rockingest_engine.climb_assessment','rockingest_engine.climb_omission_evidence','rockingest_engine.climb_preparation',
     'foreground_delivery','foreground_verified_text','foreground_media','numbered_photo_lines','dashed_line_graph')
-PDF_MODULES=('rockingest_engine.source_pdf_reader','rockingest_engine.climb_pdf_resume','foreground_boulder_guide','numbered_boulder_pdf',
+PDF_MODULES=('rockingest_engine.source_pdf_reader','rockingest_engine.climb_pdf_resume','rockingest_engine.pdf_source_coverage',
+    'foreground_boulder_guide','numbered_boulder_pdf',
     'lettered_boulder_pdf','lettered_pdf_absence','shared_route_sections','numbered_guide_map','rockingest_engine.pdf_map_ocr','foreground_context','foreground_pdf_inventory','source_route_graph')
 WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','website_photo_sources','website_composite_panels','website_composite_strokes',
     'website_pitch_topo','website_repeated_pitches','website_pitch_views','website_single_pitch','website_panorama','website_swatch_numbers','website_station_symbols','website_station_forks',
@@ -221,10 +222,19 @@ def transport_restored(peer,source_id):
         return False
 
 
+def run(job):
+    # Keep PDF-only publication rules out of the web reader fingerprint.
+    from . import pdf_source_coverage
+    if job['input']['step'] in ('pdf_publication',pdf_source_coverage.STEP):
+        if result:=pdf_source_coverage.publication(job):
+            return result
+    from .source_readers import run as read
+    return read(job)
+
+
 def once(execute=None):
     from .climb_assembly import AssemblerTimeout
     from .pdf_map_ocr import GuideMapOcrTimeout
-    from .source_readers import run as read
     with closing(psycopg.connect(database_url(),autocommit=True,row_factory=dict_row)) as guard:
         check_lane(guard)
         # A session lock dies with the worker. Other workers can never post concurrently
@@ -274,7 +284,7 @@ def once(execute=None):
         attempts=row['attempts']+1
         exception_type=None
         try:
-            state,outcome=(execute or read)(row)
+            state,outcome=(execute or run)(row)
             if state not in ('completed','blocked','waiting'):
                 raise ValueError('invalid_import_outcome')
         except Exception as error:
