@@ -71,7 +71,7 @@ def station_rings(rgb, ink, radius):
     return result
 
 
-def ink_graph(rgb, colour, marks, *, printing=(), observed_ink=None, observed_overprint=None, grade_boxes=()):
+def ink_graph(rgb, colour, marks, *, printing=(), observed_ink=None, observed_overprint=None, grade_boxes=(), stations=None, station_margin=0):
     h,w = rgb.shape[:2]
     channel = {"green":1, "red":0, "blue":2}.get(colour)
     if channel is None and observed_ink is None:
@@ -88,7 +88,7 @@ def ink_graph(rgb, colour, marks, *, printing=(), observed_ink=None, observed_ov
         ink = (pixels[:,:,channel]>=52)&(pixels[:,:,channel]>pixels[:,:,others[0]]+17)&(pixels[:,:,channel]>pixels[:,:,others[1]]+12)
     else:
         ink = observed_ink
-    nodes = station_rings(rgb,ink,radius)
+    nodes = station_rings(rgb,ink,radius) if stations is None else list(stations)
     if not (2 if observed_ink is not None else 3)<=len(nodes)<=220:
         return None
     # Digit holes and arrows belong to their own painted mark. Remove duplicate
@@ -97,6 +97,7 @@ def ink_graph(rgb, colour, marks, *, printing=(), observed_ink=None, observed_ov
     if grade_boxes:
         nodes = [(x,y,r) for x,y,r in nodes if not any(
             lo[0]<=x<=hi[0] and lo[1]<=y<=hi[1] for lo,hi in grade_boxes)]
+    ring_count = len(nodes)
     starts = {}
     for x,y,r,lab in marks:
         if lab:
@@ -138,7 +139,7 @@ def ink_graph(rgb, colour, marks, *, printing=(), observed_ink=None, observed_ov
     path[:2,:]=False;path[-2:,:]=False;path[:,:2]=False;path[:,-2:]=False
     zone = np.full((h,w),-1,np.int16)
     for i,(x,y,r) in enumerate(nodes):
-        cv2.circle(zone,(x,y),max(2,round(r*.95)),i,-1)
+        cv2.circle(zone,(x,y),max(2,round(r*.95)+(station_margin if i<ring_count else 0)),i,-1)
     active = path | (zone>=0)
     yy,xx = np.where(active)
     if len(xx)>550000:

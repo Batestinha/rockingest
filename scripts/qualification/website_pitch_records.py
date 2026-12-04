@@ -8,7 +8,12 @@ from website_printed_grades import grade_key
 
 def stage_photographed_grade(db,version,unit,entity,child,cite,line,ordinal,grade,counts,fields_for):
     proof = line.get("repeatedPitchProof")
-    if not proof or not (observed := proof["photographedGrades"][ordinal-1]):
+    aid = line.get("aidStationProof")
+    if aid:
+        observed = aid["upperPhotographedGrade"] if ordinal==2 else None
+    else:
+        observed = proof["photographedGrades"][ordinal-1] if proof else None
+    if not observed:
         return
     left,top,right,bottom = observed["box"]
     printed = observed["grade"]
@@ -53,7 +58,9 @@ def stage(db,version,unit,routes,proofs,counts,fields_for):
             if structured and structured[2] and not structured[1]:
                 expected=structured[0]
         verified=[v for v in views if [x.replace(" ","").lower() for x in v[3]["printedPitchGrades"]]==
-                  [x.replace(" ","").lower() for x in expected]]
+                  [x.replace(" ","").lower() for x in expected] and
+                  (not (aid:=v[3].get("aidStationProof")) or any(
+                      p["upperPhotographedGrade"] for p in aid["pairedViews"]))]
         numbers=[]
         if expected and verified and all(grade_fields(g) for g in expected):
             for i,grade in enumerate(expected,1):

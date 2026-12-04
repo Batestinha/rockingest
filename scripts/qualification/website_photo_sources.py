@@ -80,7 +80,7 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
             'website_description_sheets','numbered_web_photo','numbered_photo_lines',
             'dashed_line_graph','solid_web_lines','website_panorama','website_swatch_numbers',
             'website_pitch_topo','website_repeated_pitches','website_single_pitch','website_station_symbols',
-            'website_station_forks','website_station_spans','website_printed_grades','website_grade_intervals',
+            'website_station_forks','website_station_spans','website_printed_grades','website_grade_intervals','website_aid_stations',
             'website_rock_faces','rockingest_engine.web_sector_reading','climbing_ingest_worker.numbered_topo',
             'climbing_ingest_worker.topo_extraction','climbing_ingest_worker.evidence'))
 
@@ -211,7 +211,8 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
 def reliable_marks(plate, label):
     reading = plate["reading"]
     legacy = [m for m in reading.get("marks", ()) if m.get("label")==label and verified_number(m)]
-    if any(line["label"]==label and (line.get("repeatedPitchProof") or line.get("stationSpanProof") or line.get("gradeIntervalProof"))
+    if any(line["label"]==label and (line.get("repeatedPitchProof") or line.get("stationSpanProof") or
+                                    line.get("gradeIntervalProof") or line.get("aidStationProof"))
            for line in reading.get("lines",())):
         return legacy + [m for m in reading.get("swatchNumerals",()) if m.get("label")==label and
                          m.get("originalSha256")==reading.get("originalSha256")]
@@ -347,6 +348,7 @@ def visual_fields(photo, plate, ref, marks, rgb):
                      len(anchors) == len(line["sourceAnchors"]) and
                      all(any(math.dist(p,q)<.002 for q in anchors) and on_stroke(p) for p in line["sourceAnchors"]))
         join = line.get("ascendingJoin")
+        aid = line.get("aidStationProof")
         repeated = line.get("repeatedPitchProof")
         span = line.get("stationSpanProof")
         intervals = line.get("gradeIntervalProof")
@@ -407,6 +409,18 @@ def visual_fields(photo, plate, ref, marks, rgb):
                      [ring["point"] for ring in span["stations"]]==[start,finish] and
                      start[1]>mark["y"]>finish[1] and
                      grade_key(span["photographedGrade"]["grade"]).casefold()==grade_key(ref["grade"]).casefold())
+        if aid:
+            from website_aid_stations import RECIPE, aid_sequence
+            lower,upper=line["pitchSegments"]
+            bound = (line.get("recipe")==aid["recipe"]==RECIPE and aid["number"]==ref["label"] and
+                     line["originalSha256"]==aid["originalSha256"]==photo["sha256"] and marks==[aid["numeral"]] and
+                     line["colour"]==mark["colour"] and passes_number({"points":lower},mark,np.array([width,height])) and
+                     line["printedPitchGrades"]==aid["captionGrades"]==aid_sequence(ref["grade"]) and
+                     lower[-1]==upper[0] and line["points"]==lower+upper[1:] and
+                     [r["point"] for r in aid["stations"]]==[lower[0],lower[-1],upper[-1]] and
+                     len({v["originalSha256"] for v in aid["pairedViews"]})>=2 and any(
+                         v["slot"]==ref["slot"] and v["originalSha256"]==photo["sha256"] and ref["citation"] in v["captions"]
+                         for v in aid["pairedViews"]))
         if repeated:
             from website_pitch_topo import pitch_grades
             from website_repeated_pitches import RECIPE
@@ -443,14 +457,16 @@ def visual_fields(photo, plate, ref, marks, rgb):
             if bound:
                 cite["locator"]["singlePitchStation"]=proof
         if bound:
-            pigment = reading.get("panorama",{}).get("pigments",{}).get(line["colour"]) if repeated or span or intervals else None
-            coverage = ink_coverage(rgb, line["points"], None if span or intervals else line["colour"], pigment)
-            if coverage >= .98:
+            pigment = reading.get("panorama",{}).get("pigments",{}).get(line["colour"]) if repeated or span or intervals or aid else None
+            coverage = ink_coverage(rgb, line["points"], None if span or intervals or aid else line["colour"], pigment)
+            if coverage >= (.68 if aid else .98):
                 cite["locator"]["originalInkCoverage"] = round(coverage, 5)
                 if line.get("sourceAnchors"):
                     cite["locator"].update(parserRecipe=line["recipe"],sourceAnchors=line["sourceAnchors"])
                 if join:
                     cite["locator"]["gradedAscendingJoin"] = join
+                if aid:
+                    cite["locator"]["aidStationProof"] = aid
                 if repeated:
                     cite["locator"]["repeatedPitchProof"] = repeated
                 if span:

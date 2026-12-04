@@ -199,14 +199,14 @@ def observe_intervals(rgb, reading, legend, original_sha):
     return {"lines":candidates,"holds":holds}
 
 
-def published_views(entry, plates):
+def published_views(entry, plates, *, grammar=catalogue_grades):
     """Bind the same number, name and ordered key to the original in every table language."""
     tables = entry["table"]
     if len(tables)<2 or not entry.get("name"):
         return {}
-    listed = catalogue_grades(tables[0]["fields"]["Grade"])
+    listed = grammar(tables[0]["fields"]["Grade"])
     name = normalized(entry["name"])
-    if not listed or any(catalogue_grades(t["fields"]["Grade"])!=listed or
+    if not listed or any(grammar(t["fields"]["Grade"])!=listed or
                          t["fields"]["Type"].strip().casefold()!="multipitch" or
                          t["fields"].get("#")!=entry["label"] or
                          normalized(t["fields"].get("Route Name") or "")!=name for t in tables):
@@ -230,11 +230,11 @@ def published_views(entry, plates):
         if (len(related)!=len(scope) or {page(ref) for ref in related}!=scope or
                 any(ref.get("embeddedKey") or ref["label"]!=entry["label"] or ref["slug"]!=gallery["slug"] or
                     normalized(ref.get("name") or "")!=name or
-                    catalogue_grades(ref["grade"])!=listed for ref in related)):
+                    grammar(ref["grade"])!=listed for ref in related)):
             continue
         caption = [row for row in caption_rows(gallery["caption"]) if row["label"]==entry["label"]]
         if (len(caption)==1 and normalized(caption[0]["name"] or "")==name
-                and catalogue_grades(caption[0]["grade"])==listed):
+                and grammar(caption[0]["grade"])==listed):
             bound[slot] = {"captions":[ref["citation"] for ref in related],"tables":[t["citation"] for t in tables],
                            "catalogueGrades":listed,"catalogueText":tables[0]["fields"]["Grade"]}
     return bound

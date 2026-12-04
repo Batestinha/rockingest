@@ -76,6 +76,8 @@ def inspect_original(raw, original_sha, gallery, *, type_specimens=None, single_
                 if any(sequences.values()):
                     reading["gradeIntervalCandidates"] = sequences
                     reading["held"].extend(sequences["holds"])
+                from website_aid_stations import observe_aid_paths
+                observe_aid_paths(rgb,reading,legend,original_sha)
             if numerals:
                 from website_station_spans import observe_station_spans
                 reading["stationSpanCandidates"] = observe_station_spans(rgb,reading,legend,original_sha)
