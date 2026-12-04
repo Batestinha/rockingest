@@ -96,17 +96,22 @@ def configuration():
     return config
 
 
-def commissioned(config,now):
+def commissioned(config,now,*,task='topo_verification'):
     result = []
     cfg = bounded_json(config['commissionedFile'],256*1024)
     roots = Path(config['credentialDirectory']).resolve(strict=True)
-    order = task_routing.configurations(cfg['routing']['tasks']['topo_verification'])
+    policy = cfg['routing']['tasks'][task]
+    order = (task_routing.configurations(policy) if task=='topo_verification' else
+             task_routing.ordered_choices(policy,None))
     accounts = cfg['connections']
     if not isinstance(accounts,list) or len(accounts)>64 or len(order)>64:
         raise ValueError('proposal_commissioning_limit')
     seen = set()
     for preference,choice in enumerate(order):
-        for account in accounts:
+        preferences = choice.get('accountPreferences',[])
+        ranked_accounts = accounts if task=='topo_verification' else sorted(accounts,key=lambda row:(
+            preferences.index(row.get('id')) if row.get('id') in preferences else len(preferences),row.get('id','')))
+        for account in ranked_accounts:
             provider = account.get('provider')
             access = account.get('access_type')
             model = choice.get('model','')
@@ -148,7 +153,7 @@ def commissioned(config,now):
             seen.add(route)
             result.append({'credential':{**account,'credential_file':str(credential),'endpoint':official if access=='api' else None},
                            'provider':provider,'model':model,'access':access,'route':route,'commissionedAt':verified,
-                           'settings':settings,'order':preference,'connectionId':identity})
+                           'settings':settings,'order':preference,'connectionId':identity,'task':task})
     return result
 
 
@@ -267,7 +272,7 @@ def native(route,prompt,schema,images,config,identifier):
             path.write_bytes(raw)
             files.append(path)
         prepare_codex_workspace(directory,codex_child_process_config(),writable=False)
-        request = AgentRequest(task='topo_verification',prompt=prompt,job_id=identifier,cwd=directory,
+        request = AgentRequest(task=route.get('task','topo_verification'),prompt=prompt,job_id=identifier,cwd=directory,
             timeout_seconds=config['callSeconds'],max_output_tokens=config['outputTokens'],images=tuple(files),
             reasoning_settings=route['settings'],output_schema=schema,require_image_inspection=bool(images))
         with inference_capture.observe(observe):

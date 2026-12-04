@@ -122,6 +122,9 @@ CREATE TABLE IF NOT EXISTS discovery(
     key TEXT PRIMARY KEY, source TEXT, edition TEXT, cursor INTEGER NOT NULL DEFAULT 0, snapshot TEXT,
     next_at INTEGER NOT NULL DEFAULT 0, last_scan INTEGER NOT NULL DEFAULT 0,
     catalog_seen TEXT, status TEXT NOT NULL DEFAULT 'active', error TEXT);
+CREATE TABLE IF NOT EXISTS observed_editions(
+    source TEXT NOT NULL, edition TEXT NOT NULL, original_sha256 TEXT, media_type TEXT,
+    PRIMARY KEY(source,edition));
 CREATE TABLE IF NOT EXISTS sections(
     source TEXT NOT NULL, edition TEXT NOT NULL, section TEXT NOT NULL, inventory TEXT NOT NULL,
     cursor INTEGER NOT NULL DEFAULT 0, snapshot TEXT, next_at INTEGER NOT NULL DEFAULT 0,
@@ -279,6 +282,16 @@ def discover_editions(db,results,now):
             VALUES(?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET catalog_seen=excluded.catalog_seen,status=excluded.status
             WHERE discovery.catalog_seen<>excluded.catalog_seen OR discovery.status<>excluded.status""",
                    (key,source,edition,results['snapshot'],status))
+        if 'mediaType' in entry:
+            original, media = entry.get('originalSha256'),entry['mediaType']
+            if (original is not None and (not isinstance(original,str) or not SHA.fullmatch(original)) or
+                    media is not None and (not isinstance(media,str) or not 1<=len(media)<=128)):
+                raise FeedError(422,'feed_edition_media_invalid')
+            db.execute("""INSERT INTO observed_editions VALUES(?,?,?,?) ON CONFLICT(source,edition) DO UPDATE SET
+                original_sha256=excluded.original_sha256,media_type=excluded.media_type
+                WHERE (observed_editions.original_sha256,observed_editions.media_type)
+                      IS NOT (excluded.original_sha256,excluded.media_type)""",
+                       (source,edition,original,media))
         if status!='active':
             db.execute("UPDATE sections SET status=? WHERE source=? AND edition=? AND status<>?",(status,source,edition,status))
     if results['nextOffset'] is None:

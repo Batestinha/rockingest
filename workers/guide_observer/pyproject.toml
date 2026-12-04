@@ -11,3 +11,5 @@ description = "Read-only observer for deterministic Rockingest guide imports"
 [project.scripts]
 rockingest-guide-observer = "rockingest_guide_observer.__main__:main"
 rockingest-guide-proposals = "rockingest_guide_observer.proposals:main"
+rockingest-reader-engineering = "rockingest_guide_observer.engineering:main"
+rockingest-reader-engineering-consumer = "rockingest_guide_observer.engineering_consumer:main"

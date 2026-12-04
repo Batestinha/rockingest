@@ -1,0 +1,261 @@
+# Reader engineering sidecar
+
+Run the engineering coordinator as a separate user with access to the
+observer's SQLite ledger and a private writable engineering state directory.
+Grant the engineer access only to the exported work request and the scoped
+evidence from that request. The engineer returns a JSON response and Git
+objects from an isolated checkout. The coordinator's state and CLI, the
+checker checkout and evidence, and any publisher credentials belong to their
+respective trusted processes. A file passed to the coordinator is an input
+document. Do not mount the coordinator state in an engineer's environment.
+
+```sh
+export PYTHONPATH=workers/guide_observer/src
+python -B -m rockingest_guide_observer.engineering \
+  --ledger /private/observer/holds.sqlite --state /private/engineering/work.sqlite \
+  --enable --pause-file /private/engineering/pause watch
+```
+
+The coordinator uses a read-only connection to the API-derived observer
+ledger. It has no provider, importer, owner or repository credential. The
+observer must continue running independently. Bound a poll with `--once`,
+`--batch` and `--poll-seconds`. Both `--enable` and a configured pause path are
+required for mutating commands. Creating that file pauses new work. Use
+`replay --after SEQUENCE --limit COUNT [--work-id ID]` with `--state` to read
+the retained event stream in order. Continue from `nextAfter` while `more` is
+true. Use `status` to count current work items and evidence groups by triage
+and workflow state.
+
+Each engineering item binds the observed hold to the exact source, edition,
+original, sector and row or placement. The work ID and first-seen time survive
+observer refreshes. The exported snapshot, evidence descriptors and original
+age identify what was seen. The observer remains responsible for serving
+evidence by hold and evidence ID with the current capability. A current
+observed transport receipt is explicitly unreviewed. A hold disappearing from
+the observer is recorded as no current observation.
+
+Every current hold is accounted for. The coordinator uses the edition's
+catalogued media type and source evidence to identify a gate-supported reader
+format. Older ledgers can use unambiguous PDF page or captured DOM descriptors.
+Known reader capabilities include physical context, line tracing, printed-route
+attachment, grades and legends. Unknown hold kinds, unsupported formats,
+missing evidence, and owner or review prerequisites remain visible in triage.
+When multiple sector-level holds share the same gate selector, preserve every
+witness and require an independent selector before claiming any of them.
+
+Run `claim --worker WORKER [--lease-seconds SECONDS]` with the same global
+arguments to get one request, or `null` when no work is available. Repeating
+the claim as that worker returns the same active offer. The earliest first-seen
+time and work ID order competing items. An expired offer can be assigned again
+with a new generation. A substantial change in evidence invalidates the offer.
+An offer may include up to seven related items with the same reader capability,
+source format and evidence anchor. Claim them under the same lease where
+possible. Each row or placement still has its own ID and outcome history.
+
+For `submit --response FILE`, copy `contract`, `workId`, `claimant`,
+`generation` and `offerSha256` from the offer. Use `outcome: "no_code"` and
+give a machine-readable `reason` if there is no reader change. The reason is
+retained for review. For `outcome: "candidate"`, give `changes` in the exact
+[independent gate declaration format](ENGINEERING_GATE.md) and an `affected`
+array with one `{ "workId": "…", "scope": "…", "format": "…" }`
+entry for each target, in target order. Use the independent checker's sector
+IDs. For each target, the coordinator compares the row, view and hold code
+with a current observer hold and binds the relevant work ID and original.
+A submitted candidate is unreviewed. The response retains both commits, the
+exact gate request digest, and the deterministic branch name. Related holds
+included in a submission are linked to that candidate. Repeating the same
+response returns the existing submission.
+
+## Autonomous native consumer
+
+Run the normal observer and engineering `watch` process. The optional native
+consumer uses the same durable work state and holds one lease at a time. Use a
+private bare Git repository preloaded with the exact base commit, without a
+configured remote. Mount a pinned copy of `engineering_gate.py` and give the
+consumer a checker-owned JSON scope projection. It is an array of objects
+with `scope`, `sourceId`, `editionId`, `originalSha256`, `section` and `format`.
+It supplies exact independent sector IDs without reference or answer files.
+Publish updates by atomically replacing the scope projection. The consumer
+reloads it while running and reopens prior scope blocks for new exact matches.
+Run the consumer under a supervisor with a stable worker name and state path.
+
+```sh
+PYTHONPATH=workers/guide_observer/src python -B -m rockingest_guide_observer.engineering_consumer \
+  --enable --pause-file /private/engineering/pause --worker reader-engineer \
+  --state /private/engineering/work.sqlite --ledger /private/observer/holds.sqlite \
+  --git-dir /private/engineering/staging.git --baseline "$BASELINE_COMMIT" \
+  --gate /trusted/guide_observer/engineering_gate.py --gate-sha256 "$GATE_SHA256" \
+  --scope-file /private/engineering/sector-ids.json \
+  --broker-origin http://private-engineering-broker:4118 --broker-token-file /private/engineering/broker.token
+```
+
+Run `python -B -m rockingest_engine.guide_engineering_broker` in the same
+isolated native-client image used for guide proposals, with the observer
+package on its import path. Set `GUIDE_ENGINEERING_BROKER_CONFIG_FILE` to a
+private JSON file with these keys.
+
+| Keys | Configuration |
+|---|---|
+| `tokenFile`, `pauseFile` | Separate private consumer-to-broker token and broker pause marker. |
+| `feedOrigin`, `feedTokenFile` | The existing scoped, read-only observer origin and grant. |
+| `state`, `commissionedFile`, `credentialDirectory` | A dedicated broker journal, approved native accounts and routing projection, and the isolated native credential mount. |
+| `gateFile`, `gateSha256` | The trusted gate file shared with the consumer and its exact SHA-256. |
+| `callSeconds`, `outputTokens`, `dailyAttempts` | Explicit per-call deadline, per-call output cap, and daily attempt cap. |
+
+Use the commissioned `routing.tasks.parser_repair` configuration. The broker
+uses the native proposal broker's OpenAI and Claude peer ordering and puts
+Grok last among the admitted subscriptions. It requires a fresh vision
+canary for the exact reader-edit schema and native route generation.
+Shared paid API budget reservation is unavailable to this adapter. The
+provider sees only the allowlisted base readers, the target descriptions,
+and bounded source readbacks. The broker reopens scoped originals before and
+after inference. Raw prompts and evidence bytes live only for the request.
+
+The consumer accepts only unique, non-overlapping edits against the exact
+base-file bytes and in-scope affected holds. It uses local Git plumbing and
+the existing gate's static policy to stage a single private commit. It never
+executes candidate code. Claim, preparation, result and staging identifiers
+are durable. An interruption before native dispatch can resume the same
+request. If an official client already reserved an inference and the output
+was lost, the ledger records `native_attempt_unconfirmed` for review. Use
+`replay` for retained outcomes, or `candidate WORK_ID` to export the exact
+normalized handoff to the independent checker. Missing independent scope,
+unavailable evidence and conclusive no-code outcomes are recorded on the
+work item. A changed source evidence binding, pinned baseline, or admitted
+native route can reopen the corresponding prerequisite block, with up to
+three such recoveries per work item. Unchanged prerequisites produce no new
+claims. Source transport deferrals release the affected lease so another
+group can progress. Confirmed no-code readings and uncertain native attempts
+remain in the ledger for review. Each recovery preserves the original age and
+the previous outcome.
+
+## Independent result and review branch
+
+Import the reported commit into a checker-controlled Git object repository
+without checking out or executing candidate code. Retain the output from
+`submit` as `candidate.json`. The independent runner owns the protected
+manifest and the separate work that produces the before and after evidence.
+Run the trusted wrapper from the independently pinned checkout.
+
+```sh
+python3 -I -B /trusted/guide_observer/engineering_review.py \
+  --git-dir /checker/reader.git --baseline "$BASELINE_COMMIT" \
+  --candidate-file /incoming/candidate.json \
+  --trust /checker/manifest/trust.json --trust-sha256 "$CHECKER_MANIFEST_SHA256" \
+  --review-directory /checker/results
+```
+
+The wrapper requires one commit directly on the pinned baseline and matches
+each declared source, edition, original, sector and format with the separate
+census. The existing gate remains responsible for the reader path policy and
+the independent regression checks. Each result gets an immutable review ID
+binding the submission, exact gate request, manifest and gate output. Preserve
+inconclusive and rejected receipts as well as passes. Give the engineer no
+write access to the manifest, checkout or receipts. Expose checker results to
+the publisher through a group-readable directory owned by the checker UID.
+
+The optional publisher is a separate trusted process. Its API token is scoped
+to creating review pull requests on the one configured repository. Supply a
+dedicated Git credential helper authorized for the isolated branch namespace.
+Ensure branch protection reserves the base and the reader engineering
+namespace for the intended identities. Put its state and lock in a stable
+private directory shared by all retries of that publisher. It requires the
+same explicit enable and pause switch as the coordinator.
+
+```sh
+python3 -I -B /trusted/guide_observer/engineering_publish.py \
+  --enable --pause-file /publisher/pause --state-directory /publisher/state \
+  --review-directory /checker/results --review-id "$REVIEW_ID" \
+  --checker-id "$CHECKER_ID" --reviewer-uid "$CHECKER_UID" \
+  --git-dir /publisher/reader.git --baseline "$BASELINE_COMMIT" \
+  --git-config /publisher/gitconfig --git-remote "https://github.com/$REPOSITORY.git" \
+  --base-branch "$REVIEW_BASE_BRANCH" --api-origin https://api.github.com \
+  --repository "$REPOSITORY" --api-token-file /publisher/token
+```
+
+Only a `passed` receipt owned by the configured checker can publish. The
+publisher verifies both Git trees and the reader-only diff, then uses a
+create-only push to the deterministic review branch on the pinned base. It
+looks for an existing pull request across all states before creating a draft.
+The local journal records the intent before that outbound call. If its reply
+is lost, the next call first reconciles open and closed pull requests by exact
+head, base and candidate. After two minutes, an authoritative empty lookup
+permits retry of the identical request. This recovers a publisher that stopped
+after it recorded intent and before it sent the request. Retry up to three
+times total, reconcile conflicts by the same exact lookup, and send unresolved
+cases for review. For isolated tests use an absolute path to a private bare
+remote and an unauthenticated GitHub-shaped peer on `http://127.0.0.1:PORT`.
+
+Keep promotion disabled throughout qualification. This workflow ends with an
+independently reviewed candidate and a draft pull request.
+
+## Continuous independent handoff
+
+Start the supervisor from a pinned checker checkout in an independently
+controlled runtime. It reads candidate events and private staging objects
+through read-only mounts. Give it its own writable bare checker object
+repository, preloaded with the exact base commit. It reconstructs the candidate
+from reader blobs, checks the exact tree and single parent, and retains the
+private ref under `refs/reader-checker/`. No staging Git hooks or transport
+are needed. The engineer never supplies a command or an evidence path.
+
+```sh
+python3 -I -B /trusted/guide_observer/engineering_review_service.py review \
+  --enable --config /checker/review-service.json
+```
+
+The operator-owned configuration uses contract
+`rockingest.reader-engineering-supervisor.v1` and these keys.
+
+| Keys | Configuration |
+|---|---|
+| `stateDirectory`, `reviewDirectory` | Private supervisor journal and immutable gate results. |
+| `coordinatorState`, `stagingGit`, `checkerGit` | Read-only coordinator SQLite, read-only staging bare Git, and checker-owned bare Git. Honor SQLite WAL consistency when granting read access. |
+| `baseline`, `checkerId` | Full baseline commit ID and independent checker identity. |
+| `control` | Shared supervisor control directory with `activity.lock` and a `pause` marker. Its shared lock covers each complete measurement, gate, or publish turn. |
+| `pinDirectory`, `artifactDirectory`, `artifactUid` | Read-only independent pins and gate artifacts, owned by the configured artifact producer. |
+| `qualification` | An independently approved fixed measurement profile as described below. |
+
+The profile `ravina_frozen_website` takes `scope` with the exact gate scope
+`id`, `sourceId`, `editionId`, `originalSha256` and `section`. `archive` and
+`fonts` each contain an absolute `path` and a `sha256` pin. The archive pin
+identifies the frozen Ravina website archive and equals the scope original
+digest. The font pin is the SHA-256 of canonical JSON for the ordered
+`[filename, SHA-256]` entries in `engineering_website_pair.GLYPHS`.
+`sitePackages` points at the release-managed read-only native Python packages
+compatible with the sandbox's `/usr/bin/python3`. Set `runnerId` to the
+independent runner identity and `seconds` to the timeout for each side.
+
+The fixed adapter runs the existing frozen website catalogue and gallery CLI
+against both exact commits. Each side runs in a separate Bubblewrap namespace
+with the unchanged runtime, an identical archive, and all three Ravina
+originals. The adapter retains the raw catalogue rows and gallery readings,
+including marks, traces and holds wherever the existing readers produce them.
+It excludes checker references and credentials from the namespace. A PDF
+candidate or an unregistered sector stays in an explicit prerequisite hold.
+
+The paired record lives in `stateDirectory/paired/JOB_ID.json` and contains the
+exact commits, trees, gate request, work ID and original digests. An independent checker can
+produce the existing gate's complete edition accounting, owner receipts,
+checks and view inspections, using that paired record as part of its input.
+The gate still requires the separate verification of affected holds and
+unmeasured views. A raw reading is retained evidence for that work.
+
+The independent release process publishes `pinDirectory/JOB_ID.json` with
+contract `rockingest.reader-engineering-independent-pin.v1`, `jobId`,
+`pairSha256`, `baseline`, `candidate`, `gateRequestSha256` and `trust`.
+`trust` is the exact manifest descriptor with a `path` relative to
+`artifactDirectory` and `sha256`. Every referenced artifact must be
+independently available and hash-valid before an immutable gate result is
+issued. A later manifest pin can revisit inconclusive coverage while retaining
+the first result. Polling backs off while prerequisites are missing. Use
+`status --config … --after SEQUENCE` to replay decisions in bounded order.
+
+Run the optional publisher as a separate supervisor with its own
+configuration and credential mount. Its config uses the same contract with
+`stateDirectory`, `control`, `reviewDirectory`, `checkerId`, `baseline`,
+`reviewState` (the read-only `review-supervisor.sqlite`), `reviewerUid`,
+`gitDir`, `gitRemote`, `gitConfig`, `baseBranch`, `apiOrigin`, `repository`
+and `apiTokenFile`. Start it explicitly with `publish --enable --config …`.
+It processes only a passed checker receipt through `engineering_publish.py`.
+Use `publication-status` to replay the resulting draft or reconciliation state.
