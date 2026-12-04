@@ -1,0 +1,221 @@
+"""Exercise the local native handoff and durable prerequisite recovery."""
+from contextlib import closing
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from time import time
+import unittest
+from unittest.mock import patch
+from uuid import UUID
+
+from rockingest_guide_observer import __main__ as observer, engineering as state
+from rockingest_guide_observer import engineering_consumer as worker
+from rockingest_guide_observer import engineering_native_protocol as wire
+from test_observer import A, EDITION, ORIGINAL, SOURCE, catalog, entry, page, sectors
+
+READER = 'scripts/qualification/website_printed_grades.py'
+ROUTE_A,ROUTE_B,ROUTE_C = (char*64 for char in 'abc')
+
+
+def run_git(*args):
+    return subprocess.check_output(['/usr/bin/git',*args],stderr=subprocess.DEVNULL).decode().strip()
+
+
+class StopBeforeNative:
+    def __init__(self):
+        self.requests = []
+
+    def propose(self, request):
+        self.requests.append(request)
+        raise worker.BrokerUnavailable('test_stop_before_native')
+
+
+class FakeBroker:
+    def __init__(self,reason=None):
+        self.reason,self.requests = reason,[]
+
+    def propose(self, request):
+        self.requests.append(request)
+        picked = request['refs'][0]
+        evidence = [{**{key:picked[key] for key in ('workId','evidenceId')},'bytesSha256':'e'*64,
+                     'sourceSha256':'d'*64,'kind':'image'}]
+        result = {'contract':wire.CONTRACT,'key':request['key'],'inputSha256':wire.digest([request['key'],evidence]),
+                  'status':'no_code','reason':self.reason,'output':None,'evidence':evidence,'provider':None}
+        if self.reason is None:
+            result.update(status='candidate',provider={'attemptId':str(UUID(int=20)),'canaryId':str(UUID(int=21)),
+                          'route':ROUTE_A},output={'decision':'candidate','reason':'',
+                'targets':[{'workId':request['primaryWorkId'],'namedVariant':False,'evidenceIds':[picked['evidenceId']]}],
+                'edits':[{'path':READER,'baseSha256':request['readers'][0]['sha256'],'before':'threshold = 2',
+                          'after':'threshold = 3'}]})
+        return result
+
+
+class ConsumerTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory(prefix='reader-native-consumer-')))
+        self.now = int(time())
+        self.gate_path = Path(__file__).resolve().parents[1]/'engineering_gate.py'
+        self.gate = wire.gate_module(self.gate_path,sha256(self.gate_path.read_bytes()).hexdigest())
+        source = self.root/'baseline'
+        self.bare = self.root/'candidates.git'
+        run_git('init','-q','-b','main',str(source))
+        run_git('init','-q','--bare',str(self.bare))
+        reader = source/READER
+        reader.parent.mkdir(parents=True)
+        (source/'reference.json').write_text('{}\n')
+        self.empty_baseline = self.commit(source)
+        reader.write_text('threshold = 2\n')
+        self.baseline = self.commit(source)
+        run_git('-C',str(source),'push',str(self.bare),'main')
+        self.repo = worker.CandidateRepo(self.bare,self.baseline,self.gate,self.root)
+        self.writer = self.enterContext(closing(observer.database(self.root/'holds.sqlite')))
+        self.ledger = self.enterContext(closing(state.readonly(self.root/'holds.sqlite')))
+        self.db = self.enterContext(closing(state.writable(self.root/'work.sqlite')))
+        self.db.executescript(worker.JOURNAL)
+        with self.writer:
+            source_catalog = catalog()
+            source_catalog['items'][0].update(mediaType='application/zip',originalSha256=ORIGINAL)
+            observer.discover_editions(self.writer,source_catalog,0)
+            actor = self.writer.execute('SELECT * FROM discovery WHERE source=?',(SOURCE,)).fetchone()
+            observer.discover_sections(self.writer,actor,sectors(('A',A)))
+        self.scope_entry = {'scope':'independent-sector','sourceId':SOURCE,'editionId':EDITION,
+                            'originalSha256':ORIGINAL,'section':'A','format':'website'}
+        self.scopes = {(SOURCE,EDITION,ORIGINAL,'A','website'):'independent-sector'}
+
+    @staticmethod
+    def commit(source):
+        run_git('-C',str(source),'add','.')
+        run_git('-C',str(source),'-c','user.name=Reader','-c','user.email=reader@invalid.test','commit','-qm','Reader fixture')
+        return run_git('-C',str(source),'rev-parse','HEAD')
+
+    def hold(self,number):
+        item = entry(f'{number:x}'*64)
+        item.update(number=str(number),name='Printed',holds=[],appearances=[
+            {'key':f'{number+2:x}'*64,'slot':1,'originalSha256':f'{number+4:x}'*64,'holds':[
+                {'key':f'{number+8:x}'*64,'kind':'appearance','code':'ambiguous_junction','locator':{'slot':1}}]}],
+            evidence=[{'id':f'{number+1:x}'*64,'kind':'source-preview','capability':'fixture-image'},
+                      {'id':f'{number+3:x}'*64,'kind':'captured-dom','capability':'fixture-text'}])
+        return item
+
+    def observe(self,items,*,snapshot='b'*64):
+        with self.writer:
+            row = self.writer.execute('SELECT * FROM sections').fetchone()
+            observer.section_updates(self.writer,row,page('A',A,items,snapshot=snapshot),self.now-90)
+        state.intake(self.db,self.ledger,self.now,32)
+
+    def pump(self,broker,*,scope=None,route=ROUTE_A,repo=None,shift=0):
+        with patch.object(worker.time,'time',return_value=self.now+shift):
+            return worker.consume(self.db,self.ledger,repo or self.repo,self.scopes if scope is None else scope,
+                broker,'native',300,lambda:False,route_epoch=route)
+
+    def test_scope_registry_reopens_legacy_with_same_age_and_a_single_new_generation(self):
+        self.observe([self.hold(1)])
+        offer = state.claim(self.db,self.ledger,'native',self.now,300)
+        earlier = state.submit(self.db,self.ledger,{**{key:offer[key] for key in worker.WORK_FIELDS},
+            'outcome':'no_code','reason':'independent_scope_unavailable'},self.now)
+        path = self.root/'scopes.json'
+        path.write_text('[]')
+        registry = worker.ScopeSource(path,self.gate)
+        broker = StopBeforeNative()
+        self.assertIsNone(self.pump(broker,scope=registry.current()))
+        updated = path.with_suffix('.next')
+        updated.write_text(json.dumps([self.scope_entry]))
+        updated.replace(path)
+        for _ in range(2):
+            with self.assertRaises(worker.BrokerUnavailable):
+                self.pump(broker,scope=registry.current(),shift=60)
+        self.assertEqual(len(broker.requests),2)
+        self.assertEqual(broker.requests[0],broker.requests[1])
+        records = state.replay(self.db,0,20,offer['workId'])['records']
+        self.assertEqual([r['kind'] for r in records],['opened','claimed','no_code','native_prerequisite_changed','claimed','native_prepared'])
+        self.assertEqual(records[3]['details']['priorSubmissionSha256'],earlier['submissionSha256'])
+        self.assertEqual(records[4]['details']['observation']['firstSeen'],offer['observation']['firstSeen'])
+        self.assertEqual(records[4]['details']['generation'],2)
+
+    def test_evidence_refresh_resumes_only_after_usable_refs_exist(self):
+        item = self.hold(1)
+        self.observe([item])
+        with self.writer:
+            self.writer.execute('DELETE FROM observed_evidence')
+        broker = FakeBroker('insufficient_source_evidence')
+        missed = self.pump(broker)
+        self.assertEqual(missed['nativePrerequisite']['kind'],'evidence')
+        self.assertFalse(broker.requests)
+        self.assertIsNone(self.pump(broker,shift=1))
+        before = self.db.total_changes
+        self.assertIsNone(self.pump(broker,shift=2))
+        self.assertEqual(self.db.total_changes,before)
+        self.observe([item],snapshot='c'*64)
+        final = self.pump(broker,shift=3)
+        self.assertEqual(final['reason'],'insufficient_source_evidence')
+        self.assertNotIn('nativePrerequisite',final)
+        self.observe([item],snapshot='d'*64)
+        self.assertIsNone(self.pump(broker,route=ROUTE_B,shift=4))
+        self.assertEqual(len(broker.requests),1)
+
+    def test_configured_route_failure_reopens_on_exact_route_epoch_change(self):
+        self.observe([self.hold(1)])
+        broker = FakeBroker('native_reader_attempt_unavailable')
+        failed = self.pump(broker)
+        self.assertEqual(failed['nativePrerequisite'],{'kind':'routing','basis':ROUTE_A})
+        self.assertIsNone(self.pump(broker,shift=1))
+        broker.reason = 'no_general_reader_change'
+        result = self.pump(broker,route=ROUTE_B,shift=2)
+        self.assertEqual(result['reason'],'no_general_reader_change')
+        self.assertIsNone(self.pump(broker,route=ROUTE_C,shift=3))
+        self.assertEqual([value['routeEpoch'] for value in broker.requests],[ROUTE_A,ROUTE_B])
+        self.assertNotEqual(broker.requests[0]['key'],broker.requests[1]['key'])
+
+    def test_unsettled_request_with_changed_identity_never_dispatches_again(self):
+        self.observe([self.hold(1)])
+        broker = StopBeforeNative()
+        with self.assertRaises(worker.BrokerUnavailable):
+            self.pump(broker)
+        outcome = self.pump(broker,route=ROUTE_B,shift=1)
+        self.assertEqual(outcome['reason'],'native_attempt_unconfirmed')
+        self.assertNotIn('nativePrerequisite',outcome)
+        self.assertIsNone(self.pump(broker,route=ROUTE_C,shift=2))
+        self.assertEqual(len(broker.requests),1)
+
+    def test_baseline_change_reopens_missing_reader_without_reordering_targets(self):
+        self.observe([self.hold(1)])
+        empty = worker.CandidateRepo(self.bare,self.empty_baseline,self.gate,self.root)
+        broker = FakeBroker()
+        missed = self.pump(broker,repo=empty)
+        self.assertEqual(missed['reason'],'reader_baseline_format_unavailable')
+        self.assertIsNone(self.pump(broker,repo=empty,shift=1))
+        result = self.pump(broker,shift=2)
+        self.assertEqual((result['outcome'],result['reviewStatus']),('candidate','unreviewed'))
+        self.assertEqual(state.candidate(self.db,result['workId']),result)
+        candidate = result['changes']['candidate']
+        self.assertEqual(run_git('--git-dir',str(self.bare),'rev-list','--parents','-n1',candidate),f'{candidate} {self.baseline}')
+        self.assertEqual(run_git('--git-dir',str(self.bare),'show',candidate+':'+READER),'threshold = 3')
+        self.assertEqual(run_git('--git-dir',str(self.bare),'show',candidate+':reference.json'),'{}')
+        self.assertEqual(len(broker.requests),1)
+
+    def test_transient_evidence_in_first_group_leaves_next_group_available(self):
+        self.observe([self.hold(1),self.hold(2)])
+        broker = FakeBroker('no_general_reader_change')
+        with patch.object(broker,'propose',side_effect=worker.PreDispatchRefusal(
+                'reader_engineering_source_feed_temporarily_unavailable')):
+            blocked = self.pump(broker)
+        self.assertEqual(blocked['outcome'],'deferred')
+        other = self.pump(broker,shift=1)
+        self.assertNotEqual(other['workId'],blocked['workId'])
+        self.assertIsNone(self.pump(broker,shift=2))
+
+    def test_structured_boundary_rejects_foreign_path_and_ambiguous_anchor(self):
+        self.observe([self.hold(1)])
+        offer = state.claim(self.db,self.ledger,'native',self.now,120)
+        request = worker.make_request(self.gate,self.ledger,self.repo,self.scopes,offer,ROUTE_A)
+        output = FakeBroker().propose(request)
+        output['output']['edits'][0]['path'] = 'reference.json'
+        with self.assertRaisesRegex(worker.WorkBlocked,'reader_native_receipt_invalid'):
+            worker.confirmed_reply(output,request)
+        legitimate = FakeBroker().propose(request)['output']
+        request['readers'][0]['content'] *= 2
+        with self.assertRaisesRegex(worker.WorkBlocked,'reader_edit_anchor_missing_or_ambiguous'):
+            worker.exact_replacements(request,legitimate)
+        self.assertEqual(run_git('--git-dir',str(self.bare),'for-each-ref','refs/heads/reader-engineering'),'')
