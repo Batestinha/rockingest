@@ -51,12 +51,19 @@ def ink_on_one_surface(rgb, samples):
                 avg=p.mean(axis=(0,1))
                 # Sky, vegetation, open water, a panel border or white paper do
                 # not corroborate a continuous exposed face.
-                if p.mean(axis=2).std()>=3.0 and avg[2]<=1.35*avg[0] and avg[1]<=1.33*avg[0] and min(avg)<=222:
+                if textured_rock(p, avg):
                     rock += 1
             supported.append(rock)
         if min(supported)<2 or sum(level>=3 for level in supported)<3:
             return False
     return True
+
+
+def textured_rock(pixels, mean=None):
+    if not pixels.size:
+        return False
+    avg = pixels.mean(axis=(0,1)) if mean is None else mean
+    return bool(pixels.mean(axis=2).std() >= 3 and avg[2] <= 1.35*avg[0] and avg[1] <= 1.33*avg[0] and min(avg) <= 222)
 
 
 def tupled(caption):

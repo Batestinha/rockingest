@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 from zipfile import ZipFile
 
 from rockingest_engine import blobs, web_documents
-from rockingest_engine.web_sector_reading import published_rows, read_sector
+from rockingest_engine.web_sector_reading import published_pitch_links, published_rows, read_sector
 
 
 def captured(archive, record):
@@ -25,6 +25,7 @@ def captured(archive, record):
             raise ValueError("Captured data response changed")
         data.append((sha, json.loads(body)))
     inventory["datasetRows"] = published_rows(data)
+    inventory["datasetPitchLinks"] = published_pitch_links(data, inventory["url"])
     return inventory
 
 

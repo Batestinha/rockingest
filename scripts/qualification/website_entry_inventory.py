@@ -23,6 +23,8 @@ def inventory_rows(readings, primary):
                     views[key]["embeddedKey"]=ref["embeddedKey"]
         rows.append({"place":entry["place"],"number":entry["label"],"name":entry["name"],"source":locator,
                      "overviewCitations":[r["citation"] for r in entry.get("overview",[])],
+                     **({"linkedPitchReadings":entry["linkedPitchReadings"]} if entry.get("linkedPitchReadings") else {}),
+                     **({"linkedPitchHolds":entry["linkedPitchHolds"]} if entry.get("linkedPitchHolds") else {}),
                      **({"assemblyErrors":[entry["identityHold"]],"sourceRowKey":digest(locator)} if entry.get("identityHold") else {}),
                      "appearances":[views[k] for k in sorted(views)]})
     return rows
@@ -80,6 +82,25 @@ def inventory_uncaptioned_panoramas(rows, plates, documents, primary):
                         unregisteredPanorama=dict(sheetSha256=sha,colour=colour,
                             uncaptionedNumbers=[m["label"] for m in observed],
                             printedCentres=[[m["x"],m["y"]] for m in observed])))
+
+
+def inventory_cross_view_walls(rows, plates, primary):
+    subjects={(row['place'],row['number'],row['name']):row for row in rows if not row.get('sourceRowKey')}
+    for slot,plate in plates.items():
+        for proof in plate['reading'].get('crossViewRoutes',()):
+            row=subjects.get((proof['place'],proof['catalogueNumber'],proof['name']))
+            if not row:
+                continue
+            cite=next((c for c in proof['wideCitations'] if c['sourceUrl']==primary),None)
+            ref=next((r for r in proof['closeCitations'] if r['citation']['sourceUrl']==primary),None)
+            if cite and ref:
+                previous=[v for v in row['appearances'] if v['slot']==slot]
+                if any(not (v.get('crossViewWall') or v.get('unregisteredPanorama')) for v in previous):
+                    continue
+                row['appearances']=[v for v in row['appearances'] if v['slot']!=slot]
+                number=proof['stroke']['mark']['label'] if proof.get('stroke') else None
+                row['appearances'].append({'slot':slot,'number':number,'quote':ref['quote'],'source':cite,
+                                          'trace':'awaiting_reader','crossViewWall':proof})
 
 
 def composite_key_scope(places, placements, heading):
@@ -382,6 +403,7 @@ def inventory_overlaid_keys(rows, entries, plates, documents, primary):
 
 def inventory_swatch_numerals(rows, checked, plates):
     """Bind new optical observations to the same checked entry in every captured edition."""
+    from website_cross_view_wall import foreign_wall_mark
     entries = defaultdict(list)
     for entry in checked:
         entries[entry["place"],entry["label"],entry["name"]].append(entry)
@@ -398,7 +420,8 @@ def inventory_swatch_numerals(rows, checked, plates):
             photo = plates.get(view["slot"],{}).get("reading",{})
             original = photo.get("originalSha256")
             numerals = [m for m in photo.get("swatchNumerals",()) if m["label"]==number and
-                        m["originalSha256"]==original and normalized(m["legend"]["name"])==name]
+                        m["originalSha256"]==original and normalized(m["legend"]["name"])==name and
+                        not foreign_wall_mark(photo,m)]
             if not numerals:
                 continue
             captions = [ref for ref in entry["legends"] if ref["slot"]==view["slot"] and ref["label"]==number
@@ -512,6 +535,7 @@ def inventory_side_legends(rows, entries, plates, documents, primary):
 
 
 def record_traces(db, version, rows, plates, bindings, subjects):
+    from website_cross_view_wall import foreign_wall_mark
     for row in rows:
         key=(row["place"],row["number"],row["name"])
         row["subjectId"]=subjects.get(key)
@@ -519,6 +543,16 @@ def record_traces(db, version, rows, plates, bindings, subjects):
             row["assemblyErrors"]=["source_row_identity_unverified"]
         for view in row["appearances"]:
             slot,number=view["slot"],view["number"]
+            if observation:=view.get('crossViewWall'):
+                stroke=observation.get('stroke')
+                geometry=bindings.get((row['subjectId'],slot,number)) if stroke else None
+                issues=[] if geometry else [{'code':observation.get('hold','wide_drawing_not_staged'),
+                                             'originalSha256':observation['originalSha256']}]
+                basis={**observation,'source':view['source'],'subjectId':row['subjectId'],'number':number}
+                proof=source_appearances.trace(db,version,digest([key,slot,'cross-view-wall']),basis,geometry,issues)
+                view.update(originalSha256=basis['originalSha256'],trace='verified' if geometry else 'blocked',
+                            visibility='visible' if stroke else 'unresolved',traceRequirementId=proof,issues=issues)
+                continue
             if key_reading:=view.get("sideLegend"):
                 printed=key_reading["printedKeyRow"]
                 issue={"code":("historical_side_legend_stroke_and_endpoints_unverified" if number else
@@ -603,9 +637,24 @@ def record_traces(db, version, rows, plates, bindings, subjects):
             swatch = view.get("swatchNumerals") if not geometry else None
             issues=[issue for issue in photo.get("sourceHolds",[]) if issue.get("label")==number and
                     (swatch or not issue.get("code","").startswith("panorama_swatch_"))]
+            local=[m for m in photo.get('foreignWallMarks',()) if m['label']==number]
+            if local and not geometry:
+                def belongs_to_other_wall(issue):
+                    point=issue.get('point')
+                    if not point:
+                        return False
+                    x,y=point
+                    return any((x*photo['pixels'][0]-m['centre'][0])**2+(y*photo['pixels'][1]-m['centre'][1])**2
+                               <=m['radiusPixels']**2 for m in local)
+                issues=[issue for issue in issues if not belongs_to_other_wall(issue)]
+                if not any(m.get('label')==number and verified_number(m) and not foreign_wall_mark(photo,m)
+                           for m in photo.get('marks',())):
+                    issues.insert(0,{'code':'same_visible_number_belongs_to_another_wall',
+                                     'originalSha256':photo['originalSha256'],'otherWallMarks':local})
             roster=photo.get("visibleRoster")
             visible=any(m.get("label")==number and (verified_number(m) or
-                        (view.get("embeddedKey") and m.get("scanNumeral"))) for m in photo.get("marks",[]))
+                        (view.get("embeddedKey") and m.get("scanNumeral"))) and not foreign_wall_mark(photo,m)
+                        for m in photo.get("marks",[]))
             visible=bool(swatch) or visible or any(issue.get("code","").startswith("graded_join_") and
                                    issue.get("originalSha256")==photo.get("originalSha256") and
                                    verified_number(issue.get("numeralEvidence",{})) for issue in issues)
@@ -628,6 +677,16 @@ def record_traces(db, version, rows, plates, bindings, subjects):
                 reason=("source_photo_missing" if not photo else "source_row_unbound" if not row["subjectId"]
                         else "numbered_trace_unbound")
                 issues=[{"code":reason}]
+            if not geometry and row.get("linkedPitchReadings"):
+                from website_linked_pitches import corroborate_continuation
+                for issue in list(issues):
+                    if photo.get("pixels") and issue.get("originalSha256") == photo.get("originalSha256") and (
+                            corroboration := corroborate_continuation(row["linkedPitchReadings"], issue, photo["pixels"])):
+                        issues.append(corroboration)
+                issues.append({"code":"linked_pitch_prose_needs_photographic_stroke_and_station_corroboration",
+                               "documents":[{"sha256":reading["document"]["sha256"],"heading":reading["heading"],
+                                             "pitchOrdinals":[p["ordinal"] for p in reading["pitches"]]}
+                                            for reading in row["linkedPitchReadings"]]})
             basis={"originalSha256":photo.get("originalSha256"),"source":view["source"],"slot":slot,
                    "subjectId":row["subjectId"],"number":number,"reader":photo.get("detectorRecipe")}
             partial=next((observation for issue in issues if (observation:=issue.get("decimalBoulderObservation"))

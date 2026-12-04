@@ -69,7 +69,7 @@ def glyph_atlas(rgb, marks):
     return examples
 
 
-def shape_read(pieces, atlas):
+def shape_read(pieces, atlas, *, use_topology=True):
     digits,scores = [],[]
     for glyph in pieces:
         image,aspect = normalized(glyph),glyph.shape[1]/glyph.shape[0]
@@ -81,7 +81,7 @@ def shape_read(pieces, atlas):
         if (ranked and choices[ranked[0]]>=.78 and
                 (len(ranked)==1 or choices[ranked[0]]-choices[ranked[1]]>=.04)):
             char,score = ranked[0],choices[ranked[0]]
-        elif found := topology_digit(glyph):
+        elif use_topology and (found := topology_digit(glyph)):
             char,score = found
         else:
             return None

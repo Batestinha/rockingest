@@ -210,12 +210,14 @@ def checked_plates(directory, manifest, document, supplement=None, *, archive, s
 
 def reliable_marks(plate, label):
     reading = plate["reading"]
-    legacy = [m for m in reading.get("marks", ()) if m.get("label")==label and verified_number(m)]
+    from website_cross_view_wall import foreign_wall_mark
+    legacy = [m for m in reading.get("marks", ()) if m.get("label")==label and verified_number(m) and
+              not foreign_wall_mark(reading,m)]
     if any(line["label"]==label and (line.get("repeatedPitchProof") or line.get("stationSpanProof") or
                                     line.get("gradeIntervalProof") or line.get("aidStationProof"))
            for line in reading.get("lines",())):
         return legacy + [m for m in reading.get("swatchNumerals",()) if m.get("label")==label and
-                         m.get("originalSha256")==reading.get("originalSha256")]
+                         m.get("originalSha256")==reading.get("originalSha256") and not foreign_wall_mark(reading,m)]
     return legacy
 
 

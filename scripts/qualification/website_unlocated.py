@@ -28,9 +28,9 @@ def named_like(name, place):
             or bool(ordinal and numbered_name(name) == ordinal))
 
 
-def location_evidence(docs, faces, bundle, *, boulders=(), names=None, observed=()):
+def location_evidence(docs, faces, bundle, *, boulders=(), names=None, observed=(), authored=(), checked_map=None):
     """Photographed faces whose position neither the linked map nor the sector page gives."""
-    if not bundle or not (faces or boulders or observed):
+    if not bundle or not (faces or boulders or observed or authored):
         return {}
     pages = {d["language"]: d for _, d in docs}
     if set(pages) != {"pt", "en"}:
@@ -43,6 +43,23 @@ def location_evidence(docs, faces, bundle, *, boulders=(), names=None, observed=
     map_text=[normalized(BeautifulSoup(m.findtext("{*}description",""),"html.parser").get_text(" ",strip=True)).replace(" ","")
               for m in places] if observed else []
     result = {}
+    if checked_map and checked_map[0]['sha256']==meta['sha256'] and checked_map[1].get('scope')=='sector_access':
+        found = checked_map[1]
+        point, = [marker for marker in found['markers'] if marker['kind']!='parking']
+        for rock in authored:
+            if normalized(rock['name'])==normalized(rock['subsection']):
+                continue
+            names_in_scope = [rock['name'],rock['subsection'],*(row['name'] for row in rock['rows'].values())]
+            if (any(COORDINATES.search(block.get('text') or '') for doc in pages.values() for block in doc['blocks']
+                    if any(normalized(name) in normalized(block.get('text') or '') for name in names_in_scope)) or
+                    COORDINATES.search(rock['panel']['numberedKey']['text'])):
+                continue
+            for number,row in rock['rows'].items():
+                result[rock['subsection'],number] = {'authoredCliff':True,'climbKind':'ROUTE','kind':'CLIFF',
+                    'place':rock['subsection'],'rockName':rock['name'],'sourceRouteName':row['name'],'routes':[number],
+                    'photo':row['photo']['originalSha256'],'sheet':rock['panel']['originalSha256'],
+                    'pt':pages['pt']['originalSha256'],'en':pages['en']['originalSha256'],'map':meta['sha256'],
+                    'mapSectorMarker':point['name'],'markers':len(markers),'photographedCliff':rock}
     for rock in observed:
         if not rock.get("whereabouts") or rock.get("name"):
             continue
@@ -137,13 +154,14 @@ def check_locations(version, candidates, unlocated, tried):
     ids = [c["id"] for c in candidates if "location" in (c.get("missing") or [])]
     if not ids or not unlocated:
         return False
-    by_subject={v["subjectId"]:v for v in unlocated.values() if v.get("observedRock") and v.get("subjectId")}
+    by_subject={v["subjectId"]:v for v in unlocated.values() if
+                (v.get("observedRock") or v.get("authoredCliff")) and v.get("subjectId")}
     identified={}
     for candidate in candidates:
         if proof:=by_subject.get(candidate["subjectId"]):
             parent_id=candidate["records"][0]["fields"].get("parentId")
             parents=[r for r in candidate["records"][1:] if r["id"]==parent_id and
-                     r["fields"]["kind"]==proof["kind"] and not r["fields"].get("name") and
+                     r["fields"]["kind"]==proof["kind"] and (r["fields"].get("name") or None)==proof.get("rockName") and
                      any(s["subjectId"]==proof["rockSubjectId"] for s in r["fields"].get("sources",[]))]
             if len(parents)==1:
                 identified[candidate["id"]]=(parent_id,proof)
@@ -178,6 +196,8 @@ def check_locations(version, candidates, unlocated, tried):
             if proof.get("observedRock") and (proof["photo"] not in scope or not scope<={
                     proof["pt"],proof["en"],proof["photo"],proof["sheet"]}):
                 continue
+            if proof.get("authoredCliff") and scope!={proof["pt"],proof["en"],proof["photo"],proof["sheet"]}:
+                continue
             if proof.get("containingMapMarker") and (not matches_photo_identity(climb,proof)
                     or scope!={proof["pt"],proof["en"],proof["photo"]}):
                 continue
@@ -192,6 +212,11 @@ def check_locations(version, candidates, unlocated, tried):
             if proof.get("observedRock") and not secondary:
                 reason=(f"The two sector pages and the photographed description sheet locate {proof['sourceRouteName']} "
                         f"on the slab at {proof['whereabouts']}. They supply no coordinates for that face.")
+            if proof.get("authoredCliff"):
+                reason = (f"The verified linked map positions {proof['mapSectorMarker']} as a sector and marks its access and parking. "
+                          f"It supplies no separate geographic point for {proof['rockName']} or {proof['sourceRouteName']}." if secondary else
+                          f"The two sector texts and two numbered photographs place {proof['sourceRouteName']} on {proof['rockName']}. "
+                          "They give no geographic coordinates for that face or climb.")
             answer = {"method": "linked-map-markers" if secondary else "sector-page-text", "sourceEvidence": proof,
                       "assessments": [{"element": "location", "status": "ABSENT", "reason": reason,
                                        "pageIds": list(dict.fromkeys(evidence.values()))}]}
