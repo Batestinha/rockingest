@@ -1,6 +1,7 @@
 """Scoped marked description admission and its ordinary envelope fence."""
 from contextlib import contextmanager
 from copy import deepcopy
+from datetime import datetime, timezone
 from hashlib import sha256
 import json
 import os
@@ -148,6 +149,20 @@ class LiteralTests(unittest.TestCase):
                 patch.object(marked,'active',side_effect=AssertionError('replay may not enter write lane'))):
             self.assertEqual(marked.admit(item,key,cfg),{**answer,'jobState':'completed',
                 'jobReason':'guide_marked_owner_acknowledged','receipt':receipt,'replay':True})
+
+    def test_scoped_replay_exposes_safe_assembly_codes_and_producer_due(self):
+        key='1'*64
+        job={'state':'blocked','due_at':datetime.fromtimestamp(180,timezone.utc),
+             'outcome':{'reason':'guide_marked_ordinary_assembly_held','retryBudgetExhausted':True,
+                        'ordinaryErrors':['pending_work:line','awaiting_unverified_marking','https://invalid.test/private'],
+                        'artifactPath':'/local/private/run.json','apiKey':'secret-not-for-observer'}}
+        db=SimpleNamespace(execute=lambda *_:SimpleNamespace(fetchone=lambda:job))
+        prior={'input':{'response':{'offerKey':key,'state':'queued','reason':None,'jobId':uid(18)}}}
+        replay=marked.replay(db,prior)
+        self.assertEqual(replay,{'offerKey':key,'state':'queued','reason':None,'jobId':uid(18),'jobState':'blocked',
+                                'jobReason':'guide_marked_ordinary_assembly_held','jobDueAt':180,'receipt':{},'replay':True,
+                                'ordinaryErrors':['pending_work:line','awaiting_unverified_marking'],
+                                'additionalOrdinaryErrors':1,'retryBudgetExhausted':True})
 
 
 class MarkTests(unittest.TestCase):

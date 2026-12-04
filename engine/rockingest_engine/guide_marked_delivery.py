@@ -244,17 +244,32 @@ def existing(db,version,key):
 def replay(db,prior):
     response=prior['input']['response']
     if response['jobId']:
-        job=db.execute('SELECT state,outcome FROM source_import_runs WHERE id=%s',(response['jobId'],)).fetchone()
+        job=db.execute('SELECT state,outcome,due_at FROM source_import_runs WHERE id=%s',(response['jobId'],)).fetchone()
         if job:
             offer=prior['input'].get('offer')
             acknowledged={}
             if offer and not prior.get('receipt') and job['state']!='completed':
                 row={'id':offer['editionId'],'source_id':offer['sourceId']}
                 acknowledged=accepted(db,row,prior['input']['target'],stable_id(row['id'],wire.RECIPE,response['offerKey']))
-            result=prior.get('receipt') or acknowledged or job['outcome'] or {}
-            response={**response,'jobState':job['state'],'jobReason':(job['outcome'] or {}).get('reason'),
+            outcome=job['outcome'] or {}
+            result=prior.get('receipt') or acknowledged or outcome
+            ordinary=outcome.get('ordinaryErrors')
+            if not isinstance(ordinary,list):
+                ordinary=[]
+            errors=[code for code in ordinary[:64] if status_code(code)][:12]
+            response={**response,'jobState':job['state'],'jobReason':status_code(outcome.get('reason')),
                       'receipt':{k:result[k] for k in ('deliveryId','revisionId','payloadSha256','factRevisionId') if k in result}}
+            if ordinary:
+                response.update(ordinaryErrors=errors,additionalOrdinaryErrors=len(ordinary)-len(errors))
+            if outcome.get('retryBudgetExhausted') is True:
+                response['retryBudgetExhausted']=True
+            if job.get('due_at'):
+                response['jobDueAt']=int(job['due_at'].timestamp())
     return {**response,'replay':True}
+
+
+def status_code(value):
+    return value if isinstance(value,str) and re.fullmatch(r'[a-z0-9_][a-zA-Z0-9_.:>\-]{0,159}',value) else None
 
 
 def admit(offer,key,cfg):

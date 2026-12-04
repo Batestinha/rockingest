@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+from uuid import UUID
 
 from rockingest_guide_observer import __main__ as observer, marked_delivery, proposals, proposal_protocol as protocol
 from test_observer import SOURCE, EDITION, A, B, ORIGINAL, HOLD1, catalog, entry, page, sectors
@@ -435,7 +437,7 @@ class CaptureCases(unittest.TestCase):
                 calls.append((key,body))
                 if len(calls)==1:
                     raise observer.FeedError(503,'guide_marked_delivery_unavailable')
-                return {'offerKey':key,'jobId':'queued-by-producer','state':'queued'}
+                return {'offerKey':key,'jobId':str(UUID(int=19)),'state':'queued'}
         client=Submitter()
         marked_delivery.step(self.db,client,121)
         self.db.close()
@@ -445,6 +447,136 @@ class CaptureCases(unittest.TestCase):
         self.assertEqual(len(calls),2)
         self.assertEqual(calls[0],calls[1])
         self.assertEqual(proposals.export(self.db,0,20)['markedDeliveryStates'],[{'count':1,'state':'queued'}])
+
+    def test_scoped_delivery_replays_queued_work_after_restart_and_keeps_owner_receipt(self):
+        question={'sourceId':SOURCE,'editionId':EDITION,'editionSha256':ORIGINAL,'inventoryId':A,
+                  'section':'A','field':'pdfDescription','targetKey':protocol.digest('marked-target')}
+        reading={'key':'a'*64,'provider':{'attemptId':'model-attempt'}}
+        signed_offer={'offer':{**{k:v for k,v in question.items() if k!='targetKey'},'contract':marked_delivery.CONTRACT,
+                      'jobKey':reading['key'],'native':{'attemptId':'model-attempt'}},'signature':'7'*64}
+        with self.db:
+            marked_delivery.retain(self.db,signed_offer,question,reading,120)
+        calls=[]
+        job=str(UUID(int=19))
+        receipt={'deliveryId':str(UUID(int=20)),'revisionId':str(UUID(int=21)),
+                 'factRevisionId':str(UUID(int=22)),'payloadSha256':'8'*64}
+        class Producer:
+            def submit(the,key,body):
+                calls.append((key,body))
+                if len(calls)==1:
+                    return {'offerKey':key,'state':'queued','jobId':job}
+                if len(calls)==2:
+                    # The producer committed to the owner, but this observer
+                    # died before it could retain the replay response.
+                    raise SystemExit(137)
+                return {'offerKey':key,'state':'queued','jobId':job,'jobState':'completed',
+                        'jobReason':'guide_marked_owner_acknowledged','receipt':receipt}
+        producer=Producer()
+        marked_delivery.step(self.db,producer,120)
+        marked_delivery.step(self.db,producer,121)
+        self.assertEqual(len(calls),1)
+        with self.assertRaises(SystemExit):
+            marked_delivery.step(self.db,producer,1000)
+        self.db.close()
+        self.db=proposals.proposal_db(self.path)
+        marked_delivery.step(self.db,producer,1001)
+        self.assertEqual(len(calls),2)
+        marked_delivery.step(self.db,producer,4000)
+        marked_delivery.step(self.db,producer,5000)
+        self.assertEqual(calls,[calls[0]]*3)
+        exported=proposals.export(self.db,0,20)
+        [result]=exported['markedDelivery']['offers']
+        self.assertEqual((result['state'],result['firstSeen'],result['receipt']),('delivered',120,receipt))
+        self.assertNotIn(signed_offer['signature'],json.dumps(exported))
+
+    def test_scoped_delivery_reports_blocked_work_and_uses_original_hold_age(self):
+        question={'sourceId':SOURCE,'editionId':EDITION,'editionSha256':ORIGINAL,'inventoryId':A,
+                  'section':'A','field':'pdfDescription','targetKey':protocol.digest('preexisting-held-target'),'kind':'held'}
+        reading={'key':'a'*64,'provider':{'attemptId':'model-attempt'}}
+        signed_offer={'offer':{**{k:v for k,v in question.items() if k!='targetKey'},'contract':marked_delivery.CONTRACT,
+                      'jobKey':reading['key'],'native':{'attemptId':'model-attempt'}},'signature':'7'*64}
+        with self.db:
+            proposals.target(self.db,question,90)
+            marked_delivery.retain(self.db,signed_offer,question,reading,120)
+        calls=[]
+        job=str(UUID(int=19))
+        value={'state':'queued','jobId':job,'jobState':'blocked','jobReason':'guide_marked_ordinary_assembly_held',
+               'ordinaryErrors':['pending_work:line','native_photo_preparation_unverified','https://publisher.test/private'],
+               'receipt':{}}
+        class Producer:
+            def submit(the,key,body):
+                calls.append((key,body))
+                if len(calls)==1:
+                    return {'offerKey':key,'state':'queued','jobId':job,'jobState':'ready'}
+                if len(calls)==2:
+                    raise observer.FeedError(503,'guide_marked_delivery_unavailable')
+                return {'offerKey':key,**value,'privateMaterial':signed_offer}
+        producer=Producer()
+        marked_delivery.step(self.db,producer,120)
+        marked_delivery.step(self.db,producer,180)
+        [during]=marked_delivery.export(self.db,200,20,0)['markedDelivery']['offers']
+        self.assertEqual((during['state'],during['jobState'],during['lastError']['httpStatus']),('retrying','ready',503))
+        marked_delivery.step(self.db,producer,200)
+        marked_delivery.step(self.db,producer,300)
+        before=self.db.total_changes
+        marked_delivery.step(self.db,producer,30_000)
+        self.assertEqual(self.db.total_changes,before)
+        self.assertEqual(calls,[calls[0]]*3)
+        [reported]=marked_delivery.export(self.db,400,20,0)['markedDelivery']['offers']
+        self.assertEqual((reported['state'],reported['firstSeen'],reported['holdAgeSeconds']),('blocked',90,310))
+        self.assertEqual(reported['ordinaryErrors'],value['ordinaryErrors'][:2])
+        self.assertNotIn('receipt',reported)
+        snapshot=observer.report(self.db,400,3600)['markedDeliveryAlarm']
+        self.assertEqual(snapshot['overdueCount'],0)
+        snapshot=observer.report(self.db,4000,3600)['markedDeliveryAlarm']
+        self.assertEqual(snapshot['overdueCount'],1)
+        self.assertEqual(snapshot['offers'][0]['ordinaryErrors'],reported['ordinaryErrors'])
+        self.assertNotIn('publisher.test',json.dumps(snapshot))
+        self.assertNotIn(signed_offer['signature'],json.dumps(snapshot))
+
+    def test_legacy_queued_offer_is_reopened_while_preserving_its_hold_identity(self):
+        key='1'*64
+        target='2'*64
+        job=str(UUID(int=25))
+        with self.db:
+            proposals.target(self.db,{'sourceId':SOURCE,'editionId':EDITION,'section':'A','kind':'held','targetKey':target},45)
+            self.db.execute('INSERT INTO proposal_results(key,target_key,observed_at,record) VALUES(?,?,?,?)',
+                            ('3'*64,target,60,'{}'))
+            body=observer.packed({'offer':{'jobKey':'3'*64},'signature':'4'*64})
+            saved=observer.packed({'offerKey':key,'state':'queued','jobId':job})
+            self.db.execute('INSERT INTO marked_offers VALUES(?,?,?,?,?)',(key,body,60,1,saved))
+        self.db.close()
+        with patch.object(proposals.time,'time',return_value=200_000):
+            self.db=proposals.proposal_db(self.path)
+        class Producer:
+            def submit(the,remote_key,remote_body):
+                self.assertEqual((remote_key,remote_body),(key,body))
+                return {'offerKey':key,'state':'queued','jobId':job,'jobState':'completed',
+                        'jobReason':'guide_marked_owner_already_has_value','receipt':{}}
+        marked_delivery.step(self.db,Producer(),200_000)
+        [row]=marked_delivery.export(self.db,200_000,20,0)['markedDelivery']['offers']
+        self.assertEqual((row['state'],row['firstSeen'],row['offerRetainedAt']),('unchanged',45,60))
+        self.assertEqual(self.db.execute('SELECT receipt FROM marked_offers WHERE key=?',(key,)).fetchone()[0],saved)
+        self.assertNotIn('receipt',row)
+
+    def test_missing_owner_proof_and_accepted_job_rebinding_stay_unconfirmed(self):
+        key='1'*64
+        job=str(UUID(int=31))
+        previous={'offerKey':key,'state':'queued','jobId':job}
+        complete={**previous,'jobState':'completed','jobReason':'guide_marked_owner_acknowledged'}
+        self.assertEqual(marked_delivery.interpret(key,complete,previous)['state'],'status_unconfirmed')
+        with self.assertRaisesRegex(observer.FeedError,'guide_marked_producer_receipt_invalid'):
+            marked_delivery.interpret(key,{**complete,'receipt':{'payloadSha256':'5'*64}},previous)
+        with self.assertRaisesRegex(observer.FeedError,'guide_marked_producer_receipt_invalid'):
+            marked_delivery.interpret(key,{**complete,'jobId':str(UUID(int=32))},previous)
+        with self.db:
+            self.db.execute('INSERT INTO marked_offers(key,body,next_at) VALUES(?,?,?)',(key,'{}',120))
+            marked_delivery.start(self.db,key,None,120,previous)
+        marker=type('UnusedProducer',(),{'submit':lambda *_:self.fail('past deadline network call')})()
+        marked_delivery.step(self.db,marker,120+marked_delivery.STATUS_WINDOW)
+        [row]=marked_delivery.export(self.db,200_000,20,0)['markedDelivery']['offers']
+        self.assertEqual((row['state'],row['jobId']),('status_unconfirmed',job))
+        self.assertEqual(row['lastError']['reason'],'guide_marked_status_budget_exhausted')
 
     def test_dedup_never_crosses_translations_originals_slot_or_number_row_scope(self):
         self.store('A',page('A',A,[]))

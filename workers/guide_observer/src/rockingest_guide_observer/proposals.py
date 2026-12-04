@@ -45,6 +45,7 @@ def proposal_db(path):
     db = database(path)
     db.executescript(SCHEMA+admission.SCHEMA+marked_delivery.SCHEMA)
     with db:
+        marked_delivery.resume_legacy(db,int(time.time()))
         # Legacy malformed receipts were terminal without a validation reason.
         # Allow their one explicitly linked follow-up without discarding history.
         db.execute("""UPDATE proposal_targets SET result_key=NULL,next_at=0
@@ -555,7 +556,7 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
                    (None if due else attempt_key,receipt['status'],row['key']))
 
 
-def export(db,after,limit,admission_after=0):
+def export(db,after,limit,admission_after=0,marked_after=0):
     conditions = db.execute("""SELECT code,count(*) AS count FROM (
       SELECT coalesce(evidence_state,'awaiting_evidence_or_attempt') AS code FROM proposal_targets
       ) GROUP BY code ORDER BY code""")
@@ -573,12 +574,8 @@ def export(db,after,limit,admission_after=0):
         JOIN json_each(i.item,'$.accounting') a
         WHERE i.inventory=c.inventory AND i.snapshot=c.complete_snapshot GROUP BY i.kind,field,status,reason
         ORDER BY i.kind,field,status,reason""")]
-    marked=[]
-    if db.execute("SELECT 1 FROM sqlite_master WHERE name='marked_offers'").fetchone():
-        marked=[dict(r) for r in db.execute("""SELECT coalesce(json_extract(receipt,'$.state'),'awaiting_submission')
-            AS state,count(*) AS count FROM marked_offers GROUP BY state ORDER BY state""")]
     return {'contract':protocol.CONTRACT,'targetStates':[dict(r) for r in conditions],'captureCoverage':coverage,
-            'markedDeliveryStates':marked,
+            **marked_delivery.export(db,int(time.time()),limit,marked_after),
             'captureAccounting':accounting,**export_admission(db,admission_after,limit),
             'records':[json.loads(r['record']) for r in window],
             'nextAfter':window[-1]['rowid'] if window else after}
@@ -656,11 +653,12 @@ def main():
     parser.add_argument('--after',type=bounded(0,2**31-1),default=0)
     parser.add_argument('--limit',type=bounded(1,100),default=30)
     parser.add_argument('--admission-after',type=bounded(0,2**31-1),default=0)
+    parser.add_argument('--marked-after',type=bounded(0,2**31-1),default=0)
     args = parser.parse_args()
     if args.export:
         with closing(sqlite3.connect(args.state.resolve().as_uri()+'?mode=ro',uri=True)) as db:
             db.row_factory = sqlite3.Row
-            print(packed(export(db,args.after,args.limit,args.admission_after)))
+            print(packed(export(db,args.after,args.limit,args.admission_after,args.marked_after)))
         return
     if not all((args.feed_origin,args.feed_token_file,args.broker_origin,args.broker_token_file)):
         parser.error('proposal execution requires the separate feed and broker origins and token files')
@@ -689,9 +687,9 @@ def main():
                 scan_step(db,feed,now,args.poll_seconds,warm_due)
                 with db:
                     choose_targets(db,now,args.seed,args.samples_per_section)
-                run_one(db,broker,now,args.poll_seconds,retain_marked=bool(submitter))
                 if submitter:
                     marked_delivery.step(db,submitter,int(time.time()))
+                run_one(db,broker,now,args.poll_seconds,retain_marked=bool(submitter))
                 if args.once:
                     return
                 stop.wait(args.poll_seconds)
