@@ -36,7 +36,7 @@ WEB_MODULES=('read_website_photos','numbered_web_photo','solid_web_lines','websi
     'website_printed_grades','website_clean_photo','website_historical_photo','website_rock_faces','foreground_website_rows','read_sector_website',
     'website_entry_inventory','website_illustrations','website_linked_map','website_pitch_records','website_unlocated',
     'website_unnamed','website_plate_evidence','website_ascending_stations','website_station_contact','website_station_branches','website_station_spans','website_grade_intervals','website_aid_stations','website_graded_joins','website_boulder_exits','website_description_sheets','website_documentary_photos','rockingest_engine.climb_assets','rockingest_engine.climb_topos','rockingest_engine.documentary_publication',
-    'website_repeated_boulders','rockingest_engine.project_grades',
+    'website_repeated_boulders','website_project_exits','rockingest_engine.project_grades',
     'website_embedded_legend','website_overlaid_key','website_side_legend','website_scan_traces','website_pitch_variants','website_named_exit','website_disc_occlusion','website_arrow_stations',
     'website_decimal_boulders','website_cross_view_wall','website_wall_paint',
     'website_sheet_annotations','website_observed_rocks','website_hardware_routes','rockingest_engine.web_sector_reading','rockingest_engine.source_web_capture',
