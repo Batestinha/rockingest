@@ -468,6 +468,9 @@ def perform(unit, settings):
     if unit['input'].get('stage') == 'source_map_spread':
         from .source_map_spreads import perform as read_spread
         return read_spread(unit, settings)
+    from . import book_region_review
+    if unit['input'].get('stage') in book_region_review.STAGES:
+        return book_region_review.perform(unit, settings)
     if unit['input'].get('stage') == 'book':
         from .book_reading import perform as read_book
         return read_book(unit, settings)
@@ -533,6 +536,9 @@ def commit(db, unit, result):
     if unit['input'].get('stage') == 'source_map_spread':
         from .source_map_spreads import commit as commit_spread
         return commit_spread(db, unit, result)
+    from . import book_region_review
+    if unit['input'].get('stage') in book_region_review.STAGES:
+        return book_region_review.complete(db, unit, result)
     if unit['input'].get('stage') == 'book':
         from .book_reading import commit as commit_book
         return commit_book(db, unit, result)
