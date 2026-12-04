@@ -77,6 +77,27 @@ and held publication. Repeating this source upload preserved all 172 trace
 requirements and 2,392 fact revisions. [Source pixels, itinerary measurements
 and ordinary upload](evidence/cabo-espinhaco-modern-named-exit-2026-12-04.json).
 
+On the next ordinary upload of the two panoramas, Rockingest traced the
+middle pitch through the foreground numeral on each photograph. All three
+pitches matched their stations. Forty independent measurements of exposed
+strokes met the nine-pixel tolerance. The previous reference scored 36 of
+37. Its disputed point fell inside a printed disc. The revised reference
+measured exposed strokes on both sides and retained the first score. A
+repeat upload preserved both drawings and all 2,431 source fact revisions.
+This test used a private archive receiver and stopped before climb delivery.
+[Paired photographs, revised reference and source-stage results](evidence/cabo-espinhaco-three-pitch-variant-2026-12-04.json).
+
+The original Perdido close-up, wide photograph and historical sketch used
+three numbering schemes. Independent comparison matched all 13 routes on
+the wide photograph using rock texture, grades and belay positions. The
+historical sketch named the same 13 routes in its own key. An ordinary
+upload of that sketch and the adjacent description sheet first failed when
+the reader assumed the neighboring photograph was present. The repaired
+reader saved all 13 historical appearances with their printed names,
+numbers and grades. It identified the missing photograph by URL. The
+sketch strokes and endpoints still required measurement before publication.
+[Original photos, historical key and paired ordinary uploads](evidence/cabo-espinhaco-perdido-cross-view-and-sketch-2026-12-04.json).
+
 The managed Baía trial on December 3 recovered the unacknowledged 71st
 Rockexplorer delivery. The service manager replaced the killed worker. Its
 new process acknowledged the same owner revision 2.03 seconds after reentry.
@@ -122,6 +143,21 @@ receipts stayed identical. The directed test used three controlled climbs and
 a fixture receiver. The same change on the previous Baía trial’s source
 revision passed the test independently.
 [Optical fault, durable retry and receiver records](evidence/baia-map-ocr-recovery-2026-12-04.json).
+
+The next cold Baía upload reached all **141 owner receipts**. After
+Rockexplorer committed delivery 71, the worker was killed. Its replacement
+acknowledged the same receipt 2.42 seconds after restart. Each climb had
+one revision. The private RockDev reader then returned HTTP 503 for
+published images because its media backend was missing. The registered
+verifier exhausted its audits, attached zero appearance proofs and ended the
+attempt before the second fault and duplicate upload. After connecting the
+backend, a separate read-only comparison passed 797 fields, 34 mapped boulders
+and 142 published appearances, including their native recordings. The recorded
+receiver state remained identical across that comparison. The repaired verifier
+subsequently reused one audit and its six input files across five simulated
+503 responses against those captured bytes. A fresh cold attempt still
+needed to pass both faults and replay unattended.
+[Registered failure, independent content comparison and retry regression](evidence/baia-cold-recovery-and-published-media-2026-12-04.json).
 
 RockDev's first recovery attempt for Pregador reached the native drawing
 server on both photos. Both replay commands used snapshots verified before

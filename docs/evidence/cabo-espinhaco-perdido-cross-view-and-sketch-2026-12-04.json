@@ -1,0 +1,252 @@
+{
+  "scope": "Two source-language pages and their datasets, exact original and normalized bodies for the description sheet and historical sketch. Ordinary archive upload on fresh PostgreSQL, private archive transport and isolated downstream services. The neighboring photo was deliberately absent from this copy.",
+  "originalEdition": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "fixedSubset": "610b4c595518ee65531e12575c1ab6b7a569ed0f994b9c02bede0dbe53edfaf4",
+  "candidate": "a65fa34c7b089b882786f1df2ac05cd9955159ee",
+  "firstCandidate": "902ff70639698ee5a2907972af5bd3479de4646f",
+  "firstOutcome": "Both source images were read. Missing photograph 3 raised KeyError in the description-sheet annotation step. No trace requirements became durable.",
+  "correctedTrial": {
+    "archiveVerified": true,
+    "archiveBytes": 6314041,
+    "elapsedSeconds": 31.69,
+    "archiveSha256": "610b4c595518ee65531e12575c1ab6b7a569ed0f994b9c02bede0dbe53edfaf4",
+    "sourceId": "e27a2d3b-6549-4871-8340-e9f8f62192ed",
+    "versionId": "87702f50-f43d-4eaa-82e4-873fca2d0713",
+    "modelAttempts": 0,
+    "identified": 102,
+    "received": 0,
+    "views": 0,
+    "unresolved": 1,
+    "jobs": [
+      [
+        "discover",
+        "completed",
+        ""
+      ],
+      [
+        "website:https://www.cabodaroca.pt/sectores/espinhaco",
+        "blocked",
+        "platform_system_submitter_not_configured"
+      ]
+    ],
+    "climbOneSlots": [
+      22
+    ],
+    "sourcePhotoReadings": [
+      [
+        "28a19acbe6c09c5d8b2e3a6df258816b6d0e7acd43314cc23520ff0feb78a947",
+        "no_numbered_text_legend"
+      ],
+      [
+        "191976938e703c32aba652ccdde11f0cadaf54d1023b116a898b3a5a7584b0c3",
+        "historical_side_legend"
+      ]
+    ],
+    "sectionHolds": [
+      "description_sheet_photo_unavailable"
+    ],
+    "traces": 185,
+    "services": [
+      [
+        "POST",
+        "/v1/source-copies/87702f50-f43d-4eaa-82e4-873fca2d0713"
+      ],
+      [
+        "POST",
+        "/v1/source-copies/87702f50-f43d-4eaa-82e4-873fca2d0713/complete"
+      ]
+    ]
+  },
+  "duplicateUpload": {
+    "activatedRuns": 0,
+    "identicalRequirements": 185,
+    "identicalSourceFactRevisions": 2083
+  },
+  "reference": {
+    "file": "scripts/qualification/gold/cabo-perdido-cross-view-numbering-v2.json",
+    "sha256": "c8aaf2e2bb926099575e6b31abacc032514737cee1f007801e3426d38c95084a"
+  },
+  "sketchReadings": [
+    {
+      "sourceSubject": "af0b9aac-0448-5622-acf3-3412c9c0c0e9",
+      "catalogueNumber": "1",
+      "catalogueName": "El brujo sangriento",
+      "printedHistoricalNumber": "2",
+      "historicalName": "El brujo sangriento",
+      "grade": "7a+",
+      "matchEvidence": "exact_named_key_row",
+      "maximumKeyRingBoxDifferenceNativePixels": 2,
+      "durableHold": "66feb532-3929-5278-a265-86523006267c",
+      "reason": "historical_side_legend_stroke_and_endpoints_unverified"
+    },
+    {
+      "sourceSubject": "ea173bd2-88a2-5ebf-a16b-f6820b9a8c69",
+      "catalogueNumber": "2",
+      "catalogueName": "Os três aleijadinhos",
+      "printedHistoricalNumber": "1",
+      "historicalName": "O três aleijadinhos",
+      "grade": "6c",
+      "matchEvidence": "ordered_substantive_words_and_printed_grade",
+      "maximumKeyRingBoxDifferenceNativePixels": 2,
+      "durableHold": "dd7d4eb4-d08a-5792-939c-9b9e25e258fd",
+      "reason": "historical_side_legend_stroke_and_endpoints_unverified"
+    },
+    {
+      "sourceSubject": "5428f0df-7d5f-5dc5-92bf-5d478f6cfd95",
+      "catalogueNumber": "3",
+      "catalogueName": "Atração pelo grotesco",
+      "printedHistoricalNumber": "3",
+      "historicalName": "Atracção pelo Grotesco",
+      "grade": "V+",
+      "matchEvidence": "ordered_substantive_words_and_printed_grade",
+      "maximumKeyRingBoxDifferenceNativePixels": 2,
+      "durableHold": "82ed4ab2-add3-53ed-8dbe-642dde6462fe",
+      "reason": "historical_side_legend_stroke_and_endpoints_unverified"
+    },
+    {
+      "sourceSubject": "baba6c03-25b8-511a-8027-9e50a7319b6c",
+      "catalogueNumber": "4",
+      "catalogueName": "Alá, que é cardoso!",
+      "printedHistoricalNumber": "4",
+      "historicalName": "Alá, qué Cardoso",
+      "grade": "7a",
+      "matchEvidence": "ordered_substantive_words_and_printed_grade",
+      "maximumKeyRingBoxDifferenceNativePixels": 2,
+      "durableHold": "8f79df37-cf50-582c-838c-9c10fa7c4244",
+      "reason": "historical_side_legend_stroke_and_endpoints_unverified"
+    },
+    {
+      "sourceSubject": "faec0a8e-fb0b-5a65-92bc-87cd905fd019",
+      "catalogueNumber": "5",
+      "catalogueName": "O assassino do pescador",
+      "printedHistoricalNumber": "5",
+      "historicalName": "O assassinato do pescador",
+      "grade": "6b",
+      "matchEvidence": "nominal_ending_with_exact_word_and_printed_grade",
+      "maximumKeyRingBoxDifferenceNativePixels": 1,
+      "durableHold": "ada86d18-e8f6-546b-b233-05e73b4b765b",
+      "reason": "historical_side_legend_stroke_and_endpoints_unverified"
+    },
+    {
+      "sourceSubject": "d0a9ee71-0564-55ae-9ca9-bc30cddaf74b",
+      "catalogueNumber": "6",
+      "catalogueName": "Meio grau… marca a diferença",
+      "printedHistoricalNumber": "6",
+      "historicalName": "Meio grau... marca a diferença",
+      "grade": "7a",
+      "matchEvidence": "exact_named_key_row",
+      "maximumKeyRingBoxDifferenceNativePixels": 1,
+      "durableHold": "b6121464-3dba-5421-9dc5-2f7bf603b39d",
+      "reason": "historical_side_legend_stroke_and_endpoints_unverified"
+    },
+    {
+      "sourceSubject": "9797d21a-0981-5e4b-90de-41f49edccf22",
+      "catalogueNumber": "7",
+      "catalogueName": "Três tristes trintões",
+      "printedHistoricalNumber": "13",
+      "historicalName": "Três Tristes Trintões",
+      "grade": "7a+",
+      "matchEvidence": "exact_named_key_row",
+      "maximumKeyRingBoxDifferenceNativePixels": 3,
+      "durableHold": "c1902378-d84b-5405-9d67-09a8e3effda1",
+      "reason": "historical_side_legend_stroke_and_endpoints_unverified"
+    },
+    {
+      "sourceSubject": "89813754-df2d-5170-a308-5ea4ff69926d",
+      "catalogueNumber": "8",
+      "catalogueName": "Canto do cisne",
+      "printedHistoricalNumber": "7",
+      "historicalName": "Canto do cisne",
+      "grade": "6c",
+      "matchEvidence": "exact_named_key_row",
+      "maximumKeyRingBoxDifferenceNativePixels": 1,
+      "durableHold": "03b92730-006e-574e-bac0-8ad4ec20df02",
+      "reason": "historical_side_legend_stroke_and_endpoints_unverified"
+    },
+    {
+      "sourceSubject": "ecb68b68-fb17-5003-afca-aabd8e8d878c",
+      "catalogueNumber": "9",
+      "catalogueName": "O rei do aço inox",
+      "printedHistoricalNumber": "8",
+      "historicalName": "O rei do aço Inox",
+      "grade": "7a",
+      "matchEvidence": "exact_named_key_row",
+      "maximumKeyRingBoxDifferenceNativePixels": 2,
+      "durableHold": "41ed3c7b-d456-5bb9-be76-a67a2fc8f849",
+      "reason": "historical_side_legend_stroke_and_endpoints_unverified"
+    },
+    {
+      "sourceSubject": "60b8237e-4678-5a88-82e2-05960b6a71df",
+      "catalogueNumber": "10",
+      "catalogueName": "Coxos do oeste",
+      "printedHistoricalNumber": "9",
+      "historicalName": "Coxos do Oeste",
+      "grade": "6b",
+      "matchEvidence": "exact_named_key_row",
+      "maximumKeyRingBoxDifferenceNativePixels": 1,
+      "durableHold": "3782ded4-5784-57e3-a25e-00c8bfc3d9fe",
+      "reason": "historical_side_legend_stroke_and_endpoints_unverified"
+    },
+    {
+      "sourceSubject": "89933bfc-d145-545a-be06-99097aebc318",
+      "catalogueNumber": "11",
+      "catalogueName": "Mundo de sombras",
+      "printedHistoricalNumber": "10",
+      "historicalName": "Mundo das sombras",
+      "grade": "7b",
+      "matchEvidence": "ordered_substantive_words_and_printed_grade",
+      "maximumKeyRingBoxDifferenceNativePixels": 1,
+      "durableHold": "b91d15c9-f3c2-5f88-bafd-aabfc76897b3",
+      "reason": "historical_side_legend_stroke_and_endpoints_unverified"
+    },
+    {
+      "sourceSubject": "23d71b41-b253-5c9e-b07b-189d4662c9cc",
+      "catalogueNumber": "12",
+      "catalogueName": "A metamorfose do animal num dia quente de Inverno",
+      "printedHistoricalNumber": "11",
+      "historicalName": "A metamorfose do animal num dia quente de Inverno",
+      "grade": "6b",
+      "matchEvidence": "exact_named_key_row",
+      "maximumKeyRingBoxDifferenceNativePixels": 2,
+      "durableHold": "5ef7cd3a-abbb-5171-b1b4-a3526708d0e0",
+      "reason": "historical_side_legend_stroke_and_endpoints_unverified"
+    },
+    {
+      "sourceSubject": "1810836b-0568-52ab-8fdc-28c7a56ef71b",
+      "catalogueNumber": "13",
+      "catalogueName": "Esporão dos percebes",
+      "printedHistoricalNumber": "12",
+      "historicalName": "Esporão dos percebes",
+      "grade": "6a+",
+      "matchEvidence": "exact_named_key_row",
+      "maximumKeyRingBoxDifferenceNativePixels": 1,
+      "durableHold": "6097378c-eba0-5fcd-b84b-2a5fa8ebed87",
+      "reason": "historical_side_legend_stroke_and_endpoints_unverified"
+    }
+  ],
+  "missingNeighbour": {
+    "slot": 3,
+    "url": "https://static.wixstatic.com/media/6a0235_f0673ddb850e4669b40283c51b777c3b~mv2.jpg/v1/fit/w_4800,h_3690,q_90,enc_avif,quality_auto/6a0235_f0673ddb850e4669b40283c51b777c3b~mv2.jpg",
+    "sourcePages": 2,
+    "associatedSheetRows": 12,
+    "unassociatedSheetNumber": "35"
+  },
+  "panorama": {
+    "twoRegisteredPhotographs": true,
+    "nativeTextureLandmarks": 103,
+    "gradeAndBelayMatchedRows": 13,
+    "directlyMeasuredWideDrawings": 13,
+    "historicalDrawingGeometryIndependentlyPassed": 0
+  },
+  "ownerReceipts": 0,
+  "unattendedGateEligible": false,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-perdido-cross-view-and-sketch-2026-12-04.tar.gz",
+    "sha256": "c67cf5f7efa13dbe9699555399bef7b795a3f010a9c9f91fa8e86401d11bf2fc",
+    "bytes": 17131425,
+    "members": 54,
+    "memberManifestSha256": "0f079d5908c526af69cb6fabe6d0454ab93e1f544d61aa1c62bc3c622435a8ba",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}

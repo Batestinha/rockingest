@@ -1,0 +1,666 @@
+{
+  "candidate": "5b61e24aa3e8f63be2c9a8c2b3f3b9a5a45e7f72",
+  "scope": "Isolated ordinary archive upload with both original panoramas, source-language pages and dataset pages. The separate receiver qualification is pending.",
+  "sourceSubset": {
+    "sha256": "7f7eb12be8d1bd98f7c664ff5d1db78f3157502ce2b56801f5caf248abb9fb55",
+    "bytes": 21954084
+  },
+  "freshSourceRegistration": {
+    "archiveVerified": true,
+    "archiveBytes": 21954084,
+    "elapsedSeconds": 120.49,
+    "archiveSha256": "7f7eb12be8d1bd98f7c664ff5d1db78f3157502ce2b56801f5caf248abb9fb55",
+    "sourceId": "6020c215-b35e-4226-817e-747d0fd4a804",
+    "versionId": "96bf57fe-e6e3-44e4-a877-cfb612d236a9",
+    "modelAttempts": 0,
+    "identified": 102,
+    "received": 0,
+    "views": 0,
+    "unresolved": 0,
+    "jobs": [
+      [
+        "discover",
+        "completed",
+        ""
+      ],
+      [
+        "website:https://www.cabodaroca.pt/sectores/espinhaco",
+        "blocked",
+        "platform_system_submitter_not_configured"
+      ]
+    ],
+    "climbOneSlots": [
+      22
+    ],
+    "sourcePhotoReadings": [],
+    "sectionHolds": [],
+    "traces": 172,
+    "services": [
+      [
+        "POST",
+        "/v1/source-copies/96bf57fe-e6e3-44e4-a877-cfb612d236a9"
+      ],
+      [
+        "POST",
+        "/v1/source-copies/96bf57fe-e6e3-44e4-a877-cfb612d236a9/complete"
+      ]
+    ]
+  },
+  "duplicateUpload": {
+    "editions": [
+      {
+        "id": "96bf57fe-e6e3-44e4-a877-cfb612d236a9",
+        "sha256": "7f7eb12be8d1bd98f7c664ff5d1db78f3157502ce2b56801f5caf248abb9fb55",
+        "current": true
+      }
+    ],
+    "activatedRuns": 0,
+    "reply": {
+      "capture": {
+        "id": "6020c215-b35e-4226-817e-747d0fd4a804",
+        "filename": "espinhaco-panoramas.zip",
+        "state": "accepted"
+      },
+      "preparation": {
+        "status": "queued",
+        "recipeVersion": "engine-v1"
+      },
+      "document": null,
+      "ingestionRun": null,
+      "verifiedSha256": "7f7eb12be8d1bd98f7c664ff5d1db78f3157502ce2b56801f5caf248abb9fb55"
+    },
+    "identicalRequirements": 172,
+    "identicalRevisions": 2431
+  },
+  "assessment": {
+    "priorReference": {
+      "file": "cabo-espinhaco-cuba-variant-stations-v2.json",
+      "samples": 37,
+      "passed": 36,
+      "failed": [
+        {
+          "slot": 7,
+          "pitch": 2,
+          "native": [
+            2931,
+            1386
+          ],
+          "paintWidth": 15,
+          "distance": 11.0
+        }
+      ]
+    },
+    "versionedReference": {
+      "file": "cabo-espinhaco-cuba-variant-stations-v3.json",
+      "samples": 40,
+      "passed": 40
+    },
+    "source": "https://www.cabodaroca.pt/sectores/espinhaco",
+    "printedNumber": "15.a",
+    "sourceSubjectId": "60055205-0a68-5624-a171-598887c5543a",
+    "views": [
+      {
+        "slot": 6,
+        "sourceTrace": "3987329e-500b-5294-87f6-ac4acca0c62d",
+        "geometrySha256": "5bd8a465890a7bff90ff363e718a9ca73ada4fd8637fdf8a8a9caf1bc8e07873",
+        "cleanPhotoSha256": "f8dd7176845b80d21a15aa9b870803c44c0b23859f6393ff0081e20b9a67aadb",
+        "nativePixels": [
+          6587,
+          4392
+        ],
+        "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+        "vertices": 53,
+        "legs": [
+          {
+            "pitch": 1,
+            "gradeInPhoto": "7a+",
+            "gradeInTable": "7a+",
+            "vertices": 25,
+            "stationErrorsPixels": [
+              2.121,
+              2.5
+            ],
+            "allStrokeSamplesWithinNinePixels": true,
+            "distanceToIndependentStrokeSamples": [
+              {
+                "native": [
+                  5259,
+                  2570
+                ],
+                "paintWidth": 5,
+                "distance": 2.813
+              },
+              {
+                "native": [
+                  5222,
+                  2460
+                ],
+                "paintWidth": 5,
+                "distance": 1.58
+              },
+              {
+                "native": [
+                  5193,
+                  2380
+                ],
+                "paintWidth": 5,
+                "distance": 2.82
+              },
+              {
+                "native": [
+                  5119,
+                  2293
+                ],
+                "paintWidth": 5,
+                "distance": 2.096
+              },
+              {
+                "native": [
+                  5065,
+                  2209
+                ],
+                "paintWidth": 5,
+                "distance": 0.083
+              },
+              {
+                "native": [
+                  4975,
+                  2085
+                ],
+                "paintWidth": 3,
+                "distance": 0.967
+              },
+              {
+                "native": [
+                  4946,
+                  2025
+                ],
+                "paintWidth": 5,
+                "distance": 1.923
+              }
+            ],
+            "maximumStrokeSampleErrorPixels": 2.82
+          },
+          {
+            "pitch": 2,
+            "gradeInPhoto": "A3 (7c)",
+            "gradeInTable": "7c",
+            "vertices": 17,
+            "stationErrorsPixels": [
+              2.5,
+              1.118
+            ],
+            "allStrokeSamplesWithinNinePixels": true,
+            "distanceToIndependentStrokeSamples": [
+              {
+                "native": [
+                  4834,
+                  1920
+                ],
+                "paintWidth": 4,
+                "distance": 1.598
+              },
+              {
+                "native": [
+                  4834,
+                  1819
+                ],
+                "paintWidth": 3,
+                "distance": 0.7
+              },
+              {
+                "native": [
+                  4812,
+                  1747
+                ],
+                "paintWidth": 6,
+                "distance": 0.31
+              },
+              {
+                "native": [
+                  4789,
+                  1676
+                ],
+                "paintWidth": 3,
+                "distance": 3.778
+              }
+            ],
+            "maximumStrokeSampleErrorPixels": 3.778
+          },
+          {
+            "pitch": 3,
+            "gradeInPhoto": "7b",
+            "gradeInTable": "7b",
+            "vertices": 13,
+            "stationErrorsPixels": [
+              1.118,
+              0.5
+            ],
+            "allStrokeSamplesWithinNinePixels": true,
+            "distanceToIndependentStrokeSamples": [
+              {
+                "native": [
+                  4778,
+                  1500
+                ],
+                "paintWidth": 4,
+                "distance": 2.42
+              },
+              {
+                "native": [
+                  4775,
+                  1421
+                ],
+                "paintWidth": 7,
+                "distance": 6.01
+              },
+              {
+                "native": [
+                  4759,
+                  1315
+                ],
+                "paintWidth": 4,
+                "distance": 1.63
+              },
+              {
+                "native": [
+                  4726,
+                  1249
+                ],
+                "paintWidth": 4,
+                "distance": 0.012
+              }
+            ],
+            "maximumStrokeSampleErrorPixels": 6.01
+          }
+        ],
+        "maximumFactToSourceVertexErrorPixels": 0.000366,
+        "exitDistanceFromOtherRoutePixels": 48.5,
+        "foreignDisc": {
+          "label": "15",
+          "centre": [
+            4831,
+            1855
+          ],
+          "radiusPixels": 33,
+          "namedCompanion": "Cuba livre",
+          "nativeUnprintedGapMeasuredBeforeImplementation": {
+            "sampledSpan": 50,
+            "near": [
+              4838,
+              1854
+            ],
+            "maxDistanceToVisibleGreenPixels": 34.0,
+            "begin": [
+              4838,
+              1878
+            ],
+            "end": [
+              4835,
+              1830
+            ],
+            "localBytesMedianRGB": [
+              245,
+              225,
+              212
+            ]
+          },
+          "touchingRims": [
+            {
+              "rim": [
+                4837.29,
+                1890.88
+              ],
+              "outward": [
+                4834.33,
+                1919.28
+              ]
+            },
+            {
+              "rim": [
+                4833.14,
+                1816.29
+              ],
+              "outward": [
+                4824.63,
+                1790.63
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "slot": 7,
+        "sourceTrace": "1a77a102-5e29-579b-9553-016f022dedad",
+        "geometrySha256": "4d7b5c4ae636b66e89aac998f6dff431d30e281712c728c78a47a01d868846aa",
+        "cleanPhotoSha256": "946d71dd7ea089e83a4a4245958291120691fd2e1638d059294cdc454cf8bd87",
+        "nativePixels": [
+          4798,
+          3845
+        ],
+        "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+        "vertices": 82,
+        "legs": [
+          {
+            "pitch": 1,
+            "gradeInPhoto": "7a+",
+            "gradeInTable": "7a+",
+            "vertices": 31,
+            "stationErrorsPixels": [
+              1.803,
+              0.5
+            ],
+            "allStrokeSamplesWithinNinePixels": true,
+            "distanceToIndependentStrokeSamples": [
+              {
+                "native": [
+                  3516,
+                  2637
+                ],
+                "paintWidth": 6,
+                "distance": 2.927
+              },
+              {
+                "native": [
+                  3485,
+                  2540
+                ],
+                "paintWidth": 5,
+                "distance": 2.246
+              },
+              {
+                "native": [
+                  3475,
+                  2458
+                ],
+                "paintWidth": 6,
+                "distance": 3.716
+              },
+              {
+                "native": [
+                  3408,
+                  2320
+                ],
+                "paintWidth": 7,
+                "distance": 4.116
+              },
+              {
+                "native": [
+                  3400,
+                  2241
+                ],
+                "paintWidth": 6,
+                "distance": 3.0
+              },
+              {
+                "native": [
+                  3363,
+                  2128
+                ],
+                "paintWidth": 4,
+                "distance": 1.414
+              },
+              {
+                "native": [
+                  3286,
+                  2054
+                ],
+                "paintWidth": 5,
+                "distance": 1.073
+              },
+              {
+                "native": [
+                  3223,
+                  1971
+                ],
+                "paintWidth": 5,
+                "distance": 2.508
+              },
+              {
+                "native": [
+                  3143,
+                  1826
+                ],
+                "paintWidth": 5,
+                "distance": 2.664
+              },
+              {
+                "native": [
+                  3101,
+                  1729
+                ],
+                "paintWidth": 5,
+                "distance": 2.828
+              },
+              {
+                "native": [
+                  3068,
+                  1663
+                ],
+                "paintWidth": 7,
+                "distance": 2.676
+              }
+            ],
+            "maximumStrokeSampleErrorPixels": 4.116
+          },
+          {
+            "pitch": 2,
+            "gradeInPhoto": "A3 (7c)",
+            "gradeInTable": "7c",
+            "vertices": 26,
+            "stationErrorsPixels": [
+              0.5,
+              6.5
+            ],
+            "allStrokeSamplesWithinNinePixels": true,
+            "distanceToIndependentStrokeSamples": [
+              {
+                "native": [
+                  2965,
+                  1578
+                ],
+                "paintWidth": 5,
+                "distance": 3.0
+              },
+              {
+                "native": [
+                  2951,
+                  1482
+                ],
+                "paintWidth": 5,
+                "distance": 2.906
+              },
+              {
+                "native": [
+                  2939.5,
+                  1445
+                ],
+                "paintWidth": 6,
+                "distance": 1.542
+              },
+              {
+                "native": [
+                  2934.0,
+                  1427
+                ],
+                "paintWidth": 5,
+                "distance": 1.0
+              },
+              {
+                "native": [
+                  2910.5,
+                  1353
+                ],
+                "paintWidth": 6,
+                "distance": 0.5
+              },
+              {
+                "native": [
+                  2906.0,
+                  1336
+                ],
+                "paintWidth": 5,
+                "distance": 1.145
+              },
+              {
+                "native": [
+                  2884,
+                  1170
+                ],
+                "paintWidth": 5,
+                "distance": 0.438
+              },
+              {
+                "native": [
+                  2883,
+                  1039
+                ],
+                "paintWidth": 5,
+                "distance": 0.048
+              }
+            ],
+            "maximumStrokeSampleErrorPixels": 3.0
+          },
+          {
+            "pitch": 3,
+            "gradeInPhoto": "7b",
+            "gradeInTable": "7b",
+            "vertices": 27,
+            "stationErrorsPixels": [
+              6.5,
+              3.354
+            ],
+            "allStrokeSamplesWithinNinePixels": true,
+            "distanceToIndependentStrokeSamples": [
+              {
+                "native": [
+                  2931,
+                  829
+                ],
+                "paintWidth": 7,
+                "distance": 1.82
+              },
+              {
+                "native": [
+                  2894,
+                  755
+                ],
+                "paintWidth": 5,
+                "distance": 0.143
+              },
+              {
+                "native": [
+                  2860,
+                  698
+                ],
+                "paintWidth": 6,
+                "distance": 1.423
+              },
+              {
+                "native": [
+                  2868,
+                  611
+                ],
+                "paintWidth": 6,
+                "distance": 0.341
+              },
+              {
+                "native": [
+                  2846,
+                  530
+                ],
+                "paintWidth": 6,
+                "distance": 0.764
+              },
+              {
+                "native": [
+                  2824,
+                  444
+                ],
+                "paintWidth": 6,
+                "distance": 0.794
+              }
+            ],
+            "maximumStrokeSampleErrorPixels": 1.82
+          }
+        ],
+        "maximumFactToSourceVertexErrorPixels": 0.000259,
+        "exitDistanceFromOtherRoutePixels": 138.46,
+        "foreignDisc": {
+          "label": "15",
+          "centre": [
+            2887,
+            1282
+          ],
+          "radiusPixels": 34,
+          "namedCompanion": "Cuba livre",
+          "nativeUnprintedGapMeasuredBeforeImplementation": {
+            "sampledSpan": 50,
+            "near": [
+              2893,
+              1281
+            ],
+            "maxDistanceToVisibleGreenPixels": 32.38,
+            "begin": [
+              2898,
+              1305
+            ],
+            "end": [
+              2889,
+              1258
+            ],
+            "localBytesMedianRGB": [
+              254,
+              239,
+              226
+            ]
+          },
+          "touchingRims": [
+            {
+              "rim": [
+                2905.1,
+                1315.63
+              ],
+              "outward": [
+                2908.64,
+                1344.93
+              ]
+            },
+            {
+              "rim": [
+                2890.46,
+                1245.32
+              ],
+              "outward": [
+                2887.0,
+                1216.0
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "threePitchSequence": {
+      "schemaVersion": 1,
+      "sequenceComplete": true,
+      "statedPitchCount": 3,
+      "pitchSourceSubjectIds": [
+        "5d1b2015-1a40-50b4-8b24-57a02467013f",
+        "2779c4d4-9b9a-535f-8bc8-bbc544a57739",
+        "340142e0-0d95-550c-a02a-fc2e13b6ad65"
+      ]
+    },
+    "ownerReceiptsForClimb": 0,
+    "unattendedGateEligible": false
+  },
+  "conclusion": "Both root topo facts carried the complete ordered sequence through the two belays to Telefuncken. The second pitch retained the photographed aid and free grades. The unaltered v2 score failed one sample inside its own printed number. Four independently measured points on the stroke outside that number replaced it in v3. Neither score establishes owner publication.",
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-espinhaco-three-pitch-variant-2026-12-04.tar.gz",
+    "sha256": "dc6a2324e8255b9706aecb6918163e3f447850f74dfeea823563a896b1d63a71",
+    "bytes": 22451373,
+    "members": 23,
+    "memberManifestSha256": "211e38cdb0d70958db36ed94f7e7ea43c3d0688b7845d9786bf6be22e761e723",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}

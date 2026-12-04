@@ -1,0 +1,236 @@
+{
+  "registeredSourceRevision": "8721542b82ac0d261357d0b09b70ef2557b73977",
+  "registeredPackage": {
+    "tag": "rk-baia-l8rxta9w-att3",
+    "sha256": "b1428304317734054a19bc0dc36286157ddf1e14a186685b810e501b35fc12c9",
+    "bytes": 2710555,
+    "manifestSha256": "b69da0fc2df6b58bf14795d01c8a7e8b5f5f4379ae64ec37e2e6d15b3062ff5d"
+  },
+  "input": {
+    "startedAt": "2026-12-04T07:10:15.731126+00:00",
+    "finishedAt": "2026-12-04T07:10:16.135379+00:00",
+    "source": "c1b6a651-5482-4fe5-bb45-f73d1b04b5aa",
+    "version": "aabc4d6b-0ec1-426c-a233-04fcd8984796",
+    "requestId": "665a0c90-9f63-4899-a3ad-5651d94136c9",
+    "upload": "adb9ec97-058e-4b1a-8e8a-37f8c36748ab",
+    "reply": {
+      "capture": {
+        "id": "c1b6a651-5482-4fe5-bb45-f73d1b04b5aa",
+        "filename": "Baía do Mexilhoeiro.pdf",
+        "state": "accepted"
+      },
+      "preparation": {
+        "status": "queued",
+        "recipeVersion": "engine-v1"
+      },
+      "document": null,
+      "ingestionRun": null,
+      "verifiedSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c"
+    },
+    "sha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "reader": "19138f6699007554d02da52b1ed50a212bbedfe0cd79719622104e42bde1290d",
+    "httpStatuses": [
+      200,
+      200,
+      200
+    ]
+  },
+  "emptyBefore": {
+    "producer": {
+      "sources": 0,
+      "versions": 0,
+      "climbOutbox": 0
+    },
+    "owner": {
+      "records": 0,
+      "climbDeliveries": 0
+    },
+    "drawings": {
+      "topoLines": 0,
+      "drawingRevisions": 0
+    },
+    "observedAt": "2026-12-04T07:10:15.356030+00:00"
+  },
+  "workerCrash": {
+    "acceptedAt": "2026-12-04T07:22:06.426940+00:00",
+    "replacementAt": "2026-12-04T07:22:07.658339+00:00",
+    "producerAcknowledgedAt": "2026-12-04T07:22:10.075222+00:00",
+    "secondsFromRestartToAcknowledgement": 2.416883,
+    "originallyUnacknowledgedReceipt": {
+      "id": "fb64ee21-10e0-4004-8cd7-cb7bce0b0275",
+      "climbId": "93734600-95d2-588d-af1f-82d72ecd9bda",
+      "through": "222",
+      "complete": false,
+      "contract": "rocksuite.climb-receipt.v1",
+      "revision": 1,
+      "operation": "UPSERT",
+      "receivedAt": "2026-12-04T07:22:05.916Z",
+      "revisionId": "290d332b-0f18-5b70-8aa8-01a3ed1ffa57",
+      "payloadSha256": "966f3ef32aacb25491e449266f9859ed80257093a8c9437d792c85f33c6c1724",
+      "schemaVersion": 1,
+      "idempotencyKey": "b936ce84-de3d-5081-97f1-2355b184d617"
+    },
+    "priorAcknowledgements": 70,
+    "exitCode": 137,
+    "managerRestarts": 1
+  },
+  "receiver": {
+    "climbs": 141,
+    "revisionsPerClimb": 1,
+    "matchedOutbox": 141,
+    "nativeRevisions": 354,
+    "distinctRenderedPngs": 166,
+    "distinctPublishedCutsChecked": 142
+  },
+  "registeredAttempt": {
+    "attempt": "60dd3ce1-08b9-496f-9887-7ec7c9d0958c",
+    "stage": "failed",
+    "audits": 4,
+    "cause": {
+      "type": "PeerUnavailable",
+      "reason": "An evidence peer returned HTTP 503"
+    },
+    "terminalFailure": {
+      "type": "ValueError",
+      "reason": "The limit for fresh publication audits was reached"
+    },
+    "separatelyTestedEndpoint": {
+      "climb": "0020b7a4-db42-5004-ab28-3d9fe271853c",
+      "asset": "8330ed0b-5e08-4dad-9784-564ffc465ba8",
+      "revision": "538b07a0-eec6-43eb-baf2-5d89f7efe75d",
+      "sha256": "b7aba4099df54c744bc1a60c291cff3dac4bf78a64de9136c10c93c68aa39c72",
+      "bytes": 459632,
+      "originalStatus": 503,
+      "originalError": "media_provider_unavailable",
+      "correctedStatus": 200,
+      "sha256Verified": true
+    },
+    "frozenReferencePublicationProofsAttached": 0,
+    "ordinaryDuplicateUploadRun": false,
+    "originalVerifierCrashAfterPhotosReached": false,
+    "sourcePass": false,
+    "formalGateEligible": false
+  },
+  "correctedReadOnlyComparison": {
+    "at": "2026-12-04T08:07:59.488618+00:00",
+    "diagnosticInterventions": 1,
+    "changedProductionState": false,
+    "changedPrivateReceiver": false,
+    "guide": {
+      "pages": 20,
+      "rocks": 34,
+      "photoPanels": 64,
+      "numberedClimbs": 140,
+      "fieldReferenceRows": 797,
+      "referenceTextDiscrepancies": [],
+      "sourceReadingSha256": "8a325e0368144d944b634c420ce86cd7014d32681cd455c2a47f4f7473e60087",
+      "numberedInventoryMatches": true,
+      "printedPhotoComparisons": {
+        "expected": 142,
+        "counts": {
+          "matched": 142,
+          "extra": 0
+        },
+        "discrepancies": []
+      }
+    },
+    "owner": {
+      "expected": 140,
+      "ownerImports": 141,
+      "correct": 140,
+      "missing": 0,
+      "duplicated": 0,
+      "incorrect": 0,
+      "unexpected": 0,
+      "ownerComplete": 118,
+      "verifiedSourceNameOmissions": 22
+    },
+    "variants": [
+      {
+        "name": "Americanóide",
+        "climbId": "e0b18a21-4b69-5f41-a672-90ba29f2efec",
+        "grade": {
+          "system": "Font",
+          "value": "7B+"
+        },
+        "variantOf": "cc1561c8-9150-5551-ae61-7ff31590e385",
+        "parentName": "Portuguesóide",
+        "drawings": 0,
+        "omissions": [
+          {
+            "element": "line",
+            "reason": "The guide named Americanóide as a stand start from pinch of Portuguesóide. The photograph carried the numbered routes 5, 6, 7, 8. It gave no separate line or marked start for this variant.",
+            "sourceDocumentId": "aabc4d6b-0ec1-426c-a233-04fcd8984796",
+            "sourceSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+            "assessmentId": "4f1db015-a52a-5b9f-9099-7cd9a3790944",
+            "evidenceSha256": "53f2b26b5361e34b6067d653de102fa3a25b3312a31f4bc9839d2ead2c072ddd"
+          }
+        ]
+      }
+    ],
+    "contextChecks": {
+      "originalMaps": true,
+      "printedParking": true,
+      "walkMinutes": true,
+      "approachDescription": true,
+      "safety": true,
+      "restrictionsAndConditions": true,
+      "styleRockLandingAndDryingTime": true,
+      "printedBoulderCount": true,
+      "inlineVariants": true
+    },
+    "maps": true,
+    "photos": {
+      "numberedPassed": 140,
+      "appearances": 142,
+      "issues": [],
+      "auditSha256": "0b63d49384ed87d48a7d0ee2349131b0c5ec171875ac960f4949edcf52a59048"
+    },
+    "receivedNativeRecordings": 142,
+    "attachedToImport": false
+  },
+  "diagnosis": "The original independent listener on port 4118 registered the Rockdev provider without its media gateway. Catalog served both source photo projections. The same listener code with the ordinary media gateway supplied returned the exact 459,632-byte PNG on 4119. All 142 source appearances and recorded strokes passed against that receiver. The failed registered verifier state and its original deadline were preserved.",
+  "setupAttempts": "An attempted copy to the private read-only container filesystem was rejected. An immediate diagnostic launch found the existing handoff lock held. The failed verifier exited through its configured restart policy, and the final diagnostic wrote its module to the private tmpfs before reading the existing receiver.",
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-baia-cold-recovery-and-published-media-2026-12-04.tar.gz",
+    "sha256": "300eb9cf7826fae24540ebba7d00ee65cde587f1b133f51ac0f351a349b66d42",
+    "bytes": 1999249,
+    "members": 84,
+    "memberManifestSha256": "0226141d5066a4637ec6644f5fd3742d24a849d9c6aeb66a67c40109340d8957",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  },
+  "verifierRetryRegression": {
+    "candidate": "96fb93233fe7fbf892983dc1fcc38dc748bb02e7",
+    "campaign": "0cf00603ce2de1d5450e64927ac84660afbc8e32",
+    "evidence": {
+      "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-baia-verifier-snapshot-replay-2026-12-04.tar.gz",
+      "sha256": "acbecc3760a3476438f388f5df71a4830931a79bf21f300533bb2d7dc7b90282",
+      "bytes": 5407,
+      "members": 6,
+      "memberManifestSha256": "74d5b0b0f8c8f1fe6c7faa711fd218d36bd9f5a634e730fd6b5f16f1095e70b1",
+      "owner": "Rockingest engineering qualification",
+      "retention": "Keep with this source edition and all dependent references and qualification scores."
+    },
+    "result": {
+      "sourceVersion": "aabc4d6b-0ec1-426c-a233-04fcd8984796",
+      "exactUnavailableResponse": {
+        "service": "RockDev",
+        "operation": "published drawing media GET",
+        "httpStatus": 503,
+        "errorKey": "media_provider_unavailable"
+      },
+      "sameSnapshotRetries": 5,
+      "stableInputFiles": 6,
+      "stableInputBytes": 7657919,
+      "publicationAuditsThroughRecovery": 1,
+      "recoveredInputSha256": "a4f97f859463a06f29abc7931d295a404fac9412b81cc27521e727882b2bcf8c",
+      "replayedPreservedFullComparison": true,
+      "fields": 797,
+      "photoEvidence": 142,
+      "realAlternatePublicationAllocatedSecondAudit": true,
+      "wrongSourceRejected": true,
+      "scope": "Read-only replay of real signed-in receiver outputs. Five modeled responses used the captured 503 body. The success input was the actual photo audit obtained with the corrected reader. No live receiver request or proof attachment in this replay."
+    }
+  }
+}

@@ -1,0 +1,4018 @@
+{
+  "schema": "rockingest.perdido-cross-view-numbering.v2",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "precedingReference": {
+    "file": "cabo-perdido-panorama-v1.json",
+    "sha256": "77dbd45be42afa504c759cb69b51bbb49749694609f18e6b27745296d6025f7b"
+  },
+  "frames": {
+    "3": {
+      "sha256": "908ff51da1dda140af6e78e4535cfd8e5a9e2b23733408925c7f83bcf3b35fa1",
+      "pixels": [
+        4800,
+        3687
+      ],
+      "bytes": 2727515,
+      "url": "https://static.wixstatic.com/media/6a0235_f0673ddb850e4669b40283c51b777c3b~mv2.jpg/v1/fit/w_4800,h_3690,q_90,enc_avif,quality_auto/6a0235_f0673ddb850e4669b40283c51b777c3b~mv2.jpg",
+      "placements": [
+        {
+          "language": "en",
+          "title": "Sector perdido",
+          "slug": "6a0235_f0673ddb850e4669b40283c51b777c3b~mv2.jpg",
+          "publisherGalleryIndex": 3
+        },
+        {
+          "language": "pt",
+          "title": "Sector perdido",
+          "slug": "6a0235_f0673ddb850e4669b40283c51b777c3b~mv2.jpg",
+          "publisherGalleryIndex": 3
+        }
+      ]
+    },
+    "4": {
+      "sha256": "28a19acbe6c09c5d8b2e3a6df258816b6d0e7acd43314cc23520ff0feb78a947",
+      "pixels": [
+        1878,
+        1182
+      ],
+      "bytes": 375454,
+      "url": "https://static.wixstatic.com/media/d3d205_d1b85b2ff1f94f0e8eeac3879e9cf915~mv2.png/v1/fit/w_1878,h_1184,q_90,enc_avif,quality_auto/d3d205_d1b85b2ff1f94f0e8eeac3879e9cf915~mv2.png",
+      "placements": [
+        {
+          "language": "en",
+          "title": "Sector Perdido - descrição das vias",
+          "slug": "d3d205_d1b85b2ff1f94f0e8eeac3879e9cf915~mv2.png",
+          "publisherGalleryIndex": 4
+        },
+        {
+          "language": "pt",
+          "title": "Sector Perdido - descrição das vias",
+          "slug": "d3d205_d1b85b2ff1f94f0e8eeac3879e9cf915~mv2.png",
+          "publisherGalleryIndex": 4
+        }
+      ]
+    },
+    "5": {
+      "sha256": "191976938e703c32aba652ccdde11f0cadaf54d1023b116a898b3a5a7584b0c3",
+      "pixels": [
+        2301,
+        1416
+      ],
+      "bytes": 504195,
+      "url": "https://static.wixstatic.com/media/d3d205_6339924772b9401ca2c7967fea16fabe~mv2.jpg/v1/fit/w_2303,h_1416,q_90,enc_avif,quality_auto/d3d205_6339924772b9401ca2c7967fea16fabe~mv2.jpg",
+      "placements": [
+        {
+          "language": "en",
+          "title": "Croqui do Sector Perdido",
+          "slug": "d3d205_6339924772b9401ca2c7967fea16fabe~mv2.jpg",
+          "publisherGalleryIndex": 5
+        },
+        {
+          "language": "pt",
+          "title": "Croqui do Sector Perdido",
+          "slug": "d3d205_6339924772b9401ca2c7967fea16fabe~mv2.jpg",
+          "publisherGalleryIndex": 5
+        }
+      ]
+    },
+    "6": {
+      "sha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "pixels": [
+        6587,
+        4392
+      ],
+      "bytes": 3742775,
+      "url": "https://static.wixstatic.com/media/d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg/v1/fit/w_6589,h_4392,q_90,enc_avif,quality_auto/d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg",
+      "placements": [
+        {
+          "language": "en",
+          "title": "Sector Perdido & Espinhaço ",
+          "slug": "d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg",
+          "publisherGalleryIndex": 6
+        },
+        {
+          "language": "pt",
+          "title": "Sector Perdido & Espinhaço ",
+          "slug": "d3d205_b65a3c3dd02c48db8551c65feb640609~mv2.jpg",
+          "publisherGalleryIndex": 6
+        }
+      ]
+    }
+  },
+  "methods": "Read the number, grade, belay and line independently on each photograph. A local affine fit from bare rock, matching printed grades and the grades sharing each belay corroborated the 13 pairings. Wide line geometry was measured directly on the native wide image. The historical sketch uses its own numbered side key and drawn route numbers. Its separate map inset depicts access.",
+  "rockLandmarkCount": 103,
+  "textureLeaveOneOut": {
+    "median": 2.49,
+    "p90": 7.13
+  },
+  "rows": [
+    {
+      "currentNumber": "1",
+      "catalogueName": "El brujo sangriento",
+      "catalogueGrade": "7a+",
+      "catalogue": [
+        {
+          "fields": {
+            "#": "1",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "El brujo sangriento",
+            "Grade": "7a+",
+            "Quality": "3",
+            "Style": "Traditional",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 LF)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(12)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 1,
+            "block": "70",
+            "language": "en"
+          },
+          "publisherRecord": {
+            "sourceRowId": "cb5c831c-bca3-4724-a0d9-536890143422",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "3b36302afc7426bef839bbf85f6050afd9b8fdc657aadf93afe6dd1a326fa42c"
+          }
+        },
+        {
+          "fields": {
+            "#": "1",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "El brujo sangriento",
+            "Grade": "7a+",
+            "Quality": "3",
+            "Style": "Traditional",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 LF)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(12)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 1,
+            "block": "70",
+            "language": "pt"
+          },
+          "publisherRecord": {
+            "sourceRowId": "cb5c831c-bca3-4724-a0d9-536890143422",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "4f3b915984df353683651159b521dfcec83457444b9b0e6f0ed4ed3179244cc7"
+          }
+        }
+      ],
+      "closePhotographNumber": "1",
+      "widePhotographNumber": "34",
+      "descriptionSheetNumber": "35",
+      "historicalSketch": {
+        "printedNumber": "2",
+        "printedName": "El brujo sangriento",
+        "printedGrade": "7a+",
+        "keyRingBox": [
+          1845,
+          70,
+          1887,
+          111
+        ],
+        "drawingNumberSearchBox": [
+          1567,
+          776,
+          1622,
+          831
+        ],
+        "routeLineStyle": "purple dashed",
+        "strokeAndBothEndpointsIndependentlyScored": false
+      },
+      "pairEvidence": {
+        "closeNumber": "1",
+        "name": "El brujo sangriento",
+        "panoramaNumber": "34",
+        "printedGradeOnBoth": "7a+",
+        "sameAnchorNeighbourGrades": [
+          "6c"
+        ],
+        "remainingCandidatesAfterGradeAndBelay": [
+          {
+            "wide": "34",
+            "medianCentrelineDistanceNativePixels": 39.53
+          }
+        ],
+        "medianCentrelineDistanceNativePixels": 39.53
+      },
+      "widePhotograph": {
+        "photoGrade": "7a+",
+        "dashPattern": false,
+        "start": [
+          2497,
+          2436
+        ],
+        "anchor": [
+          2277,
+          2071
+        ],
+        "loweringArrowFromAnchor": [
+          [
+            2277,
+            2071
+          ],
+          [
+            2245,
+            2089
+          ],
+          [
+            2244,
+            2117
+          ]
+        ],
+        "sharedAnchorWith": [
+          "35"
+        ],
+        "handPath": [
+          [
+            2497,
+            2436
+          ],
+          [
+            2485,
+            2403
+          ],
+          [
+            2468,
+            2383
+          ],
+          [
+            2440,
+            2363
+          ],
+          [
+            2431,
+            2344
+          ],
+          [
+            2428,
+            2326
+          ],
+          [
+            2417,
+            2300
+          ],
+          [
+            2393,
+            2273
+          ],
+          [
+            2378,
+            2256
+          ],
+          [
+            2359,
+            2216
+          ],
+          [
+            2338,
+            2178
+          ],
+          [
+            2312,
+            2142
+          ],
+          [
+            2299,
+            2117
+          ],
+          [
+            2289,
+            2085
+          ],
+          [
+            2277,
+            2071
+          ]
+        ],
+        "nativeCentreline": [
+          [
+            2497.0,
+            2436.0
+          ],
+          [
+            2495.030029296875,
+            2432.050048828125
+          ],
+          [
+            2498.610107421875,
+            2421.39990234375
+          ],
+          [
+            2491.0,
+            2419.5
+          ],
+          [
+            2480.10009765625,
+            2395.68994140625
+          ],
+          [
+            2465.159912109375,
+            2378.52001953125
+          ],
+          [
+            2436.39990234375,
+            2355.39990234375
+          ],
+          [
+            2416.52001953125,
+            2310.419921875
+          ],
+          [
+            2418.830078125,
+            2304.330078125
+          ],
+          [
+            2417.0,
+            2300.0
+          ],
+          [
+            2408.389892578125,
+            2301.610107421875
+          ],
+          [
+            2407.260009765625,
+            2296.570068359375
+          ],
+          [
+            2399.389892578125,
+            2291.47998046875
+          ],
+          [
+            2395.260009765625,
+            2283.070068359375
+          ],
+          [
+            2379.8798828125,
+            2266.43994140625
+          ],
+          [
+            2351.1201171875,
+            2203.820068359375
+          ],
+          [
+            2300.719970703125,
+            2121.39990234375
+          ],
+          [
+            2289.0,
+            2085.0
+          ],
+          [
+            2277.0,
+            2071.0
+          ]
+        ],
+        "measuredLength": 447.25,
+        "paintFractionWithin9NativePx": 1.0,
+        "p90DistanceToGreen": 0.59,
+        "unpaintedIntervals": []
+      }
+    },
+    {
+      "currentNumber": "2",
+      "catalogueName": "Os três aleijadinhos",
+      "catalogueGrade": "6c",
+      "catalogue": [
+        {
+          "fields": {
+            "#": "2",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Os três aleijadinhos",
+            "Grade": "6c",
+            "Quality": "3",
+            "Style": "Adventure",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(13)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 2,
+            "block": "71",
+            "language": "en"
+          },
+          "publisherRecord": {
+            "sourceRowId": "e99898af-711a-4f11-a3d6-c565a510fa9b",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "3b36302afc7426bef839bbf85f6050afd9b8fdc657aadf93afe6dd1a326fa42c"
+          }
+        },
+        {
+          "fields": {
+            "#": "2",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Os três aleijadinhos",
+            "Grade": "6c",
+            "Quality": "3",
+            "Style": "Adventure",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(13)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 2,
+            "block": "71",
+            "language": "pt"
+          },
+          "publisherRecord": {
+            "sourceRowId": "e99898af-711a-4f11-a3d6-c565a510fa9b",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "4f3b915984df353683651159b521dfcec83457444b9b0e6f0ed4ed3179244cc7"
+          }
+        }
+      ],
+      "closePhotographNumber": "2",
+      "widePhotographNumber": "35",
+      "descriptionSheetNumber": "36",
+      "historicalSketch": {
+        "printedNumber": "1",
+        "printedName": "O três aleijadinhos",
+        "printedGrade": "6c",
+        "keyRingBox": [
+          1844,
+          18,
+          1886,
+          59
+        ],
+        "drawingNumberSearchBox": [
+          1517,
+          800,
+          1572,
+          855
+        ],
+        "routeLineStyle": "purple dashed",
+        "strokeAndBothEndpointsIndependentlyScored": false
+      },
+      "pairEvidence": {
+        "closeNumber": "2",
+        "name": "Os três aleijadinhos",
+        "panoramaNumber": "35",
+        "printedGradeOnBoth": "6c",
+        "sameAnchorNeighbourGrades": [
+          "7a+"
+        ],
+        "remainingCandidatesAfterGradeAndBelay": [
+          {
+            "wide": "35",
+            "medianCentrelineDistanceNativePixels": 36.7
+          }
+        ],
+        "medianCentrelineDistanceNativePixels": 36.7
+      },
+      "widePhotograph": {
+        "photoGrade": "6c",
+        "dashPattern": false,
+        "start": [
+          2361,
+          2474
+        ],
+        "anchor": [
+          2277,
+          2071
+        ],
+        "loweringArrowFromAnchor": [
+          [
+            2277,
+            2071
+          ],
+          [
+            2245,
+            2089
+          ],
+          [
+            2244,
+            2117
+          ]
+        ],
+        "sharedAnchorWith": [
+          "34"
+        ],
+        "handPath": [
+          [
+            2361,
+            2474
+          ],
+          [
+            2346,
+            2440
+          ],
+          [
+            2338,
+            2413
+          ],
+          [
+            2331,
+            2389
+          ],
+          [
+            2333,
+            2362
+          ],
+          [
+            2343,
+            2335
+          ],
+          [
+            2341,
+            2315
+          ],
+          [
+            2329,
+            2288
+          ],
+          [
+            2319,
+            2263
+          ],
+          [
+            2306,
+            2227
+          ],
+          [
+            2292,
+            2190
+          ],
+          [
+            2283,
+            2159
+          ],
+          [
+            2274,
+            2125
+          ],
+          [
+            2273,
+            2093
+          ],
+          [
+            2277,
+            2071
+          ]
+        ],
+        "nativeCentreline": [
+          [
+            2361.0,
+            2474.0
+          ],
+          [
+            2359.989990234375,
+            2464.2900390625
+          ],
+          [
+            2348.06005859375,
+            2464.47998046875
+          ],
+          [
+            2353.5,
+            2457.0
+          ],
+          [
+            2331.5,
+            2388.93994140625
+          ],
+          [
+            2330.669921875,
+            2379.929931640625
+          ],
+          [
+            2342.010009765625,
+            2334.85009765625
+          ],
+          [
+            2342.889892578125,
+            2318.85009765625
+          ],
+          [
+            2292.35009765625,
+            2195.159912109375
+          ],
+          [
+            2272.52001953125,
+            2125.2099609375
+          ],
+          [
+            2271.5,
+            2092.889892578125
+          ],
+          [
+            2277.0,
+            2071.0
+          ]
+        ],
+        "measuredLength": 435.26,
+        "paintFractionWithin9NativePx": 1.0,
+        "p90DistanceToGreen": 0.59,
+        "unpaintedIntervals": []
+      }
+    },
+    {
+      "currentNumber": "3",
+      "catalogueName": "Atração pelo grotesco",
+      "catalogueGrade": "V+",
+      "catalogue": [
+        {
+          "fields": {
+            "#": "3",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Atração pelo grotesco",
+            "Grade": "V+",
+            "Quality": "3",
+            "Style": "Traditional",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(14)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 3,
+            "block": "72",
+            "language": "en"
+          },
+          "publisherRecord": {
+            "sourceRowId": "8db0f612-5088-41f8-892b-1f319de66762",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "3b36302afc7426bef839bbf85f6050afd9b8fdc657aadf93afe6dd1a326fa42c"
+          }
+        },
+        {
+          "fields": {
+            "#": "3",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Atração pelo grotesco",
+            "Grade": "V+",
+            "Quality": "3",
+            "Style": "Traditional",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(14)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 3,
+            "block": "72",
+            "language": "pt"
+          },
+          "publisherRecord": {
+            "sourceRowId": "8db0f612-5088-41f8-892b-1f319de66762",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "4f3b915984df353683651159b521dfcec83457444b9b0e6f0ed4ed3179244cc7"
+          }
+        }
+      ],
+      "closePhotographNumber": "3",
+      "widePhotographNumber": "36",
+      "descriptionSheetNumber": "37",
+      "historicalSketch": {
+        "printedNumber": "3",
+        "printedName": "Atracção pelo Grotesco",
+        "printedGrade": "V+",
+        "keyRingBox": [
+          1845,
+          119,
+          1887,
+          161
+        ],
+        "drawingNumberSearchBox": [
+          1529,
+          856,
+          1584,
+          911
+        ],
+        "routeLineStyle": "purple dashed",
+        "strokeAndBothEndpointsIndependentlyScored": false
+      },
+      "pairEvidence": {
+        "closeNumber": "3",
+        "name": "Atração pelo grotesco",
+        "panoramaNumber": "36",
+        "printedGradeOnBoth": "V+",
+        "sameAnchorNeighbourGrades": [],
+        "remainingCandidatesAfterGradeAndBelay": [
+          {
+            "wide": "36",
+            "medianCentrelineDistanceNativePixels": 22.46
+          }
+        ],
+        "medianCentrelineDistanceNativePixels": 22.46
+      },
+      "widePhotograph": {
+        "photoGrade": "V+",
+        "dashPattern": false,
+        "start": [
+          2309,
+          2511
+        ],
+        "anchor": [
+          2027,
+          2103
+        ],
+        "loweringArrowFromAnchor": [
+          [
+            2027,
+            2103
+          ],
+          [
+            2061,
+            2119
+          ],
+          [
+            2060,
+            2148
+          ]
+        ],
+        "sharedAnchorWith": [],
+        "handPath": [
+          [
+            2309,
+            2511
+          ],
+          [
+            2297,
+            2469
+          ],
+          [
+            2284,
+            2432
+          ],
+          [
+            2264,
+            2384
+          ],
+          [
+            2246,
+            2365
+          ],
+          [
+            2226,
+            2348
+          ],
+          [
+            2201,
+            2329
+          ],
+          [
+            2181,
+            2313
+          ],
+          [
+            2160,
+            2286
+          ],
+          [
+            2134,
+            2259
+          ],
+          [
+            2106,
+            2231
+          ],
+          [
+            2077,
+            2202
+          ],
+          [
+            2059,
+            2173
+          ],
+          [
+            2040,
+            2144
+          ],
+          [
+            2024,
+            2117
+          ],
+          [
+            2027,
+            2103
+          ]
+        ],
+        "nativeCentreline": [
+          [
+            2309.0,
+            2511.0
+          ],
+          [
+            2304.300048828125,
+            2507.300048828125
+          ],
+          [
+            2306.330078125,
+            2501.669921875
+          ],
+          [
+            2301.0,
+            2483.0
+          ],
+          [
+            2301.219970703125,
+            2472.840087890625
+          ],
+          [
+            2261.360107421875,
+            2380.489990234375
+          ],
+          [
+            2190.06005859375,
+            2322.169921875
+          ],
+          [
+            2141.219970703125,
+            2265.06005859375
+          ],
+          [
+            2079.360107421875,
+            2200.14990234375
+          ],
+          [
+            2029.5699462890625,
+            2129.340087890625
+          ],
+          [
+            2024.0,
+            2117.0
+          ],
+          [
+            2027.0,
+            2103.0
+          ]
+        ],
+        "measuredLength": 513.47,
+        "paintFractionWithin9NativePx": 1.0,
+        "p90DistanceToGreen": 0.56,
+        "unpaintedIntervals": []
+      }
+    },
+    {
+      "currentNumber": "4",
+      "catalogueName": "Alá, que é cardoso!",
+      "catalogueGrade": "7a",
+      "catalogue": [
+        {
+          "fields": {
+            "#": "4",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Alá, que é cardoso!",
+            "Grade": "7a",
+            "Quality": "3",
+            "Style": "Traditional",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(15)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 4,
+            "block": "73",
+            "language": "en"
+          },
+          "publisherRecord": {
+            "sourceRowId": "645418fb-a7c1-4f72-b7a6-ff616a23c5bc",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "3b36302afc7426bef839bbf85f6050afd9b8fdc657aadf93afe6dd1a326fa42c"
+          }
+        },
+        {
+          "fields": {
+            "#": "4",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Alá, que é cardoso!",
+            "Grade": "7a",
+            "Quality": "3",
+            "Style": "Traditional",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(15)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 4,
+            "block": "73",
+            "language": "pt"
+          },
+          "publisherRecord": {
+            "sourceRowId": "645418fb-a7c1-4f72-b7a6-ff616a23c5bc",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "4f3b915984df353683651159b521dfcec83457444b9b0e6f0ed4ed3179244cc7"
+          }
+        }
+      ],
+      "closePhotographNumber": "4",
+      "widePhotographNumber": "37",
+      "descriptionSheetNumber": "38",
+      "historicalSketch": {
+        "printedNumber": "4",
+        "printedName": "Alá, qué Cardoso",
+        "printedGrade": "7a",
+        "keyRingBox": [
+          1845,
+          170,
+          1887,
+          212
+        ],
+        "drawingNumberSearchBox": [
+          1464,
+          893,
+          1519,
+          948
+        ],
+        "routeLineStyle": "purple dashed",
+        "strokeAndBothEndpointsIndependentlyScored": false
+      },
+      "pairEvidence": {
+        "closeNumber": "4",
+        "name": "Alá, que é cardoso!",
+        "panoramaNumber": "37",
+        "printedGradeOnBoth": "7a",
+        "sameAnchorNeighbourGrades": [],
+        "remainingCandidatesAfterGradeAndBelay": [
+          {
+            "wide": "37",
+            "medianCentrelineDistanceNativePixels": 38.0
+          },
+          {
+            "wide": "42",
+            "medianCentrelineDistanceNativePixels": 951.96
+          }
+        ],
+        "medianCentrelineDistanceNativePixels": 38.0
+      },
+      "widePhotograph": {
+        "photoGrade": "7a",
+        "dashPattern": false,
+        "start": [
+          2110,
+          2595
+        ],
+        "anchor": [
+          1992,
+          2167
+        ],
+        "loweringArrowFromAnchor": [
+          [
+            1992,
+            2167
+          ],
+          [
+            1961,
+            2182
+          ],
+          [
+            1959,
+            2213
+          ]
+        ],
+        "sharedAnchorWith": [],
+        "handPath": [
+          [
+            2110,
+            2595
+          ],
+          [
+            2116,
+            2550
+          ],
+          [
+            2116,
+            2516
+          ],
+          [
+            2116,
+            2489
+          ],
+          [
+            2127,
+            2453
+          ],
+          [
+            2130,
+            2426
+          ],
+          [
+            2127,
+            2419
+          ],
+          [
+            2108,
+            2402
+          ],
+          [
+            2104,
+            2388
+          ],
+          [
+            2105,
+            2363
+          ],
+          [
+            2103,
+            2342
+          ],
+          [
+            2098,
+            2322
+          ],
+          [
+            2090,
+            2305
+          ],
+          [
+            2069,
+            2285
+          ],
+          [
+            2049,
+            2262
+          ],
+          [
+            2029,
+            2230
+          ],
+          [
+            2011,
+            2199
+          ],
+          [
+            2001,
+            2180
+          ],
+          [
+            1992,
+            2167
+          ]
+        ],
+        "nativeCentreline": [
+          [
+            2110.0,
+            2595.0
+          ],
+          [
+            2108.6201171875,
+            2590.239990234375
+          ],
+          [
+            2113.60009765625,
+            2568.0
+          ],
+          [
+            2111.830078125,
+            2558.60009765625
+          ],
+          [
+            2115.5,
+            2493.5
+          ],
+          [
+            2127.06005859375,
+            2457.93994140625
+          ],
+          [
+            2129.989990234375,
+            2435.110107421875
+          ],
+          [
+            2123.3798828125,
+            2421.669921875
+          ],
+          [
+            2106.7099609375,
+            2402.77001953125
+          ],
+          [
+            2101.909912109375,
+            2346.340087890625
+          ],
+          [
+            2090.639892578125,
+            2309.889892578125
+          ],
+          [
+            2051.47998046875,
+            2265.610107421875
+          ],
+          [
+            1992.0,
+            2167.0
+          ]
+        ],
+        "measuredLength": 472.16,
+        "paintFractionWithin9NativePx": 1.0,
+        "p90DistanceToGreen": 0.56,
+        "unpaintedIntervals": []
+      }
+    },
+    {
+      "currentNumber": "5",
+      "catalogueName": "O assassino do pescador",
+      "catalogueGrade": "6b",
+      "catalogue": [
+        {
+          "fields": {
+            "#": "5",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "O assassino do pescador",
+            "Grade": "6b",
+            "Quality": "3",
+            "Style": "Traditional",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(16)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 5,
+            "block": "74",
+            "language": "en"
+          },
+          "publisherRecord": {
+            "sourceRowId": "5f4b06c7-06ba-44c0-a083-bfb622b5bb16",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "3b36302afc7426bef839bbf85f6050afd9b8fdc657aadf93afe6dd1a326fa42c"
+          }
+        },
+        {
+          "fields": {
+            "#": "5",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "O assassino do pescador",
+            "Grade": "6b",
+            "Quality": "3",
+            "Style": "Traditional",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(16)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 5,
+            "block": "74",
+            "language": "pt"
+          },
+          "publisherRecord": {
+            "sourceRowId": "5f4b06c7-06ba-44c0-a083-bfb622b5bb16",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "4f3b915984df353683651159b521dfcec83457444b9b0e6f0ed4ed3179244cc7"
+          }
+        }
+      ],
+      "closePhotographNumber": "5",
+      "widePhotographNumber": "38",
+      "descriptionSheetNumber": "39",
+      "historicalSketch": {
+        "printedNumber": "5",
+        "printedName": "O assassinato do pescador",
+        "printedGrade": "6b",
+        "keyRingBox": [
+          1845,
+          220,
+          1887,
+          261
+        ],
+        "drawingNumberSearchBox": [
+          1285,
+          904,
+          1340,
+          959
+        ],
+        "routeLineStyle": "purple dashed",
+        "strokeAndBothEndpointsIndependentlyScored": false
+      },
+      "pairEvidence": {
+        "closeNumber": "5",
+        "name": "O assassino do pescador",
+        "panoramaNumber": "38",
+        "printedGradeOnBoth": "6b",
+        "sameAnchorNeighbourGrades": [
+          "7a"
+        ],
+        "remainingCandidatesAfterGradeAndBelay": [
+          {
+            "wide": "38",
+            "medianCentrelineDistanceNativePixels": 60.27
+          }
+        ],
+        "medianCentrelineDistanceNativePixels": 60.27
+      },
+      "widePhotograph": {
+        "photoGrade": "6b",
+        "dashPattern": false,
+        "start": [
+          1821,
+          2788
+        ],
+        "anchor": [
+          1563,
+          2143
+        ],
+        "loweringArrowFromAnchor": [
+          [
+            1563,
+            2143
+          ],
+          [
+            1531,
+            2159
+          ],
+          [
+            1529,
+            2189
+          ]
+        ],
+        "sharedAnchorWith": [
+          "39"
+        ],
+        "handPath": [
+          [
+            1821,
+            2788
+          ],
+          [
+            1807,
+            2744
+          ],
+          [
+            1795,
+            2707
+          ],
+          [
+            1783,
+            2665
+          ],
+          [
+            1768,
+            2622
+          ],
+          [
+            1753,
+            2577
+          ],
+          [
+            1737,
+            2524
+          ],
+          [
+            1724,
+            2479
+          ],
+          [
+            1713,
+            2452
+          ],
+          [
+            1706,
+            2425
+          ],
+          [
+            1701,
+            2391
+          ],
+          [
+            1696,
+            2361
+          ],
+          [
+            1690,
+            2325
+          ],
+          [
+            1685,
+            2301
+          ],
+          [
+            1672,
+            2276
+          ],
+          [
+            1652,
+            2247
+          ],
+          [
+            1640,
+            2223
+          ],
+          [
+            1626,
+            2198
+          ],
+          [
+            1605,
+            2176
+          ],
+          [
+            1588,
+            2160
+          ],
+          [
+            1563,
+            2143
+          ]
+        ],
+        "nativeCentreline": [
+          [
+            1821.0,
+            2788.0
+          ],
+          [
+            1816.739990234375,
+            2784.510009765625
+          ],
+          [
+            1818.199951171875,
+            2779.199951171875
+          ],
+          [
+            1715.699951171875,
+            2471.889892578125
+          ],
+          [
+            1718.5,
+            2465.5
+          ],
+          [
+            1712.9599609375,
+            2462.510009765625
+          ],
+          [
+            1711.8299560546875,
+            2447.5
+          ],
+          [
+            1705.510009765625,
+            2425.10009765625
+          ],
+          [
+            1700.2900390625,
+            2386.7099609375
+          ],
+          [
+            1696.1199951171875,
+            2383.0
+          ],
+          [
+            1692.530029296875,
+            2352.330078125
+          ],
+          [
+            1682.0799560546875,
+            2306.6201171875
+          ],
+          [
+            1623.1700439453125,
+            2200.06005859375
+          ],
+          [
+            1580.8599853515625,
+            2155.139892578125
+          ],
+          [
+            1563.0,
+            2143.0
+          ]
+        ],
+        "measuredLength": 713.72,
+        "paintFractionWithin9NativePx": 1.0,
+        "p90DistanceToGreen": 0.61,
+        "unpaintedIntervals": []
+      }
+    },
+    {
+      "currentNumber": "6",
+      "catalogueName": "Meio grau… marca a diferença",
+      "catalogueGrade": "7a",
+      "catalogue": [
+        {
+          "fields": {
+            "#": "6",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Meio grau… marca a diferença",
+            "Grade": "7a",
+            "Quality": "3",
+            "Style": "Adventure",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(17)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 6,
+            "block": "75",
+            "language": "en"
+          },
+          "publisherRecord": {
+            "sourceRowId": "c3cc8c5a-932b-4b7b-8dc2-ce13c013af74",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "3b36302afc7426bef839bbf85f6050afd9b8fdc657aadf93afe6dd1a326fa42c"
+          }
+        },
+        {
+          "fields": {
+            "#": "6",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Meio grau… marca a diferença",
+            "Grade": "7a",
+            "Quality": "3",
+            "Style": "Adventure",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(17)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 6,
+            "block": "75",
+            "language": "pt"
+          },
+          "publisherRecord": {
+            "sourceRowId": "c3cc8c5a-932b-4b7b-8dc2-ce13c013af74",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "4f3b915984df353683651159b521dfcec83457444b9b0e6f0ed4ed3179244cc7"
+          }
+        }
+      ],
+      "closePhotographNumber": "6",
+      "widePhotographNumber": "39",
+      "descriptionSheetNumber": "40",
+      "historicalSketch": {
+        "printedNumber": "6",
+        "printedName": "Meio grau... marca a diferença",
+        "printedGrade": "7a",
+        "keyRingBox": [
+          1845,
+          271,
+          1887,
+          312
+        ],
+        "drawingNumberSearchBox": [
+          1197,
+          912,
+          1252,
+          967
+        ],
+        "routeLineStyle": "purple dashed",
+        "strokeAndBothEndpointsIndependentlyScored": false
+      },
+      "pairEvidence": {
+        "closeNumber": "6",
+        "name": "Meio grau… marca a diferença",
+        "panoramaNumber": "39",
+        "printedGradeOnBoth": "7a",
+        "sameAnchorNeighbourGrades": [
+          "6b"
+        ],
+        "remainingCandidatesAfterGradeAndBelay": [
+          {
+            "wide": "39",
+            "medianCentrelineDistanceNativePixels": 79.64
+          }
+        ],
+        "medianCentrelineDistanceNativePixels": 79.64
+      },
+      "widePhotograph": {
+        "photoGrade": "7a",
+        "dashPattern": false,
+        "start": [
+          1758,
+          2817
+        ],
+        "anchor": [
+          1563,
+          2143
+        ],
+        "loweringArrowFromAnchor": [
+          [
+            1563,
+            2143
+          ],
+          [
+            1531,
+            2159
+          ],
+          [
+            1529,
+            2189
+          ]
+        ],
+        "sharedAnchorWith": [
+          "38"
+        ],
+        "handPath": [
+          [
+            1758,
+            2817
+          ],
+          [
+            1754,
+            2782
+          ],
+          [
+            1753,
+            2751
+          ],
+          [
+            1744,
+            2725
+          ],
+          [
+            1730,
+            2692
+          ],
+          [
+            1721,
+            2669
+          ],
+          [
+            1705,
+            2639
+          ],
+          [
+            1687,
+            2610
+          ],
+          [
+            1676,
+            2593
+          ],
+          [
+            1653,
+            2576
+          ],
+          [
+            1630,
+            2560
+          ],
+          [
+            1618,
+            2550
+          ],
+          [
+            1609,
+            2530
+          ],
+          [
+            1609,
+            2513
+          ],
+          [
+            1615,
+            2487
+          ],
+          [
+            1621,
+            2458
+          ],
+          [
+            1621,
+            2427
+          ],
+          [
+            1618,
+            2391
+          ],
+          [
+            1604,
+            2348
+          ],
+          [
+            1594,
+            2310
+          ],
+          [
+            1579,
+            2257
+          ],
+          [
+            1571,
+            2205
+          ],
+          [
+            1566,
+            2164
+          ],
+          [
+            1563,
+            2143
+          ]
+        ],
+        "nativeCentreline": [
+          [
+            1758.0,
+            2817.0
+          ],
+          [
+            1754.52001953125,
+            2812.969970703125
+          ],
+          [
+            1760.969970703125,
+            2803.360107421875
+          ],
+          [
+            1756.0,
+            2799.5
+          ],
+          [
+            1753.010009765625,
+            2786.550048828125
+          ],
+          [
+            1748.5799560546875,
+            2742.820068359375
+          ],
+          [
+            1719.1800537109375,
+            2669.840087890625
+          ],
+          [
+            1679.239990234375,
+            2605.3701171875
+          ],
+          [
+            1669.18994140625,
+            2594.18994140625
+          ],
+          [
+            1620.47998046875,
+            2559.22998046875
+          ],
+          [
+            1612.550048828125,
+            2547.639892578125
+          ],
+          [
+            1608.52001953125,
+            2535.030029296875
+          ],
+          [
+            1609.0,
+            2517.25
+          ],
+          [
+            1621.5,
+            2458.050048828125
+          ],
+          [
+            1619.6199951171875,
+            2404.4599609375
+          ],
+          [
+            1613.3499755859375,
+            2373.489990234375
+          ],
+          [
+            1601.780029296875,
+            2343.5
+          ],
+          [
+            1575.5699462890625,
+            2247.85009765625
+          ],
+          [
+            1564.0699462890625,
+            2168.860107421875
+          ],
+          [
+            1565.4000244140625,
+            2159.800048828125
+          ],
+          [
+            1563.0,
+            2143.0
+          ]
+        ],
+        "measuredLength": 738.01,
+        "paintFractionWithin9NativePx": 1.0,
+        "p90DistanceToGreen": 0.56,
+        "unpaintedIntervals": []
+      }
+    },
+    {
+      "currentNumber": "7",
+      "catalogueName": "Três tristes trintões",
+      "catalogueGrade": "7a+",
+      "catalogue": [
+        {
+          "fields": {
+            "#": "7",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Três tristes trintões",
+            "Grade": "7a+",
+            "Quality": "4",
+            "Style": "Adventure",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(18)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 7,
+            "block": "76",
+            "language": "en"
+          },
+          "publisherRecord": {
+            "sourceRowId": "f312fc41-71be-48aa-88cc-d7b7f8fcc4c9",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "3b36302afc7426bef839bbf85f6050afd9b8fdc657aadf93afe6dd1a326fa42c"
+          }
+        },
+        {
+          "fields": {
+            "#": "7",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Três tristes trintões",
+            "Grade": "7a+",
+            "Quality": "4",
+            "Style": "Adventure",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(18)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 7,
+            "block": "76",
+            "language": "pt"
+          },
+          "publisherRecord": {
+            "sourceRowId": "f312fc41-71be-48aa-88cc-d7b7f8fcc4c9",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "4f3b915984df353683651159b521dfcec83457444b9b0e6f0ed4ed3179244cc7"
+          }
+        }
+      ],
+      "closePhotographNumber": "7",
+      "widePhotographNumber": "40",
+      "descriptionSheetNumber": "41",
+      "historicalSketch": {
+        "printedNumber": "13",
+        "printedName": "Três Tristes Trintões",
+        "printedGrade": "7a+",
+        "keyRingBox": [
+          1853,
+          639,
+          1896,
+          677
+        ],
+        "drawingNumberSearchBox": [
+          905,
+          1127,
+          960,
+          1182
+        ],
+        "routeLineStyle": "blue dotted",
+        "strokeAndBothEndpointsIndependentlyScored": false
+      },
+      "pairEvidence": {
+        "closeNumber": "7",
+        "name": "Três tristes trintões",
+        "panoramaNumber": "40",
+        "printedGradeOnBoth": "7a+",
+        "sameAnchorNeighbourGrades": [],
+        "remainingCandidatesAfterGradeAndBelay": [
+          {
+            "wide": "40",
+            "medianCentrelineDistanceNativePixels": 49.89
+          }
+        ],
+        "medianCentrelineDistanceNativePixels": 49.89
+      },
+      "widePhotograph": {
+        "photoGrade": "7a+",
+        "dashPattern": false,
+        "start": [
+          1699,
+          2865
+        ],
+        "anchor": [
+          1469,
+          2295
+        ],
+        "loweringArrowFromAnchor": [
+          [
+            1469,
+            2295
+          ],
+          [
+            1438,
+            2310
+          ],
+          [
+            1436,
+            2339
+          ]
+        ],
+        "sharedAnchorWith": [],
+        "handPath": [
+          [
+            1699,
+            2865
+          ],
+          [
+            1686,
+            2812
+          ],
+          [
+            1669,
+            2784
+          ],
+          [
+            1645,
+            2756
+          ],
+          [
+            1629,
+            2722
+          ],
+          [
+            1609,
+            2681
+          ],
+          [
+            1600,
+            2645
+          ],
+          [
+            1592,
+            2613
+          ],
+          [
+            1583,
+            2570
+          ],
+          [
+            1575,
+            2538
+          ],
+          [
+            1567,
+            2524
+          ],
+          [
+            1547,
+            2512
+          ],
+          [
+            1530,
+            2500
+          ],
+          [
+            1523,
+            2479
+          ],
+          [
+            1515,
+            2450
+          ],
+          [
+            1506,
+            2421
+          ],
+          [
+            1498,
+            2394
+          ],
+          [
+            1490,
+            2362
+          ],
+          [
+            1482,
+            2330
+          ],
+          [
+            1473,
+            2303
+          ],
+          [
+            1469,
+            2295
+          ]
+        ],
+        "nativeCentreline": [
+          [
+            1699.0,
+            2865.0
+          ],
+          [
+            1695.8800048828125,
+            2860.659912109375
+          ],
+          [
+            1691.9100341796875,
+            2836.090087890625
+          ],
+          [
+            1697.530029296875,
+            2829.610107421875
+          ],
+          [
+            1669.0,
+            2784.0
+          ],
+          [
+            1643.3199462890625,
+            2757.080078125
+          ],
+          [
+            1609.199951171875,
+            2685.97998046875
+          ],
+          [
+            1573.1400146484375,
+            2538.72998046875
+          ],
+          [
+            1565.25,
+            2525.780029296875
+          ],
+          [
+            1532.25,
+            2504.030029296875
+          ],
+          [
+            1528.1300048828125,
+            2495.9599609375
+          ],
+          [
+            1504.4200439453125,
+            2426.030029296875
+          ],
+          [
+            1474.1800537109375,
+            2317.610107421875
+          ],
+          [
+            1474.5,
+            2307.5
+          ],
+          [
+            1469.0,
+            2295.0
+          ]
+        ],
+        "measuredLength": 634.2,
+        "paintFractionWithin9NativePx": 1.0,
+        "p90DistanceToGreen": 0.56,
+        "unpaintedIntervals": []
+      }
+    },
+    {
+      "currentNumber": "8",
+      "catalogueName": "Canto do cisne",
+      "catalogueGrade": "6c",
+      "catalogue": [
+        {
+          "fields": {
+            "#": "8",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Canto do cisne",
+            "Grade": "6c",
+            "Quality": "4",
+            "Style": "Traditional",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(19)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 8,
+            "block": "77",
+            "language": "en"
+          },
+          "publisherRecord": {
+            "sourceRowId": "cc5e22d7-06be-4202-9772-a083d83e6b51",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "3b36302afc7426bef839bbf85f6050afd9b8fdc657aadf93afe6dd1a326fa42c"
+          }
+        },
+        {
+          "fields": {
+            "#": "8",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Canto do cisne",
+            "Grade": "6c",
+            "Quality": "4",
+            "Style": "Traditional",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(19)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 8,
+            "block": "77",
+            "language": "pt"
+          },
+          "publisherRecord": {
+            "sourceRowId": "cc5e22d7-06be-4202-9772-a083d83e6b51",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "4f3b915984df353683651159b521dfcec83457444b9b0e6f0ed4ed3179244cc7"
+          }
+        }
+      ],
+      "closePhotographNumber": "8",
+      "widePhotographNumber": "41",
+      "descriptionSheetNumber": "42",
+      "historicalSketch": {
+        "printedNumber": "7",
+        "printedName": "Canto do cisne",
+        "printedGrade": "6c",
+        "keyRingBox": [
+          1845,
+          317,
+          1887,
+          358
+        ],
+        "drawingNumberSearchBox": [
+          757,
+          1135,
+          812,
+          1190
+        ],
+        "routeLineStyle": "purple dashed",
+        "strokeAndBothEndpointsIndependentlyScored": false
+      },
+      "pairEvidence": {
+        "closeNumber": "8",
+        "name": "Canto do cisne",
+        "panoramaNumber": "41",
+        "printedGradeOnBoth": "6c",
+        "sameAnchorNeighbourGrades": [
+          "6b"
+        ],
+        "remainingCandidatesAfterGradeAndBelay": [
+          {
+            "wide": "41",
+            "medianCentrelineDistanceNativePixels": 78.52
+          }
+        ],
+        "medianCentrelineDistanceNativePixels": 78.52
+      },
+      "widePhotograph": {
+        "photoGrade": "6c",
+        "dashPattern": false,
+        "start": [
+          1369,
+          3125
+        ],
+        "anchor": [
+          1373,
+          2168
+        ],
+        "loweringArrowFromAnchor": [
+          [
+            1373,
+            2168
+          ],
+          [
+            1404,
+            2183
+          ],
+          [
+            1406,
+            2215
+          ]
+        ],
+        "sharedAnchorWith": [
+          "43"
+        ],
+        "handPath": [
+          [
+            1369,
+            3125
+          ],
+          [
+            1357,
+            3088
+          ],
+          [
+            1356,
+            3055
+          ],
+          [
+            1342,
+            3007
+          ],
+          [
+            1339,
+            2955
+          ],
+          [
+            1334,
+            2920
+          ],
+          [
+            1317,
+            2880
+          ],
+          [
+            1313,
+            2834
+          ],
+          [
+            1307,
+            2779
+          ],
+          [
+            1302,
+            2733
+          ],
+          [
+            1298,
+            2675
+          ],
+          [
+            1294,
+            2635
+          ],
+          [
+            1289,
+            2591
+          ],
+          [
+            1283,
+            2546
+          ],
+          [
+            1276,
+            2505
+          ],
+          [
+            1269,
+            2461
+          ],
+          [
+            1260,
+            2418
+          ],
+          [
+            1253,
+            2378
+          ],
+          [
+            1250,
+            2349
+          ],
+          [
+            1251,
+            2328
+          ],
+          [
+            1257,
+            2310
+          ],
+          [
+            1294,
+            2263
+          ],
+          [
+            1334,
+            2211
+          ],
+          [
+            1373,
+            2168
+          ]
+        ],
+        "nativeCentreline": [
+          [
+            1369.0,
+            3125.0
+          ],
+          [
+            1369.3299560546875,
+            3114.669921875
+          ],
+          [
+            1364.5,
+            3111.1201171875
+          ],
+          [
+            1357.550048828125,
+            3092.929931640625
+          ],
+          [
+            1357.1400146484375,
+            3059.679931640625
+          ],
+          [
+            1340.22998046875,
+            3002.360107421875
+          ],
+          [
+            1335.739990234375,
+            2928.679931640625
+          ],
+          [
+            1316.0999755859375,
+            2875.43994140625
+          ],
+          [
+            1313.489990234375,
+            2824.669921875
+          ],
+          [
+            1300.1700439453125,
+            2713.699951171875
+          ],
+          [
+            1290.3800048828125,
+            2586.239990234375
+          ],
+          [
+            1276.4200439453125,
+            2494.909912109375
+          ],
+          [
+            1254.06005859375,
+            2386.97998046875
+          ],
+          [
+            1248.5,
+            2349.050048828125
+          ],
+          [
+            1251.0,
+            2328.0
+          ],
+          [
+            1256.3699951171875,
+            2319.7900390625
+          ],
+          [
+            1250.760009765625,
+            2312.919921875
+          ],
+          [
+            1352.3900146484375,
+            2188.489990234375
+          ],
+          [
+            1373.0,
+            2168.0
+          ]
+        ],
+        "measuredLength": 1020.37,
+        "paintFractionWithin9NativePx": 1.0,
+        "p90DistanceToGreen": 0.56,
+        "unpaintedIntervals": []
+      }
+    },
+    {
+      "currentNumber": "9",
+      "catalogueName": "O rei do aço inox",
+      "catalogueGrade": "7a",
+      "catalogue": [
+        {
+          "fields": {
+            "#": "9",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "O rei do aço inox",
+            "Grade": "7a",
+            "Quality": "4",
+            "Style": "Adventure",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(20)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 9,
+            "block": "78",
+            "language": "en"
+          },
+          "publisherRecord": {
+            "sourceRowId": "80b82334-4f3b-4aa3-b9bf-bae243ac350f",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "3b36302afc7426bef839bbf85f6050afd9b8fdc657aadf93afe6dd1a326fa42c"
+          }
+        },
+        {
+          "fields": {
+            "#": "9",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "O rei do aço inox",
+            "Grade": "7a",
+            "Quality": "4",
+            "Style": "Adventure",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(20)",
+            "stateSha256": "5889699b94a5752aee7387bbb10ea2ab2150ec512d68282b01903d72e1ab98f1",
+            "stateRow": 9,
+            "block": "78",
+            "language": "pt"
+          },
+          "publisherRecord": {
+            "sourceRowId": "80b82334-4f3b-4aa3-b9bf-bae243ac350f",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "4f3b915984df353683651159b521dfcec83457444b9b0e6f0ed4ed3179244cc7"
+          }
+        }
+      ],
+      "closePhotographNumber": "9",
+      "widePhotographNumber": "42",
+      "descriptionSheetNumber": "43",
+      "historicalSketch": {
+        "printedNumber": "8",
+        "printedName": "O rei do aço Inox",
+        "printedGrade": "7a",
+        "keyRingBox": [
+          1845,
+          367,
+          1887,
+          409
+        ],
+        "drawingNumberSearchBox": [
+          697,
+          1137,
+          752,
+          1192
+        ],
+        "routeLineStyle": "purple dashed",
+        "strokeAndBothEndpointsIndependentlyScored": false
+      },
+      "pairEvidence": {
+        "closeNumber": "9",
+        "name": "O rei do aço inox",
+        "panoramaNumber": "42",
+        "printedGradeOnBoth": "7a",
+        "sameAnchorNeighbourGrades": [],
+        "remainingCandidatesAfterGradeAndBelay": [
+          {
+            "wide": "42",
+            "medianCentrelineDistanceNativePixels": 22.91
+          },
+          {
+            "wide": "37",
+            "medianCentrelineDistanceNativePixels": 976.08
+          }
+        ],
+        "medianCentrelineDistanceNativePixels": 22.91
+      },
+      "widePhotograph": {
+        "photoGrade": "7a",
+        "dashPattern": false,
+        "start": [
+          1304,
+          3149
+        ],
+        "anchor": [
+          1202,
+          2565
+        ],
+        "loweringArrowFromAnchor": [
+          [
+            1202,
+            2565
+          ],
+          [
+            1234,
+            2582
+          ],
+          [
+            1234,
+            2612
+          ]
+        ],
+        "sharedAnchorWith": [],
+        "handPath": [
+          [
+            1304,
+            3149
+          ],
+          [
+            1303,
+            3106
+          ],
+          [
+            1302,
+            3058
+          ],
+          [
+            1301,
+            2996
+          ],
+          [
+            1300,
+            2953
+          ],
+          [
+            1296,
+            2909
+          ],
+          [
+            1286,
+            2867
+          ],
+          [
+            1274,
+            2851
+          ],
+          [
+            1253,
+            2832
+          ],
+          [
+            1230,
+            2810
+          ],
+          [
+            1220,
+            2782
+          ],
+          [
+            1213,
+            2752
+          ],
+          [
+            1212,
+            2733
+          ],
+          [
+            1218,
+            2704
+          ],
+          [
+            1217,
+            2683
+          ],
+          [
+            1212,
+            2649
+          ],
+          [
+            1208,
+            2612
+          ],
+          [
+            1204,
+            2584
+          ],
+          [
+            1202,
+            2565
+          ]
+        ],
+        "nativeCentreline": [
+          [
+            1304.0,
+            3149.0
+          ],
+          [
+            1298.3900146484375,
+            3144.35009765625
+          ],
+          [
+            1303.6700439453125,
+            3134.669921875
+          ],
+          [
+            1303.9000244140625,
+            3077.169921875
+          ],
+          [
+            1294.52001953125,
+            2909.239990234375
+          ],
+          [
+            1286.6199951171875,
+            2871.780029296875
+          ],
+          [
+            1282.5999755859375,
+            2863.300048828125
+          ],
+          [
+            1235.8800048828125,
+            2817.010009765625
+          ],
+          [
+            1234.6700439453125,
+            2811.699951171875
+          ],
+          [
+            1230.0,
+            2810.0
+          ],
+          [
+            1227.3499755859375,
+            2795.159912109375
+          ],
+          [
+            1221.6700439453125,
+            2786.669921875
+          ],
+          [
+            1222.8800048828125,
+            2781.139892578125
+          ],
+          [
+            1211.75,
+            2747.300048828125
+          ],
+          [
+            1211.550048828125,
+            2722.830078125
+          ],
+          [
+            1217.9000244140625,
+            2691.3798828125
+          ],
+          [
+            1202.18994140625,
+            2589.02001953125
+          ],
+          [
+            1204.0,
+            2584.0
+          ],
+          [
+            1202.0,
+            2565.0
+          ]
+        ],
+        "measuredLength": 618.99,
+        "paintFractionWithin9NativePx": 1.0,
+        "p90DistanceToGreen": 0.58,
+        "unpaintedIntervals": []
+      }
+    },
+    {
+      "currentNumber": "10",
+      "catalogueName": "Coxos do oeste",
+      "catalogueGrade": "6b",
+      "catalogue": [
+        {
+          "fields": {
+            "#": "10",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Coxos do oeste",
+            "Grade": "6b",
+            "Quality": "4",
+            "Style": "Traditional",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(21)",
+            "stateSha256": "83bd1f12a3590b6175c40d88c9627ab234c96522d173ff43d98c9360d2160605",
+            "stateRow": 0,
+            "block": "79",
+            "language": "en"
+          },
+          "publisherRecord": {
+            "sourceRowId": "045e0c84-4450-4c86-8272-d50c592b8d1b",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "224f203e25b7553416961b7283f88d543ac31e4a4ca7ae493ecb477a6cf6b00a"
+          }
+        },
+        {
+          "fields": {
+            "#": "10",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Coxos do oeste",
+            "Grade": "6b",
+            "Quality": "4",
+            "Style": "Traditional",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(21)",
+            "stateSha256": "83bd1f12a3590b6175c40d88c9627ab234c96522d173ff43d98c9360d2160605",
+            "stateRow": 0,
+            "block": "79",
+            "language": "pt"
+          },
+          "publisherRecord": {
+            "sourceRowId": "045e0c84-4450-4c86-8272-d50c592b8d1b",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "c1a624224715bbb94a256730d9a123fde29be5ca5afbc023e6ad0f6f58016c93"
+          }
+        }
+      ],
+      "closePhotographNumber": "10",
+      "widePhotographNumber": "43",
+      "descriptionSheetNumber": "44",
+      "historicalSketch": {
+        "printedNumber": "9",
+        "printedName": "Coxos do Oeste",
+        "printedGrade": "6b",
+        "keyRingBox": [
+          1846,
+          419,
+          1888,
+          460
+        ],
+        "drawingNumberSearchBox": [
+          530,
+          1158,
+          585,
+          1213
+        ],
+        "routeLineStyle": "purple dashed",
+        "strokeAndBothEndpointsIndependentlyScored": false
+      },
+      "pairEvidence": {
+        "closeNumber": "10",
+        "name": "Coxos do oeste",
+        "panoramaNumber": "43",
+        "printedGradeOnBoth": "6b",
+        "sameAnchorNeighbourGrades": [
+          "6c"
+        ],
+        "remainingCandidatesAfterGradeAndBelay": [
+          {
+            "wide": "43",
+            "medianCentrelineDistanceNativePixels": 75.18
+          }
+        ],
+        "medianCentrelineDistanceNativePixels": 75.18
+      },
+      "widePhotograph": {
+        "photoGrade": "6b",
+        "dashPattern": true,
+        "start": [
+          1187,
+          3069
+        ],
+        "anchor": [
+          1373,
+          2168
+        ],
+        "loweringArrowFromAnchor": [
+          [
+            1373,
+            2168
+          ],
+          [
+            1404,
+            2183
+          ],
+          [
+            1406,
+            2215
+          ]
+        ],
+        "sharedAnchorWith": [
+          "41"
+        ],
+        "handPath": [
+          [
+            1187,
+            3069
+          ],
+          [
+            1182,
+            3030
+          ],
+          [
+            1182,
+            2987
+          ],
+          [
+            1182,
+            2948
+          ],
+          [
+            1179,
+            2892
+          ],
+          [
+            1179,
+            2851
+          ],
+          [
+            1176,
+            2808
+          ],
+          [
+            1177,
+            2772
+          ],
+          [
+            1172,
+            2734
+          ],
+          [
+            1170,
+            2700
+          ],
+          [
+            1168,
+            2666
+          ],
+          [
+            1168,
+            2632
+          ],
+          [
+            1173,
+            2594
+          ],
+          [
+            1177,
+            2552
+          ],
+          [
+            1186,
+            2508
+          ],
+          [
+            1192,
+            2471
+          ],
+          [
+            1196,
+            2433
+          ],
+          [
+            1201,
+            2395
+          ],
+          [
+            1209,
+            2362
+          ],
+          [
+            1223,
+            2342
+          ],
+          [
+            1243,
+            2321
+          ],
+          [
+            1257,
+            2310
+          ],
+          [
+            1294,
+            2263
+          ],
+          [
+            1334,
+            2211
+          ],
+          [
+            1373,
+            2168
+          ]
+        ],
+        "nativeCentreline": [
+          [
+            1187.0,
+            3069.0
+          ],
+          [
+            1184.260009765625,
+            3059.43994140625
+          ],
+          [
+            1186.6099853515625,
+            3054.179931640625
+          ],
+          [
+            1180.1500244140625,
+            3035.18994140625
+          ],
+          [
+            1181.0,
+            2887.43994140625
+          ],
+          [
+            1171.5,
+            2699.909912109375
+          ],
+          [
+            1166.5,
+            2651.429931640625
+          ],
+          [
+            1168.6199951171875,
+            2627.25
+          ],
+          [
+            1166.77001953125,
+            2622.169921875
+          ],
+          [
+            1173.0,
+            2594.0
+          ],
+          [
+            1171.4000244140625,
+            2584.429931640625
+          ],
+          [
+            1172.72998046875,
+            2570.429931640625
+          ],
+          [
+            1175.6700439453125,
+            2566.0
+          ],
+          [
+            1176.550048828125,
+            2541.719970703125
+          ],
+          [
+            1180.0,
+            2537.330078125
+          ],
+          [
+            1181.0400390625,
+            2522.27001953125
+          ],
+          [
+            1190.5,
+            2480.25
+          ],
+          [
+            1199.25,
+            2404.429931640625
+          ],
+          [
+            1208.3399658203125,
+            2366.830078125
+          ],
+          [
+            1218.6300048828125,
+            2350.860107421875
+          ],
+          [
+            1255.5799560546875,
+            2308.590087890625
+          ],
+          [
+            1352.3900146484375,
+            2188.489990234375
+          ],
+          [
+            1373.0,
+            2168.0
+          ]
+        ],
+        "measuredLength": 969.15,
+        "paintFractionWithin9NativePx": 1.0,
+        "p90DistanceToGreen": 0.99,
+        "unpaintedIntervals": []
+      }
+    },
+    {
+      "currentNumber": "11",
+      "catalogueName": "Mundo de sombras",
+      "catalogueGrade": "7b",
+      "catalogue": [
+        {
+          "fields": {
+            "#": "11",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Mundo de sombras",
+            "Grade": "7b",
+            "Quality": "4",
+            "Style": "Adventure",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(22)",
+            "stateSha256": "83bd1f12a3590b6175c40d88c9627ab234c96522d173ff43d98c9360d2160605",
+            "stateRow": 1,
+            "block": "80",
+            "language": "en"
+          },
+          "publisherRecord": {
+            "sourceRowId": "52743881-b78a-4a71-861e-3e54d30f6011",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "224f203e25b7553416961b7283f88d543ac31e4a4ca7ae493ecb477a6cf6b00a"
+          }
+        },
+        {
+          "fields": {
+            "#": "11",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Mundo de sombras",
+            "Grade": "7b",
+            "Quality": "4",
+            "Style": "Adventure",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(22)",
+            "stateSha256": "83bd1f12a3590b6175c40d88c9627ab234c96522d173ff43d98c9360d2160605",
+            "stateRow": 1,
+            "block": "80",
+            "language": "pt"
+          },
+          "publisherRecord": {
+            "sourceRowId": "52743881-b78a-4a71-861e-3e54d30f6011",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "c1a624224715bbb94a256730d9a123fde29be5ca5afbc023e6ad0f6f58016c93"
+          }
+        }
+      ],
+      "closePhotographNumber": "11",
+      "widePhotographNumber": "44",
+      "descriptionSheetNumber": "45",
+      "historicalSketch": {
+        "printedNumber": "10",
+        "printedName": "Mundo das sombras",
+        "printedGrade": "7b",
+        "keyRingBox": [
+          1846,
+          468,
+          1888,
+          509
+        ],
+        "drawingNumberSearchBox": [
+          341,
+          1118,
+          396,
+          1173
+        ],
+        "routeLineStyle": "purple dashed",
+        "strokeAndBothEndpointsIndependentlyScored": false
+      },
+      "pairEvidence": {
+        "closeNumber": "11",
+        "name": "Mundo de sombras",
+        "panoramaNumber": "44",
+        "printedGradeOnBoth": "7b",
+        "sameAnchorNeighbourGrades": [],
+        "remainingCandidatesAfterGradeAndBelay": [
+          {
+            "wide": "44",
+            "medianCentrelineDistanceNativePixels": 36.99
+          }
+        ],
+        "medianCentrelineDistanceNativePixels": 36.99
+      },
+      "widePhotograph": {
+        "photoGrade": "7b",
+        "dashPattern": true,
+        "start": [
+          1142,
+          3129
+        ],
+        "anchor": [
+          1170,
+          2264
+        ],
+        "loweringArrowFromAnchor": [
+          [
+            1170,
+            2264
+          ],
+          [
+            1203,
+            2280
+          ],
+          [
+            1201,
+            2311
+          ]
+        ],
+        "sharedAnchorWith": [],
+        "handPath": [
+          [
+            1142,
+            3129
+          ],
+          [
+            1141,
+            3089
+          ],
+          [
+            1148,
+            3049
+          ],
+          [
+            1164,
+            2998
+          ],
+          [
+            1168,
+            2957
+          ],
+          [
+            1169,
+            2916
+          ],
+          [
+            1171,
+            2878
+          ],
+          [
+            1166,
+            2838
+          ],
+          [
+            1159,
+            2802
+          ],
+          [
+            1152,
+            2767
+          ],
+          [
+            1151,
+            2731
+          ],
+          [
+            1151,
+            2692
+          ],
+          [
+            1150,
+            2657
+          ],
+          [
+            1147,
+            2619
+          ],
+          [
+            1148,
+            2588
+          ],
+          [
+            1154,
+            2552
+          ],
+          [
+            1162,
+            2520
+          ],
+          [
+            1167,
+            2485
+          ],
+          [
+            1171,
+            2447
+          ],
+          [
+            1173,
+            2405
+          ],
+          [
+            1173,
+            2367
+          ],
+          [
+            1173,
+            2327
+          ],
+          [
+            1173,
+            2295
+          ],
+          [
+            1170,
+            2264
+          ]
+        ],
+        "nativeCentreline": [
+          [
+            1142.0,
+            3129.0
+          ],
+          [
+            1137.3900146484375,
+            3124.669921875
+          ],
+          [
+            1141.6700439453125,
+            3115.669921875
+          ],
+          [
+            1141.3299560546875,
+            3102.330078125
+          ],
+          [
+            1137.719970703125,
+            3097.97998046875
+          ],
+          [
+            1141.1099853515625,
+            3093.43994140625
+          ],
+          [
+            1140.5899658203125,
+            3079.77001953125
+          ],
+          [
+            1155.300048828125,
+            3020.72998046875
+          ],
+          [
+            1162.550048828125,
+            3002.639892578125
+          ],
+          [
+            1162.7900390625,
+            2979.489990234375
+          ],
+          [
+            1167.56005859375,
+            2961.56005859375
+          ],
+          [
+            1164.010009765625,
+            2956.760009765625
+          ],
+          [
+            1165.56005859375,
+            2934.14990234375
+          ],
+          [
+            1168.6700439453125,
+            2929.669921875
+          ],
+          [
+            1167.75,
+            2911.169921875
+          ],
+          [
+            1171.3199462890625,
+            2864.419921875
+          ],
+          [
+            1165.719970703125,
+            2828.7099609375
+          ],
+          [
+            1157.25,
+            2793.25
+          ],
+          [
+            1159.3199462890625,
+            2788.2900390625
+          ],
+          [
+            1151.8800048828125,
+            2762.5
+          ],
+          [
+            1151.5,
+            2696.8798828125
+          ],
+          [
+            1146.0699462890625,
+            2601.239990234375
+          ],
+          [
+            1160.1500244140625,
+            2515.27001953125
+          ],
+          [
+            1163.25,
+            2511.25
+          ],
+          [
+            1170.0,
+            2456.5
+          ],
+          [
+            1168.510009765625,
+            2451.5400390625
+          ],
+          [
+            1171.8900146484375,
+            2428.330078125
+          ],
+          [
+            1173.0,
+            2295.0
+          ],
+          [
+            1170.0,
+            2264.0
+          ]
+        ],
+        "measuredLength": 882.87,
+        "paintFractionWithin9NativePx": 1.0,
+        "p90DistanceToGreen": 6.66,
+        "unpaintedIntervals": []
+      }
+    },
+    {
+      "currentNumber": "12",
+      "catalogueName": "A metamorfose do animal num dia quente de Inverno",
+      "catalogueGrade": "6b",
+      "catalogue": [
+        {
+          "fields": {
+            "#": "12",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "A metamorfose do animal num dia quente de Inverno",
+            "Grade": "6b",
+            "Quality": "4",
+            "Style": "Adventure",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(23)",
+            "stateSha256": "83bd1f12a3590b6175c40d88c9627ab234c96522d173ff43d98c9360d2160605",
+            "stateRow": 2,
+            "block": "81",
+            "language": "en"
+          },
+          "publisherRecord": {
+            "sourceRowId": "6525a714-0c17-4404-8654-442f48288478",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "224f203e25b7553416961b7283f88d543ac31e4a4ca7ae493ecb477a6cf6b00a"
+          }
+        },
+        {
+          "fields": {
+            "#": "12",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "A metamorfose do animal num dia quente de Inverno",
+            "Grade": "6b",
+            "Quality": "4",
+            "Style": "Adventure",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(23)",
+            "stateSha256": "83bd1f12a3590b6175c40d88c9627ab234c96522d173ff43d98c9360d2160605",
+            "stateRow": 2,
+            "block": "81",
+            "language": "pt"
+          },
+          "publisherRecord": {
+            "sourceRowId": "6525a714-0c17-4404-8654-442f48288478",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "c1a624224715bbb94a256730d9a123fde29be5ca5afbc023e6ad0f6f58016c93"
+          }
+        }
+      ],
+      "closePhotographNumber": "12",
+      "widePhotographNumber": "45",
+      "descriptionSheetNumber": "46",
+      "historicalSketch": {
+        "printedNumber": "11",
+        "printedName": "A metamorfose do animal num dia quente de Inverno",
+        "printedGrade": "6b",
+        "keyRingBox": [
+          1846,
+          517,
+          1888,
+          559
+        ],
+        "drawingNumberSearchBox": [
+          203,
+          1224,
+          258,
+          1279
+        ],
+        "routeLineStyle": "purple dashed",
+        "strokeAndBothEndpointsIndependentlyScored": false
+      },
+      "pairEvidence": {
+        "closeNumber": "12",
+        "name": "A metamorfose do animal num dia quente de Inverno",
+        "panoramaNumber": "45",
+        "printedGradeOnBoth": "6b",
+        "sameAnchorNeighbourGrades": [
+          "6a+"
+        ],
+        "remainingCandidatesAfterGradeAndBelay": [
+          {
+            "wide": "45",
+            "medianCentrelineDistanceNativePixels": 47.41
+          }
+        ],
+        "medianCentrelineDistanceNativePixels": 47.41
+      },
+      "widePhotograph": {
+        "photoGrade": "6b",
+        "dashPattern": false,
+        "start": [
+          1117,
+          3033
+        ],
+        "anchor": [
+          1097,
+          2586
+        ],
+        "loweringArrowFromAnchor": [
+          [
+            1097,
+            2586
+          ],
+          [
+            1063,
+            2601
+          ],
+          [
+            1063,
+            2629
+          ]
+        ],
+        "sharedAnchorWith": [
+          "46"
+        ],
+        "handPath": [
+          [
+            1117,
+            3033
+          ],
+          [
+            1131,
+            3003
+          ],
+          [
+            1132,
+            2957
+          ],
+          [
+            1132,
+            2923
+          ],
+          [
+            1134,
+            2884
+          ],
+          [
+            1144,
+            2850
+          ],
+          [
+            1145,
+            2837
+          ],
+          [
+            1139,
+            2818
+          ],
+          [
+            1128,
+            2797
+          ],
+          [
+            1126,
+            2785
+          ],
+          [
+            1133,
+            2759
+          ],
+          [
+            1136,
+            2740
+          ],
+          [
+            1130,
+            2716
+          ],
+          [
+            1120,
+            2683
+          ],
+          [
+            1113,
+            2659
+          ],
+          [
+            1105,
+            2626
+          ],
+          [
+            1098,
+            2598
+          ],
+          [
+            1097,
+            2586
+          ]
+        ],
+        "nativeCentreline": [
+          [
+            1117.0,
+            3033.0
+          ],
+          [
+            1112.199951171875,
+            3025.5400390625
+          ],
+          [
+            1123.27001953125,
+            3025.489990234375
+          ],
+          [
+            1123.0,
+            3020.139892578125
+          ],
+          [
+            1132.5999755859375,
+            2998.429931640625
+          ],
+          [
+            1129.800048828125,
+            2966.159912109375
+          ],
+          [
+            1135.25,
+            2879.75
+          ],
+          [
+            1133.4300537109375,
+            2869.97998046875
+          ],
+          [
+            1145.8800048828125,
+            2831.5
+          ],
+          [
+            1144.7900390625,
+            2821.39990234375
+          ],
+          [
+            1127.1700439453125,
+            2780.669921875
+          ],
+          [
+            1136.0,
+            2740.0
+          ],
+          [
+            1134.3399658203125,
+            2725.1201171875
+          ],
+          [
+            1113.0,
+            2659.0
+          ],
+          [
+            1103.1500244140625,
+            2616.550048828125
+          ],
+          [
+            1102.56005859375,
+            2601.820068359375
+          ],
+          [
+            1098.0,
+            2598.0
+          ],
+          [
+            1097.0,
+            2586.0
+          ]
+        ],
+        "measuredLength": 475.31,
+        "paintFractionWithin9NativePx": 0.9514,
+        "p90DistanceToGreen": 2.28,
+        "unpaintedIntervals": [
+          {
+            "lengthPx": 21.6,
+            "mid": [
+              1134,
+              2895
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "currentNumber": "13",
+      "catalogueName": "Esporão dos percebes",
+      "catalogueGrade": "6a+",
+      "catalogue": [
+        {
+          "fields": {
+            "#": "13",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Esporão dos percebes",
+            "Grade": "6a+",
+            "Quality": "4",
+            "Style": "Traditional",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+            "sourceSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(24)",
+            "stateSha256": "83bd1f12a3590b6175c40d88c9627ab234c96522d173ff43d98c9360d2160605",
+            "stateRow": 3,
+            "block": "82",
+            "language": "en"
+          },
+          "publisherRecord": {
+            "sourceRowId": "fa9e7ae2-6fab-4e49-af3d-80132c306faf",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "224f203e25b7553416961b7283f88d543ac31e4a4ca7ae493ecb477a6cf6b00a"
+          }
+        },
+        {
+          "fields": {
+            "#": "13",
+            "Sub Sector": "Sector Perdido",
+            "Route Name": "Esporão dos percebes",
+            "Grade": "6a+",
+            "Quality": "4",
+            "Style": "Traditional",
+            "Type": "Single",
+            "Rock Type": "Granite",
+            "Opened by": "Paulo Roxo, Mário Santos",
+            "Date": "9/1/01",
+            "Bolt Conditions": "Good",
+            "Rebolted": "Yes (Titanium 2022 RR)"
+          },
+          "citation": {
+            "sourceUrl": "https://www.cabodaroca.pt/sectores/espinhaco",
+            "sourceSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+            "domPath": "body:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > main:nth-of-type(1) > section:nth-of-type(6) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(2) > div:nth-of-type(1) > div:nth-of-type(1) > div:nth-of-type(1) > table:nth-of-type(1) > tbody:nth-of-type(1) > tr:nth-of-type(24)",
+            "stateSha256": "83bd1f12a3590b6175c40d88c9627ab234c96522d173ff43d98c9360d2160605",
+            "stateRow": 3,
+            "block": "82",
+            "language": "pt"
+          },
+          "publisherRecord": {
+            "sourceRowId": "fa9e7ae2-6fab-4e49-af3d-80132c306faf",
+            "collection": "Import445",
+            "sourceSectorId": "264b9f6a-2857-4780-a786-fa8855a1a206",
+            "datasetSha256": "c1a624224715bbb94a256730d9a123fde29be5ca5afbc023e6ad0f6f58016c93"
+          }
+        }
+      ],
+      "closePhotographNumber": "13",
+      "widePhotographNumber": "46",
+      "descriptionSheetNumber": "47",
+      "historicalSketch": {
+        "printedNumber": "12",
+        "printedName": "Esporão dos percebes",
+        "printedGrade": "6a +",
+        "keyRingBox": [
+          1846,
+          584,
+          1888,
+          626
+        ],
+        "drawingNumberSearchBox": [
+          149,
+          1262,
+          204,
+          1317
+        ],
+        "routeLineStyle": "purple dashed",
+        "strokeAndBothEndpointsIndependentlyScored": false
+      },
+      "pairEvidence": {
+        "closeNumber": "13",
+        "name": "Esporão dos percebes",
+        "panoramaNumber": "46",
+        "printedGradeOnBoth": "6a+",
+        "sameAnchorNeighbourGrades": [
+          "6b"
+        ],
+        "remainingCandidatesAfterGradeAndBelay": [
+          {
+            "wide": "46",
+            "medianCentrelineDistanceNativePixels": 42.88
+          }
+        ],
+        "medianCentrelineDistanceNativePixels": 42.88
+      },
+      "widePhotograph": {
+        "photoGrade": "6a+",
+        "dashPattern": false,
+        "start": [
+          1048,
+          3093
+        ],
+        "anchor": [
+          1097,
+          2586
+        ],
+        "loweringArrowFromAnchor": [
+          [
+            1097,
+            2586
+          ],
+          [
+            1063,
+            2601
+          ],
+          [
+            1063,
+            2629
+          ]
+        ],
+        "sharedAnchorWith": [
+          "45"
+        ],
+        "handPath": [
+          [
+            1048,
+            3093
+          ],
+          [
+            1034,
+            3052
+          ],
+          [
+            1024,
+            3015
+          ],
+          [
+            1015,
+            2978
+          ],
+          [
+            1009,
+            2951
+          ],
+          [
+            1011,
+            2935
+          ],
+          [
+            1026,
+            2906
+          ],
+          [
+            1035,
+            2886
+          ],
+          [
+            1036,
+            2871
+          ],
+          [
+            1028,
+            2848
+          ],
+          [
+            1018,
+            2829
+          ],
+          [
+            1019,
+            2815
+          ],
+          [
+            1027,
+            2794
+          ],
+          [
+            1035,
+            2773
+          ],
+          [
+            1030,
+            2757
+          ],
+          [
+            1026,
+            2744
+          ],
+          [
+            1027,
+            2735
+          ],
+          [
+            1042,
+            2718
+          ],
+          [
+            1060,
+            2707
+          ],
+          [
+            1066,
+            2695
+          ],
+          [
+            1069,
+            2674
+          ],
+          [
+            1074,
+            2655
+          ],
+          [
+            1077,
+            2630
+          ],
+          [
+            1085,
+            2607
+          ],
+          [
+            1097,
+            2586
+          ]
+        ],
+        "nativeCentreline": [
+          [
+            1048.0,
+            3093.0
+          ],
+          [
+            1042.18994140625,
+            3089.89990234375
+          ],
+          [
+            1043.3299560546875,
+            3079.330078125
+          ],
+          [
+            1008.0,
+            2951.06005859375
+          ],
+          [
+            1011.3699951171875,
+            2929.93994140625
+          ],
+          [
+            1036.25,
+            2882.320068359375
+          ],
+          [
+            1034.4000244140625,
+            2866.39990234375
+          ],
+          [
+            1030.0699462890625,
+            2852.43994140625
+          ],
+          [
+            1019.5599975585938,
+            2833.030029296875
+          ],
+          [
+            1018.1699829101562,
+            2819.6298828125
+          ],
+          [
+            1033.4000244140625,
+            2777.199951171875
+          ],
+          [
+            1027.22998046875,
+            2753.110107421875
+          ],
+          [
+            1027.489990234375,
+            2739.610107421875
+          ],
+          [
+            1033.0,
+            2728.199951171875
+          ],
+          [
+            1056.1400146484375,
+            2708.77001953125
+          ],
+          [
+            1063.550048828125,
+            2698.780029296875
+          ],
+          [
+            1080.5699462890625,
+            2610.610107421875
+          ],
+          [
+            1097.0,
+            2586.0
+          ]
+        ],
+        "measuredLength": 549.73,
+        "paintFractionWithin9NativePx": 1.0,
+        "p90DistanceToGreen": 0.57,
+        "unpaintedIntervals": []
+      }
+    }
+  ],
+  "controls": {
+    "otherCliffSameNumber": {
+      "catalogueSubsector": "Espinhaço",
+      "otherClimb": "Notícia cómica",
+      "otherNumber": "34",
+      "wideGreenNumberBelongsTo": "El brujo sangriento",
+      "wideGreenNumber": "34",
+      "printedGrade": "7a+"
+    },
+    "sourceDisagreement": {
+      "source": "historical sketch",
+      "keyNumber": "10",
+      "printedLegendGrade": "7b",
+      "nearItsStroke": "7a+/b"
+    },
+    "unassignedArtworkGrade": {
+      "printed": "6c+",
+      "source": "historical sketch, right-hand cluster",
+      "nativeSearchBox": [
+        1353,
+        714,
+        1418,
+        771
+      ]
+    },
+    "misleadingNearestRockRegistration": {
+      "closeNumbers": [
+        "2",
+        "11"
+      ],
+      "incorrectWideNumbers": [
+        "36",
+        "43"
+      ]
+    },
+    "wideGradeOverprint": {
+      "number": "45",
+      "exactlyVisible": "The white grade covers part of the green line. Its neighbour 46 shares the belay."
+    },
+    "descriptionSheetSelfReference": {
+      "printedNumber": "36",
+      "text": "Shares the belay with Três Aleijadinhos."
+    }
+  }
+}
