@@ -1,0 +1,111 @@
+{
+  "schema": "rockingest.independent.native-route-badge-inventory.v1",
+  "sourceSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+  "sector": "Arrastradero",
+  "scope": "All annotated climbing photographs in the portion of Arrastradero present in the frozen PDF, printed pages 178–200. The route photographs occupy pages 181–200.",
+  "earlierReferenceSha256": "0f8a977e96a43f0baf4db2127b1f8ee8666c6faa275dc2ded3b93f5ba1ca2874",
+  "earlierArchiveSha256": "cc1351c09ec7a63a46182404f7b6a410cab7c4a39cf7b9e4f9692088d94396a1",
+  "counts": {
+    "numberedBoulders": 47,
+    "printedTopoViews": 56,
+    "extraInsetViews": 1,
+    "photoRouteBadgePlacements": 238,
+    "printedBadgeRoleCounts": {
+      "drawing": 221,
+      "direction": 17
+    },
+    "printedBadgeColors": {
+      "green": 53,
+      "red": 181,
+      "black": 4
+    },
+    "distinctLiteralBoulderAndLetterPairs": 226,
+    "letteredTableRows": 228,
+    "tableRowsWithAtLeastOneSameLiteralPhotoLabel": 224,
+    "photoQrLabels": 61,
+    "nativePathsInPriorReference": 15,
+    "additionalPathsMeasured": 0
+  },
+  "coordinateSystem": "Pixels in the original embedded scan, with the origin at top left. Photograph rectangles are approximate. Route locations mark the centre of the printed letter badge. A drawing badge may mark a start, finish or branch. Direction markers point toward a different face or view.",
+  "method": "Independent visual transcription of the publisher scans followed by reopening every recorded centre at native resolution in three contact sheets. The developer did not consult Rockingest output. QR letters record the tags beside the codes. They were not decoded in this study.",
+  "tableLettersWithoutTheSamePhotoLetter": [
+    {
+      "boulder": 22,
+      "letter": "A",
+      "tableName": "Project"
+    },
+    {
+      "boulder": 32,
+      "letter": "D",
+      "tableName": "Genocide"
+    },
+    {
+      "boulder": 40,
+      "letter": "E",
+      "tableName": "Game of the feets"
+    },
+    {
+      "boulder": 47,
+      "letter": "A",
+      "tableName": "Warm up warm down"
+    }
+  ],
+  "extraPhotoLetters": [
+    {
+      "boulder": 5,
+      "letter": "E"
+    },
+    {
+      "boulder": 40,
+      "letter": "D"
+    }
+  ],
+  "limits": "A literal letter match alone does not establish a climb identity. Repeated and conflicting labels, combined boulder views, the two unlettered or composite link-ups and alternate starts need their own evidence. Full paths beyond the 15 previously measured still require independent annotation.",
+  "photoAndTableDisagreements": [
+    {
+      "page": 183,
+      "panel": "5",
+      "sourceNote": "D is black, has an arrow and no printed grade on the photo. The table has four entries A–D and names D Janiro at 6c. The photo prints 6C beside the red line from E. Preserve both readings."
+    },
+    {
+      "page": 189,
+      "panel": "18",
+      "sourceNote": "Photo prints 7B+. The table prints 7b and describes the sit start as a project."
+    },
+    {
+      "page": 191,
+      "panel": "22/23",
+      "sourceNote": "Blue 23 is on the left face, 22 on the right. The table for 22 includes A Project. There is no 22.A route badge in this view."
+    },
+    {
+      "page": 194,
+      "panel": "32",
+      "sourceNote": "The two green C badges sit below 6A and 5 respectively. The table prints C Stop 6a and D Genocide 5."
+    },
+    {
+      "page": 198,
+      "panel": "40",
+      "sourceNote": "The photo prints D on the rightmost 7B. The table prints E Game of the feets 7b, with a rightmost sit start."
+    },
+    {
+      "page": 199,
+      "panel": "42",
+      "sourceNote": "The photo prints 5+ beside the C line. Its table on page 198 prints 5."
+    },
+    {
+      "page": 200,
+      "panel": "47",
+      "sourceNote": "The red B line is marked 6A+. The green B line is marked 6A. The table lists A Warm up warm down at 6a+ and B El palacete at 6a."
+    }
+  ],
+  "referenceSha256": "f803f4534f21c61cc66e4da1b349d18a2da95d6c0f6163b5b04e50367d81a185",
+  "archive": {
+    "file": "rockingest-heldout-arrastradero-photo-badges-2026-12-04.tar.gz",
+    "sha256": "2b64c85d7fa1e75d91924510d40e8f6c03ca9052fa23a4559635f389c6affb5d",
+    "bytes": 748695,
+    "members": 7,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "For the lifetime of the frozen source and dependent qualifications."
+  },
+  "formalGateEligible": false
+}

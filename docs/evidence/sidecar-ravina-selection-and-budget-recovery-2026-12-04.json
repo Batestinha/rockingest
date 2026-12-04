@@ -1,0 +1,65 @@
+{
+  "schema": "rockingest.engineering.observer-source-selection-and-budget-recovery.v1",
+  "scope": "Separate read-only Ravina local replay and controlled broker restart test. G1 placements from the previous authenticated read were replayed separately.",
+  "source": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+  "localOriginalCoverageItems": 75,
+  "openSourceHoldsAfterRestart": 64,
+  "agesPreserved": true,
+  "proposalsReadWithCountingPeer": 256,
+  "fieldKinds": 24,
+  "physicalSelection": [
+    {
+      "ordinaryRequestNumber": 30,
+      "climb": "14",
+      "result": "website_assessment_invalid_reading",
+      "selectedEvidenceReads": 4
+    },
+    {
+      "ordinaryRequestNumber": 117,
+      "climb": "15",
+      "result": "lifecycle_provider_disabled",
+      "selectedEvidenceReads": 3
+    },
+    {
+      "ordinaryRequestNumber": 217,
+      "climb": "13",
+      "result": "physical_rock_scope_partial",
+      "selectedEvidenceReads": 3
+    }
+  ],
+  "noModelCallsWithCountingPeer": true,
+  "capturedPlacementsByAdmissionStateAtEnd": {
+    "eligible": 207,
+    "sample_not_selected": 318,
+    "held_without_evidence": 34,
+    "identical_observation": 48
+  },
+  "waitingPhysicalSourceReasons": {
+    "physical_rock_second_publisher_view_unavailable": 11,
+    "physical_rock_current_scoped_replacement": 3,
+    "physical_rock_native_row_unverified": 1
+  },
+  "previousPrivateMapLocationScopesRechecked": 2,
+  "previousAuthenticatedSourceBodiesMatched": 20,
+  "budgetRegression": {
+    "previousRelease": "fd8d6908",
+    "individualRepair": "eb85b73c4282a1c32330e805b7476c76a9507e63",
+    "release": "f499dc5fae980c8c85281332348b1215751cb2ad",
+    "before": "A pre-proposal budget interruption persisted provider_unavailable and stayed final after UTC reset.",
+    "after": "The broker records the unpaid deferral and its next eligible time. The observer retains the original hold age and exact request identity across restart. After the reset, a commissioned route can make one proposal.",
+    "combinedControl": "The dedicated visual canary used the last daily slot on a one-sheet upgrade. An authenticated predecessor and unchanged signed scope resumed after reset. A missing dedicated canary or changed signed scope prevented the upgrade. Replaying a charged invalid upgrade made zero additional proposal calls.",
+    "providerTransport": "Controlled responses, independently run through the stock worker, HTTP broker and SQLite journal. Clock steps reproduced UTC rollover."
+  },
+  "focusedTestsAgainstIntegratedRelease": 117,
+  "skippedInIndependentRun": 0,
+  "ownerReceiptsCreated": 0,
+  "qualificationWindowStarted": false,
+  "rawEvidence": {
+    "file": "rockingest-ravina-selection-and-budget-recovery-2026-12-04.tar.gz",
+    "sha256": "f01e768cd931808323088699142cffdc3f2285fe930554b43564a5cd02d2ec2a",
+    "bytes": 214091,
+    "members": 16,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "While cited by the qualification record."
+  }
+}

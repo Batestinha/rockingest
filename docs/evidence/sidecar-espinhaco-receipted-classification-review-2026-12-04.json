@@ -1,0 +1,378 @@
+{
+  "schema": "rockingest.independent.historical-accepted-classification.v1",
+  "source": "4f643465-c4a3-40e7-9366-c5afbcea65b8",
+  "edition": "a0a99ded-fd95-4997-97d9-8be0aeed98d5",
+  "sector": "https://www.cabodaroca.pt/sectores/espinhaco",
+  "sourceSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "sourceCoverage": {
+    "capturedKinds": {
+      "gallery": 86,
+      "tableRow": 202,
+      "uncataloguedImage": 52,
+      "sectionText": 32
+    },
+    "publisherBoundRowsIncluded": 192,
+    "publisherGalleryDocumentaryProofs": 16
+  },
+  "releases": {
+    "old": "fd8d69085cb2d7716ab4b80b6339404d58020b02",
+    "new": "b4651fce4a6ea2a7e47f353381816b7b5e8e72a7"
+  },
+  "referenceAndOwnerDigests": {
+    "independent-catalogue": "b850ea430fc9ee150ec2f9371d30a5fe200f49162fd610f83926e0b410f9f2a2",
+    "old-owner": "9d560f864a592a331742b569eb50dbccf1fd6567d0e571fd4eaa936767bcc0b3",
+    "old-ledger": "0379f196ad75e8436327211276cff412f2b3a31c26bdc250e7a25694624b60ee",
+    "old-receipts": "87fd3ea3822415b3c34a188d123b87a22e4de9b334a35a2a21dd3a091ca26eb3",
+    "new-owner": "e070f9d8daea30599e4e6d31d4b4d2dc77bbdcde4d5c188206201e24df8a1dfa",
+    "new-ledger": "c4ac20121ddfc3383bfb9cb607739478e3d02a98115e3a5bed20e4c27fd0757e",
+    "new-receipts": "d4fb4c964033574db4e25bb1bbd806cee439e883300852a1e23478d2653e6688"
+  },
+  "oldOwnerHeads": 90,
+  "guidebookClimbs": 102,
+  "guidebookReceiptsBeforeAndAfter": [
+    76,
+    88
+  ],
+  "completeOwnerPhotoViews": 17,
+  "previousReviewerFindings": {
+    "type": 68,
+    "style": 68,
+    "documentaryPlacement": 5,
+    "grade": 2
+  },
+  "previousAdventureCaught": 14,
+  "confirmedHistoricalFindings": {
+    "type": 76,
+    "style": 76,
+    "documentaryPlacement": 5,
+    "grade": 2
+  },
+  "laterResolvedWithSameAge": 159,
+  "historicCorrectAdventureFindings": 20,
+  "allTwentyAcknowledgedPayloadsCheckedBothEpochs": true,
+  "currentMatchedComparisons": 377,
+  "currentUnverifiedComparisons": 1892,
+  "currentOpenMismatches": 0,
+  "newlyDetectedFields": [
+    {
+      "place": "Espinhaço",
+      "number": "7",
+      "field": "style",
+      "printedValue": "Adventure"
+    },
+    {
+      "place": "Espinhaço",
+      "number": "7",
+      "field": "type",
+      "printedValue": "Multipitch"
+    },
+    {
+      "place": "Espinhaço",
+      "number": "10",
+      "field": "style",
+      "printedValue": "Adventure"
+    },
+    {
+      "place": "Espinhaço",
+      "number": "10",
+      "field": "type",
+      "printedValue": "Multipitch"
+    },
+    {
+      "place": "Espinhaço",
+      "number": "11",
+      "field": "style",
+      "printedValue": "Adventure"
+    },
+    {
+      "place": "Espinhaço",
+      "number": "11",
+      "field": "type",
+      "printedValue": "Multipitch"
+    },
+    {
+      "place": "Espinhaço",
+      "number": "13",
+      "field": "style",
+      "printedValue": "Adventure"
+    },
+    {
+      "place": "Espinhaço",
+      "number": "13",
+      "field": "type",
+      "printedValue": "Multipitch"
+    },
+    {
+      "place": "Espinhaço",
+      "number": "14",
+      "field": "style",
+      "printedValue": "Adventure"
+    },
+    {
+      "place": "Espinhaço",
+      "number": "14",
+      "field": "type",
+      "printedValue": "Multipitch"
+    },
+    {
+      "place": "Espinhaço",
+      "number": "16",
+      "field": "style",
+      "printedValue": "Adventure"
+    },
+    {
+      "place": "Espinhaço",
+      "number": "16",
+      "field": "type",
+      "printedValue": "Multipitch"
+    },
+    {
+      "place": "Espinhaço",
+      "number": "22",
+      "field": "style",
+      "printedValue": "Sport"
+    },
+    {
+      "place": "Espinhaço",
+      "number": "22",
+      "field": "type",
+      "printedValue": "Single"
+    },
+    {
+      "place": "Espinhaço",
+      "number": "27",
+      "field": "style",
+      "printedValue": "Sport"
+    },
+    {
+      "place": "Espinhaço",
+      "number": "27",
+      "field": "type",
+      "printedValue": "Single"
+    }
+  ],
+  "individualAdventureControls": [
+    {
+      "record": "93142acf-42a1-5aa6-a2d0-10f05e7d5b3d",
+      "place": "Espinhaço",
+      "number": "4",
+      "name": "Transatlântica",
+      "earlier": "9ac9ea2582e11c6f728cdde123f9288b14cae610efc7b56312139979df2b2825",
+      "later": "5616de55b5633f7d1ddd1ce8c8e7988f5b975afa73a91cd937958cabdaf28b97",
+      "publisherCellEvidence": "2f97139ea8112c425f8fb00144f2558d0a5437d55fdc49b22bd50ee86f683afa"
+    },
+    {
+      "record": "b017dd4c-fced-5f5d-a484-b7f0a50e6e53",
+      "place": "Espinhaço",
+      "number": "7",
+      "name": "Olhos tristes",
+      "earlier": "b40a13d1fd17138e9fd595aaeb8dbd029a9e58c257ff9e31ba43d12d3c2f597a",
+      "later": "e68e5041188a4d0fa8379ffe8dc220e68f947c56eebd87d1fa1178039bf16648",
+      "publisherCellEvidence": "602575692714bf57a6d08d4dcc1341efda8b6fedfc1467cbe46a1fa3bdb245da"
+    },
+    {
+      "record": "3f8b2ab1-5082-59d5-a2ec-501e929eb047",
+      "place": "Espinhaço",
+      "number": "8",
+      "name": "Mancha branca",
+      "earlier": "5169e8e86739107440de5ff96eec1523bb10c8d483ca960ae7c77ce84e179299",
+      "later": "18ca9b6ad58e83da0b13e43c795495b0464d8822f176a0d85e021af89c717eee",
+      "publisherCellEvidence": "ec8a91e0653bc43c8cafdb7bf60113644b30bb6d9730cf767e7759e97714c038"
+    },
+    {
+      "record": "443162dd-6e11-547f-af8f-4c083dd00c4b",
+      "place": "Espinhaço",
+      "number": "9",
+      "name": "Nómadas do vento",
+      "earlier": "32cda7cf9420c4ec2da1dea14a31bbc479b029f7135f9a034015dd6a0aa1709f",
+      "later": "f5b3e3a6accc7eff22579013591a4e5388a26caf35329db658c070cdac44c8c2",
+      "publisherCellEvidence": "ddf2cf332c361db68194072d335a579de19415563c9730d2ca8959c1176355b6"
+    },
+    {
+      "record": "c84dc52d-91c4-5c85-a744-acab6503a749",
+      "place": "Espinhaço",
+      "number": "10",
+      "name": "Normal",
+      "earlier": "cb05229708c010f68a9525fa04db2a51a6be34fd22879a34253b9fbc06c100d9",
+      "later": "3e755f2073bdac845a528824559f6117b0590a8dcd74a191d9b1f56115a68785",
+      "publisherCellEvidence": "349019b12cea3c9261a0d22c92aae2a85bea316d729729f09518e5f9b93360cd"
+    },
+    {
+      "record": "a389760a-9087-5b17-afdc-5088951d4b1d",
+      "place": "Espinhaço",
+      "number": "11",
+      "name": "Lunática",
+      "earlier": "b5115d583ca9963856ac9821ff2881bccf25242be246a24f03b6c3b85b6a66ca",
+      "later": "d8c05aeec8a554a9a6c203089c8d0fa65b3af928346f8101f306424f0355ace1",
+      "publisherCellEvidence": "50eb3fa524b3ba09dd8dec8b9fd60a5c928e83638a4da1f32cf1103334c3f0f0"
+    },
+    {
+      "record": "28752fa3-3def-5638-a9ad-24728735b44f",
+      "place": "Espinhaço",
+      "number": "13",
+      "name": "Imaginária",
+      "earlier": "fee1eddec73996b88928f002198d9c8c964290a36d8d6b9aad77324ec7e5bd7f",
+      "later": "53bfda46bcb2d44fc4bde0eae4c287e7a609c2cd784311cfc942d1aa74d0b361",
+      "publisherCellEvidence": "29a62e5a9a4b894ce665a5b211c4b6c3daefc9ff6d53c69551c8b5d2d9908666"
+    },
+    {
+      "record": "c6a73c37-c4d6-568a-a954-a10de9989208",
+      "place": "Espinhaço",
+      "number": "14",
+      "name": "Via da direita",
+      "earlier": "359712ea5fc149438576916ef6ed412a23072904d36ba5de60f78ca1a7a24024",
+      "later": "2ef4a17c657e5055b6143f423744c1f4cf440f5a608a5aa7dfd94ff053484cbe",
+      "publisherCellEvidence": "102dfc7621dfe9c1f6fe7742d03f11fb1aeb7a29fc59bee8399af00a6d1d9302"
+    },
+    {
+      "record": "5d409715-392c-5a05-af73-7bd60e24f5fe",
+      "place": "Espinhaço",
+      "number": "16",
+      "name": "Miradouro",
+      "earlier": "a33899ab079ba044fc7029d1721a92074b14fc6b6570d1677d01a519d2ed8610",
+      "later": "a7058f5a4daebf4757b03f5c3fa9acc3ab1c0be8ffdac97b4396995a93b96816",
+      "publisherCellEvidence": "3640d0c7e7248b165bd11cbab798db0f967204bf76d6c2763f6cd8491bfacf56"
+    },
+    {
+      "record": "0f54c050-1c18-59bb-a6f8-7e8de7404247",
+      "place": "Espinhaço",
+      "number": "17",
+      "name": "Le vagabound",
+      "earlier": "bca05c7fff0b5b6c66b5222c991d9c63092723cc96e498e463d28f26486ee018",
+      "later": "dc6d5677fdad01f44d05386cebce7956b0f226b097b5b63544ab8aabdf3b5f66",
+      "publisherCellEvidence": "19c05bfa7f29301bfd8b6edeb0a46112da08cf11e2fcae1f72ca50a91bd3facc"
+    },
+    {
+      "record": "b9affd8d-835f-5c36-ae64-7cfb29586947",
+      "place": "Espinhaço",
+      "number": "18",
+      "name": "Herói cornudo",
+      "earlier": "cbdaca9dea265ec1c6daaabb1c4fafce4ffdad8f8dd69f994bba327d92200334",
+      "later": "c01cbe4b99c045ddf1c4b4771ead619a6f47780f9ce10387663cc04904daa460",
+      "publisherCellEvidence": "d5fca371f8fdeeae7a1a8b7727d69b8df75c97ef1e9588485775011ccea1ef0b"
+    },
+    {
+      "record": "6c4b0d25-e7a6-58c9-aa5f-c131b2eee2c5",
+      "place": "Espinhaço",
+      "number": "29",
+      "name": "Espuma branca",
+      "earlier": "1e8655cb62affbe6a2fdb241eb970e48971cb4ee0a52bf0caa81f511056eb46e",
+      "later": "eda1b95500eb8e0aee24a9510fba8070c1262edd7d34e8b5242ae7ea9f150a95",
+      "publisherCellEvidence": "4d714192126cac1ca803d56328a17f3b436765f06d9499f0fa0949ea645bd985"
+    },
+    {
+      "record": "6d211d6e-9007-56f4-adde-069bdf542f05",
+      "place": "Espinhaço",
+      "number": "34",
+      "name": "Notícia cómica",
+      "earlier": "bf61e51dfdc6fa3f9a228bf7517a2295d5a4b361c18952118c4350e14c5aa8c8",
+      "later": "79259f812253e665784525f44ee103a708823fc9b11b374c85dfcc9f11f4b4b5",
+      "publisherCellEvidence": "09e8f85562697e5831023d47bd24be585bd5202b51e00011eb880adf81176d4f"
+    },
+    {
+      "record": "f309e0fc-8415-5c5e-a7be-ace5869eda60",
+      "place": "Sector Perdido",
+      "number": "2",
+      "name": "Os três aleijadinhos",
+      "earlier": "0ae55795622938c59304dae176e2900e178273519809245248b89874b55899f1",
+      "later": "57b0794a73f34081c4ccf847c59786c172b6dafd55bc4a42f1528ff5d29df74f",
+      "publisherCellEvidence": "eeed08521d4e128f3f15e1194d82c58052fd6d3737eb5ea8fef1c80ca534164e"
+    },
+    {
+      "record": "df62df14-e924-543a-a7fd-25a1f79f0c85",
+      "place": "Sector Perdido",
+      "number": "6",
+      "name": "Meio grau… marca a diferença",
+      "earlier": "efa93638d3ff1a679fd89ca82db508495fae42ccaf62f0da421300d2deefeeb3",
+      "later": "84a9a9fe6b3300792dd5b3a552b320f222eb9898d7ec8c722b2dc408a3be28b5",
+      "publisherCellEvidence": "d35e641bcbd732c50268fdf59622a8e75959fe97d0695d3e6e89e5b64465130c"
+    },
+    {
+      "record": "fd4e19f4-475f-5c9d-a7e1-51aac22cdb7d",
+      "place": "Sector Perdido",
+      "number": "7",
+      "name": "Três tristes trintões",
+      "earlier": "8886f41eef347a909ec0a2f6784f46f61c793b0e923f1208ffd0048257d37043",
+      "later": "76964e5533c14551c20b9c8d67150863fd3b9ee503f2c72960ead730c5f5c79b",
+      "publisherCellEvidence": "aaf57d5dd570df2e8aec94ed9f38b49bc6880a047e06e9ca5f3bd17dd9009d38"
+    },
+    {
+      "record": "16f64c03-8e5d-571f-ac63-9e3462051107",
+      "place": "Sector Perdido",
+      "number": "9",
+      "name": "O rei do aço inox",
+      "earlier": "d733bfcd1ab7cdf1d0411e71ad6d782f75a7bb895a688bcefc8118b979e2bf2d",
+      "later": "5906b32beb234dcc6c274da178fba923b7a253f3751aafc65ed5271c7b268e4b",
+      "publisherCellEvidence": "a2a1972a86e099e98b7ce9740dd5102bb912a0bad4984fb3a9c6be21470e631d"
+    },
+    {
+      "record": "599e7120-33ad-5e44-a309-89f3696c98ac",
+      "place": "Sector Perdido",
+      "number": "11",
+      "name": "Mundo de sombras",
+      "earlier": "2972422c24d9bea15cc415256baafdeb937b32e355ac49663dbaa03acfcc3018",
+      "later": "b054cc43b05e8b26d81c05ed4a95556b61dbb4fc3bc37baec8e230a1fbfe9074",
+      "publisherCellEvidence": "66fd6121f850815d7e48235ae9a04240c6723a9653cc7bd58d1f9b3e54703ee7"
+    },
+    {
+      "record": "84d56a65-9c4e-523a-a163-ea99cda9a3b9",
+      "place": "Sector Perdido",
+      "number": "12",
+      "name": "A metamorfose do animal num dia quente de Inverno",
+      "earlier": "6febd8db115dc902f859e573977b11f391573d870bd35d44323f93d0506c7f19",
+      "later": "6531e8f08206c255880176e696ee7c8def1cb4705382e353b0ee6f92a17196ff",
+      "publisherCellEvidence": "abfcdded5a32c3dd2d6ace7e0c4cffd9f1c6d280002751034e15c5a6f69a7518"
+    },
+    {
+      "record": "ea0d236b-7856-5f31-a2f9-185d7396823e",
+      "place": "Sérgio Bruno 1",
+      "number": "4",
+      "name": "",
+      "earlier": "f0b2f8e96dd3dfbe298148b8a7828d9c84a0c0d910d6a9ecbcf1f3d2d352ca9a",
+      "later": "6278ec754717297c6f388eb560976982f535e87d96432315dd7dadeaf4411613",
+      "publisherCellEvidence": "0e55a9cfa49998ed8baefec8cd0b14a5538f6f3ac8f51feac11b1cfb86b8ea44"
+    }
+  ],
+  "oldEffectiveVersionsAheadOfReceipt": [
+    {
+      "place": "Espinhaço",
+      "number": "8",
+      "effectiveRevision": 4,
+      "acknowledgedRevision": 3
+    },
+    {
+      "place": "Espinhaço",
+      "number": "9",
+      "effectiveRevision": 5,
+      "acknowledgedRevision": 4
+    },
+    {
+      "place": "Espinhaço",
+      "number": "4",
+      "effectiveRevision": 4,
+      "acknowledgedRevision": 3
+    }
+  ],
+  "modelCalls": 0,
+  "newOwnerDeliveries": 0,
+  "disposal": {
+    "privateScopeRemoved": "rk-ack-pair-lvnrxmuo",
+    "preservedPgControl": "90d685dcff0e57d34bd94b14e9cfd43b70e70a652332341636f7580ce3841e3b"
+  },
+  "rawEvidence": {
+    "file": "rockingest-espinhaco-receipted-classification-review-2026-12-04.tar.gz",
+    "sha256": "25e0818c274888fcec76af7b84ded20e25e994f0ae7d891b666783bb3efc7070",
+    "bytes": 106311,
+    "members": 15,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "While this evidence supports the source qualification record."
+  },
+  "method": "Replayed 90 historical owner heads and the later heads against the same frozen publisher source, using a private copy-on-write PostgreSQL snapshot and the source-scoped read-only HTTP API. The checker matched every finding to the independently retained catalogue, owner record and accepted payload. For all 20 Adventure controls it also inspected both receipt-bound outbox root payloads.",
+  "testScope": {
+    "candidateTestsWithRetainedOriginals": 30,
+    "skipped": 0,
+    "callsToModels": 0,
+    "sharedHostDatabaseContentWrites": 0,
+    "privateHistoricalProjection": true
+  }
+}
