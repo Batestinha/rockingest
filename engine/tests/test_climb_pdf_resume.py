@@ -137,6 +137,9 @@ def uploaded_restart_case(case, fault='worker_exit'):
     from rockingest_engine import climb_proposals, climb_readiness, climb_retraction, pending_delivery, source_imports, source_pdf_reader
     from test_source_imports import single_page_pdf
 
+    map_fault = fault in ('map_ocr_timeout','exhausted_map_ocr_timeout')
+    worker_crash = fault=='worker_exit' or map_fault
+
     class WorkerExited(BaseException):
         pass
 
@@ -161,7 +164,7 @@ def uploaded_restart_case(case, fault='worker_exit'):
 
     def compile_fixture(command, data):
         nonlocal timeout_triggered
-        if (fault!='worker_exit' and command=='validate' and data['climbId']==climbs[-1]
+        if (not worker_crash and command=='validate' and data['climbId']==climbs[-1]
                 and (not timeout_triggered or fault=='exhausted_timeout')):
             timeout_triggered = True
             if fault=='legacy_terminal':
@@ -223,7 +226,7 @@ def uploaded_restart_case(case, fault='worker_exit'):
         receipt = acknowledge_at_receiver(payload,sha)
         if len(receipts)==2:
             interrupted_key = payload['idempotencyKey']
-            if fault=='worker_exit':
+            if worker_crash:
                 raise WorkerExited
         return httpx.Response(200,json=receipt)
 
@@ -271,6 +274,25 @@ def uploaded_restart_case(case, fault='worker_exit'):
             (climb_assembly,'reconcile_inventory',None),
         ]:
             stack.enter_context(patch.object(module,name,return_value=value))
+        if map_fault:
+            import numbered_guide_map
+            from foreground_context import read_map
+            from test_pdf_map_ocr_timeout import controllable_tesseract, map_fixture
+
+            work=Path(stack.enter_context(TemporaryDirectory()))
+            sleeping=controllable_tesseract(work)
+            rgb,map_bytes=map_fixture()
+
+            def optical_context(*_):
+                seconds=.25 if sleeping.exists() else getattr(numbered_guide_map,'ROW_OCR_SECONDS',7)
+                with patch.object(numbered_guide_map,'ROW_OCR_SECONDS',seconds,create=True):
+                    measured=read_map(rgb,{},page=2,map_bytes=map_bytes)
+                case.assertEqual(measured['controls'][0]['printed'],['38°34\'17.1"N','9°11\'29.2"W'])
+                events.append(('map_read',len(owner['heads'])))
+                return {'maps':[{**measured,'rocks':[boulder]}]}  # The fixture already supplies the boulder's approved position.
+
+            stack.enter_context(patch.dict(os.environ,PATH=str(work)+os.pathsep+os.environ.get('PATH','')))
+            stack.enter_context(patch.object(guide,'prepare_context',side_effect=optical_context))
         stack.enter_context(patch.object(climb_assembly,'compiler',side_effect=compile_fixture))
         stack.enter_context(patch.object(climb_assembly,'snapshot',side_effect=lambda source:copy.deepcopy(owner)))
         stack.enter_context(patch.object(climb_assembly,'send_contribution',side_effect=send_fixture))
@@ -316,7 +338,7 @@ def uploaded_restart_case(case, fault='worker_exit'):
         with patch.object(guide,'verified_assemblies',side_effect=lambda args,current,checked,obs,media,report,*r,**kw:
                 guide.assemble(args.source_id,args.version_id,current,checked,obs,media,report['context'],
                                only_climbs=kw.get('only_climbs'),reader_basis=args.reader_basis)):
-            if fault=='worker_exit':
+            if worker_crash:
                 with case.assertRaises(WorkerExited):
                     source_imports.once()
                 with case.connect() as db:
@@ -324,7 +346,59 @@ def uploaded_restart_case(case, fault='worker_exit'):
                 case.assertEqual([row['state'] for row in rows],['delivered','pending','pending'])
                 case.assertEqual(job()['state'],'running')
                 boundary = len(events)
+                interrupted_job=job()
+                if map_fault:
+                    sleeping.touch()
                 case.assertTrue(source_imports.once())
+                if map_fault:
+                    for attempt in range(2,source_imports.MAX_ATTEMPTS+1):
+                        attempted_job=job()
+                        exhausted=attempt==source_imports.MAX_ATTEMPTS
+                        case.assertEqual(attempted_job['id'],interrupted_job['id'])
+                        case.assertEqual(attempted_job['attempts'],attempt)
+                        case.assertEqual(attempted_job['state'],'blocked' if exhausted else 'waiting')
+                        outcome=attempted_job['outcome']
+                        error=outcome['errors']
+                        case.assertEqual((error['type'],error['phase'],error['code']),
+                                         ('TimeoutExpired','verify guide context','guide_map_ocr_timeout'))
+                        case.assertEqual(error['optical']['operation'],'read_map_coordinate')
+                        case.assertEqual(error['optical']['pageSegmentationMode'],7)
+                        case.assertEqual(error['optical']['region'],{'x':169,'y':125,'width':125,'height':16})
+                        case.assertEqual(error['mapImage'],{'page':2,'nativePixels':[720,450],
+                                                           'imageSha256':hashlib.sha256(map_bytes).hexdigest()})
+                        report=json.loads(blobs.read(outcome['artifacts']['run.json']))
+                        case.assertEqual(report['error'],error)
+                        case.assertEqual(report['originalSha256'],sha)
+                        case.assertEqual(outcome['firstFailure']['reason'],'worker_exited')
+                        case.assertEqual(outcome['latestFailure']['optical'],error['optical'])
+                        case.assertEqual([event[1] for event in events if event[0]=='accepted'],climbs[:2])
+                        if exhausted:
+                            case.assertEqual((attempted_job['state'],attempted_job['due_at']),('blocked',None))
+                            case.assertEqual(outcome['retryOn'],'source_or_reader_change')
+                            case.assertTrue(outcome['retryBudgetExhausted'])
+                            case.assertFalse(source_imports.once())
+                            break
+                        case.assertEqual(outcome['retryOn'],'service_recovery')
+                        expire_wait()
+                        if fault=='map_ocr_timeout':
+                            sleeping.unlink()
+                            case.assertTrue(source_imports.once())
+                            case.assertEqual(job()['id'],interrupted_job['id'])
+                            break
+                        case.assertTrue(source_imports.once())
+                    with case.connect() as db:
+                        decisions=db.execute("""SELECT details FROM audit WHERE resource_id=%s AND
+                            action='source_import.guide_map_ocr_timeout' ORDER BY created_at""",(interrupted_job['id'],)).fetchall()
+                        edition_rows=db.execute("SELECT id,sha256 FROM versions WHERE source_id=%s",(owner['sourceId'],)).fetchall()
+                    case.assertEqual(len(edition_rows),1)
+                    edition,=edition_rows
+                    case.assertEqual(edition['sha256'],sha)
+                    case.assertTrue(all(entry['details']['versionId']==str(edition['id']) for entry in decisions))
+                    if fault=='exhausted_map_ocr_timeout':
+                        case.assertEqual([entry['details']['state'] for entry in decisions],['waiting','waiting','blocked'])
+                        return
+                    case.assertEqual([entry['details']['state'] for entry in decisions],['waiting'])
+                    case.assertEqual(events[boundary:boundary+2],[('lookup',interrupted_key),('map_read',2)])
             else:
                 case.assertTrue(source_imports.once())
                 original_job=job()
@@ -393,7 +467,7 @@ def uploaded_restart_case(case, fault='worker_exit'):
             case.assertEqual(record['details']['retryOn'],'service_recovery')
             case.assertEqual(record['details']['runArtifactSha256'],first['artifacts']['run.json'])
         case.assertEqual(events[boundary],('lookup',interrupted_key))
-        case.assertEqual(events[boundary+1],('assemble',2))
+        case.assertEqual(events[boundary+(2 if map_fault else 1)],('assemble',2))
         case.assertEqual([event[1] for event in events if event[0]=='accepted'],climbs)
         with case.connect() as db:
             final = db.execute("SELECT climb_id,state,revision,receipt,payload FROM climb_outbox WHERE state='delivered' ORDER BY climb_id").fetchall()

@@ -8,6 +8,23 @@ import subprocess
 import cv2
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+from rockingest_engine.pdf_map_ocr import GuideMapOcrTimeout
+
+
+ROW_OCR_SECONDS = 7
+GLYPH_OCR_SECONDS = 5
+
+
+def optical_text(image, mode, config, *, operation, region, timeout):
+    command = ["tesseract","stdin","stdout","--psm",mode,*config]
+    try:
+        result = subprocess.run(command,input=cv2.imencode(".png",image)[1].tobytes(),
+                                capture_output=True,check=True,timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        if error.cmd != command:
+            raise
+        raise GuideMapOcrTimeout(operation,region,mode,error.timeout) from error
+    return result.stdout.decode().strip()
 
 
 def mask_lines(rgb):
@@ -37,26 +54,26 @@ def mask_lines(rgb):
     return [row for row in rows if row[2]>=width*.055]
 
 
-def read_row(rgb,box,config=()):
+def read_row(rgb,box,config=(),*,operation="read_map_row"):
     x,y,w,h=box
-    grey=cv2.cvtColor(rgb[y:y+h,x:x+w],cv2.COLOR_RGB2GRAY)
+    crop=rgb[y:y+h,x:x+w]
+    if min(x,y)<0 or not crop.size:
+        raise ValueError("invalid_guide_map_ocr_region")
+    height,width=crop.shape[:2]
+    grey=cv2.cvtColor(crop,cv2.COLOR_RGB2GRAY)
     background=cv2.morphologyEx(grey,cv2.MORPH_CLOSE,np.ones((max(3,h//3),max(3,h//3)),np.uint8))
     dark=255-np.clip((background.astype(np.int16)-grey.astype(np.int16))*4,0,255).astype('uint8')
     data=cv2.resize(cv2.copyMakeBorder(dark,4,4,4,4,cv2.BORDER_CONSTANT,value=255),None,fx=3,fy=3,interpolation=cv2.INTER_CUBIC)
-    result=subprocess.run(["tesseract","stdin","stdout","--psm","7",*config],input=cv2.imencode(".png",data)[1].tobytes(),
-                          capture_output=True,check=True,timeout=7)
-    return result.stdout.decode().strip()
+    return optical_text(data,"7",config,operation=operation,region=(x,y,width,height),timeout=ROW_OCR_SECONDS)
 
 
-def read_letter(bits):
+def read_letter(bits,*,region=None):
     canvas=cv2.copyMakeBorder(255-bits*255,4,4,4,4,cv2.BORDER_CONSTANT,value=255)
     canvas=cv2.resize(canvas,None,fx=5,fy=5,interpolation=cv2.INTER_CUBIC)
     for count,psm in ((1,"10"),(3,"7"),(3,"13")):
         row=np.tile(canvas,(1,count))
-        result=subprocess.run(["tesseract","stdin","stdout","--psm",psm,"-c",
-                               "tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ"],
-                              input=cv2.imencode(".png",row)[1].tobytes(),capture_output=True,timeout=5,check=True)
-        text=result.stdout.decode().strip().replace(" ","")
+        text=optical_text(row,psm,("-c","tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+                          operation="read_rock_glyph",region=region,timeout=GLYPH_OCR_SECONDS).replace(" ","")
         if len(text)==count and len(set(text))==1:
             return text[0]
     return None
@@ -82,7 +99,7 @@ def map_letter(grey, x, y, w, h, bits):
         left,top,width,height,_=stats[index]
         glyph=(cc[top:top+height,left:left+width]==index).astype(np.uint8)
         predicted,score,gap=classify(glyph)
-        read=read_letter(glyph)
+        read=read_letter(glyph,region=(x-pad+left,y-pad+top,width,height))
         observations.append(read)
         if predicted==read and score>=.52 and gap>=.006:
             matches[read]=max(score,matches.get(read,0))
@@ -202,10 +219,10 @@ def controls(rgb,names=None):
             if x<pad or x+w+pad>rgb.shape[1]:
                 continue
             box=(x-pad,y-1,w+2*pad,h+2)
-            reading=read_row(rgb,(x,y,w,h))
+            reading=read_row(rgb,(x,y,w,h),operation="read_map_coordinate")
             value=degrees(reading)
             if not value:
-                reading=read_row(rgb,box)
+                reading=read_row(rgb,box,operation="read_map_coordinate")
                 value=degrees(reading)
             if value:
                 candidates.append((x+w/2,y+h/2,h,value,reading))
@@ -228,7 +245,7 @@ def controls(rgb,names=None):
                 for box in captions:
                     if box[0]<0 or box[1]<0 or box[0]+box[2]>rgb.shape[1]:
                         continue
-                    text=read_row(rgb,box)
+                    text=read_row(rgb,box,operation="read_map_anchor_caption")
                     matches=[k for k,v in names.items() if len(joined(v))>=3 and joined(v) in joined(text)]
                     if len(matches)==1:
                         point.update(rock=matches[0],caption=text)
@@ -252,8 +269,9 @@ def scale_and_north(rgb):
             continue
         size=round(n*.27)
         config=("-c","tessedit_char_whitelist=0123456789mkM")
-        zero=read_row(rgb,(x-size//2,y-size,size,size-3),config)
-        scale=re.fullmatch(r"(\d{1,4})\s*(km|m)",read_row(rgb,(x+n-size,y-size,2*size,size-3),config),re.I)
+        zero=read_row(rgb,(x-size//2,y-size,size,size-3),config,operation="read_map_scale")
+        scale=re.fullmatch(r"(\d{1,4})\s*(km|m)",read_row(rgb,(x+n-size,y-size,2*size,size-3),config,
+                                                          operation="read_map_scale"),re.I)
         if zero!="0" or not scale:
             continue
         left,top=x-round(n*.22),y-round(n*1.4)

@@ -1,6 +1,7 @@
 """Verify the guide's hierarchy, access table and aerial sketch controls from the original."""
 from collections import Counter, defaultdict
 from contextlib import closing
+from hashlib import sha256
 import io
 import re
 import subprocess
@@ -15,6 +16,7 @@ from numbered_boulder_pdf import PRIMES
 from numbered_guide_map import controls, degrees, positions, scale_and_north, symbols
 from rockingest_engine import climbing_core, place_positions, semantics, source_maps
 from rockingest_engine.db import connect, digest
+from rockingest_engine.pdf_map_ocr import GuideMapOcrTimeout
 from rockingest_engine.source_topos import _image_bytes
 
 RECIPE="printed-guide-map-and-access-v1"
@@ -63,6 +65,17 @@ def area_table(page,secondary):
         # uses an enum, and table rows with no corresponding structured field.
         if heading in {"CLASSIC PROBLEMS","ROCK","LANDING","Nº OF BOULDERS"}:
             yield "source_notes",heading+" — "+value,heading+" "+value,heading
+
+
+def read_map(rgb,names,*,page,map_bytes):
+    try:
+        anchors=controls(rgb,names)
+        labels=symbols(rgb)
+        legend=scale_and_north(rgb)
+    except GuideMapOcrTimeout as error:
+        error.bind_image(page,sha256(map_bytes).hexdigest(),rgb.shape[1::-1])
+        raise
+    return dict(page=page,controls=anchors,legend=legend,rocks=positions(anchors,labels,set(names),legend))
 
 
 def prepare(path,version,source):
@@ -120,16 +133,14 @@ def prepare(path,version,source):
             on_map=[r for r in rocks if r["parent_key"]==key]
             with closing(doc[n-1]) as sheet:
                 image,=tuple(o for o in sheet.get_objects(filter=[pdfium.raw.FPDF_PAGEOBJ_IMAGE]) if o.get_px_size()[0]>=300)
-                with Image.open(io.BytesIO(_image_bytes(image))) as im:
+                map_bytes=_image_bytes(image)
+                with Image.open(io.BytesIO(map_bytes)) as im:
                     rgb=np.asarray(im.convert("RGB"))
                 w,h=sheet.get_size();left,bottom,right,top=image.get_bounds()
                 frame=[left/w,1-top/h,(right-left)/w,(top-bottom)/h]
             names={r["label"].translate(PRIMES):r["name"] for r in on_map}
-            anchors=controls(rgb,names)
-            labels=symbols(rgb)
-            legend=scale_and_north(rgb)
-            points=positions(anchors,labels,set(names),legend)
-            report.append(dict(page=n,controls=anchors,legend=legend,rocks=points))
+            measured=read_map(rgb,names,page=n,map_bytes=map_bytes)
+            report.append(measured)
             selection=dict(page=n,crop=frame,markers=[])
             maps[key].append(selection)
             maps[area["key"]].append(selection)
@@ -138,12 +149,13 @@ def prepare(path,version,source):
                     continue
                 parent(rock,sector)
                 label=rock["label"].translate(PRIMES)
-                point=points.get(label)
+                point=measured["rocks"].get(label)
                 if point:
                     spatial=place_positions.observation(subject[rock["key"]],"boulder",subject[key],point["longitude"],point["latitude"],
                         point["uncertainty"],"the rock letter and coordinate captions on the original aerial map")
                     cite={**sector["citation"],"locator":{**sector["citation"]["locator"],
-                          "controls":anchors,"legend":legend,"rockPixel":point["pixel"],"embeddedMapShape":list(rgb.shape[:2]),"label":label}}
+                          "controls":measured["controls"],"legend":measured["legend"],"rockPixel":point["pixel"],
+                          "embeddedMapShape":list(rgb.shape[:2]),"label":label}}
                     add(rock,"spatial_observation",spatial,cite)
     audit=approve(version,Counter(mapSheets=len(report),positionedRocks=sum(len(r["rocks"]) for r in report)))
     with connect() as db:
