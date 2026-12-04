@@ -251,6 +251,7 @@ def choose_targets(db,now,seed,samples):
             key = protocol.digest(['unmatched-capture-row-v1',seed,*scope(row),item['key']])
             target(db,candidate(item,*scope(row),kind='sample',field='sourceCoverage',key=key,inventory=inventory),now)
         break
+    admission.refill(db,now,samples,target)
 
 
 def capture_targets(db,row,items,now,seed,samples):

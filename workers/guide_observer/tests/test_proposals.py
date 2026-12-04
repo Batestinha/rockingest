@@ -364,6 +364,51 @@ class CaptureCases(unittest.TestCase):
             proposals.choose_targets(self.db,190,'stable',4)
         self.assertEqual(self.db.total_changes,changed)
 
+    def test_refills_held_questions_across_unchanged_scans_and_restart(self):
+        self.store('A',page('A',A,[]))
+        samples=[self.gallery_question(f'sample-{i}','pt',slot=i+1) for i in range(3)]
+        holds=[self.gallery_question(f'held-{i}','pt',field='grade',slot=i+10,status='coverage_hold')
+               for i in range(9)]
+        missing=self.gallery_question('original-missing','en',original=None,field='photoMembership',
+                                      status='coverage_hold')
+        self.capture('A',coverage([*samples,*holds,missing]))
+        lost=holds[0]['key']
+        with self.db:
+            self.db.execute('DELETE FROM observed_evidence WHERE item_key=?',(lost,))
+            proposals.choose_targets(self.db,120,'stable',2)
+        calls=[]
+        retrying=holds[1]['key']
+        class Broker:
+            def propose(the,case,refs):
+                item=case['sourceLocation']['captureItemKey']
+                calls.append(item)
+                if item==retrying and calls.count(item)==1:
+                    raise observer.FeedError(503,'busy')
+                return {'key':protocol.proposal_key(case,refs),'status':'abstained','provider':{'attemptId':'real'}}
+        broker=Broker()
+        for tick in range(120,400,2):
+            if tick==124:
+                self.db.close()
+                self.db=proposals.proposal_db(self.path)
+            with self.db:
+                proposals.choose_targets(self.db,tick,'stable',2)
+            proposals.run_one(self.db,broker,tick,30)
+        self.assertEqual(set(calls)&{item['key'] for item in holds},
+                         {item['key'] for item in holds}-{lost})
+        self.assertEqual(calls.count(retrying),2)
+        self.assertEqual(len(set(calls)&{item['key'] for item in samples}),2)
+        report=proposals.export(self.db,0,50)['proposalAdmission']
+        self.assertEqual(report['byState'],{'completed':10,'held_without_evidence':2,'sample_not_selected':1})
+        self.assertEqual({row['firstSeen'] for row in report['placements']},{120})
+        reasons={row['case']['sourceLocation']['captureItemKey']:row for row in report['placements']}
+        self.assertEqual(reasons[lost]['currentEvidenceState'],'source_context_unavailable')
+        self.assertEqual(reasons[missing['key']]['reason'],'visual_membership_original_not_retained')
+        changes=self.db.total_changes
+        with self.db:
+            proposals.choose_targets(self.db,401,'stable',2)
+        self.assertIsNone(proposals.fair_target(self.db,401))
+        self.assertEqual(self.db.total_changes,changes)
+
     def test_dedup_never_crosses_translations_originals_slot_or_number_row_scope(self):
         self.store('A',page('A',A,[]))
         data=[self.gallery_question('base','pt',status='coverage_hold'),

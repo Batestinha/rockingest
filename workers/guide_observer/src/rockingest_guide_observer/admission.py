@@ -26,6 +26,9 @@ CREATE TABLE IF NOT EXISTS proposal_admission(
  reference_key TEXT);
 CREATE INDEX IF NOT EXISTS proposal_admission_target ON proposal_admission(target_key,capture_snapshot,state);
 CREATE INDEX IF NOT EXISTS proposal_admission_scope ON proposal_admission(source,edition,section,capture_snapshot);
+CREATE INDEX IF NOT EXISTS proposal_held_backlog
+ ON proposal_admission(source,edition,section,inventory,capture_snapshot,first_seen,key)
+ WHERE state='held_not_selected';
 CREATE TABLE IF NOT EXISTS proposal_admission_plans(
  source TEXT NOT NULL, edition TEXT NOT NULL, section TEXT NOT NULL,basis TEXT NOT NULL,
  PRIMARY KEY(source,edition,section));
@@ -207,6 +210,30 @@ def sample_choices(placements,seed,budget):
     candidates=(choice for round_at in range(budget) for field in ordered
                 for choice in families[field][round_at:round_at+1])
     return {p.identity for p in islice(candidates,budget)}
+
+
+def refill(db,now,budget,enqueue):
+    """Release one section batch when its admitted held questions got attention."""
+    row=db.execute("""SELECT s.source,s.edition,s.section,s.inventory,c.complete_snapshot
+        FROM sections s JOIN capture_scans c USING(source,edition,section)
+        WHERE s.status='active' AND s.last_complete IS NOT NULL AND c.inventory=s.inventory
+          AND EXISTS (SELECT 1 FROM proposal_admission b
+              WHERE (b.source,b.edition,b.section,b.inventory,b.capture_snapshot)=
+                    (s.source,s.edition,s.section,s.inventory,c.complete_snapshot) AND b.state='held_not_selected')
+          AND NOT EXISTS (SELECT 1 FROM proposal_admission a JOIN proposal_targets t ON t.key=a.target_key
+              WHERE (a.source,a.edition,a.section,a.inventory,a.capture_snapshot)=
+                    (s.source,s.edition,s.section,s.inventory,c.complete_snapshot) AND a.state='eligible'
+                AND t.kind='held' AND t.runs=0 AND t.result_key IS NULL AND t.evidence_state IS NULL)
+        ORDER BY s.source,s.edition,s.section LIMIT 1""").fetchone()
+    if not row:
+        return
+    ready=db.execute("""SELECT key,case_json FROM proposal_admission
+        WHERE (source,edition,section,inventory,capture_snapshot)=(?,?,?,?,?) AND state='held_not_selected'
+        ORDER BY first_seen,key LIMIT ?""",(*scope(row),row['inventory'],row['complete_snapshot'],max(1,budget))).fetchall()
+    for placement in ready:
+        enqueue(db,json.loads(placement['case_json']),now)
+        db.execute("""UPDATE proposal_admission SET state='eligible',reason='held_with_source_evidence'
+                      WHERE key=?""",(placement['key'],))
 
 
 
