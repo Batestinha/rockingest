@@ -592,7 +592,8 @@ def run(args):
         readings["unresolvedLegends"].extend(
             inventory_side_legends(inventory,checked,plates,[d for _,d in docs],args.sector_url))
         sheets=bind_sheets([d for _,d in docs],checked,plates,original_rgb,version=args.version_id)
-        apply_sheet_evidence(plates,checked,sheets,original_rgb)
+        readings["unresolvedLegends"].extend(apply_sheet_evidence(
+            plates,checked,sheets,original_rgb,documents=[d for _,d in docs],originals=manifest["originals"]))
         for item in inventory:
             if refs:=sheets.get((item["place"],item["number"])):
                 item["descriptionSheets"]=refs

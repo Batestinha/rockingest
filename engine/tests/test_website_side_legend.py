@@ -17,7 +17,35 @@ from rockingest_engine.web_sector_reading import read_sector
 from website_description_sheets import bind_sheets
 from website_entry_inventory import inventory_rows, inventory_side_legends, record_preparations, record_traces
 from website_photo_sources import checked_plates
+from website_sheet_annotations import apply_sheet_evidence
 from website_side_legend import identity_method, read
+
+
+class DescriptionPhotoAvailabilityTests(unittest.TestCase):
+    def test_missing_original_is_held_and_available_photo_still_binds(self):
+        source='https://guide.test/sector'
+        image='https://guide.test/close.jpg'
+        photo_sha, sheet_sha='a'*64,'b'*64
+        entry={'place':'Ridge','label':'3','legends':[{'slot':3,'slug':'close.jpg','label':'3','grade':'6c'}]}
+        docs=[{'language':'en','blocks':[{'key':'gallery','sourceUrl':source,'sourceSha256':'c'*64,
+                'galleryItem':{'index':2,'slug':'close.jpg','assetUrl':image}}]}]
+        rows={('Ridge','3'):[{'number':'14','grade':'6c','slot':4,'originalSha256':sheet_sha,'box':[.2,.3,.8,.4]}]}
+        originals=[{'url':image,'original':photo_sha}]
+        decode=Mock(side_effect=AssertionError('The declared photograph is absent'))
+        hold,=apply_sheet_evidence({},[entry],rows,decode,documents=docs,originals=originals)
+        self.assertEqual((hold['code'],hold['slot'],hold['imageUrl'],hold['originalSha256']),
+                         ('description_sheet_photo_unavailable',3,image,photo_sha))
+        self.assertEqual(hold['citedSheetRows'][0]['sheetOriginalSha256'],sheet_sha)
+        decode.assert_not_called()
+        reading={'originalSha256':photo_sha,'pixels':[400,500],
+                 'singlePitchCheck':{'labels':['3'],'originalSha256':photo_sha},
+                 'marks':[{'label':'3','ocr':'3','glyph':'3','ocrConfidence':90,'glyphScore':.9,'radiusPixels':10}],
+                 'lines':[{'label':'3','points':[[.5,.9],[.5,.1]]}],'printing':[{'recognized':False}]}
+        word={'grade':'6c','box':[.5,.4,.55,.44]}
+        with patch('website_sheet_annotations.paired_annotations',return_value={'3':word}):
+            self.assertEqual(apply_sheet_evidence({3:{'reading':reading}},[entry],rows,decode,
+                                                  documents=docs,originals=originals),[])
+        self.assertEqual(reading['locatedGrades']['3'],{**word,'descriptionSheet':sheet_sha,'sheetNumber':'14'})
 
 
 class HistoricalSideLegendTests(unittest.TestCase):
@@ -166,3 +194,9 @@ class HistoricalSideLegendArchiveTests(unittest.TestCase):
             description=bind_sheets(docs,entries,plates,rgb)
             self.assertEqual(plates[4]['reading']['descriptionRows'][0]['number'],'35')
             self.assertEqual(description['Sector Perdido','2'][0]['number'],'36')
+            missing,=apply_sheet_evidence(plates,entries,description,rgb,documents=docs,originals=originals)
+            self.assertEqual((missing['code'],missing['slot'],missing['imageUrl']),
+                             ('description_sheet_photo_unavailable',3,slots[3]['assetUrl']))
+            self.assertEqual({placement['language'] for placement in missing['placements']},{'pt','en'})
+            self.assertNotIn('originalSha256',missing)
+            self.assertEqual(sum(v['trace']=='blocked' and v['slot']==5 for row in target for v in row['appearances']),13)
