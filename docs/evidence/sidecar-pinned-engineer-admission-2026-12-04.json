@@ -1,0 +1,81 @@
+{
+  "schema": "rockingest.qualification.pinned-engineering-subscription-check.v1",
+  "candidate": "f94cfb9725ad4f813db0bd7f8e5caa386cec8cc5",
+  "requested": {
+    "provider": "openai",
+    "model": "gpt-6.2-sol",
+    "reasoning": {
+      "reasoning.effort": "high"
+    }
+  },
+  "configuredRepairPolicy": {
+    "primary": {
+      "model": "gpt-6.1-sol",
+      "provider": "openai",
+      "accessType": "subscription",
+      "reasoningSettings": {}
+    },
+    "fallbacks": [
+      {
+        "model": "gpt-6.1-terra",
+        "provider": "openai",
+        "accessType": "subscription",
+        "reasoningSettings": {}
+      },
+      {
+        "model": "gpt-6-astra",
+        "provider": "openai",
+        "accessType": "subscription",
+        "reasoningSettings": {}
+      }
+    ]
+  },
+  "storedAccountCatalogs": [
+    {
+      "size": 8,
+      "exact": null,
+      "access": "subscription",
+      "source": "subscription_client",
+      "provider": "openai",
+      "fetchedAt": "2026-11-28T16:14:24.929424+00:00"
+    },
+    {
+      "size": 8,
+      "exact": null,
+      "access": "subscription",
+      "source": "subscription_client",
+      "provider": "openai",
+      "fetchedAt": "2026-11-28T16:14:26.875876+00:00"
+    }
+  ],
+  "freshNativeSubscriptionCatalogs": [
+    {
+      "modelCount": 6,
+      "catalogSha256": "286f1a07226f417c0d35ed466001812d33de3c286ae0de58991df89c70a2b39f",
+      "requestedModelListed": false,
+      "requestedHighAdmitted": false
+    },
+    {
+      "modelCount": 2,
+      "catalogSha256": "44b9c3e53cb7ec332013efe0cdc38fb8e40ab174845eb166aacf8160d6caab89",
+      "requestedModelListed": false,
+      "requestedHighAdmitted": false
+    }
+  ],
+  "ordinaryModelRequest": {
+    "result": "agent_reasoning_effort_invalid",
+    "providerResponse": false,
+    "elapsedSeconds": 0.002,
+    "diagnosedIn": "request_settings"
+  },
+  "privateHarness": "The initial process could not read its program, then missed a runtime contract file. Both stopped before creating the broker journal. The first journal entry failed before the provider when the private controller lacked its normal child-UID privileges. The first catalogue read failed while reaping the client. The corrected private controller obtained both authenticated catalogues.",
+  "readerJobsProposed": 0,
+  "nativeModelTurns": 0,
+  "newRouteCommissioned": false,
+  "productionConfigurationChanged": false,
+  "raw": {
+    "file": "rockingest-required-reader-engineer-admission-2026-12-04.tar.gz",
+    "sha256": "7ff1c1b5a7763d6d2195d71382b5f88bb24cb318b75e02dd9fe5184583d03cff",
+    "bytes": 4752
+  }
+}

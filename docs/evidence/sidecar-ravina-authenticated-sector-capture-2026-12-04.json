@@ -1,0 +1,270 @@
+{
+  "schema": "rockingest.qualification.scoped-website-originals.v1",
+  "stage": "Private ordinary importer with real private owner, scoped API readback and separate replay, preceding native review.",
+  "candidate": "d7955fc5992056fbce21f0f8d648346082f7c79c",
+  "baseEdition": {
+    "bytes": "11851126",
+    "edition": "5c62bc41-d5a5-4d72-a57a-5a6ddac3bc31",
+    "receipt_sha256": "6afef39a65f7d4b30aadab2c6b5479686f0f3480a8706ca2a2fc24fa10f9e025",
+    "sha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca"
+  },
+  "sector": "https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+  "sectorRun": {
+    "attempts": 1,
+    "due_at": null,
+    "id": "fa43c39d-6503-5ddb-8f5e-66f701b3498f",
+    "overview": "0a84ef1ec1a2e5a333740268075184351e959b667e0432442b25b6b8899834d5",
+    "placemark": "1167fd525f6706d4eae0ef3e818c3e4178c3e0d764642f34dab2c0eb2ce139d4",
+    "reason": "source_requirements_outstanding",
+    "section": "https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+    "state": "blocked",
+    "step": "website:https://www.cabodaroca.pt/sectores/ravina-do-abrigo"
+  },
+  "supplements": [
+    {
+      "component": "placemark",
+      "file": "rockingest-ravina-placemark-attachment-2026-12-04.zip",
+      "sha256": "1167fd525f6706d4eae0ef3e818c3e4178c3e0d764642f34dab2c0eb2ce139d4",
+      "bytes": 14037468,
+      "submittedThrough": "POST /uploads",
+      "firstUpload": "fae45d9f-eac7-4be2-9293-da54cb1ef938",
+      "secondUpload": "352872b3-7ca0-410e-bfa6-fe0bd084a841",
+      "sameComponentSource": "4b6f8e83-d9db-4c6b-9706-2fc7389c31c2",
+      "images": [
+        {
+          "sha256": "791b466b099dd9d07272bb25d84cc49635bff68dd1a12171d521f082c0b3bbd4",
+          "bytes": 14035599,
+          "format": "PNG",
+          "pixels": [
+            3713,
+            2752
+          ],
+          "embeddedExifGps": false
+        }
+      ]
+    },
+    {
+      "component": "overview",
+      "file": "rockingest-ravina-sector-overview-2026-12-04.zip",
+      "sha256": "0a84ef1ec1a2e5a333740268075184351e959b667e0432442b25b6b8899834d5",
+      "bytes": 1946141,
+      "submittedThrough": "POST /uploads",
+      "firstUpload": "f805cc55-5e0e-4473-883a-cf3d076d1601",
+      "secondUpload": "f14003e5-b55d-4769-83d4-17fa5ad21a38",
+      "sameComponentSource": "368f6c63-4721-41d9-aae8-3af63f9009e1",
+      "images": [
+        {
+          "sha256": "709332c4436fc0374e7a3ae8f27a133659c0b2f9cd3b0a80d6dec41a284ba590",
+          "bytes": 819838,
+          "format": "JPEG",
+          "pixels": [
+            3543,
+            2048
+          ],
+          "embeddedExifGps": false
+        },
+        {
+          "sha256": "e4abf44bd2247cd52eed83a83de9940992383debeb36dcf5395a7542327b080b",
+          "bytes": 1123046,
+          "format": "WEBP",
+          "pixels": [
+            3543,
+            2048
+          ],
+          "embeddedExifGps": false
+        }
+      ]
+    }
+  ],
+  "photoAudit": "The sector overview is a photograph of the coastal faces and sea. The two authored renditions have no printed map, route line, place label or EXIF GPS. The placemark PNG reproduces the modern numbered topo. The KML had already supplied a sector point, access and parking.",
+  "replay": {
+    "createdExtraIntakeJobs": false,
+    "createdExtraOwnerRevisions": false,
+    "priorBaiaOutboxes": [
+      {
+        "edition": "7a7ba835-1db4-4396-9d3f-cb7d522b0e48",
+        "rows": 8,
+        "sha256": "a7f4fc88fd898f361ad4c56cb16566878fdef8682ec95217802a57270bb1431a"
+      },
+      {
+        "edition": "49ce0303-1b3a-44d6-95de-cfd536e8c66a",
+        "rows": 27,
+        "sha256": "1119b4944046f5d9cf77068529de3340aab808ac2b6d6a906920f5de0de48541"
+      }
+    ]
+  },
+  "signedApi": {
+    "inventory": "90951fbf-c9ba-556d-9e0f-6c4d706c2306",
+    "coverageItems": 74,
+    "snapshot": "82f9dc05f647eb46a2f5427ad69f0f460151f0d9e10ed4de31b82a963ad60ce8",
+    "sectorEvidenceSha256": "6ab8f8d233254093099a36092467ab453993c48887c43fa64e223e5f01702efa",
+    "questions": [
+      {
+        "field": "websiteLocation",
+        "targeted": true,
+        "evidence": [
+          {
+            "role": "publisherPage",
+            "sourceSha256": "ec94e4bfd86a6d6fca41b0ed6bab02cad8344e19d5c1afcaaf79c42c52dffcc5",
+            "bytes": 6396,
+            "status": 200
+          },
+          {
+            "role": "publisherPage",
+            "sourceSha256": "62ae902c03b17e10604076d72643cc407a1a8c53e2f24bc6f2173601d1f1c64c",
+            "bytes": 6527,
+            "status": 200
+          },
+          {
+            "role": "linkedMap",
+            "sourceSha256": "c7565f95a85154367a49f063da177bbf7bb11afd3b4b36fdc8eaa43cedcd34c4",
+            "bytes": 262,
+            "status": 200
+          },
+          {
+            "role": "titledCliffSheet",
+            "sourceSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+            "bytes": 97896,
+            "status": 200
+          },
+          {
+            "role": "publisherImage",
+            "sourceSha256": "709332c4436fc0374e7a3ae8f27a133659c0b2f9cd3b0a80d6dec41a284ba590",
+            "bytes": 242983,
+            "status": 200
+          },
+          {
+            "role": "publisherImage",
+            "sourceSha256": "e4abf44bd2247cd52eed83a83de9940992383debeb36dcf5395a7542327b080b",
+            "bytes": 239101,
+            "status": 200
+          },
+          {
+            "role": "numberedCliffPhoto",
+            "sourceSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+            "bytes": 345760,
+            "status": 200
+          },
+          {
+            "role": "publisherImage",
+            "sourceSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+            "bytes": 197647,
+            "status": 200
+          },
+          {
+            "role": "placemarkImage",
+            "sourceSha256": "791b466b099dd9d07272bb25d84cc49635bff68dd1a12171d521f082c0b3bbd4",
+            "bytes": 349615,
+            "status": 200
+          },
+          {
+            "role": "inspectionScope",
+            "sourceSha256": "6ab8f8d233254093099a36092467ab453993c48887c43fa64e223e5f01702efa",
+            "bytes": 9431,
+            "status": 200
+          }
+        ]
+      },
+      {
+        "field": "websiteGuideMapImage",
+        "targeted": true,
+        "evidence": [
+          {
+            "role": "publisherPage",
+            "sourceSha256": "ec94e4bfd86a6d6fca41b0ed6bab02cad8344e19d5c1afcaaf79c42c52dffcc5",
+            "bytes": 6396,
+            "status": 200
+          },
+          {
+            "role": "publisherPage",
+            "sourceSha256": "62ae902c03b17e10604076d72643cc407a1a8c53e2f24bc6f2173601d1f1c64c",
+            "bytes": 6527,
+            "status": 200
+          },
+          {
+            "role": "linkedMap",
+            "sourceSha256": "c7565f95a85154367a49f063da177bbf7bb11afd3b4b36fdc8eaa43cedcd34c4",
+            "bytes": 262,
+            "status": 200
+          },
+          {
+            "role": "publisherImage",
+            "sourceSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+            "bytes": 97896,
+            "status": 200
+          },
+          {
+            "role": "publisherImage",
+            "sourceSha256": "709332c4436fc0374e7a3ae8f27a133659c0b2f9cd3b0a80d6dec41a284ba590",
+            "bytes": 242983,
+            "status": 200
+          },
+          {
+            "role": "publisherImage",
+            "sourceSha256": "e4abf44bd2247cd52eed83a83de9940992383debeb36dcf5395a7542327b080b",
+            "bytes": 239101,
+            "status": 200
+          },
+          {
+            "role": "publisherImage",
+            "sourceSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+            "bytes": 345760,
+            "status": 200
+          },
+          {
+            "role": "publisherImage",
+            "sourceSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+            "bytes": 197647,
+            "status": 200
+          },
+          {
+            "role": "placemarkImage",
+            "sourceSha256": "791b466b099dd9d07272bb25d84cc49635bff68dd1a12171d521f082c0b3bbd4",
+            "bytes": 349615,
+            "status": 200
+          },
+          {
+            "role": "inspectionScope",
+            "sourceSha256": "6ab8f8d233254093099a36092467ab453993c48887c43fa64e223e5f01702efa",
+            "bytes": 8615,
+            "status": 200
+          }
+        ]
+      }
+    ]
+  },
+  "source": {
+    "rows": 16,
+    "climbReceipts": 0,
+    "allViewsChecked": 0,
+    "unresolvedSourceReadings": 18,
+    "retainedTarget": {
+      "assemblyErrors": [
+        "container_map_assessment_pending:8be11382-437e-50d4-a26b-587c4b523fc8",
+        "pending_work:location"
+      ],
+      "climbId": "1dbacfc8-670c-515b-a9a6-d6a51aededcf",
+      "missing": [
+        "location"
+      ],
+      "pendingWork": [
+        {
+          "element": "location",
+          "key": "528232f2-311f-5b6a-855e-f1696bad8d59",
+          "reason": "Source absence assessment is pending"
+        }
+      ],
+      "receipt": null,
+      "rock": "Placa do ricochete",
+      "subjectId": "1b275013-1895-5ea1-9f81-19dae25300b5"
+    },
+    "nativeGuideCalls": 0,
+    "ownerApproachProofs": 2,
+    "productionAutomaticImports": "retired"
+  },
+  "raw": {
+    "file": "rockingest-ravina-authenticated-sector-capture-2026-12-04.tar.gz",
+    "sha256": "614c824097ab31ec968548d6fc1f7edc7239e9d8b3131fa42eea275102c35bb2",
+    "bytes": 26610
+  }
+}
