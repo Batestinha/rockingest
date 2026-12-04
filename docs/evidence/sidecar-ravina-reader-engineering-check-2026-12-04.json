@@ -1,0 +1,157 @@
+{
+  "schema": "rockingest.independent.reader-engineering-review.v1",
+  "date": "2026-12-04",
+  "scope": "Three private ordinary imports on the same captured Ravina archive and source identity, followed by a separate checker and draft-publication refusal. The private intake used a fixture archive and empty owner adapter. The comparison measures source readings.",
+  "reader": {
+    "baseline": "e162b2ab48af6e22ce68dddb567f5775f8966057",
+    "candidate": "e07775b0d5f1ec3de0772f14e17124a7250befe3",
+    "archive": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+    "sourceId": "8de918ee-bde4-410d-9b08-fd14cbf75a0c",
+    "editionId": "480b8e56-987f-468c-853a-7ead0fb73314",
+    "originalPhoto": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+    "before": {
+      "1": "Placa do ricochete"
+    },
+    "after": {
+      "1": "Placa do ricochete",
+      "14": "Sultão",
+      "15": "Sultão"
+    },
+    "heldCrossingRoute": "13",
+    "unchangedPhotoAppearances": 22,
+    "ownerReceipts": {
+      "baseline": 0,
+      "candidate": 0
+    },
+    "gate": {
+      "contract": "rockingest.reader-engineering-gate.v1",
+      "decision": "rejected",
+      "failures": [
+        {
+          "code": "path_outside_reader_allowlist",
+          "path": "scripts/qualification/website_authored_cliff.py"
+        }
+      ]
+    },
+    "newRowHolds": {
+      "14": [
+        {
+          "code": "approach_routing_pending:bfefb4ec-e32c-5dae-a1fd-268ba7fdec08",
+          "anchor": "",
+          "count": 1
+        },
+        {
+          "code": "approach_routing_pending:e0cdc291-e71b-5d8e-afa5-dd1a563ec207",
+          "anchor": "",
+          "count": 1
+        },
+        {
+          "code": "container_map_assessment_pending:faf0ed04-b019-5f97-a164-5db95acac858",
+          "anchor": "",
+          "count": 1
+        }
+      ],
+      "15": [
+        {
+          "code": "approach_routing_pending:bfefb4ec-e32c-5dae-a1fd-268ba7fdec08",
+          "anchor": "",
+          "count": 1
+        },
+        {
+          "code": "approach_routing_pending:e0cdc291-e71b-5d8e-afa5-dd1a563ec207",
+          "anchor": "",
+          "count": 1
+        },
+        {
+          "code": "container_map_assessment_pending:faf0ed04-b019-5f97-a164-5db95acac858",
+          "anchor": "",
+          "count": 1
+        }
+      ]
+    },
+    "sourceReplay": {
+      "entities": true,
+      "spatialFacts": true,
+      "requirements": true,
+      "assemblies": true,
+      "outbox": true,
+      "factRevisions": true
+    },
+    "crossCaptureClockDifferences": {
+      "faf0ed04-b019-5f97-a164-5db95acac858": [
+        {
+          "field": "/establishment/0/revision",
+          "before": 1796404664126,
+          "after": 1796404726347
+        }
+      ],
+      "e0cdc291-e71b-5d8e-afa5-dd1a563ec207": [
+        {
+          "field": "/pathSections/0/path/sources/0/recordedAt",
+          "before": "2026-12-04T17:17:44.126003+00:00",
+          "after": "2026-12-04T17:18:46.347706+00:00"
+        }
+      ],
+      "30bed9dd-b5a8-5bf6-a41d-4eaee6686921": [
+        {
+          "field": "/sourceAccess/guideEvidence/recordedAt",
+          "before": "2026-12-04T17:17:44.126003+00:00",
+          "after": "2026-12-04T17:18:46.347706+00:00"
+        }
+      ]
+    }
+  },
+  "engineering": {
+    "candidate": "9a84d3bf576224e9e4b5c4fd310f34ac057bef72",
+    "originalLedger": "4282349d2c101793cb01af8f2965f929d14363397e20df560e42a2072367a133",
+    "firstServiceAccounted": 15,
+    "accounted": 64,
+    "sourceHolds": 64,
+    "triage": {
+      "independent_selector_required": {
+        "count": 12,
+        "distinctGroups": 2
+      },
+      "owner_or_review_prerequisite": {
+        "count": 4,
+        "distinctGroups": 0
+      },
+      "reader_ready": {
+        "count": 48,
+        "distinctGroups": 8
+      }
+    },
+    "firstSeenPreserved": true,
+    "distinctParallelClaims": true,
+    "pauseStopsNewClaims": true,
+    "repeatClaimIdentical": true,
+    "review": {
+      "baseline": "02b97c16e26e6691a79828dbcd005c36c7283b4e",
+      "branch": "reader-engineering/9c0d7ce80c87b8b1041b62bb8602b1582602fc0da0ec264026e8fd5823b2b54e/e07775b0d5f1ec3de0772f14e17124a7250befe3",
+      "candidate": "e07775b0d5f1ec3de0772f14e17124a7250befe3",
+      "checkerId": "independent-guide-review",
+      "decision": "rejected",
+      "gateRequestSha256": "fc8de0026e80ea105626c66b5857ed502ca40fb43ebba361356fc3c76f125873",
+      "gateResultSha256": "842e2cd8f2c7513ef985d7a71b581f3f4a1efe57986b3d686262c7db917ebee3",
+      "manifestSha256": "06db3ba4956c0070479847701d7b5c01f2760ac1805faf856b9c853719650792",
+      "reviewId": "68ab68e3d4475f3a1b454f887c524f2d89372d76d5cc86ec3ee1ff1bb356f26f",
+      "runnerId": "private-ravina-intake",
+      "submissionSha256": "2d5b96df1fdd94bfc315167a7ad45675e0403af7ab8878d8c8ddfc65577c5aa2",
+      "workId": "9c0d7ce80c87b8b1041b62bb8602b1582602fc0da0ec264026e8fd5823b2b54e"
+    },
+    "publisher": {
+      "error": "independent_reader_review_did_not_pass"
+    },
+    "draftPrs": 0,
+    "promotions": 0
+  },
+  "completeSourcesInFormalWindow": 0,
+  "rawEvidence": {
+    "file": "rockingest-ravina-reader-engineering-check-2026-12-04.tar.gz",
+    "sha256": "184daff51f1f68bf0fefc6d4a1d3cb5d8d8765bf82cfd4b643e187735809e67a",
+    "bytes": 13446,
+    "members": 11,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "Preserve while cited by the qualification record."
+  }
+}

@@ -1,0 +1,133 @@
+{
+  "schema": "rockingest.independent.managed-marked-recovery.v1",
+  "date": "2026-12-04",
+  "scope": "Private ordinary upload of the three-page Baía transfer edition. The edition retained all five original embedded images and every source word on its three pages. A six-point horizontal placement change exposed a paragraph-layout difference. This is an engineering recovery test.",
+  "producer": "d31b1833ffab8f453cfec580c97d562d7d1415a0",
+  "observerAndBroker": "2682b42bee893d906b974becd5bcdc5ce813b12b",
+  "source": {
+    "editionSha256": "127dcd5e1b0f32fecb2e8ccb95ac7035088853bb7576bdab1a812898dfaa52d2",
+    "publisherSha256": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "sourceId": "d4b8bdaf-288e-42b7-8d85-c4e79f7bc2ee",
+    "editionId": "7a7ba835-1db4-4396-9d3f-cb7d522b0e48",
+    "publisherPage": 5,
+    "editionPage": 3,
+    "independentReference": "baia-0097",
+    "originalImagesInEdition": 5,
+    "climb": "Ritual Inicial",
+    "printedNumber": "G1",
+    "verifiedDescription": "Left traverse on the middle of the face, over the pool of water"
+  },
+  "paragraph": {
+    "nativeAttempt": "9a8c08e6-0fec-4342-9569-6173bead83db",
+    "originalCheck": "failed_deterministic_check",
+    "independentBound": "literal_supported",
+    "nativeEvidence": {
+      "byteSpan": [
+        153,
+        218
+      ],
+      "check": "semantic_literal_bound",
+      "evidenceId": "4fe34e8e66b319408266f274945fddde8bf654fd2d5d1cf3512f0a665f443750",
+      "itemKey": "55aa8a41a35c2708072a50c41ce048ebb89a08ddcc99ccd1ea9c5521c2629f74",
+      "part": "lines:7-8",
+      "printedPlace": "G",
+      "quote": "Left traverse on the middle of the face, over the \r\npool of water",
+      "readSha256": "809eeb25317b725cefb19985ee6c528e70d9c3f7de6c24d42c5baa632af9cb16",
+      "representation": "page-text",
+      "sourceSha256": "809eeb25317b725cefb19985ee6c528e70d9c3f7de6c24d42c5baa632af9cb16",
+      "subject": "matched"
+    },
+    "reopenedHistoricFailure": {
+      "originalResultKey": "e870738a71cd726f56fe57fb8d8c6bf92d1be2876e7eb8d29682bb684955a509",
+      "policy": "pdf-description-source-literal-v1",
+      "targetKey": "4f1b4a753a78a8a37e901d7dfd801d14624d2c0b57f7c6539a09ca0c44ec16e6",
+      "attempts": 1,
+      "state": "derived",
+      "reason": null,
+      "nextAt": null
+    },
+    "newModelCalls": 0,
+    "unmodifiedVerifierNegativeControls": {
+      "lost_last_word": "failed_deterministic_check",
+      "interior_space": "failed_deterministic_check",
+      "different_case": "failed_deterministic_check",
+      "punctuation": "failed_deterministic_check",
+      "new_blank_line": "failed_deterministic_check"
+    },
+    "printedNumberMismatchPassed": false
+  },
+  "receiver": {
+    "sourceClimbReceipts": 5,
+    "headRevisionsForTarget": [
+      1,
+      2
+    ],
+    "unchangedNeighbours": 4,
+    "originalMarkedReceipt": {
+      "schemaVersion": 1,
+      "contract": "rocksuite.climb-receipt.v1",
+      "id": "7d0361a4-1c59-474b-9b8b-88ad91cb22a3",
+      "idempotencyKey": "ae364d1d-a78b-58a6-82bc-17c7b51d3948",
+      "payloadSha256": "35a746bae10a7820d4743959a3eb71c39779bdd694499e5bf89d26a7ce08494c",
+      "climbId": "f315518e-298f-54c0-af54-4c21799236fe",
+      "revisionId": "9470db62-10a1-5ac8-89cd-fe071f35c5d1",
+      "revision": 2,
+      "operation": "UPSERT",
+      "complete": true,
+      "receivedAt": "2026-12-04T17:36:18.377Z",
+      "through": "109"
+    },
+    "outboxAtCrash": {
+      "state": "pending",
+      "receipt": null,
+      "delivered_at": null
+    },
+    "markedJobAttempts": 2,
+    "workerRestarts": 1,
+    "restartSeconds": 0.944,
+    "recoveredAt": "2026-12-04T17:36:20.428286+00:00",
+    "importerModelCalls": 0
+  },
+  "publication": {
+    "fieldMark": [
+      {
+        "note": "AI-assisted source reading. Independent human review is required.",
+        "field": "description",
+        "reason": "DOUBTFUL"
+      }
+    ],
+    "humanReview": "REQUIRED",
+    "owner": "pending_human_review",
+    "reader": "pending",
+    "observerFirstSeen": 1796403177,
+    "browser": {
+      "desktop-catalog": {
+        "descriptionDisplayed": false,
+        "visibleMarkCount": 0
+      },
+      "desktop-rockdev": {
+        "descriptionDisplayed": true,
+        "visibleMarkCount": 1
+      },
+      "phone-catalog": {
+        "descriptionDisplayed": false,
+        "visibleMarkCount": 0
+      },
+      "phone-rockdev": {
+        "descriptionDisplayed": true,
+        "visibleMarkCount": 1
+      }
+    }
+  },
+  "independentTests": 111,
+  "espinhacoGuideReceiptsAdded": 0,
+  "completeSourcesInFormalWindow": 0,
+  "rawEvidence": {
+    "file": "rockingest-baia-managed-marked-recovery-2026-12-04.tar.gz",
+    "sha256": "14bc98cc0a24a02b5a285bc0e7aa4e33bae75466f7d2ea754b329a11ac056c1c",
+    "bytes": 20050,
+    "members": 18,
+    "owner": "Rockingest engineering qualification",
+    "retainUntil": "Preserve while cited by the qualification record."
+  }
+}
