@@ -469,8 +469,16 @@ class CaptureCases(unittest.TestCase):
                     # The producer committed to the owner, but this observer
                     # died before it could retain the replay response.
                     raise SystemExit(137)
-                return {'offerKey':key,'state':'queued','jobId':job,'jobState':'completed',
-                        'jobReason':'guide_marked_owner_acknowledged','receipt':receipt}
+                if len(calls)==3:
+                    return {'offerKey':key,'state':'queued','jobId':job,'jobState':'completed',
+                            'jobReason':'guide_marked_owner_acknowledged','receipt':receipt,
+                            'ownerPublication':{'state':'pending_human_review','effectiveDescription':'empty',
+                                                'currentOwnerRevisionId':receipt['revisionId'],
+                                                'pendingRequestId':str(UUID(int=23))}}
+                return {'offerKey':key,'state':'queued','jobId':job,'jobState':'completed','receipt':receipt,
+                        'ownerPublication':{'state':'replaced','effectiveDescription':'offer_value',
+                                            'currentOwnerRevisionId':str(UUID(int=24))},
+                        'readerReconciliation':{'state':'agreed','readerRevisionId':str(UUID(int=25))}}
         producer=Producer()
         marked_delivery.step(self.db,producer,120)
         marked_delivery.step(self.db,producer,121)
@@ -482,11 +490,18 @@ class CaptureCases(unittest.TestCase):
         marked_delivery.step(self.db,producer,1001)
         self.assertEqual(len(calls),2)
         marked_delivery.step(self.db,producer,4000)
+        [pending]=proposals.export(self.db,0,20)['markedDelivery']['offers']
+        self.assertEqual((pending['state'],pending['ownerPublication']['effectiveDescription']),
+                         ('pending_human_review','empty'))
+        self.assertEqual(pending['receipt'],receipt)
+        self.assertTrue(pending['ownerAcknowledged'])
         marked_delivery.step(self.db,producer,5000)
-        self.assertEqual(calls,[calls[0]]*3)
+        marked_delivery.step(self.db,producer,6000)
+        self.assertEqual(calls,[calls[0]]*4)
         exported=proposals.export(self.db,0,20)
         [result]=exported['markedDelivery']['offers']
-        self.assertEqual((result['state'],result['firstSeen'],result['receipt']),('delivered',120,receipt))
+        self.assertEqual((result['state'],result['firstSeen'],result['receipt']),('replaced',120,receipt))
+        self.assertEqual(result['readerReconciliation']['state'],'agreed')
         self.assertNotIn(signed_offer['signature'],json.dumps(exported))
 
     def test_scoped_delivery_reports_blocked_work_and_uses_original_hold_age(self):
@@ -577,6 +592,21 @@ class CaptureCases(unittest.TestCase):
         [row]=marked_delivery.export(self.db,200_000,20,0)['markedDelivery']['offers']
         self.assertEqual((row['state'],row['jobId']),('status_unconfirmed',job))
         self.assertEqual(row['lastError']['reason'],'guide_marked_status_budget_exhausted')
+
+    def test_receipt_alone_never_confirms_publication_and_malformed_replay_cannot_replace_it(self):
+        key='1'*64
+        job=str(UUID(int=31))
+        receipt={'deliveryId':str(UUID(int=32)),'revisionId':str(UUID(int=33)),
+                 'factRevisionId':str(UUID(int=34)),'receiptId':str(UUID(int=35)),'payloadSha256':'8'*64}
+        payload={'offerKey':key,'state':'queued','jobId':job,'jobState':'completed','receipt':receipt}
+        result=marked_delivery.interpret(key,payload,{})
+        self.assertEqual((result['state'],result['ownerPublication']['effectiveDescription']),
+                         ('owner_acknowledged','unconfirmed'))
+        with self.assertRaisesRegex(observer.FeedError,'guide_marked_producer_receipt_invalid'):
+            marked_delivery.interpret(key,{**payload,'ownerPublication':{'state':'displayed_marked',
+                                                                         'effectiveDescription':'empty'}},result)
+        with self.assertRaisesRegex(observer.FeedError,'guide_marked_producer_receipt_invalid'):
+            marked_delivery.interpret(key,{**payload,'receipt':{**receipt,'payloadSha256':'7'*64}},result)
 
     def test_dedup_never_crosses_translations_originals_slot_or_number_row_scope(self):
         self.store('A',page('A',A,[]))

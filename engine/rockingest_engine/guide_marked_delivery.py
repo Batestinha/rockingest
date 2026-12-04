@@ -13,6 +13,7 @@ import anyio
 import pypdfium2 as pdfium
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
+from psycopg import Error as DatabaseError
 from psycopg.types.json import Jsonb
 
 from . import blobs, climb_assembly, fact_revisions, guide_capture_accounting, guide_capture_coverage, guide_observer
@@ -258,7 +259,8 @@ def replay(db,prior):
                 ordinary=[]
             errors=[code for code in ordinary[:64] if status_code(code)][:12]
             response={**response,'jobState':job['state'],'jobReason':status_code(outcome.get('reason')),
-                      'receipt':{k:result[k] for k in ('deliveryId','revisionId','payloadSha256','factRevisionId') if k in result}}
+                      'receipt':{k:result[k] for k in ('deliveryId','revisionId','payloadSha256','factRevisionId','receiptId')
+                                 if k in result}}
             if ordinary:
                 response.update(ordinaryErrors=errors,additionalOrdinaryErrors=len(ordinary)-len(errors))
             if outcome.get('retryBudgetExhausted') is True:
@@ -274,29 +276,45 @@ def status_code(value):
 
 def admit(offer,key,cfg):
     with connect() as db:
-        allow_scope(db,offer,cfg)
-        if prior:=existing(db,offer['editionId'],key):
-            return replay(db,prior)
-        active(db)
-        current=edition(db,offer)
-        if not wire.fresh(offer['native']['startedAt'],int(time())):
-            refuse('guide_marked_offer_expired')
-        subject=inventory_subject(db,offer)
-        value,page=proof(db,current,offer)
-        state,reason=field_state(db,current,subject,value)
-        if prior:=existing(db,current['id'],key):
-            return replay(db,prior)
-        job=None
-        if state=='ready':
-            step=wire.STEP+key
-            job=source_imports.submit(db,current['id'],step,section=wire.SECTION,offerKey=key)
-            state='queued'
-        result={'offerKey':key,'state':state,'reason':reason,'jobId':job}
-        unit=foreground_unit(db,current['id'],UNIT,key,{'offer':offer,'target':subject,'pageId':page,'value':value,
-                             'response':result})
-        audit(db,None,'guide_marked.offer_recorded',unit,{'offerKey':key,'state':state,'reason':reason,
-              'subjectId':subject['subjectId'],'jobKey':offer['jobKey'],'attemptId':offer['native']['attemptId']})
-        return result
+        result,data=admit_once(db,offer,key,cfg)
+    if data and result.get('receipt'):
+        from .guide_marked_publication import readback
+
+        try:
+            status=readback(data,result['receipt'])
+        except (DatabaseError,ValueError,TypeError,KeyError,AttributeError):
+            status={'ownerPublication':{'state':'unconfirmed','effectiveDescription':'unconfirmed'},
+                    'audiencePublication':'not_observed'}
+        if receipt_id:=status.pop('receiptId',None):
+            result['receipt']['receiptId']=receipt_id
+        result.update(status)
+    return result
+
+
+def admit_once(db,offer,key,cfg):
+    allow_scope(db,offer,cfg)
+    if prior:=existing(db,offer['editionId'],key):
+        return replay(db,prior),prior['input'] if prior['input'].get('offer') else None
+    active(db)
+    current=edition(db,offer)
+    if not wire.fresh(offer['native']['startedAt'],int(time())):
+        refuse('guide_marked_offer_expired')
+    subject=inventory_subject(db,offer)
+    value,page=proof(db,current,offer)
+    state,reason=field_state(db,current,subject,value)
+    if prior:=existing(db,current['id'],key):
+        return replay(db,prior),prior['input']
+    job=None
+    if state=='ready':
+        step=wire.STEP+key
+        job=source_imports.submit(db,current['id'],step,section=wire.SECTION,offerKey=key)
+        state='queued'
+    result={'offerKey':key,'state':state,'reason':reason,'jobId':job}
+    unit=foreground_unit(db,current['id'],UNIT,key,{'offer':offer,'target':subject,'pageId':page,'value':value,
+                         'response':result})
+    audit(db,None,'guide_marked.offer_recorded',unit,{'offerKey':key,'state':state,'reason':reason,
+          'subjectId':subject['subjectId'],'jobKey':offer['jobKey'],'attemptId':offer['native']['attemptId']})
+    return result,None
 
 
 def original(row,offer):
@@ -375,7 +393,8 @@ def accepted(db,row,target,fact_id,*,owner=None):
         if owner is not None and not owner_retains_mark(owner,target,row,payload,fact['value']):
             continue
         return {'deliveryId':str(delivery['id']),'revisionId':payload['revisionId'],
-                'payloadSha256':delivery['payload_sha256'],'factRevisionId':revision}
+                'payloadSha256':delivery['payload_sha256'],'factRevisionId':revision,
+                **({'receiptId':receipt['id']} if wire.identifier(receipt.get('id')) else {})}
 
 
 def sealed_source_job(db,row):
@@ -390,6 +409,8 @@ def owner_description(owner,target,value):
     states=owner_states(owner,target)
     if len(states)>1:
         return 'blocked','guide_marked_owner_description_ambiguous'
+    if states and ((states[0].get('pendingUpdate') or {}).get('contribution') or {}).get('fields',{}).get('description'):
+        return 'blocked','guide_marked_owner_description_pending'
     if states and (record:=states[0]['record'])['description']:
         if record['description']!=value:
             return 'blocked','guide_marked_owner_description_present'
@@ -409,12 +430,17 @@ def description_marks(record):
 
 def owner_retains_mark(owner,target,row,payload,value):
     from .climb_pdf_resume import contribution
+    from .guide_marked_publication import mark_matches
 
     states=owner_states(owner,target)
     records=[r for r in payload['records'] if r['id']==target['climbId']]
     if len(states)!=1 or len(records)!=1:
         return False
     source=str(row['source_id'])
+    pending=states[0].get('pendingUpdate') or {}
+    if (pending.get('requestId') and pending['requestId']==payload['assembly'].get('id') and
+            mark_matches(pending.get('contribution'),value,source,target,records[0])):
+        return True
     shown=states[0]['record']
     if shown['description']!=value or not any(source in mark['sourceIds'] for mark in description_marks(shown)):
         return False
@@ -429,6 +455,91 @@ def recorded(db,row,target,fact_id,unit):
                       (Jsonb(result),unit['id'])).fetchone():
             audit(db,None,'guide_marked.owner_acknowledged',str(unit['id']),result)
         return 'completed',{'reason':'guide_marked_owner_acknowledged',**result}
+
+
+def pending_delivery(db,row,target,fact_id):
+    """Find only this offer's exact unpublished acknowledgement."""
+    from .pending_delivery import exact_mark
+
+    fact=db.execute('SELECT delivery_revision_id,value FROM facts WHERE id=%s',(fact_id,)).fetchone()
+    if not fact:
+        return None
+    revision=str(fact['delivery_revision_id'])
+    rows=db.execute("""SELECT id,payload,payload_sha256 FROM climb_outbox WHERE version_id=%s AND source_id=%s
+         AND climb_id=%s AND state IN ('pending','waiting') AND payload->>'operation'='UPSERT'
+         AND EXISTS (SELECT 1 FROM jsonb_array_elements(payload->'records') r
+            WHERE r->>'id'=climb_id AND r->'evidenceIds' ? %s)
+         ORDER BY revision LIMIT 2""",(row['id'],row['source_id'],target['climbId'],revision)).fetchall()
+    matching=[]
+    for delivery in rows:
+        payload=delivery['payload']
+        if (payload['assembly'].get('humanReview')=='REQUIRED' and
+                payload['idempotencyKey']==str(delivery['id']) and fact_revisions.wire_digest(payload)==delivery['payload_sha256'] and
+                exact_mark(payload['records'],target['climbId'],revision,fact['value'])):
+            matching.append(payload)
+    if len(matching)>1:
+        refuse('guide_marked_pending_delivery_ambiguous')
+    return matching[0] if matching else None
+
+
+def recover_pending(row,target,fact_id,unit,owner=None):
+    with connect() as db:
+        if done:=recorded(db,row,target,fact_id,unit):
+            return done
+        pending=pending_delivery(db,row,target,fact_id)
+    if not pending:
+        return None
+    if owner is None:
+        owner=climb_assembly.snapshot(str(row['source_id']))
+    claim=pending['revisionId']
+    if not any(h['climb_id']==target['climbId'] and h['revision_id']==claim and h['operation']=='UPSERT'
+               for h in owner['heads']):
+        return None
+    # Supplying receipt_heads uses the ordinary authenticated receipt lookup
+    # and never POSTs again. Recover the exact revision the owner already holds.
+    from foreground_delivery import deliver
+
+    deliver(row['id'],climb_id=target['climbId'],receipt_heads={target['climbId']:claim})
+    with connect() as db:
+        if done:=recorded(db,row,target,fact_id,unit):
+            return done
+    return 'waiting',{'reason':'guide_marked_receipt_lookup_pending','retryOn':'service_recovery'}
+
+
+def admit_legacy_receipt_recovery(db):
+    """Revisit older empty assembly holds with an unresolved offer envelope once."""
+    if not os.environ.get(GRANT_FILE):
+        return
+    try:
+        cfg=grant()
+    except (OSError,ValueError,TypeError,KeyError,AttributeError):
+        return
+    rows=db.execute("""SELECT j.id,u.input FROM source_import_runs j
+        JOIN versions v ON v.id=j.version_id AND v.current
+        JOIN units u ON u.version_id=v.id AND u.kind=%s AND u.input_key=j.input->>'offerKey'
+        WHERE j.state='blocked' AND j.attempts<%s AND j.outcome->>'reason'='guide_marked_ordinary_assembly_held'
+          AND j.outcome->'ordinaryErrors'='[]'::jsonb AND NOT (j.outcome ? 'markedReceiptRecoveryAdmitted')
+          AND NOT EXISTS(SELECT 1 FROM audit a WHERE a.resource_id=j.id
+                         AND a.action='guide_marked.legacy_receipt_recovery_admitted')
+          AND EXISTS(SELECT 1 FROM climb_outbox o WHERE o.version_id=j.version_id
+                AND o.climb_id=u.input#>>'{target,climbId}' AND o.state IN ('pending','waiting'))
+        ORDER BY j.updated_at,j.id LIMIT 32""",(UNIT,source_imports.MAX_ATTEMPTS)).fetchall()
+    for job in rows:
+        offer=job['input']['offer']
+        try:
+            allow_route(offer,cfg)
+            allow_scope(db,offer,cfg)
+            row=edition(db,offer)
+            fact_id=stable_id(row['id'],wire.RECIPE,digest(offer))
+            if not pending_delivery(db,row,job['input']['target'],fact_id):
+                continue
+        except HTTPException:
+            continue
+        saved=db.execute("""UPDATE source_import_runs SET state='waiting',due_at=now(),
+            outcome=outcome||'{"markedReceiptRecoveryAdmitted":true}'::jsonb
+            WHERE id=%s AND state='blocked' AND NOT (outcome ? 'markedReceiptRecoveryAdmitted')""",(job['id'],))
+        if saved.rowcount:
+            audit(db,None,'guide_marked.legacy_receipt_recovery_admitted',str(job['id']),{})
 
 
 def process(job):
@@ -463,15 +574,8 @@ def process(job):
                 return 'waiting',{'reason':'guide_marked_waiting_for_ordinary_reader','retryOn':'service_recovery'}
         source=original(row,offer)
         owner=climb_assembly.snapshot(str(row['source_id']))
-        # If the owner committed before the earlier worker died, look up only
-        # this climb's pending acknowledgement before consulting current fields.
-        from foreground_delivery import deliver
-
-        heads={h['climb_id']:h['revision_id'] for h in owner['heads'] if h['climb_id']==target['climbId']}
-        if heads:
-            reconciled=deliver(row['id'],climb_id=target['climbId'],receipt_heads=heads)
-            if reconciled['refusals']:
-                return 'waiting',{'reason':'guide_marked_receipt_lookup_pending','retryOn':'service_recovery'}
+        if done:=recover_pending(row,target,fact_id,unit,owner):
+            return done
         with connect() as db:
             active(db)
             row=edition(db,offer)
@@ -501,19 +605,23 @@ def process(job):
             matching=[]
             if holds.is_file() and holds.stat().st_size<=guide_observer.MAX_INVENTORY:
                 matching=[h for h in json.loads(holds.read_bytes()) if h['climbId']==target['climbId']]
-        with connect() as db:
-            if done:=recorded(db,row,target,fact_id,unit):
-                return done
+        if done:=recover_pending(row,target,fact_id,unit):
+            return done
         error=result.get('error') or {}
         refusals=[r for r in result.get('delivery',{}).get('refusals',[]) if r.get('climbId')==target['climbId']]
         from .pdf_map_ocr import GuideMapOcrTimeout
         if error.get('code')==climb_assembly.AssemblerTimeout.code or GuideMapOcrTimeout.recoverable(error):
             return 'waiting',{'reason':error['code'],'retryOn':'service_recovery'}
         retry=any(r.get('retryOn')=='service_recovery' for r in refusals)
-        if retry or error.get('type') in ('ConnectError','ReadTimeout','OperationalError','OwnerUnavailable'):
+        if (retry or error.get('type') in ('ConnectError','ReadTimeout','RemoteProtocolError','ReadError','WriteError',
+                                           'OperationalError','OwnerUnavailable') or
+                error.get('reason')=='climb_receipt_lookup_pending'):
             return 'waiting',{'reason':'guide_marked_owner_unavailable','retryOn':'service_recovery'}
-        return 'blocked',{'reason':'guide_marked_ordinary_assembly_held',
-                          'ordinaryErrors':sorted({issue for hold in matching for issue in hold['errors']})}
+        outcome={'reason':'guide_marked_ordinary_assembly_held',
+                 'ordinaryErrors':sorted({issue for hold in matching for issue in hold['errors']})}
+        if (job.get('outcome') or {}).get('markedReceiptRecoveryAdmitted') is True:
+            outcome['markedReceiptRecoveryAdmitted']=True
+        return 'blocked',outcome
     except HTTPException as error:
         return 'blocked',{'reason':error.detail}
     except FileNotFoundError:

@@ -341,6 +341,10 @@ def serve():
                 listener.execute('LISTEN rockingest_source_import')
                 with connect() as db:
                     admit_reader_update(db)
+                    if os.environ.get('ENGINE_GUIDE_MARKED_GRANT_FILE'):
+                        from .guide_marked_delivery import admit_legacy_receipt_recovery
+
+                        admit_legacy_receipt_recovery(db)
                 while True:
                     if not once():
                         for _ in listener.notifies(timeout=30,stop_after=1):
