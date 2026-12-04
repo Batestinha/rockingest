@@ -142,6 +142,7 @@ CREATE TABLE IF NOT EXISTS holds(
     next_eligible INTEGER NOT NULL, state TEXT NOT NULL, observation TEXT NOT NULL, seen_snapshot TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS hold_scope ON holds(source,edition,section,state);
 CREATE INDEX IF NOT EXISTS hold_age ON holds(state,first_seen,key);
+CREATE INDEX IF NOT EXISTS edition_reader_hold_age ON holds(state,first_seen,key) WHERE section='';
 CREATE TABLE IF NOT EXISTS history(
     id INTEGER PRIMARY KEY, hold_key TEXT NOT NULL REFERENCES holds(key), at INTEGER NOT NULL,
     disposition TEXT NOT NULL, observation TEXT NOT NULL);
