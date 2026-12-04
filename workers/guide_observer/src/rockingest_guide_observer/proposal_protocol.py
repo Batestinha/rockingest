@@ -169,6 +169,9 @@ def prompt_context(case,extracted):
                          **({'attachment':item['attachment']} if item.get('attachment') else {})})
     context = {key:sanitized(value) if isinstance(value,str) else value for key,value in case.items() if key in
                ('place','number','name','page','slot','panelId','kind','field','holdCode')}
+    hidden = {'name':('name',),'photoCaption':('name',),'printedNumber':('number',),'physicalRock':('place',)}
+    for key in hidden.get(case['field'],()):
+        context.pop(key,None)
     return {'subject':context,'evidence':selected}
 
 
@@ -176,7 +179,7 @@ def subject_match(case,evidence):
     attributes = evidence['attributes']
     name,place,number = (case.get(key) for key in ('name','place','number'))
     if evidence['kind']=='tableRow':
-        for key,want in (('place',place),('number',number),('name',name)):
+        for key,want in (('place',place),('number',number),('name',None if case['field']=='name' else name)):
             if want and attributes.get(key) and normalized(want)!=normalized(attributes[key]):
                 return 'conflicting'
         identified = number and attributes.get('number') and ((name and attributes.get('name')) or (place and attributes.get('place')))
@@ -204,6 +207,8 @@ def check(case,output,extracted):
             continue
         target = subject_match(case,observed)
         origin = {key:observed[key] for key in ('evidenceId','itemKey','readSha256','sourceSha256','representation')}
+        if observed.get('readFrame'):
+            origin['readFrame'] = observed['readFrame']
         if cite['box'] is not None:
             if observed['kind']!='image' or case['field'] not in VISUAL:
                 findings.append({**origin,'check':'wrong_evidence_kind'})

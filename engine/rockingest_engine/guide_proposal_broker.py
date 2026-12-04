@@ -187,6 +187,14 @@ def acquire_evidence(config,case,refs):
                 'sourceSha256':headers['X-Evidence-Source-Sha256'],'representation':headers['X-Evidence-Representation'],
                 'kind':kind,'parts':parts,'attributes':attributes}
         if kind=='image':
+            try:
+                with Image.open(BytesIO(raw)) as photo:
+                    if photo.width*photo.height>40_000_000 or max(photo.size)>20_000 or getattr(photo,'n_frames',1)!=1:
+                        raise ValueError('image_frame_limit')
+                    item['readFrame'] = {'width':photo.width,'height':photo.height}
+            except (OSError,ValueError,Image.DecompressionBombError):
+                skips.append({'evidenceId':ref['evidenceId'],'reason':'proposal_image_frame_unverified'})
+                continue
             images.append((mime,raw))
             item['attachment'] = len(images)
         if kind=='image' or parts:
@@ -353,7 +361,7 @@ def run_proposal(config,case,refs):
                     answer = None
                     checks = {'status':'provider_structured_output_invalid'}
                 receipt = {'key':key,'status':checks['status'],'output':answer,'checks':checks,'inputSha256':input_sha,
-                           'evidence':[ {k:r[k] for k in ('evidenceId','itemKey','readSha256','sourceSha256','representation')}
+                           'evidence':[ {k:r[k] for k in ('evidenceId','itemKey','readSha256','sourceSha256','representation','readFrame') if k in r}
                                         for r in records],'skippedEvidence':skips,'provider':{**meta,'canaryId':canary_id}}
                 break
             if receipt is None:
@@ -412,6 +420,7 @@ def main():
     parser.add_argument('mode',choices=('serve','canary'))
     parser.add_argument('--host',default='127.0.0.1')
     parser.add_argument('--port',type=int,default=4115)
+    parser.add_argument('--sweep',action='store_true',help='Check the bounded fallback set after a canary passes')
     options = parser.parse_args()
     os.umask(0o077)
     config = configuration()
@@ -424,6 +433,8 @@ def main():
             try:
                 identifier = canary(db,config,'commissioning',route)
                 checked.append({'provider':route['provider'],'model':route['model'],'canaryId':identifier})
+                if not options.sweep:
+                    break
             except Refusal as error:
                 checked.append({'provider':route['provider'],'model':route['model'],'reason':error.reason})
             if len(checked)>=MAX_ROUTE_TRIES:
