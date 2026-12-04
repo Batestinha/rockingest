@@ -175,9 +175,11 @@
     "previouslyCheckedOnThisReceiver": 0,
     "newGuideReceipts": 0
   },
+  "sharedHostCoordination": "The host handed off to a queued WABP release after finishing the active cuts.",
+  "engineeringInterventionsFromHostHandoffs": 0,
   "engineeringConditions": [
     "The existing receiver was reopened on a private copy and migrated after two terminal rejections from the preceding trial.",
-    "The host handed off to a queued WABP release after finishing the active cuts. The first operational observer used a process-list format incompatible with the installed Docker daemon. Its replacement verified each private container ID and parked PostgreSQL last.",
+    "The first operational observer used a process-list format incompatible with the installed Docker daemon. Its replacement verified each private container ID and parked PostgreSQL last.",
     "Another private verifier attempt could not traverse the staged script directory. The directory permission was corrected and the same receiver was checked after readmission. A brief heavy-lock conflict caused no service start or replay."
   ],
   "formalGateEligible": false,

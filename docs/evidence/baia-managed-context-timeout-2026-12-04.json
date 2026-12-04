@@ -107,6 +107,7 @@
     "blockedAt": "2026-12-04T05:23:31.642581+00:00"
   },
   "hostHandoffs": 2,
+  "engineeringInterventionsFromHostHandoffs": 0,
   "handoffEffects": "The first freeze spanned an idle PostgreSQL transaction; a new worker attempt resumed automatically. The second freeze spanned the recovered worker's optical context-reading phase. The elapsed-time deadline expired at thaw. This run measures both a genuine lost acknowledgement and the handling of an external host pause.",
   "verifierFailure": {
     "type": "ValueError",
@@ -116,6 +117,7 @@
   "sourceComplete": false,
   "replayCompleted": false,
   "unattendedGateEligible": false,
+  "qualificationAssessment": "The map OCR timeout left 70 climbs without receipts. The independent photo checks and duplicate replay remained incomplete. Both WABP handoffs count only as elapsed time.",
   "evidence": {
     "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-baia-managed-context-timeout-2026-12-04.tar.gz",
     "sha256": "4c56d81095e45c68b13a1d9985b5faeff221d39b76d58db8c1246315b2b16fbf",

@@ -37,6 +37,8 @@
   "handoffAt": "2026-12-03T20:59:32.628503+00:00",
   "resumeObservationAt": "2026-12-03T21:34:00.952644+00:00",
   "suspendedSeconds": 2068.324141,
+  "hostHandoffs": 1,
+  "engineeringInterventionsFromHostHandoffs": 0,
   "holdAt": "2026-12-03T21:34:02.326868+00:00",
   "heldJob": "054418e7-895a-58c2-b61c-6d14a489ff3b",
   "failurePhase": "deliver sealed climbs and reconcile receipts",
@@ -46,6 +48,7 @@
   "nextAutomaticAttempt": null,
   "attempts": 2,
   "formalGateEligible": false,
+  "qualificationAssessment": "The assembler timeout left 30 climbs without receipts and the source checks and replay unfinished. The WABP handoff used elapsed time and contributed zero Rockingest engineering interventions.",
   "sourcePassed": false,
   "archive": {
     "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-baia-managed-lost-ack-wabp-pause-2026-12-03.tar.gz",

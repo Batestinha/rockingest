@@ -36,7 +36,9 @@ image, the last successful step, and what evidence would release it.
 Count an omitted detail as correct only when the independent reference
 supports the omission and the received climb carries the corresponding evidence.
 Preserve the first run, including failed fixture starts. A manual repair
-after intake ends that run's claim to unattended completion.
+after intake ends that run's claim to unattended completion. Record shared-host
+handoffs to WABP separately. Yielding and resuming the host add zero Rockingest
+engineering interventions. The 48-hour clock keeps running during the handoff.
 
 Choose reader work by distinct climbs a defect blocks and by evidence that
 the rule transfers. Prefer a second photograph or sector with different
@@ -309,7 +311,8 @@ marked the job blocked pending a source or reader change and scheduled no
 retry. The final readback matched 111 owner receipts to 111 producer
 acknowledgements. All 111 climbs had exactly one revision. Thirty climbs,
 the full photo comparison, the verifier restart and duplicate replay remained
-unverified. The host pause counted as an intervention.
+unverified. The WABP handoff added zero engineering interventions. The missing
+deliveries and unfinished checks kept this attempt from passing.
 [Original attempt and receiver evidence](evidence/baia-managed-crash-and-host-pause-2026-12-03.json).
 
 A three-climb upload reproduced the Baía assembler failure with the installed
@@ -325,7 +328,8 @@ Baía PDF through ordinary upload. Rockexplorer committed delivery 71 before
 its acknowledgement reached the worker. Docker restarted the worker in 1.16
 seconds. After another 2.34 seconds, Rockingest recorded the missing receipt
 against that same owner revision. All 71 producer receipts matched 71 distinct
-Rockexplorer climbs, each at revision one. The trial yielded twice for WABP.
+Rockexplorer climbs, each at revision one. The two WABP handoffs added zero
+Rockingest engineering interventions.
 The second pause overlapped map-reading OCR. On resumption its seven-second
 deadline expired, and the worker put the source on indefinite hold. Seventy
 climbs remained undelivered. The native service had verified 73 drawings at
@@ -642,9 +646,10 @@ published drawings. Pregador passed on both current photographs. Esta via
 não é para velhos still lacked one panorama line. The two new Moedinhas
 deliveries lacked the printed equipment observations. The repeated URL
 submission preserved all 678 owner deliveries, 357 native drawing revisions
-and 401 source jobs. The trial used an existing source and paused for host
-handoffs. Fresh URL acquisition and unattended whole-source completion still
-needed separate trials.
+and 401 source jobs. WABP host handoffs added zero engineering interventions.
+The trial used an existing source, and 21 guidebook climbs lacked receipts.
+Fresh URL acquisition and unattended whole-source completion still needed
+separate trials.
 
 Of the 48 new delivery revisions, 38 referenced a replacement background
 for one shared panorama. Comparing the two JPEGs found one significant

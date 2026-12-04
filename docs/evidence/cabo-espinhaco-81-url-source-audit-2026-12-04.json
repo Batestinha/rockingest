@@ -1,5 +1,7 @@
 {
-  "scope": "Isolated engineering run of registered URL intake and replay against the existing sealed Cabo edition. The first discover job was already running 2.286 seconds before the POST. WABP host handoffs interrupted the observation. No fresh acquisition or three-source qualification was scored.",
+  "scope": "Isolated engineering run of registered URL intake and replay against the existing sealed Cabo edition. The first discover job was already running 2.286 seconds before the POST. The receiver recorded 81 of 102 guidebook climbs. No fresh acquisition or three-source qualification was scored.",
+  "sharedHostCoordination": "Observation paused for WABP handoffs during the elapsed trial.",
+  "engineeringInterventionsFromHostHandoffs": 0,
   "candidate": "86fd41887e8669d35f42e1ffae1d176b8db00753",
   "reader": "7ab33dfa143ed7d48488ae7219087bd6f18765b4cf32d9b4124693c0c5ad5ea3",
   "commandsManifestSha256": "b4a3d1ab073192959abeadb30e6dbe7bdd6d7783e4885eb69a59932935f49625",
