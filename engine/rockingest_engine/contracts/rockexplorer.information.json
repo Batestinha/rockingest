@@ -22,6 +22,7 @@
       "PITCH"
     ],
     "equipment": [
+      "PROBLEM",
       "ROUTE",
       "PITCH"
     ],
@@ -89,6 +90,18 @@
       "path": "gradeReadings",
       "operation": "uniqueBy",
       "field": "id"
+    },
+    {
+      "schema": "record_information",
+      "subjectKind": "PROBLEM",
+      "path": "equipment[]",
+      "operation": "forbidKeys",
+      "fields": [
+        "component",
+        "condition",
+        "material",
+        "belayId"
+      ]
     },
     {
       "schema": "record_information",

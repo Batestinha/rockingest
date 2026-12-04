@@ -53,6 +53,33 @@ function envelope(candidate:Candidate,input:AssemblyInput,version:string,sha:str
     sources:[{sourceDocumentId:version,sha256:sha}],releaseContextIds:[],retireLegacyContext:candidate.retireLegacyContext};
 }
 describe('producer-owned climb assembly',()=>{
+  it('delivers literal equipment statements with separate citations on a problem and preserves its rock',()=>{
+    const f=fixture(),noBolts=f.row('climb','equipment_condition','Bolt Conditions: No bolts'),
+      noRebolting=f.row('climb','equipment_condition','Rebolted: No');
+    f.input.rows.push(noBolts,noRebolting,f.row('rock','equipment_condition','A physical rock has no climb equipment entry.'));
+    const candidate=()=>assembleClimb({...f.input,climbSubjectId:f.ids.climb});
+    const first=candidate(),records=validate(envelope(first,f.input,f.version,f.sha)).records,root=records[0]!;
+    expect(root.fields.kind).toBe('PROBLEM');
+    expect(root.fields.roped).toBeUndefined();
+    expect(root.fields.information?.equipment).toEqual([noBolts,noRebolting].map(({fact})=>({
+      id:expect.stringMatching(/^source-information:[a-f0-9]{64}$/u),text:fact.value,sourceId:f.input.sourceId,
+      evidenceIds:[fact.revisionId],
+    })));
+    expect(root.fields.information?.history).toBeUndefined();
+    expect(root.evidenceIds).toEqual(expect.arrayContaining([noBolts.fact.revisionId,noRebolting.fact.revisionId]));
+    expect(records.find(r=>r.fields.kind==='BOULDER')?.fields.information).toBeUndefined();
+    expect(candidate()).toEqual(first);
+    const replacement=f.row('climb','equipment_condition','Bolt Conditions: No bolts at time of publication');
+    replacement.fact={...replacement.fact,observationId:noBolts.fact.observationId,revision:2,previousRevisionId:noBolts.fact.revisionId};
+    f.input.rows.push(replacement);
+    const updated=candidate().records[0]!.fields.information?.equipment;
+    expect(updated).toHaveLength(2);
+    expect(updated).toEqual(expect.arrayContaining([
+      expect.objectContaining({id:expect.any(String),text:'Rebolted: No',evidenceIds:[noRebolting.fact.revisionId]}),
+      expect.objectContaining({id:root.fields.information!.equipment![0]!.id,text:replacement.fact.value,
+        evidenceIds:[replacement.fact.revisionId]}),
+    ]));
+  });
   it('delivers printed style and type with their own evidence while retaining normalized protection and counts',()=>{
     const f=fixture();
     for(const r of f.input.rows)if(r.fact.sourceSubjectId===f.ids.climb)r.fact.subjectKind='route';

@@ -106,14 +106,15 @@ def _path_values(value, path):
     return values
 
 
-def _information_rules(field, value):
+def _information_rules(kind, field, value):
     """Evaluate owner-exported refinements JSON Schema cannot express.
 
     Applicability and paths are contract data, not a parallel producer registry.
     A new unsupported operation fails closed until this interpreter supports it.
     """
     for rule in information_contract()['rules']:
-        if rule['schema'] != field or any(value.get(key) != expected for key, expected in rule.get('when', {}).items()):
+        if (rule['schema'] != field or rule.get('subjectKind', kind) != kind
+                or any(value.get(key) != expected for key, expected in rule.get('when', {}).items())):
             continue
         for item in _path_values(value, rule['path']):
             operation = rule['operation']
@@ -127,6 +128,9 @@ def _information_rules(field, value):
                     raise ValueError('Duplicate identity at '+rule['path'])
             elif operation in ('calendarDate', 'monthDay'):
                 date.fromisoformat('2000-'+item if operation == 'monthDay' else item)
+            elif operation == 'forbidKeys':
+                if any(key in item for key in rule['fields']):
+                    raise ValueError('Structured equipment belongs to a route or pitch')
             else:
                 raise ValueError('Unsupported owner information rule: '+operation)
 
@@ -154,4 +158,4 @@ def validate_claim(subject_kind, field, value):
             if value.get(category) and not information_applies(subject_kind, category):
                 raise ValueError(category+' does not apply to this subject')
     if field in ('characteristic', 'record_information'):
-        _information_rules(field, value)
+        _information_rules(kind, field, value)

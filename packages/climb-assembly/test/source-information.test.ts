@@ -108,6 +108,26 @@ describe('qualified source information',()=>{
     expect(stated.equipment![0]).toMatchObject({component:'BOLTS',condition:'WORN'});
     expect(fields('PROBLEM',[row('source_landing','Uneven rocks and grass.')]).characteristics).toEqual([]);
   });
+  it('only assembles explicit problem equipment narratives and binds typed inputs to their actual revision',()=>{
+    const uncertain=row('equipment_condition','No bolts?');
+    uncertain.fact.uncertain=true;
+    const alternatives=row('source_equipment_condition',{type:'source_alternatives',value:'No bolts',alternatives:[{value:'No belay'}]});
+    expect(sourceRecordInformation('PROBLEM',[uncertain,alternatives,row('equipment_condition','')],sourceId)).toBeUndefined();
+    expect(sourceRecordInformation('ROUTE',[uncertain,alternatives],sourceId)?.equipment).toHaveLength(3);
+    const typed=row('record_information',{schemaVersion:1,equipment:[{
+      id:'observation',text:'No anchors stated at the start.',sourceId:'unbound',evidenceIds:['unbound'],
+    }]});
+    expect(sourceRecordInformation('PROBLEM',[typed],sourceId)?.equipment).toMatchObject([
+      {text:'No anchors stated at the start.',sourceId,evidenceIds:[typed.fact.revisionId]},
+    ]);
+    typed.fact.uncertain=true;
+    expect(sourceRecordInformation('PROBLEM',[typed],sourceId)).toBeUndefined();
+    const structured=row('record_information',{schemaVersion:1,equipment:[{
+      id:'bolts',text:'Bolts appear worn.',component:'BOLTS',condition:'WORN',
+    }]});
+    expect(sourceRecordInformation('PITCH',[structured],sourceId)?.equipment).toMatchObject([{component:'BOLTS',condition:'WORN'}]);
+    expect(()=>sourceRecordInformation('PROBLEM',[structured],sourceId)).toThrow(/Structured equipment/);
+  });
   it('preserves typed capacity periods, scoped history and equipment without rewriting them',()=>{
     const value={schemaVersion:1,accessRules:[{id:'nesting',kind:'CAPACITY_LIMIT',text:'Four climbers Jan–July.',
       recurrence:{start:'01-01',end:'07-14'},capacity:{maximum:4,unit:'CLIMBERS_PER_SECTOR'}},
