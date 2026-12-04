@@ -1,0 +1,169 @@
+{
+  "scope": "Paralelismos, Espinhaço 25, upper pitch on gallery photographs 6 and 7. Source-side extraction, preparation and durable staging on both originals.",
+  "integrated": "2b1a9f26ff66b564ff10c39bc212c8e06c560db6",
+  "candidate": "3aa50e7eb5b79770fbcf843f5e86e86c51a5c0ff",
+  "base": "548e3f3e43b54d1c12f897bb2f15842748710476",
+  "sourceEditionSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "independentWordReference": "scripts/qualification/gold/cabo-espinhaco-paralelismos-optical-v2.json",
+  "referenceSha256": "38275e3a1c287810246173e38b21c237a53c07f0ba1183db32f40102e5b9a581",
+  "comparisons": {
+    "6": {
+      "stableOtherNumberedLines": 14,
+      "sameRouteAndPitchGeometry": true,
+      "previousGrade": null,
+      "currentGrade": {
+        "grade": "A2",
+        "box": [
+          0.672840443297404,
+          0.3986794171220401,
+          0.6813420373462882,
+          0.4068761384335155
+        ]
+      },
+      "originalSha256": "db398b91aeb156a95cb5a5fc5be4f20ead8aed7d787fdf4324c212279a68237c",
+      "pixels": {
+        "sourceLetterPixels": 69,
+        "remainingOriginalLetterFraction": 0.0,
+        "exteriorMeanRgbErrors": [
+          0.7007,
+          0.6871,
+          0.6803,
+          0.7279,
+          0.7959
+        ],
+        "orangeSourcePixelsNearHandTrace": 510,
+        "remainingOrangeFraction": 0.0,
+        "passed": true
+      },
+      "upperPrintedInSource": "A2",
+      "databasePhotoReadings": [
+        {
+          "value": "A2",
+          "errorAt1000": 0.139
+        }
+      ],
+      "gradePass": true
+    },
+    "7": {
+      "stableOtherNumberedLines": 20,
+      "sameRouteAndPitchGeometry": true,
+      "previousGrade": {
+        "grade": "A2",
+        "box": [
+          0.4258024176740308,
+          0.33159947984395316,
+          0.44185077115464777,
+          0.34434330299089727
+        ]
+      },
+      "currentGrade": {
+        "grade": "A2",
+        "box": [
+          0.4258024176740308,
+          0.33159947984395316,
+          0.44185077115464777,
+          0.34434330299089727
+        ]
+      },
+      "originalSha256": "2a766ab07694500f553e53f732706010c618101445452b47df7526b2d2478a26",
+      "pixels": {
+        "sourceLetterPixels": 302,
+        "remainingOriginalLetterFraction": 0.0,
+        "exteriorMeanRgbErrors": [
+          0.6667,
+          0.4898,
+          0.6735,
+          0.449,
+          0.3129
+        ],
+        "orangeSourcePixelsNearHandTrace": 1894,
+        "remainingOrangeFraction": 0.0,
+        "passed": true
+      },
+      "upperPrintedInSource": "A2",
+      "databasePhotoReadings": [
+        {
+          "value": "A2",
+          "errorAt1000": 0.331
+        }
+      ],
+      "gradePass": true
+    }
+  },
+  "sourceDigitRemoval": {
+    "intact": {
+      "issue": null,
+      "grade": {
+        "grade": "A2",
+        "box": [
+          0.672840443297404,
+          0.3986794171220401,
+          0.6813420373462882,
+          0.4068761384335155
+        ]
+      },
+      "sameOrderedGeometry": true
+    },
+    "originalMergedObservations": [
+      [
+        "AQve/al",
+        false,
+        [
+          0.672840443297404,
+          0.39526411657559196,
+          0.6965234552907241,
+          0.4068761384335155
+        ]
+      ]
+    ],
+    "removedDigitWithAuthenticNeighbourGradeStillPresent": {
+      "issue": null,
+      "grade": null,
+      "sameOrderedGeometry": true
+    },
+    "changedPixels": 643,
+    "sourceBoxOfPixelChange": [
+      4451,
+      1739,
+      4499,
+      1798
+    ],
+    "mutatedRegionSha256": "99b6f3ce5f409281c87c6d7de15443f2cc6a187d694b3f4d7dde2c9c67e2651f"
+  },
+  "database": {
+    "registeredVia": "POST /web-sources, followed by isolated source staging through ordinary table, photo, trace and pitch writers",
+    "priorFacts": {
+      "facts": 35,
+      "revisions": 35
+    },
+    "candidateFacts": {
+      "facts": 36,
+      "revisions": 36
+    },
+    "actualPrintedGradeReadings": 2,
+    "photoSlots": [
+      6,
+      7
+    ],
+    "sameIdsOnRepeat": true
+  },
+  "testCoverage": "Twenty distinct tests passed on the first integrated run. The authentic retained-photo test needed its separate reference path and passed on rerun. All 21 selected tests executed successfully across the two invocations.",
+  "receiverGate": "The two checked canonical JPEG renditions came from the existing receiver for another climb on these same photographs. No new climb delivery or publication is counted here. The last ordinary URL result was 81/102 guidebook receipts.",
+  "priorEvidence": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-paralelismos-paired-aid-2026-12-04.tar.gz",
+    "sha256": "b02751d1f133c0a8a2c67d8ac5d0db8008a8e22ee66456d8d9f4bae4d462ad17",
+    "bytes": 18395673,
+    "members": 54,
+    "memberManifestSha256": "f556f25a9931c3f1c5ab401703f75f3f2cd98c114cbcd827240e7aa7de51c7d4",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this frozen source edition and all scores against these measurements."
+  },
+  "evidence": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-paralelismos-optical-grade-2026-12-04.tar.gz",
+    "sha256": "6ccc108ffb1fb83b8b063fd2485dbdfc6021e61a4c5ef1f8fe03b9873a02e236",
+    "bytes": 268069,
+    "members": 20,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all scores against the optical reference."
+  }
+}

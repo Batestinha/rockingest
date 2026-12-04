@@ -344,6 +344,15 @@ merged it with the neighbouring route's text on gallery 6. The per-photo grade
 check passed one of two. This comparison produced no new owner receipt.
 [Geometry, optical counterexample and database replay](evidence/cabo-espinhaco-paralelismos-paired-aid-2026-12-04.json).
 
+A local reread of the merged text recovered the upper A2 on gallery 6.
+Both photographs then carried separate, original-bound A2 facts for the second
+pitch. Their centres differed from the independent measurements by 0.14 and
+0.33 pixels at width 1,000. Erasing only the 2 in the first photograph
+prevented that reading while the neighbouring A2 stayed available. The route
+and pitch drawings were identical to the preceding comparison. Rockexplorer
+delivery and rendered publication for this climb still awaited ordinary intake.
+[Source-word measurements, digit removal and replay](evidence/cabo-espinhaco-paralelismos-optical-grade-2026-12-04.json).
+
 The first automatic website verifier accepted a damaged version of the
 Força na Verga 1 photograph. Restoring its printed 6b+ changed a 56 by
 28 pixel area and left the stored line, rendered line and native recording
