@@ -1,0 +1,168 @@
+{
+  "scope": "Independent source, PostgreSQL and pinned assembler checks for Moedinhas number 2 on three original photographs. The ordinary receiver trial for the five earlier climbs began before this reader was integrated.",
+  "sourceArchiveSha256": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "reference": {
+    "path": "scripts/qualification/gold/cabo-moedinhas-repeated-number-2-v1.json",
+    "sha256": "4fe0b50205ea805a473521821784c1f314bbcf1f10d56b32ce7c35ec27760ea2",
+    "frozenAt": "e2243f14f20f11d18a775e47ceb7ddc1699c97a9"
+  },
+  "reader": "74fd000a1a5647dab2fdd84964e54ad214d103aa",
+  "integration": "d7aefb58a15cafd15f1780c9dc2ca0a244afc51a",
+  "base": "f478fa3f",
+  "climb": {
+    "printedNumber": "2",
+    "name": null,
+    "grade": "Proj.",
+    "observation": "The lower numeral fixes the foot. The second numeral selects the upper limb. The two photographs independently corroborate the complete path. A repeated gallery caption on the third photograph accompanies an original numbered roster that omits the climb."
+  },
+  "sourcePhotoMeasurements": [
+    {
+      "slot": 9,
+      "source": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+      "incumbentLineDigests": {
+        "4": "f99262edcb9a0567aa875e752e7edb541b35e2dac91ee0a76b87b7488944a0e0"
+      },
+      "parentErrorAt1000": 5.2304,
+      "bothNumeralErrorsAt1000": [
+        1.4065,
+        1.235
+      ],
+      "projectTextCentreErrorAt1000": 2.9128,
+      "wrongNeighbourClearanceAt1000": 37.5245,
+      "reversedRejected": true,
+      "thirdClimbHold": "repeated_boulder_lower_number_is_not_a_foot",
+      "cleanedPhotoSha256": "8bebe8eb5dd3b61bce618ecaef52cba4ef9eb172047c9b5c7986ce1fd3efb4c3"
+    },
+    {
+      "slot": 10,
+      "source": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+      "incumbentLineDigests": {
+        "1": "f8f6beb447c7c2743d68963e19fece448a0cb4d28f87a9087355c7021bd693f6",
+        "9": "66393e2dbb567ebd3b15c83a99bb6f9dd0e3a0eae51da85123dce72e8f828916",
+        "8": "d583175347199cb5eb76ad25436409e61386a8e979dad0cbb06bc28e15dd282d",
+        "7": "ac5e50ed77fb9eaacf04f3ba2d7229119e6bc855faf777c96352679239caeddc"
+      },
+      "parentErrorAt1000": 5.5655,
+      "bothNumeralErrorsAt1000": [
+        0.184,
+        0.1951
+      ],
+      "projectTextCentreErrorAt1000": 2.0844,
+      "wrongNeighbourClearanceAt1000": 21.2802,
+      "reversedRejected": true,
+      "thirdClimbHold": "repeated_boulder_lower_number_is_not_a_foot",
+      "cleanedPhotoSha256": "20251ae44eb7f2b27cc8ec56310c67e06e31e477245a9d52dc16c105807d3bd8"
+    },
+    {
+      "slot": 11,
+      "source": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+      "incumbentLineDigests": {
+        "9": "18fccdd7b7cfb9cf00bb46457295fa5fd8954cf069c61e176b5442c5ed41b2bd",
+        "8": "738246e58f0571b95ff9471e4431f92a78474d8dcc8e14c27257dde4671aa9f5",
+        "7": "fe85a5867276b7ed98335966c845fe5544c7ae9d8ba94f9e3170ec859b4d7030"
+      },
+      "absenceByOriginalNumberedRoster": true
+    }
+  ],
+  "postgres": {
+    "beforeFacts": 41,
+    "afterFacts": 47,
+    "addedSourceFacts": {
+      "source_photo_grade": 2,
+      "grade": 2,
+      "topo_line": 2
+    },
+    "stableSecondWrite": true,
+    "candidateRequirements": [
+      {
+        "number": "2",
+        "databaseName": null,
+        "appearances": [
+          {
+            "slot": 9,
+            "trace": "verified",
+            "visibility": "visible",
+            "sourceOriginal": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+            "requirement": "01c43c6e-d957-5ee3-b936-060fd58ccec0",
+            "verifiedReceipt": true,
+            "state": "verified"
+          },
+          {
+            "slot": 10,
+            "trace": "verified",
+            "visibility": "visible",
+            "sourceOriginal": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+            "requirement": "ae51fff4-627a-55a6-bad8-e442817068c9",
+            "verifiedReceipt": true,
+            "state": "verified"
+          },
+          {
+            "slot": 11,
+            "trace": "absent",
+            "visibility": "absent",
+            "sourceOriginal": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+            "requirement": "b20db9de-79dc-50ca-b8f3-44666d90abfa",
+            "verifiedReceipt": true,
+            "state": "absent"
+          }
+        ],
+        "storedRootLines": 2
+      },
+      {
+        "number": "3",
+        "databaseName": "Relâmpago",
+        "appearances": [
+          {
+            "slot": 9,
+            "trace": "blocked",
+            "visibility": "visible",
+            "sourceOriginal": "06679583add1a55f43f5954ce074f1492d987536ba93facc4104fe0a273d8d2a",
+            "requirement": "7edaa248-5402-5497-996a-060fa51d4bde",
+            "verifiedReceipt": false,
+            "state": "blocked"
+          },
+          {
+            "slot": 10,
+            "trace": "blocked",
+            "visibility": "visible",
+            "sourceOriginal": "afa7505a2fa5e51c072d3abdded1fdb0dd4fcb422ba01c9e448c7089cb43dfed",
+            "requirement": "0da896db-dc30-5170-8189-3193fb32c53c",
+            "verifiedReceipt": false,
+            "state": "blocked"
+          },
+          {
+            "slot": 11,
+            "trace": "absent",
+            "visibility": "absent",
+            "sourceOriginal": "29d6c5b82f6e9ec194ae1cf8ffb02fd024759ef2f6760f3b86ccf114041ee070",
+            "requirement": "5695059e-9a0b-508f-aa5c-c0f61a988a4b",
+            "verifiedReceipt": true,
+            "state": "absent"
+          }
+        ],
+        "storedRootLines": 0
+      }
+    ],
+    "receiverReceiptsInThisTest": 0
+  },
+  "integrationTests": {
+    "passed": 8,
+    "originalPhotoCheck": true,
+    "pinnedAssemblerSha256": "9095b46cbe5b04ceac3021b3a8f58738bcc3bb505644d7e61c89280889b2b9c3",
+    "sourceProjectMarker": "Proj.",
+    "neighbouringRelampago": "Lower numeral lies inside another stroke on both originals. Its trace stayed blocked."
+  },
+  "historicalCleanEvidence": {
+    "firstRefinementSha256": "fa1f5020e6dc9ebbf4b99a6b76873d3d0368c8150827a2b6cae759fce77b0f8e",
+    "cleanJpegConfirmed": "8bebe8eb5dd3b61bce618ecaef52cba4ef9eb172047c9b5c7986ce1fd3efb4c3"
+  },
+  "formalGateEligible": false,
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-moedinhas-repeated-number-2-2026-12-04.tar.gz",
+    "bytes": 3311607,
+    "sha256": "e988ef623a20f0e6bc8dfa146166ef7e579fcd5bacb028c4386bc4c4a8ed3721",
+    "members": 30,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this frozen source and future tests of the repeated-number reader."
+  }
+}
