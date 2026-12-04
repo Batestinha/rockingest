@@ -1,0 +1,153 @@
+{
+  "scope": "Isolated component comparison of ordinary URL registration, immutable source evidence, automatic approvals and preparation of captioned photographs. Platform grant and Catalog transport used controlled peers. Rockexplorer delivery and readback still require an ordinary intake run.",
+  "incumbent": "33751dcc0c23e086511c4292624cb4518cd79650",
+  "candidate": "84020d686b08b1753b08b931b969aa7e6745ff88",
+  "sourceEdition": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+  "sourcePages": {
+    "en": {
+      "url": "https://www.cabodaroca.pt/en/sectores/espinhaco",
+      "pageSha256": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07"
+    },
+    "pt": {
+      "url": "https://www.cabodaroca.pt/sectores/espinhaco",
+      "pageSha256": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2"
+    }
+  },
+  "independentReferenceSha256": "db509f4deca1af579f4cba69c9fa5f15ee81e0f055ddb7befa7ec50e2654e644",
+  "before": {
+    "existingOwnerMatchingPhotos": 0,
+    "photosFromSameApprovalsWithPreviousClimbInputs": 0
+  },
+  "after": {
+    "numberOfClimbs": 8,
+    "gallerySlotsByClimb": {
+      "Imaginária": [
+        30
+      ],
+      "Lunática": [
+        36
+      ],
+      "Miradouro": [
+        29
+      ],
+      "Normal": [
+        27,
+        34
+      ],
+      "Olhos tristes": [
+        32
+      ],
+      "Palácio da lua": [
+        35,
+        37,
+        38,
+        39
+      ],
+      "Transatlântica": [
+        28
+      ],
+      "Via da direita": [
+        26
+      ]
+    },
+    "documentedAndSupplied": 12,
+    "byteIdenticalJpegs": 7,
+    "derivedJpegsWithOriginalPngRetained": 5,
+    "worstMeanAbsoluteRgbDifferenceOnScaleOf255": 2.5637,
+    "uniqueCatalogRequests": 12,
+    "systemGrants": 1,
+    "approvalCountsByPass": [
+      107,
+      0
+    ],
+    "replayPreservedFactsAssetsAndApprovals": true,
+    "observedRockexplorerPhotoReceiptsInComponent": 0
+  },
+  "unassignedGallerySlots": {
+    "31": "The caption identified people and supplied no climb.",
+    "33": "The named climb in the caption did not exactly match the source table. Both source placements and a documentary_caption_not_matched hold were retained."
+  },
+  "transfer": {
+    "praialourical": {
+      "13": {
+        "expectedPrintedClimb": [
+          "Pedra da Azoia",
+          "1",
+          "ROCA"
+        ],
+        "outcome": "selected"
+      },
+      "14": {
+        "expectedPrintedClimb": [
+          "Pedra da Azoia",
+          "2",
+          "Diedro Sereia"
+        ],
+        "outcome": "selected"
+      }
+    },
+    "ultramar": {
+      "20": {
+        "expectedPrintedClimb": null,
+        "outcome": "sector context"
+      },
+      "21": {
+        "expectedPrintedClimb": null,
+        "outcome": "sector context"
+      },
+      "22": {
+        "expectedPrintedClimb": [
+          "Ultramar - Norte",
+          "11",
+          "Ultramar"
+        ],
+        "outcome": "selected"
+      },
+      "23": {
+        "expectedPrintedClimb": [
+          "Ultramar - Norte",
+          "10",
+          "Nó górdio"
+        ],
+        "outcome": "selected"
+      },
+      "24": {
+        "expectedPrintedClimb": [
+          "Ultramar - Norte",
+          "11",
+          "Ultramar"
+        ],
+        "outcome": "selected"
+      }
+    },
+    "ursa": {
+      "13": {
+        "expectedPrintedClimb": "hold",
+        "outcome": "documentary_caption_not_matched"
+      },
+      "14": {
+        "expectedPrintedClimb": "hold",
+        "outcome": "documentary_caption_not_matched"
+      }
+    }
+  },
+  "earlierHarnessFailures": [
+    "The first database lacked the automatic-mode settings row and stopped before the receipt check.",
+    "The second observer read a compacted approval projection. The successful observer resolved the associated immutable fact revision and checked its evidence digest and both page citations."
+  ],
+  "targetedRegressions": {
+    "passed": 64,
+    "skipped": 0
+  },
+  "evidence": {
+    "componentSha256": "2fc9fb93a7f4906c7eb3238cf62b1ca9a8eb038ff0b2aff4e339cf94109e0c9a",
+    "transferSha256": "f080afca2857f213b07c6e3aff2e97b2c886a5372b0d0769f250ed3a1cf6ea8c",
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-website-documentary-component-2026-12-04.tar.gz",
+    "bytes": 17598161,
+    "sha256": "fd43eb4a45402aec4b7c422211108a9cb5126c19b9cf0668c2e0b69538c76434",
+    "members": 26,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Retain with the Espinhaço source and the documentary-media qualification evidence."
+  },
+  "wholeSourcesQualified": 0
+}

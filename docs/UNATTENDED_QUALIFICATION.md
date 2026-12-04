@@ -303,6 +303,16 @@ Two further captions lacked an exact climb identification in the table.
 The signed-in receiver evidence, source comparisons and per-climb holds
 are recorded in the [December 4 URL audit](evidence/cabo-espinhaco-81-url-source-audit-2026-12-04.json).
 
+A deterministic caption reader prepared all 12 action photographs for the
+eight Espinhaço climbs in a PostgreSQL component test. It preserved seven
+JPEGs byte for byte and retained the five original PNGs with their JPEG
+derivatives. A repeat created zero new approvals or assets. The same
+rule identified five photographs on two other sectors. Two Ursa captions
+remained unresolved because their climb names differed from the table.
+The component test used controlled Platform and Catalog transports. Ordinary
+URL delivery and readback of these photographs remained unverified.
+[Source citations, transfer and retained replay evidence](evidence/cabo-espinhaco-documentary-component-2026-12-04.json).
+
 The URL response in that trial returned empty addresses and page scope for
 a stored website root. Two ordinary POSTs against its exact source, edition
 and archive receipt reproduced the defect in a fresh PostgreSQL database.
