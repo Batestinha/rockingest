@@ -29,6 +29,31 @@ def assert_current_publications(current,snapshot,rows):
     return previous
 
 
+def exact_source_view(row, sections):
+    source = row['sourceView']
+    matches = [
+        entry for section in sections if section['input']['section']==source['section']
+        for entry in section['input']['entries']
+        if (entry['place'],entry['number'])==(source['place'],row['number'])
+    ]
+    if len(matches)!=1:
+        raise PublicationChanged('The compared source row changed or became ambiguous before attachment')
+    entry, = matches
+    views = [view for view in entry['appearances'] if view.get('visibility')!='absent']
+    if (len(views)!=1 or entry.get('appearanceHolds') or
+            (entry.get('climbId'),entry.get('subjectId'))!=(row['climbId'],source['subjectId'])):
+        raise PublicationChanged('The compared source appearance changed or became ambiguous before attachment')
+    view, = views
+    clean = view.get('cleanPhoto') or {}
+    if (view.get('visibility')!='visible' or view.get('trace')!='verified' or view.get('panel') or
+            (view['slot'],view['number'],view.get('traceRequirementId'),view.get('originalSha256'),
+             clean.get('assetId'),clean.get('verificationId')) !=
+            (source['slot'],row['number'],source['traceRequirementId'],row['originalSha256'],
+             source['cleanedAssetId'],row['preparation'])):
+        raise PublicationChanged('The compared source trace or preparation changed before attachment')
+    return view
+
+
 def record_views(version,reference,rows,snapshot,*,read_current=None,guard=None):
     from rockingest_engine import climb_assembly
     from rockingest_engine import climb_requirements as requirements
@@ -47,14 +72,22 @@ def record_views(version,reference,rows,snapshot,*,read_current=None,guard=None)
         passing=[row for row in rows if row['passed']]
         previous=assert_current_publications(current,snapshot,passing)
         climb_assembly.reconcile_inventory(db,edition,current)
-        sections=db.execute('''SELECT u.input FROM source_import_sections s JOIN units u ON u.id=s.inventory_id
-            WHERE s.version_id=%s''',(version,)).fetchall()
+        inventory_sql='''SELECT u.input FROM source_import_sections s JOIN units u ON u.id=s.inventory_id
+            WHERE s.version_id=%s'''
+        if passing and all('sourceView' in row for row in passing):
+            names=sorted({row['sourceView']['section'] for row in passing})
+            sections=db.execute(inventory_sql+' AND s.section=ANY(%s::text[]) FOR SHARE OF s',(version,names)).fetchall()
+        else:
+            sections=db.execute(inventory_sql,(version,)).fetchall()
         attached=0
         for row in passing:
             cid=row['climbId']
-            view,=[v for s in sections for e in s['input']['entries'] if e.get('climbId')==row['climbId']
-                   for v in e['appearances'] if v['number']==row['number'] and v.get('originalSha256')==row['originalSha256']
-                   and v.get('trace')=='verified' and v.get('cleanPhoto',{}).get('verificationId')==row['preparation']]
+            if 'sourceView' in row:
+                view=exact_source_view(row,sections)
+            else:
+                view,=[v for s in sections for e in s['input']['entries'] if e.get('climbId')==row['climbId']
+                       for v in e['appearances'] if v['number']==row['number'] and v.get('originalSha256')==row['originalSha256']
+                       and v.get('trace')=='verified' and v.get('cleanPhoto',{}).get('verificationId')==row['preparation']]
             ack=db.execute("""SELECT payload_sha256 FROM climb_outbox WHERE version_id=%s AND climb_id=%s AND state='delivered'
                 AND receipt->>'payloadSha256'=payload_sha256 AND receipt->>'revisionId'=%s""",(version,cid,previous[cid])).fetchone()
             if not ack or row.get('payloadSha256',ack['payload_sha256'])!=ack['payload_sha256']:
