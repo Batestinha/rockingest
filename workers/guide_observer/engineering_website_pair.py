@@ -1,7 +1,8 @@
-"""Fixed offline Ravina qualification adapter for immutable paired raw readings."""
+"""Offline paired readings of a trusted, frozen website sector."""
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+from urllib.parse import urlsplit
 import os
 import re
 import resource
@@ -12,10 +13,14 @@ import time
 from zipfile import ZipFile
 
 PROFILE = 'ravina_frozen_website'
+SCOPED_PROFILE = 'frozen_website_sector'
+SOURCE_CONTRACT = 'rockingest.reader-engineering-website-source.v1'
 PAIR_CONTRACT = 'rockingest.reader-engineering-raw-pair.v1'
 URI = 'https://www.cabodaroca.pt/sectores/ravina-do-abrigo'
 MAX_ARCHIVE = 24*1024*1024
 MAX_OUTPUT = 12*1024*1024
+MAX_PLACEMENTS = 128
+MAX_MEASURED = 16
 APP_PREFIXES = ('engine/rockingest_engine/','workers/ingestion/src/climbing_ingest_worker/',
                 'workers/web_capture/src/climbing_web_capture/')
 TOOLS = re.compile(r'(?:numbered_|website_|source_route_graph|shared_route_sections|dashed_line_graph|solid_web_lines|read_sector_website|read_website_photos)[a-z0-9_]*\.py\Z')
@@ -88,7 +93,41 @@ def exported_sources(gate,repo,revision,root):
                 dest.write_bytes(stream.read(limit+1))
 
 
-def original_archive(gate,path,expected,dest):
+def valid_url(value):
+    if not isinstance(value,str) or not 0<len(value)<=4096 or not value.isprintable():
+        return False
+    try:
+        url = urlsplit(value)
+        return url.scheme=='https' and bool(url.hostname) and url.username is None and not url.fragment
+    except ValueError:
+        return False
+
+
+def source_manifest(gate,value,scope):
+    if (not isinstance(value,dict) or set(value)!={'contract','scope','primaryUrl','archiveManifestSha256','documents','slots'} or
+            value['contract']!=SOURCE_CONTRACT or value['scope']!=scope or not valid_url(value['primaryUrl']) or
+            not gate.valid_sha(value['archiveManifestSha256'])):
+        raise MeasurementError('website_source_manifest_scope_differs')
+    documents,slots = value['documents'],value['slots']
+    if (not isinstance(documents,list) or not 1<=len(documents)<=4 or any(
+            not isinstance(doc,dict) or set(doc)!={'url','inventorySha256','tableRows'} or not valid_url(doc['url']) or
+            not gate.valid_sha(doc['inventorySha256']) or type(doc['tableRows']) is not int or
+            not 1<=doc['tableRows']<=gate.MAX_ROWS for doc in documents) or
+            len({doc['url'] for doc in documents})!=len(documents) or value['primaryUrl'] not in {doc['url'] for doc in documents}):
+        raise MeasurementError('website_source_manifest_documents_invalid')
+    if (not isinstance(slots,list) or not 1<=len(slots)<=MAX_PLACEMENTS or any(
+            not isinstance(slot,dict) or set(slot)!={'slot','assetUrl','slug','originalUrl','originalSha256'} or
+            type(slot['slot']) is not int or not 1<=slot['slot']<=10000 or not valid_url(slot['assetUrl']) or
+            not gate.token(slot['slug']) or (slot['originalUrl'] is None)!=(slot['originalSha256'] is None) or
+            slot['originalUrl'] is not None and (not valid_url(slot['originalUrl']) or not gate.valid_sha(slot['originalSha256']))
+            for slot in slots) or len({slot['slot'] for slot in slots})!=len(slots) or
+            not 1<=sum(slot['originalSha256'] is not None for slot in slots)<=MAX_MEASURED):
+        raise MeasurementError('website_source_manifest_placements_invalid')
+    return {'primaryUrl':value['primaryUrl'],'archiveManifestSha256':value['archiveManifestSha256'],
+            'documents':sorted(documents,key=lambda doc:doc['url']),'slots':sorted(slots,key=lambda slot:slot['slot'])}
+
+
+def original_archive(gate,path,expected,dest,source=None):
     raw = gate.file_bytes(path,MAX_ARCHIVE)
     if sha256(raw).hexdigest()!=expected:
         raise MeasurementError('website_archive_digest_differs')
@@ -100,16 +139,33 @@ def original_archive(gate,path,expected,dest):
             raise MeasurementError('website_archive_expansion_limit')
         raw_manifest = archive.read('manifest.json')
         manifest = gate.json_bytes(raw_manifest)
-        documents = [doc for doc in manifest['documents'] if not doc.get('alias') and doc['url']==URI]
-        if len(documents)!=1 or len(manifest['originals'])!=3:
-            raise MeasurementError('ravina_frozen_website_layout_differs')
-        originals = {item['original'] for item in manifest['originals']}
-        if len(originals)!=3 or not all(gate.valid_sha(value) and f'sha256/{value}' in names for value in originals):
-            raise MeasurementError('ravina_frozen_website_originals_unavailable')
+        manifest_sha = sha256(raw_manifest).hexdigest()
+        documents = sorted(({'url':doc['url'],'inventorySha256':doc['inventory'],
+                            'tableRows':doc.get('coverage',{}).get('tableRows')}
+                            for doc in manifest['documents'] if not doc.get('alias')),key=lambda doc:doc['url'])
+        images = [item for item in manifest['originals'] if item.get('image')]
+        by_url = {item['url']:item['original'] for item in images}
+        originals = set(by_url.values())
+        if source is None:
+            if sum(doc['url']==URI for doc in documents)!=1 or len(images)!=3 or len(originals)!=3:
+                raise MeasurementError('ravina_frozen_website_layout_differs')
+            source = {'primaryUrl':URI,'archiveManifestSha256':manifest_sha,'documents':documents,'slots':None}
+        else:
+            if source['archiveManifestSha256']!=manifest_sha or source['documents']!=documents:
+                raise MeasurementError('website_source_manifest_documents_differ')
+            registered = {slot['originalUrl']:slot['originalSha256'] for slot in source['slots'] if slot['originalUrl']}
+            if registered!=by_url or len(by_url)!=len(images):
+                raise MeasurementError('website_source_manifest_available_originals_differ')
+        if not all(gate.valid_sha(value) and f'sha256/{value}' in names for value in originals):
+            raise MeasurementError('website_frozen_original_unavailable')
         if any(sha256(archive.read(f'sha256/{value}')).hexdigest()!=value for value in originals):
-            raise MeasurementError('ravina_frozen_website_original_digest_differs')
+            raise MeasurementError('website_frozen_original_digest_differs')
+        for doc in documents:
+            key = doc['inventorySha256']
+            if not gate.valid_sha(key) or sha256(archive.read(f'sha256/{key}')).hexdigest()!=key:
+                raise MeasurementError('website_frozen_catalogue_digest_differs')
     dest.write_bytes(raw)
-    return originals,sha256(raw_manifest).hexdigest()
+    return source,by_url
 
 
 def stage_fonts(gate,plan,root):
@@ -127,7 +183,7 @@ def stage_fonts(gate,plan,root):
     return actual
 
 
-def raw_reading(gate,tree,archive,site_packages,seconds,*,fonts,last=3):
+def raw_reading(gate,tree,archive,site_packages,seconds,*,fonts,projection):
     # Deliberately omit the repository, checker manifests, reference paths,
     # service state, inherited environment, network, host home and credentials.
     helper = Path(__file__).resolve().with_name('engineering_website_pair_child.py')
@@ -136,32 +192,101 @@ def raw_reading(gate,tree,archive,site_packages,seconds,*,fonts,last=3):
                '--symlink','usr/bin','/bin','--symlink','usr/lib','/lib',
                '--symlink','usr/lib64','/lib64','--proc','/proc','--dev','/dev','--size','33554432','--tmpfs','/scratch',
                '--symlink','scratch','/tmp','--ro-bind',str(tree),'/app','--ro-bind',str(archive),'/source/edition.zip',
+               '--ro-bind',str(projection),'/source/selection.json',
                '--ro-bind',str(site_packages),'/runtime/site-packages','--ro-bind',str(helper),'/runner.py',
                '--setenv','PATH','/usr/bin:/bin','--setenv','LANG','C.UTF-8','--setenv','HOME','/scratch',
                '--setenv','ENGINE_EVIDENCE_DIR','/scratch/blob-store','--setenv','OMP_THREAD_LIMIT','1',
                '--setenv','OPENBLAS_NUM_THREADS','1','--setenv','PYTHONPATH',
                '/runtime/site-packages:/app/engine:/app/workers/ingestion/src:/app/workers/web_capture/src','--chdir','/scratch',
-               '/usr/bin/python3','-s','-B','/runner.py',str(last)]
+               '/usr/bin/python3','-s','-B','/runner.py']
     return gate.json_bytes(command(sandbox,seconds))
 
 
-def validate_raw(value,originals,manifest_sha):
-    if (not isinstance(value,dict) or set(value)!={'catalogue','photos'} or not isinstance(value['catalogue'],dict) or
-            not isinstance(value['catalogue'].get('tableClimbs'),list) or not isinstance(value['photos'],list) or
-            len(value['photos'])!=3 or {row['slot'] for row in value['photos']}!={1,2,3} or
-            {row['originalSha256'] for row in value['photos']}!=originals or
-            any(row['sourceUrl']!=URI or row['frozenManifestSha256']!=manifest_sha or row['evidenceSource']!='frozen'
-                for row in value['photos'])):
+def validate_raw(gate,value,source,originals):
+    if not isinstance(value,dict) or set(value)!={'catalogue','photos','placements','inventory','appearanceHolds'}:
+        raise MeasurementError('website_measurement_reader_output_invalid')
+    photos,placements = value['photos'],value['placements']
+    if (not isinstance(photos,list) or not isinstance(placements,list) or not 1<=len(placements)<=MAX_PLACEMENTS or
+            len(photos)>MAX_MEASURED or any(type(slot.get('slot')) is not int for slot in placements) or
+            len({slot['slot'] for slot in placements})!=len(placements)):
+        raise MeasurementError('website_measurement_placement_coverage_differs')
+    if source['slots'] is not None:
+        if placements!=source['slots']:
+            raise MeasurementError('website_measurement_placement_coverage_differs')
+    elif [slot['slot'] for slot in placements]!=[1,2,3]:
         raise MeasurementError('ravina_frozen_website_reading_coverage_incomplete')
+    measured = {item['slot']:item for item in placements if item['originalSha256'] is not None}
+    if ({slot['originalUrl']:slot['originalSha256'] for slot in measured.values()}!=originals or
+            [row['slot'] for row in photos]!=sorted(measured) or any(
+                row['originalSha256']!=measured[row['slot']]['originalSha256'] or
+                row['imageUrl']!=measured[row['slot']]['originalUrl'] or row['slug']!=measured[row['slot']]['slug'] or
+                row['sourceUrl']!=source['primaryUrl'] or row['frozenManifestSha256']!=source['archiveManifestSha256'] or
+                row['evidenceSource']!='frozen' for row in photos)):
+        raise MeasurementError('website_measurement_original_association_differs')
+    catalogue = value['catalogue']
+    if not isinstance(catalogue,dict) or any(not isinstance(catalogue.get(key),list) for key in (
+            'tableClimbs','legendOnlyReadings','unresolvedLegends')):
+        raise MeasurementError('website_measurement_catalogue_invalid')
+    entries = catalogue['tableClimbs']+catalogue['legendOnlyReadings']
+    inventory = value['inventory']
+    if (not isinstance(inventory,list) or len(inventory)!=len(entries) or len(entries)>gate.MAX_ROWS or
+            sorted((item['place'],item['number'],item.get('name') or '') for item in inventory)!=sorted(
+                (item['place'],item['label'],item.get('name') or '') for item in entries)):
+        raise MeasurementError('website_measurement_inventory_differs_from_catalogue')
+    documents = {doc['url']:{**doc,'readTableRows':0} for doc in source['documents']}
+    for entry in catalogue['tableClimbs']:
+        for row in entry.get('table',[]):
+            url = row['citation']['sourceUrl']
+            if url not in documents:
+                raise MeasurementError('website_measurement_catalogue_source_differs')
+            documents[url]['readTableRows'] += 1
+    if any(doc['tableRows'] is not None and doc['readTableRows']!=doc['tableRows'] for doc in documents.values()):
+        raise MeasurementError('website_measurement_catalogue_coverage_incomplete')
+    placement_slots = {item['slot'] for item in placements}
+    views = [view for row in inventory for view in row['appearances']]
+    if (len(views)>gate.MAX_VIEWS or any(view['slot'] not in placement_slots for view in views) or
+            not isinstance(value['appearanceHolds'],list) or len(value['appearanceHolds'])>gate.MAX_VIEWS):
+        raise MeasurementError('website_measurement_appearance_coverage_invalid')
+    return {'documents':list(documents.values()),'tableClimbs':len(catalogue['tableClimbs']),
+            'legendOnlyClimbs':len(catalogue['legendOnlyReadings']),'measuredSlots':sorted(measured),
+            'unmeasuredSlots':sorted(placement_slots-measured.keys()),
+            'measuredSlotAppearances':sum(view['slot'] in measured for view in views),
+            'unmeasuredSlotAppearances':sum(view['slot'] not in measured for view in views)}
 
 
-def pair(gate,repo,request,scope,archive_plan,fonts_plan,site_packages,seconds,scratch):
+def target_observation(target,side):
+    row,view = target.get('row'),target.get('view')
+    raw,coverage = side['raw'],side['coverage']
+    if view and (view[0] not in coverage['measuredSlots'] or view[1] is not None):
+        return {'state':'unmeasured_view','slot':view[0]}
+    if not row:
+        observations = [hold for hold in raw['appearanceHolds']+raw['catalogue']['unresolvedLegends']
+                        if hold.get('code')==target['code']]
+        return {'state':'section_hold_observed' if observations else 'section_hold_not_observed_in_measured_reads',
+                'count':len(observations),'slots':sorted({hold['slot'] for hold in observations if 'slot' in hold})}
+    matches = [item for item in raw['inventory'] if (item['place'],item['number'])==tuple(row[:2]) and
+               (row[2] is None or item.get('name')==row[2])]
+    if len(matches)!=1:
+        return {'state':'catalogue_row_unresolved','matchingRows':len(matches)}
+    entry, = matches
+    selected = [{'slot':slot,'number':item['number'],'panelId':(item.get('panel') or {}).get('panelId'),
+                 'trace':item['trace'],'holdCodes':[issue['code'] for issue in item.get('issues',[])],
+                 **({'overlaidGlyphs':len(item['overlaidKey']['photoGlyphs'])} if 'overlaidKey' in item else {})}
+                for item in entry['appearances'] if (slot:=item['slot']) in coverage['measuredSlots'] and
+                (not view or slot==view[0] and (view[2] is None or (item.get('panel') or {}).get('panelId')==view[2]))]
+    return {'state':'appearance_observed' if selected else 'no_matching_appearance_observed',
+            'appearances':selected,'rowHoldCodes':[issue['code'] for issue in entry.get('appearanceHolds',[])]}
+
+
+def pair(gate,repo,request,scope,archive_plan,fonts_plan,site_packages,seconds,scratch,*,source=None,source_sha=None):
     baseline,candidate = request['baseline'],request['candidate']
     changes = gate.git_changes(repo,baseline,candidate,['website'])
     if not changes['files']:
         raise MeasurementError('website_measurement_reader_diff_empty')
     assets = scratch/'source.zip'
-    originals,manifest_sha = original_archive(gate,Path(archive_plan['path']),archive_plan['sha256'],assets)
+    source,originals = original_archive(gate,Path(archive_plan['path']),archive_plan['sha256'],assets,source)
+    projection = scratch/'source-selection.json'
+    projection.write_bytes(gate.canonical({'primaryUrl':source['primaryUrl'],'documents':source['documents']}))
     fonts = scratch/'fonts'
     fonts_sha = stage_fonts(gate,fonts_plan,fonts)
     sides = {}
@@ -173,9 +298,15 @@ def pair(gate,repo,request,scope,archive_plan,fonts_plan,site_packages,seconds,s
         for change in changes['files']:
             path = root/change['path']
             path.write_bytes(gate.git(repo,'cat-file','blob',change[blob_key]))
-        value = raw_reading(gate,root,assets,site_packages,seconds,fonts=fonts)
-        validate_raw(value,originals,manifest_sha)
-        sides[key] = {'commit':revision,'tree':changes[key+'Tree'],'raw':value}
-    return {'contract':PAIR_CONTRACT,'profile':PROFILE,'scope':scope,'archiveSha256':archive_plan['sha256'],
-            'readerFontsSha256':fonts_sha,'catalogueSource':URI,'originals':sorted(originals),
-            'baseline':sides['baseline'],'candidate':sides['candidate']}
+        value = raw_reading(gate,root,assets,site_packages,seconds,fonts=fonts,projection=projection)
+        coverage = validate_raw(gate,value,source,originals)
+        if key=='candidate' and value['placements']!=sides['baseline']['raw']['placements']:
+            raise MeasurementError('website_measurement_candidate_placement_differs')
+        sides[key] = {'commit':revision,'tree':changes[key+'Tree'],'raw':value,'coverage':coverage}
+    targets = [{'target':target,**{name:target_observation(target,side) for name,side in sides.items()}}
+               for target in request.get('targets',[])]
+    return {'contract':PAIR_CONTRACT,'profile':SCOPED_PROFILE if source_sha else PROFILE,'scope':scope,
+            'archiveSha256':archive_plan['sha256'],'archiveManifestSha256':source['archiveManifestSha256'],
+            'sourceManifestSha256':source_sha,'readerFontsSha256':fonts_sha,'catalogueSource':source['primaryUrl'],
+            'originals':sorted(set(originals.values())),'targetMeasurements':targets,
+            'unmeasured':['full_trace_geometry','clean_image_preparation','owner_delivery','publication_comparison'],**sides}

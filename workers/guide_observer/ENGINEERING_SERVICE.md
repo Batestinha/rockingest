@@ -216,23 +216,37 @@ The operator-owned configuration uses contract
 | `pinDirectory`, `artifactDirectory`, `artifactUid` | Read-only independent pins and gate artifacts, owned by the configured artifact producer. |
 | `qualification` | An independently approved fixed measurement profile as described below. |
 
-The profile `ravina_frozen_website` takes `scope` with the exact gate scope
+The profile `frozen_website_sector` takes `scope` with the exact gate scope
 `id`, `sourceId`, `editionId`, `originalSha256` and `section`. `archive` and
 `fonts` each contain an absolute `path` and a `sha256` pin. The archive pin
-identifies the frozen Ravina website archive and equals the scope original
+identifies the frozen website archive and equals the scope original
 digest. The font pin is the SHA-256 of canonical JSON for the ordered
 `[filename, SHA-256]` entries in `engineering_website_pair.GLYPHS`.
 `sitePackages` points at the release-managed read-only native Python packages
 compatible with the sandbox's `/usr/bin/python3`. Set `runnerId` to the
 independent runner identity and `seconds` to the timeout for each side.
 
-The fixed adapter runs the existing frozen website catalogue and gallery CLI
-against both exact commits. Each side runs in a separate Bubblewrap namespace
-with the unchanged runtime, an identical archive, and all three Ravina
-originals. The adapter retains the raw catalogue rows and gallery readings,
-including marks, traces and holds wherever the existing readers produce them.
-It excludes checker references and credentials from the namespace. A PDF
-candidate or an unregistered sector stays in an explicit prerequisite hold.
+The operator supplies `sourceManifest` with an absolute `path` and a `sha256`
+pin. The manifest uses contract `rockingest.reader-engineering-website-source.v1`
+and the same `scope`. Its `primaryUrl`, `archiveManifestSha256`, and `documents`
+bind the exact archived sector, internal ZIP manifest, and each archived
+language page. Each document specifies `url`, `inventorySha256` and
+`tableRows`. Its `slots` lists every published gallery placement by `slot`,
+`slug` and `assetUrl`. Record the retained `originalUrl` and `originalSha256`
+for every available image. Use `null` for both fields at an unavailable
+placement. Keep physical slot numbers in a sparse capture and preserve the
+exact placed URL and the captured rendition URL separately. The legacy
+`ravina_frozen_website` profile still accepts its original configuration.
+
+Each side runs the existing frozen catalogue and photo readers in a separate
+Bubblewrap namespace with the same runtime and archive. The adapter retains
+each row, its source appearances and observed holds, including the ordinary
+printed-key associations. It reports measured and unmeasured placements and
+the observations at each declared target for both commits. Its raw records
+leave outputs such as full trace verification, cleaned image preparation and
+owner publication to their independent checks. The namespace receives only
+the selected source and reader runtime. A PDF candidate or an unregistered
+sector stays in an explicit prerequisite hold.
 
 The paired record lives in `stateDirectory/paired/JOB_ID.json` and contains the
 exact commits, trees, gate request, work ID and original digests. An independent checker can
