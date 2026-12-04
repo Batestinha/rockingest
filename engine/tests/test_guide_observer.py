@@ -199,18 +199,31 @@ class GuideObserverAPI(unittest.TestCase):
                         'quotedGradeSummaries':[{'page':5,'quote':'6b, 7a+, 6c'}],'jointlyDescribedOrdinals':[[1,2]]}])
 
     def test_documentary_witness_requires_the_original_and_unique_authored_subject(self):
-        row = {'key':'a'*64,'kind':'tableRow','name':'Far Ridge','number':'7','place':'Spur','publisherRecord':{'id':7},
-               'locator':{'language':'en'},'cells':[{'label':'Name','text':'Far Ridge','column':2,'status':'captured'}]}
-        photo = {'key':'b'*64,'kind':'gallery','caption':'Ana climbing Far Ridge.','status':'captured','slot':3,
-                 'slug':'far-ridge','binding':['photo-scope'],'originalSha256':'6'*64,'locator':{'language':'en'}}
-        indexed = guide_review_source.index([(row,()),(photo,())])
+        place = 'https://publisher.test/sector'
+        row = {'key':'a'*64,'kind':'tableRow','name':'Far Ridge','number':'7','place':'Spur','status':'captured',
+               'publisherRecord':{'collection':'routes','sourceSectorId':'sector','sourceRowId':'r7','datasetShas':['4'*64]},
+               'locator':{'language':'pt','sourceUrl':place},
+               'cells':[{'label':'Name','text':'Far Ridge','column':2,'status':'captured'}]}
+        photo = {'key':'b'*64,'kind':'gallery','caption':'Ana Nunes a entrar no crux da Far Ridge. Foto de Paulo Matos.',
+                 'title':'Ana Nunes','status':'captured','slot':3,'slug':'far-ridge','binding':['photo-scope'],
+                 'originalSha256':'6'*64,'originalStatus':'bound','locator':{'language':'pt','sourceUrl':place}}
+        translated = {**photo,'key':'c'*64,'caption':'Ana Nunes climbing Far Ridge. Photo by Paulo Matos.',
+                      'locator':{'language':'en','sourceUrl':'https://publisher.test/en/sector'}}
+        indexed = guide_review_source.index([(row,()),(photo,()),(translated,())])
         result = guide_review_source.documentary(photo,indexed)
         self.assertEqual(result['subject'],{'place':'Spur','number':'7','name':'Far Ridge'})
         self.assertEqual({check['role'] for check in result['checks']},{'caption','catalogue'})
-        ambiguous = {**row,'key':'c'*64,'number':'8'}
-        indexed = guide_review_source.index([(row,()),(ambiguous,()),(photo,())])
+        self.assertEqual(len(result['checks']),3)
+        ambiguous = {**row,'key':'d'*64,'number':'8','publisherRecord':None}
+        indexed = guide_review_source.index([(row,()),(ambiguous,()),(photo,()),(translated,())])
         self.assertIsNone(guide_review_source.documentary(photo,indexed))
         self.assertIsNone(guide_review_source.documentary({**photo,'originalSha256':None},indexed))
+        for unsafe in ({**translated,'originalSha256':'7'*64},
+                       {**translated,'caption':'An afternoon at the cliff. Photo by Far Ridge.'},
+                       {**translated,'caption':'Ana Nunes climbing the ridge.'},
+                       {**translated,'originalProvenance':{'publisherTransform':{'operation':'fit'}}}):
+            indexed = guide_review_source.index([(row,()),(photo,()),(unsafe,())])
+            self.assertIsNone(guide_review_source.documentary(photo,indexed))
 
     def test_only_dedicated_get_boundary_and_dynamic_scope(self):
         for headers in ({},{'X-Engine-Token':ADMIN,'X-Engine-Actor':SOURCE}):

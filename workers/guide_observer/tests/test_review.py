@@ -335,8 +335,13 @@ class ReviewState(unittest.TestCase):
                     'reviewSource':{'field':'documentaryPlacement',
                        'subject':{key:row[key] for key in ('place','number','name')},
                        'checks':[{'itemKey':row['key'],'role':'catalogue','value':'Far Ridge'},
-                                 {'itemKey':'3'*64,'role':'caption','phrases':['climbing Far Ridge']}]}}
-        self.capture([row,matching])
+                                 {'itemKey':'3'*64,'role':'caption','quote':'Ana climbing Far Ridge.'},
+                                 {'itemKey':'8'*64,'role':'caption','quote':'Ana Nunes escala Far Ridge.'}]}}
+        translated = {**matching,'key':'8'*64,'caption':'Ana Nunes escala Far Ridge.',
+                      'locator':{'sourceUrl':'https://example.test/alt/sector','sourceSha256':'8'*64},
+                      'evidence':[signed('translated-action-caption','capture-block'),
+                                  signed('translated-action-original','source-preview',originalSha256=original)]}
+        self.capture([row,matching,translated])
         unbound = published_output(row,documentaryOriginals=[])
         unbound['source'] = {**row['locator'],'block':'unrelated'}
         self.output([unbound])
@@ -346,5 +351,10 @@ class ReviewState(unittest.TestCase):
         seen = json.loads(hold['observation'])
         self.assertEqual(seen['appearance']['originalSha256'],original)
         self.assertEqual({cite['kind'] for cite in seen['evidence']},{'capture-block','source-preview'})
+        self.assertEqual(len(review.export(self.db,0,20)['events']),1)
+        self.output([published_output(row,documentaryOriginals=['7'*64])],snapshot='5'*64,now=120)
+        substituted = self.reconcile(120)['documentaryPlacement']
+        self.assertEqual((substituted['key'],substituted['state'],substituted['first_seen']),(hold['key'],'open',110))
+        self.assertEqual(json.loads(substituted['observation'])['hold']['detail']['currentAssertion']['value'],['7'*64])
         self.output([published_output(row,documentaryOriginals=[original])],snapshot='2'*64,now=130)
         self.assertEqual(self.reconcile(130)['documentaryPlacement']['state'],'resolved')
