@@ -330,18 +330,25 @@ def approve(db,row,unit,target,key,fact_id):
     return place_positions.deliver(db,row,[fact],SYSTEM_REASON,request_assembly=False)
 
 
-def accepted(db,row,target,fact_id):
+def accepted(db,row,target,fact_id,*,owner=None):
     from .pending_delivery import exact_mark
 
+    head=None
+    if owner is not None:
+        heads=[h for h in owner['heads'] if h['climb_id']==target['climbId']]
+        if owner['sourceId']!=str(row['source_id']) or len(heads)!=1 or heads[0]['operation']!='UPSERT':
+            return None
+        head=heads[0]['revision_id']
     fact=db.execute('SELECT delivery_revision_id,value FROM facts WHERE id=%s',(fact_id,)).fetchone()
     if not fact:
         return None
     revision=str(fact['delivery_revision_id'])
     rows=db.execute("""SELECT id,payload,payload_sha256,receipt FROM climb_outbox WHERE version_id=%s AND source_id=%s
          AND climb_id=%s AND state='delivered' AND payload->>'operation'='UPSERT'
+         AND (%s::text IS NULL OR payload->>'revisionId'=%s)
          AND EXISTS (SELECT 1 FROM jsonb_array_elements(payload->'records') r
             WHERE r->>'id'=climb_id AND r->'evidenceIds' ? %s)
-         ORDER BY revision LIMIT 1""",(row['id'],row['source_id'],target['climbId'],revision)).fetchall()
+         ORDER BY revision LIMIT 1""",(row['id'],row['source_id'],target['climbId'],head,head,revision)).fetchall()
     for delivery in rows:
         payload=delivery['payload']
         receipt=delivery['receipt'] or {}
@@ -350,6 +357,8 @@ def accepted(db,row,target,fact_id):
         if ((receipt.get('idempotencyKey'),receipt.get('payloadSha256'),receipt.get('revisionId'),receipt.get('climbId'))!=
                 (str(delivery['id']),delivery['payload_sha256'],payload['revisionId'],target['climbId'])):
             refuse('guide_marked_owner_receipt_identity_changed')
+        if owner is not None and not owner_retains_mark(owner,target,row,payload,fact['value']):
+            continue
         return {'deliveryId':str(delivery['id']),'revisionId':payload['revisionId'],
                 'payloadSha256':delivery['payload_sha256'],'factRevisionId':revision}
 
@@ -363,14 +372,40 @@ def sealed_source_job(db,row):
 
 
 def owner_description(owner,target,value):
-    records=[item['record'] for item in owner['records'] if item['record']['id']==target['climbId']]
-    for record in records:
-        description=record['description']
-        if description:
-            if description==value and not any(m.get('field')=='description' for m in record.get('unverified',[])):
-                return 'unchanged','guide_marked_owner_already_has_value'
+    states=owner_states(owner,target)
+    if len(states)>1:
+        return 'blocked','guide_marked_owner_description_ambiguous'
+    if states and (record:=states[0]['record'])['description']:
+        if record['description']!=value:
             return 'blocked','guide_marked_owner_description_present'
+        if description_marks(record):
+            return 'blocked','guide_marked_owner_description_unverified'
+        return 'unchanged','guide_marked_owner_already_has_value'
     return None
+
+
+def owner_states(owner,target):
+    return [item for item in owner['records'] if item['record']['id']==target['climbId']]
+
+
+def description_marks(record):
+    return [mark for mark in (record.get('verification') or {}).get('unverified',[]) if mark['field']=='description']
+
+
+def owner_retains_mark(owner,target,row,payload,value):
+    from .climb_pdf_resume import contribution
+
+    states=owner_states(owner,target)
+    records=[r for r in payload['records'] if r['id']==target['climbId']]
+    if len(states)!=1 or len(records)!=1:
+        return False
+    source=str(row['source_id'])
+    shown=states[0]['record']
+    if shown['description']!=value or not any(source in mark['sourceIds'] for mark in description_marks(shown)):
+        return False
+    actual=contribution(states[0],source,records[0],exact=True)
+    return bool(actual and actual['fields']['description']==value and any(
+        mark['field']=='description' for mark in actual.get('unverified',[])))
 
 
 def recorded(db,row,target,fact_id,unit):
@@ -493,6 +528,7 @@ def check_approval(db,version,fact):
     state,reason=field_state(db,row,target,data['value'],stable_id(version['id'],wire.RECIPE,loc['offerKey']))
     if state!='ready':
         refuse(reason)
-    owner_result=owner_description(climb_assembly.snapshot(str(row['source_id'])),target,data['value'])
-    if owner_result and not accepted(db,row,target,stable_id(version['id'],wire.RECIPE,loc['offerKey'])):
+    owner=climb_assembly.snapshot(str(row['source_id']))
+    owner_result=owner_description(owner,target,data['value'])
+    if owner_result and not accepted(db,row,target,stable_id(version['id'],wire.RECIPE,loc['offerKey']),owner=owner):
         refuse(owner_result[1])

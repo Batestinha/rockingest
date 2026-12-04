@@ -232,6 +232,7 @@ def climb_ledger(source_id: UUID, documentId: UUID | None = None, sector: UUID |
 
 @app.get('/sources/{source_id}/import-progress')
 def import_progress(source_id: UUID, documentId: UUID | None = None, offset: int = 0, limit: int = 50):
+    from .guide_marked_reconciliation import decorate
     from .source_appearances import report
     if offset < 0 or not 1 <= limit <= 100:
         raise HTTPException(400, 'invalid_progress_page')
@@ -242,7 +243,7 @@ def import_progress(source_id: UUID, documentId: UUID | None = None, offset: int
             if alias and documentId in (None,alias['version_id']):
                 result=report(db,alias['canonical_source_id'],None,offset=offset,limit=limit)
                 return {**result,'submittedSourceId':str(source_id),'canonicalSourceId':alias['canonical_source_id']}
-            return report(db,source_id,documentId,offset=offset,limit=limit)
+            return decorate(db,report(db,source_id,documentId,offset=offset,limit=limit),include_age=True)
         except LookupError as error:
             raise HTTPException(404,str(error)) from error
 

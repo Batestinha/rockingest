@@ -151,6 +151,55 @@ class LiteralTests(unittest.TestCase):
 
 
 class MarkTests(unittest.TestCase):
+    def test_owner_projection_same_description_is_unchanged_only_when_unmarked(self):
+        source,climb=uid(90),uid(91)
+        target={'climbId':climb}
+        record={'id':climb,'description':'Start with the ledge.'}
+        shown={'field':'description','reason':'DOUBTFUL','sourceIds':[source],'since':'2026-12-04T15:00:00Z'}
+        owner={'sourceId':source,'records':[{'record':{**record,'verification':{'unverified':[shown]}}}]}
+        self.assertEqual(marked.owner_description(owner,target,record['description']),
+                         ('blocked','guide_marked_owner_description_unverified'))
+        owner['records'][0]['record']['verification']['unverified']=[{**shown,'field':'grade'}]
+        self.assertEqual(marked.owner_description(owner,target,record['description']),
+                         ('unchanged','guide_marked_owner_already_has_value'))
+        self.assertEqual(marked.owner_description(owner,target,'Different.'),
+                         ('blocked','guide_marked_owner_description_present'))
+
+    def test_exact_receipt_replays_but_only_its_current_owner_mark_authorizes_continuation(self):
+        source,climb,head,delivery_id,fact,revision=(uid(i) for i in range(90,96))
+        target={'climbId':climb}
+        row={'source_id':source,'id':uid(96)}
+        value='Start with the ledge.'
+        envelope_mark={'field':'description','reason':'DOUBTFUL','note':wire.NOTE}
+        record={'id':climb,'revision':4,'fields':{'kind':'PROBLEM','description':value},
+                'evidenceIds':[revision],'unverified':[envelope_mark]}
+        payload={'revisionId':head,'climbId':climb,'assembly':{'humanReview':'REQUIRED'},'records':[record]}
+        delivery={'id':delivery_id,'payload':payload,'payload_sha256':'5'*64,
+                  'receipt':{'idempotencyKey':delivery_id,'payloadSha256':'5'*64,'revisionId':head,'climbId':climb}}
+        claim={'key':f'rocksuite:{source}:{climb}','revision':4,'fields':record['fields'],
+               'withdrawn':False,'unverified':[envelope_mark]}
+        shown={**envelope_mark,'sourceIds':[source],'since':'2026-12-04T15:00:00Z'}
+        owner={'sourceId':source,'heads':[{'climb_id':climb,'operation':'UPSERT','revision_id':head}],
+               'records':[{'record':{'id':climb,'description':value,'verification':{'unverified':[shown]}},
+                           'contributions':[claim]}]}
+
+        def execute(sql,params):
+            if 'FROM facts' in sql:
+                return SimpleNamespace(fetchone=lambda:{'delivery_revision_id':revision,'value':value})
+            selected=[delivery] if params[3] in (None,head) else []
+            return SimpleNamespace(fetchall=lambda:selected)
+        db=SimpleNamespace(execute=execute)
+        self.assertEqual(marked.accepted(db,row,target,fact,owner=owner)['deliveryId'],delivery_id)
+        foreign=deepcopy(owner)
+        foreign['records'][0]['record']['verification']['unverified'][0]['sourceIds']=[uid(99)]
+        changed=deepcopy(owner)
+        changed['heads'][0]['revision_id']=uid(98)
+        superseded=deepcopy(owner)
+        superseded['records'][0]['contributions'][0]['revision']+=1
+        for later in (foreign,changed,superseded):
+            self.assertIsNone(marked.accepted(db,row,target,fact,owner=later))
+            self.assertEqual(marked.accepted(db,row,target,fact)['deliveryId'],delivery_id)
+
     def test_cited_exact_value_is_marked_but_unmarkable_cannot_leave(self):
         payload={'field':'description','value':'Arête.','uncertain':True,'operation':'upsert',
                  'sourceSubjectId':uid(1),'revisionId':uid(2),'verificationNote':wire.NOTE,
@@ -183,16 +232,18 @@ class MarkedWorkerTests(unittest.TestCase):
 
         import pypdfium2
         import foreground_boulder_guide
+        import foreground_verified_text
         from test_lettered_boulder_pdf import small_pdf
-        from rockingest_engine import climb_assembly, db, fact_revisions, review, source_appearances, source_imports
-        from rockingest_engine import system_submitter
+        from rockingest_engine import climb_assembly, db, fact_revisions, guide_observer, review, source_appearances, source_imports
+        from rockingest_engine import guide_marked_reconciliation as reconciliation, system_submitter
         from rockingest_engine.guide_capture_coverage import RECIPE
 
         source,version,subject,climb,actor,page_id,capture_id=(uid(i) for i in range(71,78))
         with TemporaryDirectory(prefix='guide-marked-worker-') as name,patch.dict(os.environ,{
                 'ENGINE_DATABASE_URL':os.environ['ROCKINGEST_MARKED_TEST_DSN'],'ENGINE_DATABASE_POOL':'off',
                 'PGOPTIONS':'-c rockingest.qualification=foreground','ROCKINGEST_DETERMINISTIC_IMPORTS':'qualification',
-                'ENGINE_EVIDENCE_DIR':name}),patch.object(source_imports,'reader_revision',return_value='fixture-reader'):
+                'ENGINE_EVIDENCE_DIR':name,'ENGINE_GUIDE_MARKED_GRANT_FILE':'private-test-grant'}),(
+                patch.object(source_imports,'reader_revision',return_value='fixture-reader')):
             with db.connect() as conn:
                 self.assertIsNone(conn.execute("SELECT to_regclass('engine_schema') initial").fetchone()['initial'])
             db.migrate()
@@ -218,7 +269,7 @@ class MarkedWorkerTests(unittest.TestCase):
                     (version,version))
                 conn.execute("INSERT INTO source_subject_identities(id,source_id) VALUES(%s,%s)",(subject,source))
                 conn.execute("INSERT INTO source_entity_bindings(entity_key,source_subject_id) VALUES('climb',%s)",(subject,))
-                source_appearances.inventory(conn,version,wire.SECTION,[{'place':"X'",'number':'1','source':{'page':1},
+                source_appearances.inventory(conn,version,wire.SECTION,[{'place':"X'",'number':'1','name':'Crossing','source':{'page':1},
                     'subjectId':subject,'climbId':climb,'appearances':[]}],[],basis='fixture',stage=3)
                 inventory=str(conn.execute('SELECT inventory_id FROM source_import_sections').fetchone()['inventory_id'])
                 base=source_imports.submit(conn,version,'numbered_pdf')
@@ -276,3 +327,58 @@ class MarkedWorkerTests(unittest.TestCase):
                 self.assertEqual(conn.execute('SELECT count(*) AS n FROM facts').fetchone()['n'],1)
                 self.assertEqual(conn.execute('SELECT count(*) AS n FROM decisions').fetchone()['n'],1)
                 self.assertEqual(conn.execute('SELECT count(*) AS n FROM climb_outbox').fetchone()['n'],0)
+                version_row=conn.execute('SELECT * FROM versions WHERE id=%s',(version,)).fetchone()
+                placed=conn.execute('SELECT * FROM facts').fetchone()
+                # Exercise the actual native writer and approval path with a
+                # competing, cited output from a deterministic reader.
+                for tag,value in [('competing','Stand on the left.'),('agreeing',placed['value'])]:
+                    unit=db.foreground_unit(conn,version,'foreground_text_check',tag,{'policy':foreground_verified_text.RECIPE})
+                    candidate={**placed,'id':db.stable_id(version,tag),'value':value,'fact_sha256':digest(value),
+                               'citation':{**placed['citation'],'sourceText':value}}
+                    foreground_verified_text.persist(conn,version_row,unit,candidate,subject)
+            def reapprove(_):
+                summary=foreground_verified_text.approve(version_row,{})
+                return 'blocked',{'reason':'test_ordinary_reader_fixture','eligible':summary['autoEligible']}
+            with (patch.object(system_submitter,'principal',return_value=uid(80)),
+                  patch.object(system_submitter,'authorize',return_value=uid(81))):
+                reports=[]
+                for attempt in (1,2):
+                    with db.connect() as conn:
+                        later=source_imports.submit(conn,version,'numbered_pdf',fixturePass=attempt)
+                    self.assertTrue(source_imports.once(reapprove))
+                    with db.connect() as conn:
+                        outcome=conn.execute('SELECT outcome FROM source_import_runs WHERE id=%s',(later,)).fetchone()['outcome']
+                        self.assertEqual((outcome['eligible'],outcome['markedReadingReviewHolds']),(0,1))
+                        report=reconciliation.decorate(conn,source_appearances.report(conn,source,version))
+                        [hold]=report['entries'][0]['reviewHolds']
+                        self.assertEqual((hold['code'],hold['markedRevisionId'],hold['field']),
+                                         (reconciliation.KIND,str(placed['delivery_revision_id']),'description'))
+                        self.assertNotEqual(hold['markedEvidence']['evidenceSha256'],hold['readerEvidence']['evidenceSha256'])
+                        self.assertEqual(conn.execute('SELECT count(*) AS n FROM decisions').fetchone()['n'],1)
+                        [selected]=climb_assembly.approved_rows(conn,version,[subject])
+                        root={'id':climb,'fields':{'kind':'PROBLEM','description':placed['value']},
+                              'evidenceIds':[str(placed['delivery_revision_id'])]}
+                        candidate={'id':climb,'subjectId':subject,'records':[root],'errors':[]}
+                        pending_delivery.apply(conn,version_row,candidate,[selected])
+                        self.assertEqual(candidate['errors'],[reconciliation.KIND])
+                        projected,_=guide_observer.entry_item(report['entries'][0],[version,wire.SECTION])
+                        self.assertEqual(projected['holds'][0]['detail']['engineeringItemId'],hold['engineeringItemId'])
+                        reports.append(hold)
+                self.assertEqual(reports[0],reports[1])
+                progress=api.import_progress(UUID(source),documentId=UUID(version))
+                self.assertGreaterEqual(progress['entries'][0]['reviewHolds'][0]['ageSeconds'],0)
+                with db.connect() as conn:
+                    self.assertEqual(conn.execute("SELECT count(*) AS n FROM audit WHERE action='guide_marked.review_requested'")
+                                     .fetchone()['n'],1)
+                    conn.execute('UPDATE facts SET superseded=true WHERE value=%s',(Jsonb('Stand on the left.'),))
+                # Removing the competing projection leaves one independent
+                # agreement. It goes through the normal system revision chain.
+                self.assertEqual(foreground_verified_text.approve(version_row,{})['autoEligible'],1)
+            with db.connect() as conn:
+                report=reconciliation.decorate(conn,source_appearances.report(conn,source,version))
+                self.assertNotIn('reviewHolds',report['entries'][0])
+                self.assertIsNotNone(conn.execute('SELECT input FROM units WHERE id=%s',(reports[0]['engineeringItemId'],)).fetchone())
+                approved=climb_assembly.approved_rows(conn,version,[subject])
+                [description]=[r['payload'] for r in approved if r['payload']['field']=='description']
+                self.assertEqual((description['value'],description['uncertain'],description['previousRevisionId']),
+                                 (placed['value'],False,str(placed['delivery_revision_id'])))

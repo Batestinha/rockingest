@@ -248,25 +248,10 @@ def exact_mark(records,climb,revision,value):
                        for mark in record.get('unverified',[])) for record in records)==1
 
 
-def disagreeing_literal_sql(fact='f'):
-    """Keep an independent disagreement for review. An exact approval can supersede the mark."""
-    return f"""({fact}.field='description' AND EXISTS (
-        SELECT 1 FROM facts m JOIN source_fact_revisions p ON p.id=m.delivery_revision_id AND p.fact_id=m.id
-        JOIN decisions d ON d.fact_id=m.id AND d.fact_sha256=p.sha256 AND d.decision='approved'
-        JOIN decision_requests q ON q.id=d.request_id AND q.state='committed'
-        WHERE m.subject_key={fact}.subject_key AND m.version_id={fact}.version_id AND m.recipe='{LITERAL_RECIPE}'
-          AND NOT m.removed AND NOT m.superseded AND m.value IS DISTINCT FROM {fact}.value
-          AND NOT EXISTS(SELECT 1 FROM deliveries old WHERE old.id=q.id AND old.state='revoked')
-          AND NOT EXISTS(SELECT 1 FROM source_fact_revisions newer JOIN decisions a
-              ON a.fact_id=newer.fact_id AND a.fact_sha256=newer.sha256 AND a.decision='approved'
-              JOIN decision_requests latest ON latest.id=a.request_id AND latest.state='committed'
-              WHERE newer.observation_id=p.observation_id AND newer.revision>p.revision
-              AND NOT EXISTS(SELECT 1 FROM deliveries old WHERE old.id=latest.id AND old.state='revoked'))))"""
-
-
 def apply(db, version, candidate, rows):
     """Stamp marks and the review flag. No-op unless automatic mode is delivering doubts."""
     from .climb_proposals import CORRECTION_PENDING, UNVERIFIED_HELD
+    from . import guide_marked_reconciliation
     from .operation_modes import approves_doubts, source_automatic_sql
     literals=[row['payload'] for row in rows if marked_literal(row['payload'])
               and row['payload']['sourceSubjectId']==candidate.get('subjectId')]
@@ -280,6 +265,9 @@ def apply(db, version, candidate, rows):
     if held or any(p.get('field')!='description' or not p.get('uncertain') or
                    not exact_mark(records,candidate['id'],p['revisionId'],p['value']) for p in literals):
         errors.add(UNVERIFIED_HELD)
+    if literals and guide_marked_reconciliation.enabled() and guide_marked_reconciliation.pairs(
+            db,version['id'],[candidate['subjectId']]):
+        errors.add(guide_marked_reconciliation.KIND)
     if correction_pending(db, version['id'], candidate.get('dependencies') or []):
         errors.add(CORRECTION_PENDING)
     if errors != set(candidate.get('errors') or []):
