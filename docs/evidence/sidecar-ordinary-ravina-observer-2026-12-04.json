@@ -1,0 +1,194 @@
+{
+  "scope": "A fresh ordinary upload of the frozen Ravina sector archive and linked map for each revision. Private loopback test peers accepted source copies and staged photos. The owner fixture supplies an empty assembly snapshot. The standalone observer has only a scoped read token, its own SQLite, and the isolated reader origin.",
+  "sourceArchive": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+  "attempts": [
+    {
+      "candidate": "5f3599c8153819d32a0484a8ed3a07346feec016",
+      "editionId": "a59ecd3c-a1bd-4052-a368-2632c27033fa",
+      "guidebookClimbs": 16,
+      "realOwnerReceipts": 0,
+      "physicalParentHolds": 15,
+      "observer": {
+        "at": 1796392906,
+        "catalogIssues": [
+          {
+            "error": null,
+            "key": "b5906119-4046-4ed2-b63b-3e847e498c3a/a59ecd3c-a1bd-4052-a368-2632c27033fa",
+            "last_scan": 0,
+            "status": "edition_not_sealed"
+          }
+        ],
+        "coverage": {
+          "knownSections": 0,
+          "observedItems": 0,
+          "observedSections": 0
+        },
+        "feedIssues": [],
+        "overdue": [],
+        "overdueUnclaimed": 0,
+        "stalledOpen": 0,
+        "totals": [],
+        "secondsSinceIntake": 48.979
+      }
+    },
+    {
+      "candidate": "3e719441671be105600dfcb6c9e738d35de10ef9",
+      "editionId": "fb79a4b5-0d11-4ab7-bb08-436a45053e5a",
+      "guidebookClimbs": 16,
+      "realOwnerReceipts": 0,
+      "physicalParentHolds": 15,
+      "observer": {
+        "at": 1796393079,
+        "catalogIssues": [],
+        "coverage": {
+          "knownSections": 1,
+          "observedItems": 0,
+          "observedSections": 0
+        },
+        "feedIssues": [
+          {
+            "edition": "fb79a4b5-0d11-4ab7-bb08-436a45053e5a",
+            "error": "guide_observer_item_identity_conflict",
+            "failures": 1,
+            "last_success": null,
+            "section": "https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+            "source": "a750b8dd-1f6e-49b6-85ea-6c24e9fbaf17",
+            "status": "active"
+          }
+        ],
+        "overdue": [],
+        "overdueUnclaimed": 0,
+        "stalledOpen": 0,
+        "totals": [],
+        "secondsSinceIntake": 41.58
+      }
+    },
+    {
+      "candidate": "16d164567ca391f9585d60fd2b7bd448d9930059",
+      "editionId": "7ab72ca8-7bae-4676-9a8d-778c42eb4397",
+      "guidebookClimbs": 16,
+      "realOwnerReceipts": 0,
+      "physicalParentHolds": 15,
+      "observer": {
+        "at": 1796393314,
+        "catalogIssues": [],
+        "coverage": {
+          "knownSections": 1,
+          "observedItems": 30,
+          "observedSections": 1
+        },
+        "feedIssues": [],
+        "overdue": [],
+        "overdueUnclaimed": 0,
+        "stalledOpen": 0,
+        "totals": [
+          {
+            "count": 64,
+            "state": "open"
+          }
+        ],
+        "secondsSinceIntake": 43.311
+      }
+    }
+  ],
+  "independentReadback": {
+    "tableCellsIndependentlyMatched": 12,
+    "printedNumber": "2",
+    "grade": "6c+?",
+    "modernFullFrame": {
+      "original": [
+        3711,
+        2750
+      ],
+      "preview": [
+        1280,
+        949
+      ],
+      "meanChannelErrorOn128x95": 0.83,
+      "mirroredNegativeControlError": 65.313
+    },
+    "historicalOriginalByteIdentical": true,
+    "grantedDescriptors": 142,
+    "distinctLedgerHolds": 64,
+    "sourceHolds": {
+      "physical_rock_unresolved": 15,
+      "composite_legend_number_unlocated": 10
+    },
+    "independentCredential": {
+      "adminRejected": 403,
+      "mutationRejected": 403
+    }
+  },
+  "authenticatedEvidence": [
+    {
+      "label": "table row",
+      "number": "2",
+      "kind": "captured-dom",
+      "http": 200,
+      "seconds": 0.209,
+      "bodySha256": "d6826ddfe11ceb980096df36a9351a9b4359d90abcadcd0b52f978747fe8033d",
+      "sourceSha256": "62ae902c03b17e10604076d72643cc407a1a8c53e2f24bc6f2173601d1f1c64c",
+      "bytes": 1184,
+      "cells": [
+        "2",
+        "Ravina do Abrigo",
+        "A justa luta do bicho da fruta",
+        "6c+?",
+        "3",
+        "?",
+        "Single",
+        "Limestone",
+        "Fernando Pereira",
+        "?",
+        "Good",
+        "No"
+      ],
+      "rowCorrect": true
+    },
+    {
+      "label": "modern full-frame",
+      "number": "2",
+      "kind": "source-preview",
+      "http": 200,
+      "seconds": 0.3963,
+      "bodySha256": "e51c3d5843225bf56c97fd32e414cc37b47e1abc9e019a7840391d6b1ada7c1b",
+      "sourceSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+      "bytes": 345760,
+      "sameBytesAsOriginal": false
+    },
+    {
+      "label": "historical plate",
+      "number": "14",
+      "kind": "source-image",
+      "http": 200,
+      "seconds": 0.011,
+      "bodySha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+      "sourceSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+      "bytes": 107011,
+      "sameBytesAsOriginal": true
+    }
+  ],
+  "result": "The previously invisible 15 physical-parent holds appeared while source-wide capture was still open. One item conflict from different printed rows in the same historical legend was independently observed and corrected. The successful observer read 64 holds in 30 items.",
+  "sourceIssues": {
+    "reportedByReader": 17,
+    "observedIssueGroups": 14,
+    "reason": "Overlapping measurements of the same printed legend row share an issue identity. Diagnostics for separate readings can be retained as digests where the detail exceeds the response cap."
+  },
+  "focusedTests": {
+    "passed": 13,
+    "skipped": 0,
+    "scope": "Dedicated HTTP authority, current scoped source bytes and grounding, live partial inventories, pagination, restart, rollover and stable hold identities. The ledger-shape test used the retained ordinary Espinhaço and Ravina observations."
+  },
+  "modelCalls": 0,
+  "markedDeliveries": 0,
+  "gateEligible": false,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-ordinary-ravina-read-only-observer-2026-12-04.tar.gz",
+    "sha256": "2a3cc2b82b171b23130cfd9c72b752e2d68e82a6a6b6e325a1b598f25292005d",
+    "bytes": 518654,
+    "members": 22,
+    "memberManifestSha256": "1e8baf42fa76a77ea56542dd96eb4f20c5e0949d44d2b4a626b1bdb746f1a4cd",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}
