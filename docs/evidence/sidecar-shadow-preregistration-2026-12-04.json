@@ -1,0 +1,379 @@
+{
+  "schema": "rockingest.shadow-preregistration.v1",
+  "date": "2026-12-04",
+  "stage": "before any sidecar model attempt",
+  "sourceGenerations": {
+    "Baía": "e9d63ad3d4a69c7093a9d8768f4318c3627e9b556ac7e2fb7efaccb84e42dd6c",
+    "Cabo": "9806b607ad8cdbed0b3dd92d3e47611dc828b70be01b0c1f01e908bec1a7852b",
+    "RavinaScopedOriginalsAndMap": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca"
+  },
+  "registeredCases": 84,
+  "bySource": {
+    "Baía": 11,
+    "Espinhaço": 30,
+    "Ravina": 43
+  },
+  "comparisons": {
+    "literal": 58,
+    "contains": 3,
+    "source_omission": 2,
+    "requires_more_evidence": 5,
+    "unscorable": 16
+  },
+  "byKind": [
+    {
+      "source": "Baía",
+      "cohort": "explicit_source_omission",
+      "kind": "printed_name",
+      "comparison": "source_omission",
+      "total": 2
+    },
+    {
+      "source": "Baía",
+      "cohort": "sampled_received",
+      "kind": "printed_description",
+      "comparison": "contains",
+      "total": 3
+    },
+    {
+      "source": "Baía",
+      "cohort": "sampled_received",
+      "kind": "printed_grade",
+      "comparison": "literal",
+      "total": 3
+    },
+    {
+      "source": "Baía",
+      "cohort": "sampled_received",
+      "kind": "printed_name",
+      "comparison": "literal",
+      "total": 3
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "parked",
+      "kind": "physical_rock",
+      "comparison": "requires_more_evidence",
+      "total": 4
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "parked",
+      "kind": "source_line_extent",
+      "comparison": "literal",
+      "total": 3
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "received_appearance",
+      "kind": "source_line_extent",
+      "comparison": "literal",
+      "total": 3
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "received_attachment",
+      "kind": "documentary_attachment",
+      "comparison": "literal",
+      "total": 12
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "sampled_received",
+      "kind": "printed_grade",
+      "comparison": "literal",
+      "total": 2
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "sampled_received",
+      "kind": "printed_style",
+      "comparison": "literal",
+      "total": 2
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "sampled_received",
+      "kind": "printed_type",
+      "comparison": "literal",
+      "total": 2
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "unassigned_documentary_photo",
+      "kind": "documentary_attachment",
+      "comparison": "requires_more_evidence",
+      "total": 1
+    },
+    {
+      "source": "Espinhaço",
+      "cohort": "unassigned_documentary_photo",
+      "kind": "documentary_attachment",
+      "comparison": "unscorable",
+      "total": 1
+    },
+    {
+      "source": "Ravina",
+      "cohort": "conflicting_printed_editions",
+      "kind": "historical_key_row",
+      "comparison": "literal",
+      "total": 3
+    },
+    {
+      "source": "Ravina",
+      "cohort": "independently_measured_face",
+      "kind": "photo_panel_name",
+      "comparison": "literal",
+      "total": 4
+    },
+    {
+      "source": "Ravina",
+      "cohort": "parked",
+      "kind": "physical_rock",
+      "comparison": "unscorable",
+      "total": 15
+    },
+    {
+      "source": "Ravina",
+      "cohort": "parked_source_field",
+      "kind": "caption_name",
+      "comparison": "literal",
+      "total": 16
+    },
+    {
+      "source": "Ravina",
+      "cohort": "parked_source_field",
+      "kind": "printed_grade",
+      "comparison": "literal",
+      "total": 2
+    },
+    {
+      "source": "Ravina",
+      "cohort": "parked_source_field",
+      "kind": "printed_type",
+      "comparison": "literal",
+      "total": 2
+    },
+    {
+      "source": "Ravina",
+      "cohort": "reader_catch_up_control",
+      "kind": "physical_rock",
+      "comparison": "literal",
+      "total": 1
+    }
+  ],
+  "sourceTables": {
+    "Espinhaço": {
+      "en": {
+        "original": "01949ee6b849a91c864e7e7bbcee58eced597a31b3bd2b219007d928804b2b07",
+        "assembled": "df6132ed61f72daa402b2a550787fddcc02a029f0ada8e6340c973b898bd85cb",
+        "firstPageRows": 10,
+        "columns": [
+          "#",
+          "Sub Sector",
+          "Route Name",
+          "Grade",
+          "Quality",
+          "Style",
+          "Type",
+          "Rock Type",
+          "Opened by",
+          "Date",
+          "Bolt Conditions",
+          "Rebolted"
+        ],
+        "rows": 101,
+        "cells": 1212
+      },
+      "pt": {
+        "original": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2",
+        "assembled": "fdb1539d454666ae4cf784dae4ac83683c4bf9944b70287b74991be6de79ff8b",
+        "firstPageRows": 10,
+        "columns": [
+          "#",
+          "Sub Sector",
+          "Route Name",
+          "Grade",
+          "Quality",
+          "Style",
+          "Type",
+          "Rock Type",
+          "Opened by",
+          "Date",
+          "Bolt Conditions",
+          "Rebolted"
+        ],
+        "rows": 101,
+        "cells": 1212
+      }
+    },
+    "Ravina": {
+      "en": {
+        "original": "ec94e4bfd86a6d6fca41b0ed6bab02cad8344e19d5c1afcaaf79c42c52dffcc5",
+        "assembled": "cd902de809a5e0aff79013cb2d92c4c4264694a0e021bcacc776415e7f49b0d1",
+        "firstPageRows": 10,
+        "columns": [
+          "#",
+          "Sub Sector",
+          "Route Name",
+          "Grade",
+          "Quality",
+          "Style",
+          "Type",
+          "Rock Type",
+          "Opened by",
+          "Date",
+          "Bolt Conditions",
+          "Rebolted"
+        ],
+        "rows": 16,
+        "cells": 192
+      },
+      "pt": {
+        "original": "62ae902c03b17e10604076d72643cc407a1a8c53e2f24bc6f2173601d1f1c64c",
+        "assembled": "a658639338fe694823b5647d68b8a475edf4086fe2c2eb557b41928faffbc491",
+        "firstPageRows": 10,
+        "columns": [
+          "#",
+          "Sub Sector",
+          "Route Name",
+          "Grade",
+          "Quality",
+          "Style",
+          "Type",
+          "Rock Type",
+          "Opened by",
+          "Date",
+          "Bolt Conditions",
+          "Rebolted"
+        ],
+        "rows": 16,
+        "cells": 192
+      }
+    }
+  },
+  "receiverTableComparison": {
+    "tableRows": 101,
+    "receivedRows": 88,
+    "printedCells": 1212,
+    "dispositions": {
+      "mapped": 968,
+      "explicit_omission": 22,
+      "source_placeholder": 47,
+      "parked": 156,
+      "source_reports_unknown": 11,
+      "source_placeholder_as_printed": 8
+    },
+    "independentPage": "23570a434e577f0db9aefa6a9a7194950afb197a006babf3cbe40b376e80c0b2"
+  },
+  "independentControls": {
+    "lostStyle": [
+      [
+        "Sector Perdido",
+        "2",
+        "Style",
+        "unaccounted"
+      ]
+    ],
+    "inventedPositiveEquipment": [
+      [
+        "Espinhaço",
+        "20",
+        "Bolt Conditions",
+        "requires_review"
+      ]
+    ],
+    "omittedRow": [
+      [
+        "Sector Perdido",
+        "2",
+        "#",
+        "missing_inventory"
+      ],
+      [
+        "Sector Perdido",
+        "2",
+        "Sub Sector",
+        "missing_inventory"
+      ],
+      [
+        "Sector Perdido",
+        "2",
+        "Route Name",
+        "missing_inventory"
+      ],
+      [
+        "Sector Perdido",
+        "2",
+        "Grade",
+        "missing_inventory"
+      ],
+      [
+        "Sector Perdido",
+        "2",
+        "Quality",
+        "missing_inventory"
+      ],
+      [
+        "Sector Perdido",
+        "2",
+        "Style",
+        "missing_inventory"
+      ],
+      [
+        "Sector Perdido",
+        "2",
+        "Type",
+        "missing_inventory"
+      ],
+      [
+        "Sector Perdido",
+        "2",
+        "Rock Type",
+        "missing_inventory"
+      ],
+      [
+        "Sector Perdido",
+        "2",
+        "Opened by",
+        "missing_inventory"
+      ],
+      [
+        "Sector Perdido",
+        "2",
+        "Date",
+        "missing_inventory"
+      ],
+      [
+        "Sector Perdido",
+        "2",
+        "Bolt Conditions",
+        "missing_inventory"
+      ],
+      [
+        "Sector Perdido",
+        "2",
+        "Rebolted",
+        "missing_inventory"
+      ]
+    ]
+  },
+  "limitations": [
+    "The scoped Ravina replay retained 15 physical-parent holds. An independently established parent is missing for these climbs. Log any proposed assignments for independent review before scoring.",
+    "Plate 33 has a different inflection of the climb title. The frozen independent documentary reference leaves this attachment unconfirmed.",
+    "Extent is a source reading. A correct extent does not verify a line against the pixels. The ordinary geometry verifier and receiver check remain mandatory.",
+    "A source-supported omission requires an explicit grounded reading. An abstention does not establish an omission. No abstention clears a hold.",
+    "Table readback checks printed fields and joins the source number to the actual recipient. Full physical containment, per-photo visual numbering, map, pixel geometry and app presentation use independent checks. Thirteen actual table rows had no receiver receipt, and the 102nd climb appears only in a photo legend."
+  ],
+  "modelAttempts": 0,
+  "accuracy": null,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-independent-sidecar-shadow-preregistration-v1-2026-12-04.tar.gz",
+    "sha256": "f53a94aeefe0743f164230eb39964fc4bc14030e263b32ad59d7c43afc908e2e",
+    "bytes": 33576,
+    "members": 7,
+    "memberManifestSha256": "a86e27786359d0c6396287e3e6d9a0e71ae262efd002c5939b678433e66ec27c",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}

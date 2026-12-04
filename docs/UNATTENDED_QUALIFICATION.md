@@ -31,6 +31,15 @@ reference. Confirm marked readings on both application surfaces before enabling
 the delivery stage. A climb received with a pending source-provided line still
 awaits full verification.
 
+The first read-only shadow cohort froze 84 cases before any sidecar model call.
+It includes 11 Baía controls, 30 Espinhaço readings and 43 Ravina readings.
+Sixteen cases have no independent answer for the requested claim. Keep those
+visible and report the evidence an independent reviewer would need. The
+private checker also matched every non-placeholder table field or documented
+source omission across the 88 received Espinhaço rows. Thirteen more printed
+rows were parked, and one additional climb appears only in a photo legend.
+[Shadow cohort and independent table readback](evidence/sidecar-shadow-preregistration-2026-12-04.json).
+
 On 4 December the retained Espinhaço edition reached **88 of 102 guidebook
 receipts** after ordinary URL submission. Moedinhas 5 received its first owner
 revision. Its lines on photos 9 and 10 passed source tracing. Photo 11 retained
