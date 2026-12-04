@@ -13,12 +13,13 @@ from rockingest_engine.web_sector_reading import published_pitch_links, publishe
 def captured(archive, record, *, frozen_only=False):
     if frozen_only:
         from rockingest_engine.website_sector_capture import frozen_page
-        previous = frozen_page(archive, record)
-    else:
-        previous = json.loads(archive.read("sha256/" + record["inventory"]))
-    for sha in filter(None, (record["inventory"], previous["originalSha256"], previous.get("assembledHtmlSha256"))):
-        if blobs.put(archive.read("sha256/" + sha)) != sha:
-            raise ValueError("Mismatched archive member")
+        inventory, data = frozen_page(archive, record)
+        stage_originals(archive, record, inventory)
+        inventory["datasetRows"] = published_rows(data)
+        inventory["datasetPitchLinks"] = published_pitch_links(data, inventory["url"])
+        return inventory
+    previous = json.loads(archive.read("sha256/" + record["inventory"]))
+    stage_originals(archive, record, previous)
     inventory = web_documents.capture_page({"url": record["url"], "blob": previous["originalSha256"]},
                                            prior_inventory=record["inventory"])["inventory"]
     data = []
@@ -31,6 +32,18 @@ def captured(archive, record, *, frozen_only=False):
     inventory["datasetRows"] = published_rows(data)
     inventory["datasetPitchLinks"] = published_pitch_links(data, inventory["url"])
     return inventory
+
+
+def stage_originals(archive, record, previous):
+    for sha in filter(None, (record["inventory"], previous["originalSha256"], previous.get("assembledHtmlSha256"))):
+        if blobs.put(archive.read("sha256/" + sha)) != sha:
+            raise ValueError("Mismatched archive member")
+
+
+def with_trusted_catalogue(page):
+    if page.get('frozenCatalogueUsable',True):
+        return page
+    return {**page, 'blocks':[b for b in page['blocks'] if b['kind']!='row']}
 
 
 def main():

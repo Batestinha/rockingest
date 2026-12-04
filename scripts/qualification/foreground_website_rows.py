@@ -23,7 +23,7 @@ from rockingest_engine.delivery import owner_deliveries_paused
 from rockingest_engine.web_sector_reading import described_rocks, normalized, place_name, published_restrictions, read_sector
 from foreground_delivery import deliver, reconcile_deliveries
 from foreground_verified_text import approve, persist, register_entities
-from read_sector_website import captured
+from read_sector_website import captured, with_trusted_catalogue
 from read_website_photos import body
 from website_photo_sources import checked_plates, composite_fields, matched_views, register_photo, visual_fields
 from website_cross_view_wall import cleaning_input, recover_cross_view_walls, visual_fields as wall_fields
@@ -506,6 +506,8 @@ def delivery_photos(db, version, assets, preparations, checked_drawings):
 
 
 def run(args):
+    from rockingest_engine import website_sector_capture
+
     target = urlsplit(args.sector_url)
     base = f"{target.scheme}://{target.netloc.removeprefix('www.')}/"
     receipt = json.loads(args.copy_receipt.read_bytes())
@@ -525,12 +527,22 @@ def run(args):
                     urlsplit(r["url"]).netloc == target.netloc and urlsplit(r["url"]).path in (target.path, "/en"+target.path))]
         docs = [(i, captured(archive, r, frozen_only=True) if frozen_only else captured(archive,r)) for i, r in records]
         overview_paths = {v for path in args.overview_path for v in (path,"/en"+path)}
-        overviews = [(i,captured(archive,r)) for i,r in enumerate(manifest["documents"],1)
-                     if not r.get("alias") and urlsplit(r["url"]).netloc == target.netloc
-                     and urlsplit(r["url"]).path in overview_paths]
+        overviews, overview_holds = [], []
+        for i,r in enumerate(manifest['documents'],1):
+            if r.get('alias') or urlsplit(r['url']).netloc!=target.netloc or urlsplit(r['url']).path not in overview_paths:
+                continue
+            try:
+                overview = captured(archive,r,frozen_only=frozen_only)
+            except website_sector_capture.FrozenPageError as error:
+                overview_holds.append(error.details)
+                continue
+            overview_holds.extend(overview.get('frozenCaptureHolds',()))
+            overviews.append((i,overview))
     if not docs:
         raise ValueError("No sector pages found")
-    readings = read_sector([d for _, d in docs], [d for _, d in overviews])
+    readings = read_sector([with_trusted_catalogue(d) for _,d in docs],
+                           [with_trusted_catalogue(d) for _,d in overviews])
+    readings['unresolvedLegends'].extend(overview_holds)
     from website_linked_pitches import read_linked_pitches
     linked_pitch_layouts = {}
     with ZipFile(blobs.path(args.sha256)) as archive:
@@ -561,7 +573,6 @@ def run(args):
     capture_scope = None
     sector_subject_id = None
     if frozen_only:
-        from rockingest_engine import website_sector_capture
         with ZipFile(blobs.path(args.sha256)) as archive, (
                 ZipFile(linked_map) if checked_map and map_attachments else nullcontext()) as map_bundle:
             capture_scope = website_sector_capture.build(archive,manifest,version,args.sector_url,docs,checked_map,
