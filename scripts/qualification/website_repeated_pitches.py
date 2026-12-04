@@ -190,7 +190,105 @@ def complete_grade(rgb, word):
     return None
 
 
-def stroke_words(rgb, paths, words, radius):
+def stroke_word_distance(path, box, radius):
+    lo,hi = box
+    delta = np.maximum(0,np.maximum(lo-path,path-hi))
+    gaps = np.linalg.norm(delta,axis=1)
+    at = int(gaps.argmin())
+    if min(np.linalg.norm(path[at]-path[0]),np.linalg.norm(path[at]-path[-1]))<radius:
+        return None
+    center = np.linalg.norm(path[at]-(lo+hi)/2)
+    if gaps[at]<=.5*radius and center<=1.85*radius:
+        return float(gaps[at]+.25*center)
+    return None
+
+
+def isolated_grade(rgb, box):
+    """Re-read complete, separate source glyphs without a grade whitelist."""
+    x,y,end,bottom = box
+    em = bottom-y
+    if not (8<=em<=108 and .59*em<=end-x<=2.95*em):
+        return None
+    patch = rgb[y:bottom,x:end]
+    light = patch.min(axis=2)
+    neutral = np.ptp(patch,axis=2)<37
+    reads = []
+    for level,mode in ((191,"7"),(205,"13")):
+        pale = ((light>=level)&neutral).astype(np.uint8)
+        _,ids,stats,_ = cv2.connectedComponentsWithStats(pale)
+        parts = sorted((tuple(bounds),i) for i,bounds in enumerate(stats[1:],1)
+                       if bounds[4]>=.017*em**2 and bounds[3]>=.10*em)
+        if not 2<=len(parts)<=3:
+            return None
+        glyphs = np.array([bounds[:4] for bounds,_ in parts])
+        xx,yy,width,height = glyphs.T
+        gap = xx[1:]-(xx+width)[:-1]
+        if (min(gap)<0 or max(gap)>.39*em or width.min()<.12*em or width.max()>1.1*em or
+                height[0]<.77*em or height[1]<.41*em or abs((yy+height)[0]-(yy+height)[1])>.19*em):
+            return None
+        mask = np.isin(ids,[i for _,i in parts]).astype(np.uint8)
+        cols = max(1,round(54*mask.shape[1]/mask.shape[0]))
+        field = cv2.resize((1-mask)*255,(cols,54),interpolation=cv2.INTER_CUBIC)
+        field = cv2.copyMakeBorder(field,12,12,12,12,cv2.BORDER_CONSTANT,value=255)
+        try:
+            call = subprocess.run(["tesseract","stdin","stdout","--psm",mode],input=cv2.imencode(".png",field)[1].tobytes(),
+                                  capture_output=True,check=True,timeout=10)
+        except (subprocess.TimeoutExpired,subprocess.CalledProcessError):
+            return None
+        text = call.stdout.decode().strip()
+        if len(text)!=len(parts) or not re.fullmatch(r"[1-9][abc][+-]?",text,re.I):
+            return None
+        if ((text.endswith("+") and not .35*em<=height[-1]<=.90*em) or
+                (text.endswith("-") and height[-1]>.31*em)):
+            return None
+        reads.append(text)
+    if reads[0].casefold()==reads[1].casefold():
+        return reads
+    return None
+
+
+def grade_recheck(rgb, words):
+    """Hold alternative readings on a stroke unless one original word can be isolated."""
+    scales = np.tile(rgb.shape[1::-1],2)
+    raw = [(word,box,np.rint(np.asarray(word["box"])*scales).astype(int)) for word,box in words
+           if not word.get("recognized")]
+    suffixes = [(w,b,p) for w,b,p in raw if w["text"] in ("+","-")]
+    candidates = []
+    for word,box,pixels in raw:
+        if word["text"] in ("+","-"):
+            continue
+        em = pixels[3]-pixels[1]
+        nearby = [(w,b,p) for w,b,p in suffixes if 0<=p[0]-pixels[2]<=.43*em and
+                  abs((p[1]+p[3]-pixels[1]-pixels[3])/2)<=.23*em and p[1]>=pixels[1]-.12*em]
+        if len(nearby)>1:
+            continue
+        fragments = [word["text"]]
+        if nearby:
+            [(suffix,part,bounds)] = nearby
+            box = np.array([np.minimum(box[0],part[0]),np.maximum(box[1],part[1])])
+            pixels = np.r_[np.minimum(pixels[:2],bounds[:2]),np.maximum(pixels[2:],bounds[2:])]
+            fragments.append(suffix["text"])
+        if 8<=em<=108 and .59*em<=pixels[2]-pixels[0]<=2.95*em:
+            candidates.append((box,tuple(pixels),fragments))
+    checked = {}
+
+    def recheck(path,radius):
+        nearby = [(pixels,fragments) for box,pixels,fragments in candidates
+                  if stroke_word_distance(path,box,radius) is not None]
+        if not nearby or len(nearby)>4 or len(set(checked).union(p for p,_ in nearby))>12:
+            return None
+        results = []
+        for pixels,fragments in nearby:
+            if pixels not in checked:
+                checked[pixels] = isolated_grade(rgb,pixels)
+            if (reads:=checked[pixels]) and (len(fragments)==1 or len(reads[0])==3):
+                results.append({"grade":reads[0],"box":(np.array(pixels)/scales).tolist(),
+                                "isolatedReadings":reads,"batchFragments":fragments})
+        return results[0] if len(results)==1 else None
+    return recheck
+
+
+def stroke_words(rgb, paths, words, radius, *, recheck=None):
     """Retain independently recognized words on each leg without consulting the catalogue grade."""
     witnesses = []
     for path in paths:
@@ -200,22 +298,16 @@ def stroke_words(rgb, paths, words, radius):
             partial = not grade and re.fullmatch(r"[3-9]",word["text"])
             if not (grade or partial):
                 continue
-            lo,hi = box
-            delta = np.maximum(0,np.maximum(lo-path,path-hi))
-            gaps = np.linalg.norm(delta,axis=1)
-            at = int(gaps.argmin())
-            if min(np.linalg.norm(path[at]-path[0]),np.linalg.norm(path[at]-path[-1]))<radius:
-                continue
-            center = np.linalg.norm(path[at]-(lo+hi)/2)
-            if gaps[at]<=.5*radius and center<=1.85*radius:
-                found.append((float(gaps[at]+.25*center),word,grade))
+            if (distance:=stroke_word_distance(path,box,radius)) is not None:
+                found.append((distance,word,grade))
         found.sort(key=lambda pair: pair[0])
         selected = [(word,grade) for gap,word,grade in found if gap<=found[0][0]+.22*radius] if found else []
         if len(selected)==1:
             [(word,grade)] = selected
-            witnesses.append({"grade":word["text"],"box":word["box"]} if grade else complete_grade(rgb,word))
+            reading = {"grade":word["text"],"box":word["box"]} if grade else complete_grade(rgb,word)
+            witnesses.append(reading if reading or recheck is None else recheck(path,radius))
         else:
-            witnesses.append(None)
+            witnesses.append(recheck(path,radius) if not selected and recheck else None)
     return witnesses
 
 

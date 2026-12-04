@@ -8,7 +8,7 @@ from numbered_web_photo import verified_number
 from website_panorama import GRADE, source_ink
 from website_pitch_topo import ink_graph, segment_options, simplified
 from website_printed_grades import grade_key
-from website_repeated_pitches import arc, at_arc, clean_ascent, direct_leg, direction, stroke_words
+from website_repeated_pitches import arc, at_arc, clean_ascent, direct_leg, direction, grade_recheck, stroke_words
 
 
 RECIPE = "numbered-station-span-v1"
@@ -111,11 +111,17 @@ def read_span(rgb, reading, numeral, other_marks, legend_grade, original_sha):
                 if through_directions(bottom,top,local_radius)]
     if not possible:
         return None,"station_span_ink_through_numeral_unverified",evidence
-    candidates = []
-    for start,end,path in possible:
-        [word] = stroke_words(rgb,[path],graded,local_radius)
-        if word and grade_key(word["grade"]).casefold()==grade_key(legend_grade).casefold():
-            candidates.append((start,end,path,word))
+    expected = grade_key(legend_grade).casefold()
+
+    def matches(recheck=None):
+        candidates = []
+        for start,end,path in possible:
+            [word] = stroke_words(rgb,[path],graded,local_radius,recheck=recheck)
+            if word and grade_key(word["grade"]).casefold()==expected:
+                candidates.append((start,end,path,word))
+        return candidates
+
+    candidates = matches() or matches(grade_recheck(rgb,words))
     if not candidates:
         return None,"station_span_printed_grade_unbound",evidence
     if len(candidates)!=1:
