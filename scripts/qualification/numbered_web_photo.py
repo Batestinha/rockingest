@@ -102,6 +102,18 @@ def topology_digit(bitmap):
     return None
 
 
+def flagged_one(glyph):
+    """Recognize a narrow upright 1 with a flag and a baseless vertical stem."""
+    h, w = glyph.shape
+    if not .20 <= w/h <= .61:
+        return False
+    bottom = glyph[round(.44*h):round(.94*h)]
+    yy, xx = np.nonzero(bottom)
+    return bool(len(yy) and xx.max()-xx.min()+1 <= .73*w and xx.min() >= .22*w
+                and bottom.sum(axis=0).max() >= .91*bottom.shape[0]
+                and np.any(glyph[:round(.42*h), :max(1,round(.24*w))]))
+
+
 def read_disc(ink, digit_reader=read_digit):
     if ink is None:
         return None
@@ -123,15 +135,8 @@ def read_disc(ink, digit_reader=read_digit):
         else:
             glyph = labels[top:top+h, left:left+w] == i
             match = digit_reader(glyph)
-            if h >= .72*r and .20 <= w/h <= .61:
-                # A sans-serif 1 with a flag but no base is narrower than the
-                # PDF font templates. Its lower stroke stays straight.
-                bottom = glyph[round(.44*h):round(.94*h)]
-                yy, xx = np.nonzero(bottom)
-                if (len(yy) and xx.max()-xx.min()+1 <= .73*w and xx.min() >= .22*w
-                        and bottom.sum(axis=0).max() >= .91*bottom.shape[0]
-                        and np.any(glyph[:round(.42*h), :max(1,round(.24*w))])):
-                    match = "1", .9
+            if h >= .72*r and flagged_one(glyph):
+                match = "1", .9
             if not match:
                 return None
             digits.append(match[0])

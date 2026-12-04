@@ -4,6 +4,7 @@ from io import BytesIO
 import json
 from os import environ
 from pathlib import Path
+from time import monotonic
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -11,15 +12,18 @@ from zipfile import ZipFile
 
 import cv2
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
+import numbered_photo_lines
+from numbered_web_photo import shape_templates
 from rockingest_engine.climb_assets import source_photo_jpeg
 from website_clean_photo import clean
-from website_disc_occlusion import matching_rims, photographed_free_grade
+from website_disc_occlusion import confirm_foreign_label, matching_rims, photographed_free_grade
 from website_entry_inventory import inventory_rows, record_traces
 from website_named_exit import cited_family, refine_named_exits
 from website_photo_sources import matched_views, visual_fields
 from website_pitch_records import stage
+from website_swatch_numbers import glyph_atlas
 
 
 class DiscOcclusionTests(unittest.TestCase):
@@ -66,13 +70,144 @@ class DiscOcclusionTests(unittest.TestCase):
                 result=photographed_free_grade(rgb,route,printing,21,'A2')
                 self.assertEqual((result or {}).get('grade'),expected)
 
+    def test_medium_ocr_needs_a_separately_measured_numeric_word(self):
+        # Use the same portable font specimens as the installed reader, including
+        # on Fedora where DejaVu lives outside the packaged path.
+        options=[Path('/usr/share/fonts/truetype/dejavu'),Path('/usr/share/fonts/dejavu-sans-fonts')]
+        if ORIGINALS:
+            options.append(Path(ORIGINALS)/'receiver-fonts')
+        fonts=next((path for path in options if (path/'DejaVuSans-Bold.ttf').exists()),None)
+        if fonts is None:
+            self.skipTest('requires DejaVu numeral templates')
+        font=ImageFont.truetype(str(fonts/'DejaVuSans-Bold.ttf'),32)
+        sheet=Image.new('RGB',(480,128),(100,102,105))
+        draw=ImageDraw.Draw(sheet)
+        marks=[]
+        for (x,y),label in zip(((68,64),(159,62),(267,64),(377,66)),('62','26','43','79'),strict=True):
+            draw.ellipse((x-30,y-30,x+30,y+30),fill=(156,51,17))
+            draw.text((x,y),label,font=font,anchor='mm',fill=(245,244,243))
+            marks.append(dict(x=x/480,y=y/128,label=label,radiusPixels=30,
+                              ocr=label,glyph=label,ocrConfidence=96,glyphScore=.99))
+        rgb=np.asarray(sheet)
+        atlas=glyph_atlas(rgb,marks[1:])
+        self.addCleanup(shape_templates.cache_clear)
+        shape_templates.cache_clear()
+        with patch.object(numbered_photo_lines,'Path',return_value=fonts):
+            for expected,reading,confidence,specimens,accepted in (
+                ('62','62',63,atlas,True),
+                ('62','62',63,{},False),
+                ('62','62',54,atlas,False),
+                ('62','6Z',71,atlas,False),
+                ('26','26',67,atlas,False),
+            ):
+                with self.subTest(expected=expected,reading=reading,confidence=confidence,atlas=bool(specimens)), \
+                        patch('website_disc_occlusion.words',return_value=[{'text':reading,'confidence':confidence}]):
+                    result=confirm_foreign_label(rgb,[68,64],30,specimens,expected,monotonic()+8)
+                    self.assertEqual(bool(result),accepted)
+                    if accepted:
+                        self.assertEqual(result[-1]['method'],'constrained_native_digits')
+                        self.assertEqual({vote['label'] for vote in result[-1]['measurements']},{'62'})
+
 
 ORIGINALS=environ.get('ROCKINGEST_NAMED_EXIT_ORIGINALS')
 ARCHIVE=environ.get('ROCKINGEST_NAMED_EXIT_ARCHIVE')
+INSTALLED_OCR=environ.get('ROCKINGEST_COMPANION_RUNTIME_OBSERVATIONS')
 
 
 @unittest.skipUnless(ORIGINALS and ARCHIVE,'requires two publisher photographs and the registered archive')
 class ArchivedDiscOcclusionTests(unittest.TestCase):
+    @unittest.skipUnless(INSTALLED_OCR,'requires signed-source OCR observations from the installed worker')
+    def test_installed_ocr_disagreement_and_definitive_conflict_through_registered_plates(self):
+        cv2.setNumThreads(1)
+        root,observations=Path(ORIGINALS),Path(INSTALLED_OCR)
+        entries=json.loads((root/'sector-rows.json').read_bytes())['tableClimbs']
+        readings={slot:json.loads((observations/f'refined-url-{slot}.json').read_bytes()) for slot in (6,7)}
+        images={}
+        for slot,reading in readings.items():
+            raw=(root/f'main-{slot}.jpg').read_bytes()
+            self.assertEqual(sha256(raw).hexdigest(),reading['originalSha256'])
+            with Image.open(BytesIO(raw)) as original:
+                images[slot]=np.asarray(original.convert('RGB'))
+        recorded=json.loads((observations/'installed-disc-predictions.json').read_bytes())['comparison']['tiles']
+        # The installed comparison covers nine rasters. Treat the unmeasured
+        # tenth raster as absent evidence in this controlled replay.
+        unreported='3a8689150ba3d467083479be1ff68070077dbc40c3dc4e85c362dad69a5d321b'
+        installed={item['inputSha256']:item['installed'] for item in recorded}
+        first=next(item['inputSha256'] for item in recorded if (item['slot'],item['sequence'])==(6,0))
+        variant=next(row for row in entries if (row['place'],row['label'])==('Espinhaço','15.a'))
+        primary=variant['table'][0]['citation']['sourceUrl']
+        self.addCleanup(shape_templates.cache_clear)
+        shape_templates.cache_clear()
+        for contradictory in (False,True):
+            with self.subTest(contradictory=contradictory):
+                def words(tile,psm,lang,*,timeout):
+                    self.assertEqual((psm,lang),(7,'eng'))
+                    key=sha256(cv2.imencode('.png',tile)[1].tobytes()).hexdigest()
+                    source=([('18',90)] if contradictory and key==first else [] if key==unreported else installed[key])
+                    return [{'text':text,'confidence':confidence} for text,confidence in source]
+
+                plates={slot:{'reading':deepcopy(reading),'gallery':{'caption':reading['caption'],'slug':reading['slug']}}
+                        for slot,reading in readings.items()}
+                with patch.object(numbered_photo_lines,'Path',return_value=root/'receiver-fonts'), \
+                        patch('website_disc_occlusion.words',side_effect=words):
+                    self.assertEqual(refine_named_exits(entries,plates,images.__getitem__),[6,7])
+                views=matched_views(variant,plates,primary,{'pt','en'})
+                self.assertEqual([slot for slot,_,_ in views],[] if contradictory else [6,7])
+                for slot,plate in plates.items():
+                    source=plate['reading']
+                    self.assertEqual([line for line in source['lines'] if line['label']!='15.a'],readings[slot]['lines'])
+                    if not contradictory:
+                        route,=[line for line in source['lines'] if line['label']=='15.a']
+                        proof=route['namedExitProof']
+                        self.assertEqual(len(proof['pitchObservations']),3)
+                        words=proof['middlePitchOcclusion']['opticalObservations']
+                        self.assertEqual(any(word.get('method')=='constrained_native_digits' for word in words),slot==6)
+                if contradictory:
+                    rows=inventory_rows({'tableClimbs':[variant],'legendOnlyReadings':[]},primary)
+                    with patch('website_entry_inventory.source_appearances.trace',return_value='trace') as recorded_trace:
+                        record_traces(None,'edition',rows,plates,{}, {(variant['place'],variant['label'],variant['name']):'subject'})
+                    view=next(view for view in rows[0]['appearances'] if view['slot']==6)
+                    trace,=[call.args for call in recorded_trace.call_args_list if call.args[3]['slot']==6]
+                    self.assertIsNone(trace[4])
+                    self.assertEqual(trace[5],view['issues'])
+                    issue=next(issue for issue in view['issues'] if issue['code']=='named_exit_foreign_disc_number_unverified')
+                    self.assertEqual(issue['originalSha256'],readings[6]['originalSha256'])
+                    self.assertEqual(issue['foreignDiscCompanion']['label'],'15')
+                    failure,=issue['foreignDiscOpticalHolds']
+                    self.assertEqual(failure['reason'],'conflicting_numeric_reading')
+                    self.assertIn('18',{word['ocr'] for word in failure['opticalObservations']})
+
+    @unittest.skipUnless(INSTALLED_OCR,'requires the retained native companion crop')
+    def test_real_alternate_numbers_and_native_damage(self):
+        cv2.setNumThreads(1)
+        root,observations=Path(ORIGINALS),Path(INSTALLED_OCR)
+        reading=json.loads((observations/'refined-url-6.json').read_bytes())
+        centre_data=json.loads((observations/'foreign-disc-refined-url.json').read_bytes())['ocr'][0]
+        self.assertEqual(sha256((root/'main-6.jpg').read_bytes()).hexdigest(),reading['originalSha256'])
+        with Image.open(root/'main-6.jpg') as original:
+            rgb=np.asarray(original.convert('RGB'))
+        self.addCleanup(shape_templates.cache_clear)
+        shape_templates.cache_clear()
+        with patch.object(numbered_photo_lines,'Path',return_value=root/'receiver-fonts'):
+            for label in ('18','28'):
+                mark=next(mark for mark in reading['marks'] if mark['label']==label)
+                atlas=glyph_atlas(rgb,[item for item in reading['marks'] if item is not mark])
+                centre=np.rint(np.array([mark['x'],mark['y']])*reading['pixels']).astype(int).tolist()
+                for expected,reading_word in ((label,label),('15',label),('15','15')):
+                    with self.subTest(label=label,expected=expected,reading=reading_word), \
+                            patch('website_disc_occlusion.words',return_value=[{'text':reading_word,'confidence':63}]):
+                        result=confirm_foreign_label(rgb,centre,mark['radiusPixels'],atlas,expected,monotonic()+8)
+                        self.assertEqual(bool(result),expected==label)
+                        if result:
+                            self.assertEqual(result[-1]['label'],label)
+            atlas=glyph_atlas(rgb,reading['marks'])
+            x,y=centre_data['centre']
+            radius=centre_data['radius']
+            crop=rgb[y-radius:y+radius+1,x-radius:x+radius+1].copy()
+            for damaged in (np.rot90(crop),np.full_like(crop,crop[radius//2,radius])):
+                with patch('website_disc_occlusion.words',return_value=[{'text':'15','confidence':63}]):
+                    self.assertIsNone(confirm_foreign_label(damaged,[radius,radius],radius,atlas,'15',monotonic()+8))
+
     def test_three_pitches_through_the_real_printed_companion_disc(self):
         cv2.setNumThreads(1)
         root=Path(ORIGINALS)

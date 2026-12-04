@@ -5,6 +5,7 @@ from time import monotonic
 import cv2
 import numpy as np
 
+from numbered_web_photo import flagged_one, topology_digit
 from website_description_sheets import words
 from website_panorama import paint_core
 from website_plate_evidence import type_read
@@ -58,12 +59,35 @@ def matching_rims(rgb, swatch, centre, radius):
     return [{"rim":(p+position).round(2).tolist(),"outward":(q+position).round(2).tolist()} for p,q,_ in (lower,upper)]
 
 
-def confirm_foreign_label(rgb, centre, radius, atlas, label, deadline):
+def measured_digits(parts):
+    """Read segmented glyphs without the photograph's atlas or an expected label."""
+    measurements=[]
+    for part in parts:
+        if flagged_one(part):
+            measurements.append({"digit":"1","method":"flagged_stem"})
+        elif match:=topology_digit(part):
+            digit,score=match
+            measurements.append({"digit":digit,"method":"contour_and_counters","score":score})
+        else:
+            return None
+    return "".join(item["digit"] for item in measurements),measurements
+
+
+def confirm_foreign_label(rgb, centre, radius, atlas, label, deadline, *, hold=None):
     readings=[]
+    measured=[]
+    votes=[]
     for threshold,ink,parts in bitmap_crops(rgb,*centre,radius):
         shape=shape_read(parts,atlas)
         if not shape or shape[1]<.78:
             continue
+        independent=measured_digits(parts)
+        specimen=shape_read(parts,atlas,use_topology=False)
+        if independent:
+            number,glyphs=independent
+            votes.append(number)
+            if specimen and specimen[0]==number:
+                measured.append({"threshold":threshold,"label":number,"atlasScore":specimen[1],"glyphs":glyphs})
         ys,xs=np.where(ink)
         crop=ink[ys.min():ys.max()+1,xs.min():xs.max()+1]
         tile=cv2.resize((1-crop)*255,None,fx=2,fy=2,interpolation=cv2.INTER_NEAREST)
@@ -72,16 +96,32 @@ def confirm_foreign_label(rgb, centre, radius, atlas, label, deadline):
         if len(found)==1:
             found=found[0]
             readings.append({"threshold":threshold,"glyph":shape[0],"score":shape[1],
-                             "ocr":found["text"],"confidence":found["confidence"]})
-    if (sum(item["glyph"]==label for item in readings)>=2 and
-            any(item["ocr"]==label and item["confidence"]>=75 for item in readings) and
-            not any((item["glyph"]!=label and item["score"]>=.82) or
-                    (item["ocr"].isdigit() and item["ocr"]!=label and item["confidence"]>=80) for item in readings)):
+                             "ocr":found["text"][:24],"confidence":found["confidence"]})
+    conflict=(any(item["label"]!=label for item in measured) or
+              any((item["glyph"]!=label and item["score"]>=.82) or
+                  (item["ocr"].isdigit() and item["ocr"]!=label and item["confidence"]>=80) for item in readings))
+    exact=max((item["confidence"] for item in readings if item["ocr"]==label),default=0)
+    if not conflict and sum(item["glyph"]==label for item in readings)>=2 and exact>=75:
         return readings
+    if not conflict and set(votes)=={label} and len(measured)>=3 and exact>=60:
+        # A weaker OCR read can corroborate an independently measured number.
+        # Characters from competing OCR words are never recast as digits.
+        return [*readings,{"method":"constrained_native_digits","label":label,"measurements":measured}]
+    if hold is not None:
+        reason="insufficient_independent_numeric_measurements"
+        if conflict:
+            reason="conflicting_numeric_reading"
+        elif not readings and not votes:
+            reason="no_eligible_glyph_measurement"
+        elif exact<60:
+            reason="no_exact_literal_reading"
+        elif len(set(votes))>1:
+            reason="inconsistent_numeric_measurements"
+        hold.update(reason=reason,opticalObservations=readings,numericMeasurements=measured)
     return None
 
 
-def occluding_discs(rgb, reduced, origin, scale, radius, colour, pigments, marks, family):
+def occluding_discs(rgb, reduced, origin, scale, radius, colour, pigments, marks, family, *, optical_holds=None):
     """Only a measured disc with the independently cited companion number can cover the gap."""
     candidates=[]
     deadline=monotonic()+8
@@ -111,12 +151,20 @@ def occluding_discs(rgb, reduced, origin, scale, radius, colour, pigments, marks
                     return []
     if not candidates:
         return []
-    atlas=glyph_atlas(rgb,marks)
+    height,width=rgb.shape[:2]
+    # A specimen must come from a different printed disc, even when the ordinary
+    # numeral reader has already reported this circle in some runtime.
+    atlas=glyph_atlas(rgb,[mark for mark in marks if not any(
+        np.hypot(mark["x"]*width-x,mark["y"]*height-y)<=max(candidate["radiusPixels"],mark["radiusPixels"])
+        for candidate in candidates for x,y in (candidate["centre"],))])
     confirmed=[]
     for mark in candidates:
-        readings=confirm_foreign_label(rgb,mark["centre"],mark["radiusPixels"],atlas,family["label"],deadline)
+        hold={}
+        readings=confirm_foreign_label(rgb,mark["centre"],mark["radiusPixels"],atlas,family["label"],deadline,hold=hold)
         if readings:
             confirmed.append({**mark,"label":family["label"],"opticalObservations":readings})
+        elif optical_holds is not None:
+            optical_holds.append({**mark,**hold,"expectedLabel":family["label"]})
     return confirmed
 
 

@@ -323,10 +323,12 @@ def native_route(rgb, reading, foot, interior, partner, grades, *, family=None):
 
     segments,broken=intermediate(net)
     occlusion=None
+    optical_holds=[]
+    candidates=[]
     if broken and family and not any(gap["ambiguous"] for gap in broken):
         try:
             candidates=occluding_discs(rgb,reduced,lo,scale,radius,colour,reading["panorama"]["pigments"],
-                                       reading["marks"],family)
+                                       reading["marks"],family,optical_holds=optical_holds)
         except TimeoutExpired:
             return evidence,"named_exit_foreign_disc_ocr_timeout"
         repaired=[]
@@ -355,9 +357,14 @@ def native_route(rgb, reading, foot, interior, partner, grades, *, family=None):
             evidence["foreignDiscCandidates"]=candidates
     if broken:
         evidence["intermediateGaps"]=broken
+        if optical_holds:
+            evidence["foreignDiscOpticalHolds"]=optical_holds
+            evidence["foreignDiscCompanion"]=family
         if segments:
             evidence["intermediateFragments"]=[native(cv2.approxPolyDP(path.astype(np.float32),.8,False).reshape(-1,2))
                                                for path in segments]
+        if optical_holds and not candidates:
+            return evidence,"named_exit_foreign_disc_number_unverified"
         return evidence,"named_exit_intermediate_pigment_connection_unverified"
     middle=np.vstack([segments[0],*[part[1:] for part in segments[1:]]])
     if occlusion:
