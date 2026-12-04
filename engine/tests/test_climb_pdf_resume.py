@@ -135,6 +135,7 @@ def uploaded_restart_case(case, fault='worker_exit'):
     import foreground_delivery as delivery
     from rockingest_engine import blobs, climb_approach_routing, climb_assets, climb_preparation, climb_processing
     from rockingest_engine import climb_proposals, climb_readiness, climb_retraction, pending_delivery, source_imports, source_pdf_reader
+    from rockingest_engine import source_pdf_scan_resume
     from test_source_imports import single_page_pdf
 
     map_fault = fault in ('map_ocr_timeout','exhausted_map_ocr_timeout')
@@ -260,7 +261,7 @@ def uploaded_restart_case(case, fault='worker_exit'):
                   accepted_revision bigint, PRIMARY KEY(source_id,record_id));
                 CREATE TABLE climb_work(source_id uuid,climb_id text,assembly_id uuid,state text,last_progress_at timestamptz,updated_at timestamptz);''')
         stack.enter_context(patch.dict(os.environ,ROCKDB_APPROVED_DELIVERY_ORIGIN='https://owner.test'))
-        for module in (guide,delivery,source_pdf_reader):
+        for module in (guide,delivery,source_pdf_reader,source_pdf_scan_resume):
             stack.enter_context(patch.object(module,'connect',case.connect))
         for module,name,value in [
             (guide,'owner_deliveries_paused',False),(delivery,'owner_deliveries_paused',False),(delivery,'token','test-token'),
