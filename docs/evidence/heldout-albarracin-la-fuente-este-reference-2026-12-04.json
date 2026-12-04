@@ -1,0 +1,38 @@
+{
+  "sourceSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+  "scope": "Independent La Fuente Este reference from ten original printed scans, pages 168–177 of the frozen Albarracín excerpt.",
+  "counts": {
+    "tables": 16,
+    "uniqueMapBoulders": 15,
+    "letteredTableOccurrences": 58,
+    "distinctLetteredClimbs": 57,
+    "alternateStarts": 6,
+    "ungradedProjects": 1,
+    "topoPanels": 17,
+    "sourcePhotoLetterOccurrences": 63,
+    "directionOnlyOccurrences": 5,
+    "routeQrBadges": 17,
+    "fullPathsIndependentlyMeasured": 4
+  },
+  "sourceAmbiguities": [
+    "The number 59 above the sector introduction differs from the sum of its four printed histogram counts (60). Both are retained as printed.",
+    "Boulder 11 has a mapped number and an explicit no-photo note. The table mentions easy problems collectively and individually identifies none.",
+    "Boulder 13A repeats on pages 175 and 176 with the same name, grade, byline and start. Both source rows describe one climb.",
+    "The QR B on the combined 6/7 panel and QR A on the combined 12/13 panel each share a letter with two marked climbs in the photograph. The panel retains the printed badge without assigning it to one of the two rocks."
+  ],
+  "observations": [
+    "The Boulder 12/13 photograph on page 174 has two red A labels. The 7B goes with Boulder 13 and the 6B with Boulder 12. The green B marked 3 belongs to Boulder 12. The reference follows all three lines and the separately photographed 13A on page 176.",
+    "Source access is from parking P4, with a printed 350 metre approach and ten minutes. The map has fifteen numbered boulders. Positions in the reference are label centres on the source map.",
+    "Two named action photos have explicit captions. The Anaconda row also points to an advertisement on page 177 with an uncaptioned climbing photo. The reference records the link as printed."
+  ],
+  "coverage": "All lettered table rows, six alternate starts, visible panel letters and grades, panel directions, route QR badges, numbered map anchors, and the referenced action photographs. Four full paths have independent measurements. Other geometry in this chapter, the remaining chapters, and an ordinary intake of the entire guide remain open.",
+  "archive": {
+    "path": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-heldout-la-fuente-este-reference-2026-12-04.tar.gz",
+    "sha256": "c9177974ebbc2c7b9b423153b1f18e638a11d7b349bd7651dbbef7e0ce01ad5b",
+    "bytes": 24768166,
+    "members": 25,
+    "owner": "Rockingest independent qualification reference",
+    "retention": "Keep with this frozen Albarracín reference edition and scores against it.",
+    "referenceSha256": "14ef85a0b88d2d2bf9ef0148ba2e2fd4d690cc4e46ce311b973a96f37143e07f"
+  }
+}
