@@ -1,0 +1,64 @@
+{
+  "date": "2026-12-04",
+  "source": "Albarracín",
+  "originalPdfSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+  "observerCommit": "b10876e87337fd45f20fd98e5450819536db08f5",
+  "runtimeTree": "088cfd0537c687e13abf0b24a3b91b78bde5b6e6",
+  "sourceRows": 554,
+  "ordinaryUnresolvedItems": 735,
+  "execution": "An isolated producer API used a database role with SELECT permission and default read-only transactions. A separate client PID and mount namespace had the edition-scoped HTTP token and its own output. It had no mounted original, database, owner, or independent reference. The deterministic client fixed eight attention cases and four sample cases before opening source cells.",
+  "coverage": {
+    "advertised": 703,
+    "complete": true,
+    "packetStatuses": {
+      "bound": 494,
+      "pdf_table_name_capture_unverified": 46,
+      "pdf_table_name_geometry_unverified": 60,
+      "pdf_table_name_row_limit": 1
+    },
+    "pages": 22,
+    "pdfNamePackets": 601,
+    "revalidated": true,
+    "seen": 703,
+    "snapshot": "b19216791f9d81e2678e233016d4f317bdd516f25d5eecb55d1dfa791ce62b53"
+  },
+  "ordinaryLedger": {
+    "complete": false,
+    "pages": 0,
+    "reason": "guide_observer_item_limit"
+  },
+  "sample": {
+    "attempted": 12,
+    "confirmedMatches": 0,
+    "confirmedMismatches": 0,
+    "durableOpenFindings": 0,
+    "notRun": 0,
+    "ordinaryLedgerCreditedComparisons": 0,
+    "readErrors": 0,
+    "reasons": {
+      "pdf_name_raster_name_unverified": 5,
+      "pdf_name_raster_row_label_unverified": 1,
+      "pdf_name_raster_table_heading_unverified": 3,
+      "pdf_name_same_raster_engine_agreement": 1,
+      "pdf_table_name_capture_unverified": 2
+    },
+    "sampled": 4,
+    "selected": 12,
+    "targeted": 8,
+    "unverified": 12
+  },
+  "independentOriginalNames": {
+    "nameExact": 9,
+    "nameMismatch": 3
+  },
+  "holdAccounting": "All 12 readings remained unverified, including three independently confirmed wrong captured names. The ordinary items endpoint returned guide_observer_item_limit before sending its first page, giving zero durable findings. All 554 sector-context mirrors matched their entries exactly. Fifty additional row-alignment candidates had distinct source locations, exceeding the old 600-name limit.",
+  "privateOwnerReceipts": 0,
+  "archive": {
+    "file": "rockingest-albarracin-first-blind-name-review-2026-12-04.tar.gz",
+    "sha256": "0feea357f0e70c533bc64259904caceef6b0058c989ed2614afbdbf2eeaa18bd",
+    "bytes": 30067,
+    "members": 12,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep while the source qualification, release or independent decision refers to this artifact."
+  }
+}

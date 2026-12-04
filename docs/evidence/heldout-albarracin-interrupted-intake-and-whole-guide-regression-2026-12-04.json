@@ -1,0 +1,228 @@
+{
+  "date": "2026-12-04",
+  "source": "Albarracín",
+  "sourceSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+  "execution": {
+    "input": "Two separate ordinary 29-chunk HTTP uploads of the same original 234,990,961-byte guide. A socket-only private PostgreSQL server persisted all 102 native page captures. An archive fixture verified every chunk byte against the original. The downstream owner fixture had no records. Each fresh worker received SIGKILL after its first two sealed page checkpoints. The standard worker then restarted without changes to engine or queue data. The separate read-only control reopened the exact captured baseline edition with its ordinary one-call reader.",
+    "references": "Frozen printed page, boulder and row label across seven chapter references. The engineer saw the released first page and invented controls. The 101 withheld pages contain 848 registered single-letter rows.",
+    "firstDiagnostic": "The first process recovered 554 rows and stopped with the geographic hold. The checker requested 500 rows from an HTTP endpoint whose page limit was 100. That checker lost its row export. The repeated ordinary upload used documentId and limit 100, retained the stopped state and completed the same source reading and duplicate registration.",
+    "comparisonOfRenders": "The earlier 427-row diagnostic ran on different captured image bytes. All 51 overlapping observed page images had distinct SHA-256 values across those two environments. The one-call control in this record and the recovering reader reopened identical bytes from the same edition."
+  },
+  "oneCallControl": {
+    "blindOneCall": {
+      "ambiguousIdentities": 4,
+      "boundedCitations": 375,
+      "claimedRows": 393,
+      "claimsWithoutRegisteredIdentity": 16,
+      "gradeAbstained": 31,
+      "gradeClaimAgainstNonSingleLiteral": 3,
+      "gradeExact": 341,
+      "matchedIdentity": 375,
+      "nameExact": 327,
+      "nameMismatch": 48,
+      "registeredOriginalRows": 848,
+      "unreadOriginalRows": 469
+    },
+    "blindResumed": {
+      "ambiguousIdentities": 4,
+      "boundedCitations": 523,
+      "claimedRows": 545,
+      "claimsWithoutRegisteredIdentity": 20,
+      "gradeAbstained": 48,
+      "gradeClaimAgainstNonSingleLiteral": 3,
+      "gradeExact": 472,
+      "matchedIdentity": 523,
+      "nameExact": 455,
+      "nameMismatch": 68,
+      "registeredOriginalRows": 848,
+      "unreadOriginalRows": 321
+    },
+    "edition": "924146e2-d7c0-4830-bd3c-34b9470b006f",
+    "oneCallResourceHolds": 50,
+    "onlyInResumed": 152,
+    "onlyInSingleCall": 0,
+    "ordinaryReceiptUnchanged": {
+      "archiveBytesVerified": 234990961,
+      "captureUnchanged": true,
+      "sealedCounts": {
+        "pdf_scan_optical_reading": 610,
+        "pdf_scan_page_reading": 102
+      },
+      "unchangedJob": "4120c3db-6023-598d-bd98-dede82acf443"
+    },
+    "readOnlyProbeRole": {
+      "can_write": false,
+      "db": "postgres",
+      "ro": "on",
+      "who": "rk_pdf_observer_feed"
+    },
+    "resumedResourceHolds": 0,
+    "resumedRows": 554,
+    "sameCapturedPageAndTextOnAllEarlierRows": true,
+    "sameOneShotModuleAndOrdinaryReaderTree": "088cfd0537c687e13abf0b24a3b91b78bde5b6e6",
+    "sharedRowsIncludingExactReadingAndLocation": 402,
+    "singleCallRows": 402
+  },
+  "ordinaryArms": {
+    "baseline": {
+      "readerCommit": "a38b92537ec0b6b2c317b8fa98d1f6b011fb0d26",
+      "runtimeTree": "088cfd0537c687e13abf0b24a3b91b78bde5b6e6",
+      "input": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+      "ordinaryRun": {
+        "completeViews": 0,
+        "database": {
+          "agent_attempts": 0,
+          "climb_outbox": 0,
+          "decisions": 0,
+          "facts": 0
+        },
+        "guideReceipts": 0,
+        "initialCommitted": 26,
+        "jobState": "blocked",
+        "ordinaryDuplicate": {
+          "archiveBytesVerified": 234990961,
+          "captureUnchanged": true,
+          "sealedCounts": {
+            "pdf_scan_optical_reading": 610,
+            "pdf_scan_page_reading": 102
+          },
+          "unchangedJob": "4120c3db-6023-598d-bd98-dede82acf443"
+        },
+        "realProcessKill": "SIGKILL",
+        "reason": "lettered_table_area_or_sector_unverified",
+        "terminalCounts": {
+          "pdf_scan_optical_reading": 610,
+          "pdf_scan_page_reading": 102
+        },
+        "unchangedAfterWorkerDeath": 26
+      },
+      "blindAgainst848PrintedRows": {
+        "ambiguousIdentities": 4,
+        "boundedCitations": 523,
+        "claimedRows": 545,
+        "claimsWithoutRegisteredIdentity": 20,
+        "gradeAbstained": 48,
+        "gradeClaimAgainstNonSingleLiteral": 3,
+        "gradeExact": 472,
+        "matchedIdentity": 523,
+        "nameExact": 455,
+        "nameMismatch": 68,
+        "registeredOriginalRows": 848,
+        "unreadOriginalRows": 321
+      },
+      "releasedFirstPage": {
+        "boundedCitations": 9,
+        "claimedRows": 9,
+        "gradeExact": 8,
+        "gradeOutsideSingleLiteral": 1,
+        "matchedIdentity": 9,
+        "nameExact": 9,
+        "registeredOriginalRows": 9
+      },
+      "rows": 554,
+      "geographicParents": 0,
+      "fullScoreSha256": "99c1fa574c6c8f9e5dfbf91b590d18086bbe10c3288ae95af4f1eabd0107ca05"
+    },
+    "structural": {
+      "readerCommit": "f582c3969a2f71b93ee1cea675a8772b42de426c",
+      "runtimeTree": "3ab99719aadb5b14a55857d269133ed451de6dc8",
+      "input": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+      "ordinaryRun": {
+        "completeViews": 0,
+        "database": {
+          "agent_attempts": 0,
+          "climb_outbox": 0,
+          "decisions": 0,
+          "facts": 0
+        },
+        "guideReceipts": 0,
+        "initialCommitted": 26,
+        "jobState": "blocked",
+        "ordinaryDuplicate": {
+          "archiveBytesVerified": 234990961,
+          "captureUnchanged": true,
+          "sealedCounts": {
+            "pdf_scan_optical_reading": 765,
+            "pdf_scan_page_reading": 102
+          },
+          "unchangedJob": "15e0d434-7f03-58eb-9670-ce6259ae5d74"
+        },
+        "realProcessKill": "SIGKILL",
+        "reason": "lettered_table_area_or_sector_unverified",
+        "terminalCounts": {
+          "pdf_scan_optical_reading": 765,
+          "pdf_scan_page_reading": 102
+        },
+        "unchangedAfterWorkerDeath": 26
+      },
+      "blindAgainst848PrintedRows": {
+        "ambiguousIdentities": 4,
+        "boundedCitations": 516,
+        "claimedRows": 520,
+        "claimsWithoutRegisteredIdentity": 2,
+        "gradeAbstained": 54,
+        "gradeClaimAgainstNonSingleLiteral": 3,
+        "gradeExact": 459,
+        "matchedIdentity": 516,
+        "nameExact": 449,
+        "nameMismatch": 67,
+        "registeredOriginalRows": 848,
+        "unreadOriginalRows": 328
+      },
+      "releasedFirstPage": {
+        "boundedCitations": 9,
+        "claimedRows": 9,
+        "gradeExact": 8,
+        "gradeOutsideSingleLiteral": 1,
+        "matchedIdentity": 9,
+        "nameExact": 9,
+        "registeredOriginalRows": 9
+      },
+      "rows": 529,
+      "geographicParents": 0,
+      "fullScoreSha256": "fd351f72e63ebd99c1fc019477bbc0a793c6aeed85d1e1e4b4bdbcd5ceef8421"
+    }
+  },
+  "structuralChange": {
+    "targets": "Whole boulder numeral at a fading heading, and an indented climber credit mistaken for a route label.",
+    "blindedTransitions": {
+      "claimsWithoutRegisteredIdentity -> no claim": 18,
+      "matchedIdentity -> matchedIdentity": 4,
+      "matchedIdentity -> unreadOriginalRows": 44,
+      "unreadOriginalRows -> matchedIdentity": 37
+    },
+    "sameInput": {
+      "identicalImageSha256": 64,
+      "sharedRepresentedPages": 64
+    },
+    "previousHoldsWithSamePrintedEvidence": 565,
+    "newHolds": {
+      "lettered_table_grade_unverified": 12,
+      "lettered_table_label_column_unverified": 22,
+      "lettered_table_label_unverified": 1,
+      "lettered_table_physical_heading_unresolved": 14,
+      "lettered_table_raster_columns_unverified": 1,
+      "lettered_table_raster_row_disagrees": 7,
+      "lettered_table_sector_context_unverified": 73
+    },
+    "removedHolds": {
+      "lettered_table_grade_unverified": 17,
+      "lettered_table_label_unverified": 3,
+      "lettered_table_no_readable_rows": 2,
+      "lettered_table_raster_row_disagrees": 7,
+      "lettered_table_row_alignment_unverified": 43,
+      "lettered_table_sector_context_unverified": 98
+    },
+    "disposition": "Independent checker withheld the structural candidate after it dropped 44 previously identifiable original rows and introduced additional holds. The previous checkpoint result and references are preserved."
+  },
+  "productionDeliveriesAttemptedByTheseRuns": 0,
+  "ownerExplanation": "Both private uploads ended at lettered_table_area_or_sector_unverified with zero publishing or model attempts. Production automatic imports are retired.",
+  "archive": {
+    "file": "rockingest-albarracin-interrupted-uploads-and-whole-guide-reader-comparison-2026-12-04.tar.gz",
+    "sha256": "c100088a9bd38f23dc8172adfb896b9ae7c4112237af0ad272b4e54964714787",
+    "bytes": 990372,
+    "members": 48,
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep while the source qualification, release or independent decision refers to this artifact."
+  }
+}
