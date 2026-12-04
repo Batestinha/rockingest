@@ -1,0 +1,344 @@
+"""Edition-scoped read API for a separately operated guide observer."""
+from contextlib import contextmanager
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+from uuid import UUID
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse, Response
+
+from . import source_appearances, source_imports
+from .db import canonical, connect, digest
+from .guide_observer_evidence import MAX_SPECS, evidence_bytes, evidence_specs, sha
+
+PREFIX = '/guide-observer/v1'
+TOKEN_HEADER = 'x-guide-observer-token'
+GRANT_FILE = 'ENGINE_GUIDE_OBSERVER_GRANT_FILE'
+MAX_GRANTS = 64
+MAX_INVENTORY = 12 * 1024**2
+MAX_ENTRIES = 600
+MAX_ITEMS = 1200
+MAX_PAGE_BYTES = 512 * 1024
+MAX_ITEM_BYTES = 96 * 1024
+router = APIRouter(prefix=PREFIX)
+
+
+def scoped_path(path):
+    return path == PREFIX or path.startswith(PREFIX + '/')
+
+
+def grants():
+    path = os.environ.get(GRANT_FILE)
+    if not path or not source_imports.enabled():
+        raise ValueError('observer_disabled')
+    with Path(path).open('rb') as stream:
+        raw = stream.read(32 * 1024 + 1)
+    if len(raw) > 32 * 1024:
+        raise ValueError('observer_configuration_limit')
+    result = json.loads(raw)
+    if not isinstance(result, dict) or set(result)-{'token','editions','sources','originals'}:
+        raise ValueError('observer_configuration_invalid')
+    token = result.get('token')
+    allowed,sources,originals = (result.get(key,[]) for key in ('editions','sources','originals'))
+    if (not isinstance(token, str) or not re.fullmatch(r'[!-~]{32,256}', token) or
+            not all(isinstance(group,list) for group in (allowed,sources,originals)) or
+            not 1 <= sum(map(len,(allowed,sources,originals))) <= MAX_GRANTS or not all(map(sha,originals))):
+        raise ValueError('observer_configuration_invalid')
+    pairs = set()
+    for entry in allowed:
+        if not isinstance(entry, dict) or set(entry) != {'sourceId','editionId'}:
+            raise ValueError('observer_configuration_invalid')
+        pair = tuple(str(UUID(entry[key])) for key in ('sourceId','editionId'))
+        if pair in pairs:
+            raise ValueError('observer_configuration_duplicate')
+        pairs.add(pair)
+    return token.encode('ascii'), {'editions':tuple(sorted(pairs)),
+                                  'sources':tuple(sorted({str(UUID(value)) for value in sources})),
+                                  'originals':tuple(sorted(set(originals)))}
+
+
+async def boundary(request, call_next):
+    if request.method != 'GET':
+        return JSONResponse({'error':'guide_observer_read_only'}, 403)
+    try:
+        token, allowed = grants()
+    except (OSError, ValueError, TypeError, AttributeError):
+        return JSONResponse({'error':'guide_observer_unavailable'}, 503)
+    supplied = request.headers.get(TOKEN_HEADER, '').encode()
+    if not hmac.compare_digest(token, supplied):
+        return JSONResponse({'error':'guide_observer_credential_required'}, 403)
+    request.state.guide_observer_grant = allowed
+    response = await call_next(request)
+    response.headers['Cache-Control'] = 'private, no-store'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
+@contextmanager
+def reading():
+    with connect() as db:
+        db.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        if db.execute("SELECT current_setting('rockingest.qualification',true) AS lane").fetchone()['lane'] != 'foreground':
+            raise HTTPException(503, 'guide_observer_unavailable')
+        yield db
+
+
+def identity(source, edition):
+    return {'sourceId':str(source),'editionId':str(edition)}
+
+
+def edition_row(db, source, edition):
+    row = db.execute("""SELECT v.id,v.source_id,v.current,v.sha256,v.original_blob,v.capture_closed,v.media_type,
+        s.retired_at, EXISTS(SELECT 1 FROM source_import_sections i WHERE i.version_id=v.id) AS inventoried
+        FROM versions v JOIN sources s ON s.id=v.source_id WHERE v.source_id=%s AND v.id=%s""",
+        (source,edition)).fetchone()
+    if row is None:
+        return None, 'edition_missing'
+    if row['retired_at'] or not row['current']:
+        return row, 'edition_superseded'
+    if not sha(row['sha256']) or row['sha256'] != row['original_blob'] or not row['capture_closed']:
+        return row, 'edition_not_sealed'
+    return row, 'ready' if row['inventoried'] else 'awaiting_inventory'
+
+
+def current(db, request, source, edition):
+    grant = request.state.guide_observer_grant
+    row,status = edition_row(db,source,edition)
+    if ((str(source),str(edition)) not in grant['editions'] and str(source) not in grant['sources'] and
+            not (row and row['sha256']==row['original_blob'] and row['sha256'] in grant['originals'])):
+        raise HTTPException(404, 'guide_observer_edition_unknown')
+    if status not in ('ready','awaiting_inventory'):
+        raise HTTPException(404 if row is None else 409, status)
+    return row
+
+
+def window(items, offset, limit):
+    return {'items':items[offset:offset+limit], 'total':len(items),
+            'nextOffset':offset+limit if offset+limit<len(items) else None}
+
+
+@router.get('/editions')
+def editions(request: Request, offset: int = Query(0, ge=0, le=2*MAX_GRANTS), limit: int = Query(16, ge=1, le=32),
+             snapshot: str | None = Query(None,pattern='^[a-f0-9]{64}$')):
+    grant = request.state.guide_observer_grant
+    rows = []
+    with reading() as db:
+        discovered = db.execute("""SELECT v.source_id,v.id FROM versions v JOIN sources s ON s.id=v.source_id
+            WHERE v.current AND s.retired_at IS NULL AND (v.source_id=ANY(%s::uuid[]) OR
+            (v.sha256=ANY(%s::text[]) AND v.sha256=v.original_blob)) ORDER BY v.source_id,v.id LIMIT %s""",
+            (list(grant['sources']),list(grant['originals']),MAX_GRANTS+1)).fetchall() if grant['sources'] or grant['originals'] else []
+        if len(discovered)>MAX_GRANTS:
+            raise HTTPException(422,'guide_observer_edition_limit')
+        allowed = sorted(set(grant['editions']) | {(str(row['source_id']),str(row['id'])) for row in discovered})
+        for source, edition in allowed:
+            row,status = edition_row(db,source,edition)
+            rows.append({**identity(source,edition),'state':status,
+                         'originalSha256':row['sha256'] if row else None,'mediaType':row['media_type'] if row else None})
+    basis = digest(rows)
+    if (offset and snapshot is None) or snapshot is not None and snapshot != basis:
+        raise HTTPException(409,'guide_observer_catalog_changed')
+    return {**window(rows,offset,limit),'snapshot':basis}
+
+
+@router.get('/editions/{source}/{edition}/sections')
+def sections(request: Request, source: UUID, edition: UUID, offset: int = Query(0, ge=0, le=4096),
+             limit: int = Query(16, ge=1, le=32), snapshot: str | None = Query(None,pattern='^[a-f0-9]{64}$')):
+    with reading() as db:
+        row = current(db,request,source,edition)
+        found = db.execute("""SELECT section,inventory_id,updated_at FROM source_import_sections
+            WHERE version_id=%s ORDER BY section LIMIT 513""",(edition,)).fetchall()
+    if len(found)>512:
+        raise HTTPException(422,'guide_observer_section_limit')
+    summaries = [{'section':r['section'],'inventoryId':str(r['inventory_id']),
+                  'updatedAt':r['updated_at'].isoformat()} for r in found]
+    basis = digest(summaries)
+    if (offset and snapshot is None) or snapshot is not None and snapshot != basis:
+        raise HTTPException(409,'guide_observer_catalog_changed')
+    return {**identity(source,edition),'originalSha256':row['sha256'],
+            **window(summaries,offset,limit),'snapshot':basis}
+
+
+def bound_inventory(db, edition, inventory):
+    bound = db.execute("""SELECT s.section,s.updated_at,octet_length(u.input::text) AS bytes,
+          u.input->>'basis' AS basis,u.input->'stage' AS stage,
+          jsonb_array_length(u.input->'entries') AS count
+        FROM source_import_sections s JOIN units u ON u.id=s.inventory_id AND u.version_id=s.version_id
+        WHERE s.version_id=%s AND s.inventory_id=%s AND u.kind='source_entry_inventory'""",
+        (edition,inventory)).fetchone()
+    if bound is None:
+        prior = db.execute("SELECT 1 FROM units WHERE id=%s AND version_id=%s AND kind='source_entry_inventory'",
+                           (inventory,edition)).fetchone()
+        raise HTTPException(409 if prior else 404, 'inventory_superseded' if prior else 'guide_observer_inventory_unknown')
+    if bound['bytes'] > MAX_INVENTORY or bound['count'] > MAX_ENTRIES:
+        raise HTTPException(422, 'guide_observer_inventory_limit')
+    return bound
+
+
+def locator(value):
+    """Retain the source location independently of reader-run and approval identities."""
+    value = value if isinstance(value,dict) else {}
+    return {key:value[key] for key in (
+        'pageId','page','pageNumber','panel','panelId','slot','number','sourceUrl','sourceSha256','domPath','stateRow',
+        'block','row','rowRegion','region','sourcePixelBox','panelBox','legendBox','box','point','label',
+    ) if key in value and isinstance(value[key],(str,int,list,dict))}
+
+
+def location(issue):
+    selected = issue.get('source') or issue.get('citation') or issue.get('possibleSourceRow') or {}
+    return {**locator(selected),**locator(issue),**locator(issue.get('crop'))}
+
+
+def limited(value, limit=3500):
+    data = canonical(value)
+    return value if len(data)<=limit else {'contentOmitted':'guide_observer_detail_limit','sha256':digest(value)}
+
+
+def hold(code, kind, anchor, issue, *, fallback=None):
+    if not isinstance(code,str) or not code:
+        return None
+    place = location(issue) or fallback or {}
+    return {'key':digest([anchor,kind,code,place]),'code':code,'kind':kind,'locator':place,
+            'detail':limited(issue)}
+
+
+def item_source(raw):
+    candidate = raw.get('source') or raw.get('citation') or {}
+    return limited(candidate)
+
+
+def add_hold(target, code, kind, anchor, issue, *, fallback=None):
+    if found := hold(code,kind,anchor,issue,fallback=fallback):
+        target.setdefault(found['key'],found)
+
+
+def holds_for(issues, bag, kind, anchor, fallback=None):
+    for issue in issues or ():
+        if isinstance(issue,dict):
+            add_hold(bag,issue.get('code'),kind,anchor,issue,fallback=fallback)
+
+
+def entry_item(row, scope):
+    source = row.get('source') or {}
+    origin = locator(source)
+    printed = [row.get('place'),row.get('number'),source.get('quote') or (None if origin else row.get('name')),origin]
+    anchor = [scope,'entry',row.get('sourceRowKey') or printed]
+    result = {'kind':'entry','key':digest(anchor),'place':row['place'],'number':row['number'],
+              'name':row['name'],'sourceSubjectId':row.get('subjectId'),'climbId':row.get('climbId'),
+              'source':item_source(row),'ownerReceipt':row.get('ownerReceipt'),
+              'allViewsChecked':bool(row.get('allViewsChecked')),'pendingWork':row.get('pendingWork',[]),
+              'missing':row.get('missing',[]),'appearances':[]}
+    holds = {}
+    fallback = locator(source)
+    for check in row.get('pendingWork',[]):
+        add_hold(holds,'pending_work:'+check['element'],'pendingWork',anchor,check,fallback=fallback)
+    for code in row.get('assemblyErrors',[]):
+        if not (isinstance(code,str) and code.startswith('pending_work:') and
+                any(code=='pending_work:'+work['element'] for work in row.get('pendingWork',[]))):
+            add_hold(holds,code,'assembly',anchor,{},fallback=fallback)
+    for field in ('sourceHolds','appearanceHolds','linkedPitchHolds'):
+        holds_for(row.get(field),holds,field,anchor,fallback)
+    for photo in row.get('documentaryPhotos',[]):
+        if photo.get('status') in ('held','pending'):
+            add_hold(holds,photo.get('statusReason') or photo.get('code'),'documentaryPhoto',anchor,photo,fallback=fallback)
+    specs = list(evidence_specs(row))
+    for view in row['appearances']:
+        panel = view.get('panel') if isinstance(view.get('panel'),dict) else {}
+        placement = [view.get('page'),view.get('slot'),view.get('number'),panel.get('panelId')]
+        view_anchor = [anchor,'appearance',placement]
+        issues = {}
+        view_source = locator(view.get('source')) or locator(view)
+        holds_for(view.get('issues'),issues,'appearance',view_anchor,view_source)
+        if not issues and view.get('trace') in ('blocked','awaiting_reader'):
+            add_hold(issues,'appearance_trace_'+view['trace'],'appearance',view_anchor,{},fallback=view_source)
+        if (row.get('ownerReceipt') and view.get('trace')=='verified' and not view.get('publicationCheck')
+                and not view.get('absenceChecked')):
+            add_hold(issues,'appearance_publication_unverified','publication',view_anchor,{},fallback=view_source)
+        view_key = digest(view_anchor)
+        specs.extend(evidence_specs(view,appearance=view_key))
+        result['appearances'].append({'key':view_key,'page':placement[0],'slot':placement[1],'number':placement[2],
+           'panelId':placement[3],'originalSha256':view.get('originalSha256'),'source':item_source(view),
+           'trace':view.get('trace'),'visibility':view.get('visibility'),'traceRequirementId':view.get('traceRequirementId'),
+           'cleanPhoto':view.get('cleanPhoto'),'publicationCheck':limited(view.get('publicationCheck')),
+           'absenceChecked':bool(view.get('absenceChecked')),'holds':list(issues.values())})
+    result['holds'] = list(holds.values())
+    return result,specs
+
+
+def section_issue(issue, scope, kind):
+    item = {'kind':kind,'source':item_source(issue)}
+    anchor = [scope,kind,issue.get('code'),location(issue),issue.get('number'),issue.get('label'),issue.get('quote')]
+    item['key'] = digest(anchor)
+    item['holds'] = [hold(issue['code'],kind,anchor,issue)]
+    return item,list(evidence_specs(issue))
+
+
+def ledger(db, edition, bound):
+    owner = source_appearances.report(db,edition['source_id'],edition['id'],section=bound['section'],limit=MAX_ENTRIES)
+    scope = [str(edition['id']),bound['section']]
+    added = [entry_item(row,scope) for row in owner['entries']]
+    summary = owner['sections'][0]
+    for field in ('unresolved','documentaryMediaHolds'):
+        added.extend(section_issue(issue,scope,field) for issue in summary.get(field,[]) if isinstance(issue,dict) and issue.get('code'))
+    if len(added)>MAX_ITEMS:
+        raise HTTPException(422, 'guide_observer_item_limit')
+    records = {}
+    for item,specs in added:
+        index = {digest([item['key'],spec]):spec for spec in specs}
+        if len(index)>MAX_SPECS:
+            raise HTTPException(422,'guide_observer_evidence_limit')
+        item['evidence'] = [{'id':key,**spec} for key,spec in index.items()]
+        if len(canonical(item))>MAX_ITEM_BYTES:
+            raise HTTPException(422, 'guide_observer_item_detail_limit')
+        if item['key'] in records and records[item['key']][0] != item:
+            raise HTTPException(422, 'guide_observer_item_identity_conflict')
+        records[item['key']] = item,index
+    return dict(sorted(records.items()))
+
+
+def visible(db, request, source, edition, inventory, expected):
+    row = current(db,request,source,edition)
+    bound = bound_inventory(db,edition,inventory)
+    index = ledger(db,row,bound)
+    snapshot = digest([str(inventory),list(item for item,specs in index.values())])
+    if expected is not None and snapshot != expected:
+        raise HTTPException(409, 'guide_observer_snapshot_changed')
+    return row,bound,index,snapshot
+
+
+ITEMS = '/editions/{source}/{edition}/sections/{inventory}'
+
+
+@router.get(ITEMS + '/items')
+def items(request: Request, source: UUID, edition: UUID, inventory: UUID, offset: int = Query(0,ge=0,le=MAX_ITEMS),
+          limit: int = Query(10,ge=1,le=32), snapshot: str | None = Query(None,pattern='^[a-f0-9]{64}$')):
+    if offset and not snapshot:
+        raise HTTPException(409, 'guide_observer_snapshot_required')
+    with reading() as db:
+        row,bound,index,current_snapshot = visible(db,request,source,edition,inventory,snapshot)
+    selected, size = [],0
+    for item,_ in list(index.values())[offset:offset+limit]:
+        size += len(canonical(item)) + 1
+        if size>MAX_PAGE_BYTES:
+            break
+        selected.append(item)
+    stop = offset+len(selected)
+    return {**identity(source,edition),'originalSha256':row['sha256'],'inventoryId':str(inventory),'section':bound['section'],
+            'readerBasis':bound['basis'],'stage':bound['stage'],'snapshot':current_snapshot,'items':selected,
+            'total':len(index),'nextOffset':stop if stop<len(index) else None}
+
+
+@router.get(ITEMS + '/evidence/{evidence_id}')
+def evidence(request: Request, source: UUID, edition: UUID, inventory: UUID, evidence_id: str,
+             item: str = Query(pattern='^[a-f0-9]{64}$'), snapshot: str = Query(pattern='^[a-f0-9]{64}$')):
+    with reading() as db:
+        row,_,index,_ = visible(db,request,source,edition,inventory,snapshot)
+        spec = index.get(item,({},{}))[1].get(evidence_id)
+        if not spec:
+            raise HTTPException(404, 'guide_observer_evidence_unknown')
+        data,mime,source_digest = evidence_bytes(db,row,spec)
+    from hashlib import sha256
+    return Response(data,media_type=mime,headers={'X-Evidence-Sha256':sha256(data).hexdigest(),
+                    'X-Evidence-Source-Sha256':source_digest,'X-Evidence-Id':evidence_id})
