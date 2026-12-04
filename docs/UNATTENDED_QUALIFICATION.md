@@ -343,6 +343,15 @@ original photo. Intermediate line geometry and the other sectors' complete
 inventories still require review.
 [Cabrerizo rows, photographed marks and source disagreements](evidence/heldout-albarracin-cabrerizo-reference-2026-12-03.json).
 
+On December 4 an independent review followed every visible Cabrerizo line
+on the original scans. The 33 lettered appearances comprised 32 drawings
+and one short directional arrow. The reviewer marked 506 points across nine
+photos and checked the shared starts and mid-wall labels. The photo of
+Boulder 12 showed D branching from C, while the written description said to
+start as B. The reference preserved both readings. This completed the
+chapter's line measurements. The whole-guide import has yet to be scored.
+[Native paths, original photos and reviewed overlays](evidence/heldout-albarracin-cabrerizo-native-paths-2026-12-04.json).
+
 On 3 December the first Baía control identified all 141 climbs and received
 zero owner receipts. One parking evidence request succeeded, two approach
 requests failed, and the isolated owner process exited. The reader exhausted
@@ -773,6 +782,16 @@ locate every climb. One names two faces, Placa do ricochete and Sultão.
 Another shows route 1 on two separate photos. An import of Ravina must
 account for those views and establish each physical parent from the source.
 [Cold intake controls and original photo comparisons](evidence/website-linked-map-engineering-2026-12-03.json).
+
+Two ordinary uploads of the same Ravina pages, photographs and map
+identified all 16 climbs. The earlier reader left all 16 physical parents
+unresolved. Its successor assembled Linha de tiro on Placa do ricochete,
+under Ravina do Abrigo. The panel numeral was 1.5 native pixels from the
+independently measured position. The sector retained its own map point.
+The other 15 climbs still lacked a verified physical parent. On Linha de
+tiro one modern source line passed and three historical appearances
+remained open. Both isolated tests produced zero owner receipts.
+[Original panel, assembled records, outstanding work and upload replays](evidence/cabo-ravina-verified-cliff-parent-2026-12-04.json).
 
 The next intake test captured the 14,035,599-byte photograph embedded in
 Ravina's map placemark. The sealed edition preserved its original pixels,

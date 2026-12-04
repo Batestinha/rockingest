@@ -1,0 +1,37 @@
+{
+  "sourceSha256": "7464aecc5badf8633b07a218f2aa3b215a928f15556f7d5fe52f6d7e00673f88",
+  "earlierReference": "81530bbd88999133405cd8c9217ebe622ef67b7f699e1e81ad2b775bce323eef",
+  "sourceRole": "Independent transfer reference, built from original scans with no importer access.",
+  "sector": "Cabrerizo",
+  "printedPages": [
+    99,
+    100,
+    101
+  ],
+  "photographs": 10,
+  "annotatedPhotographs": 9,
+  "letteredAppearances": 33,
+  "fullLengthDrawingAppearances": 32,
+  "separateDirectionalCues": 1,
+  "manualNativeStations": 506,
+  "interpolatedAndPigmentRefinedSamples": 2942,
+  "maxObservedNativeRefinementPx": 7,
+  "coordinateSystem": "Top-left native photograph-crop pixels. Add sourceBox left and top for source-page pixels. The first and last points are measured source marks. A mid-wall letter can follow a shared lead-in. Cues, disagreements and shared marks retain their separate meanings.",
+  "nativeChecks": [
+    "Compared all nine original annotated photographs to overlays, with comparison dots offset five native pixels sideways.",
+    "Matched every letter and visible end to the earlier independently sealed native crop.",
+    "Checked shared lower branches on 11 B/C, 11 D/E, and 12 C/D. The 12 D drawing and the written start disagree.",
+    "Retained the 12b E arrow as a direction and the unlettered direct variant without an independently labelled drawing. The guide prohibits climbing on Boulder 13."
+  ],
+  "remaining": "Whole-guide geometry, locations, and end-to-end import and publication remain open. No qualification import was run on these pages.",
+  "qualificationRun": null,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-heldout-cabrerizo-native-paths-v2-2026-12-04.tar.gz",
+    "sha256": "c1c05ad4f564e28c3d8584e06c20c86acd0d0f9622968d9eea52b2cf6921d08a",
+    "bytes": 7077336,
+    "members": 26,
+    "memberManifestSha256": "338c9f1780da725748b19bd9d096d9956e9985df9644a3d817a1e756d33fec20",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}

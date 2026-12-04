@@ -1,0 +1,187 @@
+{
+  "candidate": "a962c11415a3d967b0e3ed539504154041f65e0a",
+  "standalone": "06619c4f4d7020d530bb595a1f11e5fcd1479704",
+  "baseline": "02816336569cfcdfec5a7d8cea756a518c297c2d",
+  "archiveSha256": "8a5c6413f746854923b38e0b9b876032680c7711c1fda2729f2a692a3abc81ca",
+  "mapOriginalSha256": "c7565f95a85154367a49f063da177bbf7bb11afd3b4b36fdc8eaa43cedcd34c4",
+  "comparison": {
+    "base": {
+      "identified": 16,
+      "realOwnerReceipts": 0,
+      "physicalCliffAssignments": [],
+      "traceRequirements": 22,
+      "verifiedSourceTraces": 3,
+      "fullyCheckedClimbs": 0,
+      "jobs": [
+        [
+          "discover",
+          "completed",
+          ""
+        ],
+        [
+          "website:https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+          "blocked",
+          "linked_map_places_uncorroborated"
+        ]
+      ],
+      "edition": "58b5e066-b633-44e4-acaf-9b157dc26e3b",
+      "eligiblePhotoViewsForOne": [
+        {
+          "slot": 1,
+          "originalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "verified",
+          "traceRequirementId": "12afbdd6-54e9-5bc9-ad2a-e80426a5df62"
+        },
+        {
+          "slot": 2,
+          "originalSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+          "trace": "blocked",
+          "traceRequirementId": "d00aa186-7b48-5020-99f9-d380e102e259"
+        },
+        {
+          "slot": 3,
+          "originalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "trace": "blocked",
+          "traceRequirementId": "94d5076e-190f-580b-86b8-d24fc4f61519"
+        },
+        {
+          "slot": 3,
+          "originalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "trace": "blocked",
+          "traceRequirementId": "24bbc71b-6892-5f67-8cf0-95f082533238"
+        }
+      ],
+      "rockErrors": 16,
+      "mixedProtocolReads": {
+        "fakePlatformIssuedGrants": 1,
+        "archiveVerified": true
+      },
+      "replay": {
+        "entities": true,
+        "spatialFacts": true,
+        "requirements": true,
+        "assemblies": true,
+        "outbox": true,
+        "factRevisions": true
+      }
+    },
+    "candidate": {
+      "identified": 16,
+      "realOwnerReceipts": 0,
+      "physicalCliffAssignments": [
+        "1"
+      ],
+      "traceRequirements": 22,
+      "verifiedSourceTraces": 3,
+      "fullyCheckedClimbs": 0,
+      "jobs": [
+        [
+          "discover",
+          "completed",
+          ""
+        ],
+        [
+          "website:https://www.cabodaroca.pt/sectores/ravina-do-abrigo",
+          "blocked",
+          "source_requirements_outstanding"
+        ]
+      ],
+      "edition": "a50eff80-ca33-4c06-9801-4111ec98cbd2",
+      "eligiblePhotoViewsForOne": [
+        {
+          "slot": 1,
+          "originalSha256": "4354451028db41936f347c3b8e8082e48abadbba875a4b4591d91c231270fd94",
+          "trace": "verified",
+          "traceRequirementId": "e33e2c29-9c0c-54a2-9d07-54b45effb051"
+        },
+        {
+          "slot": 2,
+          "originalSha256": "851cb81e08224b7bbad2977b0a4d4caf09914ef3d581e364b1dbe60b5289c119",
+          "trace": "blocked",
+          "traceRequirementId": "3188806a-1874-5121-b662-b3b5b37b027e"
+        },
+        {
+          "slot": 3,
+          "originalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "trace": "blocked",
+          "traceRequirementId": "d088053e-e16b-590a-930b-94436903de56"
+        },
+        {
+          "slot": 3,
+          "originalSha256": "04fc98acc252c157d962835e6e988fb2ea09cf8b418b44bbd93f8d631552fec2",
+          "trace": "blocked",
+          "traceRequirementId": "80cbc306-4c93-503a-8389-5c4b22ea41e3"
+        }
+      ],
+      "rockErrors": 15,
+      "mixedProtocolReads": {
+        "fakePlatformIssuedGrants": 1,
+        "archiveVerified": true
+      },
+      "replay": {
+        "entities": true,
+        "spatialFacts": true,
+        "requirements": true,
+        "assemblies": true,
+        "outbox": true,
+        "factRevisions": true
+      },
+      "compiledRouteToCliffToSector": [
+        "a5a0e447-380e-5f26-a0e8-854c6aa37822",
+        "bd3ce06d-1eaf-5259-ae35-c8522657491d",
+        "7dab05a2-36ca-5224-a825-a7a13b6a95a9"
+      ],
+      "cliffName": "Placa do ricochete",
+      "cliffHeadingNativeBox": [
+        8,
+        458,
+        224,
+        478
+      ],
+      "panelNumberErrorNativePixels": 1.5,
+      "modernRockSamplePairs": 4,
+      "assignedCoordinates": [
+        {
+          "kind": "sector",
+          "name": "Ravina do Abrigo",
+          "lonLat": [
+            -9.490703,
+            38.794778
+          ]
+        }
+      ],
+      "oneRemainingAssemblyErrors": [
+        "approach_routing_pending:2b1cdad1-2425-5bb3-ac03-d41de8b9f908",
+        "approach_routing_pending:f2f1896a-221c-5a34-a741-07ae6632326e",
+        "container_map_assessment_pending:7dab05a2-36ca-5224-a825-a7a13b6a95a9",
+        "pending_work:location"
+      ],
+      "oneRemainingElementWork": [
+        {
+          "key": "92fcf1a5-246b-5635-bc60-eca1fd428be5",
+          "reason": "Source capture is still open",
+          "element": "location"
+        }
+      ]
+    }
+  },
+  "scope": "Ordinary chunked upload into fresh PostgreSQL databases, an edition-bound Platform test issuer, an archive peer and an HTTP photo-asset peer that verified every submitted byte. The real assembler produced the route, cliff and sector records. The local fixture supplies an empty owner snapshot and never commits owner deliveries.",
+  "earlierControl": "The original observer queried a nonexistent assembly column. The original loopback owner snapshot also omitted aliases and boundaryRecords. The correcting fixture used the six actual receiver snapshot properties, selected climb_assemblies and ran both revisions afresh.",
+  "unresolved": "All 16 still require real receiver verification. Linha de tiro has one correct modern source line. Three historical appearances, access routing, sector-map assessment and location evidence are outstanding. In this sector-only upload the assembly reported source capture still open. Neither the parking point nor the sector point supplies a cliff coordinate.",
+  "integrationTests": {
+    "distinctChecks": 36,
+    "passed": 36,
+    "sourceBoundChecks": 6,
+    "note": "The first suite used default inputs and skipped six original-photo checks. A second run resolved all six using the frozen original photographs, native fonts and ordinary input readings. An intermediate command selected a directory lacking the two optical readbacks and was retained separately."
+  },
+  "engineeringOnly": true,
+  "evidence": {
+    "archive": "/home/sidecar/work/import-controls/qualification-evidence/rockingest-ravina-verified-cliff-parent-2026-12-04.tar.gz",
+    "sha256": "e749193cd58bef2fc05ae7b7dfc585ec65fe5e8de35780d17949ee3491f65ed9",
+    "bytes": 12112597,
+    "members": 33,
+    "memberManifestSha256": "05d992974b7aaf7e86061da4b570007379fc3e470ca0d6c7317697b81ea1e824",
+    "owner": "Rockingest engineering qualification",
+    "retention": "Keep with this source edition and all dependent references and qualification scores."
+  }
+}
