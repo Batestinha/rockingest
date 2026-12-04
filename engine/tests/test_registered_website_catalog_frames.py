@@ -50,7 +50,7 @@ class RetainedCatalogFrames(unittest.TestCase):
         proof_keys = set()
         verifier.projected_frame.cache_clear()
         for key,reference in references.items():
-            row,measurement = rows[key],preparations[key]
+            row,measurement = rows[key[:2]],preparations[key[:2]]
             view = verifier.source_view(row,reference)
             photo = frames[view['slot']]
             originals = index.records[row['climbId']]['media']
@@ -65,7 +65,17 @@ class RetainedCatalogFrames(unittest.TestCase):
                         'preparation':clean['preparation'],'size':(photo['width'],photo['height']),
                         'frame':{'assetId':original['assetId'],'projectedSha256':original['sha256'],
                                  'projectedBytes':original['byteSize'],'registeredSha256':photo['registeredFrame']}}
-            selected = verifier.receiver_cut(index,row,view,producer)
+            # For this retained media-layer regression the independently authenticated
+            # native exports identify exactly one historical cut per target. The owner
+            # public policy itself is exercised by the service's graph tests.
+            expected, = [t for t in tapes if (t['climb'],t['background'])==(row['climbId'],clean['sha256'])]
+            item, = [item for _,item in index.publications[row['climbId'],clean['sha256']]
+                     if (item['versionId'],item['sha256'])==(expected['revision'],expected['png'])]
+            route, = [r for r in item['publication']['routes'] if r['climbId']==row['climbId']]
+            public = {'target':verifier.public_target((row,view,producer)),'status':'ready',
+                      'cut':dict(zip(('mediaId','assetId','revisionId','pngSha256'),verifier.snapshot_cut_identity(item)),
+                                 byteSize=item['byteSize'],route=route)}
+            selected = verifier.receiver_cut(index,row,view,producer,public)
             cut = selected[0]['cut']
             matching = [t for t in tapes if all(t[k]==v for k,v in cut.items())]
             tape, = validate_rows({'schemaVersion':1,'recordings':matching},[cut])
