@@ -4,7 +4,7 @@ import json
 import re
 import unicodedata
 from uuid import UUID
-from . import historical_protocol, line_protocol, website_assessment
+from . import historical_protocol, line_protocol, physical_rock, website_assessment
 
 CONTRACT = 'rockingest.guide-proposal.v1'
 BROKER_PATH = '/guide-proposals/v1/propose'
@@ -42,6 +42,9 @@ TASKS = {
          'pageLiteral':'Read the exact full printed line at the selected page and line. Do not interpret it as a route.',
          'attachment':'Describe what is actually visible in the selected original photo, including whether it carries a topo or key. Caption text alone is insufficient.',
          'panel':'Inspect the selected photo panel. Report only observed marks and scope, and leave the drawing pending.',
+         'physicalRock':'Compare the exact numbered route and its photographed rock surface. Describe a face, crossing, '
+                        'or uncertainty as an observation. Cite supporting text and the visible surface. Do not assign a '
+                        'physical parent, suggest an owner record or infer a geographic position.',
          'printedKey':'Read the selected printed key row from the attached original. A number or OCR hypothesis alone cannot establish the route.',
          'appearance':'Describe the actually visible markings of this view, with any uncertain parts. Leave the drawing pending.'}
 CITE = {'type':'object','additionalProperties':False,'required':['evidenceId','quote','box'],
@@ -464,6 +467,7 @@ def check(case,output,extracted):
             **({'documentaryChecks':documentary_checks} if documentary_checks else {}),
             **({'visualMembershipPending':True} if case['field']=='photoMembership' else {}),
             **({'physicalParentPending':True} if numbered_visual or case['field'] in ('panelHeading','printedKey') else {}),
+            **(physical_rock.pending('independent_physical_parent_required') if case['field']=='physicalRock' else {}),
             **({'visualQuestion':visual_binding} if numbered_visual and visual_binding else {}),
             **({'printedMeaning':'uncertain_grade'} if case['field'] in ('grade','pdfGrade') and isinstance(output['value'],str)
                 and output['value'].startswith('?') else {}),

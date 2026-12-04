@@ -104,6 +104,124 @@ class CaptureCases(unittest.TestCase):
         self.assertTrue(any(v['original_status']=='capture_original_not_retained' for v in results['captureCoverage']))
         self.assertEqual(proposals.export(self.db,results['nextAfter'],10)['records'],[])
 
+    def test_website_physical_hold_reconsiders_blanket_wait_and_admits_an_ordinary_nonpanel_view(self):
+        sites = ('https://historical.example/sector/a','https://independent.example/area/b')
+        subject = str(UUID(int=20))
+        with self.db:
+            actor = self.db.execute('SELECT * FROM discovery WHERE source=?',(SOURCE,)).fetchone()
+            observer.discover_sections(self.db,actor,sectors((sites[0],A),(sites[1],B)))
+            proposals.install_pending_scans(self.db)
+
+        def seed(section,inventory,hold_key,*,replacement=False,verified=True):
+            held = entry(hold_key,'physical_rock_unresolved')
+            crop = signed([section,'crop'],'source-crop',originalSha256='7'*64,sha256='6'*64)
+            owned = signed([section,'entry-photo'],'source-preview',slot=1,originalSha256='7'*64,
+                           appearanceKey='9'*64)
+            additional = [signed([section,'entry-photo',raw],'source-preview',slot=2,originalSha256=raw,
+                                 appearanceKey=protocol.digest([section,'appearance',raw])) for raw in ('7'*64,'4'*64)]
+            origin = {'sourceUrl':section,'sourceSha256':'5'*64,'domPath':'table > tbody > tr','block':'reader-block'}
+            held.update(name='Moon',sourceSubjectId=subject,source=origin,evidence=[crop,owned,*additional])
+            held['holds'][0]['locator'] = origin
+            self.store(section,page(section,inventory,[held]))
+            linked = capture_row([section,'native row'],'7')
+            linked.update(locator={**origin,'block':'capture-block'},reviewRow={'status':'bound','sourceSubjectId':subject})
+            provenance = {'archiveSha256':ORIGINAL,'sourceUrl':section+'/media/full.png','kind':'frozenArchive'}
+            original = signed([section,'archived-original'],'source-preview',slot=1,originalSha256='7'*64,
+                              galleryProvenance=provenance,representation={'frame':'full-original'})
+            gallery = {'kind':'gallery','key':protocol.digest([section,'gallery']),'slot':1,
+                       'originalSha256':'7'*64,'originalStatus':'bound','originalProvenance':provenance,
+                       'evidence':[original,signed([section,'gallery-caption'],'capture-block')],
+                       'accounting':[{'key':protocol.digest([section,'trace']),'field':'appearance','slot':1,
+                                      'status':'read' if verified else 'parked',
+                                      'reason':'current_source_trace_recorded' if verified else 'appearance_trace_not_verified',
+                                      'printedLabel':'7','subject':{'name':'Moon','number':'7','place':'Spur'},
+                                      'readingIds':[str(UUID(int=21))]}]}
+            packets = []
+            if replacement:
+                packets.append({'kind':website_assessment.KIND,'key':protocol.digest([section,'replacement']),
+                                'questionKey':protocol.digest([section,'comparison']),'field':'websitePhysicalRock',
+                                'targeted':True,'sourceSubjectId':subject,'name':'Moon','place':'Spur','number':'7',
+                                'evidence':[signed([section,'scope'],'website-assessment-manifest')]})
+            return linked,gallery,original,crop,packets
+
+        old_row,old_gallery,_,_,scoped = seed(sites[0],A,HOLD1,replacement=True)
+        other_row,other_gallery,archived,crop,_ = seed(sites[1],B,'2'*64,verified=False)
+        self.capture(sites[0],coverage([old_row,old_gallery,*scoped],sites[0],A))
+        self.capture(sites[1],coverage([other_row,other_gallery],sites[1],B))
+        with self.db:
+            proposals.choose_targets(self.db,120,'stable',0)
+
+        def target_read(key):
+            row = self.db.execute("""SELECT p.*,s.inventory AS active_inventory,c.complete_snapshot,h.seen_snapshot AS hold_snapshot
+                FROM proposal_targets p JOIN sections s USING(source,edition,section)
+                JOIN capture_scans c USING(source,edition,section) JOIN holds h ON h.key=p.key WHERE p.key=?""",(key,)).fetchone()
+            return row,json.loads(row['case_json'])
+
+        first,case = target_read(HOLD1)
+        self.assertEqual(proposals.selection(self.db,first,case),([], 'physical_rock_current_scoped_replacement'))
+        proposals.unavailable(self.db,first,'physical_rock_current_scoped_replacement')
+        second,case = target_read('2'*64)
+        self.assertEqual(proposals.selection(self.db,second,case),([], 'physical_rock_numbered_trace_unverified'))
+
+        def numbered_caption(slot):
+            common = {'status':'read','slot':slot,'line':1,'subject':{'name':'Moon','number':'7','place':'Spur'}}
+            return [{**common,'field':'photoCaption','reason':'exact_current_caption_line'},
+                    {**common,'field':'photoMembership','reason':'numbered_caption_reading_present','printedLabel':'7'}]
+        captioned = {**other_gallery,'accounting':numbered_caption(1)}
+        provenance = {**captioned['originalProvenance'],'sourceUrl':sites[1]+'/media/other.png'}
+        duplicate = {**captioned,'key':'a'*64,'slot':2,'originalProvenance':provenance,'accounting':numbered_caption(2),
+                     'evidence':[signed('duplicate','source-preview',slot=2,originalSha256='7'*64,
+                                        galleryProvenance=provenance,representation={'frame':'full-original'}),
+                                 signed('other-caption','capture-block')]}
+        scan = coverage([other_row,captioned,duplicate],sites[1],B)
+        scan['snapshot'] = '7'*64
+        self.capture(sites[1],scan)
+        second,case = target_read('2'*64)
+        self.assertEqual(proposals.selection(self.db,second,case),([], 'physical_rock_second_publisher_view_unavailable'))
+
+        alternate = {**duplicate,'originalSha256':'4'*64,
+                     'evidence':[{**duplicate['evidence'][0],'id':'4'*64,'originalSha256':'4'*64},duplicate['evidence'][1]]}
+        scan = coverage([other_row,captioned,alternate],sites[1],B)
+        scan['snapshot'] = '6'*64
+        self.capture(sites[1],scan)
+        second,case = target_read('2'*64)
+        corroborated,reason = proposals.selection(self.db,second,case)
+        self.assertIsNone(reason)
+        self.assertEqual(len(corroborated),5)
+
+        other_gallery['accounting'][0].update(status='read',reason='current_source_trace_recorded')
+        unrelated = {**scoped[0],'sourceSubjectId':str(UUID(int=30))}
+        new_scan = coverage([other_row,other_gallery,unrelated],sites[1],B)
+        new_scan['snapshot'] = '8'*64
+        self.capture(sites[1],new_scan)
+        second,case = target_read('2'*64)
+        refs,reason = proposals.selection(self.db,second,case)
+        self.assertIsNone(reason)
+        self.assertIn(archived['id'],{ref['evidenceId'] for ref in refs})
+        self.assertIn(other_row['key'],{ref['itemKey'] for ref in refs})
+        self.assertNotIn(crop['id'],{ref['evidenceId'] for ref in refs})
+
+        # A previous-version wait for this very same inventory/capture must be reconsidered once.
+        proposals.unavailable(self.db,second,'physical_rock_requires_exact_numbered_scope')
+        calls = []
+
+        class Broker:
+            def propose(the,selected,evidence):
+                calls.append((selected['section'],selected['field']))
+                if selected['field']=='physicalRock':
+                    self.assertEqual(selected['section'],sites[1])
+                    self.assertEqual(evidence,refs)
+                return {'key':protocol.proposal_key(selected,evidence),'status':'partial_requires_independent_review',
+                        'provider':None,'checks':{'physicalParentPending':True}}
+
+        for tick in range(121,124):
+            proposals.run_one(self.db,Broker(),tick,30)
+        self.assertCountEqual(calls,[(sites[1],'physicalRock'),(sites[0],'websitePhysicalRock')])
+        held = self.db.execute("SELECT first_seen,state FROM holds WHERE key=?",('2'*64,)).fetchone()
+        self.assertEqual(tuple(held),(100,'open'))
+        self.assertEqual(target_read('2'*64)[0]['first_seen'],120)
+        self.assertIn(sites[1],{r['case']['section'] for r in proposals.export(self.db,0,10)['records']})
+
     def test_missing_coverage_backs_off_one_section_without_model_call(self):
         hold_a=entry(HOLD1,'name_unresolved')
         hold_b={**entry('2'*64,'grade_unresolved'),'name':'Moon'}
@@ -127,9 +245,11 @@ class CaptureCases(unittest.TestCase):
         def packet(key,field,held):
             return {'kind':website_assessment.KIND,'key':protocol.digest(key),'field':field,'targeted':held,
                     'questionKey':protocol.digest(['assessment',key]),'place':'Spur','name':'Moon','number':'4',
+                    **({'slot':2,'panelId':'f'*64} if field=='websitePhysicalRock' else {}),
                     'evidence':[signed([key,role],role) for role in (
                         website_assessment.TEXT,website_assessment.MAP,website_assessment.IMAGE,website_assessment.MANIFEST)]}
         items=[packet('map held','websiteGuideMapImage',True),packet('place held','websiteLocation',True),
+               packet('physical held','websitePhysicalRock',True),
                packet('known map','websiteGuideMapImage',False),packet('known place','websiteLocation',False)]
         self.store('A',page('A',A,[]))
         self.capture('A',coverage([*items,capture_row('unrelated','6')]))
@@ -138,6 +258,8 @@ class CaptureCases(unittest.TestCase):
         cases=[json.loads(row[0]) for row in self.db.execute('SELECT case_json FROM proposal_targets')]
         self.assertEqual({case['field'] for case in cases if case['kind']=='held'},set(website_assessment.FIELDS))
         self.assertEqual(sum(case['kind']=='sample' and case['field'] in website_assessment.FIELDS for case in cases),1)
+        physical = next(case for case in cases if case['field']=='websitePhysicalRock')
+        self.assertEqual((physical['slot'],physical['panelId']),(2,'f'*64))
         row=proposals.fair_target(self.db,120)
         case=json.loads(row['case_json'])
         refs,error=proposals.selection(self.db,row,case)

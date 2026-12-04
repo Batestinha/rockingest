@@ -13,7 +13,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import admission, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_recheck, review, supervision
+from . import admission, historical_native, historical_protocol, line_protocol, marked_delivery, pdf_recheck, physical_rock, review, supervision
 from . import proposal_protocol as protocol
 from .__main__ import Feed, FeedError, bounded, cursor_after, database, packed, scope
 
@@ -220,7 +220,8 @@ def website_placements(db,row):
     for item in capture_rows(db,row,(website.KIND,)):
         kind = 'held' if item['targeted'] else 'sample'
         key = protocol.digest([website.CONTRACT,*scope(row),item['key']])
-        case = candidate(item,*scope(row),kind=kind,field=item['field'],key=key,inventory=row['inventory'])
+        case = candidate({**item,'source':{k:item[k] for k in ('slot','panelId') if k in item}},*scope(row),
+                         kind=kind,field=item['field'],key=key,inventory=row['inventory'])
         case['holdCode'] = 'website_'+website.FIELDS[item['field']]+'_review_pending' if item['targeted'] else None
         case['sourceLocation'] = {'captureItemKey':item['key'],'accountingKey':item['questionKey']}
         placements.append(admission.Placement(case,item,{'reason':case['holdCode'] or 'website_inspection_sample'}))
@@ -402,6 +403,21 @@ def selection(db,row,case):
         return [{k:v for k,v in ref.items() if k not in ('kind','visualIdentity')} for ref in refs],None
     capture = capture_rows(db,active,('tableRow','gallery','sectionText','pdfPage','uncataloguedImage','captureHold'),
                            keys=(capture_key,*location.get('companionItemKeys',[])) if capture_key else ())
+    if case['field']=='physicalRock' and data:
+        observed = db.execute("""SELECT document FROM observed_items
+            WHERE (source,edition,section,item_key,inventory)=(?,?,?,?,?)""",
+            (*scope(row),data['itemKey'],case['inventoryId'])).fetchone()
+        source = (json.loads(observed['document']).get('source') if observed else None) or {}
+        locator = (data['hold'].get('locator') or {})
+        if not case['page'] and (source.get('sourceUrl') or locator.get('sourceUrl')):
+            packets = capture_rows(db,active,(website.KIND,))
+            selectors, reason = physical_rock.held_context(case,data,source,capture,packets)
+            if reason:
+                return [],reason
+            refs=read_refs(db,row,selectors)
+            if len(refs)!=len(selectors) or {ref['snapshot'] for ref in refs}!={active['complete_snapshot']}:
+                return [],'physical_rock_evidence_not_current'
+            return [{k:v for k,v in ref.items() if k not in ('kind','visualIdentity')} for ref in refs],None
     own = [(data['itemKey'],spec['id']) for spec in data.get('evidence',[])]
     matches = [item for item in capture if (
         item['kind']=='tableRow' and case['number'] and item.get('number')==case['number'] and
@@ -470,7 +486,9 @@ def selection(db,row,case):
                 capture_key and ref['snapshot']!=active['complete_snapshot']):
             continue
         if ref['kind'] in ('source-preview','source-crop','page-image'):
-            visual = ref['visualIdentity'] if any(ref['visualIdentity']) else ref['evidenceId']
+            original = ref['visualIdentity'][0]
+            visual = (original if case['field']=='physicalRock' and original else
+                      ref['visualIdentity'] if any(ref['visualIdentity']) else ref['evidenceId'])
             if visual in images or len(images)>=2:
                 continue
             images.add(visual)
@@ -530,12 +548,13 @@ def fair_target(db,now):
                AND d.inventory=s.inventory AND d.capture_snapshot=c.complete_snapshot
                AND json_extract(p.case_json,'$.inventoryId')=s.inventory))
           AND NOT EXISTS(SELECT 1 FROM proposal_waiting w WHERE w.target_key=p.key AND w.inventory=s.inventory
-                       AND w.capture_snapshot IS c.complete_snapshot AND w.hold_snapshot IS h.seen_snapshot)
+                       AND w.capture_snapshot IS c.complete_snapshot AND w.hold_snapshot IS h.seen_snapshot
+                       AND w.reason<>'physical_rock_requires_exact_numbered_scope')
         ORDER BY (p.last_attempt IS NULL AND p.evidence_state IS NOT NULL),
                   coalesce(a.last_attempt,0),p.last_attempt IS NOT NULL,
                   json_extract(p.case_json,'$.field') NOT IN ('captionName','photoMembership','documentaryAttribution',
                       'panelHeading','printedKey','pdfName','pdfGrade','pdfDescription','pdfSourceOmission','routeLine',
-                      'legendRowForNumber','panelHeadingForNumber','websiteLocation','websiteGuideMapImage'),
+                      'legendRowForNumber','panelHeadingForNumber','websiteLocation','websiteGuideMapImage','websitePhysicalRock'),
                   p.kind<>'held',p.first_seen,p.key LIMIT 1""",(now,)).fetchone()
 
 
@@ -725,7 +744,7 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
         db.execute('DELETE FROM proposal_waiting WHERE target_key=?',(row['key'],))
         db.execute('UPDATE proposal_targets SET last_attempt=?,next_at=?,runs=runs+1,evidence_state=NULL WHERE key=?',
                    (now,now+max(60,interval),row['key']))
-        if row['kind']=='held':
+        if row['kind']=='held' and case['field']!='physicalRock':
             db.execute('UPDATE holds SET last_attempt=?,next_eligible=? WHERE key=?',
                        (now,now+max(60,interval),row['key']))
     previous = db.execute("""SELECT record FROM proposal_results
@@ -747,6 +766,12 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
                 db.execute('UPDATE proposal_targets SET evidence_state=? WHERE key=?',(reason,row['key']))
         return reason
     failures=admission.unread_evidence(receipt)
+    if (case['field']=='physicalRock' and receipt['status']=='physical_rock_evidence_not_current' and
+            not receipt.get('provider') and not receipt.get('attempts')):
+        with db:
+            db.execute('UPDATE proposal_targets SET runs=?,last_attempt=?,evidence_state=? WHERE key=?',
+                       (row['runs'],row['last_attempt'],receipt['status'],row['key']))
+        return receipt['status']
     if (case['field']=='photoMembership' and receipt['status']=='visual_membership_original_unavailable'
             and not receipt.get('provider') and not receipt.get('attempts') and not failures):
         # The broker reopened the scoped frame before inference. A failed
@@ -773,6 +798,9 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
     due = (malformed and row['runs']<2 and receipt.get('checks',{}).get('retryable') is True and attempt
            and retry!=attempt)
     with db:
+        if row['kind']=='held' and case['field']=='physicalRock' and (receipt.get('provider') or receipt.get('attempts')):
+            db.execute('UPDATE holds SET last_attempt=?,next_eligible=? WHERE key=?',
+                       (now,now+max(60,interval),row['key']))
         if retain_marked and signed:
             marked_delivery.retain(db,signed,case,receipt,now)
         db.execute('INSERT OR IGNORE INTO proposal_results(key,target_key,observed_at,record) VALUES(?,?,?,?)',
