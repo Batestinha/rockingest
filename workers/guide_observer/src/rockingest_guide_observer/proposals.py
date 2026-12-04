@@ -13,7 +13,8 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
-from . import admission, historical_protocol, line_protocol, marked_delivery, pdf_recheck, proposal_protocol as protocol, supervision
+from . import admission, historical_protocol, line_protocol, marked_delivery, pdf_recheck, review, supervision
+from . import proposal_protocol as protocol
 from .__main__ import Feed, FeedError, bounded, cursor_after, database, packed, scope
 
 SCHEMA = """
@@ -216,6 +217,7 @@ def choose_targets(db,now,seed,samples):
     open_holds = db.execute("""SELECT h.*,s.inventory FROM holds h JOIN sections s USING(source,edition,section)
          WHERE s.status='active' AND h.state='open' AND NOT EXISTS(SELECT 1 FROM proposal_targets t WHERE t.key=h.key
              AND json_extract(t.case_json,'$.inventoryId')=s.inventory)
+         AND NOT EXISTS(SELECT 1 FROM review_findings f WHERE f.key=h.key)
          ORDER BY h.first_seen,h.key LIMIT 96""").fetchall()
     for hold in open_holds:
         case = json.loads(hold['observation'])
@@ -673,7 +675,7 @@ def run_one(db,broker,now,interval,*,retain_marked=False):
     return condition
 
 
-def export(db,after,limit,admission_after=0,marked_after=0):
+def export(db,after,limit,admission_after=0,marked_after=0,findings_after=0):
     conditions = db.execute("""SELECT code,count(*) AS count FROM (
       SELECT coalesce(evidence_state,'awaiting_evidence_or_attempt') AS code FROM proposal_targets
       ) GROUP BY code ORDER BY code""")
@@ -698,6 +700,7 @@ def export(db,after,limit,admission_after=0,marked_after=0):
                   for row in db.execute('SELECT * FROM proposal_source_rechecks ORDER BY rowid DESC LIMIT ?',(limit,))]
     return {'contract':protocol.CONTRACT,'targetStates':[dict(r) for r in conditions],'captureCoverage':coverage,
             **marked_delivery.export(db,int(time.time()),limit,marked_after),
+            'independentReview':review.export(db,findings_after,limit),
             'captureAccounting':accounting,**export_admission(db,admission_after,limit),
             'sourceRechecks':rechecks,
             'records':[json.loads(r['record']) for r in window],
@@ -775,17 +778,23 @@ def main():
     parser.add_argument('--samples-per-section',type=bounded(0,8),default=2)
     parser.add_argument('--once',action='store_true')
     parser.add_argument('--export',action='store_true')
+    parser.add_argument('--review-only',action='store_true',help='Compare scoped coverage and output without a provider')
     parser.add_argument('--after',type=bounded(0,2**31-1),default=0)
     parser.add_argument('--limit',type=bounded(1,100),default=30)
     parser.add_argument('--admission-after',type=bounded(0,2**31-1),default=0)
     parser.add_argument('--marked-after',type=bounded(0,2**31-1),default=0)
+    parser.add_argument('--findings-after',type=bounded(0,2**31-1),default=0)
     args = parser.parse_args()
     if args.export:
         with closing(sqlite3.connect(args.state.resolve().as_uri()+'?mode=ro',uri=True)) as db:
             db.row_factory = sqlite3.Row
-            print(packed(export(db,args.after,args.limit,args.admission_after,args.marked_after)))
+            print(packed(export(db,args.after,args.limit,args.admission_after,args.marked_after,args.findings_after)))
         return
-    if not all((args.feed_origin,args.feed_token_file,args.broker_origin,args.broker_token_file)):
+    if not all((args.feed_origin,args.feed_token_file)):
+        parser.error('independent coverage requires its read-only origin and token file')
+    if args.review_only and any((args.broker_origin,args.broker_token_file,args.marked_delivery_origin,args.marked_delivery_token_file)):
+        parser.error('--review-only uses only the read-only feed')
+    if not args.review_only and not all((args.broker_origin,args.broker_token_file)):
         parser.error('proposal execution requires the separate feed and broker origins and token files')
     if bool(args.marked_delivery_origin)!=bool(args.marked_delivery_token_file):
         parser.error('marked delivery requires its separate producer origin and token file')
@@ -800,7 +809,7 @@ def main():
         except BlockingIOError:
             parser.error('another proposal runner owns this state file')
         feed = Feed(args.feed_origin,args.feed_token_file,8)
-        broker = Broker(args.broker_origin,args.broker_token_file,2000)
+        broker = None if args.review_only else Broker(args.broker_origin,args.broker_token_file,2000)
         submitter = (marked_delivery.Submitter(args.marked_delivery_origin,args.marked_delivery_token_file,12)
                      if args.marked_delivery_origin else None)
         warm_due={}
@@ -817,18 +826,25 @@ def main():
                     install_pending_scans(db)
                 now = int(time.time())
                 result = scan_step(db,feed,now,args.poll_seconds,warm_due)
-                with db:
-                    choose_targets(db,now,args.seed,args.samples_per_section)
+                if broker:
+                    with db:
+                        choose_targets(db,now,args.seed,args.samples_per_section)
                 return result
+
+            def compare_acknowledged_output():
+                with db:
+                    review.step(db,int(time.time()))
 
             while not stop.is_set():
                 admitted = supervision.perform(runtime,'accounting',coverage)
                 if admitted and submitter and not stop.is_set():
                     admitted = supervision.perform(runtime,'reconciling_marked',
                         lambda: marked_delivery.step(db,submitter,int(time.time())))
-                if admitted and not stop.is_set():
-                    supervision.perform(runtime,'proposing',lambda: run_one(
+                if admitted and broker and not stop.is_set():
+                    admitted = supervision.perform(runtime,'proposing',lambda: run_one(
                         db,broker,int(time.time()),args.poll_seconds,retain_marked=bool(submitter)))
+                if admitted and not stop.is_set():
+                    supervision.perform(runtime,'reviewing',compare_acknowledged_output)
                 if args.once:
                     return
                 if runtime:

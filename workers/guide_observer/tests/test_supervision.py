@@ -13,9 +13,10 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
-from rockingest_guide_observer import marked_delivery, proposal_protocol as protocol, proposals, supervision
+from rockingest_guide_observer import __main__ as observer, marked_delivery, proposal_protocol as protocol, proposals, supervision
 from test_observer import A, EDITION, HOLD1, SOURCE, catalog, entry, page, sectors, uid
 from test_proposals import capture_row, coverage
+from test_review import published_output, published_row
 
 READ_TOKEN = 'local-loopback-qualification-reader-token'
 BROKER_TOKEN = 'local-loopback-qualification-broker-token'
@@ -84,6 +85,31 @@ class SupervisedWorker(unittest.TestCase):
         with patch.object(Path,'stat',stat), self.assertRaises(PermissionError):
             with gate.permit():
                 self.fail('unreadable pause marker admitted an operation')
+
+    def test_review_only_reconciles_cached_output_only_after_admission(self):
+        source = published_row()
+        output = published_output(source,pitchCount=1)
+        with closing(proposals.proposal_db(self.state)) as db, db:
+            observer.discover_editions(db,catalog(),0)
+            discovery = db.execute('SELECT * FROM discovery WHERE source=?',(SOURCE,)).fetchone()
+            observer.discover_sections(db,discovery,sectors(('A',A)))
+            section = db.execute("SELECT * FROM sections WHERE section='A'").fetchone()
+            observer.section_updates(db,section,{**page('A',A,[output]),'stage':3},100)
+            proposals.install_pending_scans(db)
+            scan = db.execute("SELECT * FROM capture_scans WHERE section='A'").fetchone()
+            proposals.store_capture_page(db,scan,coverage([source]),int(time.time()),3600)
+        options = ('--state',self.state,'--control',self.control,'--review-only','--once',
+                   '--feed-origin','http://127.0.0.1:1','--feed-token-file',self.read_token)
+        self.control_command('pause').check_returncode()
+        self.cli('rockingest_guide_observer.proposals',*options,check=True)
+        with closing(proposals.proposal_db(self.state)) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM review_plans').fetchone()[0],0)
+        self.control_command('resume').check_returncode()
+        self.cli('rockingest_guide_observer.proposals',*options,check=True)
+        with closing(proposals.proposal_db(self.state)) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM proposal_targets').fetchone()[0],0)
+            held = json.loads(db.execute('SELECT observation FROM holds').fetchone()[0])
+            self.assertEqual(held['hold']['detail']['field'],'pitchCount')
 
     def test_continuous_observer_and_proposals_drain_restart_and_resume(self):
         entered,release = Event(),Event()

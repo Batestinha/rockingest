@@ -440,10 +440,17 @@ def section_issues(issues,scope,kind):
 
 def ledger(db, edition, bound):
     from .guide_marked_reconciliation import decorate
+    from .guide_review_output import projected
     owner = decorate(db,source_appearances.report(db,edition['source_id'],edition['id'],
                                                  section=bound['section'],limit=MAX_ENTRIES))
     scope = [str(edition['id']),bound['section']]
-    added = [entry_item(row,scope) for row in owner['entries']]
+    outputs = projected(db,edition,owner['entries'])
+    added = []
+    for row in owner['entries']:
+        item,specs = entry_item(row,scope)
+        if output:=outputs.get((row.get('climbId'),row.get('subjectId'))):
+            item['reviewOutput'] = output
+        added.append((item,specs))
     summary = owner['sections'][0]
     for field in ('unresolved','documentaryMediaHolds'):
         added.extend(section_issues(summary.get(field,[]),scope,field))

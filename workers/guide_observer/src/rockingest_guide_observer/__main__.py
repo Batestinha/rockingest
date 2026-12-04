@@ -151,11 +151,13 @@ CREATE TABLE IF NOT EXISTS observed_items(
 
 
 def database(path):
+    from . import review
+
     db = sqlite3.connect(path)
     db.row_factory = sqlite3.Row
     db.execute('PRAGMA foreign_keys=ON')
     db.execute('PRAGMA journal_mode=WAL')
-    db.executescript(SCHEMA)
+    db.executescript(SCHEMA+review.SCHEMA)
     db.execute("INSERT OR IGNORE INTO discovery(key) VALUES('catalog')")
     db.commit()
     return db
@@ -177,6 +179,8 @@ def due(db,table,now):
 
 
 def section_updates(db,row,page,now):
+    from . import review
+
     if (str(UUID(page['sourceId'])),str(UUID(page['editionId'])),page['section'],str(UUID(page['inventoryId'])))!=(
             *scope(row),row['inventory']) or not SHA.fullmatch(page['originalSha256']):
         raise FeedError(422,'feed_section_identity_changed')
@@ -191,12 +195,13 @@ def section_updates(db,row,page,now):
                    'editionSha256':page['originalSha256'],'readerBasis':page['readerBasis'],
                    'inventoryId':row['inventory'],'ownerReceipt':item.get('ownerReceipt')}
         open_issues = bool(item['holds']) or any(view['holds'] for view in item.get('appearances',[]))
+        projected = {k:item[k] for k in ('reviewOutput',) if k in item}
         db.execute("""INSERT INTO observed_items VALUES(?,?,?,?,?,?,?,?)
             ON CONFLICT(source,edition,section,item_key) DO UPDATE SET snapshot=excluded.snapshot,
             inventory=excluded.inventory,document=excluded.document
             WHERE (observed_items.snapshot,observed_items.document) IS NOT (excluded.snapshot,excluded.document)""",
             (*scope(row),key,basis,row['inventory'],item['kind'],packed({**context,'openIssues':open_issues,
-            'allViewsChecked':bool(item.get('allViewsChecked')),'source':item.get('source')})))
+            'allViewsChecked':bool(item.get('allViewsChecked')),'source':item.get('source'),**projected})))
         evidence = []
         for spec in item['evidence']:
             evidence_id = spec['id']
@@ -254,11 +259,13 @@ def section_updates(db,row,page,now):
         # Positive observations are durable page by page. Absence is recorded
         # only after the next stable, complete inventory has been traversed.
         disappeared = db.execute("""SELECT key,observation FROM holds
-            WHERE (source,edition,section)=(?,?,?) AND state='open' AND seen_snapshot<>?""",order).fetchall()
+            WHERE (source,edition,section)=(?,?,?) AND state='open' AND seen_snapshot<>?
+                AND NOT EXISTS(SELECT 1 FROM review_findings f WHERE f.key=holds.key)""",order).fetchall()
         db.executemany("UPDATE holds SET state='not_reported',last_progress=? WHERE key=?",
                        ((now,h['key']) for h in disappeared))
         db.executemany("INSERT INTO history(hold_key,at,disposition,observation) VALUES(?,?,'not_reported',?)",
                        ((h['key'],now,h['observation']) for h in disappeared))
+        review.record_scan(db,row,page)
 
 
 def discover_editions(db,results,now):
@@ -359,7 +366,7 @@ def section_step(db,feed,row,now,interval):
 
 
 def report(db,now,overdue):
-    from . import marked_delivery
+    from . import marked_delivery, review
 
     totals = [dict(row) for row in db.execute('SELECT state,count(*) AS count FROM holds GROUP BY state ORDER BY state')]
     opened = db.execute("SELECT count(*) FROM holds WHERE state='open' AND first_seen<=?",(now-overdue,)).fetchone()[0]
@@ -375,7 +382,8 @@ def report(db,now,overdue):
     coverage = dict(db.execute("""SELECT count(*) AS knownSections,count(last_complete) AS observedSections,
         coalesce(sum(item_count),0) AS observedItems FROM sections WHERE status='active'""").fetchone())
     return {'at':now,'totals':totals,'overdueUnclaimed':opened,'overdue':overdue_holds,'stalledOpen':stalled,'coverage':coverage,
-            'feedIssues':scopes,'catalogIssues':catalogs,'markedDeliveryAlarm':marked_delivery.alarm(db,now,overdue)}
+            'feedIssues':scopes,'catalogIssues':catalogs,'markedDeliveryAlarm':marked_delivery.alarm(db,now,overdue),
+            'independentReviewAlarm':review.alarm(db,now,overdue)}
 
 
 def run(db,feed,stop,*,interval,batch,overdue,once,runtime=None):
@@ -435,6 +443,8 @@ def bounded(lo,hi):
 
 
 def main():
+    from . import review
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state',type=Path,required=True,help='Private sidecar SQLite file')
     parser.add_argument('--control',type=Path,help='Operator-provisioned pause directory')
@@ -466,6 +476,8 @@ def main():
             data = json.loads(row['observation'])
             if evidence_id not in {spec['id'] for spec in data['evidence']}:
                 parser.error('unknown evidence for the hold')
+            if data['hold'].get('kind')==review.KIND and not review.current_evidence(db,row,data):
+                parser.error('independent review evidence is stale')
             selected = db.execute("""SELECT capability FROM observed_evidence WHERE
                (source,edition,section,item_key,id,snapshot)=(?,?,?,?,?,?)""",
                (*scope(row),data['itemKey'],evidence_id,row['seen_snapshot'])).fetchone()
